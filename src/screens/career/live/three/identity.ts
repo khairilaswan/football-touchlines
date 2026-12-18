@@ -112,6 +112,10 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook) {
     hips,
     scale,
     hairSize: shaved ? 0.72 : buzz ? 0.95 : 1 + volume * 0.68,
+    shaved,
+    buzz,
+    curl,
+    long,
     hairPart: a.parting === "left" ? -0.09 : a.parting === "right" ? 0.09 : /part|comb/i.test(style) ? 0.07 : 0,
     stride,
     bob,
@@ -129,26 +133,31 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook) {
 }
 export type Identity = ReturnType<typeof identity>;
 
-export function fitRig(mesh: T.SkinnedMesh, p: Identity, keeper: boolean) {
+// `modelled`: the MakeHuman body, whose head, hair and shoulders are real
+// geometry and morphs, so the code body's corrections must not apply.
+export function fitRig(mesh: T.SkinnedMesh, p: Identity, keeper: boolean, modelled = false) {
   const bones = mesh.skeleton.bones;
-  for (const [name, value] of Object.entries(p.morphs)) mesh.morphTargetInfluences![mesh.morphTargetDictionary![name]] = value;
+  const dictionary = mesh.morphTargetDictionary!;
+  for (const [name, value] of Object.entries(p.morphs)) if (name in dictionary) mesh.morphTargetInfluences![dictionary[name]] = value;
   bones[0].scale.setScalar(p.scale);
   // About 7.6 heads tall, like a real adult, rather than a mascot's 6.5.
-  bones[2].scale.setScalar(0.9);
+  bones[2].scale.setScalar(modelled ? 1 : 0.9);
   bones[1].scale.y = p.torso;
   bones[16].scale.y = 1 / p.torso;
-  const h = p.hairSize;
+  const h = modelled ? 1 : p.hairSize;
   bones[15].scale.set(h < 1 ? h : lerp(1, h, 0.34), h, h < 1 ? h : lerp(1, h, 0.24));
-  bones[15].rotation.z = p.hairPart;
-  const tie = /bun|tied|pony/i.test(p.a.hair_style ?? "") || p.a.hair_accessory === "hair_tie";
+  bones[15].rotation.z = modelled ? 0 : p.hairPart;
+  const tie = !modelled && (/bun|tied|pony/i.test(p.a.hair_style ?? "") || p.a.hair_accessory === "hair_tie");
   bones[22].position.z = tie ? -0.097 : 0;
   bones[22].scale.setScalar(tie ? 1 : 0.01);
-  if (tie) mesh.morphTargetInfluences![mesh.morphTargetDictionary!.length] = 0.12;
+  if (tie) mesh.morphTargetInfluences![dictionary.length] = 0.12;
   for (const i of [3, 9]) {
     bones[i].scale.setScalar(p.leg);
     bones[i + 2].scale.setScalar(1 / p.leg);
-    bones[i + 3].position.x = Math.sign(bones[i + 3].position.x) * (0.107 + 0.022 * p.morphs.shoulders);
+    if (!modelled) bones[i + 3].position.x = Math.sign(bones[i + 3].position.x) * (0.107 + 0.022 * p.morphs.shoulders);
     bones[i + 3].scale.setScalar(p.arm);
-    bones[i + 5].scale.set(keeper ? 1.6 : 1, keeper ? 1.28 : 1, keeper ? 1.44 : 1).divideScalar(p.arm);
+    // Goalkeeper gloves: the code body's hands are mitts; real hands only need the glove's bulk.
+    const glove = modelled ? [1.12, 1.08, 1.12] : [1.6, 1.28, 1.44];
+    bones[i + 5].scale.set(keeper ? glove[0] : 1, keeper ? glove[1] : 1, keeper ? glove[2] : 1).divideScalar(p.arm);
   }
 }

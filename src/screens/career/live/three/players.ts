@@ -10,6 +10,9 @@ import type { MatchEvent, MatchVisuals, TeamSheet } from "../../../../types";
 import type { MatchActors, MatchFrame } from "../matchFrame";
 import { resolveAwayKit } from "../kitColors";
 import { athleteGeometry, skeleton, uniform } from "./athlete";
+import type { AthleteArt } from "./athleteModel";
+import { athleteSurface, type Outfit } from "./athleteSurface";
+import type { KitPattern } from "../../../../components/Kit";
 import { ease, interception, release } from "./motion";
 import { soleHeight, armCycle, stepPose, strideShape, supportLength } from "./gait";
 import { strikePose, techniqueFor } from "./kicks";
@@ -25,14 +28,19 @@ export function buildPlayers(
   looks?: MatchVisuals["looks"],
   budget: Budget = presets.high,
   rain = false,
+  modelled?: AthleteArt,
 ) {
   const people = new Map([...home.starters, ...away.starters, ...home.bench, ...away.bench].map((p) => [p.id, p]));
-  const kit = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
+  const outfits = teamOutfits(home, away);
   const geometries = new Map<number, T.BufferGeometry>();
+  // The code-built body: the fallback, and the touchline staff.
   function geometry(level: number) {
     if (!geometries.has(level)) geometries.set(level, athleteGeometry(level));
     return geometries.get(level)!;
   }
+  // The MakeHuman body has four levels; the closest two views share the first.
+  const modelLevel = (level: number) => Math.max(0, level);
+  const styles = new Int8Array(25).fill(-1);
   const models: T.SkinnedMesh[] = [];
   const profiles: ReturnType<typeof identity>[] = [];
   const levels = new Int8Array(25).fill(1);
@@ -48,13 +56,14 @@ export function buildPlayers(
     const official = i >= 22,
       keeper = !official && i % 11 === 0,
       team = i < 11 ? 0 : 1;
-    const shirt = official ? "#171b24" : keeper ? ["#dda119", "#744499"][team] : [home.kit_primary, kit.primary][team];
-    const trim = official ? "#d8e552" : keeper ? "#232331" : [home.kit_secondary, kit.secondary][team];
-    const { map, dress } = uniform(budget.atlas);
-    const { material, animate } = playerSurface(map, budget, keeper, rain);
-    const mesh = new T.SkinnedMesh(geometry(1), material);
+    const outfit: Outfit = official ? OFFICIAL : keeper ? outfits[team].keeper : outfits[team].outfield;
+    const { shirt, trim } = outfit;
+    const modelSurface = modelled ? athleteSurface(modelled, budget, rain) : undefined;
+    const painter = modelled ? undefined : uniform(budget.atlas);
+    const { material, animate } = modelSurface ?? playerSurface(painter!.map, budget, keeper, rain);
+    const mesh = new T.SkinnedMesh(modelled ? modelled.geometry(1, -1) : geometry(1), material);
     models.push(mesh);
-    const rig = skeleton(),
+    const rig = skeleton(modelled?.meta.config),
       bones = rig.bones;
     const [root, spine, skull] = bones;
     centres.push(root.position);
@@ -133,8 +142,11 @@ export function buildPlayers(
         const player = people.get(pid);
         profile = identity(pid, player, looks?.[pid]);
         profiles[i] = profile;
-        dress(player, portraits, profile, shirt, trim, official || keeper ? shirt : trim, keeper);
-        fitRig(mesh, profile, keeper);
+        if (modelSurface) {
+          styles[i] = modelSurface.dress(player, profile, outfit);
+          mesh.geometry = modelled!.geometry(modelLevel(levels[i]), styles[i]);
+        } else painter!.dress(player, portraits, profile, shirt, trim, outfit.shorts, keeper);
+        fitRig(mesh, profile, keeper, !!modelled);
       }
       const { preferred, movement } = profile;
       const strike = f.tracked ? release(f, i) : legacyStrike?.index === i ? legacyStrike : undefined;
@@ -511,11 +523,49 @@ export function buildPlayers(
       const distance = camera.position.distanceTo(centres[i]);
       const level = playerLevel(projected / Math.max(1, distance), budget.detail, levels[i]);
       if (level !== levels[i]) {
-        model.geometry = geometry(level);
+        model.geometry = modelled ? modelled.geometry(modelLevel(level), styles[i]) : geometry(level);
         levels[i] = level;
       }
     }
   }
   // Geometries from previous camera distances may no longer be in the scene.
   return { step, boots, centres, detail, geometries, geometry, models, profiles };
+}
+
+const OFFICIAL: Outfit = {
+  shirt: "#171b24",
+  trim: "#d8e552",
+  pattern: "plain",
+  shorts: "#171b24",
+  socks: "#171b24",
+  crest: null,
+  keeper: false,
+  official: true,
+};
+
+/** What each side's outfield players and goalkeeper wear, from the team sheets. */
+export function teamOutfits(home: TeamSheet, away: TeamSheet) {
+  const worn = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
+  return [home, away].map((sheet, team) => {
+    const [shirt, trim] = team === 0 ? [home.kit_primary, home.kit_secondary] : [worn.primary, worn.secondary];
+    // The sheet's own kit details hold only when the shirt is the one it describes.
+    const kit = sheet.kit && shirt === sheet.kit_primary ? sheet.kit : undefined;
+    const pattern: KitPattern = kit?.pattern ?? "plain";
+    const keeperShirt = sheet.kit?.keeper_primary || ["#dda119", "#744499"][team];
+    const keeperTrim = sheet.kit?.keeper_secondary || "#232331";
+    const crest = sheet.kit ? sheet.kit.crest : null;
+    return {
+      outfield: { shirt, trim, pattern, shorts: kit?.shorts || trim, socks: kit?.socks || shirt, crest, keeper: false, official: false },
+      keeper: {
+        shirt: keeperShirt,
+        trim: keeperTrim,
+        pattern: "plain",
+        shorts: keeperShirt,
+        socks: keeperShirt,
+        crest,
+        keeper: true,
+        official: false,
+      },
+    } satisfies Record<string, Outfit>;
+  });
 }

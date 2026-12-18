@@ -14,6 +14,7 @@ import { buildStands } from "./stands";
 import { buildPlayers } from "./players";
 import { drawOverlays, heatLayer, type ViewOptions } from "./overlays";
 import { loadStadiumArt } from "./art";
+import { loadAthlete, type AthleteArt } from "./athleteModel";
 import { lights } from "./lighting";
 import { minuteParts } from "../presentation";
 import { presets, ResolutionGovernor, pixelRatio, type Quality } from "./quality";
@@ -273,6 +274,7 @@ export async function createStadium(
   const lens = broadcastLens(renderer, camera, budget, { night, weather });
   const resources = new Set<{ dispose(): void }>();
   let shared: Map<number, T.BufferGeometry> | undefined;
+  let athlete: AthleteArt | undefined;
   let disposed = false;
   function dispose() {
     if (disposed) return;
@@ -280,6 +282,8 @@ export async function createStadium(
     canvas.removeEventListener("webglcontextlost", onError);
     if (scene.environment) resources.add(scene.environment);
     shared?.forEach((geometry) => resources.add(geometry));
+    athlete?.geometries.forEach((geometry) => resources.add(geometry));
+    if (athlete) [athlete.features, ...athlete.skins].forEach((map) => resources.add(map));
     scene.traverse((object) => {
       if (object instanceof T.SkinnedMesh) resources.add(object.skeleton);
       if (object instanceof T.InstancedMesh) resources.add(object);
@@ -290,6 +294,7 @@ export async function createStadium(
         for (const material of materials) {
           resources.add(material);
           if (material.map) resources.add(material.map);
+          if (material.userData.prints) resources.add(material.userData.prints);
         }
       }
     });
@@ -300,7 +305,16 @@ export async function createStadium(
     canvas.remove();
   }
   try {
-    const art = await loadStadiumArt(renderer, signal);
+    // The MakeHuman athlete; on any failure the code-built body stands in.
+    const [art, modelled] = await Promise.all([
+      loadStadiumArt(renderer, signal),
+      loadAthlete(signal).catch((error) => {
+        signal.throwIfAborted();
+        console.warn("Using the code-built athlete", error);
+        return undefined;
+      }),
+    ]);
+    athlete = modelled;
     resources.add(art.turf);
     resources.add(art.crowd);
     signal.throwIfAborted();
@@ -310,7 +324,7 @@ export async function createStadium(
     const weatherFx = precipitation(scene, L, W, weather, budget.detail);
     const sun = lights(scene, L, W, night, weather, visuals?.kickoff ?? 900, budget, renderer);
     const crowd = buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget);
-    const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain");
+    const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain", athlete);
     shared = players.geometries;
     const staff = touchline(scene, L, W, [home, away], colours, art.faces, visuals?.looks, players.geometry, budget, weather === "rain");
     const pitchFx = buildPitch(
