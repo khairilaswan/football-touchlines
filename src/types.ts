@@ -1153,12 +1153,24 @@ export interface MatchPlayer {
   height_cm: number;
 }
 
+export interface SheetKit {
+  pattern: KitPattern | null;
+  shorts: string;
+  socks: string;
+  keeper_primary: string;
+  keeper_secondary: string;
+  crest: number;
+}
+
 export interface TeamSheet {
   club_id: Id;
   name: string;
   short_name: string;
   kit_primary: string;
   kit_secondary: string;
+  /** The rest of today's kit (pattern, shorts, socks, crest, goalkeeper
+   * kit). Missing on older sheets; empty strings mean "derive it". */
+  kit?: SheetKit;
   formation: string;
   instructions: Instructions;
   slots: Slot[];

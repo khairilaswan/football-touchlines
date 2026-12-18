@@ -15,7 +15,7 @@ mod replay_codec;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Attributes, Id, Position};
+use crate::model::{Attributes, Id, Kit, KitPattern, Position};
 use crate::tactics::{Instructions, MatchPlan, OppInstruction, SetPieceTakers, SetPieces, Slot, SlotPlan};
 
 pub use analysis::MatchAnalysis;
@@ -168,6 +168,10 @@ pub struct TeamSheet {
     pub short_name: String,
     pub kit_primary: String,
     pub kit_secondary: String,
+    /// The rest of the kit the side wears today, for the 3D match view.
+    /// Older sheets have none: the view falls back to plain shirts.
+    #[serde(default)]
+    pub kit: SheetKit,
     pub formation: String,
     pub instructions: Instructions,
     /// The eleven formation slots, in the same order as `starters`.
@@ -221,6 +225,32 @@ pub struct TeamSheet {
     /// Starter names dropped from the XI compared to the club's previous match.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes_out: Vec<String>,
+}
+
+/// Pattern, shorts, socks, crest and goalkeeper kit of a side's kit for the
+/// day. The shirt colours are `kit_primary` and `kit_secondary`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SheetKit {
+    pub pattern: Option<KitPattern>,
+    pub shorts: String,
+    pub socks: String,
+    pub keeper_primary: String,
+    pub keeper_secondary: String,
+    pub crest: u32,
+}
+
+impl SheetKit {
+    /// The outfield kit `kit` and goalkeeper kit `keeper` of a club.
+    pub fn of(kit: &Kit, keeper: &Kit, crest: u32) -> SheetKit {
+        SheetKit {
+            pattern: Some(kit.pattern),
+            shorts: kit.shorts_colour().to_string(),
+            socks: kit.socks_colour().to_string(),
+            keeper_primary: keeper.primary.clone(),
+            keeper_secondary: keeper.secondary.clone(),
+            crest,
+        }
+    }
 }
 
 /// How an AI manager reads and adapts during a live match.

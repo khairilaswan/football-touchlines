@@ -7437,6 +7437,7 @@ mod tests {
             short_name: format!("T{id}"),
             kit_primary: "#fff".into(),
             kit_secondary: "#000".into(),
+            kit: Default::default(),
             formation: "4-4-2".into(),
             instructions: Instructions::balanced(),
             slots,

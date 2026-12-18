@@ -103,8 +103,9 @@ export function reachHand(arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Ve
   const length = local.length();
   if (length < 0.001 || blend <= 0) return;
   axis.copy(local).normalize();
-  const upper = 0.301 * arm.scale.y,
-    lower = 0.253 * arm.scale.y;
+  // Bone offsets, so a rig with other arm lengths (the MakeHuman body) reaches true.
+  const upper = elbow.position.length() * arm.scale.y,
+    lower = wrist.position.length() * arm.scale.y;
   const distance = clamp(length - 0.17, Math.abs(upper - lower) + 0.004, upper + lower - 0.001);
   const along = (upper ** 2 - lower ** 2 + distance ** 2) / (2 * distance);
   pole.set(side * 0.58, -1, -0.4);

@@ -185,14 +185,22 @@ pub fn kits_clash(a: &str, b: &str) -> bool {
 /// home against red Sunderland home), then third kit, then inverted away trim,
 /// then a high-contrast fallback palette that avoids pitch green.
 pub fn resolve_away_kit(home_primary: &str, away_club: &Club) -> (String, String) {
+    let kit = resolve_away(home_primary, away_club);
+    (kit.primary, kit.secondary)
+}
+
+/// The whole kit the away side wears against `home_primary`, picked as in
+/// [`resolve_away_kit`]. Inverted and fallback colours come as plain kits.
+pub fn resolve_away(home_primary: &str, away_club: &Club) -> Kit {
     if !kits_clash(home_primary, &away_club.away_kit.primary) {
-        return (away_club.away_kit.primary.clone(), away_club.away_kit.secondary.clone());
+        return away_club.away_kit.clone();
     }
     let third_kit = third(away_club);
-    let mut candidates: Vec<(String, String)> = vec![
-        (away_club.home_kit.primary.clone(), away_club.home_kit.secondary.clone()),
-        (third_kit.primary, third_kit.secondary),
-        (away_club.away_kit.secondary.clone(), away_club.away_kit.primary.clone()),
+    let plain = |p: &str, s: &str| Kit::new(p.to_string(), s.to_string(), KitPattern::Plain);
+    let mut candidates: Vec<Kit> = vec![
+        away_club.home_kit.clone(),
+        third_kit,
+        plain(&away_club.away_kit.secondary, &away_club.away_kit.primary),
     ];
     for &(p, s) in &[
         ("#f8fafc", "#111827"),
@@ -202,19 +210,18 @@ pub fn resolve_away_kit(home_primary: &str, away_club: &Club) -> (String, String
         ("#7c3aed", "#ffffff"),
         ("#ea580c", "#111827"),
     ] {
-        candidates.push((p.to_string(), s.to_string()));
+        candidates.push(plain(p, s));
     }
-    for (p, s) in &candidates {
-        if !kits_clash(home_primary, p) && !is_pitch_green(p) {
-            let trim = if kits_clash(p, s) {
-                if p == "#f8fafc" || p == "#ffffff" { "#111827".to_string() } else { "#ffffff".to_string() }
-            } else {
-                s.clone()
-            };
-            return (p.clone(), trim);
+    for kit in candidates {
+        if !kits_clash(home_primary, &kit.primary) && !is_pitch_green(&kit.primary) {
+            if kits_clash(&kit.primary, &kit.secondary) {
+                let trim = if kit.primary == "#f8fafc" || kit.primary == "#ffffff" { "#111827" } else { "#ffffff" };
+                return plain(&kit.primary, trim);
+            }
+            return kit;
         }
     }
-    ("#f8fafc".to_string(), "#111827".to_string())
+    plain("#f8fafc", "#111827")
 }
 
 /// The third kit a club wears (designed, or made up).
@@ -291,5 +298,21 @@ mod tests {
         assert_ne!(t.primary, t.secondary, "third kit must not be monochrome");
         assert!(colour_distance(&t.primary, &club.home_kit.primary) >= 120.0, "third kit must not clash with home");
         assert!(colour_distance(&t.primary, &club.away_kit.primary) >= 120.0, "third kit must not clash with away");
+    }
+
+    #[test]
+    fn away_side_wears_the_whole_kit_it_switches_to() {
+        let world = crate::generate(&crate::Pack::england(), 7);
+        let mut club = world.clubs[0].clone();
+        club.away_kit = Kit::new("#c8102e".into(), "#ffffff".into(), KitPattern::Hoops);
+        club.away_kit.socks = "#111111".into();
+        club.home_kit = Kit::new("#1d4ed8".into(), "#ffffff".into(), KitPattern::Stripes);
+        // No clash: the away kit, pattern and socks included.
+        let worn = resolve_away("#ffffff", &club);
+        assert_eq!((worn.pattern, worn.socks.as_str()), (KitPattern::Hoops, "#111111"));
+        // A red home side: the club's own home kit, stripes and all.
+        let worn = resolve_away("#d0112b", &club);
+        assert_eq!((worn.primary.as_str(), worn.pattern), ("#1d4ed8", KitPattern::Stripes));
+        assert_eq!(resolve_away_kit("#d0112b", &club), (worn.primary.clone(), worn.secondary.clone()));
     }
 }
