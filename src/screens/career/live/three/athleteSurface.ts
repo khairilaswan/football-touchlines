@@ -18,6 +18,8 @@ export interface Outfit {
   crest: number | null;
   keeper: boolean;
   official: boolean;
+  /** Touchline staff: long sleeves in the shirt colour, trousers in the shorts colour. */
+  tracksuit?: boolean;
 }
 
 const PATTERNS: KitPattern[] = ["plain", "stripes", "hoops", "halves", "sash", "chevron", "pinstripes", "contrast_sleeves"];
@@ -35,6 +37,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
   const state = new T.Vector4();
   const colours = Array.from({ length: 8 }, () => new T.Color());
   const style = new T.Vector4(); // pattern, keeper, official, rain
+  const suit = { value: 0 };
   const look = new T.Vector4(); // hair brightness, beard style, scalp cover, brow brightness
   const skinMean = new T.Vector3();
   const hair = new T.Color(),
@@ -58,6 +61,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       motionState: { value: state },
       kitColours: { value: colours },
       kitStyle: { value: style },
+      tracksuit: suit,
       look: { value: look },
       hairColour: { value: hair },
       beardColour: { value: beard },
@@ -74,6 +78,13 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       varying float bindFacing;
       varying vec2 vSurfaceUv;
       uniform vec4 motionState, kitStyle, look;
+      uniform float tracksuit;
+      // Tracksuit cover on the skin: 1 on the forearms, 2 on the legs.
+      float suitOn(vec3 b, float part, float hand){
+        if(tracksuit<.5||part>.5||hand>.5)return 0.;
+        if(abs(b.x)>.13&&b.y<.42&&b.y>-.09)return 1.;
+        return b.y<-.02&&abs(b.x)<.19?2.:0.;
+      }
     `;
     shader.vertexShader =
       varyings +
@@ -91,6 +102,13 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       float pulse=motionState.x+position.y*32.;
       float ripple=sin(pulse+position.x*21.)*.004+cos(pulse*1.36+position.z*47.)*.002;
       transformed+=objectNormal*cloth*ripple*(.18+motionState.y);
+      // Tracksuit sleeves and trousers sit a little off the skin and socks.
+      // Trousers hang loose from the shorts hem and narrow to the ankle;
+      // sleeves stay on the skin under the shirt's own short sleeve.
+      float suitPart=suitOn(position,part,detail.y);
+      float loose=mix(.01,.03,smoothstep(-.78,-.22,position.y));
+      float suit=suitPart<.5?tracksuit*step(2.5,part)*step(part,3.5)*.01:suitPart<1.5?.006*smoothstep(.27,.22,position.y):loose;
+      transformed+=objectNormal*suit;
     `,
       );
     shader.fragmentShader =
@@ -142,12 +160,19 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
         col=mix(col,kitColours[7],glove);
         skin=1.-glove;
         cloth=glove*.6;
+        float suit=suitOn(b,0.,vDetail.y);
+        if(suit>.5){
+          // Sleeves in the jacket colour with a trim cuff; trousers in the shorts colour.
+          col=suit<1.5?mix(kitColours[0],kitColours[2],step(b.y,-.05)):kitColours[3];
+          skin=0.;
+          cloth=1.;
+        }
       }else if(p<2.5){
         cloth=1.;
         float sleeve=step(.5,vDetail.y);
         col=p<1.5?mix(kitColours[0],kitColours[1],pattern(b,sleeve)):kitColours[3];
         // Collar and cuff bands in the trim colour.
-        float band=1.-smoothstep(.22,.28,vDetail.x);
+        float band=(1.-smoothstep(.22,.28,vDetail.x))*(1.-tracksuit*sleeve);
         if(p<1.5)col=mix(col,kitColours[2],band);
         if(p<1.5&&sleeve<.5&&abs(bindFacing)>.15){
           float front=step(0.,bindFacing);
@@ -158,7 +183,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
         }
       }else if(p<3.5){
         cloth=1.;
-        col=mix(kitColours[4],kitColours[2],1.-smoothstep(.5,.62,vDetail.x));
+        col=tracksuit>.5?kitColours[3]:mix(kitColours[4],kitColours[2],1.-smoothstep(.5,.62,vDetail.x));
       }else if(p<4.5){
         boot=1.;
         col=mix(kitColours[6],kitColours[5],step(.5,vDetail.x));
@@ -231,11 +256,13 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
     dress(person: MatchPlayer | undefined, profile: Identity, outfit: Outfit) {
       const cut = hairCut(textures, profile);
       const { shirt, trim, pattern, shorts, socks, keeper, official } = outfit;
-      const boot = official ? "#111111" : profile.boot;
+      // Staff wear plain dark trainers; players their own boots.
+      const boot = official || (outfit.tracksuit && !person) ? "#111111" : profile.boot;
       const sole = new T.Color(boot).getHSL({ h: 0, s: 0, l: 0 }).l > 0.55 ? "#1a1a1a" : "#f2f2f2";
       [shirt, trim, trim, shorts, socks, boot, sole, "#ecf0ea"].forEach((c, i) => colours[i].set(c));
       if (pattern === "plain") colours[1].set(shirt);
       style.set(PATTERNS.indexOf(pattern), Number(keeper), Number(official), Number(rain));
+      suit.value = Number(!!outfit.tracksuit);
       hair.set(profile.hair);
       beard.set(profile.beard);
       // The texture closest in brightness to the player's tone, tinted to it.

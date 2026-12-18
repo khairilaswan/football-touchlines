@@ -529,7 +529,9 @@ export function buildPlayers(
     }
   }
   // Geometries from previous camera distances may no longer be in the scene.
-  return { step, boots, centres, detail, geometries, geometry, models, profiles };
+  // The outfield kits, for the subs and staff on the touchline.
+  const outfield = outfits.map((side) => side.outfield);
+  return { step, boots, centres, detail, geometries, geometry, models, profiles, outfits: outfield };
 }
 
 const OFFICIAL: Outfit = {
