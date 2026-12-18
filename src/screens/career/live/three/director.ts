@@ -7,15 +7,21 @@ import type { Pulse } from "./atmosphere";
 import { coachPosition } from "./touchline";
 
 export type CameraMode = "broadcast" | "end" | "aerial" | "touchline" | "director" | "goalLine" | "follow";
-export type Angle = Exclude<CameraMode, "director"> | "dugout" | "crowd" | "portrait" | "procession" | "photo";
+export type Angle = Exclude<CameraMode, "director"> | "dugout" | "crowd" | "portrait" | "procession" | "photo" | "stadium_pan" | "huddle";
 export const introDuration = 10;
 export function selectAngle(
   mode: CameraMode,
   f: Pick<MatchFrame, "bm" | "L" | "viewFrame" | "fps">,
   pulse: Pulse,
-  opts: Pick<ViewOptions, "clip" | "offside" | "intro">,
+  opts: Pick<ViewOptions, "clip" | "offside" | "intro" | "introMode">,
   spectators = true,
 ): Angle {
+  if (opts.introMode === "stadium_pan") return "stadium_pan";
+  if (opts.introMode === "walkout" && opts.intro != null) {
+    if (opts.intro < 4) return "procession";
+    if (opts.intro < 7.4) return "photo";
+    return "huddle";
+  }
   if (mode !== "director") return mode;
   if (opts.offside && f.viewFrame >= opts.offside.pass - 0.5 * f.fps) return "aerial";
   if (opts.clip) {
@@ -94,6 +100,43 @@ export function lineUp(models: T.SkinnedMesh[], profiles: Identity[], L: number,
     mesh.boundingSphere!.center.copy(root.position);
   });
 }
+
+/** Pre-match team huddles in each side's own half before kick-off. */
+export function huddlePose(models: T.SkinnedMesh[], profiles: Identity[], L: number, W: number, t: number) {
+  models.forEach((mesh, i) => {
+    mesh.visible = i < 22 && !!profiles[i];
+    if (!mesh.visible) return;
+    const bones = mesh.skeleton.bones;
+    const [root, spine, head] = bones;
+    const n = i % 11;
+    const isHome = i < 11;
+    const cx = isHome ? L * 0.34 : L * 0.66;
+    const cz = W * 0.5;
+    const angle = (n / 11) * Math.PI * 2 + (isHome ? 0.2 : Math.PI + 0.2);
+    const radius = 1.95 + 0.05 * Math.sin(t * 3.8 + n);
+    const x = cx + Math.cos(angle) * radius;
+    const z = cz + Math.sin(angle) * radius;
+    // Face inward toward the centre of the huddle
+    const yaw = Math.atan2(cx - x, cz - z);
+    for (const bone of bones) if (bone !== bones[15]) bone.rotation.set(0, 0, 0);
+    const bob = 0.018 * Math.sin(t * 4.2 + n * 0.8);
+    root.position.set(x, (profiles[i].hips - 0.06 + bob) * root.scale.y, z);
+    root.rotation.set(0, yaw, 0, "YXZ");
+    spine.rotation.set(0.24, 0, 0);
+    head.rotation.set(-0.18, 0.08 * Math.sin(t * 2.4 + i), 0);
+    for (const j of [3, 9]) {
+      const d = j === 3 ? -1 : 1;
+      bones[j].rotation.set(-0.12, 0, 0.08 * d);
+      bones[j + 1].rotation.x = 0.22;
+      bones[j + 2].rotation.x = -0.1;
+      // Arms raised slightly onto neighbouring teammates' shoulders
+      bones[j + 3].rotation.set(-0.42, 0.15 * d, d * 0.92);
+      bones[j + 4].rotation.x = -0.35;
+    }
+    mesh.boundingSphere!.center.copy(root.position);
+  });
+}
+
 export function specialShot(
   camera: T.PerspectiveCamera,
   angle: Angle,
@@ -107,17 +150,29 @@ export function specialShot(
   const team = pulse.goal?.team ?? 0;
   const aim = new T.Vector3();
   let span = 6;
-  if (angle === "procession") {
+  if (angle === "stadium_pan") {
+    const t = opts.intro ?? 0;
+    const sweep = Math.sin(t * 0.24) * 14;
+    camera.position.set(L * 0.5 + sweep, 14.5 + Math.cos(t * 0.18) * 1.8, W + 22);
+    aim.set(L * 0.5 - sweep * 0.35, 1.8, W * 0.46);
+    span = 36;
+  } else if (angle === "procession") {
     const t = opts.intro ?? 0;
     camera.position.set(L / 2 - 2.9 + 0.4 * t, 1.45, W - 5.8 - t * 0.66);
     aim.set(L / 2, 1.04, W + 2.45 - t * 1.52);
     span = 6.15;
   } else if (angle === "photo") {
     const t = (opts.intro ?? 4) - 4;
-    const x = L / 2 + (t < 3 ? -4.85 : 4.85);
+    const x = L / 2 + (t < 1.7 ? -4.85 : 4.85);
     camera.position.set(x, 1.45, W + 1.2);
     aim.set(x, 0.8, W - 5.6);
     span = 5.83 - 0.09 * (t % 3);
+  } else if (angle === "huddle") {
+    const t = Math.max(0, (opts.intro ?? 7.4) - 7.4);
+    const orbit = Math.min(1, t / 3.2);
+    camera.position.set(L * 0.25 + orbit * L * 0.14, 7.2, W * 0.84 - orbit * 4);
+    aim.set(L * 0.46, 1.0, W * 0.5);
+    span = 22;
   } else if (angle === "dugout") {
     const { x, z } = coachPosition(L, W, team, time);
     camera.position.set(x - 1.2, 1.36, W - 4.1);

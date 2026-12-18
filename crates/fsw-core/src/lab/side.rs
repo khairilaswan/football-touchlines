@@ -768,6 +768,10 @@ pub fn build(pool: &Pool, career: Option<&Career>, side: &SideSetup, away: bool,
         pds: side.pds,
         ai: Default::default(),
         refused_orders: Vec::new(),
+        manager_name: None,
+        captain_id: None,
+        changes_in: Vec::new(),
+        changes_out: Vec::new(),
     };
 
     // The view.

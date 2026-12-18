@@ -515,6 +515,55 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
             mp
         })
         .collect();
+    let manager_name = if career.manages(club_id) {
+        super::roles::me(career)
+            .map(|w| crate::talk::name(world, career, w))
+            .or_else(|| career.profile.name())
+    } else {
+        club_manager.map(|m| m.person.full_name())
+    };
+    let captain_id = takers
+        .captain
+        .filter(|id| sheet_starters.iter().any(|p| p.id == *id))
+        .or_else(|| {
+            super::pds::captain_of(world, career, club_id)
+                .map(|(id, _)| id)
+                .filter(|id| sheet_starters.iter().any(|p| p.id == *id))
+        });
+    let (changes_in, changes_out) = career
+        .season
+        .fixtures
+        .iter()
+        .filter(|f| (f.home == club_id || f.away == club_id) && f.result.as_ref().is_some_and(|r| !r.players.is_empty()))
+        .max_by_key(|f| (f.date, f.id))
+        .map(|last_f| {
+            let last_side = u8::from(last_f.away == club_id);
+            let prev_ids: Vec<Id> = last_f
+                .result
+                .as_ref()
+                .unwrap()
+                .players
+                .iter()
+                .filter(|rp| rp.team() == last_side && rp.started())
+                .map(|rp| rp.id())
+                .collect();
+            if prev_ids.is_empty() {
+                return (Vec::new(), Vec::new());
+            }
+            let curr_ids: Vec<Id> = sheet_starters.iter().map(|p| p.id).collect();
+            let incoming: Vec<String> = sheet_starters
+                .iter()
+                .filter(|p| !prev_ids.contains(&p.id))
+                .map(|p| p.name.clone())
+                .collect();
+            let outgoing: Vec<String> = prev_ids
+                .iter()
+                .filter(|id| !curr_ids.contains(id))
+                .filter_map(|&id| world.player(id).map(|p| p.person.full_name()))
+                .collect();
+            (incoming, outgoing)
+        })
+        .unwrap_or_default();
     let kit = if away { &club.away_kit } else { &club.home_kit };
     TeamSheet {
         club_id,
@@ -543,6 +592,10 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
             .filter(|o| o.refuse != super::will::Refuse::SubReluctance)
             .map(|o| (o.player, o.instruction.to_string()))
             .collect(),
+        manager_name,
+        captain_id,
+        changes_in,
+        changes_out,
     }
 }
 
@@ -653,6 +706,7 @@ pub(crate) fn squad_sheet(
         }
     }
     let bench = auto.bench.iter().filter_map(|&id| by_id(id)).enumerate().map(|(i, p)| match_player(p, condition(career, p.id), 12 + i as u8)).collect();
+    let captain_id = tactic.takers.captain;
     let mut sheet = TeamSheet {
         club_id: who.2,
         name: who.0.to_string(),
@@ -676,6 +730,10 @@ pub(crate) fn squad_sheet(
         pds: Default::default(),
         ai,
         refused_orders: Vec::new(),
+        manager_name: None,
+        captain_id,
+        changes_in: Vec::new(),
+        changes_out: Vec::new(),
     };
     // Shirt numbers are the side's own: 1 upwards in squad order.
     for p in sheet.starters.iter_mut().chain(sheet.bench.iter_mut()) {

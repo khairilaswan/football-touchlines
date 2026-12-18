@@ -117,6 +117,9 @@ pub struct LiveStart {
     /// Short note explaining why the ground is buzzing (e.g. "Local derby", "Cup Final").
     #[serde(default)]
     pub atmosphere_note: Option<String>,
+    /// Assistant manager / tactical advisor name for pre-match team news notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_name: Option<String>,
 }
 
 /// Kicks off today's match for the player's club.
@@ -214,6 +217,11 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
             ("normal".to_string(), None)
         }
     };
+    let assistant_name = world
+        .club_staff(career.club_id)
+        .find(|s| s.role == crate::model::StaffRole::AssistantManager)
+        .or_else(|| super::tactics_lab::tactical_advisor(world, career.club_id).0)
+        .map(|s| s.person.full_name());
     let start = LiveStart {
         visuals: Some(prep.visuals(world, &fixture)),
         fixture_id: fixture.id,
@@ -240,6 +248,7 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
         presence: presence.clone(),
         atmosphere,
         atmosphere_note,
+        assistant_name,
     };
     Ok((
         LiveSession {

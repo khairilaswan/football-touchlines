@@ -6,7 +6,7 @@ import { useMatchView } from "./live/MatchView";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ConditionsStrip from "../../components/ConditionsStrip";
 import { api } from "../../api";
-import type { Catalogue, ConfrontView, Id, Incident, LiveSnapshot, LiveStart, MatchCommand, MatchEvent, Note, PeriodMark, PlayedMatch, TableView, TeamStats } from "../../types";
+import type { Catalogue, ConfrontView, Id, Incident, LiveSnapshot, LiveStart, MatchCommand, MatchDetails, MatchEvent, MatchTrack, Note, PeriodMark, PlayedMatch, TableView, TeamStats } from "../../types";
 import Tabs from "../../ui/Tabs";
 import { eventMinute, ink } from "./MatchScreen";
 import { resolveAwayKit } from "./live/kitColors";
@@ -70,13 +70,16 @@ import { info, loadWindows, saveWindows, type WinId, type WinOpts, type WinPref 
 import type { WhistleLog } from "./live/Whistle";
 import { pdsApi } from "../../pds/api";
 import { LiveStateIcons } from "../../pds/StateChips";
-import type { CatalogueEntry } from "../../pds/types";
+import type { CatalogueEntry, MatchdayOverview } from "../../pds/types";
 import { useCrowd } from "../../voice/useCrowd";
 import { motionReduced } from "../../ui/prefs";
 import { useBump } from "../../ui/motion";
 import { CompetitionLink } from "../../ui/GameNav";
 import { countActiveOverlays, shouldBufferMatchFrames } from "./live/matchUiHelpers";
 import PreMatchDressingRoom from "./live/PreMatchDressingRoom";
+import PreMatchBroadcastOverlay from "./live/PreMatchBroadcastOverlay";
+import { drawPreMatch2DCanvas } from "./live/preMatch2D";
+import { BROADCAST_AUTO_DURATION, WALKOUT_TOTAL_DURATION, type PreMatchStage } from "./live/preMatchSequence";
 
 const SPEEDS = [1, 2, 4, 8, 16, 32];
 
@@ -261,8 +264,42 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, []);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [talks, setTalks] = useState<Talks>(NO_TALKS);
-  // Before kick-off the manager can give a team talk; the match waits.
-  const [preMatch, setPreMatch] = useState(start.controls && atKickoff);
+  // Pre-match opening sequence: team_news -> dressing_room -> broadcast_lineups -> walkout -> live.
+  const [preStage, setPreStage] = useState<PreMatchStage>(start.controls && atKickoff ? "team_news" : "live");
+  const preMatch = preStage !== "live";
+  const showPreMatchCard = preStage === "team_news" || preStage === "dressing_room";
+  const inPreMatchBroadcast = preStage === "broadcast_lineups" || preStage === "walkout";
+  const [preDetails, setPreDetails] = useState<MatchDetails | null>(null);
+  const [prePds, setPrePds] = useState<MatchdayOverview | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api.matchDetails(start.fixture_id).then((d) => alive && setPreDetails(d)).catch(() => undefined);
+    pdsApi.matchday(start.fixture_id).then((m) => alive && setPrePds(m)).catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [start.fixture_id]);
+  const [preElapsed, setPreElapsed] = useState(0);
+  const preElapsedRef = useRef(0);
+  const kickOffNow = useCallback(() => {
+    setPreStage("live");
+    setTalks(NO_TALKS);
+    setPlaying(true);
+  }, []);
+  const enterBroadcastPreview = useCallback(() => {
+    preElapsedRef.current = 0;
+    setPreElapsed(0);
+    setPreStage("broadcast_lineups");
+  }, []);
+  const startWalkout = useCallback(() => {
+    if (motionReduced()) {
+      kickOffNow();
+      return;
+    }
+    preElapsedRef.current = 0;
+    setPreElapsed(0);
+    setPreStage("walkout");
+  }, [kickOffNow]);
   const [postTalks, setPostTalks] = useState<Talks>(NO_TALKS);
   const [whistleLog, setWhistleLog] = useState<WhistleLog>([]);
   const [fullTime, setFullTime] = useState(false);
@@ -585,25 +622,54 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   // rate; the rest of the screen (clock, score, banners) catches up about ten
   // times a second, and at once whenever something happens.
   const drawRef = useRef<() => void>(() => {});
-  const { layer, selector, stadium } = useMatchView(start, frameCount > 0 ? start : null, drawRef);
-  const introTime = useRef<number | undefined>(undefined);
+  const { layer, selector, stadium } = useMatchView(start, !showPreMatchCard ? start : null, drawRef);
+  // Single synthetic centre-spot frame so 3D stadium pan/walkout/huddle can render
+  // before `matchStep` buffers frame 1.
+  const preMatchTrack = useMemo<MatchTrack>(() => {
+    const arr = new Int16Array(Math.max(47, fl));
+    const cx = Math.round((start.pitch_length / 2) * 10);
+    const cy = Math.round((start.pitch_width / 2) * 10);
+    arr[0] = cx;
+    arr[1] = cy;
+    arr[2] = 0;
+    for (let i = 0; i < 22; i++) {
+      arr[3 + i * 2] = cx;
+      arr[3 + i * 2 + 1] = cy;
+    }
+    return { frames: arr };
+  }, [fl, start.pitch_length, start.pitch_width]);
   useEffect(() => {
-    if (!preMatch || stadium?.mode !== "director" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!inPreMatchBroadcast) return;
     const startTime = performance.now();
+    let pushedAt = startTime;
     let id = 0;
-    introTime.current = 0;
+    preElapsedRef.current = 0;
+    setPreElapsed(0);
+    const reduced = motionReduced();
     const tick = (now: number) => {
       const elapsed = (now - startTime) / 1000;
-      introTime.current = elapsed < 10 ? elapsed : undefined;
+      preElapsedRef.current = elapsed;
       drawRef.current();
-      if (introTime.current !== undefined) id = requestAnimationFrame(tick);
+      if (now - pushedAt >= SCREEN_MS) {
+        pushedAt = now;
+        setPreElapsed(elapsed);
+      }
+      if (preStage === "broadcast_lineups" && !reduced && elapsed >= BROADCAST_AUTO_DURATION) {
+        startWalkout();
+        return;
+      }
+      if (preStage === "walkout" && elapsed >= WALKOUT_TOTAL_DURATION) {
+        kickOffNow();
+        return;
+      }
+      id = requestAnimationFrame(tick);
     };
+    drawRef.current();
     id = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(id);
-      introTime.current = undefined;
     };
-  }, [stadium, preMatch]);
+  }, [inPreMatchBroadcast, preStage, stadium, startWalkout, kickOffNow]);
   const replayRef = useRef(0);
   const crossRef = useRef<(a: number, b: number) => boolean>(() => true);
   crossRef.current = (a, b) => {
@@ -822,14 +888,19 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       e.preventDefault();
       if (replay) {
         setReplay(null);
+      } else if (showPreMatchCard) {
+        return;
+      } else if (preStage === "broadcast_lineups") {
+        startWalkout();
+      } else if (preStage === "walkout") {
+        kickOffNow();
       } else {
-        setPreMatch(false);
         setPlaying((p) => !p);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dialog, winOpen, fullTime, ordering, momentsOpen, incident, ended, atBreak, replay]);
+  }, [dialog, winOpen, fullTime, ordering, momentsOpen, incident, ended, atBreak, replay, showPreMatchCard, preStage, startWalkout, kickOffNow]);
   // The crowd: follows events & notes as they appear on screen, scaled by away support share & atmosphere.
   const awayShare = start.attendance && start.attendance > 0 ? (start.away_attendance ?? 0) / start.attendance : 0.08;
   const atmoMult =
@@ -988,9 +1059,31 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     function draw() {
     const viewFrame = replay ? replayRef.current : frameRef.current;
     const c = canvas.current;
-    if (!c || !wrap.current || frameCount < 1) return;
+    if (!c || !wrap.current) return;
     const ctx = c.getContext("2d");
     if (!ctx) return;
+    if (inPreMatchBroadcast && (preStage === "broadcast_lineups" || preStage === "walkout")) {
+      if (stadium) {
+        const prePic = presentMatch(start, preMatchTrack, [], [], [], 0, officialsRef.current);
+        if (prePic) {
+          stadium.draw(ctx, prePic.sample, prePic.actors, [], {
+            width: box.w,
+            height: box.h,
+            names: "off",
+            side,
+            intro: preElapsedRef.current,
+            introMode: preStage === "broadcast_lineups" ? "stadium_pan" : "walkout",
+            hideBroadcastCard: true,
+          });
+        }
+        pitchHitsRef.current = [];
+        return;
+      }
+      drawPreMatch2DCanvas(ctx, c, box, start, preStage, preElapsedRef.current, scaleView);
+      pitchHitsRef.current = [];
+      return;
+    }
+    if (frameCount < 1) return;
     const L = start.pitch_length,
       W = start.pitch_width;
     const data = stream.frames;
@@ -1023,7 +1116,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const hits = stadium.draw(ctx, sample, cast, events, {
         width: box.w, height: box.h, names: nameMode, side, offside: replay?.offside,
         offsideView, tactics, blockLabels, trails, heat: replay ? null : liveHeatGrid,
-        intro: preMatch ? introTime.current : undefined, clip: replay ?? undefined, replaySpeed,
+        intro: undefined, clip: replay ?? undefined, replaySpeed,
         warming: replay ? undefined : shown.bench_prep?.filter((bp) => bp.warming !== null).map((bp) => bp.player),
         bubble, speech,
       });
@@ -1537,7 +1630,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       blockEase.current = null;
     }
     }
-  }, [stadium, stream, viewFrame, replay, replaySpeed, preMatch, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
+  }, [stadium, stream, viewFrame, replay, replaySpeed, preMatch, preStage, inPreMatchBroadcast, preMatchTrack, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];
@@ -2307,7 +2400,19 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             {score[0]} – {score[1]}
           </span>
           <span className="clock">
-            {ended ? "Full time" : preMatch ? "Pre-match" : atBreak ? "Break" : clock(periods, fps, frame)}
+            {ended
+              ? "Full time"
+              : preStage === "team_news"
+                ? "Team news"
+                : preStage === "dressing_room"
+                  ? "Dressing room"
+                  : preStage === "broadcast_lineups"
+                    ? "Pre-match"
+                    : preStage === "walkout"
+                      ? "Walkout"
+                      : atBreak
+                        ? "Break"
+                        : clock(periods, fps, frame)}
             {pens && pens.kind.type === "penalties" && ` · ${pens.kind.home}–${pens.kind.away} pens`}
           </span>
           <span className="score-xg" data-tip="Live Expected Goals (xG)">
@@ -2405,32 +2510,39 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             </div>
           )}
           <div ref={wrap} className="canvas-wrap">
-            {preMatch && !ended ? (
+            {showPreMatchCard && !ended && (preStage === "team_news" || preStage === "dressing_room") ? (
               <PreMatchDressingRoom
+                stage={preStage}
                 start={start}
+                snapshot={latest}
+                details={preDetails}
+                pds={prePds}
                 homeFormation={latest.formation[0]}
                 awayFormation={latest.formation[1]}
+                name={name}
                 talks={talks}
-                onOpenTalk={() => setDialog({ tab: "talk", notice: null, preselectOff: null, resume: false })}
-                onOpenTactics={() => setDialog({ tab: "tactics", notice: null, preselectOff: null, resume: false })}
-                onKickOff={() => {
-                  setPreMatch(false);
-                  setTalks(NO_TALKS);
-                  setPlaying(true);
+                onTalk={setTalks}
+                onSnapshot={(snap) => {
+                  snaps.current.push({ ...snap, frame: Math.max(snap.frame, frameRef.current) });
+                  setLatest(snap);
                 }}
+                onSelectStage={setPreStage}
+                onOpenTactics={() => setDialog({ tab: "tactics", notice: null, preselectOff: null, resume: false })}
+                onProceedToPreview={enterBroadcastPreview}
+                onSkipToKickOff={kickOffNow}
               />
             ) : (
               <>
                 {layer}
-                {frameCount < 1 ? (
+                {!inPreMatchBroadcast && frameCount < 1 ? (
                   <p className="muted">Kicking off…</p>
                 ) : (
                   <canvas
                     ref={canvas}
                     aria-label="Match view"
-                    style={{ cursor: start.controls && !ended && (stadium || cameraMode === "full") ? "pointer" : undefined }}
+                    style={{ cursor: !inPreMatchBroadcast && start.controls && !ended && (stadium || cameraMode === "full") ? "pointer" : undefined }}
                     onClick={(ev) => {
-                      if (!start.controls || ended || (!stadium && cameraMode !== "full")) return;
+                      if (inPreMatchBroadcast || !start.controls || ended || (!stadium && cameraMode !== "full")) return;
                       const el = canvas.current;
                       if (!el) return;
                       const rect = el.getBoundingClientRect();
@@ -2447,6 +2559,16 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                       }
                       if (best !== null) setOrdering(best);
                     }}
+                  />
+                )}
+                {inPreMatchBroadcast && !ended && (preStage === "broadcast_lineups" || preStage === "walkout") && (
+                  <PreMatchBroadcastOverlay
+                    stage={preStage}
+                    start={start}
+                    details={preDetails}
+                    elapsedSec={preElapsed}
+                    onStartWalkout={startWalkout}
+                    onSkipToKickOff={kickOffNow}
                   />
                 )}
               </>
@@ -2482,7 +2604,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 <span>{flash.sub}</span>
               </div>
             )}
-            {tickerPos !== "below" && tickerPos !== "hidden" && (
+            {!inPreMatchBroadcast && tickerPos !== "below" && tickerPos !== "hidden" && (
               <div className={`ticker-overlay pos-${tickerPos}`} aria-live="polite">
                 {lastLine ? (
                   <>
@@ -2495,7 +2617,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               </div>
             )}
           </div>
-          {tickerPos === "below" && (
+          {!inPreMatchBroadcast && tickerPos === "below" && (
             <div className={`ticker-line ${expanded ? "expanded-ticker" : ""}`} aria-live="polite">
               {expanded ? (
                 shownLines.length > 0 ? (
@@ -2517,7 +2639,13 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                   {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
                 </>
               ) : (
-                <span className="muted">{preMatch ? "Teams are in the dressing room ahead of kick-off." : "Waiting for kick-off."}</span>
+                <span className="muted">
+                  {preStage === "team_news"
+                    ? "Official team sheets are in ahead of kick-off."
+                    : preStage === "dressing_room"
+                      ? "Teams are in the dressing room ahead of kick-off."
+                      : "Waiting for kick-off."}
+                </span>
               )}
             </div>
           )}

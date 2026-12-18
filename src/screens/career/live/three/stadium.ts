@@ -1,4 +1,4 @@
-import { selectAngle, followSlot, lead, specialShot, lineUp, type Angle, type CameraMode } from "./director";
+import { selectAngle, followSlot, lead, specialShot, lineUp, huddlePose, type Angle, type CameraMode } from "./director";
 import { drawBroadcast } from "./television";
 export type { CameraMode } from "./director";
 import { matchPulse } from "./atmosphere";
@@ -358,7 +358,7 @@ export async function createStadium(
         const [minute, extra] = minuteParts(f.periods, f.fps, f.viewFrame);
         const pulse = matchPulse(events, f.viewFrame, f.fps, minute + extra);
         const angle = selectAngle(mode, f, pulse, opts, attendance?.attendance !== 0);
-        const intro = angle === "procession" || angle === "photo";
+        const intro = angle === "stadium_pan" || angle === "procession" || angle === "photo" || angle === "huddle";
         const cut = lastAngle !== angle;
         lastAngle = angle;
         const dt = (wasIntro && !intro) || last < 0 || time < last || time - last > 0.7 || flip !== f.flip ? -1 : time - last;
@@ -401,7 +401,15 @@ export async function createStadium(
         ctx.setTransform(hudRatio, 0, 0, hudRatio, 0, 0);
         sun(time, f.bm, f.bym);
         players.step(f, actors, events, dt);
-        if (intro) lineUp(players.models, players.profiles, L, W, opts.intro!);
+        if (angle === "stadium_pan") {
+          players.models.forEach((m) => {
+            m.visible = false;
+          });
+        } else if (angle === "huddle") {
+          huddlePose(players.models, players.profiles, L, W, Math.max(0, (opts.intro ?? 7.4) - 7.4));
+        } else if (intro) {
+          lineUp(players.models, players.profiles, L, W, opts.intro!);
+        }
         wasIntro = intro;
         const special = specialShot(camera, angle, f, opts, pulse, players.models);
         const focusDistance = special ?? follow(angle, f, width / height, cut ? -1 : dt, mode === "director", opts);

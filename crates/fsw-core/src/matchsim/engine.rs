@@ -7454,6 +7454,10 @@ mod tests {
             pds: Default::default(),
             ai: Default::default(),
             refused_orders: vec![],
+            manager_name: None,
+            captain_id: None,
+            changes_in: vec![],
+            changes_out: vec![],
         }
     }
 

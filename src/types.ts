@@ -1167,6 +1167,10 @@ export interface TeamSheet {
   plans: SlotPlan[];
   takers: SetPieceTakers;
   match_plan?: MatchPlan;
+  manager_name?: string;
+  captain_id?: Id;
+  changes_in?: string[];
+  changes_out?: string[];
 }
 
 export type EventKind =
@@ -2930,6 +2934,7 @@ export interface LiveStart {
   /** Match atmosphere intensity: "normal" | "heated" | "electric" | "cauldron". */
   atmosphere?: string;
   atmosphere_note?: string | null;
+  assistant_name?: string | null;
 }
 
 export type MatchdayPresence =

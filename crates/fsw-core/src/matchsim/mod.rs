@@ -209,6 +209,18 @@ pub struct TeamSheet {
     /// Tactical instructions refused by starters before kick-off (`(player_id, label)`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused_orders: Vec<(Id, String)>,
+    /// Head coach / manager display name for pre-match team news and broadcast graphics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manager_name: Option<String>,
+    /// Matchday on-pitch captain player id, when designated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captain_id: Option<Id>,
+    /// Starter names brought into the XI compared to the club's previous match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes_in: Vec<String>,
+    /// Starter names dropped from the XI compared to the club's previous match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes_out: Vec<String>,
 }
 
 /// How an AI manager reads and adapts during a live match.

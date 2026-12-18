@@ -122,6 +122,10 @@ test("offside review overrides the clip editor and manual camera choices stay fi
   assert.equal(selectAngle("director", f, p, { intro: 0 }), "procession");
   assert.equal(selectAngle("director", f, p, { intro: 7 }), "photo");
   assert.equal(selectAngle("director", f, p, { intro: 10 }), "broadcast");
+  assert.equal(selectAngle("broadcast", f, p, { introMode: "stadium_pan", intro: 2 }), "stadium_pan");
+  assert.equal(selectAngle("broadcast", f, p, { introMode: "walkout", intro: 1.5 }), "procession");
+  assert.equal(selectAngle("broadcast", f, p, { introMode: "walkout", intro: 5.5 }), "photo");
+  assert.equal(selectAngle("broadcast", f, p, { introMode: "walkout", intro: 8.5 }), "huddle");
 });
 test("predictive pan ignores resets, bounds the lead and never looks ahead", () => {
   const f = {

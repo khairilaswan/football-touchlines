@@ -2967,6 +2967,10 @@ impl Default for TeamSheet {
             pds: Default::default(),
             ai: Default::default(),
             refused_orders: Vec::new(),
+            manager_name: None,
+            captain_id: None,
+            changes_in: Vec::new(),
+            changes_out: Vec::new(),
         }
     }
 }

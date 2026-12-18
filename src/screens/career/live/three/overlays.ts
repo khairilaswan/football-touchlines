@@ -11,6 +11,10 @@ export type ViewOptions = {
   clip?: { from: number; to: number; label?: string };
   recorded?: boolean;
   intro?: number;
+  /** Pre-match broadcast sequence override: empty stadium pan or full walkout + huddle. */
+  introMode?: "stadium_pan" | "walkout";
+  /** Hide the 2D canvas TV lower-third when the V4 HTML broadcast overlay is active. */
+  hideBroadcastCard?: boolean;
   replaySpeed?: number;
   width: number;
   height: number;

@@ -65,7 +65,11 @@ export function drawBroadcast(
     g.font = `800 ${size}px "Segoe UI",Arial,sans-serif`;
     g.fillText(s, x, y, max);
   };
-  const intro = angle === "procession" || angle === "photo";
+  const intro = angle === "stadium_pan" || angle === "procession" || angle === "photo" || angle === "huddle";
+  if (opts.hideBroadcastCard) {
+    g.restore();
+    return;
+  }
   if (!intro) {
     const x = 16,
       y = 16;
