@@ -1,0 +1,160 @@
+/// <reference types="vite/client" />
+import * as T from "three";
+import type { Identity } from "./identity";
+
+// The match athlete built from MakeHuman by tools/makehuman (see its README).
+// One vertex buffer holds the body, kit, boots, eyes, brows and every hair
+// style; each detail level is an index list into it. A player's geometry
+// indexes only the hair style they wear, so the other styles cost nothing.
+
+/** What `part` holds for each vertex. Hair styles are HAIR + style index. */
+export const PART = { skin: 0, shirt: 1, shorts: 2, socks: 3, boots: 4, eyes: 5, brows: 6, hair: 10 } as const;
+
+export interface AthleteMeta {
+  /** Rig bind pose: [parent, x, y, z] per bone, like athlete.ts. */
+  config: [number, number, number, number][];
+  count: number;
+  hairStyles: string[];
+  morphStep: number;
+  /** Mean linear colour of each skin texture, light to dark. */
+  skins: [number, number, number][];
+  /** Mean brightness of each features atlas slot: eyes, brows, then hair styles. */
+  features: number[];
+  /** Pelvis-relative mouth height, front of the face, nose height. */
+  face: [number, number, number];
+  height: number;
+  position: number;
+  normal: number;
+  uv: number;
+  skinIndex: number;
+  skinWeight: number;
+  part: number;
+  detail: number;
+  morphs: { name: string; offset: number }[];
+  levels: { offset: number; count: number }[];
+}
+
+export interface AthleteArt {
+  meta: AthleteMeta;
+  /** One geometry per detail level and hair style (-1 for none), shared by every player. */
+  geometry(level: number, hair: number): T.BufferGeometry;
+  geometries: Map<number, T.BufferGeometry>;
+  features: T.Texture;
+  skins: T.Texture[];
+}
+
+/** Build the shared attributes and the per-level index lists from the asset. */
+export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
+  const n = meta.count;
+  const attributes: Record<string, T.BufferAttribute> = {
+    position: new T.BufferAttribute(new Float32Array(bin, meta.position, n * 3), 3),
+    normal: new T.BufferAttribute(new Int8Array(bin, meta.normal, n * 3), 3, true),
+    uv: new T.BufferAttribute(new Float32Array(bin, meta.uv, n * 2), 2),
+    skinIndex: new T.BufferAttribute(new Uint8Array(bin, meta.skinIndex, n * 4), 4),
+    skinWeight: new T.BufferAttribute(new Uint8Array(bin, meta.skinWeight, n * 4), 4, true),
+    part: new T.BufferAttribute(new Uint8Array(bin, meta.part, n), 1),
+    detail: new T.BufferAttribute(new Uint8Array(bin, meta.detail, n * 4), 4, true),
+  };
+  const morphs = meta.morphs.map(({ name, offset }) => {
+    const raw = new Int16Array(bin, offset, n * 3);
+    const delta = new Float32Array(n * 3);
+    for (let i = 0; i < delta.length; i++) delta[i] = raw[i] * meta.morphStep;
+    const attribute = new T.BufferAttribute(delta, 3);
+    attribute.name = name;
+    return attribute;
+  });
+  const part = attributes.part.array as Uint8Array;
+  // Per level: the indices of everything but hair, and of each hair style.
+  const levels = meta.levels.map(({ offset, count }) => {
+    const all = new Uint32Array(bin, offset, count);
+    const body: number[] = [];
+    const hair: number[][] = meta.hairStyles.map(() => []);
+    for (let t = 0; t < count; t += 3) {
+      const p = part[all[t]];
+      const into = p >= PART.hair ? hair[p - PART.hair] : body;
+      into.push(all[t], all[t + 1], all[t + 2]);
+    }
+    return { body, hair };
+  });
+  const geometries = new Map<number, T.BufferGeometry>();
+  let bounds: T.Sphere | undefined;
+  function geometry(level: number, hair: number) {
+    const l = T.MathUtils.clamp(level, 0, levels.length - 1);
+    const h = hair >= 0 && hair < meta.hairStyles.length ? hair : -1;
+    const key = l * 16 + h + 1;
+    let g = geometries.get(key);
+    if (!g) {
+      g = new T.BufferGeometry();
+      for (const [name, attribute] of Object.entries(attributes)) g.setAttribute(name, attribute);
+      g.morphAttributes.position = morphs;
+      g.morphTargetsRelative = true;
+      const { body, hair: styles } = levels[l];
+      const index = h < 0 ? body : body.concat(styles[h]);
+      g.setIndex(n < 65536 ? new T.Uint16BufferAttribute(index, 1) : new T.Uint32BufferAttribute(index, 1));
+      // Every player shares one bounding sphere, set per mesh in players.ts.
+      bounds ??= new T.Sphere(new T.Vector3(0, 0, 0), 1.2);
+      g.boundingSphere = bounds;
+      geometries.set(key, g);
+    }
+    return g;
+  }
+  return { geometry, geometries };
+}
+
+async function image(url: URL, signal: AbortSignal) {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error("Missing athlete texture " + url.pathname);
+  const bitmap = await createImageBitmap(await response.blob(), { imageOrientation: "flipY" });
+  const texture = new T.Texture(bitmap as unknown as HTMLImageElement);
+  texture.flipY = false;
+  texture.colorSpace = T.SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** Load the MakeHuman athlete; reject (and let the caller fall back to the code body) on any failure. */
+export async function loadAthlete(signal: AbortSignal): Promise<AthleteArt> {
+  const base = "./maps/athlete/";
+  const [meta, bin] = await Promise.all([
+    fetch(new URL(base + "athlete.json", import.meta.url), { signal }).then((r) => {
+      if (!r.ok) throw new Error("Missing athlete.json");
+      return r.json() as Promise<AthleteMeta>;
+    }),
+    fetch(new URL(base + "athlete.bin", import.meta.url), { signal }).then((r) => {
+      if (!r.ok) throw new Error("Missing athlete.bin");
+      return r.arrayBuffer();
+    }),
+  ]);
+  const skinUrls = [
+    new URL("./maps/athlete/skin0.webp", import.meta.url),
+    new URL("./maps/athlete/skin1.webp", import.meta.url),
+    new URL("./maps/athlete/skin2.webp", import.meta.url),
+    new URL("./maps/athlete/skin3.webp", import.meta.url),
+    new URL("./maps/athlete/skin4.webp", import.meta.url),
+    new URL("./maps/athlete/skin5.webp", import.meta.url),
+  ].slice(0, meta.skins.length);
+  const [features, ...skins] = await Promise.all(
+    [new URL("./maps/athlete/features.webp", import.meta.url), ...skinUrls].map((url) => image(url, signal)),
+  );
+  return { meta, features, skins, ...parseAthlete(meta, bin) };
+}
+
+/** Which MakeHuman hair style a player wears (-1: none) and how much of
+ * the scalp is painted in the hair colour (buzz cuts, cornrows, under hair). */
+export function hairCut(styles: string[], p: Identity) {
+  const a = p.a;
+  const style = (a.hair_style ?? "").toLowerCase();
+  const pick = (name: string) => ({ style: styles.indexOf(name), scalp: 0.9 });
+  if (p.shaved) return { style: -1, scalp: 0.16 };
+  if (p.buzz || /cornrow/.test(style)) return { style: -1, scalp: /cornrow/.test(style) ? 1 : 0.8 };
+  if (/braid|dread|locs|plait|twist/.test(style)) return pick("braid01");
+  if (/afro/.test(style) || (p.curl >= 1 && p.long <= 0.3)) return pick("afro01");
+  if ((/pony|bun|tied/.test(style) || a.hair_accessory === "hair_tie") && p.long > 0) return pick("ponytail01");
+  if (/pony|bun|tied/.test(style)) return pick("ponytail01");
+  if (p.long >= 0.76 || /long/.test(style)) return pick("long01");
+  if (/quiff|slick|pompadour|comb|parting/.test(style)) return pick("short04");
+  if (/curtain|mullet|headband|bowl|mop|shaggy/.test(style) || p.long >= 0.3) return pick("short03");
+  if (/curl|messy|textured|spiky|mohawk|tousled/.test(style) || p.curl >= 0.8) return pick("short01");
+  return pick("short02");
+}

@@ -199,9 +199,10 @@ const bonesByName = [
   "left_toes",
   "tie",
 ];
-export function skeleton() {
-  const bones = config.map(() => new T.Bone());
-  config.forEach(([parent, x, y, z], i) => {
+/** The match rig in its bind pose; `bind` replaces the offsets (the MakeHuman body has its own). */
+export function skeleton(bind: readonly (readonly number[])[] = config) {
+  const bones = bind.map(() => new T.Bone());
+  bind.forEach(([parent, x, y, z], i) => {
     bones[i].name = bonesByName[i];
     bones[i].position.set(x, y, z);
     if (parent >= 0) bones[parent].add(bones[i]);

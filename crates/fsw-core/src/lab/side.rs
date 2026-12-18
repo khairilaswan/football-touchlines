@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::career::view::{FitCandidate, OpponentPlayer, OpponentView, SlotFit, TacticView};
-use crate::career::{sheets, Career};
-use crate::matchsim::{Drill, MatchPlayer, SidePds, StateTag, TeamSheet};
-use crate::model::{Attributes, Foot, Id, Player, PlayerTrait, Position, World};
+use crate::career::{kit_design, sheets, Career};
+use crate::matchsim::{Drill, MatchPlayer, SheetKit, SidePds, StateTag, TeamSheet};
+use crate::model::{crest_seed32, Attributes, Foot, Id, Player, PlayerTrait, Position, World};
 use crate::tactics::{self, roles, Instructions, Slot, SlotPlan, Tactic, FORMATIONS};
 
 /// Ids from here up are lab-only players (synthetic sides and copies). They
@@ -751,6 +751,11 @@ pub fn build(pool: &Pool, career: Option<&Career>, side: &SideSetup, away: bool,
         short_name: short_name.clone(),
         kit_primary: kit.0.clone(),
         kit_secondary: kit.1.clone(),
+        kit: side
+            .club_id()
+            .and_then(|c| world.club(c))
+            .map(|c| SheetKit::of(if away { &c.away_kit } else { &c.home_kit }, &kit_design::keeper(c), crest_seed32(c.crest_seed)))
+            .unwrap_or_default(),
         formation: tactic.formation.clone(),
         instructions: tactic.instructions.clone(),
         slots: sheet_slots,

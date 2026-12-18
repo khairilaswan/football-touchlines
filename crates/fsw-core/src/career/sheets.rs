@@ -1,8 +1,9 @@
 //! Turning a club's squad and tactic into a team sheet for a match.
 
-use crate::matchsim::{MatchPlayer, TeamSheet};
+use super::kit_design;
+use crate::matchsim::{MatchPlayer, SheetKit, TeamSheet};
 use crate::model::{DefensiveApproach, Mentality, Pressing};
-use crate::model::{Id, Player, Position, World};
+use crate::model::{crest_seed32, Id, Player, Position, World};
 use crate::tactics::roles::{default_role, role_rating};
 use crate::tactics::{
     ai_plan, auto_select_slots, styles, Amount, DefendZone, Instructions, MarkingScheme, OppInstruction, PressZone, ShowFoot, SlotPlan, Tactic,
@@ -522,6 +523,7 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
         short_name: club.short_name.clone(),
         kit_primary: kit.primary.clone(),
         kit_secondary: kit.secondary.clone(),
+        kit: SheetKit::of(kit, &kit_design::keeper(club), crest_seed32(club.crest_seed)),
         formation,
         instructions: tactic.instructions,
         slots: sheet_slots,
@@ -659,6 +661,7 @@ pub(crate) fn squad_sheet(
         short_name: who.1.to_string(),
         kit_primary: kit.0.to_string(),
         kit_secondary: kit.1.to_string(),
+        kit: Default::default(),
         formation: tactic.formation.clone(),
         instructions: tactic.instructions,
         slots: sheet_slots,

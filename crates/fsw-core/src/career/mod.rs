@@ -68,7 +68,7 @@ use serde::{Deserialize, Serialize};
 use crate::par::profile::span;
 
 use crate::date::Date;
-use crate::matchsim::{self, EventKind, MatchConditions, MatchOutcome, TeamSheet, Weather};
+use crate::matchsim::{self, EventKind, MatchConditions, MatchOutcome, SheetKit, TeamSheet, Weather};
 use crate::model::{CompetitionKind, Id, StaffRole, World};
 use crate::pack::Pack;
 use crate::rng::{hash_str, Rng};
@@ -1601,9 +1601,10 @@ fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -
     // Prevent kit clashes (e.g. red home vs red away) by switching the away
     // side to their home kit, third kit, or a high-contrast fallback.
     if let Some(away_club) = world.club(fixture.away) {
-        let (ap, as_) = kit_design::resolve_away_kit(&home.kit_primary, away_club);
-        away.kit_primary = ap;
-        away.kit_secondary = as_;
+        let worn = kit_design::resolve_away(&home.kit_primary, away_club);
+        away.kit = SheetKit::of(&worn, &kit_design::keeper(away_club), away.kit.crest);
+        away.kit_primary = worn.primary;
+        away.kit_secondary = worn.secondary;
     }
     for (sheet, opp) in [(&mut home, fixture.away), (&mut away, fixture.home)] {
         // The analyst's report and the physio's fragile returns.
@@ -2950,6 +2951,7 @@ impl Default for TeamSheet {
             short_name: String::new(),
             kit_primary: String::new(),
             kit_secondary: String::new(),
+            kit: Default::default(),
             formation: "4-4-2".into(),
             instructions: crate::tactics::Instructions::balanced(),
             slots: Vec::new(),
