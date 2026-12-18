@@ -1166,6 +1166,17 @@ enum Ball {
     Dead,
 }
 
+/// A ball arriving at a player's feet from a team-mate, as he weighs
+/// playing it on first time (`first_time_look`): the chance his touch would
+/// not kill it, the chance a touch that is not clean gets away from him, and
+/// the seconds controlling it costs before he can play.
+#[derive(Clone, Copy, Debug)]
+struct FirstLook {
+    miss: f32,
+    loose: f32,
+    wait: f32,
+}
+
 struct Engine {
     #[cfg(test)]
     movement_steps: u32,
@@ -1241,6 +1252,9 @@ struct Engine {
     shot_free_kick: bool,
     first_time: bool,
     first_time_pass: bool,
+    /// Set while a player weighs playing an arriving ball first time.
+    first_look: Option<FirstLook>,
+    first_look_played: bool,
     /// The foot the next kick is struck with, once drawn (for the replay).
     strike_left: Option<bool>,
     last_touch: usize,
@@ -1559,6 +1573,8 @@ impl Engine {
             shot_free_kick: false,
             first_time: false,
             first_time_pass: false,
+            first_look: None,
+            first_look_played: false,
             strike_left: None,
             last_touch: 0,
             possession_team: 0,
@@ -1662,6 +1678,18 @@ impl Engine {
     }
 
     // ----- geometry helpers -------------------------------------------------
+
+    /// How deep a midfielder dropping in to build can stand, as a fraction
+    /// of the pitch from his own goal line: outside the box and a short
+    /// pass in front of his keeper, so he takes the ball off him instead of
+    /// standing on him. With the keeper stepping up to build (10.5 m out,
+    /// as in `shape_target`) that is about 19 m.
+    pub(super) fn drop_floor(&self, team: usize) -> f32 {
+        let l = self.length().max(1.0);
+        let ball_frac = self.to_frac(team, self.bx);
+        let keeper = if self.instr(team).advanced.keeper_in_build_up && ball_frac < 0.4 { 10.5 } else { 4.0 };
+        (16.5 / l).max((keeper + 8.5) / l)
+    }
 
     fn length(&self) -> f32 {
         self.cond.pitch_length
@@ -2319,6 +2347,9 @@ impl Engine {
 
     fn decide(&mut self, c: usize) {
         let team = self.agents[c].team;
+        // Weighing an arriving ball first time: only a pass can be played
+        // off it, against controlling it (`first_time_look`).
+        let fl = self.first_look;
         let p = self.pos(c);
         let instr = self.instr(team).clone();
         let mentality = f32::from(instr.mentality) / 100.0;
@@ -2494,6 +2525,9 @@ impl Engine {
             self.rng = rng;
             q
         };
+        // Controlling an arriving ball, his touch may not kill it, and a
+        // touch that is not clean can get away from him.
+        let keep = keep * (1.0 - fl.map_or(0.0, |f| (f.miss * f.loose).min(1.0)));
         let lost = 1.0 - keep;
         let mut hold = (self.threat(team, hold_spot) * kept_worth + KEEP_VALUE) * (1.0 - 0.7 * lost)
             - 0.5 * lost * (self.threat(1 - team, p) + POSS_WORTH() * own_worth);
@@ -2521,7 +2555,7 @@ impl Engine {
         // Shoot.
         let goal = self.goal_centre(team);
         let d_goal = dist(p, goal);
-        if d_goal < 33.0 && !is_gk && !dead && self.clock >= self.no_shot_until {
+        if d_goal < 33.0 && !is_gk && !dead && fl.is_none() && self.clock >= self.no_shot_until {
             let xg = {
                 let real = self.chance_at(team, p, self.pressure(c, 2.0));
                 let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
@@ -2574,7 +2608,7 @@ impl Engine {
             Patience::WorkIntoBox => 0.83,
             Patience::Standard => 0.75,
         } + b.cross_from;
-        if frac > cross_from && wide && !is_gk && !throw {
+        if frac > cross_from && wide && !is_gk && !throw && fl.is_none() {
             let in_box = self.on_pitch(team).into_iter().filter(|&i| i != c && dist(self.pos(i), goal) < 18.0).count() as f32;
             // How well he will put it in, as he reads it.
             let delivery = {
@@ -2624,7 +2658,14 @@ impl Engine {
         let mates = self.on_pitch(team);
         let mut pass_options: Vec<(f32, usize)> = Vec::new();
         let mid_y = self.width() / 2.0;
-        for &m in &mates {
+        // Weighing a ball first time, each pass is looked at twice: played
+        // off the arriving ball now (round 0), and played once he has it
+        // under control, with the men closing in meanwhile (round 1). The
+        // second is part of what controlling it is worth.
+        let later = fl.map(|f| self.pass_odds_after(c, f.wait));
+        let rounds: Vec<(u8, usize)> = (0..if fl.is_some() { 2 } else { 1 }).flat_map(|r| mates.iter().map(move |&m| (r, m))).collect();
+        let mut wait_best = f32::NEG_INFINITY;
+        for &(round, m) in &rounds {
             if m == c {
                 continue;
             }
@@ -2635,9 +2676,16 @@ impl Engine {
             }
             // The chance it arrives, as he reads it.
             let ps = {
-                let real = self.pass_success(c, m, target).0;
+                let real = match (fl, &later) {
+                    // Controlled first, the pass waits on the touch too.
+                    (Some(f), Some(odds)) if round == 1 => odds[m] * (1.0 - (f.miss * f.loose).min(1.0)),
+                    // Off the arriving ball it goes astray as often as his
+                    // touch would fail to kill it.
+                    (Some(f), _) => self.pass_success(c, m, target).0 * (1.0 - f.miss),
+                    _ => self.pass_success(c, m, target).0,
+                };
                 let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
-                let seen = misread(&mut rng, real, 3, m);
+                let seen = misread(&mut rng, real, 3 + 3 * round, m);
                 self.rng = rng;
                 seen
             };
@@ -2806,7 +2854,15 @@ impl Engine {
             if u > 0.0 {
                 u *= self.read_pass(c, m, target, vision, decisions) * self.pds_behavior(c).pass_mult;
             }
+            if round == 1 {
+                wait_best = wait_best.max(u);
+                continue;
+            }
             pass_options.push((u, m));
+        }
+        if fl.is_some() {
+            // Controlling it keeps the ball and the pass he could play next.
+            consider(wait_best, 0, c, &mut best);
         }
         // Every option is seen through the same haze (each read with its
         // own error on its odds), and the player goes with whatever looks
@@ -2826,7 +2882,7 @@ impl Engine {
         // one way or the other, and so does his temperament (a no-nonsense
         // defender has little composure on the ball and clears more).
         let in_own_box = self.in_box(team, p);
-        if !is_gk && !dead && !throw && (in_own_box || (frac < 0.25 && closing > 0.4)) {
+        if !is_gk && !dead && !throw && fl.is_none() && (in_own_box || (frac < 0.25 && closing > 0.4)) {
             let dir = if team == 0 { 1.0 } else { -1.0 };
             let w = self.width();
             let land = ((p.0 + dir * 40.0).clamp(1.0, self.length() - 1.0), if p.1 < w / 2.0 { w * 0.25 } else { w * 0.75 });
@@ -2852,7 +2908,7 @@ impl Engine {
         }
 
         // Dribble forward.
-        if !is_gk && !dead {
+        if !is_gk && !dead && fl.is_none() {
             // Carry towards goal; cutting inside or down the line on request.
             let lean = (0.15 + 0.3 * b.cut_inside).clamp(-0.4, 0.6);
             let dir_x = if team == 0 { 1.0 } else { -1.0 };
@@ -2973,6 +3029,23 @@ impl Engine {
             }
         }
 
+        if fl.is_some() {
+            // First time, or he controls it and the play goes on as usual.
+            if best.1 == 3 {
+                if !is_gk && frac >= 0.60 {
+                    self.record_decision(c, best.1, best.2, foot);
+                }
+                self.settle_kick(Some(c));
+                self.last_touch = c;
+                self.record_touch(c);
+                self.possession_team = team;
+                self.first_time_pass = true;
+                count(34);
+                self.pass(c, best.2);
+                self.first_look_played = true;
+            }
+            return;
+        }
         let tempo = f32::from(instr.tempo) / 100.0;
         let gk_clears = if short_gk { self.pressure(c, 6.0) > 0.8 } else { self.pressure(c, 12.0) > 0.3 };
         if is_gk && gk_clears && best.1 == 3 && dist(p, self.pos(best.2)) < 30.0 {
@@ -3997,7 +4070,7 @@ impl Engine {
                 }
             }
             if dropping {
-                fx = 0.17 + (ball_frac - 0.5) * 0.3;
+                fx = (0.17 + (ball_frac - 0.5) * 0.3).max(self.drop_floor(team));
                 runs = 0.0;
             }
             if b.weak_side && (slot.y - 0.5) * (ball_yfrac - 0.5) < 0.0 && (ball_yfrac - 0.5).abs() > 0.15 {

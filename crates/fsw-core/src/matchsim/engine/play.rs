@@ -1127,7 +1127,7 @@ impl Engine {
 
     /// Books the result of the last kick once somebody plays the ball
     /// (`by`), or it goes dead (`None`).
-    fn settle_kick(&mut self, by: Option<usize>) {
+    pub(super) fn settle_kick(&mut self, by: Option<usize>) {
         let k = self.kick;
         if k.settled {
             return;
@@ -2014,6 +2014,36 @@ impl Engine {
         self.place_for_restart();
     }
 
+    /// How likely `i` is to fail to kill the ball `b` arriving `d` metres
+    /// from him, and how likely a touch that is not clean gets away from
+    /// him. How hard the ball is to kill: its pace onto him (a firm pass is
+    /// easy for a professional, a fizzed one is not), whether he has it in
+    /// front of him or it comes across him or over his shoulder, and its
+    /// height. The same odds price a first-time pass, which has to meet the
+    /// same ball (`first_time_look`).
+    pub(super) fn touch_risk(&self, i: usize, b: &BallBody, d: f32) -> (f32, f32) {
+        let a = &self.agents[i];
+        let rel = ((b.vx - a.vx).powi(2) + (b.vy - a.vy).powi(2)).sqrt();
+        let skill = 0.7 * self.attr(i, |x| x.first_touch) + 0.3 * self.attr_or(i, |x| x.technique, |x| x.first_touch);
+        let bs = b.vx.hypot(b.vy);
+        let facing = if bs > 0.5 { (-(b.vx * a.hx + b.vy * a.hy) / bs).clamp(-1.0, 1.0) } else { 1.0 };
+        let pace = (rel / 18.0).powi(2).min(2.5);
+        let awkward = TOUCH_AWKWARD() * (1.0 - facing) * 0.5 * (0.5 + pace);
+        let pressed = self.marked_pressure(i, 2.0).min(2.0);
+        // Met at a stretch, a leg out, it is a poke more than a touch.
+        let stretch = ((d - BODY_REACH()) / (CONTROL_REACH() - BODY_REACH())).clamp(0.0, 1.0);
+        let mut miss = TOUCH_ERROR() * (1.0 - skill) * (pace + awkward) + 0.05 * pressed + 0.12 * (b.z / HEAD_LOW()) + TOUCH_STRETCH() * stretch;
+        // Now and then it comes onto his weaker foot.
+        miss *= self.foot_cost(i);
+        if matches!(self.cond.weather, Weather::Rain | Weather::Snow) {
+            miss += 0.03;
+        }
+        // A bobbly or heavy pitch makes the ball harder to kill.
+        miss += PITCH_TOUCH() * self.pitch_gap();
+        let loose = (TOUCH_LOOSE() + 0.35 * pressed + 0.4 * (b.z / HEAD_LOW()) + LOOSE_STRETCH() * stretch).clamp(0.0, 1.0);
+        (miss, loose)
+    }
+
     /// A player gets something on a ball on the ground or below head height.
     fn touch(&mut self, i: usize, d: f32) -> bool {
         let team = self.agents[i].team;
@@ -2077,38 +2107,20 @@ impl Engine {
                 return true;
             }
         }
-        // A first-time / one-touch pass on a crisp teammate ground ball.
+        // A first-time pass on a team-mate's ground ball: a choice he makes
+        // as it arrives, against controlling it first (`first_time_look`).
         if !theirs
             && k.kicker != i
             && matches!(k.kind, KickKind::Pass | KickKind::Touch)
             && self.agents[i].slot.position != GK
             && b.z < 0.72
-            && self.try_one_touch_pass(i, b.vx, b.vy)
+            && self.first_time_look(i, &b, d)
         {
             return true;
         }
         let a = &self.agents[i];
         let rel = ((b.vx - a.vx).powi(2) + (b.vy - a.vy).powi(2)).sqrt();
-        let skill = 0.7 * self.attr(i, |x| x.first_touch) + 0.3 * self.attr_or(i, |x| x.technique, |x| x.first_touch);
-        // How hard the ball is to kill: its pace onto him (a firm pass is
-        // easy for a professional, a fizzed one is not), whether he has it
-        // in front of him or it comes across him or over his shoulder, and
-        // its height.
-        let bs = b.vx.hypot(b.vy);
-        let facing = if bs > 0.5 { (-(b.vx * a.hx + b.vy * a.hy) / bs).clamp(-1.0, 1.0) } else { 1.0 };
-        let pace = (rel / 18.0).powi(2).min(2.5);
-        let awkward = TOUCH_AWKWARD() * (1.0 - facing) * 0.5 * (0.5 + pace);
-        let pressed = self.marked_pressure(i, 2.0).min(2.0);
-        // Met at a stretch, a leg out, it is a poke more than a touch.
-        let stretch = ((d - BODY_REACH()) / (CONTROL_REACH() - BODY_REACH())).clamp(0.0, 1.0);
-        let mut miss = TOUCH_ERROR() * (1.0 - skill) * (pace + awkward) + 0.05 * pressed + 0.12 * (b.z / HEAD_LOW()) + TOUCH_STRETCH() * stretch;
-        // Now and then it comes onto his weaker foot.
-        miss *= self.foot_cost(i);
-        if matches!(self.cond.weather, Weather::Rain | Weather::Snow) {
-            miss += 0.03;
-        }
-        // A bobbly or heavy pitch makes the ball harder to kill.
-        miss += PITCH_TOUCH() * self.pitch_gap();
+        let (miss, loose) = self.touch_risk(i, &b, d);
         let p = (1.0 - miss).clamp(0.35, 0.995);
         if self.rng.chance(f64::from(p)) {
             self.give_ball(i);
@@ -2117,8 +2129,7 @@ impl Engine {
         // Not clean. Mostly it is a heavy touch he keeps: the ball a yard
         // off him while he gets it back under control. It gets away from
         // him when a man is on him, when it is in the air, or when he met
-        // it at a stretch.
-        let loose = (TOUCH_LOOSE() + 0.35 * pressed + 0.4 * (b.z / HEAD_LOW()) + LOOSE_STRETCH() * stretch).clamp(0.0, 1.0);
+        // it at a stretch (`touch_risk`).
         if !self.rng.chance(f64::from(loose)) {
             count(21);
             self.give_ball(i);
@@ -3122,119 +3133,83 @@ impl Engine {
         (v0 - (v0 * v0 - 2.0 * slow * x).max(0.0).sqrt()) / slow.max(0.01)
     }
 
-    /// Attempts an immediate one-touch (first-time) pass right on ball arrival,
-    /// skipping the settle/control delay for wall passes, third-man layoffs,
-    /// press escapes, or high-tempo / short-passing combinations.
-    fn try_one_touch_pass(&mut self, i: usize, b_vx: f32, b_vy: f32) -> bool {
-        let bs = b_vx.hypot(b_vy);
-        if bs > 24.0 {
+    /// A ball from a team-mate is arriving: he can play it on first time
+    /// or control it. It is the same choice as any other on the ball
+    /// (`decide`), made now: a pass first time has to meet the ball as it
+    /// comes, so it goes astray as often as his touch would fail to kill
+    /// that ball (`touch_risk`), and controlling it costs the look he needs
+    /// before he can play (`look_time`), while the men around him close in.
+    /// He plays it first time when that beats both keeping it and the same
+    /// pass a moment later. No roll decides it.
+    fn first_time_look(&mut self, i: usize, b: &BallBody, d: f32) -> bool {
+        if b.vx.hypot(b.vy) > 24.0 {
             return false;
         }
         let team = self.agents[i].team;
-        let one_two_orig = self
-            .one_two
-            .filter(|&(orig, recv, exp)| recv == i && self.clock <= exp && self.agents[orig].on_pitch && self.agents[orig].team == team)
-            .map(|(orig, _, _)| orig);
-        let in_one_two = one_two_orig.is_some();
-        let pr = self.pressure(i, 3.0);
-        let instr = self.instr(team);
-        let short_or_fast = instr.tempo >= 60 || instr.directness <= 42 || self.has(i, PlayerTrait::PlaysShortPasses);
-        if !in_one_two && pr < 0.45 && !short_or_fast {
-            return false;
+        let (miss, loose) = self.touch_risk(i, b, d);
+        let flight = if !self.kick.settled && self.kick.team == team { (self.clock - self.kick.at).max(0.0) } else { 0.0 };
+        let tempo = f32::from(self.instr(team).tempo) / 100.0;
+        // The look he would take once it is under control (`give_ball`),
+        // cut short by a man coming at him (`carrier_step`).
+        let mut wait = (self.look_time(i, flight) * (0.6 + 0.8 * (1.0 - tempo))).max(LOOK_MIN());
+        let arrive = self.arrival(i);
+        if arrive < wait {
+            let cool = (HURRY_USE() + HURRY_COOL() * (self.attr(i, |a| a.composure) - 0.7)).clamp(0.2, 1.0);
+            wait = wait.min((arrive * cool).max(HURRY_MIN()));
         }
+        self.first_look = Some(FirstLook { miss: miss.clamp(0.0, 0.65), loose, wait });
+        self.first_look_played = false;
+        self.decide(i);
+        self.first_look = None;
+        std::mem::take(&mut self.first_look_played)
+    }
 
-        let ft = self.attr(i, |a| a.first_touch);
-        let vis = self.attr(i, |a| a.vision);
-        let dec = self.attr(i, |a| a.decisions);
-        let comp = self.attr(i, |a| a.composure);
-        let tw = self.attr(i, |a| a.teamwork);
-        let skill = (ft * 0.30 + vis * 0.22 + dec * 0.20 + comp * 0.14 + tw * 0.14).clamp(0.0, 1.0);
-
-        let mut prob = if in_one_two {
-            0.38 + 0.44 * skill
-        } else if pr >= 0.45 {
-            0.16 + 0.36 * skill
-        } else {
-            0.10 + 0.28 * skill
-        };
-        if self.has(i, PlayerTrait::PlaysShortPasses) {
-            prob += 0.10;
-        }
-        if self.has(i, PlayerTrait::DwellsOnBall) && !in_one_two {
-            prob -= 0.20;
-        }
-        if !self.rng.chance(f64::from(prob.clamp(0.03, 0.85))) {
-            return false;
-        }
-
-        let pos_i = self.pos(i);
-        let my_frac = self.to_frac(team, pos_i.0);
-        let off_line = self.offside_line(team).max(my_frac);
-        let max_d = if in_one_two { 24.0 } else { 20.0 };
-        let (hx, hy) = (self.agents[i].hx, self.agents[i].hy);
-        let flair = self.attr(i, |a| a.flair);
-
-        let mut best: Option<(f32, usize)> = None;
-        for m in self.on_pitch(team) {
-            if m == i || self.agents[m].slot.position == GK {
-                continue;
-            }
-            let pos_m = self.pos(m);
-            let d = dist(pos_i, pos_m);
-            if !(4.5..=max_d).contains(&d) {
-                continue;
-            }
-            let m_frac = self.to_frac(team, pos_m.0);
-            if m_frac > 0.5 && m_frac > off_line - 0.005 {
-                continue;
-            }
-            let lane_blocked = self.on_pitch(1 - team).into_iter().any(|o| {
-                let (lane, t) = segment_distance(self.pos(o), pos_i, pos_m);
-                lane < 1.25 && t > 0.12 && t < 0.88
-            });
-            if lane_blocked {
-                continue;
-            }
-            let m_pr = self.pressure(m, 3.0);
-            if m_pr > 0.85 {
-                continue;
-            }
-            let prog = m_frac - my_frac;
-            // Outside pressure / one-two sequences, only pop one-touch balls that advance or switch cleanly.
-            if !in_one_two && pr < 0.45 && prog < -0.02 {
-                continue;
-            }
-            let facing = ((pos_m.0 - pos_i.0) * hx + (pos_m.1 - pos_i.1) * hy) / d.max(0.1);
-            if facing < -0.35 && flair < 0.72 && one_two_orig != Some(m) {
-                continue;
-            }
-            let mut score = 0.55 + prog * 3.5 - m_pr * 1.15 + facing * 0.25;
-            if let Some(orig) = one_two_orig {
-                if m == orig && prog > 0.015 {
-                    score += 2.2;
-                } else if m != orig && prog > 0.05 {
-                    score += 1.1;
+    /// The chance each pass arrives if `c` plays it `wait` seconds from
+    /// now, with the opponents where they are heading: the man who gets to
+    /// him first closes him down as `arrival` reads it, the rest go on the
+    /// way they are going.
+    pub(super) fn pass_odds_after(&mut self, c: usize, wait: f32) -> Vec<f32> {
+        let team = self.agents[c].team;
+        let (l, w) = (self.length(), self.width());
+        let cp = self.pos(c);
+        let opps = self.on_pitch(1 - team);
+        let saved: Vec<(usize, f32, f32)> = opps.iter().map(|&o| (o, self.agents[o].x, self.agents[o].y)).collect();
+        // The presser: soonest to him, at the closing pace `arrival` uses.
+        let presser = opps
+            .iter()
+            .filter(|&&o| self.agents[o].beaten_timer <= 0.0)
+            .map(|&o| {
+                let b = &self.agents[o];
+                let (dx, dy) = (cp.0 - b.x, cp.1 - b.y);
+                let d = dx.hypot(dy).max(0.1);
+                let closing = (((b.vx - self.agents[c].vx) * dx + (b.vy - self.agents[c].vy) * dy) / d).max(HURRY_SETOFF());
+                ((d - HURRY_REACH()).max(0.0) / closing + b.busy.max(0.0), o, closing)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        for &o in &opps {
+            let a = &mut self.agents[o];
+            match presser {
+                Some((_, p, closing)) if p == o => {
+                    let (dx, dy) = (cp.0 - a.x, cp.1 - a.y);
+                    let d = dx.hypot(dy).max(0.1);
+                    let step = (closing * (wait - a.busy.max(0.0)).max(0.0)).min((d - HURRY_REACH()).max(0.0));
+                    a.x += dx / d * step;
+                    a.y += dy / d * step;
+                }
+                _ => {
+                    a.x = (a.x + a.vx * wait).clamp(0.0, l);
+                    a.y = (a.y + a.vy * wait).clamp(0.0, w);
                 }
             }
-            if best.is_none_or(|(bs_val, _)| score > bs_val) {
-                best = Some((score, m));
-            }
         }
-
-        let Some((score, target_m)) = best else {
-            return false;
-        };
-        if score < 0.35 {
-            return false;
+        let odds = (0..self.agents.len())
+            .map(|m| if m == c || !self.agents[m].on_pitch || self.agents[m].team != team { 0.0 } else { self.pass_success(c, m, self.lead_point(m)).0 })
+            .collect();
+        for (o, x, y) in saved {
+            self.agents[o].x = x;
+            self.agents[o].y = y;
         }
-
-        self.settle_kick(Some(i));
-        self.last_touch = i;
-        self.record_touch(i);
-        self.possession_team = team;
-        self.first_time_pass = true;
-        self.pass(i, target_m);
-        true
+        odds
     }
 
     pub(super) fn pass(&mut self, c: usize, m: usize) {
@@ -3337,10 +3312,6 @@ impl Engine {
         }
         let foot = self.strike_foot(c);
         let mut sigma = (PASS_ERROR() + 0.085 * (1.0 - skill)).max(PASS_ERROR() * 0.35) * (1.0 + 0.5 * pr) * foot;
-        if first_time {
-            let ft = self.attr(c, |a| a.first_touch);
-            sigma *= 1.0 + 0.38 * (1.0 - ft);
-        }
         // Simple short passes under low pressure are far crisper than 25m balls.
         if d < 14.0 && pr < 0.35 {
             let short_scale = (d / 14.0).clamp(0.32, 1.0);
@@ -3378,6 +3349,9 @@ impl Engine {
         // man on him make it likelier, as he weighed when he chose it. A
         // ball in the air carries its own error in length and line below.
         let scuff = !lofted && self.rng.chance(f64::from(self.pass_miss(c, d, false).clamp(0.0, 0.8)));
+        // Played first time, the ball he could not have killed he does not
+        // steer cleanly either: the odds he weighed (`first_time_look`).
+        let scuff = scuff || (first_time && self.rng.chance(f64::from(self.first_look.map_or(0.0, |f| f.miss))));
         let weight = if scuff {
             let off = self.rng.uniform(0.25, 0.6) as f32;
             err += if self.rng.chance(0.5) { off } else { -off };

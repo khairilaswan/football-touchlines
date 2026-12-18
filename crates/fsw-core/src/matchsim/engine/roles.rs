@@ -41,7 +41,7 @@ impl Engine {
                 Movement::None => {}
                 Movement::DropBetweenCentreBacks => {
                     if ball < 0.45 {
-                        let cb = self.deepest(team, CB).unwrap_or(0.2);
+                        let cb = self.deepest(team, CB).unwrap_or(0.2).max(self.drop_floor(team));
                         fx = blend(fx, cb, 0.85);
                         fy = blend(fy, 0.5, 0.85);
                     } else if ball < 0.6 {
