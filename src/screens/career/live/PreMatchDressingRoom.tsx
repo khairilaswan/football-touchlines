@@ -192,10 +192,10 @@ export default function PreMatchDressingRoom({
         {/* Top V4 Broadcast Stepper + Stage Action Header */}
         <header className="pmd-top-strip">
           <nav className="pmd-stepper" aria-label="Pre-match opening sequence">
-            {PREMATCH_STEPS.map((st) => {
+            {PREMATCH_STEPS.filter((st) => start.controls || st.id !== "dressing_room").map((st, idx) => {
               const isCurrent = st.id === activeStage;
               const isDone = activeStage === "dressing_room" && st.id === "team_news";
-              const canJump = st.id === "team_news" || st.id === "dressing_room";
+              const canJump = st.id === "team_news" || (start.controls && st.id === "dressing_room");
               return (
                 <button
                   key={st.id}
@@ -203,10 +203,10 @@ export default function PreMatchDressingRoom({
                   className={`pmd-step${isCurrent ? " is-current" : ""}${isDone ? " is-done" : ""}`}
                   disabled={!canJump}
                   onClick={() => {
-                    if (st.id === "team_news" || st.id === "dressing_room") handleSelectStage(st.id);
+                    if (st.id === "team_news" || (start.controls && st.id === "dressing_room")) handleSelectStage(st.id);
                   }}
                 >
-                  <span className="pmd-step-num">{isDone ? "✓" : st.step}</span>
+                  <span className="pmd-step-num">{isDone ? "✓" : idx + 1}</span>
                   <span>{st.label}</span>
                 </button>
               );
@@ -214,9 +214,11 @@ export default function PreMatchDressingRoom({
           </nav>
 
           <div className="pmd-top-cta-group">
-            <button type="button" className="secondary small v4-sec-gloss" onClick={onOpenTactics}>
-              Tactics &amp; Subs
-            </button>
+            {start.controls && (
+              <button type="button" className="secondary small v4-sec-gloss" onClick={onOpenTactics}>
+                Tactics &amp; Subs
+              </button>
+            )}
             <button
               type="button"
               className="secondary small v4-sec-gloss"
@@ -225,7 +227,7 @@ export default function PreMatchDressingRoom({
             >
               Skip »
             </button>
-            {activeStage === "team_news" ? (
+            {activeStage === "team_news" && start.controls ? (
               <button
                 type="button"
                 className="v4-cta-gloss small pmd-btn-primary"

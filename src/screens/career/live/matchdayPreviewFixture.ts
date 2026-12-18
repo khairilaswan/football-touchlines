@@ -270,6 +270,10 @@ export function createMatchdayPreviewData(): {
       bench: MATCHDAY_PREVIEW_HOME_BENCH,
       plans: [],
       takers: {} as never,
+      manager_name: "Khairil Aswan",
+      captain_id: 109,
+      changes_in: ["João Pedro", "Valentín Barco"],
+      changes_out: ["Cole Palmer", "Pedro Neto"],
     },
     away: {
       club_id: 2,
@@ -284,6 +288,10 @@ export function createMatchdayPreviewData(): {
       bench: [],
       plans: [],
       takers: {} as never,
+      manager_name: "Scott Parker",
+      captain_id: 303,
+      changes_in: ["Jamie Vardy", "Hannibal Mejbri", "Lyle Foster"],
+      changes_out: ["Josh Brownhill", "Luca Koleosho", "Jay Rodriguez"],
     },
     side: 0,
     controls: true,
@@ -314,6 +322,7 @@ export function createMatchdayPreviewData(): {
     touchline_ban: false,
     atmosphere: "normal",
     atmosphere_note: "Relaxed pre-season friendly atmosphere",
+    assistant_name: "Alberto Aquilani",
   } as unknown as LiveStart;
 
   return { catalogue: V4_PREVIEW_CATALOGUE, start, snapshot };

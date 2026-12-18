@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import DynamicsPanel from "../../dynamics/DynamicsPanel";
 import RoutineSetup from "../../agenda/RoutineSetup";
 import MeetingsBoard from "../../agenda/MeetingsBoard";
@@ -15,6 +15,9 @@ import type { Position, SquadRow, TacticView } from "../../types";
 import Modal from "../../ui/Modal";
 import { SAMPLE_DYNAMICS_VIEW } from "./ft10PreviewData";
 import PreMatchDressingRoom from "./live/PreMatchDressingRoom";
+import PreMatchBroadcastOverlay from "./live/PreMatchBroadcastOverlay";
+import { drawPreMatch2DCanvas } from "./live/preMatch2D";
+import { BROADCAST_AUTO_DURATION, WALKOUT_TOTAL_DURATION, type PreMatchStage } from "./live/preMatchSequence";
 import TouchlineDialog, { type TouchTab } from "./live/TouchlineDialog";
 import { NO_TALKS, type Talks } from "./live/TeamTalk";
 import {
@@ -364,11 +367,15 @@ export default function Ft12PreviewDemo() {
     }
   };
 
-  // 6. Matchday Pre-Match Dressing Room & Widened Touchline V4 state
+  // 6. Matchday Pre-Match Opening Sequence & Widened Touchline V4 state
   const matchdayBase = useMemo(() => createMatchdayPreviewData(), []);
   const [matchSnap, setMatchSnap] = useState(matchdayBase.snapshot);
   const [matchTalks, setMatchTalks] = useState<Talks>(NO_TALKS);
-  const [matchPreMatch, setMatchPreMatch] = useState(true);
+  const [matchStage, setMatchStage] = useState<PreMatchStage>("team_news");
+  const matchPreMatch = matchStage !== "live";
+  const [matchElapsed, setMatchElapsed] = useState(0);
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const previewWrapRef = useRef<HTMLDivElement>(null);
   const [touchlineTab, setTouchlineTab] = useState<TouchTab | null>(null);
   const [matchSubsMade, setMatchSubsMade] = useState<{ off: number; on: number; minute: string }[]>([]);
   const matchAllPlayers = useMemo(
@@ -382,6 +389,49 @@ export default function Ft12PreviewDemo() {
   const matchName = (id: number) => matchAllPlayers.find((p) => p.id === id)?.name ?? `#${id}`;
   const matchNatural = (id: number): Position =>
     matchAllPlayers.find((p) => p.id === id)?.natural_position ?? "CM";
+
+  useEffect(() => {
+    if (tab !== "matchday" || (matchStage !== "broadcast_lineups" && matchStage !== "walkout")) return;
+    const startTime = performance.now();
+    let pushedAt = startTime;
+    let raf = 0;
+    setMatchElapsed(0);
+    const tick = (now: number) => {
+      const elapsed = (now - startTime) / 1000;
+      const c = previewCanvasRef.current;
+      const w = previewWrapRef.current;
+      if (c && w) {
+        const ctx = c.getContext("2d");
+        if (ctx) {
+          drawPreMatch2DCanvas(
+            ctx,
+            c,
+            { w: w.clientWidth || 960, h: w.clientHeight || 540 },
+            matchdayBase.start,
+            matchStage,
+            elapsed,
+            "broadcast",
+          );
+        }
+      }
+      if (now - pushedAt >= 100) {
+        pushedAt = now;
+        setMatchElapsed(elapsed);
+      }
+      if (matchStage === "broadcast_lineups" && elapsed >= BROADCAST_AUTO_DURATION) {
+        setMatchStage("walkout");
+        return;
+      }
+      if (matchStage === "walkout" && elapsed >= WALKOUT_TOTAL_DURATION) {
+        setMatchStage("live");
+        showToast("Kick-off! Live match underway.");
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [tab, matchStage, matchdayBase.start]);
 
   const confirmTravel = () => {
     if (!pendingTravel) return;
@@ -502,17 +552,26 @@ export default function Ft12PreviewDemo() {
         />
       )}
 
-      {/* 6. Production PreMatchDressingRoom + Widened V4 TouchlineDialog */}
+      {/* 6. Production V4 Pre-Match Opening Sequence + Widened V4 TouchlineDialog */}
       {tab === "matchday" && (
         <div style={{ display: "grid", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
             <div className="muted small">
-              Clock: <strong>{matchPreMatch ? "Pre-match (engine paused)" : "58' Live"}</strong> ·{" "}
-              {matchPreMatch ? "Players remain in the dressing room until Kick Off." : "Match underway."}
+              Stage: <strong>{matchStage}</strong> ·{" "}
+              {matchPreMatch ? "Pre-match opening sequence (engine paused)" : "Live match underway."}
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" className="secondary small" onClick={() => setMatchPreMatch((v) => !v)}>
-                {matchPreMatch ? "Simulate 58' Live State" : "Reset to Pre-Match"}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className="secondary small" onClick={() => setMatchStage("team_news")}>
+                1. Team News
+              </button>
+              <button type="button" className="secondary small" onClick={() => setMatchStage("dressing_room")}>
+                2. Dressing Room
+              </button>
+              <button type="button" className="secondary small" onClick={() => setMatchStage("broadcast_lineups")}>
+                3. Broadcast Lineups
+              </button>
+              <button type="button" className="secondary small" onClick={() => setMatchStage("walkout")}>
+                4. 2D Walkout &amp; Huddle
               </button>
               <button type="button" className="small" onClick={() => setTouchlineTab("tactics")}>
                 Open Touchline (V4 Tactics &amp; Subs)
@@ -520,21 +579,57 @@ export default function Ft12PreviewDemo() {
             </div>
           </div>
 
-          <PreMatchDressingRoom
-            start={matchdayBase.start}
-            homeFormation={matchSnap.formation[0]}
-            awayFormation={matchSnap.formation[1]}
-            talks={matchTalks}
-            onOpenTalk={() => {
-              setMatchTalks((t) => ({ ...t, team: "encourage" }));
-              showToast("Pre-match team talk delivered in the dressing room.");
-            }}
-            onOpenTactics={() => setTouchlineTab("tactics")}
-            onKickOff={() => {
-              setMatchPreMatch(false);
-              showToast("Heading out to the pitch — match engine starts from 0:00.");
-            }}
-          />
+          {matchStage === "team_news" || matchStage === "dressing_room" ? (
+            <PreMatchDressingRoom
+              stage={matchStage}
+              start={matchdayBase.start}
+              snapshot={matchSnap}
+              homeFormation={matchSnap.formation[0]}
+              awayFormation={matchSnap.formation[1]}
+              name={matchName}
+              talks={matchTalks}
+              onTalk={setMatchTalks}
+              onSnapshot={setMatchSnap}
+              onSelectStage={setMatchStage}
+              onOpenTactics={() => setTouchlineTab("tactics")}
+              onProceedToPreview={() => setMatchStage("broadcast_lineups")}
+              onSkipToKickOff={() => {
+                setMatchStage("live");
+                showToast("Skipped straight to kick-off — match engine starts from 0:00.");
+              }}
+            />
+          ) : matchStage === "broadcast_lineups" || matchStage === "walkout" ? (
+            <div
+              ref={previewWrapRef}
+              className="canvas-wrap"
+              style={{ position: "relative", width: "100%", height: 560, borderRadius: 12, overflow: "hidden" }}
+            >
+              <canvas ref={previewCanvasRef} aria-label="2D Pre-match walkout preview" />
+              <PreMatchBroadcastOverlay
+                stage={matchStage}
+                start={matchdayBase.start}
+                details={null}
+                elapsedSec={matchElapsed}
+                onStartWalkout={() => setMatchStage("walkout")}
+                onSkipToKickOff={() => {
+                  setMatchStage("live");
+                  showToast("Kick-off! Live match underway.");
+                }}
+              />
+            </div>
+          ) : (
+            <div className="pmd-stage" style={{ minHeight: 220, justifyContent: "center" }}>
+              <div style={{ textAlign: "center", display: "grid", gap: 10 }}>
+                <strong>00:00 — Kick-Off! Live Match Underway</strong>
+                <span className="muted small">Reset to step 1 to replay the V4 pre-match opening sequence.</span>
+                <div>
+                  <button type="button" className="v4-cta-gloss small" onClick={() => setMatchStage("team_news")}>
+                    Replay Opening Sequence
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {touchlineTab && (
             <TouchlineDialog

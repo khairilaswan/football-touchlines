@@ -2339,7 +2339,13 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             fixture={SAMPLE_FIXTURE}
             header={SAMPLE_HEADER}
             busy={null}
-            onPlay={() => setPreMatchOpen(false)}
+            onPlay={(watch) => {
+              setPreMatchOpen(false);
+              if (watch) {
+                setPreviewMode("ft12");
+                setToast("Opened V4 Matchday Opening Sequence preview (select the Matchday tab).");
+              }
+            }}
             onTactics={() => {
               setPreMatchOpen(false);
               setTab("tactics");

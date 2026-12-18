@@ -27,6 +27,7 @@
     0 18px 42px rgba(0, 0, 0, 0.45);
   overflow: auto;
   box-sizing: border-box;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
 
@@ -799,6 +800,7 @@
   justify-content: space-between;
   padding: 12px 14px;
   pointer-events: none;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
 

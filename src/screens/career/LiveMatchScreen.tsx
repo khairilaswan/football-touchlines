@@ -211,7 +211,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const prefs0 = useMemo(loadMatchPrefs, []);
   const presence = start.presence;
   const atKickoff = !presence || presence.kind === "at_ground";
-  const [playing, setPlaying] = useState(!start.controls || !atKickoff);
+  const [playing, setPlaying] = useState(!atKickoff);
   const [speed, setSpeed] = useState(prefs0.speed);
   const [smart, setSmart] = useState(prefs0.smart);
   const [replayTriggers, setReplayTriggers] = useState<ReplayTriggerKind[]>(prefs0.replayTriggers);
@@ -264,8 +264,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, []);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [talks, setTalks] = useState<Talks>(NO_TALKS);
-  // Pre-match opening sequence: team_news -> dressing_room -> broadcast_lineups -> walkout -> live.
-  const [preStage, setPreStage] = useState<PreMatchStage>(start.controls && atKickoff ? "team_news" : "live");
+  // Pre-match opening sequence: team_news -> dressing_room (manager) -> broadcast_lineups -> walkout -> live.
+  const [preStage, setPreStage] = useState<PreMatchStage>(atKickoff ? "team_news" : "live");
   const preMatch = preStage !== "live";
   const showPreMatchCard = preStage === "team_news" || preStage === "dressing_room";
   const inPreMatchBroadcast = preStage === "broadcast_lineups" || preStage === "walkout";
