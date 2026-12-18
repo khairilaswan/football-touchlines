@@ -41,11 +41,9 @@ impl Engine {
                 Movement::None => {}
                 Movement::DropBetweenCentreBacks => {
                     if ball < 0.45 {
-                        let frame = self.team_frame(team, true);
-                        let (dx, dy) = self.drop_pivot_coords(team, &frame);
-                        let w = 0.85 * frame.build_w;
-                        fx = blend(fx, dx, w);
-                        fy = blend(fy, dy, w);
+                        let cb = self.deepest(team, CB).unwrap_or(0.2).max(self.drop_floor(team));
+                        fx = blend(fx, cb, 0.85);
+                        fy = blend(fy, 0.5, 0.85);
                     } else if ball < 0.6 {
                         fx -= 0.04;
                     }
@@ -114,6 +112,10 @@ impl Engine {
                     fx = fx.max((ball + 0.1).min(onside));
                 }
             }
+            // The centre-backs split when a teammate drops between them.
+            if slot.position == CB && ball < 0.45 && self.has_dropper(team, i) {
+                fy = 0.5 + (fy - 0.5) * 1.4;
+            }
         } else {
             match b.def_movement {
                 DefMovement::None => {}
@@ -130,11 +132,14 @@ impl Engine {
             }
         }
         let (fx, fy) = self.partner_moves(i, in_possession, slot, ball, ball_y, fx, fy);
-        // A rattled player sticks nearer his spot in the shape; a player in
-        // the zone expresses his extra freedom via wider pocket finding
-        // (see `positioning::find_attacking_pocket`).
+        // A player in the zone takes more freedom; a rattled one keeps it simple.
         let free = self.freedom(i);
+        if in_possession && free > 1.0 {
+            let f = free - 1.0;
+            return (fx + 0.15 * f * (self.clock * 0.23 + i as f32 * 1.9).sin(), fy + 0.25 * f * (self.clock * 0.19 + i as f32).cos());
+        }
         if in_possession && free < 1.0 {
+            // Stays nearer the spot in the shape.
             let f = 1.0 - free;
             return (blend(fx, slot.x + (ball - 0.5) * 0.55 + 0.1, f), blend(fy, slot.y, f));
         }
@@ -205,13 +210,18 @@ impl Engine {
         (fx, fy)
     }
 
+    /// How far forward the deepest teammate at `pos` stands.
+    fn deepest(&self, team: usize, pos: Position) -> Option<f32> {
+        self.on_pitch(team).into_iter().filter(|&j| self.agents[j].slot.position == pos).map(|j| self.to_frac(team, self.agents[j].x)).reduce(f32::min)
+    }
+
     /// The deepest outfield teammate other than `i`.
     pub(super) fn deepest_other(&self, team: usize, i: usize) -> Option<f32> {
         self.on_pitch(team).into_iter().filter(|&j| j != i && self.agents[j].slot.position != GK).map(|j| self.to_frac(team, self.agents[j].x)).reduce(f32::min)
     }
 
     /// Whether a teammate other than `i` drops between the centre-backs.
-    pub(super) fn has_dropper(&self, team: usize, i: usize) -> bool {
+    fn has_dropper(&self, team: usize, i: usize) -> bool {
         self.on_pitch(team).into_iter().any(|j| j != i && self.beh(j).movement == Movement::DropBetweenCentreBacks)
     }
 

@@ -383,10 +383,9 @@ impl Engine {
         if self.possession_team != team || kind == RestartKind::KickOff {
             self.an.teams[team].possessions += 1;
         }
-        self.set_possession(team, true);
+        self.possession_team = team;
         for a in &mut self.agents {
             a.dive = None;
-            a.pocket = None;
         }
         let mut wait = delay;
         if kind != RestartKind::KickOff {
@@ -1067,7 +1066,7 @@ impl Engine {
         self.claim = None;
         self.chasers.clear();
         self.last_touch = i;
-        self.set_possession(team, false);
+        self.possession_team = team;
         self.dribble_target = None;
         self.settle_to = self.settle_spot(i);
         self.agents[i].busy = 0.0;
@@ -1128,7 +1127,7 @@ impl Engine {
 
     /// Books the result of the last kick once somebody plays the ball
     /// (`by`), or it goes dead (`None`).
-    fn settle_kick(&mut self, by: Option<usize>) {
+    pub(super) fn settle_kick(&mut self, by: Option<usize>) {
         let k = self.kick;
         if k.settled {
             return;
@@ -2015,6 +2014,36 @@ impl Engine {
         self.place_for_restart();
     }
 
+    /// How likely `i` is to fail to kill the ball `b` arriving `d` metres
+    /// from him, and how likely a touch that is not clean gets away from
+    /// him. How hard the ball is to kill: its pace onto him (a firm pass is
+    /// easy for a professional, a fizzed one is not), whether he has it in
+    /// front of him or it comes across him or over his shoulder, and its
+    /// height. The same odds price a first-time pass, which has to meet the
+    /// same ball (`first_time_look`).
+    pub(super) fn touch_risk(&self, i: usize, b: &BallBody, d: f32) -> (f32, f32) {
+        let a = &self.agents[i];
+        let rel = ((b.vx - a.vx).powi(2) + (b.vy - a.vy).powi(2)).sqrt();
+        let skill = 0.7 * self.attr(i, |x| x.first_touch) + 0.3 * self.attr_or(i, |x| x.technique, |x| x.first_touch);
+        let bs = b.vx.hypot(b.vy);
+        let facing = if bs > 0.5 { (-(b.vx * a.hx + b.vy * a.hy) / bs).clamp(-1.0, 1.0) } else { 1.0 };
+        let pace = (rel / 18.0).powi(2).min(2.5);
+        let awkward = TOUCH_AWKWARD() * (1.0 - facing) * 0.5 * (0.5 + pace);
+        let pressed = self.marked_pressure(i, 2.0).min(2.0);
+        // Met at a stretch, a leg out, it is a poke more than a touch.
+        let stretch = ((d - BODY_REACH()) / (CONTROL_REACH() - BODY_REACH())).clamp(0.0, 1.0);
+        let mut miss = TOUCH_ERROR() * (1.0 - skill) * (pace + awkward) + 0.05 * pressed + 0.12 * (b.z / HEAD_LOW()) + TOUCH_STRETCH() * stretch;
+        // Now and then it comes onto his weaker foot.
+        miss *= self.foot_cost(i);
+        if matches!(self.cond.weather, Weather::Rain | Weather::Snow) {
+            miss += 0.03;
+        }
+        // A bobbly or heavy pitch makes the ball harder to kill.
+        miss += PITCH_TOUCH() * self.pitch_gap();
+        let loose = (TOUCH_LOOSE() + 0.35 * pressed + 0.4 * (b.z / HEAD_LOW()) + LOOSE_STRETCH() * stretch).clamp(0.0, 1.0);
+        (miss, loose)
+    }
+
     /// A player gets something on a ball on the ground or below head height.
     fn touch(&mut self, i: usize, d: f32) -> bool {
         let team = self.agents[i].team;
@@ -2070,7 +2099,7 @@ impl Engine {
                 self.settle_kick(Some(i));
                 self.last_touch = i;
                 self.record_touch(i);
-                self.set_possession(team, false);
+                self.possession_team = team;
                 self.first_time = true;
                 count(17);
                 count(0);
@@ -2078,38 +2107,20 @@ impl Engine {
                 return true;
             }
         }
-        // A first-time / one-touch pass on a crisp teammate ground ball.
+        // A first-time pass on a team-mate's ground ball: a choice he makes
+        // as it arrives, against controlling it first (`first_time_look`).
         if !theirs
             && k.kicker != i
             && matches!(k.kind, KickKind::Pass | KickKind::Touch)
             && self.agents[i].slot.position != GK
             && b.z < 0.72
-            && self.try_one_touch_pass(i, b.vx, b.vy)
+            && self.first_time_look(i, &b, d)
         {
             return true;
         }
         let a = &self.agents[i];
         let rel = ((b.vx - a.vx).powi(2) + (b.vy - a.vy).powi(2)).sqrt();
-        let skill = 0.7 * self.attr(i, |x| x.first_touch) + 0.3 * self.attr_or(i, |x| x.technique, |x| x.first_touch);
-        // How hard the ball is to kill: its pace onto him (a firm pass is
-        // easy for a professional, a fizzed one is not), whether he has it
-        // in front of him or it comes across him or over his shoulder, and
-        // its height.
-        let bs = b.vx.hypot(b.vy);
-        let facing = if bs > 0.5 { (-(b.vx * a.hx + b.vy * a.hy) / bs).clamp(-1.0, 1.0) } else { 1.0 };
-        let pace = (rel / 18.0).powi(2).min(2.5);
-        let awkward = TOUCH_AWKWARD() * (1.0 - facing) * 0.5 * (0.5 + pace);
-        let pressed = self.marked_pressure(i, 2.0).min(2.0);
-        // Met at a stretch, a leg out, it is a poke more than a touch.
-        let stretch = ((d - BODY_REACH()) / (CONTROL_REACH() - BODY_REACH())).clamp(0.0, 1.0);
-        let mut miss = TOUCH_ERROR() * (1.0 - skill) * (pace + awkward) + 0.05 * pressed + 0.12 * (b.z / HEAD_LOW()) + TOUCH_STRETCH() * stretch;
-        // Now and then it comes onto his weaker foot.
-        miss *= self.foot_cost(i);
-        if matches!(self.cond.weather, Weather::Rain | Weather::Snow) {
-            miss += 0.03;
-        }
-        // A bobbly or heavy pitch makes the ball harder to kill.
-        miss += PITCH_TOUCH() * self.pitch_gap();
+        let (miss, loose) = self.touch_risk(i, &b, d);
         let p = (1.0 - miss).clamp(0.35, 0.995);
         if self.rng.chance(f64::from(p)) {
             self.give_ball(i);
@@ -2118,8 +2129,7 @@ impl Engine {
         // Not clean. Mostly it is a heavy touch he keeps: the ball a yard
         // off him while he gets it back under control. It gets away from
         // him when a man is on him, when it is in the air, or when he met
-        // it at a stretch.
-        let loose = (TOUCH_LOOSE() + 0.35 * pressed + 0.4 * (b.z / HEAD_LOW()) + LOOSE_STRETCH() * stretch).clamp(0.0, 1.0);
+        // it at a stretch (`touch_risk`).
         if !self.rng.chance(f64::from(loose)) {
             count(21);
             self.give_ball(i);
@@ -2494,7 +2504,7 @@ impl Engine {
                 let seen = v * (1.0 + self.rng.normal(0.0, f64::from(0.3 * (1.1 - decisions))) as f32);
                 let threshold = if near_post { hx * 0.9 } else { hx * 1.25 };
                 if seen > threshold {
-                    self.set_possession(team, false);
+                    self.possession_team = team;
                     let mp = self.pos(m);
                     let ang = (mp.1 - bp.1).atan2(mp.0 - bp.0) + self.rng.normal(0.0, f64::from(0.4 - 0.28 * heading)) as f32;
                     let sp = (dist(mp, bp) * 0.85).clamp(4.0, 9.0);
@@ -2510,7 +2520,7 @@ impl Engine {
                 }
             }
             if dg < 11.5 || hx > 0.035 {
-                self.set_possession(team, false);
+                self.possession_team = team;
                 count(1);
                 self.shoot(w, true);
                 return;
@@ -2546,7 +2556,7 @@ impl Engine {
         });
         match mate {
             Some(m) => {
-                self.set_possession(team, false);
+                self.possession_team = team;
                 let mp = self.pos(m);
                 let ang = (mp.1 - bp.1).atan2(mp.0 - bp.0) + self.rng.normal(0.0, f64::from(0.45 - 0.3 * heading)) as f32;
                 let sp = (dist(mp, bp) * 0.9).clamp(5.0, 11.0);
@@ -3123,119 +3133,83 @@ impl Engine {
         (v0 - (v0 * v0 - 2.0 * slow * x).max(0.0).sqrt()) / slow.max(0.01)
     }
 
-    /// Attempts an immediate one-touch (first-time) pass right on ball arrival,
-    /// skipping the settle/control delay for wall passes, third-man layoffs,
-    /// press escapes, or high-tempo / short-passing combinations.
-    fn try_one_touch_pass(&mut self, i: usize, b_vx: f32, b_vy: f32) -> bool {
-        let bs = b_vx.hypot(b_vy);
-        if bs > 24.0 {
+    /// A ball from a team-mate is arriving: he can play it on first time
+    /// or control it. It is the same choice as any other on the ball
+    /// (`decide`), made now: a pass first time has to meet the ball as it
+    /// comes, so it goes astray as often as his touch would fail to kill
+    /// that ball (`touch_risk`), and controlling it costs the look he needs
+    /// before he can play (`look_time`), while the men around him close in.
+    /// He plays it first time when that beats both keeping it and the same
+    /// pass a moment later. No roll decides it.
+    fn first_time_look(&mut self, i: usize, b: &BallBody, d: f32) -> bool {
+        if b.vx.hypot(b.vy) > 24.0 {
             return false;
         }
         let team = self.agents[i].team;
-        let one_two_orig = self
-            .one_two
-            .filter(|&(orig, recv, exp)| recv == i && self.clock <= exp && self.agents[orig].on_pitch && self.agents[orig].team == team)
-            .map(|(orig, _, _)| orig);
-        let in_one_two = one_two_orig.is_some();
-        let pr = self.pressure(i, 3.0);
-        let instr = self.instr(team);
-        let short_or_fast = instr.tempo >= 60 || instr.directness <= 42 || self.has(i, PlayerTrait::PlaysShortPasses);
-        if !in_one_two && pr < 0.45 && !short_or_fast {
-            return false;
+        let (miss, loose) = self.touch_risk(i, b, d);
+        let flight = if !self.kick.settled && self.kick.team == team { (self.clock - self.kick.at).max(0.0) } else { 0.0 };
+        let tempo = f32::from(self.instr(team).tempo) / 100.0;
+        // The look he would take once it is under control (`give_ball`),
+        // cut short by a man coming at him (`carrier_step`).
+        let mut wait = (self.look_time(i, flight) * (0.6 + 0.8 * (1.0 - tempo))).max(LOOK_MIN());
+        let arrive = self.arrival(i);
+        if arrive < wait {
+            let cool = (HURRY_USE() + HURRY_COOL() * (self.attr(i, |a| a.composure) - 0.7)).clamp(0.2, 1.0);
+            wait = wait.min((arrive * cool).max(HURRY_MIN()));
         }
+        self.first_look = Some(FirstLook { miss: miss.clamp(0.0, 0.65), loose, wait });
+        self.first_look_played = false;
+        self.decide(i);
+        self.first_look = None;
+        std::mem::take(&mut self.first_look_played)
+    }
 
-        let ft = self.attr(i, |a| a.first_touch);
-        let vis = self.attr(i, |a| a.vision);
-        let dec = self.attr(i, |a| a.decisions);
-        let comp = self.attr(i, |a| a.composure);
-        let tw = self.attr(i, |a| a.teamwork);
-        let skill = (ft * 0.30 + vis * 0.22 + dec * 0.20 + comp * 0.14 + tw * 0.14).clamp(0.0, 1.0);
-
-        let mut prob = if in_one_two {
-            0.38 + 0.44 * skill
-        } else if pr >= 0.45 {
-            0.16 + 0.36 * skill
-        } else {
-            0.10 + 0.28 * skill
-        };
-        if self.has(i, PlayerTrait::PlaysShortPasses) {
-            prob += 0.10;
-        }
-        if self.has(i, PlayerTrait::DwellsOnBall) && !in_one_two {
-            prob -= 0.20;
-        }
-        if !self.rng.chance(f64::from(prob.clamp(0.03, 0.85))) {
-            return false;
-        }
-
-        let pos_i = self.pos(i);
-        let my_frac = self.to_frac(team, pos_i.0);
-        let off_line = self.offside_line(team).max(my_frac);
-        let max_d = if in_one_two { 24.0 } else { 20.0 };
-        let (hx, hy) = (self.agents[i].hx, self.agents[i].hy);
-        let flair = self.attr(i, |a| a.flair);
-
-        let mut best: Option<(f32, usize)> = None;
-        for m in self.on_pitch(team) {
-            if m == i || self.agents[m].slot.position == GK {
-                continue;
-            }
-            let pos_m = self.pos(m);
-            let d = dist(pos_i, pos_m);
-            if !(4.5..=max_d).contains(&d) {
-                continue;
-            }
-            let m_frac = self.to_frac(team, pos_m.0);
-            if m_frac > 0.5 && m_frac > off_line - 0.005 {
-                continue;
-            }
-            let lane_blocked = self.on_pitch(1 - team).into_iter().any(|o| {
-                let (lane, t) = segment_distance(self.pos(o), pos_i, pos_m);
-                lane < 1.25 && t > 0.12 && t < 0.88
-            });
-            if lane_blocked {
-                continue;
-            }
-            let m_pr = self.pressure(m, 3.0);
-            if m_pr > 0.85 {
-                continue;
-            }
-            let prog = m_frac - my_frac;
-            // Outside pressure / one-two sequences, only pop one-touch balls that advance or switch cleanly.
-            if !in_one_two && pr < 0.45 && prog < -0.02 {
-                continue;
-            }
-            let facing = ((pos_m.0 - pos_i.0) * hx + (pos_m.1 - pos_i.1) * hy) / d.max(0.1);
-            if facing < -0.35 && flair < 0.72 && one_two_orig != Some(m) {
-                continue;
-            }
-            let mut score = 0.55 + prog * 3.5 - m_pr * 1.15 + facing * 0.25;
-            if let Some(orig) = one_two_orig {
-                if m == orig && prog > 0.015 {
-                    score += 2.2;
-                } else if m != orig && prog > 0.05 {
-                    score += 1.1;
+    /// The chance each pass arrives if `c` plays it `wait` seconds from
+    /// now, with the opponents where they are heading: the man who gets to
+    /// him first closes him down as `arrival` reads it, the rest go on the
+    /// way they are going.
+    pub(super) fn pass_odds_after(&mut self, c: usize, wait: f32) -> Vec<f32> {
+        let team = self.agents[c].team;
+        let (l, w) = (self.length(), self.width());
+        let cp = self.pos(c);
+        let opps = self.on_pitch(1 - team);
+        let saved: Vec<(usize, f32, f32)> = opps.iter().map(|&o| (o, self.agents[o].x, self.agents[o].y)).collect();
+        // The presser: soonest to him, at the closing pace `arrival` uses.
+        let presser = opps
+            .iter()
+            .filter(|&&o| self.agents[o].beaten_timer <= 0.0)
+            .map(|&o| {
+                let b = &self.agents[o];
+                let (dx, dy) = (cp.0 - b.x, cp.1 - b.y);
+                let d = dx.hypot(dy).max(0.1);
+                let closing = (((b.vx - self.agents[c].vx) * dx + (b.vy - self.agents[c].vy) * dy) / d).max(HURRY_SETOFF());
+                ((d - HURRY_REACH()).max(0.0) / closing + b.busy.max(0.0), o, closing)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        for &o in &opps {
+            let a = &mut self.agents[o];
+            match presser {
+                Some((_, p, closing)) if p == o => {
+                    let (dx, dy) = (cp.0 - a.x, cp.1 - a.y);
+                    let d = dx.hypot(dy).max(0.1);
+                    let step = (closing * (wait - a.busy.max(0.0)).max(0.0)).min((d - HURRY_REACH()).max(0.0));
+                    a.x += dx / d * step;
+                    a.y += dy / d * step;
+                }
+                _ => {
+                    a.x = (a.x + a.vx * wait).clamp(0.0, l);
+                    a.y = (a.y + a.vy * wait).clamp(0.0, w);
                 }
             }
-            if best.is_none_or(|(bs_val, _)| score > bs_val) {
-                best = Some((score, m));
-            }
         }
-
-        let Some((score, target_m)) = best else {
-            return false;
-        };
-        if score < 0.35 {
-            return false;
+        let odds = (0..self.agents.len())
+            .map(|m| if m == c || !self.agents[m].on_pitch || self.agents[m].team != team { 0.0 } else { self.pass_success(c, m, self.lead_point(m)).0 })
+            .collect();
+        for (o, x, y) in saved {
+            self.agents[o].x = x;
+            self.agents[o].y = y;
         }
-
-        self.settle_kick(Some(i));
-        self.last_touch = i;
-        self.record_touch(i);
-        self.set_possession(team, false);
-        self.first_time_pass = true;
-        self.pass(i, target_m);
-        true
+        odds
     }
 
     pub(super) fn pass(&mut self, c: usize, m: usize) {
@@ -3338,10 +3312,6 @@ impl Engine {
         }
         let foot = self.strike_foot(c);
         let mut sigma = (PASS_ERROR() + 0.085 * (1.0 - skill)).max(PASS_ERROR() * 0.35) * (1.0 + 0.5 * pr) * foot;
-        if first_time {
-            let ft = self.attr(c, |a| a.first_touch);
-            sigma *= 1.0 + 0.38 * (1.0 - ft);
-        }
         // Simple short passes under low pressure are far crisper than 25m balls.
         if d < 14.0 && pr < 0.35 {
             let short_scale = (d / 14.0).clamp(0.32, 1.0);
@@ -3379,6 +3349,9 @@ impl Engine {
         // man on him make it likelier, as he weighed when he chose it. A
         // ball in the air carries its own error in length and line below.
         let scuff = !lofted && self.rng.chance(f64::from(self.pass_miss(c, d, false).clamp(0.0, 0.8)));
+        // Played first time, the ball he could not have killed he does not
+        // steer cleanly either: the odds he weighed (`first_time_look`).
+        let scuff = scuff || (first_time && self.rng.chance(f64::from(self.first_look.map_or(0.0, |f| f.miss))));
         let weight = if scuff {
             let off = self.rng.uniform(0.25, 0.6) as f32;
             err += if self.rng.chance(0.5) { off } else { -off };
@@ -5374,10 +5347,11 @@ impl Engine {
         let u = if u == (0.0, 0.0) { g } else { u };
         let mut spot = (op.0 + u.0 * gap, op.1 + u.1 * gap);
         if matches!(self.agents[i].slot.position, CB | LB | RB) && matches!(self.ball, Ball::Held(_) | Ball::Dead) {
-            // Attribute-weighted back-line discipline: hold the shared team
-            // defensive line when the ball is far away (good positioning stays
-            // tightly aligned; poor readers can sag a few yards, never 15m solo).
-            let hold = self.mark_line_floor(i, o);
+            let ball = self.to_frac(team, self.def_ref(team).0);
+            // A team-mate already deeper than the line plays the forwards
+            // on: then he goes with his man as far as that.
+            let deepest = self.deepest_other(team, i).unwrap_or(1.0);
+            let hold = (self.hold_line(ball).min((ball - 0.045).max(0.04)) - 0.5 / self.length()).min(deepest);
             if self.to_frac(team, spot.0) < hold {
                 spot.0 = self.to_x(team, hold);
             }
@@ -5529,29 +5503,12 @@ impl Engine {
                 if self.opp_order(o).is_some_and(|x| x.tight) {
                     r *= 1.2;
                 }
-                // Zonal defenders prefer handing off runners who drift far
-                // laterally out of their corridor (e.g. a full-back hands an
-                // inside-drifting AM off to a central midfielder instead of
-                // following him into the center circle). Man-marking uses pure
-                // Euclidean distance so explicit man-to-man orders are never nerfed.
-                let from_spot = if man {
-                    dist(op, spot)
-                } else {
-                    let lat_wt = 1.15 + 0.35 * self.attr(d, |a| a.positioning);
-                    (op.0 - spot.0).hypot((op.1 - spot.1) * lat_wt)
-                };
+                let from_spot = dist(op, spot);
                 let mut cost = if man { 0.5 * from_spot + 0.5 * dist(op, dp) } else { from_spot };
                 let had = self.marking.get(d).copied().flatten() == Some(o);
                 if had {
-                    // Holds on to his man a little longer than he would pick him up,
-                    // though in Mixed defending far upfield midfielders pass runners
-                    // on cleanly instead of chasing 24m across the pitch.
-                    let stick = if man {
-                        if adv.marking == MarkingScheme::Mixed && ball_frac > 0.58 { 1.28 } else { 1.5 }
-                    } else {
-                        1.22
-                    };
-                    r *= stick;
+                    // Holds on to his man a little longer than he would pick him up.
+                    r *= if man { 1.5 } else { 1.25 };
                 }
                 if cost > r {
                     continue;
@@ -5596,12 +5553,13 @@ impl Engine {
         out
     }
 
-    /// Nearby team-mates show for a carrier who has the ball (immediately when
-    /// pressed, or after a brief moment unpressed): each picks a spot 9 to 17 m
-    /// away where a pass to him would arrive cleanly, out of cover shadows and
-    /// distinct from other supporting teammates, keeping his spot while it
-    /// remains valid so nobody zigzags every second.
-    pub(super) fn plan_support(&mut self, carrier: Option<usize>, dead: bool) {
+    /// The nearest team-mates come to show for a carrier who has had the
+    /// ball a while, or has a man on him: each picks a spot 9 to 17 m away
+    /// where a pass to him would arrive (read as the carrier reads it), out
+    /// of the presser's shadow and with nobody on top of him, not too far
+    /// for him to get to. The two take different spots. Chosen afresh
+    /// every `SUPPORT_LOOK` seconds.
+    fn plan_support(&mut self, carrier: Option<usize>, dead: bool) {
         let Some(c) = carrier.filter(|_| !dead) else {
             self.support.clear();
             self.support_for = None;
@@ -5613,9 +5571,7 @@ impl Engine {
             return;
         }
         let held = self.clock - self.held_at;
-        let dwell = self.zone_dwell();
-        let pressed = self.pressure(c, HOLD_ROOM()) > 0.0;
-        let needs = held >= SUPPORT_AFTER() || (held >= 0.35 && pressed) || (dwell >= 2.2 && (held >= 0.25 || pressed));
+        let needs = held >= SUPPORT_AFTER() || (held >= 0.8 && self.pressure(c, HOLD_ROOM()) > 0.0);
         if !needs {
             self.support.clear();
             self.support_for = None;
@@ -5624,10 +5580,6 @@ impl Engine {
         if self.support_for == Some(c) && self.clock - self.support_at < SUPPORT_LOOK() {
             return;
         }
-        let target_n = if dwell >= 2.8 { SUPPORT_N() + 1 } else { SUPPORT_N() };
-        let range = if dwell >= 2.8 { SUPPORT_RANGE() + 7.0 } else { SUPPORT_RANGE() };
-        let same_carrier = self.support_for == Some(c);
-        let prev_support = if same_carrier { std::mem::take(&mut self.support) } else { Vec::new() };
         self.support_for = Some(c);
         self.support_at = self.clock;
         self.support.clear();
@@ -5636,64 +5588,18 @@ impl Engine {
         let (l, w) = (self.length(), self.width());
         let frac = self.to_frac(team, cp.0);
         let offside = self.offside_line(team);
-        let rest_defence = self.instr(team).advanced.rest_defence;
-        let opps = self.on_pitch(1 - team);
-
-        // Keep previously chosen support spots that are still clean & useful
-        // (human commitment hysteresis — avoids nervous direction flips).
-        for (m, s) in prev_support {
-            if !self.agents[m].on_pitch || m == c || self.agents[m].busy > 0.0 {
-                continue;
-            }
-            let dc = dist(cp, s);
-            if !(7.5..=19.5).contains(&dc) {
-                continue;
-            }
-            let sf = self.to_frac(team, s.0);
-            if sf > offside && sf > 0.5 {
-                continue;
-            }
-            let open = opps.iter().map(|&o| dist(self.pos(o), s)).fold(f32::MAX, f32::min);
-            if open >= 3.0 && self.pass_success(c, m, s).0 >= 0.55 {
-                self.support.push((m, s));
-            }
-        }
-        if self.support.len() >= target_n {
-            self.support.truncate(target_n);
-            return;
-        }
-
         let mut mates: Vec<(f32, usize)> = self
             .on_pitch(team)
             .into_iter()
-            .filter(|&m| {
-                m != c
-                    && Some(m) != self.last_passer
-                    && self.agents[m].slot.position != GK
-                    && self.agents[m].busy <= 0.0
-                    && !self.support.iter().any(|x| x.0 == m)
-            })
-            .map(|m| {
-                let mut rank = dist(self.pos(m), cp);
-                // Outside deep build-up, prefer midfielders/full-backs/forwards
-                // over pulling a rest-defence CB out of position.
-                let is_rest = self.beh(m).stay_back || (rest_defence > 0 && self.in_rest_defence(m, rest_defence));
-                if frac > 0.35 && (self.agents[m].slot.position == CB || is_rest) {
-                    rank += 10.0;
-                }
-                // High off-ball / teamwork players are quicker to offer themselves.
-                let keen = 0.5 * self.attr(m, |a| a.off_ball) + 0.5 * self.attr(m, |a| a.teamwork);
-                rank -= 4.0 * (keen - 0.5);
-                (rank, m)
-            })
-            .filter(|&(d, m)| dist(self.pos(m), cp) < range && d < range + 8.0)
+            .filter(|&m| m != c && Some(m) != self.last_passer && self.agents[m].slot.position != GK && self.agents[m].busy <= 0.0)
+            .map(|m| (dist(self.pos(m), cp), m))
+            .filter(|&(d, _)| d < SUPPORT_RANGE())
             .collect();
         mates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let need_n = target_n.saturating_sub(self.support.len());
-        for &(_, m) in mates.iter().take(need_n) {
+        let opps = self.on_pitch(1 - team);
+        for &(_, m) in mates.iter().take(SUPPORT_N()) {
             let mp = self.pos(m);
-            let off_ball = self.attr(m, |a| a.off_ball);
-            let speed = self.max_speed(m) * (0.6 + 0.2 * off_ball + 0.1 * self.attr(m, |a| a.teamwork));
+            let speed = self.max_speed(m) * (0.6 + 0.2 * self.attr(m, |a| a.off_ball) + 0.1 * self.attr(m, |a| a.teamwork));
             let mut best: Option<(f32, (f32, f32))> = None;
             for r in [9.0f32, 13.0, 17.0] {
                 for k in 0..12 {
@@ -5707,7 +5613,7 @@ impl Engine {
                         continue;
                     }
                     let open = opps.iter().map(|&o| dist(self.pos(o), s)).fold(f32::MAX, f32::min);
-                    if open < 3.5 || self.support.iter().any(|x| dist(x.1, s) < 7.5) {
+                    if open < 3.5 || self.support.iter().any(|x| dist(x.1, s) < 8.0) {
                         continue;
                     }
                     // He has to get there in time to be of use.
@@ -5717,7 +5623,7 @@ impl Engine {
                     }
                     let ps = self.pass_success(c, m, s).0;
                     let progress = (sf - frac).clamp(-0.15, 0.25);
-                    let score = ps * (1.0 + (0.45 + 0.3 * off_ball) * progress) * (0.85 + 0.15 * ((open - 3.5) / 6.0).min(1.0)) - 0.01 * travel;
+                    let score = ps * (1.0 + 0.6 * progress) * (0.85 + 0.15 * ((open - 3.5) / 6.0).min(1.0)) - 0.01 * travel;
                     if best.is_none_or(|b| score > b.0) {
                         best = Some((score, s));
                     }
@@ -5736,7 +5642,6 @@ impl Engine {
             _ => None,
         };
         let dead = self.ball == Ball::Dead;
-        self.update_zone_dwell(dead);
         let attacking = self.possession_team;
         // Pressers: the nearest defender closes the carrier down, and a
         // second may come across to cover him. Nobody else leaves his post.
@@ -5899,10 +5804,7 @@ impl Engine {
             {
                 let (l, w) = (self.length(), self.width());
                 let edge = cp.1.min(w - cp.1).min(cp.0).min(l - cp.0);
-                pinned = edge < PIN_EDGE()
-                    && (self.clock - self.held_at > 1.0 || self.zone_dwell() > 2.6)
-                    && self.pressure(c, HOLD_ROOM()) > 0.0
-                    && !self.carry.hands;
+                pinned = edge < PIN_EDGE() && self.clock - self.held_at > 1.0 && self.pressure(c, HOLD_ROOM()) > 0.0 && !self.carry.hands;
             }
             if pinned {
                 count = count.max(2);
@@ -5967,13 +5869,12 @@ impl Engine {
         // the space he guards and passes him on when he leaves it, a
         // man-marker picks a man and goes with him. Each man is picked up
         // by one defender; the rest guard their spaces.
-        let contested = !dead && self.is_contested();
         let mut marks: Vec<(usize, usize, f32)> = Vec::new();
         // Men picked up further from goal: the marker keeps an eye on him
         // from his place in the shape rather than chasing his every step.
         let mut loose: Vec<(usize, usize, f32)> = Vec::new();
         let mut caps: Vec<Option<f32>> = vec![None; self.agents.len()];
-        if !contested && (carrier.is_some() || self.ball == Ball::Free || dead) {
+        if carrier.is_some() || self.ball == Ball::Free || dead {
             let def = 1 - attacking;
             let own_goal = self.goal_centre(attacking);
             let defenders: Vec<usize> = self.on_pitch(def).into_iter().filter(|&d| self.agents[d].slot.position != GK).collect();
@@ -6013,21 +5914,16 @@ impl Engine {
         // Decide every movement from the same picture, so neither side
         // reacts to the other's newer positions.
         let mut moves: Vec<(usize, (f32, f32), f32)> = Vec::with_capacity(22);
-        let mut pocket_updates: Vec<(usize, Option<(f32, f32)>)> = Vec::with_capacity(22);
         if dead {
             self.space_out(&mut moves);
         }
         for i in 0..self.agents.len() {
             if !self.agents[i].on_pitch || Some(i) == carrier {
-                if Some(i) == carrier {
-                    pocket_updates.push((i, None));
-                }
                 continue;
             }
             let team = self.agents[i].team;
             let max = self.max_speed(i);
             if dead {
-                pocket_updates.push((i, None));
                 if moves.iter().any(|m| m.0 == i) {
                     continue;
                 }
@@ -6050,7 +5946,6 @@ impl Engine {
                 continue;
             }
             if let Some(&(_, p, pace)) = chase.iter().find(|c| c.0 == i) {
-                pocket_updates.push((i, None));
                 moves.push((i, p, pace));
                 continue;
             }
@@ -6070,7 +5965,6 @@ impl Engine {
                     let spot = (cp.0 + (own.0 - cp.0) / d * gap, cp.1 + (own.1 - cp.1) / d * gap + inside);
                     let cover_d = dist(self.pos(i), spot);
                     let cover_spd = if cover_d > 5.0 { max * 0.82 } else { (cover_d * 1.4).clamp(max * 0.35, max * 0.72) };
-                    pocket_updates.push((i, None));
                     moves.push((i, spot, cover_spd));
                     continue;
                 }
@@ -6085,7 +5979,6 @@ impl Engine {
                 let spot = (mid.0 + (own.0 - mid.0) / d * 1.0, mid.1 + (own.1 - mid.1) / d * 1.0);
                 let gap = dist(self.pos(i), spot);
                 let speed = if gap > 5.0 { max * (0.8 + 0.1 * self.attr(i, |a| a.work_rate)) } else { (gap * 1.4).clamp(max * 0.3, max * 0.7) };
-                pocket_updates.push((i, None));
                 moves.push((i, spot, speed));
                 continue;
             }
@@ -6192,7 +6085,6 @@ impl Engine {
                     } else {
                         base
                     };
-                    pocket_updates.push((i, None));
                     moves.push((i, spot, speed));
                     continue;
                 }
@@ -6201,14 +6093,13 @@ impl Engine {
             if let Some(&(_, o, gap)) = marks.iter().find(|m| m.0 == i) {
                 let spot = self.mark_spot(i, o, gap, caps[i]);
                 let speed = self.follow_pace(i, o, spot, max * 0.95);
-                pocket_updates.push((i, None));
                 moves.push((i, spot, speed));
                 continue;
             }
             // A man-marking job from the player's instructions. Never pile onto
             // the ball carrier (already pressed) or double-mark an attacker
             // already picked up by a teammate.
-            if !contested && defending && !pressers.contains(&i) {
+            if defending && !pressers.contains(&i) {
                 if let Some(o) = self.mark_target(i) {
                     if Some(o) != carrier && !man_marked.contains(&o) {
                         let op = self.pos(o);
@@ -6227,58 +6118,76 @@ impl Engine {
                             };
                             let spot = (op.0 + (own.0 - op.0) / d * gap, op.1 + (own.1 - op.1) / d * gap);
                             let speed = self.follow_pace(i, o, spot, max * 0.9);
-                            pocket_updates.push((i, None));
                             moves.push((i, spot, speed));
                             continue;
                         }
                     }
                 }
             }
-            let mut target = if contested && self.agents[i].slot.position != GK {
-                pocket_updates.push((i, None));
-                self.contested_target(i, defending)
-            } else {
-                match loose.iter().find(|m| m.0 == i) {
-                    Some(&(_, o, gap)) => {
-                        pocket_updates.push((i, None));
-                        self.loose_mark_target(i, o, gap, caps[i])
-                    }
-                    None => {
-                        let t = self.shape_target(i, !defending);
-                        if defending {
-                            pocket_updates.push((i, None));
-                            self.read_lane(i, carrier, t)
-                        } else {
-                            t
-                        }
-                    }
+            let mut target = match loose.iter().find(|m| m.0 == i) {
+                Some(&(_, o, gap)) => self.mark_spot(i, o, gap, caps[i]),
+                None => {
+                    let t = self.shape_target(i, !defending);
+                    if defending { self.read_lane(i, carrier, t) } else { t }
                 }
             };
             let mut showing = false;
-            // In possession (when play is settled/controlled), players ordered
-            // to Provoke or Isolate drift subtly toward that opponent's flank,
-            // and outfield players seek open pockets out of cover shadows and
-            // away from occupied teammate lanes (with decision hysteresis).
-            if !contested && !defending {
+            // In possession, players ordered to Provoke or Isolate an opponent drift
+            // subtly toward that opponent's flank to seek direct 1v1 duels.
+            if !defending {
                 if let Some(tid) = self.beh(i).provoke_player.or(self.beh(i).isolate_player) {
                     if let Some(o) = self.on_pitch(1 - team).into_iter().find(|&o| self.agents[o].player.id == tid) {
                         let op = self.pos(o);
                         target.1 = (target.1 * 0.55 + op.1 * 0.45).clamp(2.0, self.width() - 2.0);
                     }
                 }
+                // Off-ball passing-lane support: if an opponent sits inside the
+                // passing lane between the ball carrier and this nearby teammate
+                // (cover shadow), step 3.2m laterally out of the shadow to create
+                // a clean passing triangle!
                 if self.agents[i].slot.position != GK {
-                    let (pocket, moved) = self.find_attacking_pocket(i, target, carrier, &moves);
-                    pocket_updates.push((i, Some(pocket)));
-                    if moved {
-                        target = pocket;
-                        showing = true;
+                    if let Some(c) = carrier.filter(|&c| self.agents[c].team == team) {
+                        let cp = self.pos(c);
+                        let lane_len = dist(cp, target);
+                        if (8.0..=26.0).contains(&lane_len) {
+                            let mut worst: Option<(f32, (f32, f32))> = None;
+                            for o in self.on_pitch(1 - team) {
+                                if self.agents[o].slot.position == GK {
+                                    continue;
+                                }
+                                let op = self.pos(o);
+                                let (sd, along) = segment_distance(op, cp, target);
+                                if along > 0.15 && along < 0.92 && sd < 2.2 {
+                                    if worst.is_none_or(|w| sd < w.0) {
+                                        worst = Some((sd, op));
+                                    }
+                                }
+                            }
+                            if let Some((_, bp)) = worst {
+                                let (l, w) = (self.length(), self.width());
+                                let ux = (target.0 - cp.0) / lane_len;
+                                let uy = (target.1 - cp.1) / lane_len;
+                                let (nx, ny) = (-uy, ux);
+                                let side_dot = (bp.0 - cp.0) * nx + (bp.1 - cp.1) * ny;
+                                let step_dir = if side_dot.abs() > 0.05 {
+                                    if side_dot > 0.0 { -1.0 } else { 1.0 }
+                                } else {
+                                    // Exact collinearity tie-break: step toward pitch centre (mirror-symmetric).
+                                    let to_mid_y = w * 0.5 - target.1;
+                                    if to_mid_y * ny >= 0.0 { 1.0 } else { -1.0 }
+                                };
+                                target.0 = (target.0 + nx * step_dir * 3.2).clamp(2.5, l - 2.5);
+                                target.1 = (target.1 + ny * step_dir * 3.2).clamp(2.5, w - 2.5);
+                                showing = true;
+                            }
+                        }
                     }
                 }
             }
             // In the box, a forward with a man tight on him steps off his
             // shoulder into the space beside him, so he is free when the
             // ball comes in. A better mover gets further away.
-            if !contested && !defending && self.agents[i].slot.position != GK {
+            if !defending && self.agents[i].slot.position != GK {
                 if let Some(c) = carrier.filter(|&c| c != i && self.agents[c].team == team) {
                     let goal = self.goal_centre(team);
                     let me = self.pos(i);
@@ -6302,7 +6211,7 @@ impl Engine {
                 }
             }
             // Showing for a team-mate who needs help with the ball.
-            if !contested && !defending {
+            if !defending {
                 if let Some(&(_, spot)) = self.support.iter().find(|x| x.0 == i) {
                     target = spot;
                     showing = true;
@@ -6310,7 +6219,7 @@ impl Engine {
             }
             let urgency = dist(self.pos(i), target);
             let effort = self.effort_mode(i);
-            let transitioning = !contested && ((!defending && self.just_won(team)) || (defending && self.just_lost(team)));
+            let transitioning = (!defending && self.just_won(team)) || (defending && self.just_lost(team));
             // A keeper with the ball near his goal sets himself with a few
             // quick steps, not a jog across.
             let keeper_set = self.agents[i].slot.position == GK && dist(self.ball_pos(), self.goal_centre(1 - team)) < 35.0;
@@ -6353,9 +6262,10 @@ impl Engine {
             moves.push((i, target, speed));
         }
 
-        // Open-play physical body separation: prevents overlapping sprites without
-        // acting as a wide magnetic force field (tactical spacing is handled at
-        // decision time in `find_attacking_pocket` and `plan_support`).
+        // Open-play personal-space separation: keep teammates from overlapping
+        // into blobs and prevent non-tackling players from stacking on top of
+        // each other, while leaving the active ball presser, ball chasers and
+        // goalkeepers completely unperturbed.
         if !dead && moves.len() > 1 {
             let (l, w) = (self.length(), self.width());
             let primary_presser = pressers.first().copied();
@@ -6364,11 +6274,7 @@ impl Engine {
                     || primary_presser == Some(idx)
                     || chase.iter().any(|c| c.0 == idx)
             };
-            let off_line = [
-                self.offside_line(0).max(self.to_frac(0, self.ref_point().0)) - 0.01,
-                self.offside_line(1).max(self.to_frac(1, self.ref_point().0)) - 0.01,
-            ];
-            for _ in 0..3 {
+            for _ in 0..2 {
                 for a in 0..moves.len() {
                     for b in (a + 1)..moves.len() {
                         let (ia, ib) = (moves[a].0, moves[b].0);
@@ -6378,7 +6284,7 @@ impl Engine {
                             continue;
                         }
                         let same_team = self.agents[ia].team == self.agents[ib].team;
-                        let min_sep = if same_team { 1.55 } else { 0.95 };
+                        let min_sep = if same_team { 1.65 } else { 0.95 };
                         let dx = moves[b].1 .0 - moves[a].1 .0;
                         let dy = moves[b].1 .1 - moves[a].1 .1;
                         let d = (dx * dx + dy * dy).sqrt();
@@ -6406,21 +6312,6 @@ impl Engine {
                     }
                 }
             }
-            // Never let physical separation nudge an attacking outfielder offside.
-            for m in &mut moves {
-                let idx = m.0;
-                let team = self.agents[idx].team;
-                if team == attacking && self.agents[idx].slot.position != GK && !is_locked(idx) {
-                    let fx = self.to_frac(team, m.1 .0);
-                    if fx > off_line[team] && fx > 0.5 {
-                        m.1 .0 = self.to_x(team, off_line[team]);
-                    }
-                }
-            }
-        }
-
-        for (i, p) in pocket_updates {
-            self.agents[i].pocket = p;
         }
 
         let sprint_thr = energy::SPRINT_SPEED();

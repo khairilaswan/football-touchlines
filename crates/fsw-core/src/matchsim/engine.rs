@@ -23,7 +23,6 @@ use crate::tactics::{
 mod awareness;
 mod pds;
 pub(crate) mod play;
-pub(crate) mod positioning;
 #[cfg(test)]
 mod frequency;
 pub(crate) mod roles;
@@ -678,9 +677,8 @@ crate::knobs! {
     /// pairs hold until a runner is passed on.
     MARK_STICK: f32 = 6.0;
     /// How much narrower the block gets with the ball around its own box
-    /// (0 keeps its width): pendulum shifting already compresses the weak side,
-    /// so this stays modest to avoid piling defenders onto the 6-yard line.
-    BOX_NARROW: f32 = 0.30;
+    /// (0 keeps its width): there it covers the goal, not the touchlines.
+    BOX_NARROW: f32 = 0.5;
     /// Metres' preference the player already closing the carrier down
     /// keeps, so that he sees the job through instead of handing it to a
     /// team-mate every few steps.
@@ -784,8 +782,8 @@ crate::knobs! {
     /// feet, before his read of the game.
     BOOKED_STAND: f32 = 0.4;
     /// Share of challenges on his feet for a defender who can see that a
-    /// foul would deny a clear chance (a straight red), before his read
-    /// of the game.
+    /// foul would deny a clear chance (a straight red), before his read of
+    /// the game.
     LAST_MAN_STAND: f32 = 0.4;
     /// A challenge made on his feet is a foul this share as often as one
     /// going to ground.
@@ -805,8 +803,8 @@ crate::knobs! {
     /// where the men around him will be.
     HOLD_AHEAD: f32 = 0.6;
     /// Seconds a team-mate keeps the ball before the nearest team-mates
-    /// come to show for it (0.35 s once a man is within `HOLD_ROOM` of him).
-    SUPPORT_AFTER: f32 = 1.5;
+    /// come to show for it (0.8 s once a man is within `HOLD_ROOM` of him).
+    SUPPORT_AFTER: f32 = 2.5;
     /// How many team-mates come to show for a carrier who needs help.
     SUPPORT_N: usize = 2;
     /// Seconds between a supporting team-mate's choices of spot.
@@ -924,8 +922,6 @@ struct Agent {
     tx: f32,
     ty: f32,
     tspeed: f32,
-    /// Last chosen attacking off-ball pocket (for human decision hysteresis).
-    pocket: Option<(f32, f32)>,
     /// Seconds until the player can act again (after a kick, a missed
     /// tackle, a dive).
     busy: f32,
@@ -1170,6 +1166,17 @@ enum Ball {
     Dead,
 }
 
+/// A ball arriving at a player's feet from a team-mate, as he weighs
+/// playing it on first time (`first_time_look`): the chance his touch would
+/// not kill it, the chance a touch that is not clean gets away from him, and
+/// the seconds controlling it costs before he can play.
+#[derive(Clone, Copy, Debug)]
+struct FirstLook {
+    miss: f32,
+    loose: f32,
+    wait: f32,
+}
+
 struct Engine {
     #[cfg(test)]
     movement_steps: u32,
@@ -1245,18 +1252,13 @@ struct Engine {
     shot_free_kick: bool,
     first_time: bool,
     first_time_pass: bool,
+    /// Set while a player weighs playing an arriving ball first time.
+    first_look: Option<FirstLook>,
+    first_look_played: bool,
     /// The foot the next kick is struck with, once drawn (for the replay).
     strike_left: Option<bool>,
     last_touch: usize,
     possession_team: usize,
-    /// Match clock of last possession change, and until when rapid flips treat play as contested.
-    last_poss_flip: f32,
-    contested_until: f32,
-    /// Where the current possession has stalled and since when (for dynamic
-    /// support/rotation and pressing-trap continuity instead of resetting on 4m taps).
-    zone_anchor: (f32, f32),
-    zone_since: f32,
-    zone_team: usize,
     decision_timer: f32,
     dribble_target: Option<(f32, f32)>,
     /// Where the carrier's first touch takes the ball while he still makes
@@ -1495,7 +1497,6 @@ impl Engine {
                     tx: 0.0,
                     ty: 0.0,
                     tspeed: 0.0,
-                    pocket: None,
                     busy: 0.0,
                     react_at: 0.0,
                     dive: None,
@@ -1572,14 +1573,11 @@ impl Engine {
             shot_free_kick: false,
             first_time: false,
             first_time_pass: false,
+            first_look: None,
+            first_look_played: false,
             strike_left: None,
             last_touch: 0,
             possession_team: 0,
-            last_poss_flip: -100.0,
-            contested_until: -100.0,
-            zone_anchor: (l / 2.0, w / 2.0),
-            zone_since: 0.0,
-            zone_team: 0,
             decision_timer: 0.0,
             dribble_target: None,
             settle_to: None,
@@ -1680,6 +1678,18 @@ impl Engine {
     }
 
     // ----- geometry helpers -------------------------------------------------
+
+    /// How deep a midfielder dropping in to build can stand, as a fraction
+    /// of the pitch from his own goal line: outside the box and a short
+    /// pass in front of his keeper, so he takes the ball off him instead of
+    /// standing on him. With the keeper stepping up to build (10.5 m out,
+    /// as in `shape_target`) that is about 19 m.
+    pub(super) fn drop_floor(&self, team: usize) -> f32 {
+        let l = self.length().max(1.0);
+        let ball_frac = self.to_frac(team, self.bx);
+        let keeper = if self.instr(team).advanced.keeper_in_build_up && ball_frac < 0.4 { 10.5 } else { 4.0 };
+        (16.5 / l).max((keeper + 8.5) / l)
+    }
 
     fn length(&self) -> f32 {
         self.cond.pitch_length
@@ -1884,49 +1894,6 @@ impl Engine {
     /// True for a few seconds after `team` lost the ball.
     fn just_lost(&self, team: usize) -> bool {
         self.possession_team != team && self.since_won(1 - team) < 5.0
-    }
-
-    /// Updates `possession_team` and marks a brief contested window if possession
-    /// flips back and forth rapidly during a 50/50 scramble.
-    pub(super) fn set_possession(&mut self, team: usize, is_restart: bool) {
-        if is_restart {
-            self.possession_team = team;
-            self.contested_until = -100.0;
-            self.zone_team = team;
-            self.zone_anchor = self.ref_point();
-            self.zone_since = self.clock;
-            return;
-        }
-        if self.possession_team != team {
-            if self.clock - self.last_poss_flip < 1.5 {
-                self.contested_until = (self.clock + 0.9).max(self.contested_until);
-            }
-            self.last_poss_flip = self.clock;
-            self.possession_team = team;
-            self.zone_team = team;
-            self.zone_anchor = self.ball_pos();
-            self.zone_since = self.clock;
-        }
-    }
-
-    /// Seconds the current possession has stayed inside the same ~13m zone
-    /// without progressing or switching away.
-    pub(super) fn zone_dwell(&self) -> f32 {
-        if self.ball == Ball::Dead || self.zone_team != self.possession_team {
-            return 0.0;
-        }
-        (self.clock - self.zone_since).max(0.0)
-    }
-
-    /// Refreshes the possession zone-dwell anchor whenever the ball escapes
-    /// the current ~13m neighborhood or play restarts.
-    pub(super) fn update_zone_dwell(&mut self, dead: bool) {
-        let bp = self.ref_point();
-        if dead || self.zone_team != self.possession_team || dist(bp, self.zone_anchor) > 13.0 {
-            self.zone_anchor = bp;
-            self.zone_since = self.clock;
-            self.zone_team = self.possession_team;
-        }
     }
 
     fn instr(&self, team: usize) -> &Instructions {
@@ -2218,13 +2185,10 @@ impl Engine {
 
     // ----- the ball carrier ---------------------------------------------------
 
-    /// Threat of having the ball at a point, for a team: rises steadily as
-    /// possession advances out of the own third into midfield and the final
-    /// third (Expected Threat), then spikes sharply around goal.
+    /// Threat of having the ball at a point, for a team: rises sharply near goal.
     fn threat(&self, team: usize, p: (f32, f32)) -> f32 {
         let d = dist(p, self.goal_centre(team));
-        let f = self.to_frac(team, p.0).clamp(0.0, 1.0);
-        0.006 + 0.030 * f + 0.29 * (-d / 13.0).exp()
+        0.015 + 0.32 * (-d / 13.0).exp()
     }
 
     fn pressure(&self, i: usize, radius: f32) -> f32 {
@@ -2383,6 +2347,9 @@ impl Engine {
 
     fn decide(&mut self, c: usize) {
         let team = self.agents[c].team;
+        // Weighing an arriving ball first time: only a pass can be played
+        // off it, against controlling it (`first_time_look`).
+        let fl = self.first_look;
         let p = self.pos(c);
         let instr = self.instr(team).clone();
         let mentality = f32::from(instr.mentality) / 100.0;
@@ -2558,6 +2525,9 @@ impl Engine {
             self.rng = rng;
             q
         };
+        // Controlling an arriving ball, his touch may not kill it, and a
+        // touch that is not clean can get away from him.
+        let keep = keep * (1.0 - fl.map_or(0.0, |f| (f.miss * f.loose).min(1.0)));
         let lost = 1.0 - keep;
         let mut hold = (self.threat(team, hold_spot) * kept_worth + KEEP_VALUE) * (1.0 - 0.7 * lost)
             - 0.5 * lost * (self.threat(1 - team, p) + POSS_WORTH() * own_worth);
@@ -2585,7 +2555,7 @@ impl Engine {
         // Shoot.
         let goal = self.goal_centre(team);
         let d_goal = dist(p, goal);
-        if d_goal < 33.0 && !is_gk && !dead && self.clock >= self.no_shot_until {
+        if d_goal < 33.0 && !is_gk && !dead && fl.is_none() && self.clock >= self.no_shot_until {
             let xg = {
                 let real = self.chance_at(team, p, self.pressure(c, 2.0));
                 let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
@@ -2638,7 +2608,7 @@ impl Engine {
             Patience::WorkIntoBox => 0.83,
             Patience::Standard => 0.75,
         } + b.cross_from;
-        if frac > cross_from && wide && !is_gk && !throw {
+        if frac > cross_from && wide && !is_gk && !throw && fl.is_none() {
             let in_box = self.on_pitch(team).into_iter().filter(|&i| i != c && dist(self.pos(i), goal) < 18.0).count() as f32;
             // How well he will put it in, as he reads it.
             let delivery = {
@@ -2688,7 +2658,14 @@ impl Engine {
         let mates = self.on_pitch(team);
         let mut pass_options: Vec<(f32, usize)> = Vec::new();
         let mid_y = self.width() / 2.0;
-        for &m in &mates {
+        // Weighing a ball first time, each pass is looked at twice: played
+        // off the arriving ball now (round 0), and played once he has it
+        // under control, with the men closing in meanwhile (round 1). The
+        // second is part of what controlling it is worth.
+        let later = fl.map(|f| self.pass_odds_after(c, f.wait));
+        let rounds: Vec<(u8, usize)> = (0..if fl.is_some() { 2 } else { 1 }).flat_map(|r| mates.iter().map(move |&m| (r, m))).collect();
+        let mut wait_best = f32::NEG_INFINITY;
+        for &(round, m) in &rounds {
             if m == c {
                 continue;
             }
@@ -2699,9 +2676,16 @@ impl Engine {
             }
             // The chance it arrives, as he reads it.
             let ps = {
-                let real = self.pass_success(c, m, target).0;
+                let real = match (fl, &later) {
+                    // Controlled first, the pass waits on the touch too.
+                    (Some(f), Some(odds)) if round == 1 => odds[m] * (1.0 - (f.miss * f.loose).min(1.0)),
+                    // Off the arriving ball it goes astray as often as his
+                    // touch would fail to kill it.
+                    (Some(f), _) => self.pass_success(c, m, target).0 * (1.0 - f.miss),
+                    _ => self.pass_success(c, m, target).0,
+                };
                 let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
-                let seen = misread(&mut rng, real, 3, m);
+                let seen = misread(&mut rng, real, 3 + 3 * round, m);
                 self.rng = rng;
                 seen
             };
@@ -2722,33 +2706,21 @@ impl Engine {
             let loss = self.threat(1 - team, target) * 1.1 + POSS_WORTH() * own_worth;
             let backward = if progress < -0.05 { 0.88 } else { 1.0 };
             let rec_press = self.pressure(m, 3.6).min(1.5);
-            let rec_room = self
-                .on_pitch(1 - team)
-                .into_iter()
-                .filter(|&o| self.agents[o].slot.position != GK)
-                .map(|o| dist(self.pos(o), target))
-                .fold(14.0f32, f32::min);
-            let rec_edge = target.1.min(self.width() - target.1).min(target.0).min(self.length() - target.0);
-            let rec_pinned = rec_edge < 4.5 && rec_press > 0.35;
-            // Passing to a teammate already under heavy pressure risks losing it
-            // on the next touch — especially deep in your own third or in midfield;
-            // in the final third, strikers around the box are expected to be marked.
-            let target_frac = self.to_frac(team, target.0);
-            let own_third = frac < 0.33 && target_frac < 0.33;
-            let press_weight = if own_third {
-                1.0
-            } else if target_frac < 0.66 {
-                0.35
-            } else {
-                0.0
-            };
-            let press_loss = NEXT_PASS_LOSS() * rec_press * press_weight;
-            let kept = (ps * (1.0 - press_loss).max(0.25)).clamp(0.0, 1.0);
+            // Deep in his own half the next pass counts too: a team-mate
+            // who gets it with a man on him may lose it before he can play
+            // it on, and then the ball is loose near his own goal.
+            let own_third = frac < 0.33 && self.to_frac(team, target.0) < 0.33;
+            let kept = if own_third { ps * (1.0 - NEXT_PASS_LOSS() * rec_press) } else { ps };
             let mut u = (kept * gain - (1.0 - kept) * loss) * style * backward;
             if u > 0.0 {
-                // Football IQ: avoid hospital passes across your own box, avoid
-                // bouncing back into a touchline trap or sterile 4m ping-pong,
-                // and value receivers who actually have usable open grass.
+                // Football IQ: avoid hospital passes across your own box, and
+                // reward clean progressive outlets when building from the
+                // back. A marked receiver is already counted: in the chance
+                // the pass arrives, in what he can do with it once he has
+                // controlled it with men closing in, and, in his own third,
+                // in `kept`.
+
+                let target_frac = self.to_frac(team, target.0);
                 // Penalize dangerous square balls across your own penalty area when opponents lurk nearby.
                 if frac < 0.25 && target_frac < 0.22 && (target.1 - p.1).abs() > 9.0 && (p.1 - mid_y) * (target.1 - mid_y) <= 0.0 {
                     let mid_pt = ((p.0 + target.0) * 0.5, (p.1 + target.1) * 0.5);
@@ -2757,50 +2729,9 @@ impl Engine {
                         u *= 0.42;
                     }
                 }
-                // Don't bounce the ball back into a teammate already pinned against
-                // a touchline with a presser on his back.
-                if rec_pinned {
-                    u *= 0.62;
-                }
-                // Zero-sum open-space reading outside the final third: prefer
-                // receivers in open grass over crowded traps without inflating
-                // overall pass volume against carrying, crossing, or shooting.
-                let dwell = self.zone_dwell();
-                let iq = 0.5 * vision + 0.5 * decisions;
-                if target_frac < 0.72 {
-                    let space_open = ((rec_room - 4.0) / 8.0).clamp(0.0, 1.0);
-                    let escape_need = closing.max(((dwell - 1.5) / 3.5).clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                    let space_delta = (space_open - 0.5) * (0.16 + 0.14 * escape_need) * (0.6 + 0.5 * iq);
-                    let switch_lift = if space_open > 0.55 && (target.1 - p.1).abs() > 16.0 && escape_need > 0.15 {
-                        0.06 * escape_need * (0.5 + 0.5 * iq)
-                    } else {
-                        0.0
-                    };
-                    u *= (1.0 + space_delta + switch_lift).clamp(0.84, 1.12);
-                }
-                // Sterile return-pass diminishing return: a genuine wall pass
-                // (advancing upfield or moving >5.5m into clean space) stays full
-                // value, while tapping straight back to the exact same stationary
-                // teammate loses appeal unless under urgent tackle pressure.
-                if Some(m) == self.last_passer && !is_gk {
-                    let real_give_and_go = progress > 0.04 || (dist(target, self.kick.from) > 5.5 && rec_press < 0.25);
-                    if !real_give_and_go && closing < 0.55 {
-                        u *= if d < 10.0 || rec_press > 0.25 { 0.42 } else { 0.60 };
-                    }
-                }
-                // Stalled zone urgency: after dwelling >2.2s in the same 13m pocket,
-                // footballers look to break a line or switch play rather than keep
-                // trading short sideways taps in the corner.
-                if dwell >= 2.2 {
-                    if d < 12.0 && progress < 0.05 && rec_room < 6.0 {
-                        u *= 0.65;
-                    } else if (progress > 0.07 || (target.1 - p.1).abs() > 16.0) && rec_press < 0.45 && ps > 0.68 {
-                        u *= 1.0 + 0.09 * (0.5 + 0.5 * iq);
-                    }
-                }
                 // Encourage moving the ball forward cleanly out of the back instead of sterile back-pass ping-pong.
                 if frac < 0.38 && progress > 0.06 && rec_press < 0.45 && ps > 0.72 {
-                    u *= 1.12;
+                    u *= 1.16;
                 } else if frac < 0.35 && closing < 0.35 && progress < -0.02 && !is_gk {
                     u *= 0.84;
                 }
@@ -2923,7 +2854,15 @@ impl Engine {
             if u > 0.0 {
                 u *= self.read_pass(c, m, target, vision, decisions) * self.pds_behavior(c).pass_mult;
             }
+            if round == 1 {
+                wait_best = wait_best.max(u);
+                continue;
+            }
             pass_options.push((u, m));
+        }
+        if fl.is_some() {
+            // Controlling it keeps the ball and the pass he could play next.
+            consider(wait_best, 0, c, &mut best);
         }
         // Every option is seen through the same haze (each read with its
         // own error on its odds), and the player goes with whatever looks
@@ -2943,7 +2882,7 @@ impl Engine {
         // one way or the other, and so does his temperament (a no-nonsense
         // defender has little composure on the ball and clears more).
         let in_own_box = self.in_box(team, p);
-        if !is_gk && !dead && !throw && (in_own_box || (frac < 0.25 && closing > 0.4)) {
+        if !is_gk && !dead && !throw && fl.is_none() && (in_own_box || (frac < 0.25 && closing > 0.4)) {
             let dir = if team == 0 { 1.0 } else { -1.0 };
             let w = self.width();
             let land = ((p.0 + dir * 40.0).clamp(1.0, self.length() - 1.0), if p.1 < w / 2.0 { w * 0.25 } else { w * 0.75 });
@@ -2969,7 +2908,7 @@ impl Engine {
         }
 
         // Dribble forward.
-        if !is_gk && !dead {
+        if !is_gk && !dead && fl.is_none() {
             // Carry towards goal; cutting inside or down the line on request.
             let lean = (0.15 + 0.3 * b.cut_inside).clamp(-0.4, 0.6);
             let dir_x = if team == 0 { 1.0 } else { -1.0 };
@@ -3064,9 +3003,9 @@ impl Engine {
                 u *= b.dribble;
                 if in_front > 0 {
                     u *= (1.0 + TAKE_ON_FLAIR() * (self.attr(c, |a| a.flair) - 0.5)).max(0.0);
-                } else if clear_ahead >= 8.0 && frac > 0.20 {
-                    // Acres of open space ahead: encourage carriers to drive into it.
-                    let space_boost = 1.0 + 0.28 * ((clear_ahead - 7.5) / 8.5).clamp(0.0, 1.0);
+                } else if clear_ahead >= 9.5 && frac > 0.3 {
+                    // Acres of open space ahead: encourage attacking carriers to drive into it.
+                    let space_boost = 1.0 + 0.28 * ((clear_ahead - 8.5) / 7.5).clamp(0.0, 1.0);
                     let counter_boost = if self.just_won(team) { 1.12 } else { 1.0 };
                     u *= space_boost * counter_boost;
                 }
@@ -3090,6 +3029,23 @@ impl Engine {
             }
         }
 
+        if fl.is_some() {
+            // First time, or he controls it and the play goes on as usual.
+            if best.1 == 3 {
+                if !is_gk && frac >= 0.60 {
+                    self.record_decision(c, best.1, best.2, foot);
+                }
+                self.settle_kick(Some(c));
+                self.last_touch = c;
+                self.record_touch(c);
+                self.possession_team = team;
+                self.first_time_pass = true;
+                count(34);
+                self.pass(c, best.2);
+                self.first_look_played = true;
+            }
+            return;
+        }
         let tempo = f32::from(instr.tempo) / 100.0;
         let gk_clears = if short_gk { self.pressure(c, 6.0) > 0.8 } else { self.pressure(c, 12.0) > 0.3 };
         if is_gk && gk_clears && best.1 == 3 && dist(p, self.pos(best.2)) < 30.0 {
@@ -3224,25 +3180,14 @@ impl Engine {
                         None => (dir, 0.0),
                     };
                     let (nx, ny) = (-ay, ax);
-                    let near_touch = p.1 < 5.5 || p.1 > w - 5.5;
                     let towards = match best_pass {
-                        Some((_, m)) if !near_touch => {
+                        Some((_, m)) => {
                             let mp = self.pos(m);
                             (mp.0 - p.0) * nx + (mp.1 - p.1) * ny
                         }
-                        _ => (w / 2.0 - p.1) * ny,
+                        None => (w / 2.0 - p.1) * ny,
                     };
-                    // Commit to the current lateral roll side unless near the touchline
-                    // or a pass lane strongly pulls the other way (avoids 180° yo-yoing).
-                    let prev_side = self.dribble_target.and_then(|dt| {
-                        let dot = (dt.0 - p.0) * nx + (dt.1 - p.1) * ny;
-                        (dot.abs() > 0.25).then_some(dot.signum())
-                    });
-                    let side = if near_touch {
-                        if (w / 2.0 - p.1) * ny >= 0.0 { 1.0 } else { -1.0 }
-                    } else if let Some(ps) = prev_side {
-                        if towards * ps < -2.5 { towards.signum() } else { ps }
-                    } else if towards.abs() > 0.5 {
+                    let side = if towards.abs() > 0.5 {
                         towards.signum()
                     } else if (w / 2.0 - p.1) * ny >= 0.0 {
                         1.0
@@ -3951,8 +3896,7 @@ impl Engine {
     /// defending: in its own half no further from the middle of its goal
     /// than the ball is, less GOAL_SIDE metres. Up to the halfway line and
     /// past it the limit eases off until he may stand level with the ball.
-    /// He never comes back past the midfield line in front of the back line
-    /// (guarding the edge of the box / cutback lane instead of the 6-yard line).
+    /// He never comes back past a few yards in front of the back line.
     pub(super) fn goal_side(&self, team: usize, p: (f32, f32)) -> (f32, f32) {
         let own = self.goal_centre(1 - team);
         let ball = self.def_ref(team);
@@ -3961,8 +3905,7 @@ impl Engine {
         if t >= 1.0 {
             return p;
         }
-        let frame = self.team_frame(team, false);
-        let floor = (frame.mid_line_x * self.length()).max(self.hold_line(frac) * self.length() + LINE_GAP_MIN()).max(11.0);
+        let floor = (self.hold_line(frac) * self.length() + LINE_GAP_MIN()).max(8.0);
         let r = (dist(ball, own) - GOAL_SIDE() + (GOAL_SIDE() + 3.0) * t).max(floor);
         let d = dist(p, own);
         let mut q = if d > r { (own.0 + (p.0 - own.0) * r / d, own.1 + (p.1 - own.1) * r / d) } else { p };
@@ -3979,7 +3922,7 @@ impl Engine {
     /// only as the ball does.
     fn hold_line(&self, ball: f32) -> f32 {
         let l = self.length();
-        (HOLD_LINE() * ball * l).clamp(5.5, 14.0) / l
+        (HOLD_LINE() * ball * l).clamp(4.5, 14.0) / l
     }
 
     /// How deep a centre-forward holds when his side defends deep, as a
@@ -3992,10 +3935,9 @@ impl Engine {
         (FORWARD_HOLD() + 0.12 * (mentality - 0.5) + 0.05 * (line - 0.5) + self.beh(i).defend_x).clamp(0.2, 0.5)
     }
 
-    /// Where a player wants to stand, from their slot, the ball, team frame and tactics.
+    /// Where a player wants to stand, from their slot, the ball and tactics.
     fn shape_target(&self, i: usize, in_possession: bool) -> (f32, f32) {
         let team = self.agents[i].team;
-        let frame = self.team_frame(team, in_possession);
         // The shape shifts from one formation to the other over a few
         // seconds after the ball changes hands.
         let (ip, oop) = (self.agents[i].slot, self.agents[i].oop_slot);
@@ -4011,8 +3953,8 @@ impl Engine {
         let line = f32::from(instr.line_height) / 100.0;
         let width = f32::from(instr.width) / 100.0;
         let play = if in_possession { self.ref_point() } else { self.def_ref(team) };
-        let ball_frac = frame.ball_frac;
-        let ball_yfrac = frame.ball_yfrac;
+        let ball_frac = self.to_frac(team, play.0);
+        let ball_yfrac = if team == 0 { play.1 / self.width() } else { 1.0 - play.1 / self.width() };
 
         let b = self.beh(i);
         let adv = &instr.advanced;
@@ -4107,7 +4049,6 @@ impl Engine {
             runs = 0.0;
         }
         let dropping = in_possession && adv.drop_midfielder && ball_frac < 0.45 && matches!(pos, DM | CM) && self.is_dropping_midfielder(i);
-        let drop_coords = if dropping { Some(self.drop_pivot_coords(team, &frame)) } else { None };
         let third_man = in_possession && self.runner[team].is_some_and(|(r, until)| r == i && self.clock < until);
         if in_possession && pos != GK {
             if third_man {
@@ -4128,37 +4069,33 @@ impl Engine {
                     _ => {}
                 }
             }
-            if let Some((dx, _)) = drop_coords {
-                // Smoothly blend into the coordinated build-up pivot depth
-                // (never behind CBs or inside the 6-yard box on top of GK).
-                fx = fx + (dx - fx) * frame.build_w;
+            if dropping {
+                fx = (0.17 + (ball_frac - 0.5) * 0.3).max(self.drop_floor(team));
                 runs = 0.0;
             }
             if b.weak_side && (slot.y - 0.5) * (ball_yfrac - 0.5) < 0.0 && (ball_yfrac - 0.5).abs() > 0.15 {
                 fx += 0.03;
             }
-            // Natural full-back asymmetry in possession:
-            // - In progression/final third: strong-side FB supports the ball flank;
-            //   weak-side FB tucks deeper into a 3-man rest defence.
-            // - In deep build-up with the ball pinned wide: weak-side FB steps slightly
-            //   higher into the far half-space rather than standing flat 55m away.
-            if matches!(pos, LB | RB) && !hold_back {
-                let prog_w = positioning::smoothstep(0.38, 0.58, ball_frac);
-                let side_prod = (slot.y - 0.5) * (ball_yfrac - 0.5);
-                let ball_wide = ((ball_yfrac - 0.5).abs() - 0.14).clamp(0.0, 0.36) / 0.36;
-                let right = pos == RB;
-                if side_prod < -0.04 && !instr.overlaps(right) && b.movement != crate::tactics::Movement::StayWide {
-                    fx -= 0.045 * prog_w;
-                    fx += 0.055 * ball_wide * frame.build_w;
-                } else if side_prod > 0.04 {
-                    fx += 0.03 * prog_w;
-                }
-            }
         }
         if in_possession && runs > 0.0 {
-            // Purposeful depth push (organic lateral/pocket movement comes from
-            // `find_attacking_pocket` rather than artificial `sin(clock)` bobbing).
-            fx += (0.04 + 0.03 * self.attr(i, |a| a.off_ball)) * runs;
+            // Forward runs, staggered between players.
+            let phase = (self.clock * 0.35 + i as f32 * 1.7).sin();
+            fx += (0.05 + 0.05 * phase * self.attr(i, |a| a.off_ball)) * runs;
+        }
+        let mut roam = b.roam;
+        if instr.creative_freedom != 50 && !matches!(slot.position, GK | CB) {
+            roam += 0.03 * (f32::from(instr.creative_freedom) / 100.0 - 0.5) * 2.0;
+        }
+        // Players with a mind of their own wander from their instructions.
+        let discipline = self.discipline(i);
+        if discipline < 0.45 && !matches!(slot.position, GK | CB) {
+            roam += 0.05 * (0.45 - discipline) / 0.45;
+        }
+        let (mut rx, mut ry) = (0.0, 0.0);
+        if in_possession && roam > 0.0 {
+            rx = roam * (self.clock * 0.21 + i as f32 * 2.3).sin();
+            ry = roam * 1.5 * (self.clock * 0.17 + i as f32 * 1.1).cos();
+            fx += rx;
         }
         if in_possession && slot.position != GK {
             if let Some(z) = b.zone {
@@ -4179,58 +4116,16 @@ impl Engine {
             }
         }
         let mut fy = if in_possession {
-            let ball_wide = ((ball_yfrac - 0.5).abs() - 0.14).clamp(0.0, 0.36) / 0.36;
-            if pos == CB {
-                // Phase-aware CB width with real ball-side horizontal shift:
-                // in deep build-up the far CB slides toward the centre so he stays
-                // within realistic switching distance (~18-26m) instead of sitting
-                // marooned 45m away on the far corner of the box; in the final third
-                // both CBs pinch centrally into compact rest defence.
-                let has_build_split = (adv.drop_midfielder || self.has_dropper(team, i) || frame.gk_building) && frame.build_w > 0.0;
-                let split_extra = if has_build_split { 0.18 * frame.build_w * (1.0 - 0.55 * ball_wide) } else { 0.0 };
-                let build_spread = (0.64 + 0.20 * width) * (1.0 + split_extra);
-                let rest_spread = 0.62;
-                let spread = build_spread + (rest_spread - build_spread) * frame.final_w;
-                let lat_shift = 0.36 - 0.14 * frame.final_w;
-                let mid = 0.5 + (ball_yfrac - 0.5) * lat_shift;
-                let mut cy = mid + (slot.y - 0.5) * spread;
-                // Keep CBs outside a tiny central pinch around their shifted midpoint
-                // and well inside the touchlines.
-                if (slot.y - 0.5).abs() > 0.05 && frame.final_w > 0.3 {
-                    let min_half = positioning::REST_CB_HALF_Y();
-                    let sgn = (slot.y - 0.5).signum();
-                    if (cy - mid) * sgn < min_half {
-                        cy = mid + sgn * min_half;
-                    }
-                }
-                cy.clamp(0.18, 0.82)
-            } else {
-                // Central midfielders shift meaningfully toward the ball flank to
-                // create local passing triangles; wide wingers keep switch width.
-                let lat_shift = if matches!(pos, DM | CM | AM) { 0.32 } else { 0.22 };
-                0.5 + (slot.y - 0.5) * (0.8 + 0.5 * width) + (ball_yfrac - 0.5) * lat_shift
-            }
+            0.5 + (slot.y - 0.5) * (0.8 + 0.5 * width) + (ball_yfrac - 0.5) * 0.2
         } else {
-            // Pendulum horizontal compactness out of possession: the whole block
-            // shifts toward the ball flank while the weak side tucks tighter to
-            // protect the central / back-post corridor.
+            // Compactness across the pitch.
             let c = f32::from(adv.compactness);
-            let mut spread = 0.74 * (1.0 - 0.14 * c);
+            let mut spread = 0.72 * (1.0 - 0.15 * c);
             if adv.defend_zone == DefendZone::Centre {
                 spread *= 0.9;
             }
             spread *= 1.0 - BOX_NARROW() * ((0.36 - ball_frac) / 0.2).clamp(0.0, 1.0);
-            let shift_y = (ball_yfrac - 0.5) * (0.42 + 0.10 * c);
-            let mut oy = 0.5 + (slot.y - 0.5) * spread + shift_y;
-            // Weak-side tuck when the ball is wide: far-side players pinch in
-            // toward the far post / half-space instead of guarding empty touchline.
-            let ball_wide = ((ball_yfrac - 0.5).abs() - 0.18).clamp(0.0, 0.32) / 0.32;
-            let on_weak_side = (slot.y - 0.5) * (ball_yfrac - 0.5) < -0.02;
-            if pos != GK && ball_wide > 0.0 && on_weak_side {
-                let tuck_target = 0.5 + shift_y * 0.35;
-                let tuck_w = (0.28 + 0.10 * c).clamp(0.15, 0.42) * ball_wide;
-                oy += (tuck_target - oy) * tuck_w;
-            }
+            let mut oy = 0.5 + (slot.y - 0.5) * spread + (ball_yfrac - 0.5) * 0.38 * (1.0 + 0.25 * c);
             if adv.defensive_width != 0 && matches!(pos, CB | LB | RB) {
                 oy = 0.5 + (oy - 0.5) * (1.0 + 0.06 * f32::from(adv.defensive_width));
             }
@@ -4249,23 +4144,22 @@ impl Engine {
         if in_possession && ball_frac > 0.66 && !hold_back && !dropping {
             // Around the box the winger on the far side comes in at the back
             // post, the near one tucks in a little, and the midfielders
-            // arrive behind the strikers (emergent lane separation happens in
-            // `find_attacking_pocket`).
+            // arrive behind the strikers.
             let onside = self.offside_line(team).max(ball_frac) - 0.01;
             let out = (slot.y - 0.5).signum();
             match pos {
                 LW | RW => {
                     let far = (slot.y - 0.5) * (ball_yfrac - 0.5) <= 0.01;
                     if far {
-                        fy += (0.5 + out * 0.13 - fy) * 0.8;
-                        fx = fx.max(0.87).min(onside);
+                        fy += (0.5 + out * 0.11 - fy) * 0.85;
+                        fx = fx.max(0.88).min(onside);
                     } else if (ball_yfrac - 0.5).abs() < 0.2 {
-                        fy += (0.5 + out * 0.21 - fy) * 0.55;
-                        fx = fx.max(0.84).min(onside);
+                        fy += (0.5 + out * 0.2 - fy) * 0.6;
+                        fx = fx.max(0.85).min(onside);
                     }
                 }
-                AM => fx = fx.max(0.82).min(onside - 0.03),
-                CM if (i % 11) % 2 == 0 => fx = fx.max(0.78).min(onside - 0.06),
+                AM => fx = fx.max(0.84).min(onside - 0.02),
+                CM if (i % 11) % 2 == 0 => fx = fx.max(0.79).min(onside - 0.05),
                 _ => {}
             }
         }
@@ -4288,20 +4182,10 @@ impl Engine {
             if push != 0.0 {
                 fy += push * side;
             }
-            // Weak-side full-back tucks inward to stay connected to the CBs:
-            // - in deep build-up when the ball is on the opposite touchline,
-            //   slides into the far half-space instead of standing 55m away;
-            // - in progression/final third, tucks into a 3-man rest defence.
-            if matches!(pos, LB | RB) && !hold_back {
-                let prog_w = positioning::smoothstep(0.40, 0.62, ball_frac);
-                let ball_wide = ((ball_yfrac - 0.5).abs() - 0.14).clamp(0.0, 0.36) / 0.36;
-                let side_prod = (slot.y - 0.5) * (ball_yfrac - 0.5);
-                let right = pos == RB;
-                if side_prod < -0.04 && !instr.overlaps(right) && b.movement != crate::tactics::Movement::StayWide {
-                    let tuck = (0.18 * prog_w + 0.30 * ball_wide * frame.build_w).min(0.36);
-                    fy += (0.5 - fy) * tuck;
-                }
+            if ry != 0.0 {
+                fy += ry;
             }
+            let _ = rx;
             if b.half_space || (adv.half_spaces && matches!(pos, CM | AM | LW | RW)) {
                 let lane = if slot.y < 0.5 { 0.28 } else { 0.72 };
                 fy += (lane - fy) * 0.5;
@@ -4318,13 +4202,17 @@ impl Engine {
                 _ => {}
             }
             if ball_frac > 0.7 && wide_ball && adv.box_presence == Amount::More && matches!(pos, ST | LW | RW | AM) {
-                fy += (0.5 - fy) * 0.25;
+                fy += (0.5 - fy) * 0.3;
             }
             if b.weak_side && (slot.y - 0.5) * (ball_yfrac - 0.5) < 0.0 && (ball_yfrac - 0.5).abs() > 0.15 {
                 fy += 0.06 * (slot.y - 0.5).signum();
             }
-            if let Some((_, dy)) = drop_coords {
-                fy += (dy - fy) * frame.build_w;
+            if adv.drop_midfielder && ball_frac < 0.45 {
+                if dropping {
+                    fy = 0.5;
+                } else if pos == CB {
+                    fy = 0.5 + (fy - 0.5) * 1.35;
+                }
             }
             if let Some(z) = b.zone {
                 fy = fy.clamp(z.y0, z.y1);
@@ -4434,29 +4322,14 @@ impl Engine {
                 // back into their own box.
                 let floor = if pos == ST { self.forward_hold(i) } else { 0.0 };
                 fx = fx.min((ball_frac + cushion).max(floor)).max(0.04);
-                // Cohesive defensive lines from TeamFrame:
-                // - Back line aligns around shared `back_line_x` (preserving sweeper/stopper offsets).
-                // - Midfield holds ahead of the back line (`mid_line_x`), protecting the cutback zone.
-                // - Settled block keeps vertical stretch compact (`front_line_x`).
+                // Around the box the back line holds its line instead of
+                // backing off onto its own goal line, and the midfield keeps
+                // a few yards in front of it.
                 let hold = self.hold_line(ball_frac);
                 if back {
-                    if b.def_movement != crate::tactics::DefMovement::Sweep {
-                        let aligned = frame.back_line_x + b.defend_x * 0.6;
-                        fx = fx + (aligned - fx) * 0.65;
-                    }
-                    fx = fx.max(hold).min((ball_frac - 0.045).max(0.05));
+                    fx = fx.max(hold).min((ball_frac - 0.045).max(0.04));
                 } else if midfield {
-                    fx = fx.max(frame.mid_line_x);
-                    if !self.just_lost(team) {
-                        fx = fx.min(frame.front_line_x);
-                    }
-                } else if pos != ST && !self.just_lost(team) {
-                    // Wide forwards / AMs stay connected to the block unless pressing a GK.
-                    let pressing_gk = instr.prevent_short_gk
-                        && matches!(self.ball, Ball::Held(c) if self.agents[c].team != team && self.agents[c].slot.position == GK);
-                    if !pressing_gk {
-                        fx = fx.min(frame.front_line_x);
-                    }
+                    fx = fx.max(hold + LINE_GAP_MIN() / self.length());
                 }
             }
             fx = fx.clamp(0.04, 0.96);
@@ -7779,7 +7652,10 @@ mod tests {
                 let Some(c) = e.celebration else { continue };
                 let start = e.pos(c.scorer);
                 let near: Vec<usize> = e.on_pitch(c.team).into_iter().filter(|&i| i != c.scorer && e.agents[i].slot.position != GK && dist(e.pos(i), start) < 25.0).collect();
-                let gap_before: f32 = near.iter().map(|&i| dist(e.pos(i), e.pos(c.scorer))).sum();
+                // Measured to where he is going: a team-mate who has just
+                // emptied his legs on a run into the box jogs over and can
+                // trail a scorer still sprinting off to the corner flag.
+                let gap_before: f32 = near.iter().map(|&i| dist(e.pos(i), c.spot)).sum();
                 for _ in 0..(6 * HZ) {
                     e.tick();
                 }
@@ -7787,7 +7663,7 @@ mod tests {
                 // to the corner flag takes more than six seconds).
                 let left = dist(e.pos(c.scorer), c.spot);
                 assert!(left < 2.5 || left < 0.25 * dist(start, c.spot), "the scorer runs off to his spot: {:?} -> {:?}, at {:?}", start, c.spot, e.pos(c.scorer));
-                let gap_after: f32 = near.iter().map(|&i| dist(e.pos(i), e.pos(c.scorer))).sum();
+                let gap_after: f32 = near.iter().map(|&i| dist(e.pos(i), c.spot)).sum();
                 assert!(near.is_empty() || gap_after < gap_before, "team-mates go to him");
                 seen += 1;
             }
@@ -8609,412 +8485,5 @@ mod tests {
         let snap2 = m.snapshot();
         let lp2 = snap2.players.iter().find(|p| p.id == p_id).unwrap();
         assert_eq!(lp2.instructions.effort, -1);
-    }
-
-    #[test]
-    fn dropping_midfielder_stays_clear_of_keeper_in_deep_buildup() {
-        use crate::tactics::*;
-        let mut a = sheet(1);
-        a.formation = "4-2-3-1".into();
-        a.slots = formation_slots("4-2-3-1");
-        a.plans = a.slots.iter().map(|sl| SlotPlan::default_for(sl.position)).collect();
-        // Exact AI Possession combo from clip 05-48-29: both flags enabled together.
-        a.instructions.advanced.drop_midfielder = true;
-        a.instructions.advanced.keeper_in_build_up = true;
-
-        let mut e = Engine::new(a.clone(), sheet(2), conditions(31), false);
-        e.reset_shape();
-        // Place team 0 CBs near their own box and ball deep in bottom corner (~14% pitch).
-        let cb0 = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == CB).unwrap();
-        e.agents[cb0].x = 15.0;
-        e.agents[cb0].y = 60.0;
-        e.ball = Ball::Held(cb0);
-        e.bx = 15.0;
-        e.by = 60.0;
-        e.possession_team = 0;
-
-        let gk = e.keeper(0).unwrap();
-        let dm = e.on_pitch(0).into_iter().find(|&i| e.is_dropping_midfielder(i)).unwrap();
-        let gk_t = e.shape_target(gk, true);
-        let dm_t = e.shape_target(dm, true);
-
-        // Dropping midfielder must stay well ahead of his own GK (never marking him in the 6-yard box).
-        assert!(
-            dm_t.0 >= gk_t.0 + 7.0 && dist(dm_t, gk_t) >= 7.5,
-            "dropping midfielder collided with own GK: dm={dm_t:?} gk={gk_t:?}"
-        );
-
-        // Also check without keeper_in_build_up: still outside the 6-yard box and clear of GK.
-        e.sheets[0].instructions.advanced.keeper_in_build_up = false;
-        let gk_t2 = e.shape_target(gk, true);
-        let dm_t2 = e.shape_target(dm, true);
-        assert!(
-            dm_t2.0 >= 16.0 && dist(dm_t2, gk_t2) >= 7.0,
-            "dropping midfielder too deep near GK: dm={dm_t2:?} gk={gk_t2:?}"
-        );
-    }
-
-    #[test]
-    fn cb_line_discipline_scales_with_positioning_when_ball_is_far() {
-        let mut e = Engine::new(sheet(1), sheet(2), conditions(32), false);
-        e.reset_shape();
-        // Opponent holds ball deep in their own defensive corner (88m from team 0's goal).
-        let opp_cb = e.on_pitch(1).into_iter().find(|&i| e.agents[i].slot.position == CB).unwrap();
-        let opp_st = e.on_pitch(1).into_iter().find(|&i| e.agents[i].slot.position == ST).unwrap();
-        e.agents[opp_cb].x = 90.0;
-        e.agents[opp_cb].y = 58.0;
-        // Opponent striker sits deep inside team 0's half (22m from goal), stationary.
-        e.agents[opp_st].x = 22.0;
-        e.agents[opp_st].y = 34.0;
-        e.agents[opp_st].vx = 0.0;
-        e.ball = Ball::Held(opp_cb);
-        e.bx = 90.0;
-        e.by = 58.0;
-        e.possession_team = 1;
-
-        let cb = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == CB).unwrap();
-        let frame = e.team_frame(0, false);
-
-        // High-positioning CB stays tightly aligned with the shared back line (no 15m solo drop).
-        e.agents[cb].eff.positioning = 90;
-        e.agents[cb].eff.concentration = 90;
-        let spot_smart = e.mark_spot(cb, opp_st, 1.5, None);
-        let back_x = e.to_x(0, frame.back_line_x);
-        assert!(
-            spot_smart.0 >= back_x - 3.0,
-            "smart CB dropped far behind team back line: spot={spot_smart:?}, back_line_x={back_x:.1}"
-        );
-
-        // Low-positioning CB naturally sags slightly deeper than smart CB (attribute-driven, not a glass wall).
-        e.agents[cb].eff.positioning = 30;
-        e.agents[cb].eff.concentration = 30;
-        let spot_poor = e.mark_spot(cb, opp_st, 1.5, None);
-        assert!(
-            spot_poor.0 < spot_smart.0 - 1.0 && spot_poor.0 >= back_x - 6.5,
-            "poor CB should sag realistically but not 15m solo: poor={spot_poor:?}, smart={spot_smart:?}, back_x={back_x:.1}"
-        );
-    }
-
-    #[test]
-    fn loose_marking_stays_shape_anchored_while_man_marking_stays_tight() {
-        use crate::tactics::MarkingScheme;
-        let mut e = Engine::new(sheet(1), sheet(2), conditions(33), false);
-        e.reset_shape();
-        let opp_cb = e.on_pitch(1).into_iter().find(|&i| e.agents[i].slot.position == CB).unwrap();
-        let opp_cm = e.on_pitch(1).into_iter().find(|&i| e.agents[i].slot.position == CM).unwrap();
-        e.agents[opp_cb].x = 88.0;
-        e.agents[opp_cb].y = 55.0;
-        // Opponent midfielder stands in the center circle.
-        e.agents[opp_cm].x = 52.5;
-        e.agents[opp_cm].y = 34.0;
-        e.ball = Ball::Held(opp_cb);
-        e.bx = 88.0;
-        e.by = 55.0;
-        e.possession_team = 1;
-
-        let lb = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == LB).unwrap();
-        let shape = e.shape_target(lb, false);
-
-        // Zonal / Mixed: LB shadows from his shape, staying much closer to his left-flank shape than to the center circle.
-        e.sheets[0].instructions.advanced.marking = MarkingScheme::Mixed;
-        let mixed_t = e.loose_mark_target(lb, opp_cm, 2.0, None);
-        assert!(
-            dist(mixed_t, shape) < dist(mixed_t, e.pos(opp_cm)),
-            "Mixed loose mark pulled LB into center circle: mixed={mixed_t:?} shape={shape:?}"
-        );
-
-        // Explicit Man marking: un-nerfed, sticks tightly onto the opponent.
-        e.sheets[0].instructions.advanced.marking = MarkingScheme::Man;
-        let man_t = e.loose_mark_target(lb, opp_cm, 1.5, None);
-        assert!(
-            dist(man_t, e.pos(opp_cm)) < 5.0,
-            "Man marking should stay tight on opponent: man={man_t:?} opp={:?}",
-            e.pos(opp_cm)
-        );
-    }
-
-    #[test]
-    fn final_third_cb_rest_defence_narrows_and_midfield_guards_box_edge() {
-        let mut e = Engine::new(sheet(1), sheet(2), conditions(34), false);
-        e.reset_shape();
-        // Attacking in final third (ball at x=88, wide bottom y=58).
-        e.ball = Ball::Free;
-        e.bx = 88.0;
-        e.by = 58.0;
-        e.possession_team = 0;
-
-        let cbs: Vec<usize> = e.on_pitch(0).into_iter().filter(|&i| e.agents[i].slot.position == CB).collect();
-        assert_eq!(cbs.len(), 2);
-        let cb0_t = e.shape_target(cbs[0], true);
-        let cb1_t = e.shape_target(cbs[1], true);
-        let cb_gap = (cb0_t.1 - cb1_t.1).abs();
-        assert!(
-            (10.0..=22.0).contains(&cb_gap),
-            "final-third CBs should pinch into compact rest defence (10..22m): gap={cb_gap:.1} ({cb0_t:?} vs {cb1_t:?})"
-        );
-
-        // Weak-side FB (LB on top y<34 while ball is bottom y=58) holds deeper than strong-side FB (RB).
-        let lb = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == LB).unwrap();
-        let rb = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == RB).unwrap();
-        assert!(
-            e.shape_target(lb, true).0 < e.shape_target(rb, true).0 - 2.0,
-            "weak-side FB should tuck deeper for rest defence"
-        );
-
-        // Defending side (team 1, defending right goal x=105): ball is 17m from their goal (x=88).
-        // Defending CMs should guard the edge of the box / cutback lane (>= 13m from goal line).
-        let opp_cm = e.on_pitch(1).into_iter().find(|&i| e.agents[i].slot.position == CM).unwrap();
-        let cm_t = e.shape_target(opp_cm, false);
-        let dist_from_own_line = 105.0 - cm_t.0;
-        assert!(
-            dist_from_own_line >= 13.0,
-            "defending CM collapsed into 6-yard box instead of guarding cutback zone: dist={dist_from_own_line:.1}m ({cm_t:?})"
-        );
-    }
-
-    #[test]
-    fn attacking_pocket_escapes_cover_shadow_and_respects_teammate_space() {
-        let mut e = Engine::new(sheet(1), sheet(2), conditions(35), false);
-        e.reset_shape();
-        let carrier = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == CB).unwrap();
-        let cm = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == CM).unwrap();
-        let opp = e.on_pitch(1).into_iter().find(|&i| e.agents[i].slot.position == CM).unwrap();
-
-        e.agents[carrier].x = 40.0;
-        e.agents[carrier].y = 34.0;
-        e.ball = Ball::Held(carrier);
-        e.bx = 40.0;
-        e.by = 34.0;
-        e.possession_team = 0;
-
-        // Place an opponent directly in the passing lane between carrier (40,34) and anchor (56,34).
-        let anchor = (56.0, 34.0);
-        e.agents[opp].x = 48.0;
-        e.agents[opp].y = 34.0;
-        e.agents[cm].eff.off_ball = 85;
-        e.agents[cm].eff.teamwork = 85;
-        // Move other opponents out of the way so the test isolates this cover shadow.
-        for o in e.on_pitch(1) {
-            if o != opp && e.agents[o].slot.position != GK {
-                e.agents[o].x = 90.0;
-                e.agents[o].y = 5.0;
-            }
-        }
-
-        let (pocket, moved) = e.find_attacking_pocket(cm, anchor, Some(carrier), &[]);
-        assert!(moved, "CM should step out of the cover shadow");
-        let (sd, _) = segment_distance(e.pos(opp), e.pos(carrier), pocket);
-        assert!(sd > 1.5, "chosen pocket should clear the cover shadow: sd={sd:.2} pocket={pocket:?}");
-
-        // Hysteresis: committing to the chosen pocket keeps it stable on the next tick.
-        e.agents[cm].pocket = Some(pocket);
-        let (pocket2, _) = e.find_attacking_pocket(cm, anchor, Some(carrier), &[]);
-        assert!(dist(pocket, pocket2) < 0.1, "pocket hysteresis should prevent twitching: {pocket:?} vs {pocket2:?}");
-    }
-
-    #[test]
-    fn contested_loose_ball_avoids_shape_whiplash() {
-        let mut e = Engine::new(sheet(1), sheet(2), conditions(36), false);
-        e.reset_shape();
-        e.clock = 10.0;
-        e.bx = 52.5;
-        e.by = 34.0;
-        e.ball = Ball::Free;
-        e.kick.kind = KickKind::Touch;
-        e.kick.at = 9.7;
-        assert!(e.is_contested(), "loose deflection should enter contested state");
-
-        let cm = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == CM).unwrap();
-        let def_t = e.shape_target(cm, false);
-        let att_t = e.shape_target(cm, true);
-        let con_t = e.contested_target(cm, false);
-        // Contested x sits between defending and attacking x rather than full attacking spread.
-        assert!(
-            con_t.0 >= def_t.0.min(att_t.0) - 3.5 && con_t.0 <= def_t.0.max(att_t.0) + 3.5,
-            "contested target should hold compact intermediate posture: con={con_t:?} def={def_t:?} att={att_t:?}"
-        );
-
-        // Once cleanly controlled, contested immediately clears.
-        e.ball = Ball::Held(cm);
-        assert!(!e.is_contested(), "clean Ball::Held must immediately exit contested state");
-    }
-
-    #[test]
-    fn stationary_carrier_keeps_ball_calm_without_yoyo() {
-        let mut e = Engine::new(sheet(1), sheet(2), conditions(41), false);
-        e.reset_shape();
-        let c = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == LB).unwrap();
-        e.agents[c].x = 24.0;
-        e.agents[c].y = 60.0;
-        e.agents[c].tx = 24.0;
-        e.agents[c].ty = 60.0;
-        e.agents[c].vx = 0.0;
-        e.agents[c].vy = 0.0;
-        e.agents[c].hx = 1.0;
-        e.agents[c].hy = 0.0;
-        e.bx = 24.2;
-        e.by = 60.0;
-        e.bvx = 0.0;
-        e.bvy = 0.0;
-        e.ball = Ball::Held(c);
-        e.possession_team = 0;
-        e.receive(c);
-
-        let mut prev_x = e.bx;
-        let mut sign_flips = 0u32;
-        let mut prev_dir = 0.0f32;
-        let mut max_gap = 0.0f32;
-        for step in 0..30 {
-            e.step = step;
-            e.clock = step as f32 * DT;
-            e.roll_control(c, DT, 0.0);
-            let gap = dist(e.pos(c), e.ball_pos());
-            max_gap = max_gap.max(gap);
-            let dx = e.bx - prev_x;
-            if dx.abs() > 0.05 {
-                let d = dx.signum();
-                if prev_dir != 0.0 && d != prev_dir {
-                    sign_flips += 1;
-                }
-                prev_dir = d;
-            }
-            prev_x = e.bx;
-        }
-        assert!(max_gap < 0.55, "ball drifted too far from stationary carrier: max_gap={max_gap:.2}");
-        assert!(sign_flips <= 2, "ball yo-yoed back and forth on stationary carrier: flips={sign_flips}");
-    }
-
-    #[test]
-    fn far_cb_and_fb_shift_across_in_wide_deep_buildup() {
-        use crate::tactics::*;
-        let mut a = sheet(1);
-        a.formation = "4-2-3-1".into();
-        a.slots = formation_slots("4-2-3-1");
-        a.plans = a.slots.iter().map(|sl| SlotPlan::default_for(sl.position)).collect();
-        a.instructions.advanced.drop_midfielder = true;
-        a.instructions.advanced.keeper_in_build_up = true;
-
-        let mut e = Engine::new(a, sheet(2), conditions(42), false);
-        e.reset_shape();
-        // Ball pinned deep on left touchline (y=5m -> ball_yfrac=0.07, ball_frac=0.20).
-        let lb = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == LB).unwrap();
-        e.agents[lb].x = 21.0;
-        e.agents[lb].y = 5.0;
-        e.ball = Ball::Held(lb);
-        e.bx = 21.0;
-        e.by = 5.0;
-        e.possession_team = 0;
-
-        let far_cb = e
-            .on_pitch(0)
-            .into_iter()
-            .filter(|&i| e.agents[i].slot.position == CB)
-            .max_by(|&a, &b| e.agents[a].slot.y.total_cmp(&e.agents[b].slot.y))
-            .unwrap();
-        let far_fb = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == RB).unwrap();
-
-        let far_cb_t = e.shape_target(far_cb, true);
-        let far_fb_t = e.shape_target(far_fb, true);
-
-        // Far CB slides across near pitch centre (~y <= 36m, within ~31m of ball) instead of sitting 45m away.
-        assert!(
-            far_cb_t.1 <= 36.0,
-            "far CB stayed marooned too far across the pitch: far_cb_t={far_cb_t:?}"
-        );
-        // Far FB tucks inward from the opposite touchline (y=68m) into the far half-space.
-        assert!(
-            far_fb_t.1 <= 52.0 && far_fb_t.0 > 20.0,
-            "far FB stayed flat and isolated on far touchline: far_fb_t={far_fb_t:?}"
-        );
-    }
-
-    #[test]
-    fn territorial_threat_and_passing_avoid_sterile_ping_pong() {
-        let mut e = Engine::new(sheet(1), sheet(2), conditions(43), false);
-        e.reset_shape();
-        // Territorial progression gradient: advancing from own box (x=15) to halfway (x=52.5) has real value.
-        let t_own = e.threat(0, (15.0, 34.0));
-        let t_mid = e.threat(0, (52.5, 34.0));
-        assert!(
-            t_mid - t_own >= 0.015,
-            "threat curve is too flat across first half of pitch: own={t_own:.4} mid={t_mid:.4}"
-        );
-
-        // Scenario from 08-13-16: LCB receives a 5m pass from pinned LB (with presser right on LB),
-        // while CM stands wide open 16m upfield. LCB must not keep bouncing straight back to pinned LB.
-        let lb = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == LB).unwrap();
-        let lcb = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == CB).unwrap();
-        let cm = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == CM).unwrap();
-        let opp_st = e.on_pitch(1).into_iter().find(|&i| e.agents[i].slot.position == ST).unwrap();
-
-        let mut returned_to_pinned_lb = 0;
-        for seed in 1..=10 {
-            let mut e = Engine::new(sheet(1), sheet(2), conditions(seed), false);
-            e.reset_shape();
-            for j in e.on_pitch(1) {
-                if j != opp_st && e.agents[j].slot.position != GK {
-                    e.agents[j].x = 85.0;
-                    e.agents[j].y = 10.0;
-                }
-            }
-            e.agents[lb].x = 20.0;
-            e.agents[lb].y = 2.5; // pinned on touchline
-            e.agents[opp_st].x = 21.2;
-            e.agents[opp_st].y = 3.2; // presser right on LB
-            e.agents[lcb].x = 22.0;
-            e.agents[lcb].y = 8.0;
-            e.agents[cm].x = 36.0;
-            e.agents[cm].y = 22.0; // wide open progressive outlet
-            e.ball = Ball::Held(lcb);
-            e.bx = 22.0;
-            e.by = 8.0;
-            e.possession_team = 0;
-            e.last_passer = Some(lb);
-            e.kick.from = (20.0, 2.5);
-            e.clock = 15.0;
-            e.held_at = 14.5;
-            e.zone_team = 0;
-            e.zone_anchor = (21.0, 5.0);
-            e.zone_since = 11.5; // stalled 3.5s in this corner
-            e.decide(lcb);
-            if e.ball == Ball::Free && e.kick.to == Some(lb) {
-                returned_to_pinned_lb += 1;
-            }
-        }
-        assert!(
-            returned_to_pinned_lb <= 1,
-            "LCB bounced straight back to pinned LB too often ({returned_to_pinned_lb}/10)"
-        );
-    }
-
-    #[test]
-    fn zone_dwell_tracks_stalled_corner_and_resets_on_escape() {
-        let mut e = Engine::new(sheet(1), sheet(2), conditions(44), false);
-        e.reset_shape();
-        let lb = e.on_pitch(0).into_iter().find(|&i| e.agents[i].slot.position == LB).unwrap();
-        e.agents[lb].x = 20.0;
-        e.agents[lb].y = 4.0;
-        e.ball = Ball::Held(lb);
-        e.bx = 20.0;
-        e.by = 4.0;
-        e.possession_team = 0;
-        e.zone_team = 0;
-        e.zone_anchor = (21.0, 5.0);
-        e.zone_since = 10.0;
-        e.clock = 13.2;
-        e.held_at = 12.9; // just received a 4m tap 0.3s ago
-
-        e.update_zone_dwell(false);
-        assert!(e.zone_dwell() >= 3.0, "zone dwell should persist across 4m taps: {:.2}", e.zone_dwell());
-
-        // Support triggers immediately from zone dwell without waiting 1.5s again.
-        e.plan_support(Some(lb), false);
-        assert!(!e.support.is_empty(), "stalled zone should keep support active across short taps");
-
-        // Escaping >13m out of the zone immediately resets zone_dwell.
-        e.bx = 42.0;
-        e.by = 28.0;
-        e.update_zone_dwell(false);
-        assert!(e.zone_dwell() < 0.01, "escaping the zone must reset zone_dwell");
     }
 }

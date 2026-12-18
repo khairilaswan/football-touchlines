@@ -18,7 +18,7 @@ pub(crate) struct Carry {
 }
 
 impl Engine {
-    pub(crate) fn receive(&mut self, i: usize) {
+    pub(super) fn receive(&mut self, i: usize) {
         let a = &self.agents[i];
         let incoming = a.hx * self.bvy - a.hy * self.bvx;
         let left = if incoming.abs() > 1.8 { incoming > 0. } else { a.player.left_foot > a.player.right_foot };
@@ -38,7 +38,7 @@ impl Engine {
     }
 
     // Between contacts the ball has its own momentum, even in possession.
-    pub(crate) fn roll_control(&mut self, i: usize, dt: f32, elapsed: f32) {
+    pub(super) fn roll_control(&mut self, i: usize, dt: f32, elapsed: f32) {
         if self.guard == Some(i) {
             return;
         }
