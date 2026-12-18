@@ -7651,7 +7651,10 @@ mod tests {
                 let Some(c) = e.celebration else { continue };
                 let start = e.pos(c.scorer);
                 let near: Vec<usize> = e.on_pitch(c.team).into_iter().filter(|&i| i != c.scorer && e.agents[i].slot.position != GK && dist(e.pos(i), start) < 25.0).collect();
-                let gap_before: f32 = near.iter().map(|&i| dist(e.pos(i), e.pos(c.scorer))).sum();
+                // Measured to where he is going: a team-mate who has just
+                // emptied his legs on a run into the box jogs over and can
+                // trail a scorer still sprinting off to the corner flag.
+                let gap_before: f32 = near.iter().map(|&i| dist(e.pos(i), c.spot)).sum();
                 for _ in 0..(6 * HZ) {
                     e.tick();
                 }
@@ -7659,7 +7662,7 @@ mod tests {
                 // to the corner flag takes more than six seconds).
                 let left = dist(e.pos(c.scorer), c.spot);
                 assert!(left < 2.5 || left < 0.25 * dist(start, c.spot), "the scorer runs off to his spot: {:?} -> {:?}, at {:?}", start, c.spot, e.pos(c.scorer));
-                let gap_after: f32 = near.iter().map(|&i| dist(e.pos(i), e.pos(c.scorer))).sum();
+                let gap_after: f32 = near.iter().map(|&i| dist(e.pos(i), c.spot)).sum();
                 assert!(near.is_empty() || gap_after < gap_before, "team-mates go to him");
                 seen += 1;
             }
