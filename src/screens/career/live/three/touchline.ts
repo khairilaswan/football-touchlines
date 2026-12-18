@@ -6,6 +6,8 @@ import type { Pulse } from "./atmosphere";
 import { fitRig, identity } from "./identity";
 import { athleteGeometry, skeleton, uniform } from "./athlete";
 import { playerSurface } from "./playerSurface";
+import { athleteSurface, type Outfit } from "./athleteSurface";
+import type { AthleteArt } from "./athleteModel";
 import { followPath } from "./procession";
 import { Blocks } from "./surfaces";
 
@@ -24,27 +26,59 @@ export function touchline(
   geometry: (level: number) => T.BufferGeometry,
   budget: Budget,
   wet: boolean,
+  modelled?: AthleteArt,
+  outfits?: Outfit[],
 ) {
   const updates: ((f: MatchFrame, pulse: Pulse, time: number, warming?: number[]) => void)[] = [];
   const dark = "#162234",
     trim = "#e3ecf4";
   const models: T.SkinnedMesh[] = [];
-  const tracksuit = athleteGeometry(budget.detail > 0 ? 1 : 2, true);
-  const crew = budget.detail ? athleteGeometry(3, true) : tracksuit;
+  // The code-built body is the fallback when the MakeHuman athlete did not load.
+  const tracksuit = modelled ? undefined : athleteGeometry(budget.detail > 0 ? 1 : 2, true);
+  const crew = modelled || !budget.detail ? tracksuit : athleteGeometry(3, true);
   let seed = -1000;
-  function person(shirt: string, edge: string, player?: MatchPlayer, coach = false) {
-    const profile = identity(player?.id ?? seed--, player, player && looks?.[player.id]);
+  // Everyone on the touchline wears long sleeves and trousers: the subs a
+  // warm-up top in the club shirt, the staff a plain jacket.
+  function clothes(shirt: string, edge: string, player?: MatchPlayer, team?: number): Outfit {
+    const club = team === undefined ? undefined : outfits?.[team];
+    return {
+      shirt,
+      trim: edge,
+      pattern: player ? (club?.pattern ?? "plain") : "plain",
+      shorts: dark,
+      socks: dark,
+      crest: club?.crest ?? null,
+      keeper: false,
+      official: false,
+      tracksuit: true,
+    };
+  }
+  function body(profile: ReturnType<typeof identity>, player: MatchPlayer | undefined, coach: boolean, outfit: Outfit) {
+    if (modelled) {
+      const surface = athleteSurface(modelled, budget, wet);
+      const style = surface.dress(player, profile, outfit);
+      const level = coach ? (budget.detail > 0 ? 1 : 2) : 3;
+      return { surface, geometry: modelled.geometry(level, style), rig: skeleton(modelled.meta.config) };
+    }
     const atlas = uniform(coach ? budget.atlas : 192);
-    atlas.dress(player, faces, profile, shirt, edge, dark, false);
-    const { material, animate } = playerSurface(atlas.map, budget, false, wet, !player);
-    const mesh = new T.SkinnedMesh(coach ? tracksuit : player ? geometry(3) : crew, material);
-    const rig = skeleton(),
-      b = rig.bones;
+    atlas.dress(player, faces, profile, outfit.shirt, outfit.trim, dark, false);
+    return {
+      surface: playerSurface(atlas.map, budget, false, wet, !player),
+      geometry: coach ? tracksuit! : player ? geometry(3) : crew!,
+      rig: skeleton(),
+    };
+  }
+  function person(shirt: string, edge: string, player?: MatchPlayer, coach = false, team?: number) {
+    const profile = identity(player?.id ?? seed--, player, player && looks?.[player.id]);
+    const { surface, geometry: shape, rig } = body(profile, player, coach, clothes(shirt, edge, player, team));
+    const { material, animate } = surface;
+    const mesh = new T.SkinnedMesh(shape, material);
+    const b = rig.bones;
     const [root, spine, head] = b;
     mesh.add(root);
     mesh.bind(rig);
     mesh.boundingSphere = new T.Sphere(new T.Vector3(), 1.35);
-    fitRig(mesh, profile, false);
+    fitRig(mesh, profile, false, !!modelled);
     mesh.receiveShadow = budget.detail > 0;
     scene.add(mesh);
     models.push(mesh);
@@ -74,7 +108,7 @@ export function touchline(
     return { mesh, pose, profile, animate };
   }
   teams.forEach((team, i) => {
-    const coach = person(dark, colours[i], undefined, true);
+    const coach = person(dark, colours[i], undefined, true, i);
     updates.push((f, p, t) => {
       const { x, z } = coachPosition(L, W, i, t);
       const reacts = p.reaction === i ? p.energy : 0.09 * p.energy;
@@ -82,7 +116,7 @@ export function touchline(
     });
     // Never infer a future substitution from a saved replay.
     team.bench.slice(0, 15).forEach((player, index) => {
-      const sub = person(colours[i], team.kit_secondary, player);
+      const sub = person(colours[i], outfits?.[i]?.trim ?? team.kit_secondary, player, false, i);
       updates.push((f, p, t, warming) => {
         const called = warming?.indexOf(player.id) ?? -1;
         sub.mesh.visible = !f.slots.includes(player.id) && !p.used.has(player.id);
