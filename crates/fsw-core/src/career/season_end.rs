@@ -809,6 +809,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                     best = Some((start + bi, dist, p_idx));
                 }
             }
+            let was_free = best.is_some();
             let p_idx = match best {
                 Some((bi, _, p_idx)) => {
                     bucket.remove(bi);
@@ -840,6 +841,10 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             total += 1;
             if club == user {
                 user_signed.push(format!("{} ({})", p.person.full_name(), pos_label(p.position)));
+            }
+            if was_free {
+                let id = p.id;
+                market::record_free_signing(world, career, id, club);
             }
         }
     }
