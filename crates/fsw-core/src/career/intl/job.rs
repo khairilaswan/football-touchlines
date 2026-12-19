@@ -710,7 +710,14 @@ fn judge_player(world: &World, career: &mut Career, key: &str, name: &str, aim: 
     };
     let Some(code) = career.intl.job.as_ref().map(|j| j.nation.clone()) else { return };
     let nation = nation_name(world, &code);
-    let line = format!("{name}: reached the {} (target: the {}), {word}.", LEVELS[usize::from(level)], LEVELS[usize::from(aim)]);
+    let did = if usize::from(level) + 1 >= LEVELS.len() {
+        "won it".to_string()
+    } else if level == 0 {
+        "out in the group stage".to_string()
+    } else {
+        format!("reached the {}", LEVELS[usize::from(level)])
+    };
+    let line = format!("{name}: {did} (target: the {}), {word}.", LEVELS[usize::from(aim)]);
     if let Some(j) = career.intl.job.as_mut() {
         j.confidence = (j.confidence + change).clamp(0.0, 100.0);
         if let Some(t) = j.targets.iter_mut().find(|t| t.edition == key) {

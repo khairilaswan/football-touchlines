@@ -162,3 +162,33 @@ fn five_years_dual_role() {
     assert_eq!(unplayed, 0);
     assert!(stops > 30);
 }
+
+/// How many nations can field a team after setup and the first supply, in
+/// the England-only world and the standard one: `-- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn supply_by_world() {
+    for (label, pack) in [("england", Pack::england()), ("standard", Pack::standard())] {
+        let mut world = generate(&pack, 7);
+        let club = world.clubs.iter().find(|c| c.tier == 1).unwrap().id;
+        let mut c = career::new_career(&mut world, club, Seat::club(true, true)).unwrap();
+        intl::setup(&mut world, &mut c, &pack);
+        let codes: Vec<String> = c.intl.teams.keys().cloned().collect();
+        let short = |w: &World, c: &career::Career| codes.iter().filter(|x| good(w, c, x) < 18).cloned().collect::<Vec<_>>();
+        let before = short(&world, &c);
+        let players = world.players.len();
+        let added = intl::setup::supply(&mut world, &mut c, &pack);
+        let after = short(&world, &c);
+        eprintln!(
+            "{label}: {} clubs, {} nations short before, {} after; {} players added ({} -> {}); still short: {:?}",
+            world.clubs.len(),
+            before.len(),
+            after.len(),
+            added.values().sum::<usize>(),
+            players,
+            world.players.len(),
+            after
+        );
+    }
+}
+

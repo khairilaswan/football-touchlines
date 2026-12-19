@@ -216,10 +216,50 @@ pub fn strength(world: &World, code: &str) -> u8 {
     if let Some(d) = data::nation(code).filter(|d| d.strength > 0) {
         return d.strength;
     }
+    // A league nation whose league is not in this world: its few players
+    // here say nothing about how good its national team is.
+    if world.clubs.iter().filter(|c| c.nation == code).count() < 10 {
+        if let Some(&(_, s)) = LEAGUE_NATION_STRENGTH.iter().find(|(c, _)| *c == code) {
+            return s;
+        }
+    }
     let mut v: Vec<u8> = world.players.iter().filter(|p| p.person.nationality == code).map(|p| p.ability).collect();
     v.sort_unstable_by(|a, b| b.cmp(a));
     v.get(4).copied().unwrap_or(50)
 }
+
+/// How good the league nations' national teams are, on the same scale as
+/// `strength` in nations.json, for worlds without that nation's league.
+const LEAGUE_NATION_STRENGTH: [(&str, u8); 28] = [
+    ("FRA", 85),
+    ("ESP", 85),
+    ("ENG", 84),
+    ("POR", 82),
+    ("GER", 82),
+    ("NED", 80),
+    ("ITA", 80),
+    ("BEL", 79),
+    ("CRO", 77),
+    ("SUI", 75),
+    ("DEN", 75),
+    ("TUR", 75),
+    ("AUT", 74),
+    ("NOR", 74),
+    ("SRB", 73),
+    ("POL", 73),
+    ("UKR", 73),
+    ("SWE", 72),
+    ("CZE", 71),
+    ("SCO", 70),
+    ("HUN", 70),
+    ("GRE", 70),
+    ("SVK", 69),
+    ("ROU", 69),
+    ("WAL", 69),
+    ("IRL", 68),
+    ("NIR", 63),
+    ("CYP", 58),
+];
 
 fn add_coaches(world: &mut World, pack: &Pack, seed: u64, today: Date) {
     for def in &data::data().nations {
@@ -418,6 +458,11 @@ fn add_pools(world: &mut World, pack: &Pack, seed: u64, today: Date, keep: Id) {
 const SUPPLY_PER_YEAR: usize = 4;
 /// A nation with fewer good players than this gets grown players at once.
 const MIN_SENIORS: usize = 18;
+/// Grown players go only to clubs with fewer seniors than this.
+const SENIOR_ROOM: usize = 30;
+/// The most grown players, and young ones, one club takes in one year.
+const SENIORS_PER_CLUB: usize = 3;
+const YOUNG_PER_CLUB: usize = 2;
 
 /// Once a year, on 1 July: young players coming through for every nation
 /// whose own league is not in this world. Without them a nation lives only
@@ -476,14 +521,30 @@ pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack
     }
     let factory = crate::worldgen::PlayerFactory::new(pack, today);
     let mut next = crate::tidy::next_ids(world).0;
-    let mut used: BTreeMap<Id, usize> = BTreeMap::new();
-    for def in &data::data().nations {
-        // A nation with its own league here gets players from its academies.
-        if clubs_of.get(&def.code).copied().unwrap_or(0) >= 10 {
-            continue;
+    // Room at each club: grown players only while its senior squad is
+    // short of SENIOR_ROOM, young ones a couple a year. A small world (one
+    // league) cannot hold every nation's pool, so the strongest nations go
+    // first and the weakest may get fewer than they need.
+    let mut seniors_at: BTreeMap<Id, usize> = BTreeMap::new();
+    for p in &world.players {
+        if let (Some(c), crate::model::SquadRole::Senior) = (p.club_id, p.squad) {
+            *seniors_at.entry(c).or_default() += 1;
         }
-        let base = career.intl.teams.get(&def.code).map(|t| t.base).unwrap_or(0);
-        let s = if base > 0 { base } else { strength(world, &def.code) };
+    }
+    let mut room: BTreeMap<Id, usize> = clubs.iter().map(|c| (c.0, SENIOR_ROOM.saturating_sub(seniors_at.get(&c.0).copied().unwrap_or(0)).min(SENIORS_PER_CLUB))).collect();
+    let mut young_room: BTreeMap<Id, usize> = clubs.iter().map(|c| (c.0, YOUNG_PER_CLUB)).collect();
+    let mut order: Vec<(&NationDef, u8)> = data::data()
+        .nations
+        .iter()
+        // A nation with its own league here gets players from its academies.
+        .filter(|def| clubs_of.get(&def.code).copied().unwrap_or(0) < 10)
+        .map(|def| {
+            let base = career.intl.teams.get(&def.code).map(|t| t.base).unwrap_or(0);
+            (def, if base > 0 { base } else { strength(world, &def.code) })
+        })
+        .collect();
+    order.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.code.cmp(&b.0.code)));
+    for (def, s) in order {
         if let Some(t) = career.intl.teams.get_mut(&def.code) {
             t.base = s;
         }
@@ -519,15 +580,18 @@ pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack
             let raw_potential = if senior { ability + rng.normal(1.0, 1.5).max(0.0) } else { sf + rng.normal(0.0, 4.0) };
             // A club a little below the nation's best players' level, in a
             // league its countrymen go to when one fits.
-            let fits: Vec<&(Id, f64, String, u8)> = clubs.iter().filter(|c| c.1 >= sf - 16.0 && c.1 <= sf && used.get(&c.0).copied().unwrap_or(0) < 1).collect();
+            let free = |c: &(Id, f64, String, u8)| if senior { room.get(&c.0).copied().unwrap_or(0) > 0 } else { young_room.get(&c.0).copied().unwrap_or(0) > 0 };
+            let fits: Vec<&(Id, f64, String, u8)> = clubs.iter().filter(|c| c.1 >= sf - 16.0 && c.1 <= sf && free(c)).collect();
             let pick = if fits.is_empty() {
-                clubs.iter().filter(|c| used.get(&c.0).copied().unwrap_or(0) < 2).min_by(|a, b| (a.1 - (sf - 8.0)).abs().total_cmp(&(b.1 - (sf - 8.0)).abs()))
+                clubs.iter().filter(|c| free(c)).min_by(|a, b| (a.1 - (sf - 8.0)).abs().total_cmp(&(b.1 - (sf - 8.0)).abs()).then(a.0.cmp(&b.0)))
             } else {
                 let w: Vec<f64> = fits.iter().map(|c| if def.leagues.contains(&c.2) { 4.0 } else { 1.0 }).collect();
                 Some(fits[rng.weighted_index(&w)])
             };
-            let Some(&(club, _, ref nation, tier)) = pick else { break };
-            *used.entry(club).or_default() += 1;
+            let Some(&(club, _, ref nation, tier)) = pick else { continue };
+            if let Some(r) = if senior { room.get_mut(&club) } else { young_room.get_mut(&club) } {
+                *r -= 1;
+            }
             let mut p = factory.player_in(nation, &mut rng, next, tier, pos, ability, age, Some(club), !senior && age <= 18);
             if !senior && age > 18 {
                 p.squad = if tier <= 3 { crate::model::SquadRole::Reserve } else { crate::model::SquadRole::Senior };
