@@ -795,10 +795,12 @@
   position: absolute;
   inset: 0;
   z-index: 6;
+  container-type: size;
+  container-name: pmb;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 12px 14px;
+  padding: 14px 18px;
   pointer-events: none;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
@@ -932,59 +934,60 @@
   align-items: center;
   justify-content: center;
   min-height: 0;
-  padding: 8px 0;
+  padding: clamp(8px, 1.4cqh, 18px) 0;
 }
 
 .pmb-establishing-banner {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 16px 28px;
-  border-radius: 12px;
-  background: var(--v4-glass-strong, rgba(9, 15, 29, 0.86));
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  gap: 8px;
+  padding: clamp(22px, 3.4cqh, 38px) clamp(36px, 5cqw, 72px);
+  border-radius: 16px;
+  background: var(--v4-glass-strong, rgba(9, 15, 29, 0.88));
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.6);
   text-align: center;
   animation: pmbCardIn 0.35s ease-out both;
 }
 
 .pmb-est-kicker {
-  font-size: 10.5px;
+  font-size: clamp(11px, 1cqw, 14px);
   font-weight: 900;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--v4-accent-1, #d4ff00);
 }
 
 .pmb-establishing-banner strong {
-  font-size: 22px;
+  font-size: clamp(26px, 3cqw, 46px);
   font-weight: 900;
   color: var(--text, #f4f7fc);
+  line-height: 1.1;
 }
 
 .pmb-est-vs {
   color: var(--v4-accent-2, #00e5ff);
   font-weight: 700;
-  margin: 0 6px;
+  margin: 0 10px;
 }
 
 .pmb-est-sub {
-  font-size: 12px;
+  font-size: clamp(13px, 1.15cqw, 17px);
   color: var(--muted, #9aa7c0);
 }
 
 .pmb-wipe-flash {
-  padding: 10px 26px;
-  border-radius: 6px;
+  padding: clamp(12px, 1.8cqh, 18px) clamp(32px, 4cqw, 52px);
+  border-radius: 8px;
   transform: skewX(-14deg);
   background: linear-gradient(135deg, var(--v4-accent-1, #d4ff00), var(--v4-accent-2, #00e5ff));
   color: var(--accent-text, #060912);
-  font-size: 14px;
+  font-size: clamp(16px, 1.6cqw, 24px);
   font-weight: 900;
-  letter-spacing: 0.14em;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  letter-spacing: 0.16em;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.55);
   animation: pmbWipe 0.45s ease-out both;
 }
 
@@ -996,20 +999,20 @@
 /* V4 Super Sunday Broadcast Lineup Card */
 .pmb-lineup-card {
   pointer-events: auto;
-  width: min(780px, 96%);
+  width: min(1420px, 86cqw, 95%);
   max-height: 100%;
   display: flex;
   flex-direction: column;
-  border-radius: 13px;
+  border-radius: 16px;
   overflow: hidden;
   background:
     radial-gradient(ellipse 75% 50% at 30% 0%, color-mix(in srgb, var(--pmb-club-primary, #00e5ff) 28%, transparent), transparent 62%),
-    var(--v4-glass-strong, rgba(9, 14, 28, 0.88));
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(14px);
+    var(--v4-glass-strong, rgba(9, 14, 28, 0.9));
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(16px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 22px 54px rgba(0, 0, 0, 0.62);
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 28px 68px rgba(0, 0, 0, 0.68);
   animation: pmbCardIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -1017,8 +1020,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 14px;
+  padding: clamp(12px, 1.8cqh, 20px) clamp(18px, 2.2cqw, 28px);
   background: linear-gradient(
     90deg,
     color-mix(in srgb, var(--pmb-club-primary, #38bdf8) 42%, rgba(8, 14, 28, 0.9)) 0%,
@@ -1030,45 +1033,46 @@
 .pmb-card-club {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: clamp(12px, 1.2cqw, 18px);
   min-width: 0;
 }
 
 .pmb-card-club-copy {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 3px;
   min-width: 0;
 }
 
 .pmb-card-club-copy strong {
-  font-size: 16px;
+  font-size: clamp(20px, 2.1cqw, 30px);
   font-weight: 900;
   letter-spacing: 0.03em;
   text-transform: uppercase;
   color: #ffffff;
+  line-height: 1.1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .pmb-card-club-copy span {
-  font-size: 10.5px;
+  font-size: clamp(11.5px, 1cqw, 14.5px);
   font-weight: 700;
-  letter-spacing: 0.08em;
-  color: rgba(244, 247, 252, 0.8);
+  letter-spacing: 0.09em;
+  color: rgba(244, 247, 252, 0.84);
 }
 
 .pmb-comp-ribbon {
   display: inline-flex;
-  padding: 4px 10px;
-  border-radius: 4px;
+  padding: clamp(5px, 0.7cqh, 8px) clamp(12px, 1.2cqw, 18px);
+  border-radius: 5px;
   transform: skewX(-12deg);
   background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  font-size: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: clamp(11px, 0.95cqw, 13.5px);
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--v4-accent-1, #d4ff00);
 }
@@ -1079,21 +1083,23 @@
 
 .pmb-card-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(195px, 0.72fr);
-  min-height: 280px;
-  max-height: min(410px, 56vh);
+  grid-template-columns: minmax(0, 1.62fr) minmax(260px, 0.74fr);
+  height: clamp(320px, 61cqh, 660px);
+  min-height: 0;
 }
 
 .pmb-pitch-panel {
   position: relative;
-  min-height: 270px;
+  height: 100%;
+  min-height: 0;
   background:
+    radial-gradient(ellipse 90% 85% at 50% 50%, transparent 55%, rgba(4, 20, 10, 0.34) 100%),
     repeating-linear-gradient(
       180deg,
-      rgba(26, 98, 52, 0.82) 0px,
-      rgba(26, 98, 52, 0.82) 32px,
-      rgba(21, 82, 43, 0.82) 32px,
-      rgba(21, 82, 43, 0.82) 64px
+      rgba(26, 104, 55, 0.86) 0px,
+      rgba(26, 104, 55, 0.86) 44px,
+      rgba(20, 86, 45, 0.86) 44px,
+      rgba(20, 86, 45, 0.86) 88px
     );
   overflow: hidden;
 }
@@ -1112,55 +1118,55 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   animation: pmbNodePop 0.3s ease-out both;
 }
 
 .pmb-node-kit {
   position: relative;
   display: inline-flex;
-  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.55));
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.58));
 }
 
 .pmb-cap-badge {
   position: absolute;
   top: -3px;
-  right: -6px;
-  width: 14px;
-  height: 14px;
+  right: -7px;
+  width: 19px;
+  height: 19px;
   border-radius: 999px;
   background: var(--v4-accent-1, #d4ff00);
   color: var(--accent-text, #060912);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 900;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
 }
 
 .pmb-node-plate {
   display: inline-flex;
   align-items: center;
-  border-radius: 4px;
+  border-radius: 5px;
   overflow: hidden;
-  background: rgba(7, 11, 20, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+  background: rgba(7, 11, 20, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
   white-space: nowrap;
 }
 
 .pmb-node-num {
-  padding: 1px 5px;
-  font-size: 10px;
+  padding: 2px 7px;
+  font-size: clamp(11.5px, 0.98cqw, 14px);
   font-weight: 900;
   background: var(--v4-accent-1, #d4ff00);
   color: var(--accent-text, #060912);
 }
 
 .pmb-node-name {
-  padding: 1px 6px;
-  font-size: 10.5px;
+  padding: 2px 9px;
+  font-size: clamp(12px, 1.05cqw, 15px);
   font-weight: 800;
   letter-spacing: 0.02em;
   color: #f8fafc;
@@ -1170,53 +1176,54 @@
 .pmb-info-rail {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  background: rgba(8, 13, 25, 0.84);
-  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  gap: clamp(12px, 1.8cqh, 22px);
+  padding: clamp(14px, 2cqh, 24px) clamp(16px, 1.8cqw, 26px);
+  background: rgba(8, 13, 25, 0.88);
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
   overflow: auto;
 }
 
 .pmb-rail-section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .pmb-rail-label {
-  font-size: 9.5px;
+  font-size: clamp(10.5px, 0.88cqw, 12.5px);
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.11em;
   text-transform: uppercase;
   color: var(--v4-accent-2, #00e5ff);
 }
 
 .pmb-rail-coach {
-  font-size: 13.5px;
-  font-weight: 800;
+  font-size: clamp(16px, 1.45cqw, 23px);
+  font-weight: 900;
   color: var(--text, #f4f7fc);
   text-transform: uppercase;
   letter-spacing: 0.03em;
+  line-height: 1.15;
 }
 
 .pmb-rail-muted {
-  font-size: 11px;
+  font-size: clamp(12px, 0.98cqw, 14.5px);
   color: var(--muted, #9aa7c0);
 }
 
 .pmb-form-row {
   display: inline-flex;
-  gap: 4px;
+  gap: 6px;
 }
 
 .pmb-form-pill {
-  width: 21px;
-  height: 21px;
-  border-radius: 5px;
+  width: clamp(24px, 1.9cqw, 30px);
+  height: clamp(24px, 1.9cqw, 30px);
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10.5px;
+  font-size: clamp(11.5px, 0.95cqw, 13.5px);
   font-weight: 900;
   color: #060912;
 }
@@ -1244,23 +1251,24 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: clamp(4px, 0.7cqh, 8px);
 }
 
 .pmb-subs-list li {
   display: grid;
-  grid-template-columns: 20px 1fr auto;
+  grid-template-columns: 28px 1fr auto;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  padding: 2.5px 5px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.03);
+  gap: 10px;
+  font-size: clamp(13px, 1.1cqw, 16px);
+  padding: clamp(5px, 0.7cqh, 9px) 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.038);
+  border: 1px solid rgba(255, 255, 255, 0.045);
 }
 
 .pmb-sub-num {
   text-align: right;
-  font-size: 10.5px;
+  font-size: clamp(12px, 0.98cqw, 14.5px);
   font-weight: 700;
   color: var(--muted, #9aa7c0);
 }
@@ -1277,24 +1285,24 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 7px 14px;
+  gap: 14px;
+  padding: clamp(9px, 1.2cqh, 14px) clamp(18px, 2.2cqw, 28px);
   background: rgba(6, 10, 20, 0.94);
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .pmb-brand-mark {
-  font-size: 10px;
+  font-size: clamp(10.5px, 0.92cqw, 13px);
   font-weight: 900;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.15em;
   color: var(--v4-accent-1, #d4ff00);
 }
 
 .pmb-progress-track {
-  flex: 0 1 180px;
-  height: 4px;
+  flex: 0 1 260px;
+  height: 5px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
   overflow: hidden;
 }
 
@@ -1303,6 +1311,19 @@
   height: 100%;
   background: linear-gradient(90deg, var(--v4-accent-1, #d4ff00), var(--v4-accent-2, #00e5ff));
   transition: width 0.12s linear;
+}
+
+@container pmb (max-height: 620px) {
+  .pmb-card-body {
+    height: clamp(270px, 58cqh, 390px);
+  }
+  .pmb-node-kit {
+    transform: scale(0.76);
+    transform-origin: center bottom;
+  }
+  .pmb-card-club > :first-child {
+    transform: scale(0.78);
+  }
 }
 
 /* Walkout lower-third pill (keeps pitch completely unobstructed) */

@@ -79,7 +79,7 @@ function BroadcastLineupCard({
             primary={kitPrimary}
             secondary={kitSecondary}
             code={sheet.short_name.slice(0, 3).toUpperCase()}
-            size={34}
+            size={48}
           />
           <div className="pmb-card-club-copy">
             <strong>{sheet.name}</strong>
@@ -121,7 +121,7 @@ function BroadcastLineupCard({
                   gk={player.natural_position === "GK"}
                   number={player.number}
                   kit={{ primary: kitPrimary, secondary: kitSecondary, pattern: "plain" }}
-                  size={30}
+                  size={48}
                 />
                 {isCaptain && <span className="pmb-cap-badge" title="Captain">C</span>}
               </div>
