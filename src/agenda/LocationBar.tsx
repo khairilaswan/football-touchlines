@@ -3,7 +3,7 @@ import { agendaApi } from "./api";
 import type { AgendaView, Ongoing, Place, PlaceInfo } from "./types";
 import { COMING_SOON_PLACES, PLACE_TITLE, duration, travelDetail } from "./types";
 import { DAY_END_MINUTE, evaluateActivityRisk, evaluateMoveRisk, getEventPillState } from "./matchdayGuard";
-import { partitionPlaces } from "./locationHelpers";
+import { partitionPlaces, publishLocationNotice } from "./locationHelpers";
 import { computeWaitOptions } from "./continueLogic";
 import { useMoveGuard } from "./MoveGuard";
 import VisitDialog from "./VisitDialog";
@@ -86,14 +86,22 @@ export default function LocationBar({
   const canWatch = (typeof view.can_watch === "boolean" ? view.can_watch : n.place === "academy" && !n.away) && !n.day_over;
   const canUnwind = n.place === "home" && !n.away && !n.day_over;
 
-  const runLive = async (task: () => Promise<{ message: string; view: AgendaView }>, closeAfter = false) => {
+  const runLive = async (
+    task: () => Promise<{ message: string; view: AgendaView }>,
+    closeAfter = false,
+    openLocationAfter = false,
+  ) => {
     setBusy(true);
     try {
       const res = await task();
       setLiveView(res.view);
-      if (res.message) onNotify?.(res.message);
+      if (res.message) {
+        if (openLocationAfter) publishLocationNotice(res.message, res.view);
+        onNotify?.(res.message);
+      }
       onChange?.();
       if (closeAfter) setOpen(false);
+      if (openLocationAfter) onOpen();
     } catch (e) {
       onNotify?.(String(e));
     } finally {
@@ -104,11 +112,6 @@ export default function LocationBar({
   const handleGo = (info: PlaceInfo) => {
     const p = info.place;
     if (p === n.place || COMING_SOON_PLACES.includes(p) || busy) return;
-    if (isPreview) {
-      onPreviewAction?.({ kind: "go", place: p });
-      setOpen(false);
-      return;
-    }
     const matchRisk = evaluateMoveRisk(view, info);
     setOpen(false);
     moveGuard.guard({
@@ -118,7 +121,14 @@ export default function LocationBar({
       inPerson: view.in_person,
       matchRisk,
       onGoToMatch,
-      run: () => runLive(() => agendaApi.go(p), true),
+      run: () => {
+        if (isPreview) {
+          onPreviewAction?.({ kind: "go", place: p });
+          onOpen();
+          return;
+        }
+        return runLive(() => agendaApi.go(p), true, true);
+      },
     });
   };
 
@@ -370,7 +380,7 @@ export default function LocationBar({
               inPerson: view.in_person,
               matchRisk,
               onGoToMatch,
-              run: () => runLive(() => agendaApi.visit(club), true),
+              run: () => runLive(() => agendaApi.visit(club), true, true),
             });
           }}
           onBook={(club, date) => {

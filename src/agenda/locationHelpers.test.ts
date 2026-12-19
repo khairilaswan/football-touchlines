@@ -2,10 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   computeLocationParallax,
+  consumePendingLocationNotice,
   filterHereGroups,
+  formatVenueCardDetail,
   getPlaceSceneMeta,
   groupHerePeople,
   partitionPlaces,
+  publishLocationNotice,
+  resolveAwayMatchdaySquadPlace,
+  subscribeLocationNotice,
 } from "./locationHelpers";
 import type { PersonHere, PlaceInfo } from "./types";
 
@@ -61,4 +66,106 @@ test("groupHerePeople and filterHereGroups group by order and filter cleanly", (
   const filtered = filterHereGroups(groups, "all", "video");
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].people[0].name, "Jamie Stansfield");
+});
+
+test("formatVenueCardDetail keeps headcounts visible on current venue cards", () => {
+  const hotel: PlaceInfo = {
+    place: "hotel",
+    title: "Hotel",
+    blurb: "Team hotel",
+    people: 42,
+    minutes: 20,
+    here_town: true,
+    situational: false,
+    active_event: null,
+    status_hint: null,
+  };
+  const quietStadium: PlaceInfo = {
+    place: "stadium",
+    title: "Stadium",
+    blurb: "Away ground",
+    people: 0,
+    minutes: 20,
+    here_town: true,
+    situational: true,
+    active_event: "Matchday · KO 15:00",
+    status_hint: "Squad arrives around 13:00",
+  };
+
+  assert.equal(formatVenueCardDetail(hotel, true, false), "42 people here with you");
+  assert.equal(formatVenueCardDetail(hotel, false, false), "42 people");
+  assert.equal(formatVenueCardDetail(quietStadium, true, false), "Squad arrives around 13:00");
+  assert.equal(formatVenueCardDetail(quietStadium, false, false), "Squad arrives around 13:00");
+  assert.equal(formatVenueCardDetail({ ...quietStadium, status_hint: null }, true, false), "Quiet here");
+  assert.equal(formatVenueCardDetail({ ...quietStadium, status_hint: null }, false, false), "Quiet");
+});
+
+test("resolveAwayMatchdaySquadPlace puts the travelling squad in exactly one place at a time", () => {
+  // 09:40 on a 15:00 away matchday -> squad is still at the team hotel (not stadium).
+  assert.equal(
+    resolveAwayMatchdaySquadPlace({
+      matchTodayInAwayTown: true,
+      matchFinished: false,
+      atMatch: false,
+      kickoffMinute: 15 * 60,
+      currentMinute: 9 * 60 + 40,
+      awayMatchTomorrow: false,
+    }),
+    "hotel",
+  );
+
+  // 13:00 (2h before 15:00 KO) -> squad moves to stadium (hotel becomes empty).
+  assert.equal(
+    resolveAwayMatchdaySquadPlace({
+      matchTodayInAwayTown: true,
+      matchFinished: false,
+      atMatch: false,
+      kickoffMinute: 15 * 60,
+      currentMinute: 13 * 60,
+      awayMatchTomorrow: false,
+    }),
+    "stadium",
+  );
+
+  // Post-match (17:30 after 15:00 KO finished) -> squad returns to hotel.
+  assert.equal(
+    resolveAwayMatchdaySquadPlace({
+      matchTodayInAwayTown: true,
+      matchFinished: true,
+      atMatch: false,
+      kickoffMinute: 15 * 60,
+      currentMinute: 17 * 60 + 30,
+      awayMatchTomorrow: false,
+    }),
+    "hotel",
+  );
+
+  // Night before away match -> squad is at the hotel.
+  assert.equal(
+    resolveAwayMatchdaySquadPlace({
+      matchTodayInAwayTown: false,
+      matchFinished: false,
+      atMatch: false,
+      kickoffMinute: 15 * 60,
+      currentMinute: 19 * 60,
+      awayMatchTomorrow: true,
+    }),
+    "hotel",
+  );
+});
+
+test("location notice bus delivers live to mounted panels and queues when unmounted", () => {
+  // Mounted subscriber receives immediately without leaving a stale queued notice.
+  const received: string[] = [];
+  const unsub = subscribeLocationNotice((p) => received.push(p.message));
+  publishLocationNotice("You head to the stadium (20 min). It is 10:20.");
+  assert.deepEqual(received, ["You head to the stadium (20 min). It is 10:20."]);
+  assert.equal(consumePendingLocationNotice(), null);
+  unsub();
+
+  // When no panel is mounted (switching from another tab), notice is queued for mount.
+  publishLocationNotice("You head to the hotel (20 min). It is 10:40.");
+  const consumed = consumePendingLocationNotice();
+  assert.equal(consumed?.message, "You head to the hotel (20 min). It is 10:40.");
+  assert.equal(consumePendingLocationNotice(), null);
 });

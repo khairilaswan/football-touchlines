@@ -25,10 +25,13 @@ import {
 } from "./matchdayGuard";
 import {
   computeLocationParallax,
+  consumePendingLocationNotice,
   filterHereGroups,
+  formatVenueCardDetail,
   getPlaceSceneMeta,
   groupHerePeople,
   partitionPlaces,
+  subscribeLocationNotice,
 } from "./locationHelpers";
 import { computeWaitOptions } from "./continueLogic";
 import type {
@@ -109,7 +112,16 @@ export default function LocationPanel({
 }) {
   const isPreview = !!previewView;
   const [liveView, setLiveView] = useState<AgendaView | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const [noteState, setNoteState] = useState<{ text: string; seq: number } | null>(null);
+  const noteSeqRef = useRef(0);
+  const setNote = (text: string | null) => {
+    if (!text) {
+      setNoteState(null);
+      return;
+    }
+    noteSeqRef.current += 1;
+    setNoteState({ text, seq: noteSeqRef.current });
+  };
   const [error, setError] = useState<string | null>(null);
   const [booking, setBooking] = useState<{ kind?: Kind; date?: string; slot?: Slot; minute?: number; urgent?: boolean; club?: number } | null>(null);
   const [meeting, setMeeting] = useState<number | null>(null);
@@ -134,6 +146,18 @@ export default function LocationPanel({
     if (isPreview) return;
     agendaApi.view().then(setLiveView).catch((e) => setError(String(e)));
   }, [refresh, isPreview]);
+
+  useEffect(() => {
+    if (isPreview) return;
+    const applyPayload = (payload: { message: string; view?: AgendaView; seq: number }) => {
+      if (payload.view) setLiveView(payload.view);
+      noteSeqRef.current = Math.max(noteSeqRef.current + 1, payload.seq);
+      setNoteState({ text: payload.message, seq: noteSeqRef.current });
+    };
+    const pending = consumePendingLocationNotice();
+    if (pending) applyPayload(pending);
+    return subscribeLocationNotice(applyPayload);
+  }, [isPreview]);
 
   const currentPlace = view?.now.place;
   useEffect(() => {
@@ -185,7 +209,8 @@ export default function LocationPanel({
   const canSummonHere = !n.away && !n.day_over && SUMMON_PLACES.includes(n.place);
   const eventPill = getEventPillState(view);
   const waitCtx = computeWaitOptions(view);
-  const activeNotice = isPreview ? previewNotice : note;
+  const activeNotice = isPreview ? previewNotice : noteState?.text ?? null;
+  const activeNoticeKey = isPreview ? (previewNotice ?? "none") : String(noteState?.seq ?? 0);
 
   async function run(task: () => Promise<{ message: string; view: AgendaView } | AgendaView>) {
     setError(null);
@@ -217,10 +242,6 @@ export default function LocationPanel({
   const goTo = (info: PlaceInfo) => {
     const p = info.place;
     if (p === n.place || COMING_SOON_PLACES.includes(p)) return;
-    if (isPreview) {
-      onPreviewAction?.({ kind: "go", place: p });
-      return;
-    }
     const matchRisk = evaluateMoveRisk(view, info);
     moveGuard.guard({
       question: `Go to ${p === "town" || p === "home" ? PLACE_TITLE[p].toLowerCase() : `the ${PLACE_TITLE[p].toLowerCase()}`}?`,
@@ -229,7 +250,13 @@ export default function LocationPanel({
       inPerson: view.in_person,
       matchRisk,
       onGoToMatch,
-      run: () => run(() => agendaApi.go(p)),
+      run: () => {
+        if (isPreview) {
+          onPreviewAction?.({ kind: "go", place: p });
+          return;
+        }
+        return run(() => agendaApi.go(p));
+      },
     });
   };
 
@@ -322,15 +349,7 @@ export default function LocationPanel({
     const p = info.place;
     const soon = COMING_SOON_PLACES.includes(p);
     const isHere = p === n.place;
-    const detailText = soon
-      ? "Coming soon"
-      : info.people > 0 && !isHere
-        ? `${info.people} ${info.people === 1 ? "person" : "people"}`
-        : info.status_hint
-          ? info.status_hint
-          : isHere
-            ? null
-            : "Quiet";
+    const detailText = formatVenueCardDetail(info, isHere, soon);
 
     return (
       <button
@@ -441,7 +460,7 @@ export default function LocationPanel({
       </section>
 
       {activeNotice && (
-        <div className="notice spread" role="status">
+        <div key={activeNoticeKey} className="notice spread pop-in" role="status">
           <span>{activeNotice}</span>
           <button
             type="button"

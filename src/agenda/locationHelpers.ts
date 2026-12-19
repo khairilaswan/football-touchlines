@@ -1,4 +1,4 @@
-import type { PersonHere, Place, PlaceInfo } from "./types";
+import type { AgendaView, PersonHere, Place, PlaceInfo } from "./types";
 
 export interface PlaceSceneMeta {
   img: string;
@@ -97,6 +97,86 @@ export function partitionPlaces(
     else quietVenues.push(info);
   }
   return { corePlaces, quietVenues };
+}
+
+/**
+ * Formats the subtitle detail shown on a Location venue card.
+ * Keeps people counts visible even on the current venue card so headcounts
+ * never appear to jump to another venue when the manager travels.
+ */
+export function formatVenueCardDetail(info: PlaceInfo, isHere: boolean, isSoon: boolean): string {
+  if (isSoon) return "Coming soon";
+  if (info.people > 0) {
+    const countLabel = `${info.people} ${info.people === 1 ? "person" : "people"}`;
+    return isHere ? `${countLabel} here with you` : countLabel;
+  }
+  if (info.status_hint) return info.status_hint;
+  return isHere ? "Quiet here" : "Quiet";
+}
+
+/**
+ * Pure mirror of the core away-trip squad presence rule:
+ * ensures the travelling squad is in at most one venue ("hotel" or "stadium")
+ * at any minute on an away trip, never duplicated across both.
+ */
+export function resolveAwayMatchdaySquadPlace(params: {
+  matchTodayInAwayTown: boolean;
+  matchFinished: boolean;
+  atMatch: boolean;
+  kickoffMinute: number;
+  currentMinute: number;
+  awayMatchTomorrow: boolean;
+}): "hotel" | "stadium" | null {
+  if (params.matchTodayInAwayTown) {
+    if (params.atMatch) return "stadium";
+    const arriveStadium = Math.max(0, params.kickoffMinute - 120);
+    const leaveStadium = params.kickoffMinute + 150;
+    if (params.matchFinished && params.currentMinute >= leaveStadium) return "hotel";
+    return params.currentMinute >= arriveStadium ? "stadium" : "hotel";
+  }
+  if (params.awayMatchTomorrow) return "hotel";
+  return null;
+}
+
+export interface LocationNoticePayload {
+  message: string;
+  view?: AgendaView;
+  seq: number;
+}
+
+let pendingLocationNotice: LocationNoticePayload | null = null;
+let locationNoticeSeq = 0;
+const locationNoticeListeners = new Set<(payload: LocationNoticePayload) => void>();
+
+/**
+ * Publishes a travel/location notice from top-bar quick travel so LocationPanel
+ * displays it immediately—whether it is already mounted or mounts right after
+ * switching to the Location screen.
+ */
+export function publishLocationNotice(message: string, view?: AgendaView): LocationNoticePayload {
+  const payload: LocationNoticePayload = { message, view, seq: ++locationNoticeSeq };
+  if (locationNoticeListeners.size > 0) {
+    pendingLocationNotice = null;
+    locationNoticeListeners.forEach((fn) => fn(payload));
+  } else {
+    pendingLocationNotice = payload;
+  }
+  return payload;
+}
+
+/** Reads and clears any pending travel notice when LocationPanel mounts. */
+export function consumePendingLocationNotice(): LocationNoticePayload | null {
+  const next = pendingLocationNotice;
+  pendingLocationNotice = null;
+  return next;
+}
+
+/** Subscribes to live travel notices while LocationPanel is mounted. */
+export function subscribeLocationNotice(fn: (payload: LocationNoticePayload) => void): () => void {
+  locationNoticeListeners.add(fn);
+  return () => {
+    locationNoticeListeners.delete(fn);
+  };
 }
 
 export interface HereGroup {

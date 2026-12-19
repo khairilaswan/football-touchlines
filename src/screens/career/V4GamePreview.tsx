@@ -662,7 +662,12 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [preMatchOpen, setPreMatchOpen] = useState(false);
   const [liveCinemaOpen, setLiveCinemaOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToastState] = useState<string | null>(null);
+  const [toastSeq, setToastSeq] = useState(0);
+  const setToast = useCallback((msg: string | null) => {
+    setToastState(msg);
+    if (msg !== null) setToastSeq((n) => n + 1);
+  }, []);
   const [moreOpen, setMoreOpen] = useState(false);
   const [visibleNavCount, setVisibleNavCount] = useState(10);
   const topbarRef = useRef<HTMLDivElement>(null);
@@ -1529,6 +1534,21 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             </header>
 
             <main className="content">
+              {toast && (
+                <div key={toastSeq} className={`step-note${/warning:/i.test(toast) ? " is-warn" : ""}`} role="status">
+                  <div style={{ display: "grid", gap: 6, flex: 1 }}>
+                    <span>{toast}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="link small"
+                    onClick={() => setToast(null)}
+                    aria-label="Dismiss notification"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
               {previewMode === "ft12" ? (
                 <Ft12PreviewDemo />
               ) : previewMode === "u21nav" ? (
@@ -1739,7 +1759,13 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   previewView={locationPreview.view}
                   previewCandidates={locationPreview.candidates}
                   previewNotice={locationPreview.notice}
-                  onPreviewAction={(act) => setLocationPreview((prev) => applyLocationPreviewAction(prev, act))}
+                  onPreviewAction={(act) =>
+                    setLocationPreview((prev) => {
+                      const next = applyLocationPreviewAction(prev, act);
+                      if (next.notice) setToast(next.notice);
+                      return next;
+                    })
+                  }
                   onDismissPreviewNotice={() => setLocationPreview((prev) => ({ ...prev, notice: null }))}
                 />
               ) : previewMode === "headers" ? (

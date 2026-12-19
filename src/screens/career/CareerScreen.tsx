@@ -244,7 +244,12 @@ export default function CareerScreen({
   const contentRef = useRef<HTMLElement>(null);
   // Each new screen fades in.
   useScreenFade(contentRef, tab);
-  const [stepNote, setStepNote] = useState<string | null>(null);
+  const [stepNote, setStepNoteState] = useState<string | null>(null);
+  const [stepNoteSeq, setStepNoteSeq] = useState(0);
+  const setStepNote = useCallback((msg: string | null) => {
+    setStepNoteState(msg);
+    if (msg !== null) setStepNoteSeq((n) => n + 1);
+  }, []);
   const [stepKnock, setStepKnock] = useState<KnockInfo | null>(null);
   const [knockChat, setKnockChat] = useState<TalkKind | null>(null);
   /** Continue stopped to say what is next. */
@@ -1167,7 +1172,14 @@ export default function CareerScreen({
             refresh={refresh}
             onBack={history.back}
             onForward={history.forward}
-            onGo={setTab}
+            onGo={(t) => {
+              if (t === "location") {
+                setPlayer(null);
+                setClubPage(null);
+                setFullPageEntity(null);
+              }
+              setTab(t);
+            }}
             onResetCompPage={() => setCompPage(null)}
             onProceed={proceed}
             agendaView={agendaView}
@@ -1283,7 +1295,12 @@ export default function CareerScreen({
               <LocationBar
                 refresh={refresh}
                 onChange={reload}
-                onOpen={() => setTab("location")}
+                onOpen={() => {
+                  setPlayer(null);
+                  setClubPage(null);
+                  setFullPageEntity(null);
+                  setTab("location");
+                }}
                 onOngoing={setOngoing}
                 onGoToMatch={proceed}
                 onNotify={setStepNote}
@@ -1295,7 +1312,7 @@ export default function CareerScreen({
         <HeaderSlotProvider value={tabSlot}>
         <main className="content" ref={contentRef}>
           {stepNote && (
-            <div className={`step-note${/warning:/i.test(stepNote) ? " is-warn" : ""}`} role="status">
+            <div key={stepNoteSeq} className={`step-note${/warning:/i.test(stepNote) ? " is-warn" : ""}`} role="status">
               <div style={{ display: "grid", gap: 8, flex: 1 }}>
                 <span>{stepNote}</span>
                 {stepKnock && (
