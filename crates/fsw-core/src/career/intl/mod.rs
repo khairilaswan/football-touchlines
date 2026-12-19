@@ -9,6 +9,7 @@
 
 pub mod comps;
 pub mod data;
+pub mod job;
 pub mod page;
 pub mod play;
 pub mod setup;
@@ -48,6 +49,24 @@ pub struct Intl {
     /// National team currently managed by the player (dual-management alongside club job).
     #[serde(default)]
     pub user_nation: Option<String>,
+    /// The player's national job: contract, the FA's confidence, targets,
+    /// the national tactic. Set whenever `user_nation` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<job::Job>,
+    /// National posts with no head coach, and the day each fell vacant.
+    #[serde(default)]
+    pub vacant: BTreeMap<String, Date>,
+    /// What happened to national head coaches, newest last ("France part
+    /// company with ..."), for the International page.
+    #[serde(default)]
+    pub coach_news: Vec<(Date, String)>,
+    /// National jobs the player has held.
+    #[serde(default)]
+    pub past: Vec<job::PastJob>,
+    /// Each finals tournament's nations by ranking when its groups were
+    /// drawn: the seeding the FA judge targets by.
+    #[serde(default)]
+    pub seeding: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -81,6 +100,11 @@ pub struct Team {
     /// Earlier squads' players, for "dropped" moods and loyalty.
     #[serde(default)]
     pub regulars: Vec<Id>,
+    /// The nation's footballing strength when international football began
+    /// (about the ability of its fifth-best player): the level its player
+    /// supply is kept at. 0 on older saves until first needed.
+    #[serde(default)]
+    pub base: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -357,8 +381,9 @@ pub fn setup(world: &mut World, career: &mut Career, pack: &Pack) {
     setup::setup_world(world, pack, career.seed, career.date, career.club_id);
     let codes: Vec<String> = data::data().nations.iter().map(|n| n.code.clone()).collect();
     for code in codes {
-        let s = f32::from(setup::strength(world, &code));
-        career.intl.teams.entry(code).or_insert_with(|| Team { points: 900.0 + (s - 40.0) * 22.0, ..Default::default() });
+        let base = setup::strength(world, &code);
+        let s = f32::from(base);
+        career.intl.teams.entry(code).or_insert_with(|| Team { points: 900.0 + (s - 40.0) * 22.0, base, ..Default::default() });
     }
     career.intl.ready = true;
     play::rank_nations(world, &career.intl);
@@ -373,9 +398,13 @@ pub fn daily(world: &mut World, career: &mut Career, pack: &Pack) {
         setup(world, career, pack);
     }
     comps::plan(world, career);
+    setup::yearly_supply(world, career, pack);
+    job::daily_before(world, career, pack);
     play::announce(world, career);
+    play::withdrawals(world, career);
     play::play_today(world, career);
     comps::settle(world, career);
+    job::daily_after(world, career, pack);
     let today = career.date;
     career.intl.away.retain(|_, (_, until, _)| *until >= today);
 }

@@ -70,16 +70,26 @@ pub fn culture<'a>(pack: &'a Pack, key: &str) -> Option<&'a CultureDef> {
     if let Some(c) = data::data().cultures.get(key) {
         return Some(c);
     }
-    pack.nations().find_map(|p| p.names.cultures.get(key))
+    pack.nations().find_map(|p| p.names.cultures.get(key)).or_else(|| crate::pack::embedded_names().values().find_map(|n| n.cultures.get(key)))
+}
+
+/// A nation's heritage mix (culture and weight) when the international data
+/// gives it none: its own pack's domestic mix, from this world or the packs
+/// built into the game, else the mix any pack gives its players.
+fn home_mix(pack: &Pack, code: &str) -> Vec<(String, f64)> {
+    let embedded = crate::pack::embedded_names();
+    let all = || pack.nations().map(|p| &p.names).chain(embedded.values());
+    let found = all().find_map(|n| n.nations.iter().find(|x| x.code == code && x.domestic)).or_else(|| all().find_map(|n| n.nations.iter().find(|x| x.code == code)));
+    found.map(|n| n.heritage.iter().map(|(k, w)| (k.clone(), *w)).collect()).unwrap_or_default()
 }
 
 fn draw_name(pack: &Pack, def: &NationDef, rng: &mut Rng) -> Option<(String, String, String, usize)> {
-    if def.cultures.is_empty() {
+    let mix: Vec<(String, f64)> = if def.cultures.is_empty() { home_mix(pack, &def.code) } else { def.cultures.iter().map(|(k, w)| (k.clone(), *w)).collect() };
+    if mix.is_empty() {
         return None;
     }
-    let keys: Vec<&String> = def.cultures.keys().collect();
-    let w: Vec<f64> = def.cultures.values().copied().collect();
-    let key = keys[rng.weighted_index(&w)].clone();
+    let w: Vec<f64> = mix.iter().map(|m| m.1).collect();
+    let key = mix[rng.weighted_index(&w)].0.clone();
     let c = culture(pack, &key)?;
     let first_pool = if c.first.is_empty() { c.first_from.as_deref().and_then(|f| culture(pack, f)).map(|f| &f.first) } else { Some(&c.first) }?;
     let first = rng.pick(first_pool).clone();
@@ -212,46 +222,52 @@ pub fn strength(world: &World, code: &str) -> u8 {
 }
 
 fn add_coaches(world: &mut World, pack: &Pack, seed: u64, today: Date) {
-    let mut next = world.staff.iter().map(|s| s.id).max().unwrap_or(0);
-    let league_nations: Vec<String> = pack.nations().map(|p| p.info.nation_code.clone()).collect();
     for def in &data::data().nations {
         if world.staff.iter().any(|s| s.profile.national_team.as_deref() == Some(def.code.as_str())) {
             continue;
         }
         let mut rng = Rng::new(seed ^ hash_str(&format!("intl-coach-{}", def.code)));
-        let s = strength(world, &def.code);
-        let tier = match s {
-            78.. => 1,
-            70..=77 => 2,
-            62..=69 => 3,
-            _ => 4,
-        };
-        let compatriot = league_nations.contains(&def.code) || rng.chance(0.8);
-        let name_from = if league_nations.contains(&def.code) {
-            def.code.clone()
-        } else if compatriot {
-            String::new()
-        } else {
-            rng.pick(&league_nations).clone()
-        };
-        next += 1;
-        let mut coach = crate::worldgen::free_staff(pack, today, &mut rng, next, StaffRole::NationalCoach, tier, &name_from);
-        if compatriot && !league_nations.contains(&def.code) {
-            naturalise(pack, def, &mut rng, &mut coach.person, &mut coach.appearance);
-        } else if compatriot {
-            coach.person.nationality = def.code.clone();
-        }
-        coach.profile.national_team = Some(def.code.clone());
-        coach.reputation = (f64::from(s) + rng.normal(0.0, 4.0)).clamp(20.0, 95.0) as u8;
-        coach.contract = Some(crate::model::Contract {
-            wage_weekly: 0,
-            expires: Date::new(today.year + 2 + rng.range_i64(0, 2) as i32, 7, 31),
-            squad_number: None,
-            release_clause: None,
-            terms: Default::default(),
-        });
+        let id = world.staff.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        let coach = new_coach(world, pack, &mut rng, id, today, def);
         world.staff.push(coach);
     }
+}
+
+/// A new head coach for a national team (not yet in the world): mostly a
+/// compatriot, at a level that fits the nation.
+pub fn new_coach(world: &World, pack: &Pack, rng: &mut Rng, id: Id, today: Date, def: &NationDef) -> crate::model::Staff {
+    let league_nations: Vec<String> = pack.nations().map(|p| p.info.nation_code.clone()).collect();
+    let s = strength(world, &def.code);
+    let tier = match s {
+        78.. => 1,
+        70..=77 => 2,
+        62..=69 => 3,
+        _ => 4,
+    };
+    let compatriot = league_nations.contains(&def.code) || rng.chance(0.8);
+    let name_from = if league_nations.contains(&def.code) {
+        def.code.clone()
+    } else if compatriot {
+        String::new()
+    } else {
+        rng.pick(&league_nations).clone()
+    };
+    let mut coach = crate::worldgen::free_staff(pack, today, rng, id, StaffRole::NationalCoach, tier, &name_from);
+    if compatriot && !league_nations.contains(&def.code) {
+        naturalise(pack, def, rng, &mut coach.person, &mut coach.appearance);
+    } else if compatriot {
+        coach.person.nationality = def.code.clone();
+    }
+    coach.profile.national_team = Some(def.code.clone());
+    coach.reputation = (f64::from(s) + rng.normal(0.0, 4.0)).clamp(20.0, 95.0) as u8;
+    coach.contract = Some(crate::model::Contract {
+        wage_weekly: 0,
+        expires: Date::new(today.year + 2 + rng.range_i64(0, 2) as i32, 7, 31),
+        squad_number: None,
+        release_clause: None,
+        terms: Default::default(),
+    });
+    coach
 }
 
 /// Players who can play for a nation: born to it or holding its passport,
@@ -394,4 +410,128 @@ fn add_pools(world: &mut World, pack: &Pack, seed: u64, today: Date, keep: Id) {
     for (p, slot) in new_players.into_iter().zip(replaced) {
         world.players[slot] = p;
     }
+}
+
+// ------------------------------------------------------------ yearly supply
+
+/// The most new players a nation gets in one year.
+const SUPPLY_PER_YEAR: usize = 4;
+
+/// Once a year, on 1 July: young players coming through for every nation
+/// whose own league is not in this world. Without them a nation lives only
+/// on the pool it got when international football began, which ages and
+/// retires, while nations that academies here draw from keep growing. A
+/// nation is topped up only when it is short of players at its level, so
+/// one that is producing enough gets nothing.
+pub fn yearly_supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack) {
+    let today = career.date;
+    if today.month != 7 || today.day != 1 {
+        return;
+    }
+    let key = format!("supply-{}", today.year);
+    if career.intl.done.contains(&key) {
+        return;
+    }
+    career.intl.done.push(key);
+    supply(world, career, pack);
+}
+
+/// Adds the young players each short nation needs; returns how many per
+/// nation.
+pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack) -> BTreeMap<String, usize> {
+    let today = career.date;
+    let mut out = BTreeMap::new();
+    // Each club's level (the average of its sixteen best) and nation.
+    let mut by_club: BTreeMap<Id, Vec<u8>> = BTreeMap::new();
+    for p in &world.players {
+        if let Some(c) = p.club_id {
+            by_club.entry(c).or_default().push(p.ability);
+        }
+    }
+    let mut clubs: Vec<(Id, f64, String, u8)> = Vec::new();
+    let mut clubs_of: BTreeMap<String, usize> = BTreeMap::new();
+    for c in &world.clubs {
+        *clubs_of.entry(c.nation.clone()).or_default() += 1;
+        if c.id == career.club_id {
+            continue;
+        }
+        let Some(v) = by_club.get_mut(&c.id) else { continue };
+        v.sort_unstable_by(|a, b| b.cmp(a));
+        let top: Vec<f64> = v.iter().take(16).map(|&a| f64::from(a)).collect();
+        if top.len() < 11 {
+            continue;
+        }
+        clubs.push((c.id, top.iter().sum::<f64>() / top.len() as f64, c.nation.clone(), c.tier));
+    }
+    if clubs.is_empty() {
+        return out;
+    }
+    let factory = crate::worldgen::PlayerFactory::new(pack, today);
+    let mut next = crate::tidy::next_ids(world).0;
+    let mut used: BTreeMap<Id, usize> = BTreeMap::new();
+    for def in &data::data().nations {
+        // A nation with its own league here gets players from its academies.
+        if clubs_of.get(&def.code).copied().unwrap_or(0) >= 10 {
+            continue;
+        }
+        let base = career.intl.teams.get(&def.code).map(|t| t.base).unwrap_or(0);
+        let s = if base > 0 { base } else { strength(world, &def.code) };
+        if let Some(t) = career.intl.teams.get_mut(&def.code) {
+            t.base = s;
+        }
+        let sf = f64::from(s);
+        let (mut good, mut coming) = (0usize, 0usize);
+        for p in world.players.iter().filter(|p| p.club_id.is_some() && eligible(p, &def.code)) {
+            let age = world.age(&p.person);
+            let a = f64::from(p.ability);
+            if age <= 31 && a >= sf - 18.0 {
+                good += 1;
+            } else if age <= 21 && f64::from(p.hidden.potential) >= sf - 12.0 {
+                coming += 1;
+            }
+        }
+        let have = good + coming / 2;
+        if have >= POOL {
+            continue;
+        }
+        let n = (POOL - have).min(SUPPLY_PER_YEAR);
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("intl-supply-{}-{}", def.code, today.year)));
+        let mut added = 0;
+        for _ in 0..n {
+            let pos = *rng.pick(&POOL_POSITIONS);
+            let age = rng.range_u32(17, 19);
+            let ability = (sf - 24.0 + f64::from(age - 17) * 3.0 + rng.normal(0.0, 2.0)).clamp(30.0, (sf - 8.0).max(30.0));
+            let raw_potential = sf + rng.normal(0.0, 4.0);
+            // A club a little below the nation's best players' level, in a
+            // league its countrymen go to when one fits.
+            let fits: Vec<&(Id, f64, String, u8)> = clubs.iter().filter(|c| c.1 >= sf - 16.0 && c.1 <= sf && used.get(&c.0).copied().unwrap_or(0) < 1).collect();
+            let pick = if fits.is_empty() {
+                clubs.iter().filter(|c| used.get(&c.0).copied().unwrap_or(0) < 2).min_by(|a, b| (a.1 - (sf - 8.0)).abs().total_cmp(&(b.1 - (sf - 8.0)).abs()))
+            } else {
+                let w: Vec<f64> = fits.iter().map(|c| if def.leagues.contains(&c.2) { 4.0 } else { 1.0 }).collect();
+                Some(fits[rng.weighted_index(&w)])
+            };
+            let Some(&(club, _, ref nation, tier)) = pick else { break };
+            *used.entry(club).or_default() += 1;
+            let mut p = factory.player_in(nation, &mut rng, next, tier, pos, ability, age, Some(club), age <= 18);
+            if age > 18 {
+                p.squad = if tier <= 3 { crate::model::SquadRole::Reserve } else { crate::model::SquadRole::Senior };
+            }
+            naturalise(pack, def, &mut rng, &mut p.person, &mut p.appearance);
+            if !def.language.is_empty() {
+                p.languages = vec![Language { name: def.language.clone(), level: 100 }];
+            }
+            p.hidden.potential = crate::worldgen::players::compress_potential(p.ability, raw_potential);
+            let club_rep = world.club(club).map(|c| c.reputation);
+            p.value = crate::worldgen::market_value_with_rep(&p, age, club_rep);
+            career.players.insert(p.id, crate::career::PlayerState::default());
+            world.players.push(p);
+            next += 1;
+            added += 1;
+        }
+        if added > 0 {
+            out.insert(def.code.clone(), added);
+        }
+    }
+    out
 }
