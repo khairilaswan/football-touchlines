@@ -109,6 +109,13 @@ impl PortraitState {
     pub(crate) fn cache_dir(&self, world_seed: u64) -> PathBuf {
         self.dir.join("portraits").join(world_seed.to_string())
     }
+
+    /// The image studio's galleries for a world: one folder per target
+    /// inside. Everything that writes or reads studio pictures goes through
+    /// this, so the `studio://` server finds what the studio saved.
+    pub(crate) fn studio_dir(&self, world_seed: u64) -> PathBuf {
+        self.dir.join("studio").join(world_seed.to_string())
+    }
 }
 
 fn scope(s: PortraitScope) -> Scope {

@@ -290,6 +290,9 @@ fn model_file_ok(path: &Path, m: &LocalModel) -> bool {
     magic_ok && big_enough
 }
 
+/// Seconds without a byte before a download counts as stalled.
+const STALL_SECS: u64 = 60;
+
 /// Downloads `url` to `dest` through a `.part` file. An interrupted
 /// download picks up where it stopped (a byte range) next time; a download
 /// that ends short of its announced size, or that is a web page rather than
@@ -319,7 +322,13 @@ pub(crate) async fn download(http: &reqwest::Client, url: &str, dest: &Path, lab
     let mut done = offset;
     let mut last = offset;
     let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
+    // A connection that goes quiet is an error, not an endless wait; what
+    // came so far stays in the .part file and carries on next time.
+    loop {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(STALL_SECS), stream.next())
+            .await
+            .map_err(|_| format!("Download of {label} stalled (nothing for {STALL_SECS} seconds). It will carry on from there next time."))?;
+        let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
         file.write_all(&chunk).await.map_err(|e| e.to_string())?;
         done += chunk.len() as u64;

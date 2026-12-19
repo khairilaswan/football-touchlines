@@ -158,6 +158,15 @@ pub fn apply(career: &mut Career, post: u32, comment: Option<u32>, text: Option<
         }
     }
     let Some(p) = career.kickfeed.post_mut(post) else { return };
+    // Only words still waiting take the AI's: a second answer for the same
+    // post (two rounds overlapping) neither rewrites it nor counts again.
+    let waiting = match comment {
+        Some(cid) => p.comments.iter().any(|c| c.id == cid && c.words == Words::Wanted),
+        None => p.words == Words::Wanted,
+    };
+    if !waiting {
+        return;
+    }
     match comment {
         Some(cid) => {
             if let Some(c) = p.comments.iter_mut().find(|c| c.id == cid) {
@@ -199,8 +208,16 @@ pub fn apply(career: &mut Career, post: u32, comment: Option<u32>, text: Option<
 /// Posts waiting for words that will never get them today (cap reached or
 /// AI off) keep their template words.
 pub fn settle(career: &mut Career) {
-    for p in career.kickfeed.posts.iter_mut().filter(|p| p.words == Words::Wanted && p.d.days_until(career.date) >= 2) {
-        p.words = Words::Template;
+    let today = career.date;
+    for p in career.kickfeed.posts.iter_mut() {
+        if p.words == Words::Wanted && p.d.days_until(today) >= 2 {
+            p.words = Words::Template;
+        }
+        // Replies that never got the AI's words keep their own, so they stop
+        // queueing ahead of newer posts.
+        for c in p.comments.iter_mut().filter(|c| c.words == Words::Wanted && c.d.days_until(today) >= 2) {
+            c.words = Words::Template;
+        }
     }
 }
 
@@ -247,12 +264,34 @@ pub fn picture(career: &Career, post: u32) -> Option<(crate::studio::Target, Str
     let p = career.kickfeed.post(post)?;
     let ph = p.photo.as_ref()?;
     let main = target(career, ph.of);
+    let kind = photo_kind(p, &ph.preset, main);
     let scene = format!("{}, candid social media photo, natural light, shot on a phone", ph.scene);
     let _ = tune::AUTO_PICTURE_FROM();
     let max = usize::from(super::led::PHOTO_PEOPLE()).saturating_sub(1);
     let with: Vec<crate::studio::Target> =
         ph.with.iter().filter(|a| !matches!(a, Author::Fan(_) | Author::Club(_))).map(|a| target(career, *a)).filter(|t| *t != main).take(max).collect();
-    Some((main, ph.preset.clone(), scene, with))
+    Some((main, kind, scene, with))
+}
+
+/// The kind of picture a post's photo is drawn as. Saves from before the
+/// scene-first photos stored a studio "portrait" or "pose" for nearly every
+/// post (a head-and-shoulders shot against a plain backdrop, in a match
+/// shirt even in a nightclub): those are read from the post instead.
+fn photo_kind(p: &super::Post, stored: &str, main: crate::studio::Target) -> String {
+    use super::PostKind as K;
+    if matches!(main, crate::studio::Target::Club(_)) {
+        return stored.to_string();
+    }
+    match stored {
+        "portrait" | "pose" => match p.kind {
+            K::Signing => "signing",
+            K::Training | K::Charity => "candid_training",
+            K::Goal | K::GreatGame | K::BadGame | K::Result | K::Matchday => "candid_kit",
+            _ => "candid",
+        }
+        .to_string(),
+        other => other.to_string(),
+    }
 }
 
 /// Records a drawn picture (or a failure).

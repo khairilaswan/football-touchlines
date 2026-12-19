@@ -6,9 +6,7 @@ import { isAiLed, kickfeedApi } from "./api";
 import Avatar, { fmtCount, Verified } from "./Avatar";
 import type { AuthorView, CommentView, PostView, Say } from "./types";
 import { ReadAloud } from "../voice/say";
-
-/** Photos already loaded this session, by post id. */
-const photos = new Map<number, string>();
+import { photoCache as photos, uploadCache as uploads } from "./pictures";
 
 export const SAYS: [Say, string, string][] = [
   ["neutral", "Comment", "A plain reply"],
@@ -105,8 +103,6 @@ function ScoreCard({ c }: { c: NonNullable<PostView["card"]> }) {
     </div>
   );
 }
-
-const uploads = new Map<number, string>();
 
 /** A picture you uploaded: the save keeps only its file name. */
 function Upload({ post }: { post: PostView }) {

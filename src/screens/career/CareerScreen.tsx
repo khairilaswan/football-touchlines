@@ -27,6 +27,7 @@ import ClubPage from "./ClubPage";
 import type { AnLink } from "../../analytics/AnalyticsScreen";
 import StudioDialog from "../../studio/StudioDialog";
 import { useKickfeedRunner } from "../../kickfeed/runner";
+import { kickfeedPicturesFor } from "../../kickfeed/pictures";
 import { useIdleWriting } from "../../speed/idle";
 import SituationAlert from "../../facilities/SituationAlert";
 import { CountUp, useScreenFade } from "../../ui/motion";
@@ -278,6 +279,8 @@ export default function CareerScreen({
     setHeader(await api.careerHeader());
     setRefresh((r) => r + 1);
   }, []);
+  // Kickfeed pictures loaded for another career are not this one's.
+  kickfeedPicturesFor(header.career_uid || `${header.club_id}-${header.seat_title}`);
   // Kickfeed background work (AI words, automatic photos) each new day.
   useKickfeedRunner(header.date, !over);
   useIdleWriting(!over);

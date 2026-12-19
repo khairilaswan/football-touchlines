@@ -25,13 +25,23 @@ fn level(ai: &AiState) -> u8 {
     }
 }
 
+/// Which career a Kickfeed picture belongs to (older saves without an id
+/// use the career seed).
+fn feed_key(c: &fsw_core::career::Career) -> u64 {
+    if c.career_uid != 0 {
+        c.career_uid
+    } else {
+        c.seed
+    }
+}
+
 /// Saves a picture you uploaded for a post next to the Kickfeed photos (as a
 /// PNG no bigger than 1600 pixels) and returns its file name: the save keeps
 /// the name, not the picture.
-fn store_upload(p: &PortraitState, seed: u64, post: u32, data_url: &str) -> Result<String, String> {
+fn store_upload(p: &PortraitState, seed: u64, career_seed: u64, post: u32, data_url: &str) -> Result<String, String> {
     let bytes = studio::decode_data_url(data_url)?;
     let (png, _, _) = studio::to_png(&bytes, 1600)?;
-    let dir = studio::feed_dir(p, seed);
+    let dir = studio::feed_dir(p, seed, career_seed);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = format!("upload-{post}.png");
     std::fs::write(dir.join(&file), &png).map_err(|e| format!("Could not save the picture: {e}"))?;
@@ -44,7 +54,7 @@ fn move_uploads_out(p: &PortraitState, w: &fsw_core::model::World, c: &mut fsw_c
     let inline: Vec<(u32, String)> =
         c.kickfeed.posts.iter().filter_map(|x| x.custom_image.as_ref().filter(|i| i.starts_with("data:")).map(|i| (x.id, i.clone()))).collect();
     for (id, data) in inline {
-        if let Ok(file) = store_upload(p, seed, id, &data) {
+        if let Ok(file) = store_upload(p, seed, feed_key(c), id, &data) {
             if let Some(x) = c.kickfeed.post_mut(id) {
                 x.custom_image = Some(file);
             }
@@ -168,7 +178,7 @@ pub async fn kickfeed_comment(
 /// Saves an uploaded picture as a file and puts its name on the post.
 fn attach_upload(p: &PortraitState, w: &fsw_core::model::World, c: &mut fsw_core::career::Career, post: u32, image: Option<&String>) -> Option<String> {
     let data = image.filter(|s| !s.trim().is_empty())?;
-    match store_upload(p, w.meta.seed, post, data) {
+    match store_upload(p, w.meta.seed, feed_key(c), post, data) {
         Ok(file) => {
             react::set_custom_image(c, post, Some(file));
             None
@@ -297,6 +307,24 @@ pub struct WordsDone {
     note: Option<String>,
 }
 
+static WORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Holds the one wording round; lets the next start when dropped (also on
+/// an early return or error).
+struct WordingRound;
+
+impl WordingRound {
+    fn start() -> Option<WordingRound> {
+        (!WORDING.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(WordingRound)
+    }
+}
+
+impl Drop for WordingRound {
+    fn drop(&mut self) {
+        WORDING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Words the waiting important posts (and replies) with the AI, up to the
 /// day's cap for the AI intensity. Posts keep their template words when the
 /// AI is off, resting for a picture or fails.
@@ -306,6 +334,11 @@ pub async fn kickfeed_words(handle: tauri::AppHandle, state: State<'_, AppState>
     if cfg.mode == Mode::Off {
         return Ok(WordsDone { done: 0, note: Some("The AI is off: posts keep their own words.".into()) });
     }
+    // One round at a time: the day-change runner and the idle writer would
+    // otherwise pick the same posts and word them twice.
+    let Some(_round) = WordingRound::start() else {
+        return Ok(WordsDone { done: 0, note: Some("Already wording posts.".into()) });
+    };
     let jobs = with_career(&state, |w, c, _| {
         words::settle(c);
         Ok(words::jobs(w, c, level(&ai), max.unwrap_or(4) as usize))
@@ -395,23 +428,21 @@ pub fn kickfeed_queue(state: State<AppState>, ai: State<AiState>, p: State<Portr
 /// The photo of a post, as a data URL, if it has been drawn.
 #[tauri::command(async)]
 pub fn kickfeed_photo(state: State<AppState>, p: State<PortraitState>, id: u32) -> Result<Option<String>, String> {
-    let (seed, file) = with_career(&state, |w, c, _| Ok((w.meta.seed, c.kickfeed.post(id).and_then(|x| x.photo.as_ref()).and_then(|ph| ph.file.clone()))))?;
+    let (seed, cseed, file) =
+        with_career(&state, |w, c, _| Ok((w.meta.seed, feed_key(c), c.kickfeed.post(id).and_then(|x| x.photo.as_ref()).and_then(|ph| ph.file.clone()))))?;
     let Some(file) = file else { return Ok(None) };
-    Ok(std::fs::read(studio::feed_dir(&p, seed).join(file)).ok().map(|b| studio::png_url(&b)))
+    Ok(studio::read_feed_file(&p, seed, cseed, &file).map(|b| studio::png_url(&b)))
 }
 
 /// The picture you uploaded for a post, as a data URL.
 #[tauri::command(async)]
 pub fn kickfeed_upload(state: State<AppState>, p: State<PortraitState>, id: u32) -> Result<Option<String>, String> {
-    let (seed, file) = with_career(&state, |w, c, _| Ok((w.meta.seed, c.kickfeed.post(id).and_then(|x| x.custom_image.clone()))))?;
+    let (seed, cseed, file) = with_career(&state, |w, c, _| Ok((w.meta.seed, feed_key(c), c.kickfeed.post(id).and_then(|x| x.custom_image.clone()))))?;
     let Some(file) = file else { return Ok(None) };
     if file.starts_with("data:") {
         return Ok(Some(file));
     }
-    if file.contains('/') || file.contains('\\') || file.contains("..") {
-        return Ok(None);
-    }
-    Ok(std::fs::read(studio::feed_dir(&p, seed).join(file)).ok().map(|b| studio::png_url(&b)))
+    Ok(studio::read_feed_file(&p, seed, cseed, &file).map(|b| studio::png_url(&b)))
 }
 
 /// Why a post's photo may not look like the person (None: it should).
@@ -450,20 +481,21 @@ pub async fn kickfeed_draw(
     if p.config().mode == fsw_ai::images::ImageMode::Off {
         return Err("AI pictures are off. Choose a way to draw them in the image studio settings, then click the photo again.".into());
     }
-    let (seed, target, preset, scene, with) = with_career(&state, |w, c, _| {
+    let (seed, cseed, target, preset, scene, with) = with_career(&state, |w, c, _| {
         let (t, preset, scene, with) = words::picture(c, id).ok_or("This post has no photo.")?;
-        Ok((w.meta.seed, t, preset, scene, with))
+        Ok((w.meta.seed, feed_key(c), t, preset, scene, with))
     })?;
     let r = studio::feed_picture(&handle, &p, &state, &s, target, &preset, &scene, &with, id).await;
     match r {
         Ok(png) => {
             let mut still_same_world = false;
             with_career(&state, |w, c, _| {
-                if w.meta.seed != seed {
+                // Another career may have been loaded while it drew.
+                if w.meta.seed != seed || feed_key(c) != cseed {
                     return Ok(());
                 }
                 still_same_world = true;
-                let dir = studio::feed_dir(&p, seed);
+                let dir = studio::feed_dir(&p, seed, cseed);
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 let file = format!("{id}.png");
                 std::fs::write(dir.join(&file), &png).map_err(|e| format!("Could not save the photo: {e}"))?;
@@ -488,7 +520,7 @@ pub async fn kickfeed_draw(
             let busy = e.contains("already drawing");
             if !busy {
                 let _ = with_career(&state, |w, c, _| {
-                    if w.meta.seed != seed {
+                    if w.meta.seed != seed || feed_key(c) != cseed {
                         return Ok(());
                     }
                     if let Some(ph) = c.kickfeed.post_mut(id).and_then(|x| x.photo.as_mut()) {
