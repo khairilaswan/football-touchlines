@@ -19,13 +19,15 @@ fn start(seed: u64) -> (Pack, World, career::Career) {
     (pack, world, c)
 }
 
-/// Plays on to `until`, playing every match; returns the national matches
+/// Plays on to `until` (a day at a time with `daily`, else stop to stop),
+/// playing every match; returns the national matches
 /// that stopped the calendar.
-fn run(world: &mut World, c: &mut career::Career, pack: &Pack, until: Date, mut on_day: impl FnMut(&mut World, &mut career::Career)) -> u32 {
+fn run(world: &mut World, c: &mut career::Career, pack: &Pack, until: Date, daily: bool, mut on_day: impl FnMut(&mut World, &mut career::Career)) -> u32 {
     let mut stops = 0;
     while c.date < until {
         on_day(world, c);
-        match career::advance(world, c, pack) {
+        let stop = if daily { career::advance_day(world, c, pack) } else { career::advance(world, c, pack) };
+        match stop {
             Stop::MatchDay { .. } => {
                 career::play_match(world, c, pack, false).unwrap();
             }
@@ -59,7 +61,7 @@ fn national_job_basics() {
     assert_eq!(c.intl.user_nation.as_deref(), Some("ENG"));
     assert!(job::set_tactic(&mut c, "4-3-3", "Balanced").is_ok() || job::copy_club_tactic(&mut c).is_ok());
     let mut changed = false;
-    let stops = run(&mut world, &mut c, &pack, Date::new(2026, 10, 20), |w, c| {
+    let stops = run(&mut world, &mut c, &pack, Date::new(2026, 10, 20), true, |w, c| {
         if changed || job::squad_open(c).is_none() {
             return;
         }
@@ -86,7 +88,7 @@ fn national_job_basics() {
     job::leave(&world, &mut c, "Resigned", "");
     assert!(c.intl.job.is_none() && c.intl.user_nation.is_none());
     assert!(c.intl.vacant.contains_key("ENG"));
-    run(&mut world, &mut c, &pack, Date::new(2027, 1, 20), |_, _| {});
+    run(&mut world, &mut c, &pack, Date::new(2027, 1, 20), false, |_, _| {});
     assert!(play::coach(&world, "ENG").is_some(), "England appoint a new coach");
     assert!(!c.intl.vacant.contains_key("ENG"));
 }
@@ -116,7 +118,7 @@ fn five_years_dual_role() {
     let mut stops = 0;
     let mut injured_in_squads = 0;
     for year in 2027..=2031 {
-        stops += run(&mut world, &mut c, &pack, Date::new(year, 7, 2), |w, c| {
+        stops += run(&mut world, &mut c, &pack, Date::new(year, 7, 2), false, |w, c| {
             // An injured player in a national squad on a match day.
             for f in c.intl.fixtures.iter().filter(|f| f.date == c.date && f.result.is_none()) {
                 for code in [&f.home, &f.away] {
@@ -140,7 +142,7 @@ fn five_years_dual_role() {
     eprintln!("national matches that stopped the calendar: {stops}");
     eprintln!("injured players in squads on match days (out over 2 more days): {injured_in_squads}");
     for code in watch {
-        eprintln!("{code}: good players {} -> {}", before[code], good(&world, &c, code));
+        eprintln!("{code}: good players {} -> {}, stand-ins {}", before[code], good(&world, &c, code), c.intl.stand_ins.get(code).map_or(0, Vec::len));
     }
     for e in c.intl.editions.iter().filter(|e| e.winner.is_some()) {
         eprintln!("{:<28} winner {:?}", e.name, e.winner);
@@ -163,8 +165,9 @@ fn five_years_dual_role() {
     assert!(stops > 30);
 }
 
-/// How many nations can field a team after setup and the first supply, in
-/// the England-only world and the standard one: `-- --ignored --nocapture`.
+/// What the first supply does in the England-only world and the standard
+/// one: young players added, and stand-ins for nations short of good
+/// players (`-- --ignored --nocapture`).
 #[test]
 #[ignore]
 fn supply_by_world() {
@@ -174,21 +177,23 @@ fn supply_by_world() {
         let mut c = career::new_career(&mut world, club, Seat::club(true, true)).unwrap();
         intl::setup(&mut world, &mut c, &pack);
         let codes: Vec<String> = c.intl.teams.keys().cloned().collect();
-        let short = |w: &World, c: &career::Career| codes.iter().filter(|x| good(w, c, x) < 18).cloned().collect::<Vec<_>>();
-        let before = short(&world, &c);
+        let short = codes.iter().filter(|x| good(&world, &c, x) < 18).count();
         let players = world.players.len();
         let added = intl::setup::supply(&mut world, &mut c, &pack);
-        let after = short(&world, &c);
+        let stand_ins: usize = c.intl.stand_ins.values().map(Vec::len).sum();
         eprintln!(
-            "{label}: {} clubs, {} nations short before, {} after; {} players added ({} -> {}); still short: {:?}",
+            "{label}: {} clubs, {short} nations short of good players; {} young players added ({} -> {}); {stand_ins} stand-ins for {} nations; BRA {}, ARG {}, GER {}",
             world.clubs.len(),
-            before.len(),
-            after.len(),
             added.values().sum::<usize>(),
             players,
             world.players.len(),
-            after
+            c.intl.stand_ins.len(),
+            c.intl.stand_ins.get("BRA").map_or(0, Vec::len),
+            c.intl.stand_ins.get("ARG").map_or(0, Vec::len),
+            c.intl.stand_ins.get("GER").map_or(0, Vec::len),
         );
+        // Stand-ins never join the world.
+        assert!(world.players.iter().all(|p| p.id < intl::setup::STAND_IN_BASE));
+        assert!(c.intl.stand_ins.values().flatten().all(|p| p.club_id.is_none() && p.id >= intl::setup::STAND_IN_BASE));
     }
 }
-

@@ -67,6 +67,12 @@ pub struct Intl {
     /// drawn: the seeding the FA judge targets by.
     #[serde(default)]
     pub seeding: BTreeMap<String, Vec<String>>,
+    /// Stand-ins for nations whose league is not in this world: the
+    /// players they would pick from the leagues they really play in. Kept
+    /// out of the world (no club, no market), filling only the places in a
+    /// match-day squad its real players cannot (`setup::supply`).
+    #[serde(default)]
+    pub stand_ins: BTreeMap<String, Vec<crate::model::Player>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

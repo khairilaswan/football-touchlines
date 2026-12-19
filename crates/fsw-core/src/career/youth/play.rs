@@ -98,7 +98,7 @@ fn sheet(world: &World, career: &Career, club: Id, age: &str, ids: &[Id]) -> Tea
     let name = side_name(world, club, age);
     let short = world.club(club).map(|c| c.short_name.clone()).unwrap_or_default();
     let kit = world.club(club).map(|c| (c.home_kit.primary.clone(), c.home_kit.secondary.clone())).unwrap_or_default();
-    squad_sheet(world, career, (&name, &short, club), ids, tactic, Default::default(), (&kit.0, &kit.1))
+    squad_sheet(world, career, (&name, &short, club), ids, tactic, Default::default(), (&kit.0, &kit.1), &[])
 }
 
 fn conditions(f: &YFixture, career: &Career) -> MatchConditions {

@@ -659,6 +659,7 @@ pub(crate) fn national_sheet(
     squad_ids: &[Id],
     coach: Option<&crate::model::Staff>,
     kit: (&str, &str),
+    extra: &[Player],
 ) -> TeamSheet {
     let tactic = match coach {
         Some(m) => ai_tactic_for(m, career.season.year),
@@ -671,12 +672,14 @@ pub(crate) fn national_sheet(
         }
         None => crate::matchsim::AiCoach::default(),
     };
-    squad_sheet(world, career, (name, code, 0), squad_ids, tactic, ai, kit)
+    squad_sheet(world, career, (name, code, 0), squad_ids, tactic, ai, kit, extra)
 }
 
 /// A side picked from a list of players (a national team, a youth side):
 /// the best eleven for the tactic, the rest on the bench, shirts numbered
 /// in squad order. `who` is the name, short name and club (0 for none).
+/// `extra` holds players picked who are not in the world (a nation's
+/// stand-ins).
 pub(crate) fn squad_sheet(
     world: &World,
     career: &Career,
@@ -685,10 +688,11 @@ pub(crate) fn squad_sheet(
     tactic: Tactic,
     ai: crate::matchsim::AiCoach,
     kit: (&str, &str),
+    extra: &[Player],
 ) -> TeamSheet {
     let slots = tactic.slots();
     let oop = tactic.oop_slots();
-    let squad: Vec<&Player> = squad_ids.iter().filter_map(|id| world.player(*id)).collect();
+    let squad: Vec<&Player> = squad_ids.iter().filter_map(|id| world.player(*id).or_else(|| extra.iter().find(|p| p.id == *id))).collect();
     let fit = |id: Id| career.players.get(&id).map(|s| s.injury_days == 0).unwrap_or(true);
     let auto = auto_select_slots(&slots, &squad, fit, |id| condition(career, id));
     let by_id = |id: Id| squad.iter().find(|p| p.id == id).copied();

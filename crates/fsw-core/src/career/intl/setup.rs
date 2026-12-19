@@ -456,13 +456,12 @@ fn add_pools(world: &mut World, pack: &Pack, seed: u64, today: Date, keep: Id) {
 
 /// The most young players a nation gets in one year.
 const SUPPLY_PER_YEAR: usize = 4;
-/// A nation with fewer good players than this gets grown players at once.
-const MIN_SENIORS: usize = 18;
-/// Grown players go only to clubs with fewer seniors than this.
-const SENIOR_ROOM: usize = 30;
-/// The most grown players, and young ones, one club takes in one year.
-const SENIORS_PER_CLUB: usize = 3;
+/// The most young players one club takes in one year.
 const YOUNG_PER_CLUB: usize = 2;
+/// A nation's stand-ins fill its squad up to this many good players.
+const STAND_IN_SQUAD: usize = 23;
+/// Stand-ins' ids: far above any real player's.
+pub const STAND_IN_BASE: Id = 3_000_000_000;
 
 /// Once a year, on 1 July: young players coming through for every nation
 /// whose own league is not in this world. Without them a nation lives only
@@ -489,8 +488,10 @@ pub fn yearly_supply(world: &mut World, career: &mut crate::career::Career, pack
     supply(world, career, pack);
 }
 
-/// Adds the young players each short nation needs; returns how many per
-/// nation.
+/// Tops up every nation whose league is not in this world: young players
+/// for clubs here (up to SUPPLY_PER_YEAR a year), and stand-ins for the
+/// grown players it is short of at its level, kept out of the world.
+/// Returns how many young players each nation got.
 pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack) -> BTreeMap<String, usize> {
     let today = career.date;
     let mut out = BTreeMap::new();
@@ -521,17 +522,10 @@ pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack
     }
     let factory = crate::worldgen::PlayerFactory::new(pack, today);
     let mut next = crate::tidy::next_ids(world).0;
-    // Room at each club: grown players only while its senior squad is
-    // short of SENIOR_ROOM, young ones a couple a year. A small world (one
-    // league) cannot hold every nation's pool, so the strongest nations go
-    // first and the weakest may get fewer than they need.
-    let mut seniors_at: BTreeMap<Id, usize> = BTreeMap::new();
-    for p in &world.players {
-        if let (Some(c), crate::model::SquadRole::Senior) = (p.club_id, p.squad) {
-            *seniors_at.entry(c).or_default() += 1;
-        }
-    }
-    let mut room: BTreeMap<Id, usize> = clubs.iter().map(|c| (c.0, SENIOR_ROOM.saturating_sub(seniors_at.get(&c.0).copied().unwrap_or(0)).min(SENIORS_PER_CLUB))).collect();
+    // Young players join academies, a couple a club a year. Grown ones
+    // would have to take places at clubs here: a world with one league
+    // cannot hold every nation's pool without the market going quiet, so
+    // they stay outside as stand-ins.
     let mut young_room: BTreeMap<Id, usize> = clubs.iter().map(|c| (c.0, YOUNG_PER_CLUB)).collect();
     let mut order: Vec<(&NationDef, u8)> = data::data()
         .nations
@@ -559,28 +553,22 @@ pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack
                 coming += 1;
             }
         }
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("intl-supply-{}-{}", def.code, today)));
+        stand_ins(&factory, pack, def, sf, good, &mut rng, career);
         let have = good + coming / 2;
         if have >= POOL {
             continue;
         }
-        // A nation without enough players for a squad gets grown men too.
-        let seniors = MIN_SENIORS.saturating_sub(good);
-        let n = seniors + (POOL - have).saturating_sub(seniors).min(SUPPLY_PER_YEAR);
-        let mut rng = Rng::new(career.seed ^ hash_str(&format!("intl-supply-{}-{}", def.code, today)));
+        let n = (POOL - have).min(SUPPLY_PER_YEAR);
         let mut added = 0;
-        for k in 0..n {
-            let senior = k < seniors;
-            let pos = if senior { POOL_POSITIONS[(good + k) % POOL] } else { *rng.pick(&POOL_POSITIONS) };
-            let age = if senior { rng.normal(26.0, 3.0).round().clamp(21.0, 31.0) as u32 } else { rng.range_u32(17, 19) };
-            let ability = if senior {
-                (sf - 1.5 - ((good + k) as f64) * 0.55 + rng.normal(0.0, 1.5)).max(25.0)
-            } else {
-                (sf - 24.0 + f64::from(age - 17) * 3.0 + rng.normal(0.0, 2.0)).clamp(30.0, (sf - 8.0).max(30.0))
-            };
-            let raw_potential = if senior { ability + rng.normal(1.0, 1.5).max(0.0) } else { sf + rng.normal(0.0, 4.0) };
+        for _ in 0..n {
+            let pos = *rng.pick(&POOL_POSITIONS);
+            let age = rng.range_u32(17, 18);
+            let ability = (sf - 24.0 + f64::from(age - 17) * 3.0 + rng.normal(0.0, 2.0)).clamp(30.0, (sf - 8.0).max(30.0));
+            let raw_potential = sf + rng.normal(0.0, 4.0);
             // A club a little below the nation's best players' level, in a
             // league its countrymen go to when one fits.
-            let free = |c: &(Id, f64, String, u8)| if senior { room.get(&c.0).copied().unwrap_or(0) > 0 } else { young_room.get(&c.0).copied().unwrap_or(0) > 0 };
+            let free = |c: &(Id, f64, String, u8)| young_room.get(&c.0).copied().unwrap_or(0) > 0;
             let fits: Vec<&(Id, f64, String, u8)> = clubs.iter().filter(|c| c.1 >= sf - 16.0 && c.1 <= sf && free(c)).collect();
             let pick = if fits.is_empty() {
                 clubs.iter().filter(|c| free(c)).min_by(|a, b| (a.1 - (sf - 8.0)).abs().total_cmp(&(b.1 - (sf - 8.0)).abs()).then(a.0.cmp(&b.0)))
@@ -589,13 +577,10 @@ pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack
                 Some(fits[rng.weighted_index(&w)])
             };
             let Some(&(club, _, ref nation, tier)) = pick else { continue };
-            if let Some(r) = if senior { room.get_mut(&club) } else { young_room.get_mut(&club) } {
+            if let Some(r) = young_room.get_mut(&club) {
                 *r -= 1;
             }
-            let mut p = factory.player_in(nation, &mut rng, next, tier, pos, ability, age, Some(club), !senior && age <= 18);
-            if !senior && age > 18 {
-                p.squad = if tier <= 3 { crate::model::SquadRole::Reserve } else { crate::model::SquadRole::Senior };
-            }
+            let mut p = factory.player_in(nation, &mut rng, next, tier, pos, ability, age, Some(club), true);
             naturalise(pack, def, &mut rng, &mut p.person, &mut p.appearance);
             if !def.language.is_empty() {
                 p.languages = vec![Language { name: def.language.clone(), level: 100 }];
@@ -613,4 +598,48 @@ pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack
         }
     }
     out
+}
+
+/// Keeps a nation's stand-ins at the number of good players it is short
+/// of: the same people from year to year, the weakest dropped when real
+/// players come through, new ones added when they are needed.
+fn stand_ins(factory: &crate::worldgen::PlayerFactory, pack: &Pack, def: &NationDef, sf: f64, good: usize, rng: &mut Rng, career: &mut crate::career::Career) {
+    let need = STAND_IN_SQUAD.saturating_sub(good);
+    let idx = data::data().nations.iter().position(|n| n.code == def.code).unwrap_or(0) as Id;
+    let list = career.intl.stand_ins.entry(def.code.clone()).or_default();
+    list.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
+    list.truncate(need);
+    let today = career.date;
+    let mut k = 0;
+    while list.len() < need {
+        let rank = good + list.len();
+        let id = STAND_IN_BASE + idx * 1000 + (today.year as Id % 10) * 100 + k;
+        k += 1;
+        if list.iter().any(|p| p.id == id) {
+            continue;
+        }
+        let pos = POOL_POSITIONS[rank % POOL];
+        let age = rng.normal(26.0, 3.0).round().clamp(21.0, 32.0) as u32;
+        let ability = (sf - 1.5 - (rank as f64) * 0.55 + rng.normal(0.0, 1.5)).max(25.0);
+        let tier = 1;
+        let nation = pack.info.nation_code.clone();
+        let mut p = factory.player_in(&nation, rng, id, tier, pos, ability, age, None, false);
+        naturalise(pack, def, rng, &mut p.person, &mut p.appearance);
+        if !def.language.is_empty() {
+            p.languages = vec![Language { name: def.language.clone(), level: 100 }];
+        }
+        p.contract = None;
+        list.push(p);
+    }
+    if list.is_empty() {
+        career.intl.stand_ins.remove(&def.code);
+    }
+}
+
+/// A nation's stand-in, by id.
+pub fn stand_in<'a>(career: &'a crate::career::Career, id: Id) -> Option<&'a Player> {
+    if id < STAND_IN_BASE {
+        return None;
+    }
+    career.intl.stand_ins.values().flatten().find(|p| p.id == id)
 }

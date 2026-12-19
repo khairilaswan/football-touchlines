@@ -309,17 +309,47 @@ pub(crate) fn sheet_for(world: &World, career: &Career, code: &str, date: Date) 
     let fresh = team.and_then(|t| t.squad_for).is_some_and(|u| u >= date) && team.is_some_and(|t| t.squad.len() >= 16);
     let squad: Vec<Id> = if fresh { team.unwrap().squad.clone() } else { pick_squad(world, career, code, 23, date, &primary_cutoffs(world)) };
     let (p, s) = data::colours(code);
-    // The player's own national team plays his tactic.
+    // The player's own national team plays his tactic, with his squad.
     if let Some(j) = career.intl.job.as_ref().filter(|j| j.nation == code) {
         let name = nation_name(world, code);
-        return crate::career::sheets::squad_sheet(world, career, (&name, code, 0), &squad, j.tactic_or_default(), crate::matchsim::AiCoach::default(), (&p, &s));
+        return crate::career::sheets::squad_sheet(world, career, (&name, code, 0), &squad, j.tactic_or_default(), crate::matchsim::AiCoach::default(), (&p, &s), &[]);
     }
-    sheets_national(world, career, code, &squad, (&p, &s))
+    let extra = career.intl.stand_ins.get(code).map(Vec::as_slice).unwrap_or(&[]);
+    let squad = with_stand_ins(world, career, &squad, extra, 23);
+    let name = nation_name(world, code);
+    crate::career::sheets::national_sheet(world, career, &name, code, &squad, coach(world, code), (&p, &s), extra)
 }
 
-fn sheets_national(world: &World, career: &Career, code: &str, squad: &[Id], kit: (&str, &str)) -> TeamSheet {
-    let name = nation_name(world, code);
-    crate::career::sheets::national_sheet(world, career, &name, code, squad, coach(world, code), kit)
+/// The match-day squad of a nation with stand-ins: the best of its real
+/// players and its stand-ins, by part of the team, a real player first
+/// when they are level.
+fn with_stand_ins(world: &World, career: &Career, squad: &[Id], extra: &[Player], size: usize) -> Vec<Id> {
+    if extra.is_empty() {
+        return squad.to_vec();
+    }
+    let fit = |id: Id| career.players.get(&id).is_none_or(|s| s.injury_days == 0);
+    let mut all: Vec<(u8, bool, &Player)> = squad.iter().filter_map(|id| world.player(*id)).filter(|p| fit(p.id)).map(|p| (p.ability, true, p)).collect();
+    all.extend(extra.iter().map(|p| (p.ability, false, p)));
+    all.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.id.cmp(&b.2.id)));
+    let want = if size >= 26 { [3usize, 9, 8, 6] } else { [3usize, 8, 7, 5] };
+    let mut have = [0usize; 4];
+    let mut out: Vec<Id> = Vec::new();
+    for (_, _, p) in &all {
+        let g = group_of(p.position);
+        if have[g] < want[g] {
+            have[g] += 1;
+            out.push(p.id);
+        }
+    }
+    for (_, _, p) in &all {
+        if out.len() >= size {
+            break;
+        }
+        if p.position != Position::GK && !out.contains(&p.id) {
+            out.push(p.id);
+        }
+    }
+    out
 }
 
 /// Plays today's international matches.
@@ -416,6 +446,10 @@ pub(crate) fn apply(world: &mut World, career: &mut Career, i: usize, home: &Tea
                 }
             }
             p.record.international_goals = p.record.international_goals.saturating_add(u16::from(line.goals));
+        }
+        // A stand-in lives outside the world: nothing to carry over.
+        if line.id >= super::setup::STAND_IN_BASE {
+            continue;
         }
         let s = career.players.entry(line.id).or_default();
         if line.minutes > 0 {

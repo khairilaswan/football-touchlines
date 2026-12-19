@@ -204,7 +204,7 @@ fn build(world: &World, career: &Career, f: &Fixture) -> MatchDetails {
         (None, None, false)
     };
 
-    let Played { goals, events, half_time, lineups, cards, stats, formations, player_of_match } = played_parts(world, f.result.as_ref(), &mut notes);
+    let Played { goals, events, half_time, lineups, cards, stats, formations, player_of_match } = played_parts(world, f.result.as_ref(), &mut notes, &[]);
 
     // League place and form (league matches, or both sides in one league).
     let standing = [f.home, f.away].map(|club| {
@@ -311,7 +311,9 @@ pub(crate) struct Played {
     pub player_of_match: Option<LineupLine>,
 }
 
-pub(crate) fn played_parts(world: &World, result: Option<&super::calendar::FixtureResult>, notes: &mut Vec<String>) -> Played {
+pub(crate) fn played_parts(world: &World, result: Option<&super::calendar::FixtureResult>, notes: &mut Vec<String>, extra: &[crate::model::Player]) -> Played {
+    // Players outside the world (a nation's stand-ins) by name.
+    let name = |world: &World, id: Id| extra.iter().find(|p| p.id == id).map(|p| p.person.display_name()).unwrap_or_else(|| name(world, id));
     let mut goals = Vec::new();
     let mut events = Vec::new();
     let mut half_time = None;
@@ -563,7 +565,8 @@ pub fn intl_details(world: &World, career: &Career, id: u32) -> Option<MatchDeta
         kickoff_set: true,
     };
     let mut notes = Vec::new();
-    let Played { goals, events, half_time, lineups, cards, stats, formations, player_of_match } = played_parts(world, r, &mut notes);
+    let stand_ins: Vec<crate::model::Player> = [&f.home, &f.away].iter().filter_map(|c| intl.stand_ins.get(*c)).flatten().cloned().collect();
+    let Played { goals, events, half_time, lineups, cards, stats, formations, player_of_match } = played_parts(world, r, &mut notes, &stand_ins);
     let meetings = intl
         .fixtures
         .iter()

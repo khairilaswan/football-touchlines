@@ -735,7 +735,7 @@ fn play_today(world: &mut World, career: &mut Career) {
             let squad = pick(w, c, code, born_from, today);
             let (p, s) = data::colours(code);
             let name = format!("{} {label}", nation_name(w, code));
-            crate::career::sheets::national_sheet(w, c, &name, code, &squad, None, (&p, &s))
+            crate::career::sheets::national_sheet(w, c, &name, code, &squad, None, (&p, &s), &[])
         };
         let home = side(&f.home);
         let away = side(&f.away);
