@@ -1,4 +1,5 @@
 import type { MatchMove } from "../../../../types";
+import type { Swing } from "./swingLibrary";
 import { curve } from "./gait";
 
 // Timings relative to impact in seconds. Reach and height are in rig metres.
@@ -54,16 +55,17 @@ function smooth(t: number) {
 // Continue through the measured ball position, with zero offset at impact.
 // Following a fixed world-space target all the way to 100% weight makes
 // the foot come to rest exactly when the ball starts moving.
-export function strikeTravel(age: number, power: number, style: keyof typeof techniques) {
-  const k = techniques[style];
+export function strikeTravel(age: number, power: number, style: keyof typeof techniques, swing?: Swing) {
+  const k = swing ?? techniques[style];
   const span = age < 0 ? k.load * 0.49 : k.follow * 0.39;
   const speed = ((k.reach - k.back) * (1.05 + 0.55 * power)) / (k.load * 0.49 + k.follow * 0.39);
   const distance = 0.57 * span;
   return speed * distance * Math.tanh(age / distance);
 }
 
-export function strikePose(age: number, power: number, style: keyof typeof techniques = "shot", carriage = 0) {
-  const k = techniques[style];
+export function strikePose(age: number, power: number, style: keyof typeof techniques = "shot", carriage = 0, swing?: Swing) {
+  const base = techniques[style];
+  const k = swing ?? base;
   const load = smooth((age + k.load) / (k.load * 0.51));
   const through = smooth(age / (k.follow * 0.39));
   const contact = smooth(1 + age / (k.load * 0.49));
@@ -77,11 +79,16 @@ export function strikePose(age: number, power: number, style: keyof typeof techn
     blend: load * (1 - recover),
     reach: strength * (k.back + (k.reach - k.back) * arc),
     lift: strength * (k.heel * (1 - contact) + k.rise * through) + 0.028,
-    pitch: k.pitch + (backheel ? -0.32 : 0.72) * (1 - contact) + (backheel ? 0.51 : -0.37) * through,
-    turn: k.turn * (0.46 + 0.54 * contact - 0.33 * through),
-    out: k.out * (1 - 1.56 * through) * (1 + 0.19 * carriage),
-    counter: k.counter * (1 - through * 0.46) * (1 + 0.17 * carriage),
-    twist: k.counter * (arc - 0.4),
+    pitch: base.pitch + (backheel ? -0.32 : 0.72) * (1 - contact) + (backheel ? 0.51 : -0.37) * through,
+    turn: base.turn * (0.46 + 0.54 * contact - 0.33 * through),
+    out: (k.out + ((swing?.finishOut ?? -0.56 * k.out) - k.out) * through) * (1 + 0.19 * carriage),
+    counter: base.counter * (1 - through * 0.46) * (1 + 0.17 * carriage),
+    twist: base.counter * (arc - 0.4),
+    // Transfer the shoulders from the loaded hip across the planted leg.
+    lean: (swing?.lean ?? 0) * (0.35 + 0.65 * arc),
+    rotation: (swing?.rotation ?? 0) * (1.55 * arc - 0.55),
+    freeArm: (swing?.freeArm ?? 0) * (1 - 0.56 * through),
+    dip: (swing?.dip ?? 0) * (1 - through),
   };
 }
 

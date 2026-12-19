@@ -15,6 +15,7 @@ import { athleteSurface, type Outfit } from "./athleteSurface";
 import type { KitPattern } from "../../../../components/Kit";
 import { ease, interception, release } from "./motion";
 import { soleHeight, armCycle, stepPose, strideShape, supportLength, landingDrop, restingPose } from "./gait";
+import { swingFor } from "./swingLibrary";
 import { strikePose, techniqueFor, strikeTravel, controlTravel } from "./kicks";
 
 const { sin, cos, PI } = Math;
@@ -150,9 +151,12 @@ export function buildPlayers(
       }
       const { preferred, movement } = profile;
       const strike = f.tracked ? release(f, i) : legacyStrike?.index === i ? legacyStrike : undefined;
+      const technique = strike?.move ? techniqueFor(strike.move, profile.seed) : undefined;
+      const form = strike?.move && technique ? swingFor(strike.move, profile.seed, technique) : undefined;
       const touch = closestTouch(f, i);
       const touchAge = touch ? (viewFrame - moveFrame(touch, fps)) / fps : Infinity;
-      const proximity = 1 - ease(Math.abs(touchAge) / (touch === strike?.move ? 0.126 : 0.17));
+      const contactWindow = form ? Math.min(0.126, touchAge < 0 ? form.load * 0.6 : form.follow * 0.42) : 0.126;
+      const proximity = 1 - ease(Math.abs(touchAge) / (touch === strike?.move ? contactWindow : 0.17));
       if (touch) contactPoint(f, touch, impact);
       const glove = keeper && touch?.kind === "keeper_touch";
       const holding = keeper && f.carrierIdx === i && f.bz > 0.35;
@@ -179,8 +183,7 @@ export function buildPlayers(
       // during a fast change of direction. Advance by actual metres covered.
       const desired = strideLength * profile.scale * profile.stride * movement.rhythm * (1 - 0.08 * fatigue - 0.055 * strain);
       const length = Math.max(desired * (0.44 + 0.56 * ease(speed / 1.35)), speed / 2.48, 0.52);
-      const technique = strike?.move ? techniqueFor(strike.move, profile.seed) : undefined;
-      const contact = strike ? strikePose(strike.age, strike.power, technique, movement.carriage) : undefined;
+      const contact = strike ? strikePose(strike.age, strike.power, technique, movement.carriage, form) : undefined;
       const kick = contact?.blend ?? 0;
       const offset = bootTouch && pos ? (impact.x - x) * sin(pos.angle) - (impact.z - z) * cos(pos.angle) : 0;
       const touchSide = touch?.left !== undefined ? (touch.left ? 1 : -1) : Math.abs(offset) > 0.1 ? Math.sign(offset) : preferred;
@@ -275,7 +278,7 @@ export function buildPlayers(
         const clip = clipFor(f, move, speed);
         const side = move.left === undefined ? kickingSide : move.left ? 1 : -1;
         const weight = move.kind === "tackle" ? profile.tackle : move.kind === "shot" ? profile.power : 1;
-        if (clip) layers.add(clip, age, weight, side);
+        if (clip) layers.addMove(clip, move, profile.seed, age, weight, side);
         if (move.kind === "keeper_set") split = Math.max(split, 1 - ease(Math.abs(age) / 0.13));
         if (move.kind !== "keeper_set" && move.save === "spread") block = Math.max(block, 1 - ease(Math.abs(age - 0.08) / 0.36));
         if (move.control === "heavy" || move.kind === "contact") layers.add("regain", age - 0.34, 0.65, side);
@@ -310,7 +313,7 @@ export function buildPlayers(
         0.015 * effort -
         0.116 * ready -
         0.13 * challenge -
-        0.03 * kick +
+        (0.03 + (contact?.dip ?? 0)) * kick +
         0.004 * sin(breath * 2 * PI);
       const rise = header ? clamp(impact.y - 0.12 - (hips + 0.81) * profile.scale, -0.12, 0.65) : jump;
       // Transfer weight to the support foot before a cut or a boot contact.
@@ -331,6 +334,7 @@ export function buildPlayers(
       );
       spine.rotation.set(
         0.6 * lean +
+          (contact?.lean ?? 0) * kick +
           profile.posture +
           profile.lean * effort +
           aim +
@@ -345,13 +349,17 @@ export function buildPlayers(
         0.4 * twist - rest.twist * idle * 0.65 + 0.14 * swing - (contact?.twist ?? 0) * kick * kickingSide * 0.38,
         -reachSide - rest.roll * idle + 0.46 * roll - 0.11 * bank * effort + 0.058 * swing + 0.16 * kick * kickingSide,
       );
-      chest.rotation.set(0.4 * lean + 0.018 * sin(breath * 2 * PI), 0.6 * twist, 0.54 * roll);
+      chest.rotation.set(
+        0.4 * lean + 0.018 * sin(breath * 2 * PI),
+        0.6 * twist + (contact?.rotation ?? 0) * kick * kickingSide,
+        0.54 * roll,
+      );
       neck.rotation.set(-0.45 * profile.posture + 0.4 * nod, 0.38 * gaze - 0.29 * twist, 0.045 * bank);
       for (const side of [-1, 1])
         bones[side === 1 ? 19 : 18].rotation.set(0, side * 0.07 * armPitch, 0.047 * swing + side * (0.16 * arms + 0.065 * ready));
       skull.rotation.set(
         0.6 * nod - 0.035 - 0.14 * effort - 0.12 * ready - clamp((f.bz - 1.3) / Math.max(5, Math.hypot(bm - x, bym - z)), -0.12, 0.34),
-        0.62 * gaze - 0.25 * twist - 0.14 * swing,
+        0.62 * gaze - 0.65 * (contact?.rotation ?? 0) * kick * kickingSide - 0.25 * twist - 0.14 * swing,
         0.064 * bank,
       );
       root.updateMatrixWorld(true);
@@ -374,7 +382,7 @@ export function buildPlayers(
         localBall.x += (sin(yaw) * travel.forward + cos(yaw) * travel.across) * profile.scale;
         localBall.z += (cos(yaw) * travel.forward - sin(yaw) * travel.across) * profile.scale;
       } else if (bootTouch && technique && strike && touch === strike.move) {
-        const through = strikeTravel(strike.age, strike.power, technique) * profile.scale;
+        const through = strikeTravel(strike.age, strike.power, technique, form) * profile.scale;
         localBall.x += sin(yaw) * through;
         localBall.z += cos(yaw) * through;
       }
@@ -472,7 +480,17 @@ export function buildPlayers(
             ),
           side * (0.12 + (0.17 - cycle.inward) * drive),
           side * spreadArm +
-            lerp(side * (0.13 + (0.055 + cycle.out) * drive + 0.405 * ready + braceArm * counter + 0.95 * fall), side * spread, liftArm),
+            lerp(
+              side *
+                (0.13 +
+                  (0.055 + cycle.out) * drive +
+                  0.405 * ready +
+                  braceArm * counter +
+                  (strikeFoot ? 0 : (contact?.freeArm ?? 0) * kick) +
+                  0.95 * fall),
+              side * spread,
+              liftArm,
+            ),
           "ZXY",
         );
         elbow.rotation.set(
