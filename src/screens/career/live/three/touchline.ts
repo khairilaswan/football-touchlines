@@ -69,7 +69,7 @@ export function touchline(
     };
   }
   function person(shirt: string, edge: string, player?: MatchPlayer, coach = false, team?: number) {
-    const profile = identity(player?.id ?? seed--, player, player && looks?.[player.id]);
+    const profile = identity(player?.id ?? seed--, player, player && looks?.[player.id], modelled?.meta);
     const { surface, geometry: shape, rig } = body(profile, player, coach, clothes(shirt, edge, player, team));
     const { material, animate } = surface;
     const mesh = new T.SkinnedMesh(shape, material);
