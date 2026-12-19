@@ -48,20 +48,106 @@ export const runs = {
   loping: gait(0.355, 0.34, 0.173, 0.121, 1.21, 0.81, 1.25, 0.18, 0.091, 0.026, 0.049),
 };
 
+// Within a gait, a player may favour a tighter arm carriage and quick
+// recovery or a more open, swinging stride. Pair the jog with its sprint
+// so the same traits carry through acceleration.
+export const walkStyles = {
+  steady: [
+    walks.steady,
+    gait(0.06, 0.29, 0.025, 0.031, 0.4, 0.23, 0.54, 0.19, 0.111, 0.026, 0.014),
+    gait(0.082, 0.39, 0.052, 0.046, 0.54, 0.44, 0.31, 0.13, 0.12, 0.036, 0.02),
+  ],
+  brisk: [
+    walks.brisk,
+    gait(0.076, 0.27, 0.041, 0.027, 0.52, 0.36, 0.78, 0.24, 0.109, 0.017, 0.018),
+    gait(0.098, 0.34, 0.056, 0.052, 0.66, 0.5, 0.49, 0.09, 0.099, 0.025, 0.024),
+  ],
+  shuffling: [
+    walks.shuffling,
+    gait(0.037, 0.36, 0.018, 0.019, 0.25, 0.18, 0.6, 0.33, 0.148, 0.029, 0.01),
+    gait(0.052, 0.44, 0.032, 0.034, 0.35, 0.31, 0.32, 0.22, 0.129, 0.044, 0.015),
+  ],
+  long: [
+    walks.long,
+    gait(0.072, 0.29, 0.048, 0.054, 0.46, 0.34, 0.55, 0.21, 0.098, 0.03, 0.016),
+    gait(0.088, 0.38, 0.064, 0.071, 0.59, 0.49, 0.28, 0.08, 0.092, 0.041, 0.022),
+  ],
+  bouncy: [
+    walks.bouncy,
+    gait(0.1, 0.26, 0.045, 0.033, 0.57, 0.3, 0.68, 0.27, 0.114, 0.028, 0.025),
+    gait(0.116, 0.32, 0.069, 0.056, 0.68, 0.47, 0.44, 0.14, 0.102, 0.04, 0.031),
+  ],
+};
+export const jogStyles = {
+  upright: [
+    jogs.upright,
+    gait(0.145, 0.28, 0.062, 0.052, 0.69, 0.39, 1.21, 0.21, 0.102, 0.016, 0.028),
+    gait(0.189, 0.36, 0.094, 0.074, 0.83, 0.55, 0.91, 0.1, 0.09, 0.028, 0.035),
+  ],
+  low: [
+    jogs.low,
+    gait(0.137, 0.22, 0.089, 0.041, 0.72, 0.47, 1.29, 0.25, 0.117, 0.021, 0.023),
+    gait(0.178, 0.3, 0.121, 0.066, 0.88, 0.62, 0.96, 0.13, 0.105, 0.033, 0.031),
+  ],
+  gliding: [
+    jogs.gliding,
+    gait(0.114, 0.29, 0.068, 0.049, 0.57, 0.31, 1.08, 0.17, 0.094, 0.012, 0.018),
+    gait(0.146, 0.4, 0.097, 0.072, 0.71, 0.45, 0.87, 0.07, 0.085, 0.02, 0.024),
+  ],
+  choppy: [
+    jogs.choppy,
+    gait(0.126, 0.21, 0.047, 0.028, 0.65, 0.35, 1.37, 0.28, 0.127, 0.02, 0.024),
+    gait(0.157, 0.29, 0.078, 0.05, 0.79, 0.52, 1.03, 0.15, 0.112, 0.031, 0.032),
+  ],
+  loping: [
+    jogs.loping,
+    gait(0.172, 0.29, 0.093, 0.062, 0.81, 0.43, 1.22, 0.22, 0.104, 0.024, 0.033),
+    gait(0.21, 0.38, 0.13, 0.088, 0.96, 0.61, 0.89, 0.1, 0.092, 0.038, 0.041),
+  ],
+};
+export const runStyles = {
+  upright: [
+    runs.upright,
+    gait(0.285, 0.25, 0.118, 0.084, 0.94, 0.64, 1.52, 0.22, 0.096, 0.013, 0.035),
+    gait(0.342, 0.35, 0.156, 0.114, 1.11, 0.84, 1.22, 0.1, 0.082, 0.022, 0.047),
+  ],
+  low: [
+    runs.low,
+    gait(0.26, 0.21, 0.154, 0.069, 1.05, 0.74, 1.57, 0.29, 0.12, 0.017, 0.03),
+    gait(0.306, 0.29, 0.198, 0.092, 1.19, 0.92, 1.29, 0.16, 0.107, 0.028, 0.041),
+  ],
+  gliding: [
+    runs.gliding,
+    gait(0.218, 0.31, 0.129, 0.086, 0.81, 0.51, 1.38, 0.18, 0.092, 0.01, 0.022),
+    gait(0.258, 0.39, 0.175, 0.121, 0.98, 0.68, 1.1, 0.07, 0.08, 0.018, 0.031),
+  ],
+  choppy: [
+    runs.choppy,
+    gait(0.232, 0.2, 0.075, 0.046, 0.9, 0.57, 1.62, 0.32, 0.126, 0.015, 0.027),
+    gait(0.28, 0.28, 0.102, 0.066, 1.06, 0.75, 1.39, 0.2, 0.115, 0.026, 0.038),
+  ],
+  loping: [
+    runs.loping,
+    gait(0.31, 0.28, 0.149, 0.104, 1.09, 0.7, 1.43, 0.24, 0.099, 0.022, 0.04),
+    gait(0.362, 0.36, 0.195, 0.134, 1.22, 0.9, 1.15, 0.13, 0.086, 0.03, 0.052),
+  ],
+};
+
 export function movementStyle(seed: number, look: Pick<MatchLook, "gait" | "run_style"> = {}) {
   // Resolve once per player. Older saves lack gait data, so use independent
   // parts of the stable identity hash for each fallback and for handedness.
   const n = Math.imul(seed ^ (seed >>> 13), 0x9e3779b1) >>> 0;
   const walk = Object.prototype.hasOwnProperty.call(walks, look.gait ?? "")
-    ? walks[look.gait as keyof typeof walks]
-    : Object.values(walks)[n % 5];
+    ? walkStyles[look.gait as keyof typeof walks]
+    : Object.values(walkStyles)[n % 5];
   const style = Object.prototype.hasOwnProperty.call(runs, look.run_style ?? "")
     ? (look.run_style as keyof typeof runs)
     : (Object.keys(runs) as (keyof typeof runs)[])[(n >>> 8) % 5];
+  const form = (n >>> 10) % 3;
   return {
-    walk,
-    run: runs[style],
-    jog: jogs[style],
+    walk: walk[(n >>> 18) % walk.length],
+    run: runStyles[style][form],
+    jog: jogStyles[style][form],
     // Stable variation within a style. Independent of draw order and LOD.
     carriage: ((n >>> 5) & 63) / 31.5 - 1,
     stance: ((n >>> 20) & 63) / 31.5 - 1,

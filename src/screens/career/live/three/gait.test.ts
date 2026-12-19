@@ -4,7 +4,7 @@ import * as T from "three";
 import type { MatchMove } from "../../../../types";
 import {
   armCycle,
-  jogs,
+  jogStyles,
   landingDrop,
   movementStyle,
   restingPose,
@@ -156,7 +156,8 @@ test("jogs have individual recoveries and join the walk and sprint without a pos
   for (const run_style of Object.keys(runs)) {
     const style = movementStyle(180, { run_style });
     const at = (r: number) => strideShape(style, r);
-    assert.equal(at(0.5).heel, jogs[run_style as keyof typeof jogs].heel);
+    assert.ok(jogStyles[run_style as keyof typeof jogStyles].includes(style.jog));
+    assert.equal(at(0.5).heel, style.jog.heel);
     lift.add(stepPose(0.71, 2.25, at(0.5)).lift);
     for (const key of ["heel", "toe", "arm", "elbow", "recovery"] as const) {
       assert.ok(Math.abs(at(0.50001)[key] - at(0.49999)[key]) < 1e-7);
