@@ -169,6 +169,7 @@ fn a_season_abroad() {
             }
             Stop::Sacked => panic!("an owner-manager cannot be sacked"),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     assert_eq!(seasons, 2);

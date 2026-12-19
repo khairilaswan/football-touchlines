@@ -16,6 +16,7 @@ fn season(world: &mut World, c: &mut Career, pack: &Pack) {
             }
             Stop::SeasonEnd { .. } | Stop::Sacked => break,
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
         if c.date >= stop {
             break;

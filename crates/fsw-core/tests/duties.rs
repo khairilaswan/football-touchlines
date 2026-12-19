@@ -22,6 +22,7 @@ fn season(world: &mut World, c: &mut Career, pack: &Pack, mut act: impl FnMut(&m
                 career::play_match(world, c, pack, false).unwrap();
             }
             Stop::Week { .. } => act(world, c),
+            Stop::IntlMatchDay { .. } => {}
             Stop::SeasonEnd { year: y } => {
                 assert_eq!(y, year);
                 return;

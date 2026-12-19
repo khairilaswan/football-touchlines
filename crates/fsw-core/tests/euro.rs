@@ -192,6 +192,7 @@ fn two_european_seasons() {
             }
             Stop::Sacked => panic!("an owner-manager cannot be sacked"),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
         if checked != Some(c.season.year) && !c.season.euro.is_empty() && c.date > last_final(&c) {
             check_rest(&world, &c);

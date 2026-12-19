@@ -83,6 +83,7 @@ fn item7_absent_manager_hands_over_to_assistant_with_fallout_and_press() {
         match career::advance(&mut world, &mut c, &pack) {
             Stop::MatchDay { .. } => break,
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
             other => panic!("unexpected stop {other:?}"),
         }
     }
@@ -169,6 +170,7 @@ fn item7_late_manager_hands_control_back_on_arrival() {
         match career::advance(&mut world, &mut c, &pack) {
             Stop::MatchDay { .. } => break,
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
             other => panic!("unexpected stop {other:?}"),
         }
     }

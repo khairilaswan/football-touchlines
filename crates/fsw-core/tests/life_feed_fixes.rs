@@ -30,6 +30,7 @@ fn play_until(world: &mut World, c: &mut Career, pack: &Pack, until: Date) {
             }
             Stop::SeasonEnd { .. } | Stop::Sacked => break,
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
 }
@@ -140,6 +141,7 @@ fn a_played_match_saves_in_full_with_offside_lines() {
             Stop::MatchDay { .. } => break career::play_match(&mut world, &mut c, &pack, false).unwrap(),
             Stop::SeasonEnd { .. } | Stop::Sacked => panic!("no match"),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     };
     // Not watched: the screen gets no frames, but the recording is kept to save.

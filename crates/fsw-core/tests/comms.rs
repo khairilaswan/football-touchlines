@@ -32,6 +32,7 @@ fn play_until(world: &mut World, c: &mut Career, pack: &Pack, until: Date) {
             }
             Stop::SeasonEnd { .. } | Stop::Sacked => break,
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
 }

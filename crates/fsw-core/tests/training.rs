@@ -31,6 +31,7 @@ fn run(pack: &Pack, world: &mut World, c: &mut Career, days: i64) {
             }
             Stop::SeasonEnd { .. } | Stop::Sacked => break,
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
 }
@@ -177,6 +178,7 @@ fn daily_recovery_scales_with_natural_fitness() {
                 career::play_match(&mut world, &mut c, &pack, false).unwrap();
             }
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
             Stop::SeasonEnd { .. } | Stop::Sacked => break,
         }
     }

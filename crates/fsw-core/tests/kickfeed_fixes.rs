@@ -27,6 +27,7 @@ fn play_until(world: &mut World, c: &mut Career, pack: &Pack, until: Date) {
             }
             Stop::SeasonEnd { .. } | Stop::Sacked => break,
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
 }
@@ -187,6 +188,7 @@ fn fan_mood_moves_with_kickfeed_off() {
             }
             Stop::SeasonEnd { .. } | Stop::Sacked => break,
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     assert!(c.kickfeed.posts.is_empty() || c.kickfeed.posts.len() < 3, "posts with Kickfeed off");

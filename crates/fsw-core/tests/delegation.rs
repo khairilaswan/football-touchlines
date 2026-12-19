@@ -132,6 +132,7 @@ fn a_delegated_season_builds_trust_and_reports_mistakes() {
             }
             Stop::Sacked => panic!("sacked"),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     assert!(!c.duties.trust.is_empty(), "the player saw the staff's work");

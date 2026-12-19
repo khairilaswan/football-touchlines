@@ -204,6 +204,7 @@ fn delegated_specialists_do_their_jobs_over_a_season() {
                 career::play_match(&mut world, &mut c, &pack, false).unwrap();
             }
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
             Stop::SeasonEnd { year: y } => {
                 assert_eq!(y, year);
                 break;

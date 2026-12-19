@@ -212,6 +212,7 @@ fn contracts_renew_or_run_out() {
             Stop::SeasonEnd { .. } => break,
             Stop::Sacked => panic!(),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     if renewed {
