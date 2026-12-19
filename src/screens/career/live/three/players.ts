@@ -5,7 +5,7 @@ import * as T from "three";
 import { presets, playerLevel, type Budget } from "./quality";
 import { fitRig, identity } from "./identity";
 import { clipFor, keeperCatch, Layers, reaction } from "./clips";
-import { aerialReach, bootTarget, closestTouch, contactPoint, placeLeg, Plant, reachHand } from "./ik";
+import { aerialReach, bootTarget, closestTouch, contactPoint, placeLeg, Plant, reachHand, shrug } from "./ik";
 import type { MatchEvent, MatchVisuals, TeamSheet } from "../../../../types";
 import type { MatchActors, MatchFrame } from "../matchFrame";
 import { resolveAwayKit } from "../kitColors";
@@ -492,6 +492,7 @@ export function buildPlayers(
           if (tuck) targetHand.lerp(footGoal.set(side * 0.105, 0.32, 0.27).applyMatrix4(root.matrixWorld), tuck);
           reachHand(shoulder, elbow, wrist, targetHand, side, hold);
         }
+        shrug(bones[side === 1 ? 19 : 18], shoulder, side);
       }
       // Arrest the landing against the turf, including the lower boot
       // during the side roll.

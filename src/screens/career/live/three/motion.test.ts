@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { athleteGeometry, skeleton } from "./athlete";
 import { footCycle, legAngles, strikePose, release, interception } from "./motion";
 import { sampleMatch } from "../matchFrame";
+import { shrug } from "./ik";
+import * as T from "three";
 import type { MatchEvent } from "../../../../types";
 
 const pitch = { frame_len: 47, fps: 10, pitch_length: 105, pitch_width: 68, slot_players: Array.from({ length: 22 }, (_, i) => 100 + i) };
@@ -86,4 +88,31 @@ test("all vertices have normalized weights bound to valid bones and finite UVs",
   }
   geometry.dispose();
   rig.dispose();
+});
+
+test("a raised arm lifts its collarbone and still points where the pose aimed it", () => {
+  const rig = skeleton();
+  const [, , , , , , rightArm, rightElbow] = rig.bones;
+  const clavicle = rig.bones[18];
+  const hand = () => rightElbow.getWorldPosition(new T.Vector3()).sub(rightArm.getWorldPosition(new T.Vector3())).normalize();
+  // By the side: nothing moves.
+  rightArm.rotation.set(0.05, -0.12, -0.13, "ZXY");
+  rig.bones[0].updateMatrixWorld(true);
+  const relaxed = hand();
+  assert.equal(shrug(clavicle, rightArm, -1), 0);
+  rig.bones[0].updateMatrixWorld(true);
+  assert.ok(hand().distanceTo(relaxed) < 1e-6);
+  assert.equal(clavicle.rotation.z, 0);
+  // Overhead, as in a goal celebration: the collarbone rises, the arm keeps its line.
+  rightArm.rotation.set(0.05, -0.12, -2.39, "ZXY");
+  rig.bones[0].updateMatrixWorld(true);
+  const aimed = hand();
+  const joint = rightArm.getWorldPosition(new T.Vector3());
+  const raised = shrug(clavicle, rightArm, -1);
+  rig.bones[0].updateMatrixWorld(true);
+  assert.ok(raised > 0.9, `raised ${raised}`);
+  assert.ok(clavicle.rotation.z < -0.35, `collarbone ${clavicle.rotation.z}`);
+  assert.ok(hand().distanceTo(aimed) < 1e-5);
+  const rise = rightArm.getWorldPosition(new T.Vector3()).y - joint.y;
+  assert.ok(rise > 0.02 && rise < 0.07, `shoulder joint rises ${rise}`);
 });
