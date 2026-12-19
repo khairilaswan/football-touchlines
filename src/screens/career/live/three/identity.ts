@@ -1,6 +1,7 @@
 import * as T from "three";
 import { HAIR_COLOURS, SKIN_TONES } from "../../../../components/Face";
 import type { MatchLook, MatchPlayer } from "../../../../types";
+import type { AthleteMeta } from "./athleteModel";
 import { movementStyle } from "./gait";
 import { randomStream } from "./surfaces";
 
@@ -18,7 +19,7 @@ const faces = [
 
 // Resolve once per identity change. Older team sheets have no visual DNA.
 // Keep all variation stable across a substitution, camera cut or saved replay.
-export function identity(id: number, player?: MatchPlayer, look?: MatchLook) {
+export function identity(id: number, player?: MatchPlayer, look?: MatchLook, model?: AthleteMeta) {
   const a: Partial<MatchLook> = look ?? {};
   const seed = ((a.face_seed ?? 0) % 2147483647) ^ Math.imul(id, 9187);
   const random = randomStream(seed);
@@ -54,7 +55,10 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook) {
     torso = 1 + 0.115 * axis(a.torso_length),
     arm = 1 + 0.105 * axis(a.arm_length);
   const hips = 0.967 + 0.87 * (leg - 1);
-  const scale = height / (hips + 0.71 + 0.122 + 0.28 * (torso - 1));
+  // The inverse scale on the chest cancels torso stretch above bone 16.
+  // Use the bare crown, independent of the hairstyle.
+  const aboveHips = model ? model.height + model.config[16][2] * (torso - 1) : 0.832 + 0.28 * (torso - 1);
+  const scale = height / (hips + aboveHips);
   const wide = /square|round|broad/.test(a.face_shape ?? "") ? 0.6 : /long|narrow/.test(a.face_shape ?? "") ? -0.66 : 0;
   const jaw = /strong|square|wide/.test(a.jaw ?? "") ? 0.7 : a.jaw === "soft" ? -0.3 : 0;
   const morphs = {
@@ -76,6 +80,13 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook) {
     recess: clamp((a.baldness ?? 0) / 100 + (/high|receding/.test(a.hairline ?? "") ? 0.65 : a.forehead === "high" ? 0.32 : 0), 0, 1),
     lips: 0.65 * axis(a.lip_fullness) + (a.lip_shape === "full" ? 0.35 : a.lip_shape === "thin" ? -0.35 : 0),
   };
+  if (model) {
+    // The full cheek and brow targets both widen the same small area above
+    // the jaw. Blend them conservatively to avoid a sharp ridge in profile.
+    morphs.cheeks *= 0.62;
+    morphs.features *= 0.58;
+    morphs.jaw *= 0.72;
+  }
   const stats = player?.attributes;
   const traits = player?.traits ?? [];
   const power = traits.includes("powers_shots") ? 1.18 : 1;

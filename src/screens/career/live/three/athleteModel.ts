@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import * as T from "three";
 import type { Identity } from "./identity";
+import rigData from "./maps/athlete/athlete.json";
 
 // The match athlete built from MakeHuman by tools/makehuman (see its README).
 // One vertex buffer holds the body, kit, boots, eyes, brows and every hair
@@ -115,17 +116,17 @@ async function image(url: URL, signal: AbortSignal) {
 
 /** Load the MakeHuman athlete; reject (and let the caller fall back to the code body) on any failure. */
 export async function loadAthlete(signal: AbortSignal): Promise<AthleteArt> {
-  const base = "./maps/athlete/";
-  const [meta, bin] = await Promise.all([
-    fetch(new URL(base + "athlete.json", import.meta.url), { signal }).then((r) => {
-      if (!r.ok) throw new Error("Missing athlete.json");
-      return r.json() as Promise<AthleteMeta>;
-    }),
-    fetch(new URL(base + "athlete.bin", import.meta.url), { signal }).then((r) => {
-      if (!r.ok) throw new Error("Missing athlete.bin");
-      return r.arrayBuffer();
-    }),
-  ]);
+  // Bundle the rig with the lazy stadium chunk. Vite needs a literal URL
+  // here to copy the binary asset into the packaged desktop game.
+  const meta: AthleteMeta = {
+    ...rigData,
+    config: rigData.config.map(([parent, x, y, z]) => [parent, x, y, z]),
+    skins: rigData.skins.map(([r, g, b]) => [r, g, b]),
+    face: [rigData.face[0], rigData.face[1], rigData.face[2]],
+  };
+  const response = await fetch(new URL("./maps/athlete/athlete.bin", import.meta.url), { signal });
+  if (!response.ok) throw new Error("Missing athlete.bin");
+  const bin = await response.arrayBuffer();
   const skinUrls = [
     new URL("./maps/athlete/skin0.webp", import.meta.url),
     new URL("./maps/athlete/skin1.webp", import.meta.url),

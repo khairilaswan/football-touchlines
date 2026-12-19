@@ -140,7 +140,7 @@ export function buildPlayers(
       if (id !== pid) {
         id = pid;
         const player = people.get(pid);
-        profile = identity(pid, player, looks?.[pid]);
+        profile = identity(pid, player, looks?.[pid], modelled?.meta);
         profiles[i] = profile;
         if (modelSurface) {
           styles[i] = modelSurface.dress(player, profile, outfit);

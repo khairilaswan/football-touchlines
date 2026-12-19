@@ -35,6 +35,14 @@ python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/th
   - textures: six skin textures (light to dark) and a features atlas (eyes,
     brows, eight hair styles).
 
+- `finish.py` runs inside Blender on the fresh fit. It shapes the neck,
+  waist, shorts, swept hair and sole. It re-computes normals across UV
+  seams and converts bevelled curves into laces. The laces and studs add
+  912 shared vertices and 1,184 triangles to the nearest level only. Their
+  `detail.y` bytes are 200 and 100 respectively. They use the existing
+  foot and toe bones. To redo just this step, run `make.py --skip-build`
+  with the cached builds so that `fit.py` first restores the original fit.
+
 The game draws it with `athleteModel.ts` (loading, per-player hair style)
 and `athleteSurface.ts` (one material per player: kit pattern, trim, name,
 number and crest, skin tint, beard, mud, rain, keeper gloves). If the files
