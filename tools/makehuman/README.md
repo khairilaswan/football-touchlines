@@ -6,6 +6,7 @@ dressed by script. Everything here runs headless; nothing is hand-edited.
 ```
 python3 tools/makehuman/install.py   # once: bpy 5.3.1, MPFB 2.0.18, CC0 asset packs
 python3 tools/makehuman/make.py      # ~40 s: writes src/screens/career/live/three/maps/athlete/
+python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/three/maps/fans.webp
 ```
 
 `make.py --skip-build` reruns only the fit (keeps the Blender builds in
@@ -39,8 +40,21 @@ and `athleteSurface.ts` (one material per player: kit pattern, trim, name,
 number and crest, skin tint, beard, mud, rain, keeper gloves). If the files
 fail to load, the code-built body in `athlete.ts` is used.
 
+## Front-row fans
+
+`crowd.py` renders twelve fans with `fans.py` (Cycles, CPU) and packs them
+into `maps/fans.webp`: one column per fan, one row per pose (watch, clap,
+chant, cheer, despair), 192 x 340 px each. Every pose uses the same
+orthographic frame around the hips (0.633 x 1.12 m), so the game swaps
+poses on one card. Seated poses for watching and singing, standing ones for
+celebrating and despair; face expression units open the mouth and lift the
+brows. Clothes listed as `team` are rendered magenta, which the game
+recolours to the fan's club (`supporters.ts`, `frontRow`). The rows behind
+keep the photo cards in `crowd.webp`.
+
 ## Licences
 
 Only CC0 MakeHuman assets go into the game: the base mesh and targets,
-`makehuman_system_assets` (eyes, eyebrows, hair) and `skins01`. Blender and
+`makehuman_system_assets` (eyes, eyebrows, hair, clothes), `skins01`, and
+for the fans `shirts01` and `pants01`. Blender and
 MPFB are GPL tools; their output is not covered by the GPL.

@@ -11,7 +11,7 @@ CACHE = os.environ.get("FSW_MH_CACHE", "/tmp/fsw-makehuman-downloads")
 BLENDER = "5.3"
 MPFB = "2.0.18"
 # Only CC0 packs: everything that ends up in the game's files is CC0.
-PACKS = ["makehuman_system_assets", "skins01"]
+PACKS = ["makehuman_system_assets", "skins01", "shirts01", "pants01"]
 DATA = os.path.expanduser(f"~/.config/blender/{BLENDER}/extensions/.user/user_default/mpfb/data")
 
 
@@ -43,4 +43,4 @@ for pack in PACKS:
     path = fetch(f"https://files.makehumancommunity.org/asset_packs/{pack}/{pack}_cc0.zip", os.path.join(CACHE, pack + ".zip"))
     with zipfile.ZipFile(path) as z:
         z.extractall(DATA)
-print("ready: python3 tools/makehuman/make.py")
+print("ready: python3 tools/makehuman/make.py (players), python3 tools/makehuman/crowd.py (front-row fans)")

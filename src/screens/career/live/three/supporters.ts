@@ -93,6 +93,8 @@ type Chants = {
   energy: { value: number };
   home: { value: T.Color };
   away: { value: T.Color };
+  /** Seconds since the last goal still on show, and the scoring side. */
+  goal: { value: T.Vector2 };
 };
 function supporters(chant: Chants) {
   const mat = new T.MeshLambertMaterial();
@@ -171,7 +173,81 @@ function supporters(chant: Chants) {
   return mat;
 }
 
-export function hybridCrowd(scene: T.Scene, far: Seats, sections: Seats[], map: T.Texture, home: string, away: string, budget: Budget) {
+// Front-row fans from the MakeHuman sheet: column = fan, row = pose
+// (watch, clap, chant, cheer, despair). Each card picks its pose from the
+// same section mood as the far cards, so the rows react together but not in
+// lock step. Magenta clothes become the fan's club colour.
+function frontRow(chant: Chants, sheet: T.Texture) {
+  const mat = new T.MeshBasicMaterial({ map: sheet, alphaTest: 0.44, side: T.DoubleSide });
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, chant);
+    s.vertexShader =
+      "attribute vec4 seat; uniform float clock, cheer, energy; uniform vec2 goal; varying vec3 fan;\n" +
+      sectionMotion +
+      s.vertexShader
+        .replace(
+          "#include <uv_vertex>",
+          `#include <uv_vertex>
+      float phase=seat.z*79.;
+      float wave=sin(clock*1.74+phase);
+      vec3 mood=response(seat.y,seat.z);
+      float habit=fract(seat.z*13.7);
+      float beat=sin(clock*(2.2+seat.z*.8)+phase);
+      float pose=habit>.82&&sin(clock*.23+phase)>.6?1.:0.;
+      if(mood.x>.12+.18*habit)pose=beat>0.?1.:2.;
+      if(mood.x>.55+.3*habit)pose=3.;
+      if(mood.y>.3+.3*habit)pose=4.;
+      // A goal: the scorers' fans are up for several seconds, then sing;
+      // most of the other end hold their heads, then sit back down.
+      float since=goal.x-.25-.6*habit;
+      if(since>0.){
+        if(abs(goal.y-seat.y)<.5){
+          if(since<5.+6.*habit)pose=3.;
+          else if(since<16.+6.*habit)pose=beat>0.?1.:2.;
+        }else if(since<3.+4.*habit&&habit>.25)pose=4.;
+      }
+      float standing=step(2.5,pose);
+      vec2 cell=vec2(mod(seat.x,12.),4.-pose);
+      vec2 localUV=vec2(mix(uv.x,1.-uv.x,step(.5,fract(seat.z*11.))),uv.y);
+      vMapUv=(cell+localUV*vec2(.99,.995)+vec2(.005,.0025))/vec2(12.,5.);
+      fan=vec3(seat.y,seat.w,uv.y);`,
+        )
+        .replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+      // The photo cards behind draw people a little larger than life; match them.
+      transformed.xy*=1.18;
+      transformed.x+=.02*wave*(1.-standing);
+      transformed.y+=.012*wave-100.*mood.z+standing*(.26+step(3.5,pose)*-.03+(1.-step(3.5,pose))*.07*abs(sin(clock*6.+phase)));`,
+        );
+    s.fragmentShader =
+      "varying vec3 fan; uniform vec3 home,away;\n" +
+      s.fragmentShader.replace(
+        "#include <map_fragment>",
+        `
+      #include <map_fragment>
+      vec3 fabric=diffuseColor.rgb;
+      float peak=max(fabric.r,fabric.b);
+      float club=smoothstep(.012,.05,min(fabric.r,fabric.b)-2.*fabric.g)*(1.-smoothstep(.18,.4,abs(fabric.r-fabric.b)/max(peak,.01)));
+      vec3 colour=mix(home,away,fan.x);
+      diffuseColor.rgb=mix(fabric,colour*(peak*1.55+.01),club);
+      diffuseColor.rgb*=vec3(.94,.97,1.05)*(.35+.65*fan.y)*(.4+.6*smoothstep(.02,.3,fan.z));
+      diffuseColor.a*=smoothstep(.0,.1,fan.z);`,
+      );
+  };
+  return mat;
+}
+
+export function hybridCrowd(
+  scene: T.Scene,
+  far: Seats,
+  sections: Seats[],
+  map: T.Texture,
+  home: string,
+  away: string,
+  budget: Budget,
+  sheet?: T.Texture,
+) {
   const chant: Chants = {
     departures: { value: new T.Vector2() },
     clock: { value: 0 },
@@ -179,6 +255,7 @@ export function hybridCrowd(scene: T.Scene, far: Seats, sections: Seats[], map: 
     energy: { value: 0 },
     home: { value: new T.Color(home) },
     away: { value: new T.Color(away) },
+    goal: { value: new T.Vector2(1e4, -1) },
   };
   const cards = new T.MeshBasicMaterial({ map, alphaTest: 0.44, side: T.DoubleSide });
   cards.onBeforeCompile = (s) => {
@@ -232,6 +309,26 @@ export function hybridCrowd(scene: T.Scene, far: Seats, sections: Seats[], map: 
   }
   if (far.matrices.length) impostors(far);
   const near = sections.filter((group) => group.matrices.length);
+  if (sheet && near.length) {
+    const front = frontRow(chant, sheet);
+    const rows = near.map((group) => {
+      const mesh = impostors(group);
+      mesh.material = front;
+      return mesh;
+    });
+    const view = new T.Matrix4(),
+      sight = new T.Frustum();
+    return (time: number, team: number, age: number, camera: T.PerspectiveCamera, _height: number, pulse?: Pulse) => {
+      chant.clock.value = time;
+      chant.cheer.value = pulse?.reaction ?? team;
+      chant.departures.value.set(pulse?.departures[0] ?? 0, pulse?.departures[1] ?? 0);
+      chant.energy.value = pulse?.energy ?? T.MathUtils.smoothstep(age, 0, 0.45) * (1 - T.MathUtils.smoothstep(age, 3, 6));
+      chant.goal.value.set(pulse?.goal ? pulse.goalAge : 1e4, pulse?.goal?.team ?? -1);
+      sight.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      // The count of front-row fans in view, for the metrics overlay.
+      return rows.reduce((sum, mesh) => sum + (sight.intersectsSphere(mesh.boundingSphere!) ? mesh.count : 0), 0);
+    };
+  }
   if (!near.length && !far.matrices.length) cards.dispose();
   const geometry = near.length ? spectatorGeometry() : null;
   const material = near.length ? supporters(chant) : null;

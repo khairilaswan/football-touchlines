@@ -317,13 +317,14 @@ export async function createStadium(
     athlete = modelled;
     resources.add(art.turf);
     resources.add(art.crowd);
+    if (art.fans) resources.add(art.fans);
     signal.throwIfAborted();
     canvas.dataset.texture = art.turf instanceof T.CompressedTexture ? "ktx2" : "webp";
     const people = new Map([...home.starters, ...away.starters, ...home.bench, ...away.bench].map((p) => [p.id, p]));
     const colours = [home.kit_primary, resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary).primary];
     const weatherFx = precipitation(scene, L, W, weather, budget.detail);
     const sun = lights(scene, L, W, night, weather, visuals?.kickoff ?? 900, budget, renderer);
-    const crowd = buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget);
+    const crowd = buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans);
     const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain", athlete);
     shared = players.geometries;
     const staff = touchline(scene, L, W, [home, away], colours, art.faces, visuals?.looks, players.geometry, budget, weather === "rain", athlete, players.outfits);
@@ -343,7 +344,10 @@ export async function createStadium(
     const follow = cameraOperator(camera);
     const shadow = contactShadows(scene, players.boots, players.centres, staff.models, sun, !!budget.shadow);
     const ball = new T.Group();
-    const leather = ballMesh(weather === "snow");
+    // One ball design per competition; mud in the rain or on a poor pitch.
+    const competition = "fixture" in match ? match.fixture.competition_id : match.competition_id;
+    const ground = match.conditions?.pitch ?? 75;
+    const leather = ballMesh(weather === "snow", competition, weather === "rain", weather === "rain" ? 0.35 : ground < 45 ? 0.2 : 0.04);
     ball.add(leather);
     scene.add(ball);
     let last = -1,
