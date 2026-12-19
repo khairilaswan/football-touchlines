@@ -1,6 +1,6 @@
 import * as T from "three";
 import type { Identity } from "./identity";
-import { soleHeight, armCycle, stepPose, strideShape, supportLength } from "./gait";
+import { soleHeight, armCycle, stepPose, strideShape, supportLength, landingDrop } from "./gait";
 import { placeLeg } from "./ik";
 import { ease } from "./motion";
 
@@ -27,7 +27,11 @@ export function followPath(
   const shape = strideShape(movement, jogging ? 0.45 * ease(speed / 2.5) : 0);
   const stance = angle - Math.PI * supportLength(length, shape.run);
   const shift = shape.sway * Math.cos(stance) * weight;
-  const height = profile.hips - 0.017 - 0.038 * weight + shape.bounce * Math.cos(2 * stance) * weight * (jogging ? -1 : 1);
+  const height =
+    profile.hips -
+    0.017 -
+    (0.038 + landingDrop(profile.leg, length, shape.run, angle)) * weight +
+    shape.bounce * Math.cos(2 * stance) * weight * (jogging ? -1 : 1);
   root.position.set(x + Math.cos(yaw) * shift, height * scale, z - Math.sin(yaw) * shift);
   const twist = Math.cos(angle) * weight;
   root.rotation.set(0, yaw - 0.075 * twist, 0, "YXZ");
@@ -44,8 +48,13 @@ export function followPath(
     placeLeg(b[i], b[i + 1], b[i + 2], foot, pitch, yaw - root.rotation.y + side * 0.05);
     b[side === 1 ? 21 : 20].rotation.x = -0.5 * Math.max(0, pitch);
     const arm = armCycle(angle, shape, side, profile.preferred * movement.asymmetry);
-    b[i + 3].rotation.set(0.06 + arm.pitch * profile.swing * weight + 0.27 * shape.run, 0.12 * side, side * (0.16 + arm.out), "ZXY");
-    b[i + 4].rotation.set(arm.elbow, 0, 0);
+    b[i + 3].rotation.set(
+      0.06 + arm.pitch * profile.swing * weight + 0.27 * shape.run,
+      (0.12 - arm.inward * weight) * side,
+      side * (0.16 + arm.out * weight),
+      "ZXY",
+    );
+    b[i + 4].rotation.set(-0.24 + (arm.elbow + 0.24) * weight, 0, -side * arm.inward * weight);
     b[i + 5].rotation.set(arm.wrist * weight, 0, 0);
   }
   mesh.boundingSphere!.center.copy(root.position);

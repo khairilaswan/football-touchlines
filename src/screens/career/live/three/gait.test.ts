@@ -2,8 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three";
 import type { MatchMove } from "../../../../types";
-import { armCycle, movementStyle, runs, stepPose, strideShape, supportLength, walks } from "./gait";
-import { strikePose, techniqueFor, techniques } from "./kicks";
+import {
+  armCycle,
+  jogs,
+  landingDrop,
+  movementStyle,
+  restingPose,
+  runs,
+  soleHeight,
+  stepPose,
+  strideShape,
+  supportLength,
+  walks,
+} from "./gait";
+import { controlTravel, strikePose, strikeTravel, techniqueFor, techniques } from "./kicks";
 import { Plant } from "./ik";
 import { legAngles, contactReach } from "./motion";
 import { identity, fitRig } from "./identity";
@@ -137,4 +149,68 @@ test("knee extension slows progressively without changing a reachable contact", 
     previous = current;
   }
   assert.ok(bend(0.92) - bend(0.921) < 0.002);
+});
+
+test("jogs have individual recoveries and join the walk and sprint without a pose jump", () => {
+  const lift = new Set<number>();
+  for (const run_style of Object.keys(runs)) {
+    const style = movementStyle(180, { run_style });
+    const at = (r: number) => strideShape(style, r);
+    assert.equal(at(0.5).heel, jogs[run_style as keyof typeof jogs].heel);
+    lift.add(stepPose(0.71, 2.25, at(0.5)).lift);
+    for (const key of ["heel", "toe", "arm", "elbow", "recovery"] as const) {
+      assert.ok(Math.abs(at(0.50001)[key] - at(0.49999)[key]) < 1e-7);
+    }
+    for (const leg of [0.895, 1, 1.105]) {
+      for (let frame = 1; frame <= 120; frame++) {
+        const height = (i: number) => landingDrop(leg, 3.7, 1, (i * Math.PI * 4) / 120);
+        assert.ok(Math.abs(height(frame) - height(frame - 1)) < 0.003);
+      }
+    }
+  }
+  assert.equal(lift.size, 5);
+});
+
+test("both soles are grounded at rest, with weight transfer that settles for a keeper", () => {
+  assert.equal(soleHeight(0), 0.079);
+  const style = movementStyle(134);
+  const a = restingPose(0, style, 1, 0),
+    b = restingPose(2, style, 1, 0);
+  assert.notEqual(a.shift, b.shift);
+  assert.equal(a.stagger, b.stagger);
+  assert.equal(restingPose(2, style, -1, 0).stagger, -a.stagger);
+  assert.equal(Math.abs(restingPose(2, style, 1, 1).shift), 0);
+  assert.deepEqual(a, restingPose(0, style, 1, 0));
+});
+
+test("toe-off immediately follows the swing when the plant needed no correction", () => {
+  for (const fps of [30, 60, 120]) {
+    const p = new Plant(),
+      at = new T.Vector3(2, 0.079, 4);
+    p.apply(at, 0, 0, true, true, 0);
+    at.z += 4 / fps;
+    p.apply(at, 0.3, 0, false, false, 1 / fps);
+    assert.equal(at.z, 4 + 4 / fps);
+  }
+});
+
+test("the boot keeps moving through impact on either foot, including heel passes and sole rolls", () => {
+  for (const style of Object.keys(techniques) as (keyof typeof techniques)[]) {
+    const at = (age: number) => strikeTravel(age, 0.7, style);
+    assert.equal(Math.abs(at(0)), 0);
+    for (const hz of [30, 60, 120]) {
+      const rate = (at(1 / hz) - at(-1 / hz)) * hz * 0.5;
+      assert.ok(style === "heel" ? rate < -1 : rate > 1);
+    }
+  }
+  for (const k of ["close", "sprint", "roll", "drag", "cushion", "shield", "feint", "across", "heavy"] as const) {
+    const a = controlTravel(k, 0.04, 1),
+      b = controlTravel(k, 0.04, -1);
+    const centre = controlTravel(k, 0, 1);
+    assert.equal(Math.hypot(centre.across, centre.forward), 0);
+    assert.equal(a.forward, b.forward);
+    assert.ok(a.across === -b.across);
+    if (k === "cushion" || k === "drag") assert.ok(a.forward < 0);
+    if (k === "roll") assert.ok(Math.abs(a.across) > Math.abs(a.forward));
+  }
 });

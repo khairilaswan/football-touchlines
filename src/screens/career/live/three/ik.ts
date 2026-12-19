@@ -4,13 +4,14 @@ import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
 import { contactReach, ease, legAngles } from "./motion";
 
-const { clamp, lerp } = T.MathUtils;
+const { clamp } = T.MathUtils;
 const down = new T.Vector3(0, -1, 0);
 const legQ = new T.Quaternion(),
   bootQ = new T.Quaternion(),
   bootEuler = new T.Euler();
 export class Plant {
   private anchor = new T.Vector3();
+  private correction = new T.Vector3();
   private held = false;
   private heading = 0;
   private fade = 0;
@@ -36,6 +37,7 @@ export class Plant {
         this.anchor.copy(target);
         this.heading = heading;
       }
+      this.correction.subVectors(this.anchor, target);
       this.held = true;
       this.fade = 1;
     } else {
@@ -43,8 +45,11 @@ export class Plant {
       this.fade = Math.max(0, this.fade - dt / (this.stepping ? 0.115 : 0.083));
     }
     const mix = ease(this.fade);
-    target.x = lerp(target.x, this.anchor.x, mix);
-    target.z = lerp(target.z, this.anchor.z, mix);
+    // Once unloaded, fade only the residual error. Blending toward a
+    // stationary anchor during the swing held the ankle back for 83 ms
+    // and forced the knee to catch up abruptly at sprint speeds.
+    target.x += this.correction.x * mix;
+    target.z += this.correction.z * mix;
     if (this.stepping) target.y += 0.043 * Math.sin(Math.PI * mix);
     return Math.atan2(Math.sin(this.heading - heading), Math.cos(this.heading - heading)) * mix;
   }
