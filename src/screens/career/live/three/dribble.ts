@@ -115,35 +115,48 @@ export function contactWeight(f: MatchFrame, m: MatchMove, age: number, duration
 // A repeated tap with the same foot need not fit a whole stride.
 export function carryPhase(f: MatchFrame, slot: number, phase: number, rate: number, dt: number) {
   let until = 0.4,
-    side = 0;
+    side = 0,
+    continuing = false;
   for (const m of f.moves) {
     if (m.slot !== slot || !isControl(m) || m.left === undefined || !m.contact || m.contact[2] > 40) continue;
     const gap = (moveFrame(m, f.fps) - f.viewFrame) / f.fps;
+    if (gap < 0 && gap > -0.55) continuing = true;
     if (gap >= 0 && gap <= until) {
       until = gap;
       side = m.left ? 1 : -1;
     }
   }
   if (!side) return phase;
-  const expected = (side === 1 ? 0.9 : 0.4) - rate * until;
+  // On the run, meet the ball while the opposite leg bears weight.
+  // Touch intervals and step intervals need not agree. Chasing every
+  // touch with the gait clock can almost halve the running cadence.
+  const lead = continuing ? 0.79 : 0.9;
+  const expected = lead - (side === 1 ? 0 : 0.5) - rate * until;
   const error = expected - phase - Math.round(expected - phase);
   if (dt < 0) return expected - Math.floor(expected);
-  const correction = clamp(error / Math.max(0.065, until + dt), Math.min(0.95, rate * 0.49));
+  const correction = continuing
+    ? clamp(error / Math.max(0.18, until + dt), rate * 0.25)
+    : clamp(error / Math.max(0.065, until + dt), Math.min(0.95, rate * 0.49));
   return (phase + dt * correction + 1) % 1;
 }
 
 // Give a resting ball a quiet guard. Repeated zero-speed possession
 // samples aren't new tricks. Keep a genuine first reception expressive.
 export function touchIntensity(m: MatchMove, speed: number) {
-  return m.kind === "carry" && (m.control === "close" || m.control === "shield") ? ease(Math.max(speed, m.speed ?? 0) / 1.35) : 1;
+  if (m.kind !== "carry" || (m.control !== "close" && m.control !== "shield")) return 1;
+  // A rolling ball can be faster than a nearly stationary carrier.
+  // Only a meaningful redirection calls for a full swing at a standstill.
+  return ease(Math.max(speed, (m.speed ?? 0) - 1) / 1.55);
 }
 
 export function dribblePose(f: MatchFrame, m: MatchMove, seed: number, age: number, side: number, speed: number) {
   const set = dribbles[m.control ?? "close"];
   const form = set[eventIndex(m, seed, set.length)];
-  const duration = age < 0 ? form.load : form.release;
+  const duration = age < 0 ? 0.102 + form.load * 0.68 : 0.056 + form.release * 0.75;
   const weight = contactWeight(f, m, age, duration);
   const amount = touchIntensity(m, speed);
+  const routine = m.kind === "carry" && (m.control === "sprint" || m.control === "close" || m.control === "shield");
+  const balance = routine ? 0.26 : 0.8;
   const t = Math.min(1, Math.abs(age) / duration);
   const arc = Math.sin(t * Math.PI * 0.5) ** 2;
   const travel = controlTravel(m.control, age, side);
@@ -151,14 +164,14 @@ export function dribblePose(f: MatchFrame, m: MatchMove, seed: number, age: numb
   return {
     move: m,
     age,
-    weight: weight * (0.09 + 0.91 * amount),
-    boot: contactWeight(f, m, age, duration, true) * (0.09 + 0.91 * amount),
-    forward: travel.forward * amount,
+    weight: weight * amount * balance,
+    boot: contactWeight(f, m, age, duration, true) * amount,
+    forward: travel.forward * amount * (routine ? 0.52 : 1),
     across: (travel.across + side * load * arc * 2) * amount,
     lift: form.lift * arc * (age < 0 ? 2 : 1.25) * amount,
     pitch: m.surface === "sole" ? form.toe * arc : form.toe,
-    twist: side * form.hip * weight * amount,
-    freeArm: form.arm * weight * amount,
+    twist: side * form.hip * weight * amount * balance,
+    freeArm: form.arm * weight * amount * balance,
   };
 }
 

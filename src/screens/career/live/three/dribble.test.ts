@@ -138,3 +138,61 @@ test("a cross-body carry clears the support leg and never moves the ball or a st
     assert.equal(target.x, impact.x);
   }
 });
+
+test("repeated touches cannot stall a run or accelerate the legs through a slowdown", () => {
+  for (const hz of [30, 60, 120]) {
+    for (const gap of [3, 4]) {
+      const pair = [tap, { ...tap, frame: tap.frame + gap, left: false }];
+      let phase = 0.49;
+      for (let step = 1; step <= (gap * hz) / 10; step++) {
+        const t = step / hz;
+        const rate = 2.1 - 3.8 * t;
+        const f = sample(pair, moveFrame(tap) + t * 10);
+        const natural = (phase + rate / hz) % 1;
+        const adjusted = carryPhase(f, tap.slot, natural, rate, 1 / hz);
+        const cadence = ((adjusted - phase + 1) % 1) * hz;
+        assert.ok(cadence >= 0.75 * rate - 1e-6 && cadence <= 1.25 * rate + 1e-6);
+        phase = adjusted;
+      }
+    }
+  }
+});
+
+test("a resting ball doesn't re-trigger a swing, and a new reception still gets the full boot", () => {
+  const resting = { ...tap, speed: 1 };
+  const quiet = dribblePose(sample([resting]), resting, 12, 0, 1, 0);
+  assert.equal(quiet.boot + quiet.weight + quiet.freeArm, 0);
+  const receive = { ...resting, kind: "control" as const, control: "cushion" as const };
+  assert.equal(dribblePose(sample([receive]), receive, 12, 0, 1, 0).boot, 1);
+  const push = dribblePose(sample([tap]), tap, 12, 0, 1, 4);
+  assert.equal(push.boot, 1);
+  assert.ok(push.weight < 0.4);
+});
+
+test("both boots meet the inside of the ball when opening up or reaching across", () => {
+  const root = new T.Bone(),
+    hip = new T.Bone(),
+    target = new T.Vector3();
+  for (const side of [-1, 1]) {
+    for (const yaw of [-2.7, 0, 1.45]) {
+      const right = new T.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+      const forward = new T.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+      for (const lateral of [-0.12, 0.17]) {
+        const ball = forward
+          .clone()
+          .multiplyScalar(0.47)
+          .addScaledVector(right, lateral * side);
+        ball.y = 0.119;
+        const turn = bootTarget(root, hip, ball, yaw, side, 0, false, target, "inside", true);
+        assert.ok(target.dot(right) * side >= 0.054);
+        const heading = yaw + turn * side;
+        const along = new T.Vector3(Math.sin(heading), 0, Math.cos(heading));
+        const across = new T.Vector3(Math.cos(heading), 0, -Math.sin(heading));
+        const offset = ball.clone().sub(target);
+        assert.ok(Math.abs(offset.dot(along) - 0.123) < 1e-6);
+        assert.ok(Math.abs(offset.dot(across) * side + 0.165) < 1e-6);
+        assert.equal(root.position.length(), 0);
+      }
+    }
+  }
+});
