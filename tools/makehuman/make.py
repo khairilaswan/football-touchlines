@@ -41,3 +41,4 @@ if __name__ == "__main__":
                 sys.exit(f"build {name} failed:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
             print("built", name)
     subprocess.run([sys.executable, os.path.join(HERE, "fit.py"), WORK, *VARIANTS], check=True)
+    subprocess.run([BPY, "-I", os.path.join(HERE, "finish.py")], check=True)

@@ -1,4 +1,5 @@
-import type { Presser, SuggestedReply } from "../types";
+import type { Presser, SuggestedReply, Who } from "../types";
+import type { FaceAttire } from "../components/Face";
 
 /**
  * Compute the visible label and accessible name for a user avatar chip.
@@ -19,6 +20,79 @@ export function userAvatarLabel(userName?: string | null): { text: string; isIni
   }
   const abbr = ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
   return { text: abbr || "You", isInitials: abbr.length > 0 && abbr.length <= 2, title: trimmed };
+}
+
+/**
+ * Resolve which visual source a portrait avatar should render:
+ * 1. Image Studio generated/edited/uploaded picture (highest priority)
+ * 2. Procedural SVG portrait (<Face />) for any identified person (including the manager)
+ * 3. Initials fallback only when no person identity is available (e.g., "The room")
+ */
+export function resolveAvatarSource(opts: {
+  studioUrl?: string | null;
+  who: Who | null;
+}): "studio" | "face" | "initials" {
+  if (opts.studioUrl && opts.studioUrl.trim().length > 0) return "studio";
+  if (opts.who) return "face";
+  return "initials";
+}
+
+/** Default procedural attire matched to the person's role in football. */
+export function defaultAttireForWho(who: Who | null): FaceAttire {
+  if (!who) return "knit";
+  switch (who.kind) {
+    case "owner":
+    case "agent":
+    case "journalist":
+      return "suit";
+    case "staff":
+      return "knit";
+    case "player":
+    case "user":
+    case "referee":
+    case "guardian":
+    default:
+      return "tracksuit";
+  }
+}
+
+export interface TurnSpeakerInput {
+  user: boolean;
+  speaker?: string | null;
+  tone?: string | null;
+}
+
+/** Resolve the full speaker display name for a conversation turn (1-on-1, meeting, or manager). */
+export function resolveTurnSpeakerName(
+  turn: TurnSpeakerInput,
+  ctx: { withName: string; userName?: string | null },
+): string {
+  if (turn.user) {
+    const trimmed = (ctx.userName ?? "").trim();
+    return trimmed && trimmed.toLowerCase() !== "you" ? trimmed : "You";
+  }
+  const explicit = (turn.speaker ?? "").trim();
+  if (explicit) return explicit;
+  return ctx.withName.trim() || "The room";
+}
+
+/**
+ * Show the speaker name header on the first turn, after stage notes, or whenever
+ * the speaker changes from the previous bubble.
+ */
+export function shouldShowSpeakerLabel(
+  turns: TurnSpeakerInput[],
+  index: number,
+  ctx: { withName: string; userName?: string | null },
+): boolean {
+  const cur = turns[index];
+  if (!cur) return false;
+  if (cur.tone === "room" && !cur.speaker) return false;
+  if (index === 0) return true;
+  const prev = turns[index - 1];
+  if (!prev || (prev.tone === "room" && !prev.speaker)) return true;
+  if (prev.user !== cur.user) return true;
+  return resolveTurnSpeakerName(prev, ctx) !== resolveTurnSpeakerName(cur, ctx);
 }
 
 /**

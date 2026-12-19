@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pressSuggestionsFor, userAvatarLabel } from "./chatHelpers";
+import {
+  defaultAttireForWho,
+  pressSuggestionsFor,
+  resolveAvatarSource,
+  resolveTurnSpeakerName,
+  shouldShowSpeakerLabel,
+  userAvatarLabel,
+} from "./chatHelpers";
 import type { Presser, SuggestedReply } from "../types";
 
 test("userAvatarLabel extracts manager initials and falls back cleanly to You", () => {
@@ -9,6 +16,43 @@ test("userAvatarLabel extracts manager initials and falls back cleanly to You", 
   assert.deepEqual(userAvatarLabel("  "), { text: "You", isInitials: false, title: "You" });
   assert.deepEqual(userAvatarLabel(null), { text: "You", isInitials: false, title: "You" });
   assert.deepEqual(userAvatarLabel("You"), { text: "You", isInitials: false, title: "You" });
+});
+
+test("resolveAvatarSource prioritizes Image Studio art, then procedural Face, then initials only when unknown", () => {
+  assert.equal(resolveAvatarSource({ studioUrl: "asset://studio/owner-1.png", who: { kind: "owner", id: 1 } }), "studio");
+  assert.equal(resolveAvatarSource({ studioUrl: "data:image/png;base64,abc", who: { kind: "user" } }), "studio");
+  assert.equal(resolveAvatarSource({ studioUrl: null, who: { kind: "owner", id: 1 } }), "face");
+  assert.equal(resolveAvatarSource({ studioUrl: "", who: { kind: "user" } }), "face");
+  assert.equal(resolveAvatarSource({ studioUrl: null, who: null }), "initials");
+});
+
+test("defaultAttireForWho assigns suit to owners/agents/journalists, knit to staff, tracksuit to players/manager", () => {
+  assert.equal(defaultAttireForWho({ kind: "owner", id: 1 }), "suit");
+  assert.equal(defaultAttireForWho({ kind: "agent", id: 2 }), "suit");
+  assert.equal(defaultAttireForWho({ kind: "journalist", id: 3 }), "suit");
+  assert.equal(defaultAttireForWho({ kind: "staff", id: 4 }), "knit");
+  assert.equal(defaultAttireForWho({ kind: "player", id: 5 }), "tracksuit");
+  assert.equal(defaultAttireForWho({ kind: "user" }), "tracksuit");
+});
+
+test("resolveTurnSpeakerName and shouldShowSpeakerLabel show full names in 1-on-1 and group chats", () => {
+  const ctx = { withName: "Todd Boehly", userName: "Khairil Aswan" };
+  const turns = [
+    { user: false, speaker: null, tone: "calm" },
+    { user: true, speaker: null, tone: null },
+    { user: false, speaker: null, tone: "calm" },
+    { user: false, speaker: null, tone: "calm" },
+    { user: false, speaker: "Reece Sadler · Director of Football", tone: "calm" },
+  ];
+  assert.equal(resolveTurnSpeakerName(turns[0], ctx), "Todd Boehly");
+  assert.equal(resolveTurnSpeakerName(turns[1], ctx), "Khairil Aswan");
+  assert.equal(resolveTurnSpeakerName(turns[4], ctx), "Reece Sadler · Director of Football");
+
+  assert.equal(shouldShowSpeakerLabel(turns, 0, ctx), true);
+  assert.equal(shouldShowSpeakerLabel(turns, 1, ctx), true);
+  assert.equal(shouldShowSpeakerLabel(turns, 2, ctx), true);
+  assert.equal(shouldShowSpeakerLabel(turns, 3, ctx), false);
+  assert.equal(shouldShowSpeakerLabel(turns, 4, ctx), true);
 });
 
 test("pressSuggestionsFor replaces legacy post-match platitudes during pre-match tactical questions", () => {

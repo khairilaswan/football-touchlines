@@ -2,6 +2,7 @@ import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
 import type { PlayerPose } from "../pitchDraw";
 import { curve } from "./gait";
+import { eventIndex } from "./swingLibrary";
 
 // Additive skeletal keys. Angles are degrees, pelvis compression is cm.
 // Twist and bank are mirrored for the active side. Limb end points are
@@ -22,22 +23,12 @@ export const clips = {
   walk: loop([1, 5, 2, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 1, -2, 0], [1, -5, -2, 1, 0, 0, 0, 0], [0, 0, -1, 0, 0, 1, -2, 0]),
   jog: loop([3, 7, 2, 2, 0, 2, -4, -2], [2, 2, 0, 0, 1, 1, -2, -1], [3, -7, -2, 2, 0, 2, -4, -2], [2, -2, 0, 0, 1, 1, -2, -1]),
   sprint: loop([6, 11, 4, 2, 2, 4, -6, -4], [3, 2, 1, -1, 1, 2, -4, -3], [6, -11, -4, 2, 2, 4, -6, -4], [3, -2, -1, -1, 1, 2, -4, -3]),
-  shuffle: loop(
-    [6, 3, 6, 6, -5, 13, -4, -3],
-    [4, 0, 2, 3, -3, 10, -3, -1],
-    [6, -3, -2, 5, -5, 12, -3, -3],
-    [5, 0, 0, 4, -5, 10, -2, -2],
-  ),
+  shuffle: loop([6, 3, 6, 6, -5, 13, -4, -3], [4, 0, 2, 3, -3, 10, -3, -1], [6, -3, -2, 5, -5, 12, -3, -3], [5, 0, 0, 4, -5, 10, -2, -2]),
   backpedal: loop([-5, -5, 2, 3, 3, 9, -6, 3], [-4, 1, 0, 2, 3, 8, -2, 2], [-5, 5, -2, 3, 3, 9, -6, 3], [-3, -1, 0, 2, 3, 8, -2, 2]),
   carry: loop([2, 5, 3, 2, -3, 6, 2, 10], [4, 1, 0, 1, -4, 7, 0, 5], [2, -5, -3, 2, -3, 6, 2, 10], [4, -1, 0, 1, -4, 7, 0, 4]),
   bank: loop([4, 8, 6, 3, -4, 12, -6, -2], [2, 10, 8, 2, -2, 16, -5, -1], [3, 7, 5, 3, -3, 12, -8, -2], [4, 8, 7, 3, -3, 13, -6, -2]),
   accelerate: loop([8, 4, 2, 3, 3, 2, -4, -5], [5, 0, 0, 2, 4, 1, -1, -4], [8, -4, -2, 3, 3, 2, -4, -5], [5, 0, 0, 2, 4, 1, -1, -4]),
-  brake: loop(
-    [-8, 6, 2, 8, -6, 15, -5, 5],
-    [-6, 2, 1, 6, -3, 12, -7, 4],
-    [-8, -6, -2, 8, -6, 15, -5, 5],
-    [-6, -2, -1, 6, -3, 12, -7, 4],
-  ),
+  brake: loop([-8, 6, 2, 8, -6, 15, -5, 5], [-6, 2, 1, 6, -3, 12, -7, 4], [-8, -6, -2, 8, -6, 15, -5, 5], [-6, -2, -1, 6, -3, 12, -7, 4]),
   shield: loop([6, 17, 9, 5, 3, 22, -6, -2], [7, 20, 7, 4, 5, 26, -8, -3], [8, 15, 5, 6, 3, 19, -9, -3], [6, 13, 6, 5, 2, 20, -6, -2]),
   tired: loop([6, 0, 1, 2, 1, 0, 4, 6], [3, 0, 0, 1, 0, 1, 5, 3], [6, 0, -1, 2, 1, 0, 4, 6], [9, 0, 0, 3, 0, 0, 6, 8]),
   gasping: loop([10, 0, 0, 4, 0, 2, 5, 8], [4, 1, 0, 2, -2, 3, 4, 6], [11, 0, 1, 4, 0, 2, 4, 9], [16, -1, 0, 6, -4, 0, 8, 11]),
@@ -93,18 +84,70 @@ export const clips = {
   punch: action(0.25, 0.38, [4, 13, 6, 5, -14, 16, -34, 1], [-5, -23, 5, 0, -81, 24, 18, -10], [10, -27, -5, 8, -52, 17, -11, -3]),
   regain: action(0.16, 0.4, [5, 4, 2, 2, 4, 6, 1, 0], [13, 10, 7, 7, -7, 14, -8, 3], [5, -5, -3, 4, 0, 9, 0, 0]),
   salute: loop([-5, 8, 3, 0, 0, 8, 0, -8], [-8, 0, 1, 0, 0, 16, 0, -11], [-6, -8, -3, 0, 0, 6, 0, -7], [-3, 0, 0, 2, 0, -5, 0, -3]),
-  celebrate: loop(
-    [3, 12, 6, 2, 0, 6, 0, 1],
-    [-11, 1, 0, -1, 0, 19, 0, -15],
-    [2, -11, -6, 2, 0, 3, 0, 1],
-    [-5, -2, 0, 1, 0, -13, 0, -11],
-  ),
+  celebrate: loop([3, 12, 6, 2, 0, 6, 0, 1], [-11, 1, 0, -1, 0, 19, 0, -15], [2, -11, -6, 2, 0, 3, 0, 1], [-5, -2, 0, 1, 0, -13, 0, -11]),
   cheer: loop([6, 6, 0, 3, 0, -9, 0, 1], [-7, 4, 2, 0, 0, 9, 0, -6], [5, 1, 0, 4, 0, -11, 0, 4], [-8, -5, -2, 0, 0, 8, 0, -7]),
   disbelief: loop([-5, 5, 1, 0, 0, 0, 0, -7], [0, 0, 0, 2, 0, 0, 0, 0], [7, -5, -1, 4, 0, 0, 0, 8], [10, 0, 0, 4, 0, 0, 0, 13]),
   dejected: loop([8, 0, 0, 3, 0, 0, 0, 11], [11, 2, 1, 4, 0, 0, 0, 15], [9, 0, 0, 3, 0, 0, 0, 10], [6, -2, -1, 2, 0, 0, 0, 7]),
   cover: loop([3, 8, 2, 0, -9, 3, -8, 7], [9, 12, 5, 0, -14, 1, -13, 9], [4, 9, 2, 0, -9, 4, -11, 6], [1, 5, 1, 0, -4, 6, -6, 4]),
 };
 export type ClipName = keyof typeof clips;
+
+// Small additive takes for the trunk, shoulders and head. Keep the
+// recorded action (e.g. a stooping header or a low catch) as the base.
+// The neutral entry retains the original motion in each rotation.
+const headers = [
+  undefined,
+  action(0.22, 0.31, [-7, -9, 0, 2, -8, 15, -6, 3], [6, 6, 3, 0, 4, 10, -3, 4], [10, 15, 2, 3, 12, 0, 1, -3]),
+  action(0.18, 0.25, [2, 13, -6, 1, 3, -4, 2, -5], [-3, -4, 6, -1, -3, 4, -6, 2], [1, -17, 9, 1, 4, 10, -7, 5]),
+  action(0.27, 0.34, [-6, 3, 3, 4, -6, 8, -8, -7], [-4, 1, -2, -2, 0, 15, 4, -4], [4, -6, -4, 4, -10, 7, 3, 8]),
+];
+const tackles = [
+  undefined,
+  action(0.17, 0.34, [2, -4, 0, 3, 1, 5, -2, 0], [9, 17, 6, 5, -11, 14, -3, -4], [5, 11, 5, 2, -5, 3, -9, 4]),
+  action(0.2, 0.38, [-6, 12, 5, 2, 0, 4, 2, 3], [-8, -5, -5, 1, 7, 15, -4, 6], [4, -16, -8, 4, -8, 12, -7, -3]),
+  action(0.13, 0.26, [5, -6, -2, 1, 7, -3, -6, 0], [1, 8, 3, -2, 8, -4, -9, 3], [-4, 14, 6, 0, -9, 3, -4, 1]),
+  action(0.23, 0.42, [4, 5, -4, 4, -4, 7, 1, -5], [7, -14, 9, 6, 4, 18, 0, -4], [9, -20, 8, 4, -12, 9, -3, -6]),
+  action(0.16, 0.37, [-3, -9, 3, 2, 3, 1, -3, 2], [3, -11, -8, 4, -10, 8, -5, -2], [-3, 7, 6, 3, 10, 13, 5, 4]),
+];
+const touches = [
+  undefined,
+  action(0.17, 0.22, [3, -6, -4, 1, -4, 4, 1, -2], [6, 5, 3, 3, -7, 8, -3, 1], [-3, 12, 4, 1, 3, 5, -4, -3]),
+  action(0.18, 0.25, [-4, 10, 2, 0, 5, -3, -4, 3], [-5, -3, -3, 1, 4, 4, -5, 6], [2, -14, -6, 2, -5, 7, 2, 1]),
+  action(0.13, 0.18, [1, 3, 4, 1, 4, -2, -6, 4], [-1, 12, 7, -1, 2, -4, -9, 4], [3, 8, 2, 0, 1, 0, -3, -4]),
+  action(0.2, 0.26, [3, -8, 2, 3, -3, 9, -2, -1], [4, -11, -5, 4, -3, 12, 1, 0], [6, 4, 5, 2, 5, 4, -3, -3]),
+];
+const saves = [
+  undefined,
+  action(0.19, 0.29, [4, 0, -2, 4, -8, 4, -7, 0], [1, 4, 2, 0, -3, 7, 0, 0], [7, 9, 2, 3, -11, -4, -15, 2]),
+  action(0.15, 0.36, [-2, 6, 3, 2, -2, 10, 5, -3], [-4, -4, 1, -1, 0, 4, 3, 2], [3, -12, -3, 4, 3, 8, -4, 4]),
+  action(0.21, 0.24, [3, -6, 3, 2, 0, -4, -8, 3], [2, 3, -3, 2, 0, -3, -6, -2], [-3, 8, -3, 0, -4, 2, -8, -2]),
+];
+const variations: Partial<Record<ClipName, typeof headers>> = {
+  stoop: headers,
+  risingHeader: headers,
+  flick: headers,
+  header: headers,
+  jab: tackles,
+  lunge: tackles,
+  dragBack: touches,
+  soleRoll: touches,
+  feint: touches,
+  acrossBody: touches,
+  protect: touches,
+  stumble: touches,
+  cut: touches,
+  tap: touches,
+  cushion: touches,
+  receive: touches,
+  chest: touches,
+  scoop: saves,
+  claim: saves,
+  catch: saves,
+  tip: saves,
+  block: saves,
+  parry: saves,
+  punch: saves,
+};
 
 // Carry velocity through intermediate keys. Limit tangents at local
 // extrema to avoid overshoot and flatten only the ends of one-shot clips.
@@ -117,8 +160,18 @@ export class Layers {
     this.values.fill(0);
   }
   add(name: ClipName, time: number, weight = 1, mirror = 1) {
+    this.sample(clips[name], time, weight, mirror);
+  }
+  addMove(name: ClipName, move: MatchMove, seed: number, time: number, weight: number, side: number) {
+    this.add(name, time, weight, side);
+    const set = variations[name];
+    if (!set || time <= -0.27 || time >= 0.42) return;
+    const take = set[eventIndex(move, seed, set.length)];
+    if (take) this.sample(take, time, weight, side);
+  }
+  private sample(clip: ReturnType<typeof action>, time: number, weight: number, mirror: number) {
     if (weight <= 0) return;
-    const { keys, loop, before, after } = clips[name];
+    const { keys, loop, before, after } = clip;
     if (!loop && (time <= -before || time >= after)) return;
     const frame = loop ? (time - Math.floor(time)) * 4 : 2 + (2 * time) / (time < 0 ? before : after);
     const k = Math.min(3, Math.floor(frame));
@@ -202,8 +255,7 @@ export function clipFor(f: MatchFrame, m: MatchMove, speed: number): ClipName | 
     case "control":
       if (
         f.moves.some(
-          (o) =>
-            o.slot === m.slot && o.frame === m.frame && (o.left !== undefined || o.kind === "keeper_touch" || o.kind === "header"),
+          (o) => o.slot === m.slot && o.frame === m.frame && (o.left !== undefined || o.kind === "keeper_touch" || o.kind === "header"),
         )
       )
         return;

@@ -265,6 +265,9 @@ pub struct Phone {
     pub next_lookup_id: u32,
     /// Last date we generated ambient NPC phone events (to avoid spamming on reload).
     pub last_daily: Option<Date>,
+    /// The day each contact last felt a KickChat message (by `Who::key`): a
+    /// text moves someone once a day, however many follow it.
+    pub felt: BTreeMap<String, Date>,
 }
 
 // ------------------------------------------------------------------ view DTOs
@@ -693,16 +696,97 @@ pub fn availability(world: &World, career: &Career, who: Who) -> Availability {
     }
 }
 
+/// The words of a message, lower case, split on anything that is not a
+/// letter, digit or apostrophe ("That's fine!" -> ["that's", "fine"]).
+fn words_of(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '’')).filter(|w| !w.is_empty()).map(|w| w.replace('’', "'")).collect()
+}
+
+/// Whether the words hold any of `cues`, matched as whole words: a cue of
+/// several words matches them in a row, and a cue ending in `*` matches any
+/// word starting with it ("tactic*" matches "tactics" and "tactical").
+fn says(words: &[String], cues: &[&str]) -> bool {
+    cues.iter().any(|cue| {
+        let parts: Vec<&str> = cue.split(' ').collect();
+        if parts.len() > words.len() {
+            return false;
+        }
+        words.windows(parts.len()).any(|win| {
+            win.iter().zip(&parts).all(|(w, c)| match c.strip_suffix('*') {
+                Some(stem) => w.starts_with(stem),
+                None => w == c,
+            })
+        })
+    })
+}
+
+const PRAISE: &[&str] = &[
+    "well done",
+    "congrats",
+    "congratulations",
+    "congratulate*",
+    "happy birthday",
+    "brilliant",
+    "great job",
+    "good job",
+    "great game",
+    "great match",
+    "great performance",
+    "great goal",
+    "proud",
+    "superb",
+    "fantastic",
+    "amazing",
+    "outstanding",
+    "impressed",
+    "impressive",
+    "top drawer",
+    "magnificent",
+    "class",
+    "excellent",
+    "man of the match",
+    "player of the match",
+    "keep it up",
+    "keep going",
+];
+const CRITICISM: &[&str] = &[
+    "poor",
+    "bad",
+    "awful",
+    "terrible",
+    "sloppy",
+    "lazy",
+    "not good enough",
+    "disappointed",
+    "disappointing",
+    "unacceptable",
+    "embarrassing",
+    "shocking",
+    "rubbish",
+    "useless",
+];
+
+/// A message that praises and does not also criticise.
+fn praising(words: &[String]) -> bool {
+    says(words, PRAISE) && !says(words, CRITICISM)
+}
+
 /// Whether a subject is considered serious enough that many NPCs insist on face-to-face.
 pub fn is_serious_subject(subject: Subject, text: &str) -> bool {
     if matches!(subject, Subject::Discipline | Subject::Contract | Subject::Tactics | Subject::Performance) {
         return true;
     }
-    let t = text.to_lowercase();
+    let words = words_of(text);
+    // Praise is never a matter for the office ("congrats on the armband").
+    if subject == Subject::Celebration || praising(&words) {
+        return false;
+    }
     const SERIOUS_WORDS: &[&str] = &[
-        "fine",
         "fined",
-        "discipline",
+        "a fine",
+        "fine you",
+        "discipline*",
+        "disciplinary",
         "unacceptable",
         "dropped",
         "benched",
@@ -712,41 +796,67 @@ pub fn is_serious_subject(subject: Subject, text: &str) -> bool {
         "selling you",
         "new contract",
         "wage",
+        "wages",
         "salary",
         "captain",
+        "captaincy",
         "armband",
         "sacked",
         "ultimatum",
         "resign",
+        "resignation",
         "termination",
     ];
-    SERIOUS_WORDS.iter().any(|w| t.contains(w))
+    says(&words, SERIOUS_WORDS)
 }
 
 fn infer_subject(explicit: Option<Subject>, text: &str) -> Subject {
     if let Some(s) = explicit {
         return s;
     }
-    let t = text.to_lowercase();
-    if t.contains("fine") || t.contains("discipline") || t.contains("late") || t.contains("unacceptable") {
+    let w = words_of(text);
+    let w = &w[..];
+    if says(
+        w,
+        &[
+            "fined",
+            "fining",
+            "a fine",
+            "fine you",
+            "discipline*",
+            "disciplinary",
+            "unacceptable",
+            "lateness",
+            "late again",
+            "was late",
+            "were late",
+            "turned up late",
+            "be late",
+            "being late",
+        ],
+    ) {
         Subject::Discipline
-    } else if t.contains("contract") || t.contains("wage") || t.contains("deal") || t.contains("renewal") {
+    } else if says(w, &["contract*", "wage", "wages", "salary", "deal", "renewal", "renew", "extension"]) {
         Subject::Contract
-    } else if t.contains("transfer") || t.contains("sign") || t.contains("bid") || t.contains("move") || t.contains("sell") {
+    } else if says(w, &["transfer*", "sign", "signing", "signings", "signed", "bid", "bids", "move", "sell", "selling", "sold", "loan"]) {
         Subject::Transfer
-    } else if t.contains("tactic") || t.contains("formation") || t.contains("press") || t.contains("shape") {
-        Subject::Tactics
-    } else if t.contains("train") || t.contains("session") || t.contains("drill") {
-        Subject::Training
-    } else if t.contains("scout") || t.contains("report") || t.contains("watch") {
-        Subject::Scouting
-    } else if t.contains("bench") || t.contains("dropped") || t.contains("performance") || t.contains("form") || t.contains("match") {
-        Subject::Performance
-    } else if t.contains("leave") || t.contains("rest") || t.contains("day off") || t.contains("holiday") {
-        Subject::Leave
-    } else if t.contains("well done") || t.contains("congrats") || t.contains("happy birthday") || t.contains("brilliant") || t.contains("great job") {
+    } else if praising(w) {
+        // "Great match today!" is praise, not a talk about his form.
         Subject::Celebration
-    } else if t.contains("injury") || t.contains("recover") || t.contains("okay") || t.contains("family") || t.contains("how are you") {
+    } else if says(w, &["tactic*", "formation*", "press", "pressing", "shape", "set piece*", "set-piece*", "game plan", "gameplan"]) {
+        Subject::Tactics
+    } else if says(w, &["train", "training", "trained", "session*", "drill*"]) {
+        Subject::Training
+    } else if says(w, &["scout*", "report", "reports", "watch", "watched", "watching"]) {
+        Subject::Scouting
+    } else if says(w, &["bench", "benched", "dropped", "performance*", "form", "match", "game"]) {
+        Subject::Performance
+    } else if says(
+        w,
+        &["day off", "days off", "time off", "holiday*", "rest day", "a rest", "some rest", "leave of absence", "compassionate leave", "annual leave"],
+    ) {
+        Subject::Leave
+    } else if says(w, &["injury", "injured", "recover*", "okay", "ok", "family", "how are you", "how're you", "feeling", "alright"]) {
         Subject::Welfare
     } else {
         Subject::General
@@ -1140,6 +1250,87 @@ fn push_msg(thread: &mut KickChatThread, msg: KickMessage, is_unread: bool) {
         let drain = thread.messages.len() - KEEP_MESSAGES_PER_THREAD;
         thread.messages.drain(0..drain);
     }
+}
+
+/// Pushes an in-world KickChat heads-up from the assistant manager (or senior club staff)
+/// when a significant VIP (such as the club owner or visiting board member) arrives on site.
+/// Returns `(sender_label, messenger_who)` so the UI can jump directly into the KickChat DM.
+pub fn push_vip_arrival_message(
+    world: &World,
+    career: &mut Career,
+    vip_who: Who,
+    vip_name: &str,
+    vip_role: &str,
+    place: agenda::Place,
+    doing: &str,
+    minute: u16,
+    same_place: bool,
+) -> (String, Who) {
+    ensure_initialized(world, career);
+    let club = career.club_id;
+    let messenger = world
+        .club_staff(club)
+        .find(|s| s.role == StaffRole::AssistantManager)
+        .or_else(|| world.club_staff(club).find(|s| s.role == StaffRole::DirectorOfFootball))
+        .or_else(|| world.club_board(club).find(|s| s.role == StaffRole::ChiefExecutive))
+        .or_else(|| world.club_staff(club).next())
+        .map(|s| Who::Staff(s.id))
+        .unwrap_or(vip_who);
+
+    let sender_name = name(world, career, messenger);
+    let sender_role = role_text(world, career, messenger);
+    let doing_clause = if doing.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" — {}", doing.trim().to_lowercase())
+    };
+    let text = if messenger == vip_who {
+        format!(
+            "Just arrived {}{}. Drop by if you have a minute.",
+            place.at_phrase(),
+            doing_clause
+        )
+    } else if same_place {
+        format!(
+            "Heads up boss — {vip_name} ({vip_role}) just arrived {}{}. Thought you should know straight away.",
+            place.at_phrase(),
+            doing_clause
+        )
+    } else {
+        format!(
+            "Heads up boss — {vip_name} ({vip_role}) just turned up {}{}. Might be worth heading over to greet them.",
+            place.at_phrase(),
+            doing_clause
+        )
+    };
+
+    let today = career.date;
+    let mid = next_msg_id(&mut career.talk.phone);
+    let thread = ensure_dm_thread(world, career, messenger);
+    push_msg(
+        thread,
+        KickMessage {
+            id: mid,
+            from: messenger,
+            from_name: sender_name.clone(),
+            date: today,
+            minute,
+            text,
+            status: MsgStatus::Delivered,
+            subject: Some(Subject::General),
+            contact_card: None,
+            suggest_meeting: None,
+            system: false,
+        },
+        true,
+    );
+
+    let label = if sender_role.is_empty() {
+        sender_name
+    } else {
+        format!("{sender_name} ({sender_role})")
+    };
+    (label, messenger)
 }
 
 /// Maps a `Who` onto a `chat::Kind` so an answered phone call can open the live talk dialog.
@@ -1734,10 +1925,11 @@ fn send_dm(
         reply_score -= 25;
     }
 
-    let roll = Rng::new(career.seed ^ hash_str(&format!("kc-{}-{}-{}-{}", who.key(), today, now, clean.len()))).range_u32(0, 100) as i32;
+    // Each message rolls on its own: sending the same thing again is a new roll.
+    let user_msg_id = next_msg_id(&mut career.talk.phone);
+    let roll = Rng::new(career.seed ^ hash_str(&format!("kc-{}-{}-{}-{}-{user_msg_id}", who.key(), today, now, clean.len()))).range_u32(0, 100) as i32;
     let ignored = roll >= reply_score;
 
-    let user_msg_id = next_msg_id(&mut career.talk.phone);
     let mut note: Option<String> = None;
 
     if ignored {
@@ -1854,15 +2046,12 @@ fn send_dm(
 }
 
 fn apply_light_kickchat_effect(world: &World, career: &mut Career, who: Who, subject: Subject, text: &str, fit_factor: f32) {
-    let lower = text.to_lowercase();
-    let warm = matches!(subject, Subject::Celebration | Subject::Welfare)
-        || lower.contains("well done")
-        || lower.contains("great")
-        || lower.contains("thanks")
-        || lower.contains("good job")
-        || lower.contains("proud")
-        || lower.contains("keep going");
-    let harsh = lower.contains("poor") || lower.contains("bad") || lower.contains("not good enough") || lower.contains("disappointed");
+    let words = words_of(text);
+    let warm = !says(&words, CRITICISM)
+        && (matches!(subject, Subject::Celebration | Subject::Welfare)
+            || says(&words, PRAISE)
+            || says(&words, &["great", "thanks", "thank you", "cheers", "proud"]));
+    let harsh = says(&words, CRITICISM);
 
     // Deliberately light (+1/+2 vs face-to-face's larger swings).
     let delta = if warm {
@@ -1872,7 +2061,14 @@ fn apply_light_kickchat_effect(world: &World, career: &mut Career, who: Who, sub
     } else {
         0
     };
-    if delta != 0 {
+    // A text lands once a day: the fifth "well done" in an afternoon is
+    // read, not felt (a cap on spamming, not on the reply itself).
+    let today = career.date;
+    let key = who.key();
+    let felt_today = career.talk.phone.felt.get(&key) == Some(&today);
+    if delta != 0 && !felt_today {
+        career.talk.phone.felt.retain(|_, d| d.days_until(today) < 2);
+        career.talk.phone.felt.insert(key, today);
         relations::adjust(career, who, Who::User, delta, if delta > 0 { 1 } else { -1 }, 0);
         if let Who::Player(pid) = who {
             if world.player(pid).and_then(|p| p.club_id) == Some(career.club_id) {
@@ -3460,5 +3656,55 @@ mod tests {
             let res = send_kickchat(&world, &mut career, &group_id, "ok", None).unwrap();
             assert!(res.replies.len() <= 1, "short ack in group should produce 0 or 1 reply, got {}", res.replies.len());
         }
+    }
+
+    #[test]
+    fn subjects_are_read_from_whole_words() {
+        let cases = [
+            ("See you later!", Subject::General),
+            ("That's fine, no rush", Subject::General),
+            ("Really impressed with you today!", Subject::Celebration),
+            ("Great match today!", Subject::Celebration),
+            ("Good form lately, keep it up", Subject::Celebration),
+            ("Love the new kit design", Subject::General),
+            ("Grab a chocolate on the way in", Subject::General),
+            ("Any interest in that restaurant?", Subject::General),
+            ("You were late again this morning.", Subject::Discipline),
+            ("You'll be fined for that.", Subject::Discipline),
+            ("We need to talk about your contract", Subject::Contract),
+            ("Can we sign him in January?", Subject::Transfer),
+            ("Work on the high press tomorrow", Subject::Tactics),
+            ("Your form has been poor", Subject::Performance),
+            ("Take a day off, you've earned it", Subject::Leave),
+            ("How are you feeling after the knock?", Subject::Welfare),
+        ];
+        for (text, want) in cases {
+            assert_eq!(infer_subject(None, text), want, "{text}");
+        }
+        assert!(!is_serious_subject(Subject::General, "That's fine, see you later"));
+        assert!(!is_serious_subject(Subject::Celebration, "Congrats on the captain's armband!"));
+        assert!(is_serious_subject(Subject::General, "I'm taking the armband off you."));
+        assert!(!is_serious_subject(Subject::General, "Nice benchmark numbers in the gym"));
+    }
+
+    #[test]
+    fn warm_texts_move_someone_once_a_day() {
+        let (world, mut career) = fixture();
+        let pid = world.squad(career.club_id).next().unwrap().id;
+        let who = Who::Player(pid);
+        relations::adjust(&mut career, who, Who::User, 60, 20, 0);
+        let dm = open_dm(&world, &mut career, who).unwrap();
+        let before = relations::get(&world, &career, who, Who::User);
+        let mut replied = 0;
+        for _ in 0..30 {
+            let res = send_kickchat(&world, &mut career, &dm.id, "Well done today, thanks!", None).unwrap();
+            if res.status == MsgStatus::Replied {
+                replied += 1;
+            }
+        }
+        let after = relations::get(&world, &career, who, Who::User);
+        assert!(replied > 0, "a trusted player should answer some of 30 texts");
+        assert!(after.trust - before.trust <= 2, "trust moved {} -> {}", before.trust, after.trust);
+        assert!(after.respect - before.respect <= 1, "respect moved {} -> {}", before.respect, after.respect);
     }
 }

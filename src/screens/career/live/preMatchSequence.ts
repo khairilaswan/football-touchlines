@@ -16,6 +16,30 @@ export const PREMATCH_STEPS: readonly { id: Exclude<PreMatchStage, "live">; labe
   { id: "walkout", label: "Walkout", step: 4 },
 ];
 
+/**
+ * Full-screen pre-match cinema mode: covers all 4 pre-match stages
+ * (Team News, Dressing Room, Broadcast Lineups, and Walkout) until actual kick-off.
+ */
+export function isPreMatchCinema(stage: PreMatchStage, ended: boolean): boolean {
+  return stage !== "live" && !ended;
+}
+
+/**
+ * Live match chrome (top scoreboard, sidebars, bottom playback controls, touchline dock)
+ * appears only once the match has kicked off (`stage === "live"`) or ended.
+ */
+export function shouldShowLiveChrome(stage: PreMatchStage, ended: boolean): boolean {
+  return !isPreMatchCinema(stage, ended);
+}
+
+/**
+ * Commentary ticker ("Waiting for kick-off." / live commentary) must stay hidden
+ * across all pre-match cinema stages so it never overlaps Team News or Broadcast overlays.
+ */
+export function shouldShowCommentaryTicker(stage: PreMatchStage, ended: boolean): boolean {
+  return shouldShowLiveChrome(stage, ended);
+}
+
 export const BROADCAST_HOME_START = 1.0;
 export const BROADCAST_HOME_END = 6.2;
 export const BROADCAST_AWAY_START = 6.8;

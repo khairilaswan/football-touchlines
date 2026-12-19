@@ -705,7 +705,7 @@ pub fn post(world: &World, career: &mut Career, kind: OwnKind, text: &str, tags:
         d = d.tag(*t);
     }
     if photo {
-        d = d.photo(Author::User, "portrait", "the manager at the training ground, candid photo");
+        d = d.photo(Author::User, "candid", "the manager standing on the touchline of the training ground, arms folded, watching a session, overcast daylight");
     }
     let id = publish(world, career, d);
     let mut said: Vec<String> = Vec::new();
@@ -820,8 +820,9 @@ pub fn delete(career: &mut Career, id: u32) -> Result<(), String> {
     if p.draft {
         career.kickfeed.posts.retain(|x| x.id != id);
     } else {
+        // The fans saw it: a promise or a teased signing stands after the
+        // post is gone, so deleting it is no way out.
         p.deleted = Some(today);
-        career.kickfeed.pledges.retain(|x| x.post != id);
     }
     Ok(())
 }

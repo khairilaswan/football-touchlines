@@ -30,6 +30,16 @@ export const walks = {
   long: gait(0.079, 0.34, 0.056, 0.063, 0.53, 0.39, 0.32, 0.12, 0.096, 0.039, 0.019),
   bouncy: gait(0.109, 0.28, 0.062, 0.045, 0.62, 0.36, 0.51, 0.22, 0.109, 0.034, 0.028),
 };
+// A jog has more knee flexion than a walk but a shorter backswing and
+// less arm drive than a sprint. Each running style passes through its own
+// intermediate pose at training pace.
+export const jogs = {
+  upright: gait(0.163, 0.33, 0.078, 0.063, 0.74, 0.46, 1.05, 0.15, 0.095, 0.021, 0.032),
+  low: gait(0.158, 0.26, 0.105, 0.048, 0.79, 0.54, 1.11, 0.19, 0.112, 0.024, 0.026),
+  gliding: gait(0.125, 0.37, 0.082, 0.057, 0.63, 0.39, 0.92, 0.09, 0.089, 0.016, 0.021),
+  choppy: gait(0.142, 0.25, 0.061, 0.039, 0.73, 0.43, 1.19, 0.22, 0.119, 0.026, 0.028),
+  loping: gait(0.191, 0.35, 0.112, 0.076, 0.88, 0.49, 1.02, 0.14, 0.099, 0.032, 0.037),
+};
 export const runs = {
   upright: gait(0.319, 0.31, 0.132, 0.098, 1.02, 0.74, 1.37, 0.15, 0.087, 0.016, 0.042),
   low: gait(0.282, 0.24, 0.184, 0.084, 1.13, 0.88, 1.43, 0.23, 0.112, 0.022, 0.034),
@@ -38,19 +48,109 @@ export const runs = {
   loping: gait(0.355, 0.34, 0.173, 0.121, 1.21, 0.81, 1.25, 0.18, 0.091, 0.026, 0.049),
 };
 
+// Within a gait, a player may favour a tighter arm carriage and quick
+// recovery or a more open, swinging stride. Pair the jog with its sprint
+// so the same traits carry through acceleration.
+export const walkStyles = {
+  steady: [
+    walks.steady,
+    gait(0.06, 0.29, 0.025, 0.031, 0.4, 0.23, 0.54, 0.19, 0.111, 0.026, 0.014),
+    gait(0.082, 0.39, 0.052, 0.046, 0.54, 0.44, 0.31, 0.13, 0.12, 0.036, 0.02),
+  ],
+  brisk: [
+    walks.brisk,
+    gait(0.076, 0.27, 0.041, 0.027, 0.52, 0.36, 0.78, 0.24, 0.109, 0.017, 0.018),
+    gait(0.098, 0.34, 0.056, 0.052, 0.66, 0.5, 0.49, 0.09, 0.099, 0.025, 0.024),
+  ],
+  shuffling: [
+    walks.shuffling,
+    gait(0.037, 0.36, 0.018, 0.019, 0.25, 0.18, 0.6, 0.33, 0.148, 0.029, 0.01),
+    gait(0.052, 0.44, 0.032, 0.034, 0.35, 0.31, 0.32, 0.22, 0.129, 0.044, 0.015),
+  ],
+  long: [
+    walks.long,
+    gait(0.072, 0.29, 0.048, 0.054, 0.46, 0.34, 0.55, 0.21, 0.098, 0.03, 0.016),
+    gait(0.088, 0.38, 0.064, 0.071, 0.59, 0.49, 0.28, 0.08, 0.092, 0.041, 0.022),
+  ],
+  bouncy: [
+    walks.bouncy,
+    gait(0.1, 0.26, 0.045, 0.033, 0.57, 0.3, 0.68, 0.27, 0.114, 0.028, 0.025),
+    gait(0.116, 0.32, 0.069, 0.056, 0.68, 0.47, 0.44, 0.14, 0.102, 0.04, 0.031),
+  ],
+};
+export const jogStyles = {
+  upright: [
+    jogs.upright,
+    gait(0.145, 0.28, 0.062, 0.052, 0.69, 0.39, 1.21, 0.21, 0.102, 0.016, 0.028),
+    gait(0.189, 0.36, 0.094, 0.074, 0.83, 0.55, 0.91, 0.1, 0.09, 0.028, 0.035),
+  ],
+  low: [
+    jogs.low,
+    gait(0.137, 0.22, 0.089, 0.041, 0.72, 0.47, 1.29, 0.25, 0.117, 0.021, 0.023),
+    gait(0.178, 0.3, 0.121, 0.066, 0.88, 0.62, 0.96, 0.13, 0.105, 0.033, 0.031),
+  ],
+  gliding: [
+    jogs.gliding,
+    gait(0.114, 0.29, 0.068, 0.049, 0.57, 0.31, 1.08, 0.17, 0.094, 0.012, 0.018),
+    gait(0.146, 0.4, 0.097, 0.072, 0.71, 0.45, 0.87, 0.07, 0.085, 0.02, 0.024),
+  ],
+  choppy: [
+    jogs.choppy,
+    gait(0.126, 0.21, 0.047, 0.028, 0.65, 0.35, 1.37, 0.28, 0.127, 0.02, 0.024),
+    gait(0.157, 0.29, 0.078, 0.05, 0.79, 0.52, 1.03, 0.15, 0.112, 0.031, 0.032),
+  ],
+  loping: [
+    jogs.loping,
+    gait(0.172, 0.29, 0.093, 0.062, 0.81, 0.43, 1.22, 0.22, 0.104, 0.024, 0.033),
+    gait(0.21, 0.38, 0.13, 0.088, 0.96, 0.61, 0.89, 0.1, 0.092, 0.038, 0.041),
+  ],
+};
+export const runStyles = {
+  upright: [
+    runs.upright,
+    gait(0.285, 0.25, 0.118, 0.084, 0.94, 0.64, 1.52, 0.22, 0.096, 0.013, 0.035),
+    gait(0.342, 0.35, 0.156, 0.114, 1.11, 0.84, 1.22, 0.1, 0.082, 0.022, 0.047),
+  ],
+  low: [
+    runs.low,
+    gait(0.26, 0.21, 0.154, 0.069, 1.05, 0.74, 1.57, 0.29, 0.12, 0.017, 0.03),
+    gait(0.306, 0.29, 0.198, 0.092, 1.19, 0.92, 1.29, 0.16, 0.107, 0.028, 0.041),
+  ],
+  gliding: [
+    runs.gliding,
+    gait(0.218, 0.31, 0.129, 0.086, 0.81, 0.51, 1.38, 0.18, 0.092, 0.01, 0.022),
+    gait(0.258, 0.39, 0.175, 0.121, 0.98, 0.68, 1.1, 0.07, 0.08, 0.018, 0.031),
+  ],
+  choppy: [
+    runs.choppy,
+    gait(0.232, 0.2, 0.075, 0.046, 0.9, 0.57, 1.62, 0.32, 0.126, 0.015, 0.027),
+    gait(0.28, 0.28, 0.102, 0.066, 1.06, 0.75, 1.39, 0.2, 0.115, 0.026, 0.038),
+  ],
+  loping: [
+    runs.loping,
+    gait(0.31, 0.28, 0.149, 0.104, 1.09, 0.7, 1.43, 0.24, 0.099, 0.022, 0.04),
+    gait(0.362, 0.36, 0.195, 0.134, 1.22, 0.9, 1.15, 0.13, 0.086, 0.03, 0.052),
+  ],
+};
+
 export function movementStyle(seed: number, look: Pick<MatchLook, "gait" | "run_style"> = {}) {
   // Resolve once per player. Older saves lack gait data, so use independent
   // parts of the stable identity hash for each fallback and for handedness.
   const n = Math.imul(seed ^ (seed >>> 13), 0x9e3779b1) >>> 0;
   const walk = Object.prototype.hasOwnProperty.call(walks, look.gait ?? "")
-    ? walks[look.gait as keyof typeof walks]
-    : Object.values(walks)[n % 5];
-  const run = Object.prototype.hasOwnProperty.call(runs, look.run_style ?? "")
-    ? runs[look.run_style as keyof typeof runs]
-    : Object.values(runs)[(n >>> 8) % 5];
+    ? walkStyles[look.gait as keyof typeof walks]
+    : Object.values(walkStyles)[n % 5];
+  const style = Object.prototype.hasOwnProperty.call(runs, look.run_style ?? "")
+    ? (look.run_style as keyof typeof runs)
+    : (Object.keys(runs) as (keyof typeof runs)[])[(n >>> 8) % 5];
+  const form = (n >>> 10) % 3;
   return {
-    walk,
-    run,
+    walk: walk[(n >>> 18) % walk.length],
+    run: runStyles[style][form],
+    jog: jogStyles[style][form],
+    // Stable variation within a style. Independent of draw order and LOD.
+    carriage: ((n >>> 5) & 63) / 31.5 - 1,
+    stance: ((n >>> 20) & 63) / 31.5 - 1,
     phase: (n >>> 16) / 65536,
     rhythm: 0.965 + 0.07 * ((n & 255) / 255),
     asymmetry: 0.035 + ((n >>> 12) & 31) * 0.001,
@@ -59,21 +159,22 @@ export function movementStyle(seed: number, look: Pick<MatchLook, "gait" | "run_
 type Style = ReturnType<typeof movementStyle>;
 
 export function strideShape(style: Style, run: number, lateral = 0, reverse = 0, carry = 0) {
-  const a = style.walk,
-    b = style.run;
+  const a = run < 0.5 ? style.walk : style.jog;
+  const b = run < 0.5 ? style.jog : style.run;
+  const blendWeight = smooth(run < 0.5 ? run * 2 : run * 2 - 1);
   const turn = Math.min(1, Math.abs(lateral) + reverse * 0.7);
   const free = 1 - turn * 0.52 - carry * 0.12;
-  const blend = (k: keyof typeof a) => mix(a[k], b[k], run);
+  const blend = (k: keyof typeof a) => mix(a[k], b[k], blendWeight);
   return {
     heel: blend("heel") * free,
     recovery: blend("recovery"),
     trail: blend("trail") * free,
     extension: blend("extension") * free,
     toe: blend("toe") * free,
-    arm: blend("arm") * (1 - turn * 0.49 - 0.12 * carry),
-    elbow: blend("elbow"),
+    arm: blend("arm") * (1 + 0.085 * style.carriage) * (1 - turn * 0.49 - 0.12 * carry),
+    elbow: blend("elbow") + 0.085 * style.carriage,
     lag: blend("lag"),
-    width: blend("width") + 0.087 * turn,
+    width: blend("width") + 0.009 * style.stance + 0.087 * turn,
     sway: blend("sway") + 0.024 * turn,
     bounce: blend("bounce") * (1 - turn * 0.4),
     run,
@@ -87,7 +188,7 @@ export function curve(a: number, b: number, da: number, db: number, t: number) {
 }
 
 export function supportLength(length: number, run: number) {
-  return Math.min(0.56 - 0.19 * run, (0.68 + 0.058 * run) / length);
+  return Math.min(0.56 - 0.19 * run, (0.626 + 0.034 * run) / length);
 }
 
 // One full cycle starts at heel strike. The forward velocity on both sides
@@ -112,31 +213,64 @@ export function stepPose(phase: number, length: number, shape: StrideShape) {
           ? curve(front, reach, 0, -distance * sweep, (swing - 1 + sweep) / sweep)
           : mix(trailing, front, smooth((swing - unload) / (1 - sweep - unload)));
   const heel = smooth(swing / shape.recovery) * (1 - smooth((swing - shape.recovery) / (1 - shape.recovery)));
-  const push = smooth((p / support - 0.76) / 0.24) * (1 - smooth(swing / 0.33));
+  const push = smooth((p / support - 0.65) / 0.35) * (1 - smooth(swing / 0.33));
   const toe = smooth(swing / shape.recovery) * (1 - smooth((swing - shape.recovery) / 0.43));
   const land = smooth((swing - 0.76) / 0.21) + 1 - smooth(p / (support * 0.23));
   const pitch = shape.toe * (toe + 0.38 * push) - (0.145 - 0.11 * shape.run) * land;
   // Carry the knee ahead before unfolding the shin. Keep the toe clear
   // of the turf until the last part of the recovery.
   const knee = smooth((swing - 0.31) / 0.35) * (1 - smooth((swing - 0.66) / 0.32));
-  const lift = shape.heel * (heel + knee * shape.run * 0.42) + 0.024 * push;
+  const lift = shape.heel * (heel + knee * shape.run * 0.42) + 0.008 * smooth((p / support - 0.76) / 0.24) * (1 - smooth(swing / 0.33));
   return { forward, lift, pitch, stance: p < support, swing };
 }
 
 export function soleHeight(pitch: number) {
+  // The lowest studs sit 79 mm below the ankle, 35 mm behind it
+  // and 165 mm ahead. During push-off the toe joint curls back.
   const toe = Math.sin(pitch);
-  return 0.094 + Math.max(0, toe) * 0.145 + Math.max(0, -toe) * 0.055;
+  return 0.079 * Math.cos(pitch) + Math.max(0, toe) * 0.153 + Math.max(0, -toe) * 0.042;
 }
 
 // The arm opposite the leading leg reaches forward. Elbow flexion precedes
 // the hand on the return. The trail arm opens as it passes behind the hip.
 export function armCycle(angle: number, shape: StrideShape, side: number, bias: number) {
   const t = angle - shape.lag;
+  // The forearm folds as it travels up the chest, then opens behind
+  // the body. The wrist trails the elbow by a fraction of the stride.
   const swing = side * Math.cos(t);
   return {
     pitch: shape.arm * swing * (1 + side * bias),
-    elbow: -shape.elbow + (0.09 + 0.18 * shape.run) * side * Math.cos(t + 0.48),
+    elbow: -shape.elbow + (0.11 + 0.22 * shape.run) * side * Math.cos(t - 0.32),
+    inward: (0.06 + 0.22 * shape.run) * (1 - swing) * 0.5,
     out: 0.05 * shape.run * (1 + swing) + bias * side,
     wrist: 0.13 * side * Math.sin(t - 0.46),
+  };
+}
+
+// Shape a broad weight transfer around landing. Solve for the maximum
+// height at heel strike once for both legs. Chasing the swinging ankle
+// frame by frame would yank the pelvis down just before landing.
+export function landingDrop(leg: number, length: number, run: number, angle: number) {
+  const half = supportLength(length, run) * length * 0.5;
+  const span = 0.857 * leg;
+  const ceiling = 0.097 + Math.sqrt(Math.max(0.01, span * span - half * half));
+  const needed = Math.max(0, 0.967 + (leg - 1) * 0.87 - 0.055 - 0.022 * run - ceiling);
+  const impact = angle - Math.PI * supportLength(length, run) * 0.5;
+  const transfer = mix(-Math.cos(impact * 2), Math.cos(2 * angle - 0.42), run);
+  return needed * (0.62 + 0.38 * transfer);
+}
+
+// A staggered idle stance shifts the centre of mass from boot to boot.
+// A close marker, receiver or keeper settles into a wider ready stance.
+export function restingPose(time: number, style: Style, preferred: number, alert: number) {
+  const cycle = time * (1.27 + style.stance * 0.23) + style.phase * 2 * Math.PI;
+  const settle = Math.sin(cycle) * 0.74 + Math.sin(cycle * 0.47) * 0.26;
+  const relaxed = 1 - unit(alert);
+  return {
+    shift: (0.039 * settle - 0.012 * preferred) * relaxed,
+    stagger: (0.052 + style.stance * 0.027) * preferred * relaxed,
+    drop: (0.015 + 0.009 * settle * settle) * relaxed,
+    twist: (0.046 * settle + 0.041 * preferred) * relaxed,
+    roll: -0.039 * settle * relaxed,
   };
 }

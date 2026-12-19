@@ -4,13 +4,14 @@ import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
 import { contactReach, ease, legAngles } from "./motion";
 
-const { clamp, lerp } = T.MathUtils;
+const { clamp } = T.MathUtils;
 const down = new T.Vector3(0, -1, 0);
 const legQ = new T.Quaternion(),
   bootQ = new T.Quaternion(),
   bootEuler = new T.Euler();
 export class Plant {
   private anchor = new T.Vector3();
+  private correction = new T.Vector3();
   private held = false;
   private heading = 0;
   private fade = 0;
@@ -36,6 +37,7 @@ export class Plant {
         this.anchor.copy(target);
         this.heading = heading;
       }
+      this.correction.subVectors(this.anchor, target);
       this.held = true;
       this.fade = 1;
     } else {
@@ -43,8 +45,11 @@ export class Plant {
       this.fade = Math.max(0, this.fade - dt / (this.stepping ? 0.115 : 0.083));
     }
     const mix = ease(this.fade);
-    target.x = lerp(target.x, this.anchor.x, mix);
-    target.z = lerp(target.z, this.anchor.z, mix);
+    // Once unloaded, fade only the residual error. Blending toward a
+    // stationary anchor during the swing held the ankle back for 83 ms
+    // and forced the knee to catch up abruptly at sprint speeds.
+    target.x += this.correction.x * mix;
+    target.z += this.correction.z * mix;
     if (this.stepping) target.y += 0.043 * Math.sin(Math.PI * mix);
     return Math.atan2(Math.sin(this.heading - heading), Math.cos(this.heading - heading)) * mix;
   }
@@ -124,6 +129,27 @@ export function reachHand(arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Ve
   elbow.quaternion.slerp(lowerQ, blend);
   wrist.quaternion.slerp(palmQ, blend);
 }
+
+// Shoulder girdle. Past about 35 degrees the collarbone and shoulder blade
+// carry part of the arm's lift (about a third overhead). Without it the
+// shoulder joint turns alone and a raised arm stretches the shirt into a
+// tall corner with the sleeve standing up like a box. Lift the collarbone
+// by its share and turn the arm back by the same angle, so it still points
+// where the pose aimed it; only the joint rises, by a few centimetres.
+const armAxis = new T.Vector3(),
+  frontAxis = new T.Vector3(0, 0, 1),
+  girdle = new T.Quaternion();
+/** Returns how far the arm is raised, 0 (by the side) to 1 (overhead). */
+export function shrug(clavicle: T.Bone, arm: T.Bone, side: number) {
+  armAxis.copy(down).applyQuaternion(arm.quaternion).applyQuaternion(clavicle.quaternion);
+  const raised = smooth((Math.acos(clamp(-armAxis.y, -1, 1)) - 0.6) / 1.9);
+  if (raised <= 0) return 0;
+  const lift = 0.44 * raised;
+  clavicle.rotation.z += side * lift;
+  arm.quaternion.premultiply(girdle.setFromAxisAngle(frontAxis, -side * lift));
+  return raised;
+}
+const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
 // The match engine resolves duels within a reach radius. During flight
 // only, offset the animated body into that radius. The feet trail the

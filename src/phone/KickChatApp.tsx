@@ -4,13 +4,7 @@ import { niceDate } from "../api";
 import { whoKey } from "../comms/api";
 import { formatClock, phoneApi } from "./api";
 import type { CreateGroupResult, KickMessage, PhoneView, ThreadView } from "./types";
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
+import ChatFace from "../ui/ChatFace";
 
 function ticksFor(m: KickMessage): { symbol: string; cls: string; tip: string } {
   switch (m.status) {
@@ -275,10 +269,11 @@ export default function KickChatApp({
     return (
       <>
         <div className="phone-app-header">
-          <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             <button type="button" className="phone-icon-btn" onClick={() => { setNotice(null); onSelectThread(null); }}>
               ←
             </button>
+            {dmWho && <ChatFace who={dmWho} name={activeThread.title} size={30} reaction={null} link={false} />}
             <div style={{ minWidth: 0 }}>
               <div className="kc-thread-title">{activeThread.title}</div>
               <div className="small muted" style={{ fontSize: 10.5, display: "flex", alignItems: "center", gap: 5 }}>
@@ -505,9 +500,11 @@ export default function KickChatApp({
           const isGroup = t.kind.kind !== "direct";
           return (
             <button key={t.id} type="button" className="kc-thread-item" onClick={() => onSelectThread(t.id)}>
-              <div className={`kc-avatar ${isGroup ? "group" : ""}`}>
-                {isGroup ? "👥" : initials(t.title)}
-              </div>
+              {isGroup ? (
+                <div className="kc-avatar group">👥</div>
+              ) : (
+                <ChatFace who={t.kind.kind === "direct" ? t.kind.who : null} name={t.title} size={36} reaction={null} link={false} />
+              )}
               <div className="kc-thread-meta">
                 <div className="kc-thread-top">
                   <span className="kc-thread-title">{t.title}</span>

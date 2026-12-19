@@ -70,12 +70,27 @@ async function maps(renderer: T.WebGLRenderer, signal: AbortSignal) {
   }
 }
 
+// The front-row fans: twelve MakeHuman fans in five poses (tools/makehuman/crowd.py).
+// Without them the front rows fall back to the code-built spectators.
+async function fanSheet() {
+  try {
+    const sheet = new T.Texture(await decode(new URL("./maps/fans.webp", import.meta.url)));
+    sheet.colorSpace = T.SRGBColorSpace;
+    sheet.anisotropy = 4;
+    sheet.needsUpdate = true;
+    return sheet;
+  } catch (error) {
+    console.warn("Using the code-built front-row fans", error);
+    return undefined;
+  }
+}
+
 export async function loadStadiumArt(renderer: T.WebGLRenderer, signal: AbortSignal) {
-  const faces = await decode(new URL("./maps/faces.webp", import.meta.url));
+  const [faces, fans] = await Promise.all([decode(new URL("./maps/faces.webp", import.meta.url)), fanSheet()]);
   signal.throwIfAborted();
   const { turf, crowd } = await maps(renderer, signal);
   crowd.colorSpace = T.SRGBColorSpace;
   turf.colorSpace = T.NoColorSpace;
-  return { turf, crowd, faces };
+  return { turf, crowd, faces, fans };
 }
 export type StadiumArt = Awaited<ReturnType<typeof loadStadiumArt>>;

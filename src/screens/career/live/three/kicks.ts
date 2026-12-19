@@ -1,4 +1,5 @@
 import type { MatchMove } from "../../../../types";
+import type { Swing } from "./swingLibrary";
 import { curve } from "./gait";
 
 // Timings relative to impact in seconds. Reach and height are in rig metres.
@@ -51,13 +52,26 @@ function smooth(t: number) {
   return curve(0, 1, 0, 0, Math.min(1, Math.max(0, t)));
 }
 
-export function strikePose(age: number, power: number, style: keyof typeof techniques = "shot") {
-  const k = techniques[style];
+// Continue through the measured ball position, with zero offset at impact.
+// Following a fixed world-space target all the way to 100% weight makes
+// the foot come to rest exactly when the ball starts moving.
+export function strikeTravel(age: number, power: number, style: keyof typeof techniques, swing?: Swing) {
+  const k = swing ?? techniques[style];
+  const span = age < 0 ? k.load * 0.49 : k.follow * 0.39;
+  const speed = ((k.reach - k.back) * (1.05 + 0.55 * power)) / (k.load * 0.49 + k.follow * 0.39);
+  const distance = 0.57 * span;
+  return speed * distance * Math.tanh(age / distance);
+}
+
+export function strikePose(age: number, power: number, style: keyof typeof techniques = "shot", carriage = 0, swing?: Swing) {
+  const base = techniques[style];
+  const k = swing ?? base;
   const load = smooth((age + k.load) / (k.load * 0.51));
   const through = smooth(age / (k.follow * 0.39));
   const contact = smooth(1 + age / (k.load * 0.49));
   const recover = smooth((age / k.follow - 0.34) / 0.66);
-  const strength = 0.81 + 0.19 * power;
+  // Compact and expansive swings meet at the same contact time.
+  const strength = (0.81 + 0.19 * power) * (1 + 0.09 * carriage);
   const backheel = style === "heel";
   // The leg sweeps through the strike instead of pausing on a contact key.
   const arc = smooth((age + k.load * 0.49) / (k.load * 0.49 + k.follow * 0.39));
@@ -65,10 +79,44 @@ export function strikePose(age: number, power: number, style: keyof typeof techn
     blend: load * (1 - recover),
     reach: strength * (k.back + (k.reach - k.back) * arc),
     lift: strength * (k.heel * (1 - contact) + k.rise * through) + 0.028,
-    pitch: k.pitch + (backheel ? -0.32 : 0.72) * (1 - contact) + (backheel ? 0.51 : -0.37) * through,
-    turn: k.turn * (0.46 + 0.54 * contact - 0.33 * through),
-    out: k.out * (1 - 1.56 * through),
-    counter: k.counter * (1 - through * 0.46),
-    twist: k.counter * (arc - 0.4),
+    pitch: base.pitch + (backheel ? -0.32 : 0.72) * (1 - contact) + (backheel ? 0.51 : -0.37) * through,
+    turn: base.turn * (0.46 + 0.54 * contact - 0.33 * through),
+    out: (k.out + ((swing?.finishOut ?? -0.56 * k.out) - k.out) * through) * (1 + 0.19 * carriage),
+    counter: base.counter * (1 - through * 0.46) * (1 + 0.17 * carriage),
+    twist: base.counter * (arc - 0.4),
+    // Transfer the shoulders from the loaded hip across the planted leg.
+    lean: (swing?.lean ?? 0) * (0.35 + 0.65 * arc),
+    rotation: (swing?.rotation ?? 0) * (1.55 * arc - 0.55),
+    freeArm: (swing?.freeArm ?? 0) * (1 - 0.56 * through),
+    dip: (swing?.dip ?? 0) * (1 - through),
   };
+}
+
+// Velocity at a recorded touch in the player's local frame. A cushion
+// gives with the ball, a roll moves across it, and a tap pushes it ahead.
+// Relative offsets vanish at contact. The outer blend in players.ts
+// returns to the ordinary stride at the ends of the window.
+export function controlTravel(kind: MatchMove["control"], age: number, side: number) {
+  const travel = Math.tanh(age / 0.084);
+  const inward = -side * travel;
+  switch (kind) {
+    case "drag":
+      return { forward: -0.161 * travel, across: 0.032 * inward };
+    case "roll":
+      return { forward: -0.023 * travel, across: 0.153 * inward };
+    case "across":
+      return { forward: 0.075 * travel, across: 0.179 * inward };
+    case "cushion":
+      return { forward: -0.088 * travel, across: 0.023 * inward };
+    case "shield":
+      return { forward: -0.038 * travel, across: -0.056 * inward };
+    case "feint":
+      return { forward: 0.049 * travel, across: -0.112 * inward };
+    case "sprint":
+      return { forward: 0.256 * travel, across: -0.017 * inward };
+    case "heavy":
+      return { forward: 0.186 * travel, across: -0.058 * inward };
+    default:
+      return { forward: 0.104 * travel, across: 0 };
+  }
 }

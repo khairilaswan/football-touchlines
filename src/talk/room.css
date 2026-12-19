@@ -165,8 +165,18 @@
 /* Faces beside each line (src/ui/ChatFace.tsx). */
 .modal.chat.chat2 .turn.with-face { display: flex; gap: 8px; align-items: flex-start; max-width: 86%; }
 .modal.chat.chat2 .turn.with-face.me { flex-direction: row-reverse; }
-.modal.chat.chat2 .turn-body { display: grid; gap: 2px; min-width: 0; }
+.modal.chat.chat2 .turn-body { display: grid; gap: 3px; min-width: 0; }
 .modal.chat.chat2 .turn.me .turn-body { justify-items: end; }
+.modal.chat.chat2 .turn-speaker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+  padding: 0 4px;
+  line-height: 1.2;
+}
+.modal.chat.chat2 .turn.them .turn-speaker { color: #cbd5e1; }
+.modal.chat.chat2 .turn.me .turn-speaker { color: var(--accent); text-align: right; }
 .modal.chat.chat2 .turn.me .bubble .bubble-to {
   display: block;
   font-size: 10.5px;

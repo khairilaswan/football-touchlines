@@ -8,6 +8,8 @@ import { apertureFor, gradeFor, occlusionSamples } from "./lens";
 import { playerLevel, presets } from "./quality";
 import { teamCodes, tvClock } from "./television";
 import { trafficMap } from "./wear";
+import { ballMesh } from "./pitch";
+import { readFileSync } from "node:fs";
 
 test("close-up through economical meshes share morph order and valid skinning", () => {
   let morphs: string[] | undefined;
@@ -152,4 +154,23 @@ test("broadcast time honours stoppage and resets to the next period", () => {
   assert.equal(clock(27640), "45+01:04");
   assert.equal(clock(28200), "45:00");
   assert.deepEqual(teamCodes("Manchester Town", "Manchester City"), ["MAT", "MAC"]);
+});
+
+test("each competition keeps one ball design, and a snow ball is orange", () => {
+  const design = (ball: ReturnType<typeof ballMesh>) => {
+    const { ballAccent, ballSecond, ballStyle } = ball.userData.design;
+    return [ballAccent.value.getHexString(), ballSecond.value.getHexString(), ballStyle.value.x, ballStyle.value.y];
+  };
+  assert.deepEqual(design(ballMesh(false, 14)), design(ballMesh(false, 14)));
+  const designs = new Set([1, 2, 3, 4, 5, 6, 7, 8].map((id) => design(ballMesh(false, id)).join()));
+  assert.ok(designs.size >= 4, "competitions should not all share a ball");
+  assert.equal((ballMesh(true, 14).material as { color: { getHexString(): string } }).color.getHexString(), "ff6a10");
+});
+
+test("the front-row fan sheet holds twelve fans in five poses", () => {
+  // WebP extended header: canvas width and height minus one, 24-bit little endian.
+  const bytes = readFileSync(new URL("./maps/fans.webp", import.meta.url));
+  assert.equal(bytes.toString("ascii", 12, 16), "VP8X");
+  const size = (at: number) => 1 + (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16));
+  assert.deepEqual([size(24), size(27)], [12 * 192, 5 * 340]);
 });

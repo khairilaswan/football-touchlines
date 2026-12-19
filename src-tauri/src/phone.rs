@@ -255,11 +255,14 @@ pub async fn phone_send_kickchat(
             })
             .collect();
 
+        let recent_texts: Vec<&str> = history.iter().rev().take(4).map(|(_, s)| s.as_str()).collect();
+
         let plan = match &t.kind {
             ThreadKind::Direct { .. } => {
                 let reply = &res.replies[0];
                 let who = reply.from;
-                let brief = talk::role_brief::build(w, c, who);
+                let focus = talk::role_brief::BriefFocus::for_conversation(w, c, who, subject, None, &recent_texts, &text);
+                let brief = talk::role_brief::build_focused(w, c, who, focus);
                 let rel = talk::relations::get(w, c, who, Who::User);
                 let avail = phone::availability(w, c, who);
                 let mood_bit = match who {
@@ -269,7 +272,7 @@ pub async fn phone_send_kickchat(
                 let escalation_rule = if reply.suggest_meeting.is_some() {
                     "IMPORTANT: This topic is too serious to settle on KickChat. Respond directly to what the manager wrote, but firmly ask to discuss it face to face at the club instead of over text."
                 } else {
-                    "Respond naturally and directly to whatever the manager actually said (banter, recommendations, questions, check-ins). ONLY mention player names, clubs, or facts grounded in your Role-specific facts or chat history — never invent fictional people or clubs."
+                    "Respond naturally and directly to whatever the manager actually said (banter, check-ins, questions, recommendations). Match their tone: on a casual hello or check-in, reply warmly without reciting unsolicited transfer targets, loan lists, contracts, or stats. ONLY mention player names, clubs, injuries, recall dates, bids, or facts grounded in your Role-specific facts or chat history — never invent fictional people, diagnoses, plans, or tasks you supposedly finished, and if questioned, clarify honestly instead of doubling down."
                 };
 
                 // Outsiders (agents, journalists, external players/staff, guardians) only see public date/time,
@@ -309,9 +312,11 @@ pub async fn phone_send_kickchat(
                     let mut targets = Vec::new();
                     let mut speaker_profiles = Vec::new();
                     let mut any_insider = false;
+                    let group_topic = (!t.topic.trim().is_empty()).then_some(t.topic.as_str());
                     for r in &res.replies {
                         let who = r.from;
-                        let brief = talk::role_brief::build(w, c, who);
+                        let focus = talk::role_brief::BriefFocus::for_conversation(w, c, who, subject, group_topic, &recent_texts, &text);
+                        let brief = talk::role_brief::build_focused(w, c, who, focus);
                         if brief.insider {
                             any_insider = true;
                         }
@@ -351,7 +356,7 @@ pub async fn phone_send_kickchat(
                          2. Reply directly and naturally to what the manager actually just wrote AND stay in each person's job lane (e.g. a scout talks targets/shortlists/profiles, a DoF/board talks budgets/deals, a physio talks injuries, an agent pitches their own clients and never says 'we' for the club).\n\
                          3. If asked outside their lane, politely deflect to the right department unless the manager insists or they have high trust and offer a brief personal caveat.\n\
                          4. Keep each reply to 1 short natural text message (under 28 words). The second speaker should add a different angle or riff briefly on the first.\n\
-                         5. Never invent player names, transfer targets, scores, or facts not listed above.\n\
+                         5. Match the manager's register (on a casual hello, keep it natural without dumping unsolicited targets, loan lists, or stats). Never invent player names, transfer targets, scores, recall dates, diagnoses, or facts not listed above; if questioned, clarify honestly instead of doubling down.\n\
                          6. Return ONLY valid JSON in this exact shape: {{\"replies\": [{{\"speaker\": \"Exact Name\", \"text\": \"message\"}}]}}",
                         t.title,
                         t.topic,
@@ -375,7 +380,29 @@ pub async fn phone_send_kickchat(
             if let Ok(comp) = ai::ask(&ai, &req).await {
                 if let Some(cleaned) = clean_chat_line(&comp.text, &speaker) {
                     let ctx = request_context(&req);
-                    let grounded = ground_text(&state, &ctx, &cleaned).trim().to_string();
+                    let mut grounded = ground_text(&state, &ctx, &cleaned).trim().to_string();
+                    let temporal_fix = with_career(&state, |w, c, _| {
+                        Ok(grounding::temporal_match_issue(w, c, &ctx, &grounded))
+                    })
+                    .ok()
+                    .flatten();
+                    if let Some(correction) = temporal_fix {
+                        let retry_req = Request {
+                            system: format!("{}\n{}", req.system, correction),
+                            history: req.history.clone(),
+                            user: req.user.clone(),
+                            big: req.big,
+                        };
+                        if let Ok(retry_comp) = ai::ask(&ai, &retry_req).await {
+                            if let Some(retry_clean) = clean_chat_line(&retry_comp.text, &speaker) {
+                                let retry_ctx = request_context(&retry_req);
+                                let retry_grounded = ground_text(&state, &retry_ctx, &retry_clean).trim().to_string();
+                                if !retry_grounded.is_empty() {
+                                    grounded = retry_grounded;
+                                }
+                            }
+                        }
+                    }
                     if !grounded.is_empty() {
                         let _ = with_career(&state, |_, c, _| {
                             if let Some(t) = c.talk.phone.threads.iter_mut().find(|t| t.id == thread_id) {

@@ -4,6 +4,10 @@
 //! players around them, decides, and moves. Outcomes come from attributes,
 //! fatigue, tactics, weather and the pitch size. The engine records a replay
 //! that the 2D viewer plays back; the viewer never changes the result.
+//!
+//! Before you change anything here, read `docs/match-engine/RULES.md`
+//! (no nerfs or hidden dampers, no fixed multipliers on decisions, no dice
+//! actions, measure with the realism gates, never push to main).
 
 use super::analysis::{
     self, ActionKind, ActionRecord, DecisionAction, DecisionMoment, FrameRing, MatchAnalysis, OpenOption, PassRecord, Phase, RingSample, SetPieceRecord,
@@ -811,6 +815,27 @@ crate::knobs! {
     SUPPORT_LOOK: f32 = 1.0;
     /// Metres within which a team-mate comes to show for the carrier.
     SUPPORT_RANGE: f32 = 25.0;
+    /// Seconds before the nearest opponent can reach a carrier under which
+    /// his team-mates come to show for him at once, not after
+    /// `SUPPORT_AFTER`: the press is on its way.
+    SUPPORT_SOON: f32 = 2.5;
+    /// Building from the back, the share of the ball's distance from the
+    /// middle by which the centre-backs and holding midfielders slide
+    /// across with it, on top of the whole side's shift.
+    BUILD_SLIDE: f32 = 0.18;
+    /// Metres a second the ball covers on its way to a team-mate, for how
+    /// long he will have once it reaches him.
+    PASS_PACE: f32 = 15.0;
+    /// Seconds a receiver takes to bring the ball under control.
+    RECEIVE_CONTROL: f32 = 0.6;
+    /// Metres a second a receiver carries the ball on into open grass.
+    CARRY_PACE: f32 = 5.5;
+    /// Most metres a receiver is counted to carry it on before he is met.
+    RECEIVE_DRIFT: f32 = 10.0;
+    /// Deepest a side in possession stands, as a share of the pitch from
+    /// its own goal line (about 10 m): building from the back nobody waits
+    /// for the ball on his own goal line.
+    POSS_FLOOR: f32 = 0.1;
     /// Metres from a touchline or the byline inside which a carrier with a
     /// man on him and nowhere to go is pinned: the presser goes in and a
     /// second man comes to help.
@@ -1691,6 +1716,30 @@ impl Engine {
         (16.5 / l).max((keeper + 8.5) / l)
     }
 
+    /// How far a team-mate receiving at `at` can carry the ball on before
+    /// he is met: the open grass ahead of him, and the time between the ball
+    /// reaching him (a pass of `d` metres, then his touch) and the nearest
+    /// opponent getting there. Holding on is valued the same way, from the
+    /// grass ahead of the carrier (`HOLD_DRIFT`).
+    fn receive_drift(&self, team: usize, at: (f32, f32), d: f32) -> f32 {
+        let fwd = if team == 0 { 1.0 } else { -1.0 };
+        let ahead = (at.0 + fwd * 16.0, at.1);
+        let mut room = 16.0f32;
+        let mut first = f32::MAX;
+        for o in self.on_pitch(1 - team) {
+            let op = self.pos(o);
+            let (lane, t) = segment_distance(op, at, ahead);
+            if lane < 3.2 && t > 0.0 {
+                room = room.min(t * 16.0);
+            }
+            if self.agents[o].slot.position != GK {
+                first = first.min(self.reach_time(o, at, 1.0));
+            }
+        }
+        let free = (first - d / PASS_PACE() - RECEIVE_CONTROL()).max(0.0);
+        (room - 4.0).min(CARRY_PACE() * free).min(RECEIVE_DRIFT()).max(0.0)
+    }
+
     fn length(&self) -> f32 {
         self.cond.pitch_length
     }
@@ -2188,7 +2237,15 @@ impl Engine {
     /// Threat of having the ball at a point, for a team: rises sharply near goal.
     fn threat(&self, team: usize, p: (f32, f32)) -> f32 {
         let d = dist(p, self.goal_centre(team));
-        0.015 + 0.32 * (-d / 13.0).exp()
+        // Away from goal the worth of the ball still rises the further up
+        // it is: expected-threat grids built from real matches (Karun
+        // Singh's xT) double from a side's own box to halfway, about 0.006
+        // to 0.013. A flat floor there left a back pair nothing to gain by
+        // moving it on, so they could swap it for minutes. Near goal the
+        // curve is as before.
+        let up = (1.0 - d / 105.0).clamp(0.0, 1.0);
+        let floor = 0.006 + 0.012 * up;
+        floor + 0.32 * (-d / 13.0).exp()
     }
 
     fn pressure(&self, i: usize, radius: f32) -> f32 {
@@ -2695,7 +2752,12 @@ impl Engine {
             let rec_press_now = self.pressure_at(team, target, 2.5);
             let control = (0.75 + 0.25 * self.attr(m, |a| a.first_touch)) * (1.0 - 0.4 * rec_press_now.min(1.5)).max(0.3);
             let his_shot = if self.agents[m].slot.position == GK { 0.0 } else { self.chance_at(team, target, rec_press_now) * control };
-            let gain = self.threat(team, target).max(his_shot) + KEEP_VALUE;
+            // With room he carries it on into open grass before he is met:
+            // the pass is worth where he will have it then.
+            let drift = self.receive_drift(team, target, d);
+            let fwd = if team == 0 { 1.0 } else { -1.0 };
+            let carried = ((target.0 + fwd * drift).clamp(1.0, self.length() - 1.0), target.1);
+            let gain = self.threat(team, carried).max(his_shot) + KEEP_VALUE;
             let long = d > 30.0;
             let progress = self.to_frac(team, target.0) - frac;
             let style = if long || progress > 0.15 {
@@ -4097,6 +4159,18 @@ impl Engine {
             ry = roam * 1.5 * (self.clock * 0.17 + i as f32 * 1.1).cos();
             fx += rx;
         }
+        // Building from the back with the ball out on the other flank, the
+        // far full-back gets up level with it, an outlet for the switch,
+        // instead of hanging back on his own box.
+        // However deep the ball, the side that has it does not line up on
+        // its own goal line: the shape's slide with the ball stops short of
+        // it, so the man on the ball has someone further up to find.
+        if in_possession && pos != GK {
+            fx = fx.max(POSS_FLOOR());
+        }
+        if in_possession && ball_frac < 0.5 && matches!(pos, LB | RB) && !hold_back && (slot.y - 0.5) * (ball_yfrac - 0.5) < 0.0 && (ball_yfrac - 0.5).abs() > 0.15 {
+            fx = fx.max(ball_frac);
+        }
         if in_possession && slot.position != GK {
             if let Some(z) = b.zone {
                 fx = fx.clamp(z.x0, z.x1);
@@ -4116,7 +4190,11 @@ impl Engine {
             }
         }
         let mut fy = if in_possession {
-            0.5 + (slot.y - 0.5) * (0.8 + 0.5 * width) + (ball_yfrac - 0.5) * 0.2
+            // Building from the back the centre-backs and the holding
+            // midfielders slide across with the ball as a unit, so the far
+            // centre-back stays within a pass of his partner.
+            let slide = if ball_frac < 0.5 && matches!(pos, CB | DM) && !dropping { BUILD_SLIDE() } else { 0.0 };
+            0.5 + (slot.y - 0.5) * (0.8 + 0.5 * width) + (ball_yfrac - 0.5) * (0.2 + slide)
         } else {
             // Compactness across the pitch.
             let c = f32::from(adv.compactness);

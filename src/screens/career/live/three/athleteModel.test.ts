@@ -91,3 +91,47 @@ test("each side wears its whole kit, and a clash switch drops the pattern", () =
   const [old] = teamOutfits({ kit_primary: "#c8102e", kit_secondary: "#ffffff" } as TeamSheet, sheet("#1b3d8f", "#fff", "hoops"));
   assert.deepEqual([old.outfield.pattern, old.outfield.shorts, old.keeper.shirt], ["plain", "#ffffff", "#dda119"]);
 });
+
+test("the standing MakeHuman rig reaches the listed height for different leg and torso lengths", () => {
+  const geo = parseAthlete(meta, bin).geometry(0, -1);
+  const parts = geo.getAttribute("part");
+  const positions = geo.getAttribute("position");
+  let crown = 0;
+  for (let i = 0; i < parts.count; i++) {
+    if (parts.getX(i) === PART.skin && positions.getY(i) > positions.getY(crown)) crown = i;
+  }
+  for (const [height_cm, leg_length, torso_length] of [
+    [161, 25, 80],
+    [184, 50, 50],
+    [201, 90, 20],
+  ]) {
+    const profile = identity(7, undefined, { height_cm, leg_length, torso_length } as never, meta);
+    const rig = skeleton(meta.config);
+    const mesh = new T.SkinnedMesh(geo, new T.MeshBasicMaterial());
+    mesh.add(rig.bones[0]);
+    mesh.bind(rig);
+    fitRig(mesh, profile, false, true);
+    rig.bones[0].position.y = profile.hips * profile.scale;
+    mesh.updateMatrixWorld(true);
+    const actual = mesh.getVertexPosition(crown, new T.Vector3()).y;
+    assert.ok(Math.abs(actual - height_cm / 100) < 0.003, height_cm + " cm, got " + actual * 100);
+  }
+});
+
+test("raised laces and studs follow both feet and only appear at the closest level", () => {
+  const { geometry } = parseAthlete(meta, bin);
+  for (let level = 0; level < meta.levels.length; level++) {
+    const g = geometry(level, -1);
+    const detail = g.getAttribute("detail");
+    const bones = g.getAttribute("skinIndex");
+    const pieces = new Set<string>();
+    for (const i of g.getIndex()!.array) {
+      if (g.getAttribute("part").getX(i) !== PART.boots || detail.getY(i) < 0.2) continue;
+      const left = g.getAttribute("position").getX(i) > 0;
+      assert.equal(bones.getX(i), left ? 11 : 5);
+      assert.equal(bones.getY(i), left ? 21 : 20);
+      pieces.add([left, detail.getY(i) > 0.6].join("/"));
+    }
+    assert.equal(pieces.size, level === 0 ? 4 : 0);
+  }
+});

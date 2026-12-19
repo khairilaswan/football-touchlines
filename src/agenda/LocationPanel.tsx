@@ -7,6 +7,8 @@ import { talkKindFor } from "../npc/talkKind";
 import HoverCard from "../ui/HoverCard";
 import { EntityCardView } from "../ui/EntityCard";
 import { useGameNav } from "../ui/GameNav";
+import ChatFace from "../ui/ChatFace";
+import { openPhone } from "../phone/api";
 import { motionReduced } from "../ui/prefs";
 import type { TalkKind } from "../types";
 import { agendaApi } from "./api";
@@ -25,11 +27,20 @@ import {
 } from "./matchdayGuard";
 import {
   computeLocationParallax,
+  consumePendingLocationNotice,
   filterHereGroups,
+  formatVenueCardDetail,
   getPlaceSceneMeta,
   groupHerePeople,
   partitionPlaces,
+  subscribeLocationNotice,
 } from "./locationHelpers";
+import {
+  dismissVipArrival,
+  formatVipAlertCopy,
+  isVipArrivalDismissed,
+  reportVipArrivals,
+} from "./vipAlerts";
 import { computeWaitOptions } from "./continueLogic";
 import type {
   AgendaView,
@@ -41,6 +52,7 @@ import type {
   PlaceInfo,
   Report,
   Slot,
+  VipArrival,
   Who,
 } from "./types";
 import { COMING_SOON_PLACES, PLACE_TITLE, duration, travelDetail, whoKey } from "./types";
@@ -95,6 +107,7 @@ export default function LocationPanel({
   previewNotice,
   onPreviewAction,
   onDismissPreviewNotice,
+  onOpenPhone,
 }: {
   refresh: number;
   onChange: () => void;
@@ -106,10 +119,21 @@ export default function LocationPanel({
   previewNotice?: string | null;
   onPreviewAction?: (action: LocationPreviewAction) => void;
   onDismissPreviewNotice?: () => void;
+  /** Optional override for opening the phone (used in browser preview). */
+  onOpenPhone?: () => void;
 }) {
   const isPreview = !!previewView;
   const [liveView, setLiveView] = useState<AgendaView | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const [noteState, setNoteState] = useState<{ text: string; seq: number } | null>(null);
+  const noteSeqRef = useRef(0);
+  const setNote = (text: string | null) => {
+    if (!text) {
+      setNoteState(null);
+      return;
+    }
+    noteSeqRef.current += 1;
+    setNoteState({ text, seq: noteSeqRef.current });
+  };
   const [error, setError] = useState<string | null>(null);
   const [booking, setBooking] = useState<{ kind?: Kind; date?: string; slot?: Slot; minute?: number; urgent?: boolean; club?: number } | null>(null);
   const [meeting, setMeeting] = useState<number | null>(null);
@@ -124,6 +148,7 @@ export default function LocationPanel({
   const [report, setReport] = useState<{ title: string; report: Report } | null>(null);
   const [imgFailed, setImgFailed] = useState<Record<string, boolean>>({});
   const [parallax, setParallax] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [dismissedVips, setDismissedVips] = useState<Record<string, boolean>>({});
   const stageRef = useRef<HTMLDivElement>(null);
   const moveGuard = useMoveGuard();
   const nav = useGameNav();
@@ -132,8 +157,26 @@ export default function LocationPanel({
 
   useEffect(() => {
     if (isPreview) return;
-    agendaApi.view().then(setLiveView).catch((e) => setError(String(e)));
+    agendaApi
+      .view()
+      .then((v) => {
+        setLiveView(v);
+        reportVipArrivals(v.vip_arrivals);
+      })
+      .catch((e) => setError(String(e)));
   }, [refresh, isPreview]);
+
+  useEffect(() => {
+    if (isPreview) return;
+    const applyPayload = (payload: { message: string; view?: AgendaView; seq: number }) => {
+      if (payload.view) setLiveView(payload.view);
+      noteSeqRef.current = Math.max(noteSeqRef.current + 1, payload.seq);
+      setNoteState({ text: payload.message, seq: noteSeqRef.current });
+    };
+    const pending = consumePendingLocationNotice();
+    if (pending) applyPayload(pending);
+    return subscribeLocationNotice(applyPayload);
+  }, [isPreview]);
 
   const currentPlace = view?.now.place;
   useEffect(() => {
@@ -185,7 +228,8 @@ export default function LocationPanel({
   const canSummonHere = !n.away && !n.day_over && SUMMON_PLACES.includes(n.place);
   const eventPill = getEventPillState(view);
   const waitCtx = computeWaitOptions(view);
-  const activeNotice = isPreview ? previewNotice : note;
+  const activeNotice = isPreview ? previewNotice : noteState?.text ?? null;
+  const activeNoticeKey = isPreview ? (previewNotice ?? "none") : String(noteState?.seq ?? 0);
 
   async function run(task: () => Promise<{ message: string; view: AgendaView } | AgendaView>) {
     setError(null);
@@ -193,8 +237,10 @@ export default function LocationPanel({
       const r = await task();
       if ("active" in r) {
         setLiveView(r);
+        reportVipArrivals(r.vip_arrivals);
       } else {
         setLiveView(r.view);
+        reportVipArrivals(r.view.vip_arrivals);
         setNote(r.message);
         if (r.message) nav?.notify?.(r.message);
       }
@@ -217,10 +263,6 @@ export default function LocationPanel({
   const goTo = (info: PlaceInfo) => {
     const p = info.place;
     if (p === n.place || COMING_SOON_PLACES.includes(p)) return;
-    if (isPreview) {
-      onPreviewAction?.({ kind: "go", place: p });
-      return;
-    }
     const matchRisk = evaluateMoveRisk(view, info);
     moveGuard.guard({
       question: `Go to ${p === "town" || p === "home" ? PLACE_TITLE[p].toLowerCase() : `the ${PLACE_TITLE[p].toLowerCase()}`}?`,
@@ -229,7 +271,13 @@ export default function LocationPanel({
       inPerson: view.in_person,
       matchRisk,
       onGoToMatch,
-      run: () => run(() => agendaApi.go(p)),
+      run: () => {
+        if (isPreview) {
+          onPreviewAction?.({ kind: "go", place: p });
+          return;
+        }
+        return run(() => agendaApi.go(p));
+      },
     });
   };
 
@@ -322,15 +370,7 @@ export default function LocationPanel({
     const p = info.place;
     const soon = COMING_SOON_PLACES.includes(p);
     const isHere = p === n.place;
-    const detailText = soon
-      ? "Coming soon"
-      : info.people > 0 && !isHere
-        ? `${info.people} ${info.people === 1 ? "person" : "people"}`
-        : info.status_hint
-          ? info.status_hint
-          : isHere
-            ? null
-            : "Quiet";
+    const detailText = formatVenueCardDetail(info, isHere, soon);
 
     return (
       <button
@@ -441,7 +481,7 @@ export default function LocationPanel({
       </section>
 
       {activeNotice && (
-        <div className="notice spread" role="status">
+        <div key={activeNoticeKey} className="notice spread pop-in" role="status">
           <span>{activeNotice}</span>
           <button
             type="button"
@@ -452,6 +492,85 @@ export default function LocationPanel({
           </button>
         </div>
       )}
+      {(view.vip_arrivals ?? [])
+        .filter((vip) => !dismissedVips[vip.id] && !isVipArrivalDismissed(vip.id))
+        .map((vip: VipArrival) => {
+          const copy = formatVipAlertCopy(vip);
+          const talk = talkKindFor(vip.who);
+          const targetPlace = view.places.find((pl) => pl.place === vip.place);
+          const personHere = view.here.find((p) => whoKey(p.who) === whoKey(vip.who));
+          return (
+            <div key={vip.id} className="vip-arrival-banner pop-in" role="status" aria-label={`VIP arrival: ${vip.name}`}>
+              <ChatFace who={vip.who} name={vip.name} size={40} reaction={null} link={false} />
+              <div className="vip-arrival-body">
+                <div className="vip-arrival-kicker">
+                  <span className="vip-arrival-badge">VIP Arrival</span>
+                  <span>{copy.title}</span>
+                </div>
+                <p className="vip-arrival-text">{copy.body}</p>
+              </div>
+              <div className="vip-arrival-actions">
+                {vip.same_place && talk ? (
+                  <button
+                    type="button"
+                    className="small"
+                    onClick={() => {
+                      if (isPreview) {
+                        const fallbackPerson: PersonHere = personHere ?? {
+                          who: vip.who,
+                          name: vip.name,
+                          role: vip.role,
+                          short_role: vip.role,
+                          group: "Visitors at the training ground",
+                          group_order: 0,
+                          doing: vip.doing,
+                          injured: false,
+                          walk_in: true,
+                          spoken: false,
+                        };
+                        onPreviewAction?.({ kind: "talk", person: fallbackPerson });
+                      } else {
+                        setChat(talk);
+                      }
+                    }}
+                  >
+                    {copy.primaryActionLabel}
+                  </button>
+                ) : targetPlace && targetPlace.place !== n.place ? (
+                  <button type="button" className="small" onClick={() => goTo(targetPlace)}>
+                    {copy.primaryActionLabel}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() =>
+                    onOpenPhone
+                      ? onOpenPhone()
+                      : openPhone(
+                          vip.phone_sender_who
+                            ? { app: "kickchat", dmWho: vip.phone_sender_who }
+                            : { app: "kickchat" },
+                        )
+                  }
+                >
+                  Open Phone
+                </button>
+                <button
+                  type="button"
+                  className="link small"
+                  aria-label={`Dismiss ${vip.name} arrival alert`}
+                  onClick={() => {
+                    dismissVipArrival(vip.id);
+                    setDismissedVips((prev) => ({ ...prev, [vip.id]: true }));
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          );
+        })}
       {error && <p className="error small">{error}</p>}
 
       {/* 2. TWO-COLUMN COMMAND DECK: WHERE TO GO + TODAY */}
@@ -756,9 +875,7 @@ export default function LocationPanel({
                 const talk = talkKindFor(person.who);
                 return (
                   <div key={whoKey(person.who)} className="loc-spotlight-card">
-                    <span className="loc-person-avatar is-walk-in" aria-hidden="true">
-                      {initialsOf(person.name)}
-                    </span>
+                    <ChatFace who={person.who} name={person.name} size={34} reaction={null} link={false} />
                     <div className="loc-person-main">
                       <div className="loc-person-title-line">
                         <button
@@ -949,13 +1066,6 @@ export default function LocationPanel({
   );
 }
 
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
-}
-
 function LocationPersonRow({
   person,
   isPreview,
@@ -971,7 +1081,6 @@ function LocationPersonRow({
 }) {
   const { name, role, short_role, doing, injured, walk_in, spoken, who } = person;
   const talk = talkKindFor(who);
-  const avatarTone = walk_in ? "is-walk-in" : who.kind === "player" ? "is-player" : "is-staff";
 
   const nameButton = (
     <button
@@ -986,9 +1095,7 @@ function LocationPersonRow({
 
   return (
     <li className={`loc-person-row ${walk_in ? "is-walk-in" : ""} ${spoken ? "is-spoken" : ""}`}>
-      <span className={`loc-person-avatar ${avatarTone}`} aria-hidden="true">
-        {initialsOf(name)}
-      </span>
+      <ChatFace who={who} name={name} size={34} reaction={null} link={false} />
       <div className="loc-person-main">
         <div className="loc-person-title-line">
           {isPreview ? (

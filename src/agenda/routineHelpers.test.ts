@@ -463,4 +463,24 @@ test("Idea 1 venue display computes primary day venues and shows exception micro
   assert.equal(formatDateRangeLabel("2026-03-28", "2026-04-03"), "28 Mar – 3 Apr 2026");
 });
 
-
+test("computeMicrocycleDays sets rest_day=true on any planned non-match day with zero active player sessions", () => {
+  const allRestSunday = HOURLY_PRESETS.standard.map((row, idx) =>
+    idx === 6 ? row.map(() => "rest" as const) : row,
+  );
+  const days = computeMicrocycleDays({
+    startDate: "2026-07-06", // Monday
+    daysCount: 7,
+    matches: {}, // No matches at all (so no +2MD trigger)
+    schedule: STANDARD_SCHEDULE,
+    hourly: allRestSunday,
+    intensity: "normal",
+    rules: DEFAULT_TRAINING_RULES,
+    dailyBlocks: DEFAULT_DAILY_BLOCKS,
+    sessionLoads: SESSION_LOAD_MAP,
+  });
+  const sunday = days.find((d) => d.date === "2026-07-12")!;
+  assert.equal(sunday.rest_day, true);
+  assert.equal(sunday.venue, "Rest Day");
+  const monday = days.find((d) => d.date === "2026-07-06")!;
+  assert.equal(monday.rest_day, false);
+});

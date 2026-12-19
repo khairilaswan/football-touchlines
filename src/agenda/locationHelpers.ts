@@ -1,4 +1,4 @@
-import type { PersonHere, Place, PlaceInfo } from "./types";
+import type { AgendaView, PersonHere, Place, PlaceInfo } from "./types";
 
 export interface PlaceSceneMeta {
   img: string;
@@ -99,6 +99,86 @@ export function partitionPlaces(
   return { corePlaces, quietVenues };
 }
 
+/**
+ * Formats the subtitle detail shown on a Location venue card.
+ * Keeps people counts visible even on the current venue card so headcounts
+ * never appear to jump to another venue when the manager travels.
+ */
+export function formatVenueCardDetail(info: PlaceInfo, isHere: boolean, isSoon: boolean): string {
+  if (isSoon) return "Coming soon";
+  if (info.people > 0) {
+    const countLabel = `${info.people} ${info.people === 1 ? "person" : "people"}`;
+    return isHere ? `${countLabel} here with you` : countLabel;
+  }
+  if (info.status_hint) return info.status_hint;
+  return isHere ? "Quiet here" : "Quiet";
+}
+
+/**
+ * Pure mirror of the core away-trip squad presence rule:
+ * ensures the travelling squad is in at most one venue ("hotel" or "stadium")
+ * at any minute on an away trip, never duplicated across both.
+ */
+export function resolveAwayMatchdaySquadPlace(params: {
+  matchTodayInAwayTown: boolean;
+  matchFinished: boolean;
+  atMatch: boolean;
+  kickoffMinute: number;
+  currentMinute: number;
+  awayMatchTomorrow: boolean;
+}): "hotel" | "stadium" | null {
+  if (params.matchTodayInAwayTown) {
+    if (params.atMatch) return "stadium";
+    const arriveStadium = Math.max(0, params.kickoffMinute - 120);
+    const leaveStadium = params.kickoffMinute + 150;
+    if (params.matchFinished && params.currentMinute >= leaveStadium) return "hotel";
+    return params.currentMinute >= arriveStadium ? "stadium" : "hotel";
+  }
+  if (params.awayMatchTomorrow) return "hotel";
+  return null;
+}
+
+export interface LocationNoticePayload {
+  message: string;
+  view?: AgendaView;
+  seq: number;
+}
+
+let pendingLocationNotice: LocationNoticePayload | null = null;
+let locationNoticeSeq = 0;
+const locationNoticeListeners = new Set<(payload: LocationNoticePayload) => void>();
+
+/**
+ * Publishes a travel/location notice from top-bar quick travel so LocationPanel
+ * displays it immediately—whether it is already mounted or mounts right after
+ * switching to the Location screen.
+ */
+export function publishLocationNotice(message: string, view?: AgendaView): LocationNoticePayload {
+  const payload: LocationNoticePayload = { message, view, seq: ++locationNoticeSeq };
+  if (locationNoticeListeners.size > 0) {
+    pendingLocationNotice = null;
+    locationNoticeListeners.forEach((fn) => fn(payload));
+  } else {
+    pendingLocationNotice = payload;
+  }
+  return payload;
+}
+
+/** Reads and clears any pending travel notice when LocationPanel mounts. */
+export function consumePendingLocationNotice(): LocationNoticePayload | null {
+  const next = pendingLocationNotice;
+  pendingLocationNotice = null;
+  return next;
+}
+
+/** Subscribes to live travel notices while LocationPanel is mounted. */
+export function subscribeLocationNotice(fn: (payload: LocationNoticePayload) => void): () => void {
+  locationNoticeListeners.add(fn);
+  return () => {
+    locationNoticeListeners.delete(fn);
+  };
+}
+
 export interface HereGroup {
   group: string;
   order: number;
@@ -138,4 +218,62 @@ export function filterHereGroups(groups: HereGroup[], selectedGroup: string, que
         : g.people,
     }))
     .filter((g) => g.people.length > 0);
+}
+
+/**
+ * Pure mirror of the core Option A owner training-ground rule:
+ * the owner only visits the training ground to watch training when a real squad
+ * training block is active (with a 15-minute pre-session arrival window), never
+ * on rest days or matchdays—falling back to the club office instead.
+ */
+export function resolveOwnerVisitPlace(params: {
+  isRestDay: boolean;
+  isMatchDay: boolean;
+  minute: number;
+  activeTrainingBlocks: [number, number][];
+  interference: number;
+  wantsTrainingVisit: boolean;
+}): { place: "training_ground" | "office"; doing: string; until: number } {
+  if (!params.isRestDay && !params.isMatchDay && params.interference >= 65 && params.wantsTrainingVisit) {
+    const active = params.activeTrainingBlocks.find(
+      ([start, end]) => params.minute >= Math.max(0, start - 15) && params.minute < end,
+    );
+    if (active) {
+      return {
+        place: "training_ground",
+        doing: "Watching training closely",
+        until: active[1],
+      };
+    }
+  }
+  return {
+    place: "office",
+    doing: "Visiting the club office",
+    until: 17 * 60 + 30,
+  };
+}
+
+/** Pure mirror of the core rest-day coaching staff activity rule. */
+export function resolveCoachActivityLabel(params: {
+  isRestDay: boolean;
+  role: "assistant" | "set_piece" | "goalkeeper" | "coach";
+  activeSessionName: string | null;
+}): string {
+  if (params.isRestDay) {
+    switch (params.role) {
+      case "set_piece":
+        return "Studying opponent set pieces (rest day)";
+      case "goalkeeper":
+        return "Reviewing goalkeeper footage (rest day)";
+      case "assistant":
+        return "Planning upcoming sessions (rest day)";
+      default:
+        return "Reviewing footage & planning sessions (rest day)";
+    }
+  }
+  if (params.activeSessionName) {
+    const clean = params.activeSessionName.trim().toLowerCase();
+    return clean.endsWith("session") ? `Running ${clean}` : `Running ${clean} session`;
+  }
+  return "On the training pitch";
 }

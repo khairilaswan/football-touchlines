@@ -500,22 +500,22 @@ fn life_posts(world: &World, career: &mut Career) {
         let (kind, base, importance, preset, scene) = match a.a {
             Activity::NightOut if note.contains("late in") => continue,
             Activity::NightOut if note.contains("row with") => continue,
-            Activity::NightOut if note.contains("papers") => (K::Leak, 0.0, 7, "portrait", "leaving a nightclub at night, paparazzi flash, city street"),
+            Activity::NightOut if note.contains("papers") => (K::Leak, 0.0, 7, "candid", "a paparazzi photo taken from across a city street at night, walking out of a nightclub door, squinting into the camera flash, coat over one arm"),
             // Professionals keep nights out off social media.
             Activity::NightOut => (
                 K::NightOut,
                 tune::rate::NIGHT_OUT() * (1.2 - super::f(t.professionalism)),
                 4,
-                "portrait",
-                "a selfie with teammates at a restaurant in the city at night, warm lights",
+                "candid",
+                "a phone selfie held at arm's length with teammates crowding into the frame at a restaurant table in the city at night, plates and glasses, warm lights",
             ),
-            Activity::Social => (K::Social, tune::rate::SOCIAL(), 3, "portrait", "a relaxed group photo with teammates, casual clothes"),
-            Activity::Charity => (K::Charity, tune::rate::CHARITY(), 6, "portrait", "smiling with children at a community event, wearing a club tracksuit"),
-            Activity::Gym => (K::Training, tune::rate::GYM(), 2, "pose", "a gym selfie after a workout, training kit, weights in the background"),
-            Activity::ExtraTraining => (K::Training, tune::rate::EXTRA_TRAINING(), 3, "action", "alone on the training pitch at dusk with a bag of balls"),
-            Activity::Family => (K::Family, tune::rate::FAMILY(), 2, "portrait", "at home with family, cosy living room, candid"),
-            Activity::Hobby => (K::Hobby, tune::rate::HOBBY(), 2, "portrait", "relaxing at home with a game controller"),
-            Activity::Media => (K::Media, tune::rate::MEDIA(), 4, "portrait", "in a podcast studio with microphones"),
+            Activity::Social => (K::Social, tune::rate::SOCIAL(), 3, "candid", "a relaxed group photo with teammates standing together outdoors, arms round shoulders, laughing, casual clothes"),
+            Activity::Charity => (K::Charity, tune::rate::CHARITY(), 6, "candid_training", "crouching down to high-five children at a community football event on an artificial pitch, smiling, bright daylight"),
+            Activity::Gym => (K::Training, tune::rate::GYM(), 2, "candid_training", "a mirror selfie in the club gym after a workout, phone in one hand, slightly out of breath, racks of weights behind"),
+            Activity::ExtraTraining => (K::Training, tune::rate::EXTRA_TRAINING(), 3, "candid_training", "wide shot from behind the goal, striking a ball alone on an empty training pitch at dusk, a bag of balls at his feet, long shadows"),
+            Activity::Family => (K::Family, tune::rate::FAMILY(), 2, "candid", "sitting on the sofa at home laughing with family, a cosy living room, warm lamp light"),
+            Activity::Hobby => (K::Hobby, tune::rate::HOBBY(), 2, "candid", "leaning forward on a sofa holding a game controller, eyes on the television, in a hoodie, a warm living room at night"),
+            Activity::Media => (K::Media, tune::rate::MEDIA(), 4, "candid", "seated at a podcast desk mid-conversation, leaning towards a microphone and gesturing with one hand, headphones on, studio lights"),
             Activity::Leisure => match crate::talk::life::pastime_of(&a.note) {
                 Some(pt) => {
                     let kind = match pt.post {
@@ -526,15 +526,15 @@ fn life_posts(world: &World, career: &mut Career) {
                         "status" => K::Status,
                         _ => K::Hobby,
                     };
-                    (kind, tune::rate::LEISURE(), 3, "portrait", pt.scene)
+                    (kind, tune::rate::LEISURE(), 3, "candid", pt.scene)
                 }
                 None => continue,
             },
-            Activity::Personal if note.contains("father") => (K::Baby, 1.0, 9, "portrait", "holding a newborn baby in a hospital, emotional, soft light"),
+            Activity::Personal if note.contains("father") => (K::Baby, 1.0, 9, "candid", "cradling a newborn baby in both arms in a hospital room, looking down at the baby, emotional, soft window light"),
             Activity::Personal
                 if note.contains("hurt") || note.contains("strain") || note.contains("knock") || note.contains("ankle") || note.contains("slipped") =>
             {
-                (K::Injury, tune::rate::INJURY(), 5, "portrait", "in the treatment room with ice on the injury")
+                (K::Injury, tune::rate::INJURY(), 5, "candid_training", "sitting on a physio table in the club treatment room with an ice pack strapped to the injury, looking at it")
             }
             _ => continue,
         };
@@ -561,7 +561,7 @@ fn life_posts(world: &World, career: &mut Career) {
                 .topic(format!("{} pictured leaving a nightclub in the early hours", p.person.full_name()))
                 .at(minute + 120)
                 .tag(Author::Player(id))
-                .photo(Author::Player(id), "portrait", scene);
+                .photo(Author::Player(id), "candid", scene);
             publish(world, career, d);
             continue;
         }
@@ -631,7 +631,7 @@ fn state_posts(world: &World, career: &mut Career) {
                     "Home is where the heart is 💭",
                     "Counting the days until I see my family again.",
                 ],
-                "looking out of a rainy window, thoughtful",
+                "sitting by a rainy window at home, chin on one hand, looking out, thoughtful",
             ),
             S::Frustrated => (
                 K::Cryptic,
@@ -676,7 +676,7 @@ fn state_posts(world: &World, career: &mut Career) {
                 } else {
                     &["Feeling good. Keep working.", "Enjoying my football right now.", "Good week of training. Ready for the weekend."]
                 },
-                "on the training pitch smiling, sunny day",
+                "jogging across the training pitch with a big smile, a ball under one arm, sunny day",
             ),
             S::Burnout => (K::Cryptic, Tone::Sad, 4, &["Body says rest. Mind says go. 😮‍💨", "Need a few days to recharge.", "Running on empty lately."], ""),
             S::FearOfInjury => (
@@ -688,7 +688,7 @@ fn state_posts(world: &World, career: &mut Career) {
                     "Still a bit nervous, but happy to be back 🙏",
                     "Long road. Not there yet but getting closer.",
                 ],
-                "back on the training pitch after injury",
+                "back on the training pitch after injury, carefully passing a ball with the inside of his foot, a physio watching",
             ),
             S::Feud => {
                 // Unfollows: the fans notice.
@@ -711,7 +711,9 @@ fn state_posts(world: &World, career: &mut Career) {
             .at(minute)
             .hint(e.kind);
         if !scene.is_empty() {
-            d = d.photo(Author::Player(id), "portrait", scene);
+            // Moments on the training pitch are in training wear; the rest in their own clothes.
+            let kind = if scene.contains("training pitch") { "candid_training" } else { "candid" };
+            d = d.photo(Author::Player(id), kind, scene);
         }
         publish(world, career, d);
         // Wanting out: he likes a bigger club's post.
@@ -806,7 +808,7 @@ fn news_posts(world: &World, career: &mut Career) {
                             .topic(format!("{club_name} sign {}", p.person.full_name()))
                             .at(12 * 60)
                             .tag(Author::Player(pid))
-                            .photo(Author::Player(pid), "pose", format!("unveiled as a new signing, holding up the {club_name} shirt, stadium background"));
+                            .photo(Author::Player(pid), "signing", format!("unveiled as a new signing, holding up the {club_name} shirt, stadium background"));
                         if manages {
                             d = d.draft();
                         }
@@ -1080,11 +1082,12 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
         let text = fill(match_template(kind, st, ctx, &mut rng), &[("score", score.clone()), ("club", names(club))]);
         let scene = match kind {
             K::Goal if ctx.res == Res::Win => "celebrating a goal in front of the fans, arms wide",
-            K::Goal => "jogging back to the centre circle after scoring, focused",
-            K::GreatGame => "applauding the fans after the final whistle",
-            _ => "walking off the pitch, head down, after the final whistle",
+            K::Goal => "jogging back to the centre circle after scoring, focused, pointing to teammates",
+            K::GreatGame => "a wide shot on the pitch after the final whistle, clapping his hands above his head towards the fans in the stands",
+            _ => "walking off the pitch after the final whistle, head down, hands on hips, the stands behind",
         };
-        let preset = if kind == K::BadGame || ctx.res != Res::Win { "portrait" } else { "celebration" };
+        // Only a winning goal is a celebration; the rest are taken on the pitch as they happen.
+        let preset = if kind == K::Goal && ctx.res == Res::Win { "celebration" } else { "candid_kit" };
         let topic = match kind {
             K::Goal if l.goals >= 3 => format!("{} scored a hat-trick in {score}", p.person.full_name()),
             K::Goal => format!("{} scored in {score}", p.person.full_name()),

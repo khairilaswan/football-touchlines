@@ -623,6 +623,51 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
     Some(Prompt { prompt: final_prompt, negative: negative.into(), width: p.width, height: p.height, seed })
 }
 
+/// Kickfeed photo kinds that start from the scene, not a studio shot:
+/// `candid` (off the pitch, in their own clothes), `candid_kit` (at a match,
+/// in the club's kit) and `candid_training` (in club training wear).
+pub fn is_candid(kind: &str) -> bool {
+    matches!(kind, "candid" | "candid_kit" | "candid_training")
+}
+
+/// Medium shot, a little wider than tall: room for a pose and a place.
+const CANDID: (u32, u32) = (1152, 896);
+
+/// A social media photo built from the scene first. Models give the most
+/// weight to the start of a prompt, so the place, the action and the
+/// framing lead, and the person and their clothes follow; nothing pins the
+/// pose to the camera or the outfit to a match shirt in a living room.
+pub fn candid_prompt(world: &World, career: Option<&Career>, target: Target, kind: &str, scene: &str, variation: u32) -> Option<Prompt> {
+    let l = look(world, career, target)?;
+    let is_gk = l.position == Some(Position::GK);
+    let player = matches!(target, Target::Player(_));
+    let kit = l.club.and_then(|c| world.club(c)).map(|c| if is_gk { words_of_kit(&crate::career::kit_design::keeper(c)) } else { words_of_kit(&c.home_kit) });
+    let colours = club_colours_words(world, l.club);
+    let in_colours = |what: &str| colours.as_ref().map(|k| format!("wearing a {k} {what}")).unwrap_or_else(|| format!("wearing a club {what}"));
+    let outfit = match kind {
+        "candid_kit" if player => {
+            kit.as_ref().map(|k| format!("wearing a {k} {}", if is_gk { "goalkeeper kit" } else { "football kit" })).unwrap_or_else(|| "in football kit".into())
+        }
+        "candid_kit" => in_colours("club jacket"),
+        "candid_training" if player => in_colours("training top"),
+        "candid_training" => in_colours("club tracksuit"),
+        _ if player => "in their own casual clothes, not football kit".into(),
+        _ if l.is_board => "in smart clothes".into(),
+        _ => "in smart casual clothes".into(),
+    };
+    let scene = scene.trim().trim_end_matches('.');
+    let mut chars = scene.chars();
+    let scene = chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+    let who = l.words;
+    let style = style("photo");
+    let text = format!(
+        "{scene}. Candid medium shot of {who}, {outfit}, caught naturally in the moment, a relaxed natural pose, not posing for the camera and not a studio portrait. {}.",
+        style.words
+    );
+    let seed = ((l.seed ^ (l.seed >> 32)) as u32).wrapping_add(variation.wrapping_mul(7919));
+    Some(Prompt { prompt: text, negative: format!("{NEGATIVE}, studio backdrop, plain background, passport photo"), width: CANDID.0, height: CANDID.1, seed })
+}
+
 // --------------------------------------------------------------- brand
 
 /// Where a logo goes: on a kit the game draws, or in a scene.
@@ -1010,6 +1055,25 @@ pub fn new_id(created_ms: u128, salt: &str) -> String {
 mod tests {
     use super::*;
     use crate::{generate, Pack};
+
+    #[test]
+    fn candid_feed_photos_lead_with_the_scene() {
+        let world = generate(&Pack::england(), 7);
+        let club = &world.clubs[0];
+        let player = Target::Player(world.squad(club.id).next().unwrap().id);
+        let scene = "leaning forward on a sofa holding a game controller, a warm living room";
+        let pr = candid_prompt(&world, None, player, "candid", scene, 0).unwrap();
+        assert!(pr.prompt.starts_with("Leaning forward on a sofa"), "{}", pr.prompt);
+        assert!(pr.prompt.contains("casual clothes"), "{}", pr.prompt);
+        assert!(!pr.prompt.contains("football shirt") && !pr.prompt.contains("facing the camera"), "{}", pr.prompt);
+        assert!(pr.negative.contains("studio backdrop"));
+        assert!(pr.width > pr.height, "a medium shot, not a tall headshot");
+        let kit = candid_prompt(&world, None, player, "candid_kit", "walking off the pitch", 0).unwrap();
+        assert!(kit.prompt.contains(" kit,"), "{}", kit.prompt);
+        let staff = Target::Staff(world.club_staff(club.id).next().unwrap().id);
+        assert!(candid_prompt(&world, None, staff, "candid_training", "on the training pitch", 0).unwrap().prompt.contains("tracksuit"));
+        assert!(is_candid("candid_kit") && !is_candid("portrait"));
+    }
 
     #[test]
     fn every_preset_has_a_prompt() {

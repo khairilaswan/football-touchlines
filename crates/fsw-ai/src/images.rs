@@ -603,11 +603,22 @@ impl LocalImages {
     /// another downloaded model also uses (the shared text encoder and VAE
     /// of the Qwen builds) stay.
     pub fn remove(&self, cat: &ImageCatalogue, m: &ImageModel) -> std::io::Result<u64> {
-        let shared: std::collections::HashSet<&str> =
-            cat.models.iter().filter(|o| o.id != m.id && self.installed(o)).flat_map(|o| o.files.iter().map(|f| f.file.as_str())).collect();
+        // A sibling still needs the shared files once any file of its own
+        // (one this model doesn't use) is on disk, whole or part-downloaded:
+        // a build that is still downloading counts, not only a finished one.
+        // Shared files alone don't count: they are what is being cleared.
+        let mine: std::collections::HashSet<&str> = m.files.iter().map(|f| f.file.as_str()).collect();
+        let keeps = |o: &ImageModel| {
+            o.id != m.id
+                && o.files.iter().filter(|f| !mine.contains(f.file.as_str())).any(|f| {
+                    let path = self.file_path(f);
+                    path.exists() || path.with_extension("part").exists()
+                })
+        };
+        let shared: std::collections::HashSet<&str> = cat.models.iter().filter(|o| keeps(o)).flat_map(|o| o.files.iter().map(|f| f.file.as_str())).collect();
         let mut freed = 0;
         let others_fast: std::collections::HashSet<&str> =
-            cat.models.iter().filter(|o| o.id != m.id && self.installed(o)).filter_map(|o| o.lightning.as_ref().map(|l| l.file.file.as_str())).collect();
+            cat.models.iter().filter(|o| keeps(o)).filter_map(|o| o.lightning.as_ref().map(|l| l.file.file.as_str())).collect();
         let fast = m.lightning.iter().map(|l| &l.file).filter(|f| !others_fast.contains(f.file.as_str()));
         for f in m.files.iter().filter(|f| !shared.contains(f.file.as_str())).chain(fast) {
             let path = self.file_path(f);
@@ -1272,6 +1283,11 @@ pub struct SdServer {
     port: Option<u16>,
     fingerprint: Option<String>,
     model_id: Option<String>,
+    /// A drawing was sent and its answer never read: the render was
+    /// cancelled (its future dropped) while the server kept drawing. The
+    /// server is restarted before it is used again, so a new job doesn't
+    /// queue behind the cancelled one or fight it for graphics memory.
+    abandoned: bool,
 }
 
 impl SdServer {
@@ -1305,6 +1321,18 @@ impl SdServer {
         self.port = None;
         self.fingerprint = None;
         self.model_id = None;
+        self.abandoned = false;
+    }
+
+    /// Stops the server if a cancelled drawing may still be running on it
+    /// (frees the graphics memory now). True when it was stopped.
+    pub async fn stop_if_abandoned(&mut self) -> bool {
+        if self.abandoned {
+            self.stop().await;
+            true
+        } else {
+            false
+        }
     }
 
     /// Tries to draw using a warm `sd-server` instance.
@@ -1333,6 +1361,7 @@ impl SdServer {
             m.id, job.tune.vae_tiling, shift, job.tune.threads
         );
 
+        self.stop_if_abandoned().await;
         let port = if self.running() && self.fingerprint.as_deref() == Some(fp.as_str()) {
             self.port.unwrap()
         } else {
@@ -1439,6 +1468,8 @@ impl SdServer {
         }
         let size = format!("{w}x{h}");
 
+        // Cleared once the answer is in: still set means the render was dropped.
+        self.abandoned = true;
         let resp = if job.refs.is_empty() {
             let mut body = json!({
                 "prompt": prompt,
@@ -1481,9 +1512,13 @@ impl SdServer {
                 return Err(None);
             }
         };
+        // The server has answered: nothing is left running on it.
+        self.abandoned = false;
         let status = resp.status();
         if status.as_u16() == 404 || status.as_u16() == 405 || status.as_u16() == 501 {
-            // Older sd-server without this endpoint: fall back cleanly to sd-cli.
+            // Older sd-server without this endpoint: stop it so it doesn't
+            // hold graphics memory while sd-cli draws, then fall back.
+            self.stop().await;
             return Err(None);
         }
         let v: serde_json::Value = resp.json().await.map_err(|_| None)?;
@@ -2114,6 +2149,20 @@ while [ $# -gt 0 ]; do [ \"$1\" = -o ] && printf png > \"$2\"; shift; done\n";
         assert!(!local.installed(a) && local.installed(b), "the shared encoder and VAE stay for the other build");
         local.remove(&cat, b).unwrap();
         assert!(!local.has_files(a) && !local.has_files(b));
+        // A build still downloading keeps the shared files it already has.
+        for f in a.files.iter().chain(b.files.iter()) {
+            std::fs::write(local.file_path(f), b"x").unwrap();
+        }
+        let only_b: Vec<&ModelFile> = b.files.iter().filter(|f| !a.files.iter().any(|x| x.file == f.file)).collect();
+        assert!(!only_b.is_empty());
+        for f in &only_b {
+            let path = local.file_path(f);
+            std::fs::rename(&path, path.with_extension("part")).unwrap();
+        }
+        assert!(!local.installed(b) && local.has_files(b));
+        local.remove(&cat, a).unwrap();
+        let shared: Vec<&ModelFile> = a.files.iter().filter(|f| b.files.iter().any(|x| x.file == f.file)).collect();
+        assert!(!shared.is_empty() && shared.iter().all(|f| local.file_path(f).exists()), "b's download still needs the shared files");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

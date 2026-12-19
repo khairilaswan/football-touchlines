@@ -341,6 +341,22 @@ export interface DayCell {
   match_kickoff?: number | null;
 }
 
+export interface VipArrival {
+  id: string;
+  who: Who;
+  name: string;
+  role: string;
+  place: Place;
+  place_title: string;
+  doing: string;
+  same_place: boolean;
+  headline: string;
+  minute: number;
+  clock?: string;
+  phone_sender?: string;
+  phone_sender_who?: Who | null;
+}
+
 export interface AgendaView {
   active: boolean;
   now: Now;
@@ -384,6 +400,8 @@ export interface AgendaView {
   match_today?: TodayMatchInfo | null;
   /** True when watching a training/youth session is relevant for the user's seat at this location. */
   can_watch?: boolean;
+  /** Significant VIPs (e.g. club owner) who arrived on campus today. */
+  vip_arrivals?: VipArrival[];
 }
 
 export interface TimeOption {

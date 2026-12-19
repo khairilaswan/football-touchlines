@@ -7,6 +7,9 @@
 //! matches gives one report, and [`RealismReport::gates`] compares the
 //! averages with the real-world bands. The Match lab, the `realism`
 //! example and the gate tests all use this.
+//!
+//! The bands are real football. Never widen one, drop a gate or change a
+//! measurement to make a gate pass; see `docs/match-engine/RULES.md`.
 
 use super::{MatchOutcome, TeamSheet};
 use crate::model::Position;

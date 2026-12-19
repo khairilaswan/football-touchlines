@@ -1,6 +1,8 @@
 import type { LocationPreviewAction } from "../agenda/LocationPanel";
-import type { AgendaView, Candidate, EntryView, PersonHere, Place, PlaceInfo, Report } from "../agenda/types";
+import type { AgendaView, Candidate, EntryView, PersonHere, Place, PlaceInfo, Report, VipArrival } from "../agenda/types";
 import { PLACE_TITLE, clockOf, whoKey } from "../agenda/types";
+import { resolveCoachActivityLabel, resolveOwnerVisitPlace } from "../agenda/locationHelpers";
+import { isSignificantVip } from "../agenda/vipAlerts";
 
 export interface LocationPreviewBundle {
   view: AgendaView;
@@ -280,10 +282,112 @@ function slotForMinute(minute: number): "morning" | "afternoon" | "evening" {
 
 export interface LocationPreviewState extends LocationPreviewBundle {
   roster: RosterEntry[];
+  restDay: boolean;
 }
 
-export function createInitialLocationPreviewState(): LocationPreviewState {
-  const roster = INITIAL_ROSTER.map((r) => ({ ...r, person: { ...r.person } }));
+const PREVIEW_TRAINING_BLOCKS: [number, number][] = [[9 * 60 + 30, 11 * 60 + 30]];
+
+function buildDynamicRoster(baseRoster: RosterEntry[], minute: number, restDay: boolean): RosterEntry[] {
+  const entries: RosterEntry[] = baseRoster.map((r) => {
+    if (r.person.who.kind === "staff" && r.person.who.id === 102) {
+      const activeSession =
+        !restDay && minute >= 9 * 60 + 30 && minute < 11 * 60 + 30
+          ? "Morning tactical session"
+          : !restDay
+            ? "Recovery rondo"
+            : null;
+      return {
+        ...r,
+        person: {
+          ...r.person,
+          doing: resolveCoachActivityLabel({
+            isRestDay: restDay,
+            role: "assistant",
+            activeSessionName: activeSession,
+          }),
+        },
+      };
+    }
+    return r;
+  });
+
+  // Club owner arrives on campus from 09:15 onwards:
+  // Option A: Training Ground ("Watching training closely") ONLY when a training session is active and not a rest day;
+  // otherwise routed to the Club Office ("Visiting the club office").
+  if (minute >= 9 * 60 + 15 && minute < 17 * 60 + 30) {
+    const ownerVisit = resolveOwnerVisitPlace({
+      isRestDay: restDay,
+      isMatchDay: false,
+      minute,
+      activeTrainingBlocks: PREVIEW_TRAINING_BLOCKS,
+      interference: 82,
+      wantsTrainingVisit: true,
+    });
+    const ownerPerson: PersonHere = {
+      who: { kind: "owner", id: 1 },
+      name: "Todd Boehly",
+      role: "Club owner",
+      short_role: "Club owner",
+      group: ownerVisit.place === "training_ground" ? "Visitors at the training ground" : "Club leadership",
+      group_order: 0,
+      doing: ownerVisit.doing,
+      injured: false,
+      walk_in: true,
+      spoken: false,
+    };
+    const alreadyIdx = entries.findIndex((e) => e.person.who.kind === "owner" && e.person.who.id === 1);
+    if (alreadyIdx >= 0) {
+      entries[alreadyIdx] = {
+        ...entries[alreadyIdx],
+        place: ownerVisit.place,
+        person: { ...ownerPerson, spoken: entries[alreadyIdx].person.spoken },
+      };
+    } else {
+      entries.unshift({ place: ownerVisit.place, person: ownerPerson });
+    }
+  }
+  return entries;
+}
+
+function buildVipArrivals(
+  roster: RosterEntry[],
+  currentPlace: Place,
+  date: string,
+  minute: number,
+): VipArrival[] {
+  const out: VipArrival[] = [];
+  for (const r of roster) {
+    if (!r.place) continue;
+    if (!isSignificantVip(r.person.who, r.person.role, r.place)) continue;
+    const samePlace = r.place === currentPlace;
+    const placeTitle = PLACE_TITLE[r.place];
+    const doingText = r.person.doing ? ` — ${r.person.doing.toLowerCase()}` : "";
+    out.push({
+      id: `${date}|${whoKey(r.person.who)}|${r.place}`,
+      who: r.person.who,
+      name: r.person.name,
+      role: r.person.role,
+      place: r.place,
+      place_title: placeTitle,
+      doing: r.person.doing,
+      same_place: samePlace,
+      headline: samePlace
+        ? `${r.person.name} (${r.person.role}) is here at the ${placeTitle.toLowerCase()}${doingText}.`
+        : `${r.person.name} (${r.person.role}) has arrived at the ${placeTitle.toLowerCase()}${doingText}.`,
+      minute,
+      clock: clockOf(minute),
+      phone_sender: "Sebastián Parrilla (Assistant Manager)",
+      phone_sender_who: { kind: "staff", id: 102 },
+    });
+  }
+  return out;
+}
+
+export function createInitialLocationPreviewState(options?: { restDay?: boolean }): LocationPreviewState {
+  const restDay = Boolean(options?.restDay);
+  const baseRoster = INITIAL_ROSTER.map((r) => ({ ...r, person: { ...r.person } }));
+  const minute = 8 * 60;
+  const roster = buildDynamicRoster(baseRoster, minute, restDay);
   const today: EntryView[] = [
     {
       id: 1,
@@ -344,7 +448,7 @@ export function createInitialLocationPreviewState(): LocationPreviewState {
   ];
 
   const current: Place = "training_ground";
-  const minute = 8 * 60;
+  const vipArrivals = buildVipArrivals(roster, current, "2026-08-16", minute);
 
   const view: AgendaView = {
     active: true,
@@ -388,6 +492,7 @@ export function createInitialLocationPreviewState(): LocationPreviewState {
     scout_match_here: null,
     scouted_today: false,
     match_today: null,
+    vip_arrivals: vipArrivals,
   };
 
   return {
@@ -395,6 +500,25 @@ export function createInitialLocationPreviewState(): LocationPreviewState {
     candidates: buildCandidates(current, roster),
     notice: null,
     roster,
+    restDay,
+  };
+}
+
+export function setPreviewRestDay(prev: LocationPreviewState, restDay: boolean): LocationPreviewState {
+  const baseRoster = prev.roster.filter((r) => r.person.who.kind !== "owner");
+  const nextRoster = buildDynamicRoster(baseRoster, prev.view.now.minute, restDay);
+  const place = prev.view.now.place;
+  return {
+    ...prev,
+    restDay,
+    roster: nextRoster,
+    candidates: buildCandidates(place, nextRoster),
+    view: {
+      ...prev.view,
+      places: buildPlaces(place, nextRoster, prev.view.today),
+      here: nextRoster.filter((r) => r.place === place).map((r) => r.person),
+      vip_arrivals: buildVipArrivals(nextRoster, place, prev.view.now.date, prev.view.now.minute),
+    },
   };
 }
 
@@ -410,11 +534,14 @@ export function applyLocationPreviewAction(
     const mins = TRAVEL_MINUTES[n.place][action.place] ?? 15;
     const nextMinute = Math.min(22 * 60, n.minute + mins);
     const nextPlace = action.place;
-    const nextPlaces = buildPlaces(nextPlace, roster, view.today);
-    const nextHere = roster.filter((r) => r.place === nextPlace).map((r) => r.person);
+    const nextRoster = buildDynamicRoster(roster, nextMinute, prev.restDay);
+    const nextPlaces = buildPlaces(nextPlace, nextRoster, view.today);
+    const nextHere = nextRoster.filter((r) => r.place === nextPlace).map((r) => r.person);
+    const nextVips = buildVipArrivals(nextRoster, nextPlace, n.date, nextMinute);
     return {
-      roster,
-      candidates: buildCandidates(nextPlace, roster),
+      ...prev,
+      roster: nextRoster,
+      candidates: buildCandidates(nextPlace, nextRoster),
       notice: `Travelled to ${PLACE_TITLE[nextPlace]} (${mins} min). Clock is now ${clockOf(nextMinute)}.`,
       view: {
         ...view,
@@ -427,6 +554,7 @@ export function applyLocationPreviewAction(
         clock: clockOf(nextMinute),
         places: nextPlaces,
         here: nextHere,
+        vip_arrivals: nextVips,
       },
     };
   }
@@ -460,9 +588,15 @@ export function applyLocationPreviewAction(
     const notice = arrivedAtEvent
       ? `Waited ${waitLabel} until ${nextPlanned.title.toLowerCase()} at ${clockOf(target)}.`
       : `Waited ${waitLabel} at ${PLACE_TITLE[n.place].toLowerCase()}. It is now ${clockOf(target)}.`;
+    const nextRoster = buildDynamicRoster(roster, target, prev.restDay);
+    const nextPlaces = buildPlaces(n.place, nextRoster, view.today);
+    const nextHere = nextRoster.filter((r) => r.place === n.place).map((r) => r.person);
+    const nextVips = buildVipArrivals(nextRoster, n.place, n.date, target);
 
     return {
       ...prev,
+      roster: nextRoster,
+      candidates: buildCandidates(n.place, nextRoster),
       notice,
       view: {
         ...view,
@@ -473,6 +607,9 @@ export function applyLocationPreviewAction(
           day_over: target >= 23 * 60,
         },
         clock: clockOf(target),
+        places: nextPlaces,
+        here: nextHere,
+        vip_arrivals: nextVips,
       },
     };
   }
@@ -588,6 +725,7 @@ export function applyLocationPreviewAction(
     );
     const nextMinute = Math.min(22 * 60, n.minute + 10);
     return {
+      ...prev,
       roster: nextRoster,
       candidates: buildCandidates(n.place, nextRoster),
       notice: `${found.person.name} came over to ${PLACE_TITLE[action.place]} (10 min). Ready to talk face to face.`,
@@ -597,6 +735,7 @@ export function applyLocationPreviewAction(
         clock: clockOf(nextMinute),
         places: buildPlaces(n.place, nextRoster, view.today),
         here: nextRoster.filter((r) => r.place === n.place).map((r) => r.person),
+        vip_arrivals: buildVipArrivals(nextRoster, n.place, n.date, nextMinute),
       },
     };
   }
@@ -608,6 +747,7 @@ export function applyLocationPreviewAction(
     );
     const nextMinute = Math.min(22 * 60, n.minute + 15);
     return {
+      ...prev,
       roster: nextRoster,
       candidates: buildCandidates(n.place, nextRoster),
       notice: `Had a face-to-face chat with ${action.person.name} (${action.person.short_role}). In-person talks carry extra trust.`,
@@ -616,6 +756,7 @@ export function applyLocationPreviewAction(
         now: { ...n, minute: nextMinute, slot: slotForMinute(nextMinute) },
         clock: clockOf(nextMinute),
         here: nextRoster.filter((r) => r.place === n.place).map((r) => r.person),
+        vip_arrivals: buildVipArrivals(nextRoster, n.place, n.date, nextMinute),
       },
     };
   }

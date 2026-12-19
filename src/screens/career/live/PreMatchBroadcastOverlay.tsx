@@ -79,7 +79,7 @@ function BroadcastLineupCard({
             primary={kitPrimary}
             secondary={kitSecondary}
             code={sheet.short_name.slice(0, 3).toUpperCase()}
-            size={34}
+            size={48}
           />
           <div className="pmb-card-club-copy">
             <strong>{sheet.name}</strong>
@@ -121,7 +121,7 @@ function BroadcastLineupCard({
                   gk={player.natural_position === "GK"}
                   number={player.number}
                   kit={{ primary: kitPrimary, secondary: kitSecondary, pattern: "plain" }}
-                  size={30}
+                  size={48}
                 />
                 {isCaptain && <span className="pmb-cap-badge" title="Captain">C</span>}
               </div>
@@ -181,6 +181,8 @@ export interface PreMatchBroadcastOverlayProps {
   elapsedSec: number;
   onStartWalkout: () => void;
   onSkipToKickOff: () => void;
+  crowdMuted?: boolean;
+  onToggleCrowdMute?: () => void;
 }
 
 export default function PreMatchBroadcastOverlay({
@@ -190,6 +192,8 @@ export default function PreMatchBroadcastOverlay({
   elapsedSec,
   onStartWalkout,
   onSkipToKickOff,
+  crowdMuted,
+  onToggleCrowdMute,
 }: PreMatchBroadcastOverlayProps) {
   const [manualTeam, setManualTeam] = useState<0 | 1 | null>(null);
   const awayKit = useMemo(
@@ -226,6 +230,18 @@ export default function PreMatchBroadcastOverlay({
         </div>
 
         <div className="pmb-top-actions">
+          {onToggleCrowdMute && (
+            <button
+              type="button"
+              className={`pmb-mute-btn${crowdMuted ? " is-muted" : ""}`}
+              onClick={onToggleCrowdMute}
+              aria-label={crowdMuted ? "Unmute match audio" : "Mute match audio"}
+              aria-pressed={Boolean(crowdMuted)}
+              data-tip={crowdMuted ? "Unmute crowd audio" : "Mute crowd audio"}
+            >
+              <span aria-hidden="true">{crowdMuted ? "🔇" : "🔊"}</span>
+            </button>
+          )}
           {stage === "broadcast_lineups" && (
             <div className="pmb-side-toggle" role="group" aria-label="Inspect starting XI">
               <button

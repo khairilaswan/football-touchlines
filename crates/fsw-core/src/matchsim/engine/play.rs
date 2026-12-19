@@ -5,6 +5,10 @@
 //! error; whether it arrives depends on who gets to the ball. A shot is a
 //! kick at a spot in the goal; whether it goes in depends on where it
 //! flies, who is in the way and whether the keeper reaches it.
+//!
+//! Before you change anything here, read `docs/match-engine/RULES.md`
+//! (no nerfs or hidden dampers, no fixed multipliers on decisions, no dice
+//! actions, measure with the realism gates, never push to main).
 
 use super::*;
 mod control;
@@ -5571,7 +5575,9 @@ impl Engine {
             return;
         }
         let held = self.clock - self.held_at;
-        let needs = held >= SUPPORT_AFTER() || (held >= 0.8 && self.pressure(c, HOLD_ROOM()) > 0.0);
+        // Team-mates come to show for him once he has had it a while, or
+        // straight away when a man is on him or on his way.
+        let needs = held >= SUPPORT_AFTER() || (held >= 0.8 && self.pressure(c, HOLD_ROOM()) > 0.0) || (held >= 0.3 && self.to_frac(self.agents[c].team, self.pos(c).0) < 0.5 && self.arrival(c) < SUPPORT_SOON());
         if !needs {
             self.support.clear();
             self.support_for = None;
@@ -5858,6 +5864,29 @@ impl Engine {
                 let front: Vec<usize> = pressers[..2].to_vec();
                 pressers.retain(|d| front.contains(d) || lanes.iter().any(|l| l.0 == *d));
             }
+            // Deep in the carrier's own half, just after he got it, the
+            // nearest other defender steps across into the pass back to
+            // whoever gave it to him, ready to step onto that man if it goes:
+            // with the presser on the ball, the two cannot simply play it
+            // back and forth round him.
+            if !pressers.is_empty() && !danger && self.to_frac(1 - def, cp.0) < 0.45 && self.clock - self.received_at < 4.0 {
+                if let Some(back) = self.last_passer.filter(|&b| b != c && self.agents[b].on_pitch && self.agents[b].team != def) {
+                    let bp = self.pos(back);
+                    if (4.0..22.0).contains(&dist(bp, cp)) && !lanes.iter().any(|l| l.1 == back) {
+                        let spot = (cp.0 + (bp.0 - cp.0) * 0.6, cp.1 + (bp.1 - cp.1) * 0.6);
+                        let pick = self
+                            .on_pitch(def)
+                            .into_iter()
+                            .filter(|&d| !pressers.contains(&d) && !matches!(self.agents[d].slot.position, GK | CB))
+                            .map(|d| (dist(self.pos(d), spot), d))
+                            .filter(|&(g, _)| g < 15.0)
+                            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                        if let Some((_, d)) = pick {
+                            lanes.push((d, back));
+                        }
+                    }
+                }
+            }
         }
         self.pressers = pressers.clone();
         self.plan_support(carrier, dead);
@@ -5978,7 +6007,10 @@ impl Engine {
                 let d = dist(mid, own).max(0.1);
                 let spot = (mid.0 + (own.0 - mid.0) / d * 1.0, mid.1 + (own.1 - mid.1) / d * 1.0);
                 let gap = dist(self.pos(i), spot);
-                let speed = if gap > 5.0 { max * (0.8 + 0.1 * self.attr(i, |a| a.work_rate)) } else { (gap * 1.4).clamp(max * 0.3, max * 0.7) };
+                // Stepping across into the pass back he takes up a spot at a
+                // good run; screening for a press he gets there flat out.
+                let run = if Some(o) == self.last_passer { 0.72 } else { 0.8 + 0.1 * self.attr(i, |a| a.work_rate) };
+                let speed = if gap > 5.0 { max * run } else { (gap * 1.4).clamp(max * 0.3, max * 0.7) };
                 moves.push((i, spot, speed));
                 continue;
             }
@@ -6053,7 +6085,16 @@ impl Engine {
                                     turn += 2.0 * std::f32::consts::PI;
                                 }
                                 let wt = 0.5 + 0.5 * self.attr(i, |a| a.decisions);
-                                let ang = to_goal + turn.clamp(-0.61, 0.61) * wt;
+                                // Deep in the carrier's own third a run
+                                // upfield matters less than the ball back:
+                                // he comes round as far as level with him
+                                // to stand in a square pass back. A pass
+                                // further back is the next man's to cover
+                                // (going round behind he would only leave
+                                // the carrier the run upfield).
+                                let deep_w = ((0.45 - self.to_frac(ca.team, cp.0)) / 0.25).clamp(0.0, 1.0);
+                                let cap = 0.61 + deep_w * (std::f32::consts::FRAC_PI_2 - 0.61);
+                                let ang = to_goal + turn.clamp(-cap, cap) * wt;
                                 spot = ((cp.0 + ang.cos() * r).clamp(0.5, self.length() - 0.5), (cp.1 + ang.sin() * r).clamp(1.0, self.width() - 1.0));
                             }
                         }

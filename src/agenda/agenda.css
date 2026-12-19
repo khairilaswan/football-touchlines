@@ -16,6 +16,10 @@
 .away-town { color: var(--accent); font-weight: 600; }
 .step-note { position: fixed; right: 18px; bottom: 108px; z-index: 60; max-width: 380px; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; padding: 10px 12px; box-shadow: 0 8px 24px #0004; display: flex; gap: 10px; align-items: flex-start; }
 .step-note.is-warn { border-color: color-mix(in srgb, #f59e0b 55%, var(--border)); border-left-color: #ef4444; background: color-mix(in srgb, #ef4444 10%, var(--surface)); }
+.step-note.is-vip { max-width: 420px; border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+.step-note.is-vip.is-stacked { bottom: 190px; }
+.step-note-vip-kicker { font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.step-note-vip-sub { font-size: 12px; color: var(--muted); }
 .travel-list { display: grid; gap: 4px; max-height: 260px; overflow: auto; }
 .travel-row { display: flex; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text); text-align: left; }
 .travel-row:hover { border-color: var(--accent); }

@@ -336,8 +336,13 @@ pub fn relative_match_line(world: &World, career: &Career) -> Option<String> {
         } else {
             format!("AWAY at {venue} ({opp}'s ground)")
         };
+        let friendly_note = if f.kind == crate::career::FixtureKind::Friendly {
+            " NON-COMPETITIVE FRIENDLY (pre-season/fitness run-out — never call it an away leg, cup tie, or high-stakes fixture, and never claim players need to be recalled for it)."
+        } else {
+            ""
+        };
         return Some(format!(
-            "MATCHDAY TODAY ({}): {club_name} vs {opp} ({loc}), kick-off {ko_str} ({countdown}), {occasion}. Today's match is TODAY, NOT tomorrow.",
+            "MATCHDAY TODAY ({}): {club_name} vs {opp} ({loc}), kick-off {ko_str} ({countdown}), {occasion}. Today's match is TODAY, NOT tomorrow.{friendly_note}",
             date_with_weekday(f.date)
         ));
     }
@@ -361,8 +366,13 @@ pub fn relative_match_line(world: &World, career: &Career) -> Option<String> {
     } else {
         format!("AWAY at {venue}")
     };
+    let friendly_note = if f.kind == crate::career::FixtureKind::Friendly {
+        " NON-COMPETITIVE FRIENDLY (fitness & rotation run-out — never call it an away leg, cup tie, or high-stakes fixture, and never claim players need to be recalled for it)."
+    } else {
+        ""
+    };
     Some(format!(
-        "NEXT MATCH ({when}, {}): {club_name} vs {opp} ({loc}), kick-off {ko_str}, {occasion}.",
+        "NEXT MATCH ({when}, {}): {club_name} vs {opp} ({loc}), kick-off {ko_str}, {occasion}.{friendly_note}",
         date_with_weekday(f.date)
     ))
 }

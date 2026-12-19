@@ -29,7 +29,7 @@ function sign(text: string, bg: string, fg: string, led = false) {
 
 /** Straight bays and radial corner bays meet at the same tangent. Distances
  * are measured from the front row, so terraces widen towards the roof. */
-export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, night: boolean, image: T.Texture, budget: Budget) {
+export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, night: boolean, image: T.Texture, budget: Budget, fans?: T.Texture) {
   const { home, away, stadium, attendance, away_attendance } = venue;
   const random = randomStream(home.club_id + 29);
   const structure = new Blocks(),
@@ -330,7 +330,7 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
   const roof = canopies.build(scene, true)!;
   roof.castShadow = !night && quality >= 2;
   steel.build(scene, true);
-  const animate = hybridCrowd(scene, distant, sections, image, home.kit_primary, away.kit_primary, budget);
+  const animate = hybridCrowd(scene, distant, sections, image, home.kit_primary, away.kit_primary, budget, fans);
   return (
     time: number,
     team: number,

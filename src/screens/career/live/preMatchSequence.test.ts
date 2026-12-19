@@ -7,6 +7,9 @@ import {
   buildSocialRoundup,
   buildStaffReaction,
   compute2DWalkoutFrame,
+  isPreMatchCinema,
+  shouldShowCommentaryTicker,
+  shouldShowLiveChrome,
   summarizeLineupChanges,
   walkoutBeatAt,
 } from "./preMatchSequence";
@@ -132,3 +135,19 @@ test("team news staff reaction, social roundup, and broadcast ticker use enriche
   assert.ok(ticker[0].includes("Anfield"));
   assert.ok(ticker.some((t) => t.includes("three changes")));
 });
+
+test("pre-match cinema hides live match chrome and commentary ticker until actual kick-off", () => {
+  for (const stage of ["team_news", "dressing_room", "broadcast_lineups", "walkout"] as const) {
+    assert.equal(isPreMatchCinema(stage, false), true, `${stage} should be full-screen cinema`);
+    assert.equal(shouldShowLiveChrome(stage, false), false, `${stage} should hide live chrome`);
+    assert.equal(shouldShowCommentaryTicker(stage, false), false, `${stage} should hide commentary ticker`);
+  }
+  assert.equal(isPreMatchCinema("live", false), false);
+  assert.equal(shouldShowLiveChrome("live", false), true);
+  assert.equal(shouldShowCommentaryTicker("live", false), true);
+
+  // Ended match always restores live chrome even if stage wasn't updated.
+  assert.equal(isPreMatchCinema("team_news", true), false);
+  assert.equal(shouldShowLiveChrome("team_news", true), true);
+});
+

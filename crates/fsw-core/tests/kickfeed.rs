@@ -118,7 +118,12 @@ fn likes_and_comments_move_trust() {
     assert!(c.kickfeed.fan_mood > mood);
     assert!(c.kickfeed.pledges.iter().any(|p| p.post == t));
     react::delete(&mut c, t).unwrap();
-    assert!(c.kickfeed.pledges.iter().all(|p| p.post != t));
+    // The fans saw it: deleting the tease doesn't take the promise back.
+    assert!(c.kickfeed.pledges.iter().any(|p| p.post == t && p.kind == "tease"));
+    let mood = c.kickfeed.fan_mood;
+    let (again, _) = react::post(&world, &mut c, OwnKind::Tease, "Another one coming 👀", vec![], false).unwrap();
+    assert_eq!(c.kickfeed.fan_mood, mood, "a second tease while one is open gives nothing");
+    react::delete(&mut c, again).unwrap();
     assert!(react::comment_on(&world, &mut c, a, "", Say::Neutral).is_err());
 }
 

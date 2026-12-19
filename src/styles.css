@@ -2630,6 +2630,67 @@ dl.bg-facts,
   grid-template-columns: minmax(0, 1fr) !important;
 }
 
+/* ---- Full-Screen Pre-Match Cinema Mode (Stages 1-4 until actual Kick-Off) ---- */
+.live.prematch-cinema {
+  grid-template-rows: 1fr;
+}
+
+.live.prematch-cinema .live-body {
+  grid-template-columns: minmax(0, 1fr) !important;
+  padding: 0;
+  gap: 0;
+}
+
+.live.prematch-cinema .live-centre {
+  gap: 0;
+}
+
+.live.prematch-cinema .canvas-wrap {
+  border-radius: 0;
+  border: none;
+  height: 100%;
+  min-height: 100%;
+}
+
+.live.prematch-cinema .pmd-stage {
+  border-radius: 0;
+  border: none;
+  padding: 20px 28px;
+}
+
+.live.prematch-cinema .pmd-inner {
+  width: min(1400px, 100%);
+}
+
+@keyframes liveChromeRevealTop {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes liveChromeRevealSide {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.live.kickoff-reveal .live-top {
+  animation: liveChromeRevealTop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.live.kickoff-reveal .live-col,
+.live.kickoff-reveal .controls,
+.live.kickoff-reveal .touchline-dock {
+  animation: liveChromeRevealSide 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live.kickoff-reveal .live-top,
+  .live.kickoff-reveal .live-col,
+  .live.kickoff-reveal .controls,
+  .live.kickoff-reveal .touchline-dock {
+    animation: none;
+  }
+}
+
 @media (max-width: 1280px) {
   .live-top {
     padding: 6px 190px 6px 180px;

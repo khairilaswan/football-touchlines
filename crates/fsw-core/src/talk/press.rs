@@ -1498,6 +1498,9 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
     for x in &p.reporters {
         system.push_str(&format!("- {} ({}, {}): {}; cares about {}.\n", x.name, x.outlet, x.medium, x.style.brief(), x.angle.label().to_lowercase()));
     }
+    if let Some(m) = super::relative_match_line(world, career) {
+        system.push_str(&format!("Fixture context: {m}\n"));
+    }
     let n_facts = match rich {
         0 => 3,
         1 => 5,
