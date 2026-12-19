@@ -19,12 +19,16 @@ import type {
   TrainingRules,
   TrainingView,
 } from "../../types";
-import type { AgendaView, DayCell, EntryView, Kind, Place, Preset, Routine, Slot } from "../../agenda/types";
+import type { AgendaView, DayCell, EntryView, Kind, PersonHere, Place, Preset, Routine, Slot, VipArrival } from "../../agenda/types";
 import type { ClubPage } from "../../recruitment/types";
 import type { InboxView } from "../../inbox/types";
 import type { NewsFeed } from "../../officeTypes";
 import { CareerModuleProvider, type CareerModuleContextValue } from "../../layout/context";
 import { ClubLink, GameNavProvider, PlayerLink } from "../../ui/GameNav";
+import ChatFace from "../../ui/ChatFace";
+import { resolveTurnSpeakerName } from "../../talk/chatHelpers";
+import { buildVipPhoneMessage, dismissVipArrival, formatVipAlertCopy } from "../../agenda/vipAlerts";
+import "../../talk/room.css";
 import Modal from "../../ui/Modal";
 import Tabs from "../../ui/Tabs";
 import OptionsDialog from "../../ui/OptionsDialog";
@@ -56,6 +60,7 @@ import {
   applyLocationPreviewAction,
   applyPreviewContinue,
   createInitialLocationPreviewState,
+  setPreviewRestDay,
 } from "../../themelab/locationPreviewData";
 import { squadHoursFromDayPlan } from "../../agenda/plannerHelpers";
 import TrainingPanel from "./TrainingPanel";
@@ -621,6 +626,47 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [tacticsPreview, setTacticsPreview] = useState(() => createInitialV4TacticsPreviewState());
   const [tacticsSubTab, setTacticsSubTab] = useState<string>("overview");
   const [locationPreview, setLocationPreview] = useState(() => createInitialLocationPreviewState());
+  const [previewVipToast, setPreviewVipToast] = useState<{ arrival: VipArrival; seq: number } | null>(null);
+  const [previewChatPerson, setPreviewChatPerson] = useState<PersonHere | null>(null);
+  const [previewPhoneOpen, setPreviewPhoneOpen] = useState(false);
+  const [previewPhoneUnread, setPreviewPhoneUnread] = useState(1);
+  const [previewPhoneMessages, setPreviewPhoneMessages] = useState<
+    { id: string; fromName: string; fromWho: { kind: "staff"; id: number }; role: string; clock: string; text: string; unread: boolean }[]
+  >(() => [
+    {
+      id: "init-1",
+      fromName: "Sebastián Parrilla",
+      fromWho: { kind: "staff", id: 102 },
+      role: "Assistant Manager",
+      clock: "08:00",
+      text: "Morning boss — cones are out for the 09:30 tactical session. Let me know if you want to adjust the load.",
+      unread: true,
+    },
+  ]);
+  const seenPreviewVipIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const arrivals = locationPreview.view.vip_arrivals ?? [];
+    for (const vip of arrivals) {
+      if (seenPreviewVipIdsRef.current.has(vip.id)) continue;
+      seenPreviewVipIdsRef.current.add(vip.id);
+      setPreviewVipToast((prev) => ({ arrival: vip, seq: (prev?.seq ?? 0) + 1 }));
+      setPreviewPhoneUnread((n) => n + 1);
+      setPreviewPhoneMessages((prev) => [
+        ...prev,
+        {
+          id: `vip-msg-${vip.id}`,
+          fromName: "Sebastián Parrilla",
+          fromWho: { kind: "staff", id: 102 },
+          role: "Assistant Manager",
+          clock: locationPreview.view.clock,
+          text: buildVipPhoneMessage(vip),
+          unread: true,
+        },
+      ]);
+    }
+  }, [locationPreview.view.vip_arrivals, locationPreview.view.clock]);
+
   const [continuePrefs, setContinuePrefsState] = useState<ContinuePrefs>(() => loadContinuePrefs());
   const updateContinuePrefs = useCallback((next: ContinuePrefs) => {
     setContinuePrefsState(next);
@@ -1496,6 +1542,20 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   >
                     Team Pitch
                   </button>
+                  {previewMode === "location" && (
+                    <button
+                      type="button"
+                      className={locationPreview.restDay ? "small" : "secondary small"}
+                      onClick={() => {
+                        const nextRest = !locationPreview.restDay;
+                        seenPreviewVipIdsRef.current.clear();
+                        setPreviewVipToast(null);
+                        setLocationPreview((prev) => setPreviewRestDay(prev, nextRest));
+                      }}
+                    >
+                      {locationPreview.restDay ? "Rest Day: ON" : "Rest Day: OFF"}
+                    </button>
+                  )}
                 </div>
                 <div className="v3-sub-right">
                   <div className="v4-filter-pills" role="group" aria-label="Quick V4 Colour Pack">
@@ -1549,6 +1609,90 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   </button>
                 </div>
               )}
+              {previewVipToast && (() => {
+                const vip = previewVipToast.arrival;
+                const copy = formatVipAlertCopy(vip);
+                return (
+                  <div
+                    key={`prev-vip-${previewVipToast.seq}`}
+                    className={`step-note is-vip${toast ? " is-stacked" : ""}`}
+                    role="status"
+                    aria-label={`VIP arrival notification: ${vip.name}`}
+                  >
+                    <ChatFace who={vip.who} name={vip.name} size={38} reaction={null} link={false} />
+                    <div style={{ display: "grid", gap: 5, flex: 1, minWidth: 0 }}>
+                      <span className="step-note-vip-kicker">Assistant · VIP Arrival</span>
+                      <strong>{copy.title}</strong>
+                      <span className="step-note-vip-sub">{copy.body}</span>
+                      <div className="row tight" style={{ flexWrap: "wrap", marginTop: 2 }}>
+                        {vip.same_place ? (
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() => {
+                              setPreviewVipToast(null);
+                              const person = locationPreview.view.here.find(
+                                (p) => p.who.kind === vip.who.kind && ("id" in p.who && "id" in vip.who ? p.who.id === vip.who.id : true),
+                              );
+                              setPreviewChatPerson(
+                                person ?? {
+                                  who: vip.who,
+                                  name: vip.name,
+                                  role: vip.role,
+                                  short_role: vip.role,
+                                  group: "Visitors at the training ground",
+                                  group_order: 0,
+                                  doing: vip.doing,
+                                  injured: false,
+                                  walk_in: true,
+                                  spoken: false,
+                                },
+                              );
+                            }}
+                          >
+                            {copy.primaryActionLabel}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() => {
+                              setPreviewVipToast(null);
+                              setLocationPreview((prev) => applyLocationPreviewAction(prev, { kind: "go", place: vip.place }));
+                              setTab("location");
+                              setPreviewMode("location");
+                            }}
+                          >
+                            {copy.primaryActionLabel}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="secondary small"
+                          onClick={() => {
+                            setPreviewVipToast(null);
+                            setPreviewPhoneOpen(true);
+                            setPreviewPhoneUnread(0);
+                          }}
+                        >
+                          Open Phone
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="link small"
+                      aria-label="Dismiss VIP notification"
+                      onClick={() => {
+                        dismissVipArrival(vip.id);
+                        setPreviewVipToast(null);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })()}
               {previewMode === "ft12" ? (
                 <Ft12PreviewDemo />
               ) : previewMode === "u21nav" ? (
@@ -1759,13 +1903,20 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   previewView={locationPreview.view}
                   previewCandidates={locationPreview.candidates}
                   previewNotice={locationPreview.notice}
-                  onPreviewAction={(act) =>
+                  onOpenPhone={() => {
+                    setPreviewPhoneOpen(true);
+                    setPreviewPhoneUnread(0);
+                  }}
+                  onPreviewAction={(act) => {
+                    if (act.kind === "talk") {
+                      setPreviewChatPerson(act.person);
+                    }
                     setLocationPreview((prev) => {
                       const next = applyLocationPreviewAction(prev, act);
                       if (next.notice) setToast(next.notice);
                       return next;
-                    })
-                  }
+                    });
+                  }}
                   onDismissPreviewNotice={() => setLocationPreview((prev) => ({ ...prev, notice: null }))}
                 />
               ) : previewMode === "headers" ? (
@@ -2411,6 +2562,147 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
         )}
 
         {optionsOpen && <OptionsDialog onClose={() => setOptionsOpen(false)} />}
+
+        {/* Floating Phone dock button (matches PhoneDock look) */}
+        <button
+          type="button"
+          className="secondary small"
+          onClick={() => {
+            setPreviewPhoneOpen((o) => !o);
+            setPreviewPhoneUnread(0);
+          }}
+          aria-label={`Open Phone (${previewPhoneUnread} unread)`}
+          style={{
+            position: "fixed",
+            right: 18,
+            bottom: 18,
+            zIndex: 65,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "8px 14px",
+            borderRadius: 999,
+            border: "1px solid var(--border)",
+            background: "var(--surface)",
+            boxShadow: "0 10px 26px rgba(0,0,0,0.45)",
+          }}
+        >
+          <span>Phone</span>
+          {previewPhoneUnread > 0 && (
+            <span
+              style={{
+                display: "inline-grid",
+                placeItems: "center",
+                minWidth: 18,
+                height: 18,
+                padding: "0 5px",
+                borderRadius: 999,
+                background: "#ef4444",
+                color: "#fff",
+                fontSize: 11,
+                fontWeight: 800,
+              }}
+            >
+              {previewPhoneUnread}
+            </span>
+          )}
+        </button>
+
+        {previewPhoneOpen && (
+          <Modal title="Phone · KickChat" onClose={() => setPreviewPhoneOpen(false)}>
+            <div style={{ display: "grid", gap: 10 }}>
+              {previewPhoneMessages.map((m) => (
+                <div
+                  key={m.id}
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "38px minmax(0, 1fr)",
+                    gap: 10,
+                    alignItems: "start",
+                    padding: "10px 12px",
+                    borderRadius: 8,
+                    border: "1px solid var(--border)",
+                    background: "var(--surface-2)",
+                  }}
+                >
+                  <ChatFace who={m.fromWho} name={m.fromName} size={36} reaction={null} link={false} />
+                  <div style={{ display: "grid", gap: 3 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                      <strong>{m.fromName}</strong>
+                      <span className="small muted">{m.clock}</span>
+                    </div>
+                    <span className="small muted">{m.role}</span>
+                    <p style={{ margin: "4px 0 0", fontSize: 13, lineHeight: 1.45 }}>{m.text}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Modal>
+        )}
+
+        {previewChatPerson && (
+          <Modal
+            title={`${previewChatPerson.name} · ${previewChatPerson.short_role || previewChatPerson.role}`}
+            onClose={() => setPreviewChatPerson(null)}
+            footer={
+              <button type="button" className="secondary" onClick={() => setPreviewChatPerson(null)}>
+                End the conversation
+              </button>
+            }
+          >
+            <div style={{ display: "grid", gap: 14 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <ChatFace who={previewChatPerson.who} name={previewChatPerson.name} size={46} reaction={1} link={false} />
+                <div>
+                  <strong style={{ fontSize: 16 }}>{previewChatPerson.name}</strong>
+                  <div className="small muted">
+                    {previewChatPerson.role} · Face to face · {locationPreview.view.places.find((p) => p.place === locationPreview.view.now.place)?.title}
+                  </div>
+                </div>
+              </div>
+              <div className="turns" style={{ maxHeight: 320, overflow: "auto", padding: 12, borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface-2)" }}>
+                <div className="turn them">
+                  <ChatFace who={previewChatPerson.who} name={previewChatPerson.name} size={32} reaction={0} link={false} />
+                  <div className="turn-col">
+                    <span className="turn-speaker">
+                      {resolveTurnSpeakerName(
+                        { user: false, speaker: null },
+                        { withName: previewChatPerson.name, userName: SAMPLE_HEADER.person_name },
+                      )}
+                    </span>
+                    <div className="bubble">Come in. What&apos;s on your mind?</div>
+                  </div>
+                </div>
+                <div className="turn me">
+                  <div className="turn-col">
+                    <span className="turn-speaker">
+                      {resolveTurnSpeakerName(
+                        { user: true, speaker: null },
+                        { withName: previewChatPerson.name, userName: SAMPLE_HEADER.person_name },
+                      )}
+                    </span>
+                    <div className="bubble">Good morning — glad you could drop by the training ground today.</div>
+                  </div>
+                  <ChatFace who={{ kind: "user" }} name={SAMPLE_HEADER.person_name ?? "Alex Mercer"} size={32} reaction={null} link={false} />
+                </div>
+                <div className="turn them">
+                  <ChatFace who={previewChatPerson.who} name={previewChatPerson.name} size={32} reaction={1} link={false} />
+                  <div className="turn-col">
+                    <span className="turn-speaker">
+                      {resolveTurnSpeakerName(
+                        { user: false, speaker: null },
+                        { withName: previewChatPerson.name, userName: SAMPLE_HEADER.person_name },
+                      )}
+                    </span>
+                    <div className="bubble">
+                      Good to see the squad working sharply ahead of the weekend fixture. Keep me posted on fitness.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </Modal>
+        )}
       </CareerModuleProvider>
     </GameNavProvider>
   );

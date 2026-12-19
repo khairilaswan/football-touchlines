@@ -10,6 +10,8 @@ import {
   partitionPlaces,
   publishLocationNotice,
   resolveAwayMatchdaySquadPlace,
+  resolveCoachActivityLabel,
+  resolveOwnerVisitPlace,
   subscribeLocationNotice,
 } from "./locationHelpers";
 import type { PersonHere, PlaceInfo } from "./types";
@@ -168,4 +170,57 @@ test("location notice bus delivers live to mounted panels and queues when unmoun
   const consumed = consumePendingLocationNotice();
   assert.equal(consumed?.message, "You head to the hotel (20 min). It is 10:40.");
   assert.equal(consumePendingLocationNotice(), null);
+});
+
+test("resolveOwnerVisitPlace moves owner to club office on rest days and only watches training during active sessions", () => {
+  // Rest day at 10:00 -> owner goes to club office, NEVER training ground.
+  const restDay = resolveOwnerVisitPlace({
+    isRestDay: true,
+    isMatchDay: false,
+    minute: 10 * 60,
+    activeTrainingBlocks: [],
+    interference: 90,
+    wantsTrainingVisit: true,
+  });
+  assert.equal(restDay.place, "office");
+  assert.equal(restDay.doing, "Visiting the club office");
+
+  // Training day outside active session (08:30 before 10:00-12:00 training) -> club office.
+  const tooEarly = resolveOwnerVisitPlace({
+    isRestDay: false,
+    isMatchDay: false,
+    minute: 8 * 60 + 30,
+    activeTrainingBlocks: [[10 * 60, 12 * 60]],
+    interference: 90,
+    wantsTrainingVisit: true,
+  });
+  assert.equal(tooEarly.place, "office");
+
+  // Training day inside active morning block (10:00) -> watches training until 12:00.
+  const duringSession = resolveOwnerVisitPlace({
+    isRestDay: false,
+    isMatchDay: false,
+    minute: 10 * 60,
+    activeTrainingBlocks: [[10 * 60, 12 * 60]],
+    interference: 90,
+    wantsTrainingVisit: true,
+  });
+  assert.equal(duringSession.place, "training_ground");
+  assert.equal(duringSession.doing, "Watching training closely");
+  assert.equal(duringSession.until, 12 * 60);
+});
+
+test("resolveCoachActivityLabel shows rest-day planning instead of running recovery session on rest days", () => {
+  assert.equal(
+    resolveCoachActivityLabel({ isRestDay: true, role: "assistant", activeSessionName: "Recovery" }),
+    "Planning upcoming sessions (rest day)",
+  );
+  assert.equal(
+    resolveCoachActivityLabel({ isRestDay: true, role: "coach", activeSessionName: "Recovery" }),
+    "Reviewing footage & planning sessions (rest day)",
+  );
+  assert.equal(
+    resolveCoachActivityLabel({ isRestDay: false, role: "coach", activeSessionName: "Recovery" }),
+    "Running recovery session",
+  );
 });

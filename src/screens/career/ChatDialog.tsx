@@ -31,7 +31,7 @@ import { endChat, parkChat } from "../../talk/openChats";
 import "../../comms/comms.css";
 import "../../talk/room.css";
 import { PressHeadlines, PressRoom } from "../../talk/PressRoom";
-import { pressSuggestionsFor } from "../../talk/chatHelpers";
+import { pressSuggestionsFor, resolveTurnSpeakerName, shouldShowSpeakerLabel } from "../../talk/chatHelpers";
 import { categoryBadge, highlightsForPlayer, highlightToFilmRef, stripLeadingMinute } from "../../talk/filmHelpers";
 import type { Who } from "../../types";
 import { bargeInNow, speakTurns, stop as stopVoice, useVoice } from "../../voice/player";
@@ -1099,35 +1099,46 @@ export default function ChatDialog({
           )}
           {langMsg && <p className="small muted">{langMsg}</p>}
           <div className="transcript">
-            {view?.turns.map((t, i) =>
-              t.tone === "room" && !t.speaker ? (
-                <div key={i} className="turn stage">
-                  <MentionText text={t.text} preferred={preferredNames} />
-                  {t.show && nav?.presentFromChat && (
-                    <button
-                      type="button"
-                      className="turn-show-card"
-                      onClick={() => presentCue(t.show!)}
-                      title={`Open ${t.show.label} beside this conversation`}
-                    >
-                      <span className="turn-show-icon" aria-hidden="true">📋</span>
-                      <span className="turn-show-body">
-                        <strong>{t.show.label}</strong>
-                        {t.show.reason && <span className="small muted">{t.show.reason}</span>}
-                      </span>
-                      <span className="turn-show-cta">{docked ? "View" : "Dock & view"} →</span>
-                    </button>
-                  )}
-                </div>
-              ) : (
+            {view?.turns.map((t, i) => {
+              if (t.tone === "room" && !t.speaker) {
+                return (
+                  <div key={i} className="turn stage">
+                    <MentionText text={t.text} preferred={preferredNames} />
+                    {t.show && nav?.presentFromChat && (
+                      <button
+                        type="button"
+                        className="turn-show-card"
+                        onClick={() => presentCue(t.show!)}
+                        title={`Open ${t.show.label} beside this conversation`}
+                      >
+                        <span className="turn-show-icon" aria-hidden="true">📋</span>
+                        <span className="turn-show-body">
+                          <strong>{t.show.label}</strong>
+                          {t.show.reason && <span className="small muted">{t.show.reason}</span>}
+                        </span>
+                        <span className="turn-show-cta">{docked ? "View" : "Dock & view"} →</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+              const speakerCtx = { withName: view.with_name, userName: view.user_name };
+              const speakerDisplay = resolveTurnSpeakerName(t, speakerCtx);
+              const showSpeaker = shouldShowSpeakerLabel(view.turns, i, speakerCtx);
+              const faceName = t.user ? (view.user_name?.trim() || "You") : (t.speaker?.split(" · ")[0] ?? (speakers[i] ? view.with_name : "The room"));
+              return (
               <div key={i} className={`turn with-face ${t.user ? "me" : "them"} ${t.tone === "aside" || t.tone === "room" ? "aside" : ""} ${playing.conv === view.id && playing.turn === i ? "speaking-now" : ""}`}>
-                <ChatFace who={speakers[i] ?? null} name={t.user ? (view.user_name?.trim() || "You") : (t.speaker?.split(" · ")[0] ?? (speakers[i] ? view.with_name : "The room"))} size={t.tone === "aside" ? 28 : 34} reaction={ringFor(t, speakers[i] ?? null)} />
+                <ChatFace who={speakers[i] ?? null} name={faceName} size={t.tone === "aside" ? 28 : 34} reaction={ringFor(t, speakers[i] ?? null)} />
                 <div className="turn-body">
+                {showSpeaker && (
+                  <div className="turn-speaker">
+                    {!t.user && t.speaker ? <MentionText text={t.speaker} preferred={preferredNames} /> : speakerDisplay}
+                  </div>
+                )}
                 <div className="bubble">
                   {t.user && (t.addressed_to || t.speaker) && !t.text.trimStart().startsWith("@") && (
                     <span className="bubble-to">To {t.addressed_to ?? t.speaker}</span>
                   )}
-                  {!t.user && t.speaker && <span className="speaker"><MentionText text={t.speaker} preferred={preferredNames} /></span>}
                   {t.tone && t.tone !== "aside" && t.tone !== "room" && (
                     <span className={`tone-pill tone-${t.tone}`} title={t.user ? `Your tone: ${t.tone}` : `Emotion / tone: ${t.tone}`}>
                       {t.tone}
@@ -1208,13 +1219,14 @@ export default function ChatDialog({
                 )}
                 </div>
               </div>
-              ),
-            )}
+              );
+            })}
             {presser && view && !view.open && <PressHeadlines presser={presser} />}
             {busy && pendingUserTurn && (
               <div className="turn with-face me pending-turn">
                 <ChatFace who={{ kind: "user" }} name={view?.user_name?.trim() || "You"} size={34} reaction={null} />
                 <div className="turn-body">
+                  <div className="turn-speaker">{view?.user_name?.trim() || "You"}</div>
                   <div className="bubble">
                     {room?.pinned && !pendingUserTurn.trimStart().startsWith("@") && (
                       <span className="bubble-to">
@@ -1229,15 +1241,22 @@ export default function ChatDialog({
             {busy && (
               <div className="turn them with-face">
                 {view && !press && <ChatFace who={room?.last_speaker ?? view.with} name={(room && room.members.find((m) => sameWho(m.who, room.last_speaker))?.name) || view.with_name} size={34} reaction={null} />}
-                <div className={`bubble ${streamText ? "streaming" : "muted typing"}`}>
-                  {streamText ? (
-                    <>
-                      {streamText}
-                      <span className="stream-caret" aria-hidden="true">▌</span>
-                    </>
-                  ) : (
-                    <span className="thinking-cue">{thinkingCue(view)}</span>
+                <div className="turn-body">
+                  {view && !press && (
+                    <div className="turn-speaker">
+                      {(room && room.members.find((m) => sameWho(m.who, room.last_speaker))?.name) || view.with_name}
+                    </div>
                   )}
+                  <div className={`bubble ${streamText ? "streaming" : "muted typing"}`}>
+                    {streamText ? (
+                      <>
+                        {streamText}
+                        <span className="stream-caret" aria-hidden="true">▌</span>
+                      </>
+                    ) : (
+                      <span className="thinking-cue">{thinkingCue(view)}</span>
+                    )}
+                  </div>
                 </div>
               </div>
             )}

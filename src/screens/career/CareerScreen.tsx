@@ -62,7 +62,9 @@ import Tour from "../../intro/Tour";
 import LocationBar from "../../agenda/LocationBar";
 import OpenChatsPill from "../../talk/OpenChatsPill";
 import PhoneDock from "../../phone/PhoneDock";
+import { openPhone } from "../../phone/api";
 import type { Opening } from "../../comms/types";
+import ChatFace from "../../ui/ChatFace";
 import NextMatch from "./NextMatch";
 import V3TopBar from "./V3TopBar";
 import { clearChats, syncOpenChats } from "../../talk/openChats";
@@ -77,6 +79,13 @@ import "../../shortcuts/shortcuts.css";
 import "../../ui/shell.css";
 import { agendaApi } from "../../agenda/api";
 import { evaluateActivityRisk } from "../../agenda/matchdayGuard";
+import { publishLocationNotice } from "../../agenda/locationHelpers";
+import {
+  dismissVipArrival,
+  formatVipAlertCopy,
+  reportVipArrivals,
+  subscribeVipArrival,
+} from "../../agenda/vipAlerts";
 import ContinueSplitButton from "../../agenda/ContinueSplitButton";
 import {
   type ContinueMode,
@@ -88,7 +97,7 @@ import UpcomingDialog from "../../agenda/UpcomingDialog";
 import InProgressDialog from "../../agenda/InProgressDialog";
 import { ReportDialog } from "../../agenda/MeetingReport";
 import { useMoveGuard } from "../../agenda/MoveGuard";
-import type { AgendaView, Ongoing, Report, Upcoming } from "../../agenda/types";
+import type { AgendaView, Ongoing, Report, Upcoming, VipArrival } from "../../agenda/types";
 
 export type Tab = "home" | "location" | "team_overview" | "academy_overview" | "competitions_overview" | "data_overview" | "transfers_overview" | "club_overview" | "social_overview" | "world_overview" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}` | `custom:${string}`;
 
@@ -251,6 +260,8 @@ export default function CareerScreen({
     setStepNoteState(msg);
     if (msg !== null) setStepNoteSeq((n) => n + 1);
   }, []);
+  const [vipToast, setVipToast] = useState<{ arrival: VipArrival; seq: number } | null>(null);
+  const [phoneRefresh, setPhoneRefresh] = useState(0);
   const [stepKnock, setStepKnock] = useState<KnockInfo | null>(null);
   const [knockChat, setKnockChat] = useState<TalkKind | null>(null);
   /** Continue stopped to say what is next. */
@@ -268,11 +279,24 @@ export default function CareerScreen({
   }, []);
 
   useEffect(() => {
+    return subscribeVipArrival((arrival) => {
+      setVipToast((prev) => ({ arrival, seq: (prev?.seq ?? 0) + 1 }));
+      setPhoneRefresh((n) => n + 1);
+    });
+  }, []);
+
+  useEffect(() => {
     if (header.out_of_work || header.seat.person) {
       setAgendaView(null);
       return;
     }
-    agendaApi.view().then(setAgendaView).catch(() => setAgendaView(null));
+    agendaApi
+      .view()
+      .then((v) => {
+        setAgendaView(v);
+        reportVipArrivals(v.vip_arrivals);
+      })
+      .catch(() => setAgendaView(null));
   }, [refresh, header.out_of_work, header.seat.person]);
 
   const reload = useCallback(async () => {
@@ -1373,6 +1397,91 @@ export default function CareerScreen({
               </button>
             </div>
           )}
+          {vipToast && (() => {
+            const vip = vipToast.arrival;
+            const copy = formatVipAlertCopy(vip);
+            const tk = talkKindFor(vip.who);
+            return (
+              <div
+                key={`vip-${vipToast.seq}`}
+                className={`step-note is-vip${stepNote ? " is-stacked" : ""}`}
+                role="status"
+                aria-label={`VIP arrival: ${vip.name}`}
+              >
+                <ChatFace who={vip.who} name={vip.name} size={38} reaction={null} link={false} />
+                <div style={{ display: "grid", gap: 5, flex: 1, minWidth: 0 }}>
+                  <span className="step-note-vip-kicker">Assistant · VIP Arrival</span>
+                  <strong>{copy.title}</strong>
+                  <span className="step-note-vip-sub">{copy.body}</span>
+                  <div className="row tight" style={{ flexWrap: "wrap", marginTop: 2 }}>
+                    {vip.same_place && tk ? (
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={() => {
+                          setVipToast(null);
+                          setKnockChat(tk);
+                        }}
+                      >
+                        {copy.primaryActionLabel}
+                      </button>
+                    ) : !vip.same_place ? (
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={async () => {
+                          setVipToast(null);
+                          try {
+                            const res = await agendaApi.go(vip.place);
+                            setAgendaView(res.view);
+                            reportVipArrivals(res.view.vip_arrivals);
+                            if (res.message) {
+                              publishLocationNotice(res.message, res.view);
+                              setStepNote(res.message);
+                            }
+                            setPlayer(null);
+                            setClubPage(null);
+                            setFullPageEntity(null);
+                            setTab("location");
+                            await reload();
+                          } catch (e) {
+                            setStepNote(String(e));
+                          }
+                        }}
+                      >
+                        {copy.primaryActionLabel}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="secondary small"
+                      onClick={() => {
+                        setVipToast(null);
+                        openPhone(
+                          vip.phone_sender_who
+                            ? { app: "kickchat", dmWho: vip.phone_sender_who }
+                            : { app: "kickchat" },
+                        );
+                      }}
+                    >
+                      Open Phone
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="link small"
+                  aria-label="Dismiss VIP notification"
+                  onClick={() => {
+                    dismissVipArrival(vip.id);
+                    setVipToast(null);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })()}
           {knockChat && (
             <ChatDialog
               kind={knockChat}
@@ -1444,7 +1553,7 @@ export default function CareerScreen({
           }}
         />
         <PhoneDock
-          refresh={refresh}
+          refresh={refresh + phoneRefresh}
           disabled={header.sacked}
           onStartPhoneCall={(kind, opening) => setPhoneCall({ kind, opening })}
           onResumeOpenChat={(c) => {

@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Who } from "../types";
 import { useStudioArt } from "../studio/art";
+import Face, { lookFromSeed, type FaceLook } from "../components/Face";
+import { introApi } from "../intro/api";
 import HoverCard from "./HoverCard";
 import { EntityCardView, loadEntityCard, type EntityCardData } from "./EntityCard";
 import { useGameNav } from "./GameNav";
-import { userAvatarLabel } from "../talk/chatHelpers";
+import { defaultAttireForWho, resolveAvatarSource, userAvatarLabel } from "../talk/chatHelpers";
 import "./chatface.css";
 
 /** How someone took a line: -2 angry, -1 unhappy, 0 neutral, +1 pleased, +2 delighted. */
@@ -53,6 +55,45 @@ export function initials(name: string): string {
 
 const keyOf = (w: Who) => ("id" in w ? `${w.kind}:${w.id}` : w.kind);
 
+/** Cached manager profile look so user bubbles render their customized procedural face when no studio photo exists. */
+let cachedUserLookPromise: Promise<FaceLook | null> | null = null;
+function loadUserLook(): Promise<FaceLook | null> {
+  if (!cachedUserLookPromise) {
+    cachedUserLookPromise = introApi
+      .myProfile()
+      .then((p) => {
+        const l = p?.profile?.look;
+        if (!l || !l.hair_style) return null;
+        return {
+          skin_tone: l.skin_tone,
+          hair_style: l.hair_style,
+          hair_colour: l.hair_colour,
+          build: "athletic",
+          face_seed: l.face_seed,
+          attire: "tracksuit",
+        } as FaceLook;
+      })
+      .catch(() => null);
+  }
+  return cachedUserLookPromise;
+}
+
+function useUserLook(isUser: boolean): FaceLook | null {
+  const [look, setLook] = useState<FaceLook | null>(null);
+  useEffect(() => {
+    if (!isUser) {
+      setLook(null);
+      return;
+    }
+    let live = true;
+    loadUserLook().then((l) => live && setLook(l));
+    return () => {
+      live = false;
+    };
+  }, [isUser]);
+  return look;
+}
+
 /** The card behind a person (kit colours, mood, trust), or null. */
 function useCard(who: Who | null): EntityCardData | null {
   const [card, setCard] = useState<EntityCardData | null>(null);
@@ -73,14 +114,14 @@ function useCard(who: Who | null): EntityCardData | null {
 }
 
 /**
- * Someone's face beside what they say: their studio profile picture, or
- * their initials on their club's colour until one is drawn. The ring round
- * it is their mood: how they took the last thing said (`reaction`), or, if
- * the line carries none, how they feel about you in general. Hover for
- * their card; click for their profile (players) or contact card.
+ * Someone's face beside what they say:
+ * 1. Image Studio generated/edited/uploaded picture (highest priority)
+ * 2. Procedural <Face /> portrait (database/profile look or seeded look)
+ * 3. Initials only when no person identity exists (e.g. "The room").
  *
- * `reaction`: a number to show that reaction, `null` for no ring at all
- * (the user, unknown speakers), left out to use their standing mood.
+ * The ring round it is their mood: how they took the last thing said (`reaction`),
+ * or, if the line carries none, how they feel about you in general. Hover for
+ * their card; click for their profile (players) or contact card.
  */
 export default function ChatFace({
   who,
@@ -89,6 +130,7 @@ export default function ChatFace({
   reaction,
   className,
   link = true,
+  portraitUrl,
 }: {
   who: Who | null;
   name: string;
@@ -97,39 +139,71 @@ export default function ChatFace({
   className?: string;
   /** False inside another button: no hover card or click. */
   link?: boolean;
+  /** Optional explicit portrait URL override (e.g. preview or preloaded studio pic). */
+  portraitUrl?: string | null;
 }) {
   const art = useStudioArt(who, "face");
   const card = useCard(who);
+  const isUser = who?.kind === "user";
+  const userLook = useUserLook(isUser);
   const nav = useGameNav();
   const person = !!who && who.kind !== "user";
   const fallback = person ? standing(card?.mood ?? card?.trust ?? null) : null;
   const r: Reaction | null = reaction === null ? null : reaction === undefined ? fallback : toReaction(reaction);
-  const isUser = who?.kind === "user";
-  const bg = card?.kit?.primary ?? (isUser ? "var(--accent)" : who?.kind === "journalist" ? "#3a4250" : "#4a5566");
-  const fg = card?.kit?.secondary ?? (isUser ? "var(--accent-text, #060912)" : "#fff");
+  const bg = card?.kit?.primary ?? (isUser ? "#1f344d" : who?.kind === "owner" ? "#1e293b" : who?.kind === "journalist" ? "#3a4250" : "#334155");
+  const fg = card?.kit?.secondary ?? (isUser ? "#b8ff3c" : "#e2e8f0");
   const userChip = isUser ? userAvatarLabel(name) : null;
   const mood = r === null ? "" : `, ${REACTION_WORD[r].toLowerCase()}`;
   const label = `${userChip ? userChip.title : name}${mood}`;
-  const inner = art ? (
-    <img src={art.url} alt="" style={{ objectPosition: `${art.focus[0]}% ${art.focus[1]}%` }} draggable={false} />
-  ) : (
-    <span
-      className="cf-initials"
-      style={{
-        background: bg,
-        color: fg,
-        fontWeight: 700,
-        fontSize: Math.max(9, size * (userChip ? (userChip.isInitials ? 0.36 : 0.3) : 0.36)),
-      }}
-    >
-      {userChip ? userChip.text : initials(name)}
-    </span>
-  );
+
+  const resolvedUrl = portraitUrl?.trim() || art?.url || null;
+  const source = resolveAvatarSource({ studioUrl: resolvedUrl, who });
+
+  const faceLook = useMemo<FaceLook | null>(() => {
+    if (source !== "face" || !who) return null;
+    const baseLook: FaceLook = isUser
+      ? (userLook ?? lookFromSeed(`user-${name.trim().toLowerCase() || "manager"}`))
+      : ((card?.look as FaceLook | null) ?? lookFromSeed(`${who.kind}-${"id" in who ? who.id : name}`));
+    return {
+      ...baseLook,
+      attire: baseLook.attire ?? defaultAttireForWho(who),
+    };
+  }, [source, who, isUser, userLook, card?.look, name]);
+
+  const inner =
+    source === "studio" && resolvedUrl ? (
+      <img
+        src={resolvedUrl}
+        alt=""
+        style={{ objectPosition: art ? `${art.focus[0]}% ${art.focus[1]}%` : "50% 25%" }}
+        draggable={false}
+      />
+    ) : source === "face" && faceLook ? (
+      <Face
+        look={faceLook}
+        size={Math.max(size, 28)}
+        shirt={bg}
+        collar={fg}
+      />
+    ) : (
+      <span
+        className="cf-initials"
+        style={{
+          background: bg,
+          color: fg,
+          fontWeight: 700,
+          fontSize: Math.max(9, size * (userChip ? (userChip.isInitials ? 0.36 : 0.3) : 0.36)),
+        }}
+      >
+        {userChip ? userChip.text : initials(name)}
+      </span>
+    );
   const ring = r === null ? "none" : String(r);
   const face = (
     <span
-      className={`chat-face ${art ? "has-art" : ""} ${className ?? ""}`}
+      className={`chat-face ${source === "studio" ? "has-art" : source === "face" ? "has-face" : ""} ${className ?? ""}`}
       data-mood={ring}
+      data-avatar-source={source}
       style={{ width: size, height: size }}
       role="img"
       aria-label={label}

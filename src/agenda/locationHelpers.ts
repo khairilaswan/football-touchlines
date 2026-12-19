@@ -219,3 +219,61 @@ export function filterHereGroups(groups: HereGroup[], selectedGroup: string, que
     }))
     .filter((g) => g.people.length > 0);
 }
+
+/**
+ * Pure mirror of the core Option A owner training-ground rule:
+ * the owner only visits the training ground to watch training when a real squad
+ * training block is active (with a 15-minute pre-session arrival window), never
+ * on rest days or matchdays—falling back to the club office instead.
+ */
+export function resolveOwnerVisitPlace(params: {
+  isRestDay: boolean;
+  isMatchDay: boolean;
+  minute: number;
+  activeTrainingBlocks: [number, number][];
+  interference: number;
+  wantsTrainingVisit: boolean;
+}): { place: "training_ground" | "office"; doing: string; until: number } {
+  if (!params.isRestDay && !params.isMatchDay && params.interference >= 65 && params.wantsTrainingVisit) {
+    const active = params.activeTrainingBlocks.find(
+      ([start, end]) => params.minute >= Math.max(0, start - 15) && params.minute < end,
+    );
+    if (active) {
+      return {
+        place: "training_ground",
+        doing: "Watching training closely",
+        until: active[1],
+      };
+    }
+  }
+  return {
+    place: "office",
+    doing: "Visiting the club office",
+    until: 17 * 60 + 30,
+  };
+}
+
+/** Pure mirror of the core rest-day coaching staff activity rule. */
+export function resolveCoachActivityLabel(params: {
+  isRestDay: boolean;
+  role: "assistant" | "set_piece" | "goalkeeper" | "coach";
+  activeSessionName: string | null;
+}): string {
+  if (params.isRestDay) {
+    switch (params.role) {
+      case "set_piece":
+        return "Studying opponent set pieces (rest day)";
+      case "goalkeeper":
+        return "Reviewing goalkeeper footage (rest day)";
+      case "assistant":
+        return "Planning upcoming sessions (rest day)";
+      default:
+        return "Reviewing footage & planning sessions (rest day)";
+    }
+  }
+  if (params.activeSessionName) {
+    const clean = params.activeSessionName.trim().toLowerCase();
+    return clean.endsWith("session") ? `Running ${clean}` : `Running ${clean} session`;
+  }
+  return "On the training pitch";
+}

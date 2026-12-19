@@ -1854,6 +1854,9 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
     let events = confirmed_day_events(career, date);
     let has_travel = events.iter().any(|e| e.kind == "travel");
     let has_training = planned && hourly.iter().any(|s| s.is_active_player());
+    if planned && today.is_none() && !has_training {
+        rest_day = true;
+    }
     let (venue, venue_key) = if let Some(f) = today {
         if f.neutral {
             (f.venue.clone().unwrap_or_else(|| "Neutral Stadium".into()), "stadium".into())

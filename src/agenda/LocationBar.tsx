@@ -4,6 +4,7 @@ import type { AgendaView, Ongoing, Place, PlaceInfo } from "./types";
 import { COMING_SOON_PLACES, PLACE_TITLE, duration, travelDetail } from "./types";
 import { DAY_END_MINUTE, evaluateActivityRisk, evaluateMoveRisk, getEventPillState } from "./matchdayGuard";
 import { partitionPlaces, publishLocationNotice } from "./locationHelpers";
+import { reportVipArrivals } from "./vipAlerts";
 import { computeWaitOptions } from "./continueLogic";
 import { useMoveGuard } from "./MoveGuard";
 import VisitDialog from "./VisitDialog";
@@ -55,7 +56,13 @@ export default function LocationBar({
 
   useEffect(() => {
     if (isPreview) return;
-    agendaApi.view().then(setLiveView).catch(() => setLiveView(null));
+    agendaApi
+      .view()
+      .then((v) => {
+        setLiveView(v);
+        reportVipArrivals(v.vip_arrivals);
+      })
+      .catch(() => setLiveView(null));
   }, [refresh, isPreview]);
 
   useEffect(() => {
@@ -95,6 +102,7 @@ export default function LocationBar({
     try {
       const res = await task();
       setLiveView(res.view);
+      reportVipArrivals(res.view.vip_arrivals);
       if (res.message) {
         if (openLocationAfter) publishLocationNotice(res.message, res.view);
         onNotify?.(res.message);

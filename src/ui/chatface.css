@@ -56,5 +56,6 @@
 /* The assistant's face: a thin accent ring, no mood. */
 .chat-face.cf-persona .cf-pic { inset: 2px; box-shadow: 0 0 0 2px var(--accent); }
 .chat-face.cf-persona .cf-pic svg { display: block; margin-top: 12%; }
-.cf-pic > svg.face { display: block; margin-top: 12%; }
+.chat-face.has-face .cf-pic { background: linear-gradient(180deg, #1d283a 0%, #0f172a 100%); }
+.cf-pic > svg.face { display: block; width: 108%; height: 108%; margin-top: 10%; }
 .open-chat { display: inline-flex; align-items: center; gap: 6px; }

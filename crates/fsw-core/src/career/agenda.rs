@@ -682,6 +682,32 @@ pub struct Agenda {
     /// Matchdays the manager arrived late to or missed altogether.
     #[serde(default)]
     pub absences: Vec<AbsenceRecord>,
+    /// VIP arrivals already notified today (`"who_key@place_key"`), cleared each morning.
+    #[serde(default)]
+    pub vip_notified: Vec<String>,
+    /// Active VIP arrival alerts recorded today, cleared each morning.
+    #[serde(default)]
+    pub vip_alerts: Vec<VipArrival>,
+}
+
+/// A notable on-site arrival (club owner, visiting director, or agent) surfaced as both
+/// an assistant toast/banner and a KickChat phone heads-up.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VipArrival {
+    pub id: String,
+    pub who: Who,
+    pub name: String,
+    pub role: String,
+    pub place: Place,
+    pub place_title: String,
+    pub doing: String,
+    pub minute: u16,
+    pub clock: String,
+    pub same_place: bool,
+    pub headline: String,
+    pub phone_sender: String,
+    #[serde(default)]
+    pub phone_sender_who: Option<Who>,
 }
 
 /// Whether the manager can make today's match from his current diary location.
@@ -771,6 +797,8 @@ fn refresh(career: &mut Career) {
         return;
     }
     career.agenda.met_today.clear();
+    career.agenda.vip_notified.clear();
+    career.agenda.vip_alerts.clear();
     career.agenda.at_match = None;
     career.agenda.last_busy = None;
     career.agenda.trip_home = TripHome::default();
@@ -894,6 +922,7 @@ pub fn go(world: &World, career: &mut Career, to: Place) -> Result<String, Strin
         return Err(format!("It would be {} before you got there. Try tomorrow.", clock(arrive.min(24 * 60 - 1))));
     }
     let left = move_to(world, career, target, to, arrive);
+    check_vip_arrivals(world, career);
     let text = match journey {
         Some(j) => {
             format!("You travel home {} ({}). You arrive {} at {}.", j.mode.word(), travel::duration(j.minutes), to.at_phrase(), clock(arrive))
@@ -957,6 +986,7 @@ pub fn wait(world: &World, career: &mut Career, minutes: Option<u16>) -> Result<
     }
     let waited = target - n.minute;
     set_minute(career, target);
+    check_vip_arrivals(world, career);
     let warn = schedule_warning(world, career);
     let arrived_at_ko = match_ko.is_some_and(|ko| ko == target);
     let arrived_at_event = upcoming.as_ref().is_some_and(|(ev_t, _)| *ev_t == target);
@@ -3549,7 +3579,9 @@ pub fn next_with_mode(
         }
         return Step::Day { stop: last_stop };
     }
-    next_single_day(world, career, pack, mode, pause_evening, auto_flow)
+    let step = next_single_day(world, career, pack, mode, pause_evening, auto_flow);
+    check_vip_arrivals(world, career);
+    step
 }
 
 /// Fast-forwards the diary directly to a target `(target_date, target_minute)`.
@@ -4000,6 +4032,7 @@ pub fn attend(world: &mut World, career: &mut Career) -> Result<String, String> 
         e.outcome = Some(text.clone());
     }
     spend(career, kind.minutes());
+    check_vip_arrivals(world, career);
     let warn = schedule_warning(world, career);
     Ok(format!("{text}{warn}"))
 }
@@ -5471,6 +5504,8 @@ pub struct AgendaView {
     pub match_today: Option<TodayMatchInfo>,
     /// True when the player can watch training/youth session at their current location.
     pub can_watch: bool,
+    /// Significant VIPs currently on site today (triggers assistant toast/banner & phone alert).
+    pub vip_arrivals: Vec<VipArrival>,
 }
 
 /// One routine, explained.
@@ -6179,11 +6214,101 @@ pub fn summon_candidates(world: &World, career: &Career) -> Vec<Candidate> {
         .collect()
 }
 
+/// Whether `who` appearing at `place` warrants a VIP arrival notification.
+fn is_significant_vip(world: &World, career: &Career, who: Who, place: Place) -> bool {
+    match who {
+        Who::Owner(id) => {
+            !career.seat.owner
+                && world.club(career.club_id).is_some_and(|c| c.owner_id == id)
+                && matches!(place, Place::TrainingGround | Place::Office | Place::Academy | Place::Boardroom)
+        }
+        Who::Staff(id) => {
+            matches!(place, Place::TrainingGround | Place::Academy)
+                && world.staff.iter().any(|s| {
+                    s.id == id
+                        && s.club_id == Some(career.club_id)
+                        && matches!(
+                            s.role,
+                            StaffRole::ViceChairman | StaffRole::NonExecutiveDirector | StaffRole::ChiefExecutive
+                        )
+                })
+        }
+        Who::Agent(_) => matches!(place, Place::TrainingGround | Place::Office),
+        _ => false,
+    }
+}
+
+/// Scans club campus venues for newly arrived significant VIPs (owner, visiting board members, agents),
+/// records each arrival once per day/venue, and sends a KickChat phone heads-up from club staff.
+fn check_vip_arrivals(world: &World, career: &mut Career) {
+    if !active(career) {
+        return;
+    }
+    let n = now(career);
+    if n.away.is_some() {
+        return;
+    }
+    let venues = [Place::TrainingGround, Place::Office, Place::Academy, Place::Boardroom];
+    let mut found: Vec<(Who, Place, String)> = Vec::new();
+    for place in venues {
+        for who in people_at(world, career, place) {
+            if is_significant_vip(world, career, who, place) {
+                let doing = crate::talk::whereabouts::whereabouts(world, career, who, n.minute)
+                    .map(|wb| wb.doing)
+                    .unwrap_or_else(|| "Visiting the club".to_string());
+                found.push((who, place, doing));
+            }
+        }
+    }
+    for (who, place, doing) in found {
+        let id = format!("{}|{}@{}", career.date, who.key(), place.key());
+        if career.agenda.vip_notified.contains(&id) {
+            continue;
+        }
+        career.agenda.vip_notified.push(id.clone());
+        let person_name = crate::talk::name(world, career, who);
+        let person_role = crate::talk::role_text(world, career, who);
+        let same_place = n.place == place;
+        let (phone_sender, phone_sender_who) = crate::talk::phone::push_vip_arrival_message(
+            world,
+            career,
+            who,
+            &person_name,
+            &person_role,
+            place,
+            &doing,
+            n.minute,
+            same_place,
+        );
+        let headline = if doing.trim().is_empty() {
+            format!("{person_name} ({person_role}) has arrived {}.", place.at_phrase())
+        } else {
+            format!("{person_name} ({person_role}) has arrived {} — {doing}.", place.at_phrase())
+        };
+        career.agenda.vip_alerts.push(VipArrival {
+            id,
+            who,
+            name: person_name,
+            role: person_role,
+            place,
+            place_title: place.title().to_string(),
+            doing,
+            minute: n.minute,
+            clock: clock(n.minute),
+            same_place,
+            headline,
+            phone_sender,
+            phone_sender_who: Some(phone_sender_who),
+        });
+    }
+}
+
 pub fn view(world: &World, career: &mut Career) -> AgendaView {
     let on = active(career);
     if on {
         fill_routines(world, career);
         refresh(career);
+        check_vip_arrivals(world, career);
     }
     let n = now(career);
     let today = career.date;
@@ -6407,6 +6532,21 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
     });
     let can_watch_here = n.away.is_none()
         && (n.place == Place::Academy || (n.place == Place::TrainingGround && !career.seat.manager));
+    let vip_arrivals: Vec<VipArrival> = if on && n.away.is_none() {
+        career
+            .agenda
+            .vip_alerts
+            .iter()
+            .filter(|a| people_at(world, career, a.place).contains(&a.who))
+            .map(|a| {
+                let mut cloned = a.clone();
+                cloned.same_place = a.place == n.place;
+                cloned
+            })
+            .collect()
+    } else {
+        vec![]
+    };
     AgendaView {
         active: on,
         now: n,
@@ -6444,6 +6584,7 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
         scouted_today,
         match_today: match_today_info,
         can_watch: can_watch_here,
+        vip_arrivals,
     }
 }
 
@@ -7171,5 +7312,46 @@ mod tests {
         career.agenda.now.as_mut().unwrap().minute = ko.saturating_sub(90);
         assert!(!people_at(&world, &career, Place::Stadium).is_empty(), "squad is at the stadium before KO");
         assert!(people_at(&world, &career, Place::Hotel).is_empty(), "hotel is empty once squad reaches the stadium");
+    }
+
+    #[test]
+    fn owner_arrival_triggers_vip_alert_and_phone_message_once() {
+        let (_, mut world, mut career) = setup(Seat::club(false, true), 61);
+        let owner_id = world.club(career.club_id).unwrap().owner_id;
+        if let Some(o) = world.owners.iter_mut().find(|o| o.id == owner_id) {
+            o.involvement = 95;
+            o.interference = 90;
+        }
+        // Pick a weekday where the owner is present on campus at 10:00.
+        for offset in 0..14 {
+            let d = career.date.add_days(offset);
+            if d.weekday() < 5 && !plays(&career, d) {
+                career.date = d;
+                career.agenda.now = Some(Now {
+                    date: d,
+                    slot: Slot::Morning,
+                    place: Place::TrainingGround,
+                    day_over: false,
+                    minute: 10 * 60,
+                    away: None,
+                });
+                let on_site = people_at(&world, &career, Place::TrainingGround).contains(&Who::Owner(owner_id))
+                    || people_at(&world, &career, Place::Office).contains(&Who::Owner(owner_id));
+                if on_site {
+                    let before_msgs: usize = career.talk.phone.threads.iter().map(|t| t.messages.len()).sum();
+                    let v1 = view(&world, &mut career);
+                    assert!(v1.vip_arrivals.iter().any(|a| a.who == Who::Owner(owner_id)), "owner VIP alert emitted");
+                    let after_first: usize = career.talk.phone.threads.iter().map(|t| t.messages.len()).sum();
+                    assert!(after_first > before_msgs, "KickChat heads-up message pushed to phone");
+
+                    // Second view call must NOT duplicate the alert or phone message.
+                    let v2 = view(&world, &mut career);
+                    let after_second: usize = career.talk.phone.threads.iter().map(|t| t.messages.len()).sum();
+                    assert_eq!(after_first, after_second, "no duplicate phone message on refresh");
+                    assert_eq!(v1.vip_arrivals.len(), v2.vip_arrivals.len());
+                    return;
+                }
+            }
+        }
     }
 }

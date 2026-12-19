@@ -37,3 +37,30 @@ test("inviting a candidate brings them into Here With You and advances clock by 
   assert.equal(after.view.clock, "08:10");
   assert.ok(after.view.here.some((p) => p.name === "Bryce Cavanagh"));
 });
+
+test("owner arrives at training ground during morning training with a VIP alert, and routes to club office on rest days (Option A)", () => {
+  const trainingDay = createInitialLocationPreviewState({ restDay: false });
+  assert.equal(trainingDay.view.vip_arrivals?.length ?? 0, 0);
+
+  const at0900 = applyLocationPreviewAction(trainingDay, { kind: "wait", minutes: 60 });
+  const at0930 = applyLocationPreviewAction(at0900, { kind: "wait", minutes: 30 });
+  assert.equal(at0930.view.clock, "09:30");
+  const ownerHere = at0930.view.here.find((p) => p.who.kind === "owner");
+  assert.ok(ownerHere, "Owner should arrive at training ground during active morning training");
+  assert.equal(ownerHere.doing, "Watching training closely");
+  assert.equal(at0930.view.vip_arrivals?.length, 1);
+  assert.equal(at0930.view.vip_arrivals?.[0].place, "training_ground");
+  assert.equal(at0930.view.vip_arrivals?.[0].same_place, true);
+
+  const restDay = createInitialLocationPreviewState({ restDay: true });
+  const rest0930 = applyLocationPreviewAction(
+    applyLocationPreviewAction(restDay, { kind: "wait", minutes: 60 }),
+    { kind: "wait", minutes: 30 },
+  );
+  assert.equal(rest0930.view.here.some((p) => p.who.kind === "owner"), false, "Owner must not watch training on a rest day");
+  assert.equal(rest0930.view.vip_arrivals?.length, 1);
+  assert.equal(rest0930.view.vip_arrivals?.[0].place, "office");
+  assert.equal(rest0930.view.vip_arrivals?.[0].doing, "Visiting the club office");
+  const assistant = rest0930.view.here.find((p) => p.who.kind === "staff" && p.who.id === 102);
+  assert.ok(assistant?.doing.toLowerCase().includes("rest day"));
+});

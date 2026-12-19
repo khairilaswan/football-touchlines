@@ -1015,6 +1015,9 @@ export function computeMicrocycleDays(params: {
 
     const events = eventsByDate?.[date] ?? [];
     const hasTraining = planned && hourly.some((s) => isActivePlayerSession(s));
+    if (planned && !oppToday && !hasTraining) {
+      restDay = true;
+    }
     const { venue, venueKey } = computeDayPrimaryVenue({
       matchToday: oppToday,
       matchAway,

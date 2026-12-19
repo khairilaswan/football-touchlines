@@ -1252,6 +1252,87 @@ fn push_msg(thread: &mut KickChatThread, msg: KickMessage, is_unread: bool) {
     }
 }
 
+/// Pushes an in-world KickChat heads-up from the assistant manager (or senior club staff)
+/// when a significant VIP (such as the club owner or visiting board member) arrives on site.
+/// Returns `(sender_label, messenger_who)` so the UI can jump directly into the KickChat DM.
+pub fn push_vip_arrival_message(
+    world: &World,
+    career: &mut Career,
+    vip_who: Who,
+    vip_name: &str,
+    vip_role: &str,
+    place: agenda::Place,
+    doing: &str,
+    minute: u16,
+    same_place: bool,
+) -> (String, Who) {
+    ensure_initialized(world, career);
+    let club = career.club_id;
+    let messenger = world
+        .club_staff(club)
+        .find(|s| s.role == StaffRole::AssistantManager)
+        .or_else(|| world.club_staff(club).find(|s| s.role == StaffRole::DirectorOfFootball))
+        .or_else(|| world.club_board(club).find(|s| s.role == StaffRole::ChiefExecutive))
+        .or_else(|| world.club_staff(club).next())
+        .map(|s| Who::Staff(s.id))
+        .unwrap_or(vip_who);
+
+    let sender_name = name(world, career, messenger);
+    let sender_role = role_text(world, career, messenger);
+    let doing_clause = if doing.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" — {}", doing.trim().to_lowercase())
+    };
+    let text = if messenger == vip_who {
+        format!(
+            "Just arrived {}{}. Drop by if you have a minute.",
+            place.at_phrase(),
+            doing_clause
+        )
+    } else if same_place {
+        format!(
+            "Heads up boss — {vip_name} ({vip_role}) just arrived {}{}. Thought you should know straight away.",
+            place.at_phrase(),
+            doing_clause
+        )
+    } else {
+        format!(
+            "Heads up boss — {vip_name} ({vip_role}) just turned up {}{}. Might be worth heading over to greet them.",
+            place.at_phrase(),
+            doing_clause
+        )
+    };
+
+    let today = career.date;
+    let mid = next_msg_id(&mut career.talk.phone);
+    let thread = ensure_dm_thread(world, career, messenger);
+    push_msg(
+        thread,
+        KickMessage {
+            id: mid,
+            from: messenger,
+            from_name: sender_name.clone(),
+            date: today,
+            minute,
+            text,
+            status: MsgStatus::Delivered,
+            subject: Some(Subject::General),
+            contact_card: None,
+            suggest_meeting: None,
+            system: false,
+        },
+        true,
+    );
+
+    let label = if sender_role.is_empty() {
+        sender_name
+    } else {
+        format!("{sender_name} ({sender_role})")
+    };
+    (label, messenger)
+}
+
 /// Maps a `Who` onto a `chat::Kind` so an answered phone call can open the live talk dialog.
 pub fn talk_kind_for(world: &World, career: &Career, who: Who) -> Option<super::chat::Kind> {
     match who {

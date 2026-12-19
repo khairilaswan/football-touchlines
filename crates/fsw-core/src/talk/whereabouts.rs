@@ -78,6 +78,53 @@ fn weekend(d: Date) -> bool {
     d.weekday() >= 5
 }
 
+/// True when today is a non-match day with no active squad training sessions scheduled
+/// (covers explicit +2MD auto rest days, date overrides, and weekly template rest days).
+fn is_squad_rest_day(dp: &crate::career::training::DayPlan) -> bool {
+    dp.match_today.is_none() && (dp.rest_day || !dp.hourly.iter().any(|s| s.is_active_player()))
+}
+
+/// Returns the planned hourly session at `minute` from a resolved `DayPlan`.
+fn planned_hourly_session(
+    dp: &crate::career::training::DayPlan,
+    minute: u16,
+) -> Option<crate::career::training::Session> {
+    if is_squad_rest_day(dp) || dp.match_today.is_some() {
+        return None;
+    }
+    let idx = crate::career::training::HOUR_STARTS
+        .iter()
+        .position(|&st| minute >= st && minute < st + 60)?;
+    dp.hourly.get(idx).copied()
+}
+
+/// Returns the end minute of the active squad pitch/field training block covering `minute`
+/// (allowing a 15-minute pre-session arrival window), or `None` on rest days, matchdays,
+/// closed indoor meetings, or outside active squad training hours.
+pub fn active_training_window(world: &World, career: &Career, d: Date, minute: u16) -> Option<u16> {
+    let dp = crate::career::training::day_plan(world, career, d);
+    if is_squad_rest_day(&dp) || dp.match_today.is_some() {
+        return None;
+    }
+    let mut blocks: Vec<(u16, u16)> = Vec::new();
+    for (idx, &st) in crate::career::training::HOUR_STARTS.iter().enumerate() {
+        if dp.hourly.get(idx).is_some_and(|s| s.is_active_player() && !s.is_meeting()) {
+            let end = st + 60;
+            if let Some(last) = blocks.last_mut() {
+                if last.1 == st {
+                    last.1 = end;
+                    continue;
+                }
+            }
+            blocks.push((st, end));
+        }
+    }
+    blocks
+        .into_iter()
+        .find(|&(start, end)| minute >= start.saturating_sub(15) && minute < end)
+        .map(|(_, end)| end)
+}
+
 /// True when an evening activity puts the person out in town.
 fn is_town_activity(a: Activity) -> bool {
     matches!(
@@ -241,12 +288,13 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
             let injured = career.players.get(&id).is_some_and(|s| s.injury_days > 0);
             let b = career.training.daily_blocks;
             let dp = crate::career::training::day_plan(world, career, d);
+            let rest_day = is_squad_rest_day(&dp);
             let plan = life::plan_for_on(career, who, d);
 
             // If the player has an active personal plan covering this minute (e.g. rest day, midday errand, or excused clash), show it with transit/lateness.
             if let Some(pl) = plan {
                 if pl.clash_status != life::ClashStatus::Cancelled
-                    && (dp.rest_day
+                    && (rest_day
                         || pl.clash_status == life::ClashStatus::Excused
                         || pl.start_min < b.afternoon_end)
                 {
@@ -259,9 +307,14 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
             if minute < b.morning_start {
                 return w(None, "At home", Some(b.morning_start));
             }
-            if dp.rest_day && !injured {
+            if rest_day && !injured {
                 if minute < b.afternoon_end {
-                    return w(None, "Squad rest day (+2MD)", Some(b.afternoon_end));
+                    let rest_label = if dp.md_tag.as_deref() == Some("+2MD") {
+                        "Squad rest day (+2MD)"
+                    } else {
+                        "Squad rest day"
+                    };
+                    return w(None, rest_label, Some(b.afternoon_end));
                 }
                 return evening(world, career, who, minute);
             }
@@ -296,7 +349,7 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     }
                 }
                 if minute < b.morning_end {
-                    let doing = match active_hourly_session(career, minute) {
+                    let doing = match planned_hourly_session(&dp, minute) {
                         Some(crate::career::training::Session::Rest) => "Rest period at the training ground".to_string(),
                         Some(crate::career::training::Session::FreeEasy) => "Free & easy (lunch & recovery)".to_string(),
                         Some(crate::career::training::Session::StaffBriefing) => "Free between sessions".to_string(),
@@ -306,13 +359,13 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     return w(Some(Place::TrainingGround), &doing, Some(b.morning_end));
                 }
                 if minute < b.afternoon_start {
-                    let doing = match active_hourly_session(career, minute) {
+                    let doing = match planned_hourly_session(&dp, minute) {
                         Some(s) if s.is_active_player() => format!("{} session", s.name()),
                         _ => "Free & easy (lunch & recovery)".to_string(),
                     };
                     return w(Some(Place::TrainingGround), &doing, Some(b.afternoon_start));
                 }
-                let doing = match active_hourly_session(career, minute) {
+                let doing = match planned_hourly_session(&dp, minute) {
                     Some(crate::career::training::Session::Rest) => "Rest period at the training ground".to_string(),
                     Some(crate::career::training::Session::FreeEasy) => "Free & easy (recovery)".to_string(),
                     Some(crate::career::training::Session::StaffBriefing) => "Free between sessions".to_string(),
@@ -322,11 +375,12 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                 return w(Some(Place::TrainingGround), &doing, Some(b.afternoon_end));
             }
             if !injured
+                && !rest_day
                 && !day_after_match(career, d)
                 && (b.extra_start..b.extra_end).contains(&minute)
-                && active_hourly_session(career, minute).is_some_and(|s| s.is_active_player())
+                && planned_hourly_session(&dp, minute).is_some_and(|s| s.is_active_player())
             {
-                let doing = active_hourly_session(career, minute)
+                let doing = planned_hourly_session(&dp, minute)
                     .map(|s| format!("Extra {} session", s.name().to_lowercase()))
                     .unwrap_or_else(|| "Extra training session".to_string());
                 return w(Some(Place::TrainingGround), &doing, Some(b.extra_end));
@@ -430,7 +484,14 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                 }
                 StaffRole::FitnessCoach => {
                     let b = career.training.daily_blocks;
-                    let doing = if matches!(role, StaffRole::SportsScientist | StaffRole::HeadOfSportsScience) {
+                    let dp = crate::career::training::day_plan(world, career, d);
+                    let doing = if is_squad_rest_day(&dp) {
+                        if matches!(role, StaffRole::SportsScientist | StaffRole::HeadOfSportsScience) {
+                            "Reviewing player load & recovery data (rest day)"
+                        } else {
+                            "Planning conditioning & recovery loads (rest day)"
+                        }
+                    } else if matches!(role, StaffRole::SportsScientist | StaffRole::HeadOfSportsScience) {
                         "Monitoring load & gym work"
                     } else {
                         "Gym & conditioning"
@@ -439,20 +500,39 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                 }
                 StaffRole::Manager | StaffRole::AssistantManager | StaffRole::Coach | StaffRole::GoalkeepingCoach => {
                     let b = career.training.daily_blocks;
-                    let doing = if day_after_match(career, d) && minute >= b.morning_end {
+                    let dp = crate::career::training::day_plan(world, career, d);
+                    let doing = if is_squad_rest_day(&dp) {
+                        match role {
+                            StaffRole::SetPieceCoach => "Studying opponent set pieces (rest day)".to_string(),
+                            StaffRole::GoalkeepingCoach => "Reviewing goalkeeper footage (rest day)".to_string(),
+                            StaffRole::AssistantManager => "Planning upcoming sessions (rest day)".to_string(),
+                            _ => "Reviewing footage & planning sessions (rest day)".to_string(),
+                        }
+                    } else if day_after_match(career, d) && minute >= b.morning_end {
                         "Reviewing the match".to_string()
-                    } else if let Some(sess) = active_hourly_session(career, minute) {
+                    } else if let Some(sess) = planned_hourly_session(&dp, minute) {
                         match sess {
                             crate::career::training::Session::Rest => "Planning & reviewing notes (rest period)".to_string(),
                             crate::career::training::Session::FreeEasy => "Between sessions (lunch & prep)".to_string(),
                             crate::career::training::Session::StaffBriefing => "In a staff briefing".to_string(),
+                            crate::career::training::Session::PostMatchReview => "Leading post-match video review".to_string(),
+                            crate::career::training::Session::GamePlanMeeting => "Leading game-plan meeting".to_string(),
+                            crate::career::training::Session::SquadMeeting => "In the squad meeting".to_string(),
+                            crate::career::training::Session::MatchPractice => "Running practice match".to_string(),
                             s if role == StaffRole::GoalkeepingCoach && s.is_active_player() => {
                                 format!("Working with goalkeepers ({})", s.name().to_lowercase())
                             }
                             s if role == StaffRole::SetPieceCoach && s == crate::career::training::Session::SetPieces => {
                                 "Leading the set pieces session".to_string()
                             }
-                            s => format!("Running {} session", s.name().to_lowercase()),
+                            s => {
+                                let name_low = s.name().to_lowercase();
+                                if name_low.ends_with("session") {
+                                    format!("Running {name_low}")
+                                } else {
+                                    format!("Running {name_low} session")
+                                }
+                            }
                         }
                     } else if role == StaffRole::SetPieceCoach {
                         "Working on set pieces".to_string()
@@ -474,11 +554,13 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
             }
             if place == Place::TrainingGround {
                 let b = career.training.daily_blocks;
-                if !day_after_match(career, d)
+                let dp = crate::career::training::day_plan(world, career, d);
+                if !is_squad_rest_day(&dp)
+                    && !day_after_match(career, d)
                     && (b.extra_start..b.extra_end).contains(&minute)
-                    && active_hourly_session(career, minute).is_some_and(|s| s.is_active_player())
+                    && planned_hourly_session(&dp, minute).is_some_and(|s| s.is_active_player())
                 {
-                    let doing = active_hourly_session(career, minute)
+                    let doing = planned_hourly_session(&dp, minute)
                         .map(|s| format!("Running extra {} session", s.name().to_lowercase()))
                         .unwrap_or_else(|| "Running extra training session".to_string());
                     return w(Some(Place::TrainingGround), &doing, Some(b.extra_end));
@@ -506,8 +588,12 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     0.10
                 };
                 if coin(career, who, d, "owner_in") < present_chance {
-                    if interference >= 65 && (9 * 60 + 30..12 * 60).contains(&minute) && coin(career, who, d, "owner_tg") < 0.40 {
-                        return w(Some(Place::TrainingGround), "Watching training closely", Some(12 * 60));
+                    // Option A: Owner only visits the training ground to watch training when an active
+                    // squad training session is genuinely scheduled at this time (never on rest days).
+                    if interference >= 65 && coin(career, who, d, "owner_tg") < 0.40 {
+                        if let Some(session_end) = active_training_window(world, career, d, minute) {
+                            return w(Some(Place::TrainingGround), "Watching training closely", Some(session_end));
+                        }
                     }
                     return w(Some(Place::Office), "Visiting the club office", Some(clock::OFFICE_OUT()));
                 }
@@ -653,7 +739,7 @@ fn evening(world: &World, career: &Career, who: Who, minute: u16) -> Option<Wher
             return w(None, "Resting at home", None);
         }
         let dp = crate::career::training::day_plan(world, career, career.date);
-        let prev_end = if dp.rest_day || dp.match_today.is_some() {
+        let prev_end = if is_squad_rest_day(&dp) || dp.match_today.is_some() {
             None
         } else {
             crate::career::training::HOUR_STARTS
@@ -817,29 +903,26 @@ pub fn today_schedule_summary(world: &World, career: &Career) -> Option<String> 
     let min = current_minute(career);
     let mut items: Vec<(u16, String)> = Vec::new();
 
-    // Remaining active training sessions today (skipped on matchday).
+    // Remaining active training sessions today (skipped on matchday; explicitly noted on rest days).
     if !match_day(career, career.date) {
-        let wd = usize::from(career.date.weekday()) % 7;
-        let row: Vec<crate::career::training::Session> = career
-            .training
-            .date_overrides
-            .get(&career.date)
-            .filter(|v| v.len() == crate::career::training::HOURLY_SLOTS)
-            .cloned()
-            .unwrap_or_else(|| career.training.hourly.get(wd).map(|r| r.to_vec()).unwrap_or_default());
-        for (idx, &st) in crate::career::training::HOUR_STARTS.iter().enumerate() {
-            if st + 60 <= min {
-                continue;
-            }
-            if let Some(&sess) = row.get(idx) {
-                if !matches!(sess, crate::career::training::Session::Rest | crate::career::training::Session::FreeEasy) {
-                    let tag = if min >= st && min < st + 60 { "now" } else { "" };
-                    let label = if tag.is_empty() {
-                        format!("{} {}", agenda::clock(st), sess.name())
-                    } else {
-                        format!("{} {} (now)", agenda::clock(st), sess.name())
-                    };
-                    items.push((st, label));
+        let dp = crate::career::training::day_plan(world, career, career.date);
+        if is_squad_rest_day(&dp) {
+            items.push((0, "Squad rest day (no team training session today)".to_string()));
+        } else {
+            for (idx, &st) in crate::career::training::HOUR_STARTS.iter().enumerate() {
+                if st + 60 <= min {
+                    continue;
+                }
+                if let Some(&sess) = dp.hourly.get(idx) {
+                    if !matches!(sess, crate::career::training::Session::Rest | crate::career::training::Session::FreeEasy) {
+                        let tag = if min >= st && min < st + 60 { "now" } else { "" };
+                        let label = if tag.is_empty() {
+                            format!("{} {}", agenda::clock(st), sess.name())
+                        } else {
+                            format!("{} {} (now)", agenda::clock(st), sess.name())
+                        };
+                        items.push((st, label));
+                    }
                 }
             }
         }
@@ -948,12 +1031,20 @@ pub fn describe_for_conv(world: &World, career: &Career, who: Who, conv_place: s
         None
     };
 
+    let rest_day_note = if super::today_fixture(career).is_none()
+        && is_squad_rest_day(&crate::career::training::day_plan(world, career, career.date))
+    {
+        " Today is a squad rest day — there is NO team training session and the first-team squad is off."
+    } else {
+        ""
+    };
+
     match activity {
         Some(act) => format!(
-            "Right now it is {date_str}, {clock_str} ({part}). You are right here face to face with the manager {room_phrase} ({act}; never invent a different location)."
+            "Right now it is {date_str}, {clock_str} ({part}). You are right here face to face with the manager {room_phrase} ({act}; never invent a different location).{rest_day_note}"
         ),
         None => format!(
-            "Right now it is {date_str}, {clock_str} ({part}). You are right here face to face with the manager {room_phrase} (never invent a different location)."
+            "Right now it is {date_str}, {clock_str} ({part}). You are right here face to face with the manager {room_phrase} (never invent a different location).{rest_day_note}"
         ),
     }
 }
@@ -966,6 +1057,13 @@ pub fn describe_now(world: &World, career: &Career, who: Who) -> Option<String> 
     let part = part_of_day(min);
     let date_str = super::date_with_weekday(career.date);
     let mgr_at = manager_location_phrase(world, career);
+    let rest_day_note = if super::today_fixture(career).is_none()
+        && is_squad_rest_day(&crate::career::training::day_plan(world, career, career.date))
+    {
+        " Today is a squad rest day — there is NO team training session and the first-team squad is off."
+    } else {
+        ""
+    };
 
     if let Some(wb) = whereabouts(world, career, who, min) {
         let where_str = match wb.at {
@@ -980,7 +1078,7 @@ pub fn describe_now(world: &World, career: &Career, who: Who) -> Option<String> 
             None => wb.doing.to_lowercase(),
         };
         return Some(format!(
-            "Right now it is {date_str}, {clock_str} ({part}). You are currently {where_str} (never invent a different location). The manager is currently {mgr_at}."
+            "Right now it is {date_str}, {clock_str} ({part}). You are currently {where_str} (never invent a different location). The manager is currently {mgr_at}.{rest_day_note}"
         ));
     }
 
@@ -1181,6 +1279,38 @@ mod tests {
             }),
             "MakeBid promise should be logged and open"
         );
+    }
+
+    #[test]
+    fn owner_and_coaches_respect_rest_day_and_training_window() {
+        let pack = Pack::england();
+        let mut w = generate(&pack, 79);
+        let cid = w.clubs[0].id;
+        let owner_id = w.clubs[0].owner_id;
+        if let Some(o) = w.owners.iter_mut().find(|o| o.id == owner_id) {
+            o.involvement = 95;
+            o.interference = 95;
+        }
+        let mut c = career::new_career(&mut w, cid, Seat::club(false, true)).unwrap();
+        // Force today to be an explicit all-rest day via date override.
+        let rest_row = vec![crate::career::training::Session::Rest; crate::career::training::HOURLY_SLOTS];
+        c.training.date_overrides.insert(c.date, rest_row);
+
+        assert_eq!(active_training_window(&w, &c, c.date, 10 * 60), None, "no training window on a rest day");
+        if let Some(wb) = whereabouts(&w, &c, Who::Owner(owner_id), 10 * 60) {
+            assert_ne!(wb.at, Some(Place::TrainingGround), "owner must not watch training on a rest day");
+            assert!(!wb.doing.to_lowercase().contains("watching training"), "owner activity must not claim training: {}", wb.doing);
+        }
+        if let Some(coach) = w.club_staff(cid).find(|s| s.role == StaffRole::AssistantManager) {
+            let wb = whereabouts(&w, &c, Who::Staff(coach.id), 10 * 60).expect("coach whereabouts");
+            assert!(
+                wb.doing.to_lowercase().contains("rest day"),
+                "coach should reflect rest-day planning instead of running a session: {}",
+                wb.doing
+            );
+        }
+        let sched = today_schedule_summary(&w, &c).unwrap_or_default();
+        assert!(sched.to_lowercase().contains("rest day"), "AI schedule summary should state rest day: {sched}");
     }
 }
 
