@@ -166,7 +166,7 @@ pub fn studio_search(p: State<PortraitState>, app: State<AppState>, search: Sear
     let seed = world.meta.seed;
     drop(w);
 
-    let studio_root = p.cache_dir(seed).join("studio");
+    let studio_root = p.studio_dir(seed);
     let mut existing_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
     if let Ok(entries) = std::fs::read_dir(&studio_root) {
         for entry in entries.flatten() {
@@ -524,7 +524,7 @@ pub fn studio_storage_info(p: State<PortraitState>, app: State<AppState>) -> Res
         let w = app.world.read().map_err(|e| e.to_string())?;
         w.as_ref().ok_or("No world is loaded")?.meta.seed
     };
-    let root = p.dir.join("studio").join(seed.to_string());
+    let root = p.studio_dir(seed);
     let mut info = StorageInfo {
         total_bytes: 0,
         total_pictures: 0,
@@ -570,7 +570,7 @@ pub fn studio_prune_drafts(handle: tauri::AppHandle, p: State<PortraitState>, ap
         let w = app.world.read().map_err(|e| e.to_string())?;
         w.as_ref().ok_or("No world is loaded")?.meta.seed
     };
-    let root = p.dir.join("studio").join(seed.to_string());
+    let root = p.studio_dir(seed);
     let mut removed_pictures = 0usize;
     let mut freed_bytes = 0u64;
     let Ok(entries) = std::fs::read_dir(&root) else {

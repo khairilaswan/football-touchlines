@@ -163,7 +163,7 @@ fn now() -> (u64, u128) {
 }
 
 fn dir_for(p: &PortraitState, seed: u64, target: Target) -> PathBuf {
-    p.dir.join("studio").join(seed.to_string()).join(target.key())
+    p.studio_dir(seed).join(target.key())
 }
 
 /// Per-target directory mutex so concurrent load-modify-store operations on `library.json` never race.
@@ -376,33 +376,38 @@ pub(crate) fn handle_protocol(app: &tauri::AppHandle, uri_path: &str) -> tauri::
     let Some(p) = app.try_state::<PortraitState>() else {
         return http_response(503, "text/plain", b"Studio not ready".to_vec(), false);
     };
-    let clean = uri_path.split('?').next().unwrap_or(uri_path).trim_start_matches('/');
-    let parts: Vec<&str> = clean.split('/').collect();
-    let path = match parts.as_slice() {
-        ["art", seed_str, target_key, id, variant] => {
-            let Ok(seed) = seed_str.parse::<u64>() else {
-                return http_response(400, "text/plain", b"Invalid seed".to_vec(), false);
-            };
-            if !valid_target_key(target_key) || !safe_id(id) || !matches!(*variant, "thumb" | "full") {
-                return http_response(400, "text/plain", b"Invalid studio asset path".to_vec(), false);
-            }
-            let file = if *variant == "thumb" { format!("{id}.thumb.png") } else { format!("{id}.png") };
-            p.cache_dir(seed).join("studio").join(target_key).join(file)
-        }
-        ["portrait", seed_str, subject_key] => {
-            let Ok(seed) = seed_str.parse::<u64>() else {
-                return http_response(400, "text/plain", b"Invalid seed".to_vec(), false);
-            };
-            if !valid_subject_key(subject_key) {
-                return http_response(400, "text/plain", b"Invalid portrait path".to_vec(), false);
-            }
-            p.cache_dir(seed).join(format!("{subject_key}.png"))
-        }
-        _ => return http_response(404, "text/plain", b"Not found".to_vec(), false),
+    let path = match protocol_path(&p, uri_path) {
+        Ok(path) => path,
+        Err((status, why)) => return http_response(status, "text/plain", why.as_bytes().to_vec(), false),
     };
     match std::fs::read(&path) {
         Ok(bytes) => http_response(200, mime(&bytes), bytes, true),
         Err(_) => http_response(404, "text/plain", b"Not found".to_vec(), false),
+    }
+}
+
+/// The file on disk a `studio://` path points at (`art/<seed>/<target>/<id>/<thumb|full>`
+/// or `portrait/<seed>/<subject>`), or the HTTP status and reason it is refused.
+fn protocol_path(p: &PortraitState, uri_path: &str) -> Result<PathBuf, (u16, &'static str)> {
+    let clean = uri_path.split('?').next().unwrap_or(uri_path).trim_start_matches('/');
+    let parts: Vec<&str> = clean.split('/').collect();
+    match parts.as_slice() {
+        ["art", seed_str, target_key, id, variant] => {
+            let seed = seed_str.parse::<u64>().map_err(|_| (400, "Invalid seed"))?;
+            if !valid_target_key(target_key) || !safe_id(id) || !matches!(*variant, "thumb" | "full") {
+                return Err((400, "Invalid studio asset path"));
+            }
+            let file = if *variant == "thumb" { format!("{id}.thumb.png") } else { format!("{id}.png") };
+            Ok(p.studio_dir(seed).join(target_key).join(file))
+        }
+        ["portrait", seed_str, subject_key] => {
+            let seed = seed_str.parse::<u64>().map_err(|_| (400, "Invalid seed"))?;
+            if !valid_subject_key(subject_key) {
+                return Err((400, "Invalid portrait path"));
+            }
+            Ok(p.cache_dir(seed).join(format!("{subject_key}.png")))
+        }
+        _ => Err((404, "Not found")),
     }
 }
 
@@ -426,18 +431,11 @@ fn resolve_image_bytes(p: &PortraitState, app: &AppState, world_seed: u64, club_
         .or_else(|| input.strip_prefix("http://studio.localhost/"))
         .or_else(|| input.strip_prefix("https://studio.localhost/"));
     if let Some(rest) = rest {
-        let clean = rest.split('?').next().unwrap_or(rest);
-        let parts: Vec<&str> = clean.split('/').collect();
-        if let ["art", seed_str, target_key, id, variant] = parts.as_slice() {
-            let seed: u64 = seed_str.parse().map_err(|_| "Invalid studio URL seed.")?;
-            if !valid_target_key(target_key) || !safe_id(id) || !matches!(*variant, "thumb" | "full") {
-                return Err("Invalid studio URL path.".into());
-            }
-            let file = if *variant == "thumb" { format!("{id}.thumb.png") } else { format!("{id}.png") };
-            let path = p.cache_dir(seed).join("studio").join(target_key).join(file);
-            return std::fs::read(&path).map_err(|_| "Reference picture is missing from disk.".to_string());
+        if !rest.starts_with("art/") {
+            return Err("Unsupported studio URL.".into());
         }
-        return Err("Unsupported studio URL.".into());
+        let path = protocol_path(p, rest).map_err(|_| "Invalid studio URL path.".to_string())?;
+        return std::fs::read(&path).map_err(|_| "Reference picture is missing from disk.".to_string());
     }
     decode_data_url(input)
 }
@@ -856,6 +854,14 @@ pub async fn studio_cancel(p: State<'_, PortraitState>, s: State<'_, StudioState
         let _ = p.http.post(u).timeout(std::time::Duration::from_secs(3)).send().await;
     }
     s.wake.notify_waiters();
+    // The warm local server has no interrupt: once the cancelled drawing lets
+    // go of it, stop it if that drawing may still be running there, so the
+    // graphics card is free now rather than when the next job starts.
+    if matches!(active, Some(ImageMode::Local)) {
+        if let Ok(mut srv) = tokio::time::timeout(std::time::Duration::from_secs(5), p.server.lock()).await {
+            srv.stop_if_abandoned().await;
+        }
+    }
     Ok(())
 }
 
@@ -1006,6 +1012,16 @@ const KEEP_FACE: &str = "Use the person in the reference photo: keep their face,
 /// The same for a group photo: reference photo 1 is the main person.
 const KEEP_FACES: &str = "Use the people in the reference photos: the main person is the one in reference photo 1, and each other person named \
 below by a reference photo number is the person in that photo. Keep every face, hair, skin tone and build exactly as they are. ";
+
+/// For a Kickfeed shot that is not a portrait: the reference photo gives
+/// who the person is, never the photo's pose, framing or backdrop.
+const KEEP_IDENTITY: &str = "Use the person in the reference photo only for who they are: keep their face, hair, skin tone and build, \
+but do not copy the reference photo itself. Give them a completely new pose, body position, camera angle, framing, clothes and background, \
+exactly as described here: ";
+/// The same for a group photo.
+const KEEP_IDENTITIES: &str = "Use the people in the reference photos only for who they are: the main person is the one in reference photo 1, \
+and each other person named below by a reference photo number is the person in that photo. Keep every face, hair, skin tone and build, \
+but do not copy the reference photos themselves: completely new poses, camera angle, framing, clothes and background, exactly as described here: ";
 
 /// Whether the engine draws from reference pictures: an edit model on this
 /// PC, ComfyUI or an online service.
@@ -1239,16 +1255,23 @@ pub(crate) async fn feed_picture(
             None => described.push(*t),
         }
     }
-    let pr = {
+    let (pr, kind) = {
         let w = app.world.read().map_err(|e| e.to_string())?;
         let c = app.career.read().map_err(|e| e.to_string())?;
         let world = w.as_ref().ok_or("No world is loaded")?;
-        let kind = if studio::presets(target).iter().any(|x| x.key == preset) {
+        let kind = if studio::is_candid(preset) || studio::presets(target).iter().any(|x| x.key == preset) {
             preset.to_string()
         } else {
             studio::presets(target).first().map(|x| x.key.to_string()).ok_or("Nothing to draw for this post.")?
         };
-        let mut pr = studio::prompt(world, c.as_ref(), target, &kind, "photo", scene, variation).ok_or("Nothing to draw for this post.")?;
+        // People in candid posts start from the scene; club accounts and the
+        // studio's own kinds (signing day, celebration) use their presets.
+        let candid = if studio::is_candid(&kind) { studio::candid_prompt(world, c.as_ref(), target, &kind, scene, variation) } else { None };
+        let mut pr = match candid {
+            Some(pr) => pr,
+            None => studio::prompt(world, c.as_ref(), target, if studio::is_candid(&kind) { "portrait" } else { &kind }, "photo", scene, variation)
+                .ok_or("Nothing to draw for this post.")?,
+        };
         // The others: those with a face reference by number, the rest in words.
         let companions_start = if author_has_face { 2 } else { 1 };
         let others = format!(
@@ -1259,8 +1282,12 @@ pub(crate) async fn feed_picture(
         if !others.is_empty() {
             pr.prompt = format!("{}{others}", pr.prompt);
         }
-        pr
+        (pr, kind)
     };
+    // Only a portrait may copy the reference photo's framing; any other shot
+    // keeps who they are and takes its pose, angle, clothes and place from
+    // the scene (edit models otherwise copy the head-and-shoulders reference).
+    let new_shot = kind != "portrait";
     s.set(
         handle,
         Some(StudioJob {
@@ -1278,10 +1305,11 @@ pub(crate) async fn feed_picture(
     );
     let prompt = match (author_has_face, refs.len()) {
         (_, 0) => pr.prompt.clone(),
-        (true, 1) => format!("{KEEP_FACE}{}", pr.prompt),
-        (true, _) => format!("{KEEP_FACES}{}", pr.prompt),
+        (true, 1) => format!("{}{}", if new_shot { KEEP_IDENTITY } else { KEEP_FACE }, pr.prompt),
+        (true, _) => format!("{}{}", if new_shot { KEEP_IDENTITIES } else { KEEP_FACES }, pr.prompt),
         (false, _) => format!(
-            "Use the people in the reference photos for each companion named below by reference photo number; keep every face, hair, skin tone and build exactly as they are. {}",
+            "Use the people in the reference photos for each companion named below by reference photo number; keep every face, hair, skin tone and build exactly as they are.{} {}",
+            if new_shot { " Do not copy the reference photos themselves: new poses, camera angle, framing, clothes and background, as described." } else { "" },
             pr.prompt
         ),
     };
@@ -1347,9 +1375,23 @@ pub(crate) fn likeness_note(p: &PortraitState, seed: u64, target: Target) -> Opt
     None
 }
 
-/// Where Kickfeed photos are kept for a world.
-pub(crate) fn feed_dir(p: &PortraitState, seed: u64) -> PathBuf {
-    p.dir.join("kickfeed").join(seed.to_string())
+/// Where a career's Kickfeed photos and uploads are kept. One folder per
+/// career: post ids start at 1 in every career, and careers started from
+/// the same world share its seed, so a folder per world let one career's
+/// photos overwrite another's.
+pub(crate) fn feed_dir(p: &PortraitState, world_seed: u64, career_seed: u64) -> PathBuf {
+    p.dir.join("kickfeed").join(world_seed.to_string()).join(career_seed.to_string())
+}
+
+/// A Kickfeed picture file of a career: its own folder first, then the
+/// world's shared folder older versions wrote to.
+pub(crate) fn read_feed_file(p: &PortraitState, world_seed: u64, career_seed: u64, file: &str) -> Option<Vec<u8>> {
+    if file.is_empty() || file.contains('/') || file.contains('\\') || file.contains("..") {
+        return None;
+    }
+    std::fs::read(feed_dir(p, world_seed, career_seed).join(file))
+        .or_else(|_| std::fs::read(p.dir.join("kickfeed").join(world_seed.to_string()).join(file)))
+        .ok()
 }
 
 /// A stored PNG as a data URL.
@@ -1911,6 +1953,38 @@ mod tests {
         let (bytes, _, _) = fit(image::DynamicImage::ImageRgba8(crest)).unwrap();
         assert_eq!(mime(&bytes), "image/png");
         assert!(bytes.len() <= MAX_STORED);
+    }
+
+    #[test]
+    fn studio_urls_serve_the_pictures_the_studio_saved() {
+        let root = std::env::temp_dir().join(format!("fsw-studio-url-{}", now().1));
+        let p = PortraitState::new(root.clone());
+        let (seed, target) = (11, Target::Player(4));
+        let dir = dir_for(&p, seed, target);
+        let pic = Picture {
+            id: "pic1".into(),
+            kind: "upload".into(),
+            source: Source::Uploaded,
+            prompt: String::new(),
+            model: String::new(),
+            seed: 0,
+            width: 0,
+            height: 0,
+            created: 0,
+            parent: None,
+            focus: (50, 35),
+            favourite: false,
+        };
+        let kept = keep(&dir, target, &tiny_jpeg(), pic).unwrap();
+        for thumb in [true, false] {
+            let url = media_url(seed, target, &kept.id, thumb);
+            let rest = url.split("/art/").nth(1).map(|r| format!("art/{r}")).unwrap();
+            let path = protocol_path(&p, &rest).unwrap();
+            assert!(path.exists(), "{url} -> {} is missing", path.display());
+        }
+        assert_eq!(protocol_path(&p, "art/11/player-4/../full").unwrap_err().0, 400);
+        assert!(protocol_path(&p, "art/11/player-4/../x/full").is_err());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

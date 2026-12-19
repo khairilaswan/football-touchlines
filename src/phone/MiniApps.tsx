@@ -47,7 +47,7 @@ export function KickFeedMiniApp({
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
               <div>
                 <strong>{p.by.name}</strong>{" "}
-                <span className="muted" style={{ fontSize: 10.5 }}>@{p.by.handle}</span>
+                <span className="muted" style={{ fontSize: 10.5 }}>{p.by.handle}</span>
               </div>
               <span className="muted" style={{ fontSize: 10 }}>{p.when}</span>
             </div>
@@ -61,7 +61,7 @@ export function KickFeedMiniApp({
               >
                 {p.liked ? "❤️" : "🤍"} {p.likes}
               </button>
-              <span>💬 {p.comments.length}</span>
+              <span>💬 {p.comment_count ?? p.comments.length}</span>
             </div>
           </div>
         ))}

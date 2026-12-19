@@ -105,7 +105,8 @@ export default function SocialOverview({
   const kpis: OverviewKpiItem[] = useMemo(() => {
     const unreadNews = header.news_unread ?? newsFeed?.unread_ours ?? 0;
     const kfUnread = feed?.unread ?? header.kickfeed_unread ?? 0;
-    const fanMoodPct = feed ? Math.round((feed.fan_mood <= 1 ? feed.fan_mood * 100 : feed.fan_mood)) : 70;
+    // fan_mood runs -100..100: shown as 0..100%, as on the Kickfeed screen.
+    const fanMoodPct = feed ? Math.round((feed.fan_mood + 100) / 2) : 70;
     return [
       {
         id: "news",

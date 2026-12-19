@@ -209,7 +209,9 @@ pub enum PhotoState {
 pub struct Photo {
     /// Whose likeness (a person) or which club's ground.
     pub of: Author,
-    /// The image studio preset ("celebration", "pose", "stadium_inside").
+    /// The kind of picture: "candid", "candid_kit" or "candid_training" for
+    /// scene-first photos of people (see `studio::candid_prompt`), or an
+    /// image studio preset ("celebration", "signing", "stadium_inside").
     pub preset: String,
     /// What is in the picture, added to the studio's prompt.
     pub scene: String,
@@ -715,7 +717,7 @@ pub fn fans_of(world: &World, career: &mut Career, club: Id) -> Vec<u32> {
     let nick = slug(&c.nickname);
     let base = career.kickfeed.fans.iter().map(|f| f.id).max().unwrap_or(0);
     let mut out = have.clone();
-    let taken: Vec<String> = career.kickfeed.fans.iter().map(|f| f.handle.clone()).collect();
+    let mut taken: Vec<String> = career.kickfeed.fans.iter().map(|f| f.handle.clone()).collect();
     for i in have.len()..n {
         let h = hash_str(&format!("{}-fan-{club}-{i}", career.seed));
         let (words, kind, tag) = FAN_WORDS[(h as usize + i * 5) % FAN_WORDS.len()];
@@ -725,7 +727,7 @@ pub fn fans_of(world: &World, career: &mut Career, club: Id) -> Vec<u32> {
             0 => (format!("{} {words}", c.short_name), format!("@{short}{tag}")),
             1 => (
                 format!("{first} ({})", if nick.is_empty() { &c.short_name } else { &c.nickname }),
-                format!("@{first}{}{}", if nick.is_empty() { &short } else { &nick }, h % 90 + 10),
+                format!("@{}{}{}", slug(first), if nick.is_empty() { &short } else { &nick }, h % 90 + 10),
             ),
             _ => (
                 format!("{} {words}", if c.nickname.is_empty() { &c.short_name } else { &c.nickname }),
@@ -734,6 +736,7 @@ pub fn fans_of(world: &World, career: &mut Career, club: Id) -> Vec<u32> {
         };
         // Two accounts with one handle read as one person.
         let handle = if taken.contains(&handle) { format!("{handle}{}", i + 1) } else { handle };
+        taken.push(handle.clone());
         let followers = 300 + (h % 9000) as u32 + if matches!(kind, FanKind::Ultra | FanKind::Stats) { 6000 } else { 0 };
         career.kickfeed.fans.push(Fan {
             id,

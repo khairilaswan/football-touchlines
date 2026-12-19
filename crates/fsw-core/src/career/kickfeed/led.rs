@@ -1001,7 +1001,7 @@ pub fn post_plan(world: &World, career: &Career, kind: Option<super::react::OwnK
     }
     let photo_line = if photo {
         format!(
-            "\n\"photo\": the photo for the post, for a photographer: {{\"scene\": \"place, what is happening, light and mood in at most 40 words, no names\", \
+            "\n\"photo\": the photo for the post, for a photographer: {{\"scene\": \"the shot (wide, medium or over-the-shoulder), the body pose and what the hands are doing, the clothes, the place and the light, in at most 40 words, no names\", \
              \"with\": [up to {} handles from the people below who are in the photo with the manager]}}",
             PHOTO_PEOPLE().saturating_sub(1)
         )
@@ -1076,7 +1076,13 @@ pub fn apply_post(
     if photo {
         let ph = ans.v.get("photo");
         let scene = ph.and_then(|p| str_of(p.get("scene"))).map(|s| short(&s, 300));
-        d = d.photo(Author::User, "portrait", scene.clone().unwrap_or_else(|| "the manager at the training ground, candid photo".into()));
+        d = d.photo(
+            Author::User,
+            "candid",
+            scene
+                .clone()
+                .unwrap_or_else(|| "the manager standing on the touchline of the training ground, arms folded, watching a session, overcast daylight".into()),
+        );
         if let Some(x) = d.photo.as_mut() {
             x.ai_scene = scene.is_some();
             x.with = photo_people(world, career, &plan.cast, ph, Author::User);
@@ -1114,12 +1120,26 @@ pub fn apply_post(
         Ok(None) => {}
         Err(()) => broken = true,
     }
+    // The promise floor, as with the AI off: a post that promises a win or
+    // teases a signing is held to it even when the model's changes leave it out.
+    let pledged = |c: &Career, kind: &str| c.kickfeed.pledges.iter().any(|p| p.post == id && p.kind == kind);
+    if reading.promise && !pledged(career, "win") {
+        super::rules::pledge_win(career, id, &mut out);
+    }
+    if pk == K::Tease && !pledged(career, "tease") {
+        super::rules::pledge_signing(career, id, &mut out);
+    }
     if read_as.as_deref() == Some("thanks") {
         career.kickfeed.thanked = Some(career.date);
     }
     // Swearing and the officials: the same floor as with the AI off (the
-    // model judges what the board makes of it).
-    let at: Vec<Author> = tags.iter().copied().chain(plan.people.iter().copied()).filter(|a| own_player(world, career, *a).is_some()).collect();
+    // model judges what the board makes of it). Each player once, tagged or named.
+    let mut at: Vec<Author> = Vec::new();
+    for a in tags.iter().copied().chain(plan.people.iter().copied()) {
+        if !at.contains(&a) && own_player(world, career, a).is_some() {
+            at.push(a);
+        }
+    }
     super::rules::apply_words(world, career, &reading, &at, false, &mut out);
     // Comments by people who would react.
     let mut n = 0;
@@ -1212,8 +1232,9 @@ pub fn write_prompt(world: &World, career: &Career, p: &super::Post) -> String {
     if p.photo.is_some() {
         let cast = photo_cast(world, career, p);
         s.push_str(
-            "The post has a photo. Describe it for a photographer in \"photo\": \"scene\" is the place, what is happening, light and mood \
-             in at most 40 words, with no names",
+            "The post has a photo. Describe it for a photographer in \"photo\": \"scene\" is the shot (wide, medium or over-the-shoulder), \
+             the body pose and what the hands are doing, the clothes, the place and the light, in at most 40 words, with no names; \
+             a candid moment, not a posed studio portrait",
         );
         if !cast.is_empty() && PHOTO_PEOPLE() > 1 {
             s.push_str(&format!(
