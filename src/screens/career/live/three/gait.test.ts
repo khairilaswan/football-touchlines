@@ -215,3 +215,36 @@ test("the boot keeps moving through impact on either foot, including heel passes
     if (k === "roll") assert.ok(Math.abs(a.across) > Math.abs(a.forward));
   }
 });
+
+test("a carrying stride holds the turf and rolls into the swing at both walking and running pace", () => {
+  for (const [length, run] of [
+    [0.74, 0],
+    [1.6, 0.2],
+    [2.45, 0.6],
+    [3.55, 1],
+  ]) {
+    const support = supportLength(length, run);
+    const shape = strideShape(movementStyle(93), run, 0, 0, 1);
+    const ground = (phase: number) => stepPose(phase, length, shape, 1).forward + phase * length;
+    for (let step = 1; step <= 30; step++) {
+      assert.ok(Math.abs(ground((support * step) / 30) - ground(0)) < 1e-6);
+    }
+    const dt = 1e-6;
+    for (const boundary of [support, 1]) {
+      assert.ok(Math.abs(ground(boundary + dt) - ground(boundary - dt)) / (2 * dt) < 0.002);
+    }
+    assert.ok(Math.abs(ground(1) - ground(0) - length) < 1e-6);
+  }
+});
+
+test("a partial touch keeps a planted anchor and full contact clears residual correction", () => {
+  const plant = new Plant();
+  const boot = new T.Vector3(3, 0.08, 7);
+  plant.apply(boot, 0, 0, true, true, 0);
+  boot.z += 0.1;
+  plant.apply(boot, 0.02, 0, true, false, 1 / 60, 0.12);
+  assert.equal(boot.z, 7);
+  boot.z = 7.18;
+  plant.apply(boot, 0.04, 0, false, false, 1 / 60, 1);
+  assert.equal(boot.z, 7.18);
+});

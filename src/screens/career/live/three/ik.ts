@@ -21,7 +21,9 @@ export class Plant {
   // Plant in pitch space. If the hips turn or shift too far during stance,
   // unweight and step out of the old anchor. Snapping to a new anchor
   // mid-stance can otherwise teleport a grounded boot by almost half a metre.
-  apply(target: T.Vector3, phase: number, heading: number, stance: boolean, reset: boolean, dt: number) {
+  apply(target: T.Vector3, phase: number, heading: number, stance: boolean, reset: boolean, dt: number, contact = 0) {
+    const unload = 0.22;
+    if (contact >= unload) stance = false;
     const turn = Math.atan2(Math.sin(this.heading - heading), Math.cos(this.heading - heading));
     const error = Math.hypot(this.anchor.x - target.x, this.anchor.z - target.z);
     if (reset || Math.abs(turn) > 1.15 || error > 1.12 || dt > 0.18) {
@@ -44,7 +46,7 @@ export class Plant {
       this.held = false;
       this.fade = Math.max(0, this.fade - dt / (this.stepping ? 0.115 : 0.083));
     }
-    const mix = ease(this.fade);
+    const mix = ease(this.fade) * (1 - ease((contact - unload) / (1 - unload)));
     // Once unloaded, fade only the residual error. Blending toward a
     // stationary anchor during the swing held the ankle back for 83 ms
     // and forced the knee to catch up abruptly at sprint speeds.
@@ -184,6 +186,10 @@ export function aerialReach(
   root.updateMatrixWorld(true);
 }
 
+export function bootTurn(surface?: MatchMove["surface"]) {
+  return surface === "inside" ? 0.49 : surface === "outside" ? -0.27 : 0;
+}
+
 // Cushion a long first touch by bending the supporting knee. The planted
 // foot stays fixed in world space while the pelvis moves over it.
 export function bootTarget(
@@ -203,28 +209,37 @@ export function bootTarget(
   const front = drive || surface === "instep" || surface === "toe";
   let forward = surface === "heel" ? -0.18 : front ? 0.198 * scale + 0.112 : 0.123 * scale;
   let inside = front || sole || surface === "heel" ? 0 : side * (surface === "outside" ? -1 : 1) * (0.119 + 0.046 * scale);
+  let turn = bootTurn(surface);
   if (carrying && !sole && surface !== "heel") {
-    // A tap across the centre line needs a more oblique approach.
-    // Roll the point of contact round the ball towards the toe so the
-    // ankle doesn't cross through the supporting shin.
-    const outwards = side * ((impact.x - root.position.x) * Math.cos(yaw) - (impact.z - root.position.z) * Math.sin(yaw));
-    const cross = ease((0.09 - outwards - side * inside) / 0.22);
-    inside += (side * (0.119 + 0.046 * scale) - inside) * cross;
-    if (!front) forward += (0.173 * scale + 0.112 - forward) * 4 * cross * (1 - cross);
+    // Work in the boot's frame. Rotate the contact offset with the
+    // ankle, otherwise opening the foot leaves a gap to the ball.
+    const lateral = side * ((impact.x - root.position.x) * Math.cos(yaw) - (impact.z - root.position.z) * Math.sin(yaw));
+    const room = 0.055 * scale - lateral;
+    // An outside touch cannot cross through the standing leg. Round it
+    // onto the toe as it approaches the midline.
+    const toe = surface === "outside" ? ease((room + 0.145) / 0.15) : 0;
+    const angle = Math.atan2(side * inside, forward) * (1 - toe);
+    const radius = T.MathUtils.lerp(Math.hypot(inside, forward), 0.198 * scale + 0.112, toe);
+    const limit = Math.asin(clamp(room / radius, -1, 1));
+    turn = clamp(angle - limit, -0.6, turn);
+    inside = side * radius * Math.sin(angle - turn);
+    forward = radius * Math.cos(angle - turn);
   }
   out.set(
     impact.x - Math.sin(yaw) * forward + Math.cos(yaw) * inside,
     Math.max(0.109 * scale, impact.y + (sole ? 0.176 : -0.02)),
     impact.z - Math.cos(yaw) * forward - Math.sin(yaw) * inside,
   );
+  if (weight <= 0) return turn;
   delta.setFromMatrixPosition(hip.matrixWorld).sub(out);
   // Shift the pelvis so the boot can hit its target before the knee
   // starts easing into full extension.
   const length = delta.length();
   const reach = contactReach * hip.scale.y * scale;
-  if (length <= reach || weight <= 0) return;
+  if (length <= reach) return turn;
   delta.multiplyScalar((length - reach) / length).clampLength(0, 0.265);
   delta.y = clamp(delta.y, 0, 0.148);
   root.position.addScaledVector(delta, -weight);
   root.updateMatrixWorld(true);
+  return turn;
 }

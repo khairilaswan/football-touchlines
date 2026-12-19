@@ -194,7 +194,7 @@ export function supportLength(length: number, run: number) {
 // One full cycle starts at heel strike. The forward velocity on both sides
 // of stance cancels body travel. Trailing ankle -> folded heel -> knee drive
 // -> decelerating reach -> sweep back into the next plant.
-export function stepPose(phase: number, length: number, shape: StrideShape) {
+export function stepPose(phase: number, length: number, shape: StrideShape, control = 0) {
   const p = phase - Math.floor(phase);
   const support = supportLength(length, shape.run);
   const reach = (support * length) / 2;
@@ -221,7 +221,11 @@ export function stepPose(phase: number, length: number, shape: StrideShape) {
   // of the turf until the last part of the recovery.
   const knee = smooth((swing - 0.31) / 0.35) * (1 - smooth((swing - 0.66) / 0.32));
   const lift = shape.heel * (heel + knee * shape.run * 0.42) + 0.008 * smooth((p / support - 0.76) / 0.24) * (1 - smooth(swing / 0.33));
-  return { forward, lift, pitch, stance: p < support, swing };
+  // Carry the foot from one planted position to the next in pitch
+  // space. Subtract the runner's travel to get rig coordinates. Both
+  // ends match the stance velocity even as the stride shortens.
+  const sweepThrough = reach - p * length + length * smooth(swing);
+  return { forward: mix(forward, sweepThrough, control * 0.8), lift, pitch, stance: p < support, swing };
 }
 
 export function soleHeight(pitch: number) {
