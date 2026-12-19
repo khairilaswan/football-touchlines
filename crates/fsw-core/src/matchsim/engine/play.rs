@@ -5,6 +5,10 @@
 //! error; whether it arrives depends on who gets to the ball. A shot is a
 //! kick at a spot in the goal; whether it goes in depends on where it
 //! flies, who is in the way and whether the keeper reaches it.
+//!
+//! Before you change anything here, read `docs/match-engine/RULES.md`
+//! (no nerfs or hidden dampers, no fixed multipliers on decisions, no dice
+//! actions, measure with the realism gates, never push to main).
 
 use super::*;
 mod control;

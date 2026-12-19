@@ -1,6 +1,11 @@
 //! The fast statistical match model, used for every fixture the player does
 //! not watch. It reads the same team sheets as the full engine and returns
 //! the same outcome shape (without a replay).
+//!
+//! Before you change anything here, read `docs/match-engine/RULES.md`.
+//! Its strength curve is part of the paused balancing work, it shares the
+//! work-based fitness drain with the engine, and it is never pushed to main
+//! without a pull request.
 
 use super::*;
 use crate::model::Position::*;

@@ -4,6 +4,10 @@
 //! players around them, decides, and moves. Outcomes come from attributes,
 //! fatigue, tactics, weather and the pitch size. The engine records a replay
 //! that the 2D viewer plays back; the viewer never changes the result.
+//!
+//! Before you change anything here, read `docs/match-engine/RULES.md`
+//! (no nerfs or hidden dampers, no fixed multipliers on decisions, no dice
+//! actions, measure with the realism gates, never push to main).
 
 use super::analysis::{
     self, ActionKind, ActionRecord, DecisionAction, DecisionMoment, FrameRing, MatchAnalysis, OpenOption, PassRecord, Phase, RingSample, SetPieceRecord,
