@@ -952,6 +952,41 @@ pub fn today_schedule_summary(world: &World, career: &Career) -> Option<String> 
     Some(format!("Today's schedule from now: {}.", shown.join(", ")))
 }
 
+/// Concise, resolved 1-line summary of tomorrow's schedule (using `training::day_plan`
+/// so matchdays, +1MD recovery, +2MD rest days, and date overrides are always accurate).
+pub fn tomorrow_schedule_summary(world: &World, career: &Career, after_today_match: bool) -> String {
+    let tomorrow = career.date.add_days(1);
+    let dp = crate::career::training::day_plan(world, career, tomorrow);
+    let prefix = if after_today_match {
+        "Today's match is finished. Tomorrow's post-match schedule"
+    } else {
+        "Tomorrow's scheduled training"
+    };
+    if let Some(m) = &dp.match_today {
+        return format!("{prefix}: MATCHDAY ({m}) — no regular training session.");
+    }
+    if is_squad_rest_day(&dp) {
+        return format!("{prefix}: Squad rest day (no team training).");
+    }
+    let mut sessions: Vec<String> = Vec::new();
+    for (idx, &st) in crate::career::training::HOUR_STARTS.iter().enumerate() {
+        if let Some(&sess) = dp.hourly.get(idx) {
+            if !matches!(sess, crate::career::training::Session::Rest | crate::career::training::Session::FreeEasy) {
+                let lbl = format!("{} {}", agenda::clock(st), sess.name());
+                if !sessions.contains(&lbl) {
+                    sessions.push(lbl);
+                }
+            }
+        }
+    }
+    if sessions.is_empty() {
+        format!("{prefix}: Squad rest day (no team training).")
+    } else {
+        let shown: Vec<String> = sessions.into_iter().take(4).collect();
+        format!("{prefix}: {}.", shown.join(", "))
+    }
+}
+
 fn comms_place_phrase(world: &World, career: &Career, place: super::comms::Place) -> String {
     use super::comms::Place as CP;
     let away_town = career.agenda.now.as_ref().and_then(|n| n.away.as_ref()).map(|s| s.town.as_str());

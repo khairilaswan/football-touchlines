@@ -420,4 +420,83 @@ fn all_npc_roles_stay_under_token_budget_with_facts_and_now_context() {
     }
 }
 
+#[test]
+fn dof_casual_vs_loan_prompt_friendly_framing_and_owner_training_ground_scene() {
+    let pack = Pack::england();
+    let mut world = generate(&pack, 51);
+    let club = world.clubs.iter().filter(|c| c.tier == 2).max_by_key(|c| c.reputation).unwrap().id;
+    let other_club = world.clubs.iter().find(|c| c.id != club).unwrap().id;
+    let mut c = career::new_career(&mut world, club, Seat::club(false, true)).unwrap();
+
+    // Put one player out on loan from the user's club.
+    let loanee_name = {
+        let p = world.players.iter_mut().find(|p| p.club_id == Some(club) && p.loan.is_none()).unwrap();
+        p.club_id = Some(other_club);
+        p.loan = Some(fsw_core::model::Loan {
+            parent_id: club,
+            until: c.date.add_days(220),
+            wage_pct: 50,
+            option_to_buy: None,
+            clauses: fsw_core::model::LoanClauses::default(),
+        });
+        p.person.display_name()
+    };
+
+    // Ensure next fixture is a Friendly so friendly framing is verified end-to-end.
+    if let Some(fx) = c.season.fixtures.iter_mut().find(|f| f.result.is_none() && (f.home == club || f.away == club)) {
+        fx.kind = fsw_core::career::FixtureKind::Friendly;
+        c.date = fx.date.add_days(-3);
+    }
+
+    // Ensure a Director of Football exists at the club.
+    let dof_id = world.club_staff(club).next().unwrap().id;
+    if let Some(s) = world.staff.iter_mut().find(|s| s.id == dof_id) {
+        s.role = fsw_core::model::StaffRole::DirectorOfFootball;
+    }
+
+    let dof_conv = chat::start(&world, &mut c, Kind::Staff { staff: dof_id }).unwrap();
+    let casual = chat::prepare_led(&world, &c, dof_conv, "how are you", None, 1, true).unwrap();
+    assert!(
+        !casual.prompt.system.contains("Players currently out on loan"),
+        "Casual DoF greeting must not dump loan roster:\n{}",
+        casual.prompt.system
+    );
+    assert!(
+        casual.prompt.system.contains("NON-COMPETITIVE FRIENDLY"),
+        "Friendly next fixture should carry explicit NON-COMPETITIVE FRIENDLY framing:\n{}",
+        casual.prompt.system
+    );
+
+    let loan_q = chat::prepare_led(&world, &c, dof_conv, "how are our players on loan getting on?", None, 1, true).unwrap();
+    assert!(
+        loan_q.prompt.system.contains(&loanee_name),
+        "Loan query should include grounded loanee name:\n{}",
+        loan_q.prompt.system
+    );
+    assert!(
+        loan_q.prompt.system.contains("NOT scheduled for recall"),
+        "Loan query should explicitly state loanees are not scheduled for recall:\n{}",
+        loan_q.prompt.system
+    );
+
+    // Owner chat at the Training Ground must NOT say "in the owner's office at the training ground".
+    if let Some(cl) = world.club(club) {
+        let owner_conv = chat::start(&world, &mut c, Kind::Owner { owner: cl.owner_id }).unwrap();
+        if let Some(conv) = c.talk.conversations.iter_mut().find(|cv| cv.id == owner_conv) {
+            conv.place = fsw_core::talk::comms::Place::TrainingGround;
+        }
+        let owner_plan = chat::prepare_led(&world, &c, owner_conv, "hi sir", None, 1, true).unwrap();
+        assert!(
+            !owner_plan.prompt.system.contains("in the owner's office at the training ground"),
+            "Owner training ground scene must not say 'in the owner's office at the training ground':\n{}",
+            owner_plan.prompt.system
+        );
+        assert!(
+            owner_plan.prompt.system.contains("a face-to-face chat at the training ground with the club owner"),
+            "Owner training ground scene should read naturally:\n{}",
+            owner_plan.prompt.system
+        );
+    }
+}
+
 

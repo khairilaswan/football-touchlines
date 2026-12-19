@@ -235,7 +235,7 @@ pub fn persona(world: &World, career: &Career, who: Who) -> String {
     let style = match who {
         Who::Player(_) if age <= 21 => "casually, in short sentences",
         Who::Player(_) => "plainly, like a footballer",
-        Who::Agent(_) => "smoothly, always selling",
+        Who::Agent(_) => "smoothly and commercially",
         Who::Journalist(_) => "briskly, asking pointed questions",
         Who::Owner(_) => "like a businessman",
         Who::Guardian(_) => "thoughtfully and protectively, like a parent looking out for their son",
@@ -452,7 +452,12 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
             s
         }
         Kind::Owner { .. } => {
-            let mut s = format!("Scene: {} with the club owner on {date}{}.", setting(conv, "a meeting in the owner's office"), about(conv));
+            let face = if conv.place == super::comms::Place::Office {
+                "a meeting in the owner's office"
+            } else {
+                "a face-to-face chat"
+            };
+            let mut s = format!("Scene: {} with the club owner on {date}{}.", setting(conv, face), about(conv));
             append_now(&mut s, conv.with, true);
             s
         }
@@ -538,7 +543,7 @@ pub fn ranked_facts(world: &World, career: &Career, who: Who, people: &[Who], cl
 /// What everyone at the club knows without being told: the club and its
 /// ground, the next match and the squad. Own-club people get these in every
 /// talk, so they never have to guess (or make it up).
-fn club_lines(world: &World, career: &Career, who: Who) -> Vec<String> {
+fn club_lines(world: &World, career: &Career, who: Who, focus: super::role_brief::BriefFocus) -> Vec<String> {
     let club_id = career.club_id;
     let member = super::facts::in_group(world, career, who, super::facts::Group::Dressing(club_id))
         || super::facts::in_group(world, career, who, super::facts::Group::Board(club_id));
@@ -549,39 +554,33 @@ fn club_lines(world: &World, career: &Career, who: Who) -> Vec<String> {
     let mut out = Vec::new();
     let ground = world.stadium(club.stadium_id).map(|s| format!(" They play at {} (capacity {}).", s.name, s.capacity)).unwrap_or_default();
     out.push(format!("- Club: {}, founded {} in {}.{ground}", club.name, club.founded, club.town));
-    let mut squad: Vec<(u8, String)> =
-        world.squad(club_id).filter(|p| p.loan.is_none()).filter(|p| who != Who::Player(p.id)).map(|p| (p.ability, p.person.full_name())).collect();
-    squad.sort_by(|a, b| b.0.cmp(&a.0));
-    if !squad.is_empty() {
-        let names: Vec<String> = squad.into_iter().take(8).map(|(_, n)| n).collect();
-        out.push(format!("- Best players here: {}.", names.join(", ")));
+    if focus.tactics || focus.recruitment || focus.morale || focus.match_talk {
+        let mut squad: Vec<(u8, String)> =
+            world.squad(club_id).filter(|p| p.loan.is_none()).filter(|p| who != Who::Player(p.id)).map(|p| (p.ability, p.person.full_name())).collect();
+        squad.sort_by(|a, b| b.0.cmp(&a.0));
+        if !squad.is_empty() {
+            let names: Vec<String> = squad.into_iter().take(8).map(|(_, n)| n).collect();
+            out.push(format!("- Best players here: {}.", names.join(", ")));
+        }
     }
-    // Recent squad KickFeed posts so teammates and staff can discuss them in meetings/chats.
-    let buzz: Vec<String> = career
-        .kickfeed
-        .posts
-        .iter()
-        .rev()
-        .filter_map(|post| match post.by {
-            crate::career::kickfeed::Author::Player(pid) if world.player(pid).is_some_and(|p| p.club_id == Some(club_id)) => {
-                let pname = world.player(pid).map(|p| p.person.full_name()).unwrap_or_default();
-                Some(format!("{pname}: \"{}\"", cut(&post.text, 65)))
-            }
-            _ => None,
-        })
-        .take(3)
-        .collect();
-    if !buzz.is_empty() {
-        out.push(format!("- Recent squad KickFeed posts: {}.", buzz.join("; ")));
-    }
-    if let Who::Staff(id) = who {
-        out.extend(crate::career::academy::talk_lines(world, career, id));
-        // Manager, DoF, Assistant and Scouts know real squad needs and transfer targets (U1.2).
-        if let Some(s) = world.staff.iter().find(|s| s.id == id) {
-            use crate::model::StaffRole::*;
-            if matches!(s.role, Manager | AssistantManager | DirectorOfFootball | ChiefScout | Scout) {
-                out.extend(crate::career::market::recruitment_briefing(world, career, club_id));
-            }
+    // Recent squad KickFeed posts — only when social media or dressing-room morale is relevant.
+    if focus.social || focus.morale {
+        let buzz: Vec<String> = career
+            .kickfeed
+            .posts
+            .iter()
+            .rev()
+            .filter_map(|post| match post.by {
+                crate::career::kickfeed::Author::Player(pid) if world.player(pid).is_some_and(|p| p.club_id == Some(club_id)) => {
+                    let pname = world.player(pid).map(|p| p.person.full_name()).unwrap_or_default();
+                    Some(format!("{pname}: \"{}\"", cut(&post.text, 65)))
+                }
+                _ => None,
+            })
+            .take(3)
+            .collect();
+        if !buzz.is_empty() {
+            out.push(format!("- Recent squad KickFeed posts: {}.", buzz.join("; ")));
         }
     }
     out
@@ -635,7 +634,7 @@ fn focus(world: &World, career: &Career, conv: &Conversation) -> (Vec<Who>, Vec<
             let mut people: Vec<Who> = conv.mentions.iter().filter_map(|m| m.who()).collect();
             people.push(Who::User);
             let topics = if matches!(conv.kind, Kind::Staff { .. }) {
-                super::role_brief::build(world, career, conv.with).topics
+                super::role_brief::build_focused(world, career, conv.with, super::role_brief::BriefFocus::casual()).topics
             } else {
                 vec![Topic::Result, Topic::Injury, Topic::Morale, Topic::Scouting, Topic::Transfer]
             };
@@ -690,9 +689,9 @@ fn base_rules(first_name: &str) -> String {
     let ground = super::grounding::rule();
     format!(
         "Reply as {first_name} in one to three short sentences of British English. Be a real person, never an assistant: show feeling and opinions, \
-         react to exactly what was just said, and use your natural football voice. Keep personal hobbies subtle—never shoehorn gaming or unrelated hobby metaphors into tactical or training briefings. \
+         react to exactly what was just said, and use your natural football voice. Match the manager's register: if they only say hello or ask how you are, reply naturally without reciting unsolicited transfer targets, loan lists, contracts, fitness sheets, or tactical briefs. Keep personal hobbies subtle—never shoehorn gaming or unrelated hobby metaphors into tactical or training briefings. \
          Never repeat a sentence, opening or idea you have already used in this chat; start each reply differently, and avoid filler phrases like 'Honestly' or 'to be honest'. \
-         Use only the facts above and do not invent fees, wages, injuries or people. {ground}\
+         Use only the facts above and do not invent fees, wages, injuries, body-part diagnoses, recall dates, transfer bids, club plans, people, or tasks you supposedly just finished. If the manager questions or challenges something you said, clarify honestly rather than doubling down or inventing an excuse. {ground}\
          {}Facts marked [keep] stay secret. If offered a pay rise or new contract, react naturally as a real person (pleased, keen, cautious, or negotiating based on your character and happiness — do not unrealistically refuse a raise unless you truly want to leave or distrust them) and ask for formal terms on the table; do not invent exact £ figures yourself. ",
         if ground.is_empty() { "" } else { " " }
     )
@@ -708,6 +707,10 @@ fn rules(first_name: &str, intents: &str) -> String {
 /// How a player at the club stands: his happiness factors, his promises,
 /// and how he sees the user. The model needs these to judge a talk.
 pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
+    situation_focused(world, career, who, super::role_brief::BriefFocus::full(), true)
+}
+
+fn situation_focused(world: &World, career: &Career, who: Who, focus: super::role_brief::BriefFocus, has_request: bool) -> String {
     let mut out = Vec::new();
     let user_label = super::user_title(world, career);
     let rel = relations::get(world, career, who, Who::User);
@@ -730,34 +733,38 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
     match who {
         Who::Player(i) => {
         if let Some(p) = world.player(i).filter(|p| p.club_id == Some(career.club_id)) {
-            let ctx = crate::career::dynamics::Context::new(world, career);
-            let mut f = crate::career::dynamics::factors(world, career, &ctx, p);
-            f.retain(|x| x.value != 0);
-            f.sort_by_key(|x| std::cmp::Reverse(x.value.abs()));
-            let lines: Vec<String> =
-                f.iter().take(6).map(|x| format!("{} ({}{}): {}", x.label, if x.value > 0 { "+" } else { "" }, x.value, cut(&x.note, 90))).collect();
-            if !lines.is_empty() {
-                out.push(format!("What drives your happiness: {}", lines.join("; ")));
+            if focus.morale || focus.contracts || focus.recruitment || focus.medical || has_request || career.talk.mood(i) <= -15 {
+                let ctx = crate::career::dynamics::Context::new(world, career);
+                let mut f = crate::career::dynamics::factors(world, career, &ctx, p);
+                f.retain(|x| x.value != 0);
+                f.sort_by_key(|x| std::cmp::Reverse(x.value.abs()));
+                let lines: Vec<String> =
+                    f.iter().take(6).map(|x| format!("{} ({}{}): {}", x.label, if x.value > 0 { "+" } else { "" }, x.value, cut(&x.note, 90))).collect();
+                if !lines.is_empty() {
+                    out.push(format!("What drives your happiness: {}", lines.join("; ")));
+                }
             }
-            // Recent KickFeed posts by this player so he remembers and can explain them if asked.
-            let kf: Vec<String> = career
-                .kickfeed
-                .posts
-                .iter()
-                .rev()
-                .filter(|post| post.by == crate::career::kickfeed::Author::Player(i))
-                .take(4)
-                .map(|post| {
-                    let photo = post
-                        .photo
-                        .as_ref()
-                        .map(|ph| format!(" [photo: {}]", cut(&ph.scene, 48)))
-                        .unwrap_or_default();
-                    format!("({}) \"{}\"{photo} ({} likes)", post.d, cut(&post.text, 90), post.likes.len())
-                })
-                .collect();
-            if !kf.is_empty() {
-                out.push(format!("Your recent KickFeed posts: {}", kf.join(" | ")));
+            // Recent KickFeed posts by this player — only when social media or a specific meeting request is active.
+            if focus.social || has_request {
+                let kf: Vec<String> = career
+                    .kickfeed
+                    .posts
+                    .iter()
+                    .rev()
+                    .filter(|post| post.by == crate::career::kickfeed::Author::Player(i))
+                    .take(4)
+                    .map(|post| {
+                        let photo = post
+                            .photo
+                            .as_ref()
+                            .map(|ph| format!(" [photo: {}]", cut(&ph.scene, 48)))
+                            .unwrap_or_default();
+                        format!("({}) \"{}\"{photo} ({} likes)", post.d, cut(&post.text, 90), post.likes.len())
+                    })
+                    .collect();
+                if !kf.is_empty() {
+                    out.push(format!("Your recent KickFeed posts: {}", kf.join(" | ")));
+                }
             }
             let open: Vec<String> = career
                 .talk
@@ -830,49 +837,39 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
             // Ground pitch/medical/fitness staff talks in actual squad fitness and tomorrow's training schedule (U7.1).
             // Scouts, DoF, Recruitment Analysts, and Board members do NOT get daily fitness/training dumps unless relevant.
             if handles_pitch_or_fitness {
-                let mut tired: Vec<(f32, String)> = world
-                    .squad(career.club_id)
-                    .filter_map(|p| {
-                        let cond = career.players.get(&p.id).map(|s| s.condition).unwrap_or(1.0);
-                        let jaded = career.training.players.get(&p.id).map(|t| t.jaded).unwrap_or(0.0);
-                        if cond < 0.82 || jaded >= 0.55 {
-                            Some((cond, format!("{} ({}% fitness)", p.person.full_name(), (cond * 100.0).round() as u32)))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                tired.sort_by(|a, b| a.0.total_cmp(&b.0));
-                if tired.is_empty() {
-                    out.push("Squad fitness: all senior players are fresh (82%+ fitness) — do not invent tired players.".into());
-                } else {
-                    let list: Vec<String> = tired.into_iter().take(5).map(|(_, s)| s).collect();
-                    out.push(format!("Currently fatigued players: {}.", list.join(", ")));
-                }
                 let today_match = super::today_fixture(career);
+                let pitch_topic = focus.medical || focus.tactics || focus.match_talk || has_request;
+                if pitch_topic {
+                    let mut tired: Vec<(f32, String)> = world
+                        .squad(career.club_id)
+                        .filter_map(|p| {
+                            let cond = career.players.get(&p.id).map(|s| s.condition).unwrap_or(1.0);
+                            let jaded = career.training.players.get(&p.id).map(|t| t.jaded).unwrap_or(0.0);
+                            if cond < 0.82 || jaded >= 0.55 {
+                                Some((cond, format!("{} ({}% fitness)", p.person.full_name(), (cond * 100.0).round() as u32)))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    tired.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    if tired.is_empty() {
+                        out.push("Squad fitness: all senior players are fresh (82%+ fitness) — do not invent tired players.".into());
+                    } else {
+                        let list: Vec<String> = tired.into_iter().take(5).map(|(_, s)| s).collect();
+                        out.push(format!("Currently fatigued players: {}.", list.join(", ")));
+                    }
+                }
                 if today_match.is_some_and(|f| f.result.is_none()) {
                     out.push("Today's schedule: MATCHDAY — there is NO regular training or recovery session today (do not claim the squad just finished training or recovery today).".into());
-                } else {
+                } else if pitch_topic {
                     if let Some(sched) = super::whereabouts::today_schedule_summary(world, career) {
                         out.push(sched);
                     }
-                    let tomorrow_wd = usize::from(career.date.add_days(1).weekday()) % 7;
-                    let prefix = if today_match.is_some() {
-                        "Today's match is finished. Tomorrow's post-match schedule"
-                    } else {
-                        "Tomorrow's scheduled training"
-                    };
-                    if let Some(day) = career.training.schedule.get(tomorrow_wd) {
-                        let sessions: Vec<String> = day.iter().map(|s| format!("{s:?}")).collect();
-                        if sessions.is_empty() {
-                            out.push(format!("{prefix}: Rest day."));
-                        } else {
-                            out.push(format!("{prefix}: {}.", sessions.join(", ")));
-                        }
-                    }
+                    out.push(super::whereabouts::tomorrow_schedule_summary(world, career, today_match.is_some()));
                 }
             }
-            // Attribute-filtered tactical, formation, opposition, and set-piece knowledge.
+            // Attribute-filtered tactical, formation, opposition, and set-piece knowledge (topic-gated).
             if let Some(staff) = staff_opt {
                 use crate::model::StaffRole;
                 let tactical_role = matches!(
@@ -884,7 +881,7 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                         | StaffRole::SetPieceCoach
                         | StaffRole::TechnicalDirector
                 );
-                if tactical_role {
+                if tactical_role && (focus.tactics || focus.set_pieces || focus.match_talk || has_request) {
                     let tac = staff.attributes.tactical;
                     let ana = staff.attributes.analysing_data.max(staff.attributes.judging_team_data);
                     let sp_skill = staff.attributes.set_pieces;
@@ -915,12 +912,17 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                                 .and_then(|c| world.stadium(c.stadium_id))
                                 .map(|s| s.name.as_str())
                                 .unwrap_or("the stadium");
-                            let loc = if f.neutral {
+                            let loc_base = if f.neutral {
                                 format!("neutral at {venue}")
                             } else if f.home == career.club_id {
                                 format!("HOME at {venue}")
                             } else {
                                 format!("AWAY at {venue}")
+                            };
+                            let loc = if f.kind == crate::career::FixtureKind::Friendly {
+                                format!("{loc_base}, NON-COMPETITIVE FRIENDLY — fitness & rotation run-out")
+                            } else {
+                                loc_base
                             };
                             (when, loc)
                         };
@@ -1033,7 +1035,22 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
     let (people, clubs, topics) = focus(world, career, conv);
     let facts = ranked_facts(world, career, who, &people, &clubs, &topics);
     let mut shareable = Vec::new();
-    let brief = super::role_brief::build(world, career, who);
+    let reason: Option<String> = conv
+        .request
+        .and_then(|id| career.talk.comms.requests.iter().find(|r| r.id == id))
+        .map(|r| r.reason.clone());
+    let has_request = reason.is_some();
+    let recent_texts: Vec<&str> = conv.turns.iter().rev().take(4).map(|t| t.text.as_str()).collect();
+    let brief_focus = super::role_brief::BriefFocus::for_conversation(
+        world,
+        career,
+        who,
+        Some(conv.subject),
+        reason.as_deref(),
+        &recent_texts,
+        user_text,
+    );
+    let brief = super::role_brief::build_focused(world, career, who, brief_focus);
     let scene = scene(world, career, conv);
     let scene_has_match = scene.contains("MATCHDAY TODAY") || scene.contains("MATCH ALREADY PLAYED TODAY") || scene.contains("NEXT MATCH (");
     let fixture_slot = format!("next-fixture-{}", career.club_id);
@@ -1044,7 +1061,7 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
         .filter(|l| !(scene_has_match && (l.starts_with("- MATCHDAY TODAY") || l.starts_with("- MATCH ALREADY PLAYED TODAY") || l.starts_with("- NEXT MATCH ("))))
         .cloned()
         .collect();
-    for line in club_lines(world, career, who) {
+    for line in club_lines(world, career, who, brief_focus) {
         if !fact_lines.iter().any(|existing| existing == &line) {
             fact_lines.push(line);
         }
@@ -1077,7 +1094,7 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
     persona.push('\n');
     persona.push_str(&brief.boundary_rule);
     if led {
-        let sit = situation(world, career, who);
+        let sit = situation_focused(world, career, who, brief_focus, has_request);
         if !sit.is_empty() {
             persona.push('\n');
             persona.push_str(&sit);

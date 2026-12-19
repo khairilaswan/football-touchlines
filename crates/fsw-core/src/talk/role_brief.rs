@@ -12,10 +12,373 @@
 //!   while allowing an NPC to offer a personal take with a caveat if the manager
 //!   insists or the NPC is willing (high trust / outspoken personality).
 
+use super::comms::Subject;
 use super::facts::Topic;
 use super::{club_of, name, relations, role_text, Who};
-use crate::career::{market, Career};
-use crate::model::{Id, Player, Position, StaffRole, World};
+use crate::career::{market, Career, FixtureKind};
+use crate::model::{Id, Player, Position, SquadRole, StaffRole, World};
+
+/// Conversation-scoped topic flags used to prevent small local LLMs from
+/// latching onto unsolicited lists (transfer targets, loan rosters, fatigue
+/// sheets, KickFeed logs, or external agent pitches) during casual greetings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BriefFocus {
+    pub recruitment: bool,
+    pub loans: bool,
+    pub contracts: bool,
+    pub finances: bool,
+    pub tactics: bool,
+    pub set_pieces: bool,
+    pub goalkeepers: bool,
+    pub medical: bool,
+    pub academy: bool,
+    pub morale: bool,
+    pub social: bool,
+    pub match_talk: bool,
+}
+
+impl BriefFocus {
+    /// Unfiltered focus (used for legacy callers and deterministic fallbacks).
+    pub fn full() -> Self {
+        Self {
+            recruitment: true,
+            loans: true,
+            contracts: true,
+            finances: true,
+            tactics: true,
+            set_pieces: true,
+            goalkeepers: true,
+            medical: true,
+            academy: true,
+            morale: true,
+            social: true,
+            match_talk: true,
+        }
+    }
+
+    /// Empty focus for casual greetings / open check-ins.
+    pub fn casual() -> Self {
+        Self::default()
+    }
+
+    /// True if any concrete football/club topic is active.
+    pub fn any(&self) -> bool {
+        self.recruitment
+            || self.loans
+            || self.contracts
+            || self.finances
+            || self.tactics
+            || self.set_pieces
+            || self.goalkeepers
+            || self.medical
+            || self.academy
+            || self.morale
+            || self.social
+            || self.match_talk
+    }
+
+    /// Detects active topics from subject, meeting reason, recent turns, and user input.
+    pub fn from_text(subject: Option<Subject>, reason: Option<&str>, recent_texts: &[&str], user_text: &str) -> Self {
+        let mut f = Self::default();
+        if let Some(sub) = subject {
+            match sub {
+                Subject::Transfer => {
+                    f.recruitment = true;
+                    f.loans = true;
+                    f.finances = true;
+                }
+                Subject::Scouting => {
+                    f.recruitment = true;
+                }
+                Subject::Contract => {
+                    f.contracts = true;
+                    f.finances = true;
+                }
+                Subject::Tactics => {
+                    f.tactics = true;
+                    f.match_talk = true;
+                }
+                Subject::Performance => {
+                    f.tactics = true;
+                    f.morale = true;
+                    f.match_talk = true;
+                }
+                Subject::Training => {
+                    f.medical = true;
+                    f.tactics = true;
+                }
+                Subject::Welfare | Subject::Leave => {
+                    f.medical = true;
+                    f.morale = true;
+                }
+                Subject::Discipline => {
+                    f.morale = true;
+                }
+                Subject::General | Subject::Celebration => {}
+            }
+        }
+
+        let mut corpus = String::new();
+        if let Some(r) = reason {
+            corpus.push_str(r);
+            corpus.push(' ');
+        }
+        for t in recent_texts {
+            corpus.push_str(t);
+            corpus.push(' ');
+        }
+        corpus.push_str(user_text);
+        let low = corpus.to_lowercase();
+
+        let has_any = |keys: &[&str]| keys.iter().any(|k| low.contains(k));
+
+        if has_any(&[
+            "transfer",
+            "target",
+            "shortlist",
+            "scout",
+            "signing",
+            "sign ",
+            "sign a",
+            "sign someone",
+            "buy ",
+            "sell ",
+            "selling",
+            "window",
+            "market",
+            "recruit",
+            "depth",
+            "reinforce",
+            "upgrade",
+            "strengthen",
+            "midfield",
+            "striker",
+            "winger",
+            "defender",
+            "centre-back",
+            "center-back",
+            "full-back",
+            "fullback",
+            "pitch me",
+            "pitch a",
+            "client",
+            "recommend",
+            "available player",
+        ]) {
+            f.recruitment = true;
+        }
+        if has_any(&["loan", "recall", "bring back", "borrowing"]) {
+            f.loans = true;
+        }
+        if has_any(&[
+            "contract",
+            "expir",
+            "renew",
+            "extension",
+            "wage",
+            "salary",
+            "pay rise",
+            "payraise",
+            "release clause",
+            "free agent",
+            "terms",
+        ]) {
+            f.contracts = true;
+        }
+        if has_any(&[
+            "budget",
+            "finance",
+            "money",
+            "funds",
+            "balance",
+            "board",
+            "expectation",
+            "confidence",
+            "ambition",
+            "wage bill",
+            "spend",
+        ]) {
+            f.finances = true;
+        }
+        if has_any(&[
+            "tactic",
+            "formation",
+            "lineup",
+            "line-up",
+            "starting xi",
+            "press",
+            "marking",
+            "shape",
+            "style",
+            "opposition",
+            "opponent",
+            "analyse",
+            "analysis",
+            "data",
+            "stats",
+            "video",
+            "clip",
+            "selection",
+            "start ",
+        ]) {
+            f.tactics = true;
+        }
+        if has_any(&[
+            "set piece",
+            "set-piece",
+            "corner",
+            "free kick",
+            "free-kick",
+            "penalty",
+            "penalties",
+            "throw-in",
+            "dead ball",
+            "dead-ball",
+            "aerial",
+        ]) {
+            f.set_pieces = true;
+        }
+        if has_any(&["keeper", "goalkeeper", "goalie", "shot-stop", "handling", "reflex", " gk", "gk "]) {
+            f.goalkeepers = true;
+        }
+        if has_any(&[
+            "injur",
+            "physio",
+            "fitness",
+            "fatigu",
+            "tired",
+            "condition",
+            "stamina",
+            "jaded",
+            "workload",
+            "recovery",
+            "rehab",
+            "rest day",
+            "training",
+            "session",
+            "drill",
+            "sharpness",
+            "knock",
+            "medical",
+            "treatment room",
+        ]) {
+            f.medical = true;
+        }
+        if has_any(&["academy", "youth", "u18", "u21", "prospect", "intake", "homegrown", "youngster"]) {
+            f.academy = true;
+        }
+        if has_any(&[
+            "morale",
+            "unhappy",
+            "happy",
+            "mood",
+            "dressing room",
+            "atmosphere",
+            "upset",
+            "frustrat",
+            "promise",
+            "playing time",
+            "game time",
+            "minutes",
+            "bench",
+            "dropped",
+        ]) {
+            f.morale = true;
+        }
+        if has_any(&["kickfeed", "social media", "posted", "post online", "caption", "tweet"]) {
+            f.social = true;
+        }
+        if has_any(&[
+            "match",
+            "game",
+            "fixture",
+            "friendly",
+            "saturday",
+            "sunday",
+            "midweek",
+            "kick-off",
+            "kickoff",
+            "result",
+            "score",
+            "win ",
+            "loss",
+            "draw",
+            "defeat",
+            "league",
+            "table",
+            "cup",
+            "trip",
+        ]) {
+            f.match_talk = true;
+        }
+
+        f
+    }
+
+    /// Extends [`from_text`] with save-aware entity matching (naming a loaned-out
+    /// player unlocks `loans`, naming an injured player unlocks `medical`, and
+    /// naming the next opponent unlocks `match_talk`).
+    pub fn for_conversation(
+        world: &World,
+        career: &Career,
+        _who: Who,
+        subject: Option<Subject>,
+        reason: Option<&str>,
+        recent_texts: &[&str],
+        user_text: &str,
+    ) -> Self {
+        let mut f = Self::from_text(subject, reason, recent_texts, user_text);
+        let mut hay = String::new();
+        if let Some(r) = reason {
+            hay.push_str(r);
+            hay.push(' ');
+        }
+        for t in recent_texts {
+            hay.push_str(t);
+            hay.push(' ');
+        }
+        hay.push_str(user_text);
+        let low = hay.to_lowercase();
+        if low.trim().is_empty() {
+            return f;
+        }
+        let club_id = career.club_id;
+
+        if !f.loans {
+            let named_loanee = world.players.iter().any(|p| {
+                p.loan.as_ref().is_some_and(|l| l.parent_id == club_id)
+                    && p.person.last_name.chars().count() >= 4
+                    && low.contains(&p.person.last_name.to_lowercase())
+            });
+            if named_loanee {
+                f.loans = true;
+            }
+        }
+        if !f.medical {
+            let named_injured = world.squad(club_id).any(|p| {
+                career.players.get(&p.id).is_some_and(|s| s.injury_days > 0)
+                    && p.person.last_name.chars().count() >= 4
+                    && low.contains(&p.person.last_name.to_lowercase())
+            });
+            if named_injured {
+                f.medical = true;
+            }
+        }
+        if !f.match_talk {
+            if let Some(fx) = super::today_fixture(career).or_else(|| career.next_fixture()) {
+                let opp_id = if fx.home == club_id { fx.away } else { fx.home };
+                if let Some(opp) = world.club(opp_id) {
+                    let opp_name = opp.name.to_lowercase();
+                    let opp_short = opp.short_name.to_lowercase();
+                    if (opp_name.len() >= 4 && low.contains(&opp_name)) || (opp_short.len() >= 4 && low.contains(&opp_short)) {
+                        f.match_talk = true;
+                    }
+                }
+            }
+        }
+        f
+    }
+}
 
 /// Role-scoped grounding package injected into both KickChat and regular talks.
 #[derive(Debug, Clone)]
@@ -162,8 +525,111 @@ fn squad_profile_gaps_for_recruitment(world: &World, career: &Career) -> Vec<Str
     gaps
 }
 
+/// Number of competitive matches the club has already played this season.
+fn club_competitive_played(career: &Career, club_id: Id) -> usize {
+    career
+        .season
+        .fixtures
+        .iter()
+        .filter(|f| f.result.is_some() && f.kind != FixtureKind::Friendly && (f.home == club_id || f.away == club_id))
+        .count()
+}
+
+/// Grounded loanee lines for DoF / Technical Director / Loan Manager (Option 1B):
+/// always states borrowing club, return date, and recall eligibility, and ONLY
+/// flags a player as a recall candidate when a real recall clause is active AND
+/// either the player is genuinely starved of minutes mid-season or the club has
+/// an active positional injury crisis.
+fn loan_brief_lines(world: &World, career: &Career, club_id: Id) -> Vec<String> {
+    let mut loanees: Vec<&Player> = world
+        .players
+        .iter()
+        .filter(|p| p.loan.as_ref().is_some_and(|l| l.parent_id == club_id))
+        .collect();
+    if loanees.is_empty() {
+        return vec!["- Players out on loan: none right now.".into()];
+    }
+    loanees.sort_by_key(|p| std::cmp::Reverse(p.ability));
+
+    let comp_played = club_competitive_played(career, club_id);
+    let mut entries: Vec<String> = Vec::new();
+    let mut recall_candidates: Vec<String> = Vec::new();
+
+    for p in loanees.into_iter().take(6) {
+        let Some(loan) = &p.loan else { continue };
+        let borrow_club = p
+            .club_id
+            .and_then(|cid| world.club(cid))
+            .map(|c| c.name.as_str())
+            .unwrap_or("another club");
+        let until_str = format!("{} {}", super::day_text(loan.until), loan.until.year);
+
+        let recall_open = loan.clauses.recall_from.is_some_and(|rf| career.date.days_until(rf) <= 0);
+        let recall_label = match loan.clauses.recall_from {
+            Some(rf) if career.date.days_until(rf) <= 0 => "recall clause active".to_string(),
+            Some(rf) => format!("no recall until {} {}", super::day_text(rf), rf.year),
+            None => "no recall clause".to_string(),
+        };
+
+        // Check real simulation conditions for flagging a recall candidate.
+        let mut candidate_reason: Option<String> = None;
+        if recall_open {
+            let pos = p.position;
+            let injured_same_pos = world
+                .squad(club_id)
+                .filter(|s| s.squad == SquadRole::Senior && s.loan.is_none() && s.position == pos)
+                .filter(|s| career.players.get(&s.id).is_some_and(|st| st.injury_days > 0))
+                .count();
+            let fit_same_pos = world
+                .squad(club_id)
+                .filter(|s| s.squad == SquadRole::Senior && s.loan.is_none() && s.position == pos)
+                .filter(|s| career.players.get(&s.id).is_none_or(|st| st.injury_days == 0))
+                .count();
+            if injured_same_pos >= 2 || fit_same_pos == 0 {
+                candidate_reason = Some(format!("injury crisis at {pos:?}"));
+            } else if comp_played >= 10 {
+                let st = career.players.get(&p.id);
+                let apps = st.map(|s| s.apps).unwrap_or(0);
+                let mins = st.map(|s| s.minutes).unwrap_or(0);
+                if apps <= 2 || mins < 180 {
+                    candidate_reason = Some(format!("barely playing on loan ({apps} apps, {mins} mins)"));
+                }
+            }
+        }
+
+        if let Some(reason) = candidate_reason {
+            let line = format!(
+                "{} (on loan at {borrow_club} until {until_str}; {recall_label} — genuine recall option due to {reason}, awaiting manager's call)",
+                p.person.display_name()
+            );
+            recall_candidates.push(p.person.display_name());
+            entries.push(line);
+        } else {
+            entries.push(format!(
+                "{} (on loan at {borrow_club} until {until_str}; {recall_label} — staying on loan, NOT scheduled for recall)",
+                p.person.display_name()
+            ));
+        }
+    }
+
+    let mut out = vec![format!("- Players currently out on loan: {}.", entries.join("; "))];
+    if recall_candidates.is_empty() {
+        out.push(
+            "- Loan policy: NONE of these loanees are scheduled for recall (and never invent recall dates for upcoming fixtures or friendlies — they stay at their loan clubs unless the manager asks to recall someone with an active recall clause)."
+                .into(),
+        );
+    } else {
+        out.push(format!(
+            "- Loan policy: only {} currently meets real recall conditions if the manager asks; all other loanees stay at their loan clubs.",
+            recall_candidates.join(", ")
+        ));
+    }
+    out
+}
+
 /// Builds a real, grounded client dossier for an Agent (their direct clients + agency colleagues).
-fn agent_facts(world: &World, career: &Career, agent_id: Id) -> (String, Vec<String>) {
+/// Excludes players owned by `user_club_id` (even if out on loan!) from external pitches.
+fn agent_facts(world: &World, career: &Career, agent_id: Id, focus: BriefFocus) -> (String, Vec<String>) {
     let mut facts = Vec::new();
     let user_club_id = career.club_id;
     let user_club_name = world.club(user_club_id).map(|c| c.name.as_str()).unwrap_or("the club");
@@ -177,11 +643,15 @@ fn agent_facts(world: &World, career: &Career, agent_id: Id) -> (String, Vec<Str
         .map(|ag| ag.name.clone())
         .unwrap_or_else(|| "independent representation".into());
 
-    // Direct clients currently AT the manager's club.
+    let owned_by_user_club = |p: &Player| -> bool {
+        p.club_id == Some(user_club_id) || p.loan.as_ref().is_some_and(|l| l.parent_id == user_club_id)
+    };
+
+    // Direct clients currently AT or OWNED BY (on loan from) the manager's club.
     let mut at_club: Vec<&Player> = world
         .players
         .iter()
-        .filter(|p| p.agent_id == Some(agent_id) && p.club_id == Some(user_club_id))
+        .filter(|p| p.agent_id == Some(agent_id) && owned_by_user_club(p))
         .collect();
     at_club.sort_by_key(|p| std::cmp::Reverse(p.ability));
     if !at_club.is_empty() {
@@ -191,22 +661,61 @@ fn agent_facts(world: &World, career: &Career, agent_id: Id) -> (String, Vec<Str
             .map(|p| {
                 let end = p.contract.as_ref().map(|ct| ct.expires.to_string()).unwrap_or_else(|| "short-term".into());
                 let mood = career.talk.mood(p.id);
+                let loan_tag = if let Some(l) = &p.loan {
+                    if l.parent_id == user_club_id {
+                        let where_club = p
+                            .club_id
+                            .and_then(|cid| world.club(cid))
+                            .map(|c| c.name.as_str())
+                            .unwrap_or("another club");
+                        format!(", currently on loan at {where_club} until {} {}", super::day_text(l.until), l.until.year)
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    String::new()
+                };
                 format!(
-                    "{} ({:?}, {}yo, contract until {end}, mood {mood})",
+                    "{} ({:?}, {}yo, contract until {end}, mood {mood}{loan_tag})",
                     p.person.full_name(),
                     p.position,
                     p.person.birth_date.age_on(career.date)
                 )
             })
             .collect();
-        facts.push(format!("- Your clients currently at {user_club_name}: {}.", list.join("; ")));
+        facts.push(format!("- Your clients owned by {user_club_name}: {}.", list.join("; ")));
     }
 
-    // Direct clients OUTSIDE the manager's club (and if few, agency-mates too!) that the agent can genuinely pitch.
+    // Active deals involving this agent at the manager's club.
+    let mut has_live_deal = false;
+    for d in career.market.deals.iter().filter(|d| d.to == user_club_id && d.open()) {
+        if let Some(p) = world.player(d.player_id) {
+            if p.agent_id == Some(agent_id) {
+                has_live_deal = true;
+                facts.push(format!(
+                    "- Live transfer deal with {user_club_name}: {} (stage: {:?}, fee {}).",
+                    p.person.full_name(),
+                    d.stage,
+                    fmt_money(d.offer.fee)
+                ));
+            }
+        }
+    }
+
+    // Only dump external client pitch lists when transfers/recruitment/loans are being discussed (or a live deal is open).
+    if !(focus.recruitment || focus.loans || has_live_deal) {
+        facts.push(
+            "- You represent other players across football; only pitch external clients if the manager asks for transfer recommendations or targets."
+                .into(),
+        );
+        return (agency_name, facts);
+    }
+
+    // Direct clients OUTSIDE the manager's club (strictly excluding players owned by user_club_id!).
     let mut direct_external: Vec<&Player> = world
         .players
         .iter()
-        .filter(|p| p.agent_id == Some(agent_id) && p.club_id != Some(user_club_id))
+        .filter(|p| p.agent_id == Some(agent_id) && !owned_by_user_club(p))
         .collect();
 
     let mut agency_external: Vec<&Player> = if direct_external.len() < 3 {
@@ -215,7 +724,7 @@ fn agent_facts(world: &World, career: &Career, agent_id: Id) -> (String, Vec<Str
             world
                 .players
                 .iter()
-                .filter(|p| p.club_id != Some(user_club_id) && p.agent_id.is_some_and(|id| fellow_agents.contains(&id)))
+                .filter(|p| !owned_by_user_club(p) && p.agent_id.is_some_and(|id| fellow_agents.contains(&id)))
                 .collect()
         } else {
             Vec::new()
@@ -256,7 +765,7 @@ fn agent_facts(world: &World, career: &Career, agent_id: Id) -> (String, Vec<Str
 
     if !pitched.is_empty() {
         facts.push(format!(
-            "- Real clients on your books you can recommend/pitch to {user_club_name} (ONLY pitch players from this exact list, never invent names):"
+            "- Real clients on your books (external) you can recommend/pitch to {user_club_name} (ONLY pitch players from this exact list, never invent names):"
         ));
         for (p, tag) in pitched {
             let age = p.person.birth_date.age_on(career.date);
@@ -294,25 +803,17 @@ fn agent_facts(world: &World, career: &Career, agent_id: Id) -> (String, Vec<Str
         facts.push("- You have no obvious available external clients suited to their budget right now, so ask what position/profile they want you to hunt for on the market.".into());
     }
 
-    // Active deals involving this agent at the manager's club.
-    for d in career.market.deals.iter().filter(|d| d.to == user_club_id && d.open()) {
-        if let Some(p) = world.player(d.player_id) {
-            if p.agent_id == Some(agent_id) {
-                facts.push(format!(
-                    "- Live transfer deal with {user_club_name}: {} (stage: {:?}, fee {}).",
-                    p.person.full_name(),
-                    d.stage,
-                    fmt_money(d.offer.fee)
-                ));
-            }
-        }
-    }
-
     (agency_name, facts)
 }
 
-/// Builds a role-scoped briefing for any `Who` in the world.
+/// Builds a full role-scoped briefing for any `Who` in the world (unfiltered).
 pub fn build(world: &World, career: &Career, who: Who) -> RoleBrief {
+    build_focused(world, career, who, BriefFocus::full())
+}
+
+/// Builds a topic-gated role briefing for `Who` so casual greetings stay lean
+/// and grounded, while topic-relevant facts unlock automatically when asked.
+pub fn build_focused(world: &World, career: &Career, who: Who, focus: BriefFocus) -> RoleBrief {
     let user_club_id = career.club_id;
     let user_club_name = world.club(user_club_id).map(|c| c.name.as_str()).unwrap_or("the club");
     let person_name = name(world, career, who);
@@ -322,7 +823,7 @@ pub fn build(world: &World, career: &Career, who: Who) -> RoleBrief {
 
     match who {
         Who::Agent(aid) => {
-            let (agency_name, facts) = agent_facts(world, career, aid);
+            let (agency_name, facts) = agent_facts(world, career, aid, focus);
             let domain = "player representation, pitching available clients from your agency, contracts, wages, and transfer deals".to_string();
             RoleBrief {
                 insider: false,
@@ -333,7 +834,7 @@ pub fn build(world: &World, career: &Career, who: Who) -> RoleBrief {
                 boundary_rule: boundary_text(
                     &domain,
                     "their own scouts or coaching staff for internal squad matters",
-                    "if they mention a tactical or fitness weakness, immediately turn it into a pitch for one of your clients who solves it",
+                    "if they ask about strengthening a position or looking for signings, pitch a suitable client from your books rather than lecturing on coaching",
                     willing,
                 ),
                 domain,
@@ -434,21 +935,34 @@ pub fn build(world: &World, career: &Career, who: Who) -> RoleBrief {
         Who::Owner(oid) => {
             let mut facts = Vec::new();
             if at_user_club {
-                if let Some(cs) = career.clubs.get(&user_club_id) {
-                    facts.push(format!(
-                        "- Board confidence: {:.0}/100. Expected league finish: #{}.",
-                        cs.board_confidence, cs.expected_position
-                    ));
+                if focus.finances || focus.recruitment || focus.contracts {
+                    if let Some(cs) = career.clubs.get(&user_club_id) {
+                        facts.push(format!(
+                            "- Board confidence: {:.0}/100. Expected league finish: #{}.",
+                            cs.board_confidence, cs.expected_position
+                        ));
+                    }
+                    if let Some(cl) = world.club(user_club_id) {
+                        facts.push(format!(
+                            "- Club finances: transfer budget {}, spare wage room {}/wk.",
+                            fmt_money(cl.finances.transfer_budget),
+                            fmt_money(market::wage_room(world, user_club_id))
+                        ));
+                    }
+                } else if let Some(cs) = career.clubs.get(&user_club_id) {
+                    let mood = if cs.board_confidence >= 70.0 {
+                        "pleased with the direction"
+                    } else if cs.board_confidence >= 45.0 {
+                        "steady and measured"
+                    } else {
+                        "concerned about results"
+                    };
+                    facts.push(format!("- Board mood: {mood} (save budget/target specifics for when the manager raises finances or expectations)."));
                 }
-                if let Some(cl) = world.club(user_club_id) {
-                    facts.push(format!(
-                        "- Club finances: transfer budget {}, spare wage room {}/wk.",
-                        fmt_money(cl.finances.transfer_budget),
-                        fmt_money(market::wage_room(world, user_club_id))
-                    ));
-                }
-                if let Some(lf) = last_fixture_line(world, career) {
-                    facts.push(lf);
+                if focus.match_talk {
+                    if let Some(lf) = last_fixture_line(world, career) {
+                        facts.push(lf);
+                    }
                 }
                 let domain = "club ownership, finances, budgets, board expectations, and long-term ambition".to_string();
                 RoleBrief {
@@ -499,16 +1013,27 @@ pub fn build(world: &World, career: &Career, who: Who) -> RoleBrief {
                     let cond = st.map(|s| s.condition * 100.0).unwrap_or(95.0);
                     let inj = st.map(|s| s.injury_days).unwrap_or(0);
                     let mood = career.talk.mood(pid);
+                    let season_str = if apps == 0 && club_competitive_played(career, user_club_id) == 0 {
+                        "pre-season (no competitive matches played yet — do NOT complain about having 0 appearances)".to_string()
+                    } else {
+                        format!("season: {apps} apps, {goals} goals, {assists} assists")
+                    };
                     facts.push(format!(
-                        "- Your own status: {:?}, {}yo, mood {mood}/100, condition {:.0}%, season: {apps} apps, {goals} goals, {assists} assists{}.",
+                        "- Your own status: {:?}, {}yo, mood {mood}/100, condition {:.0}%, {season_str}{}.",
                         pl.position,
                         pl.person.birth_date.age_on(career.date),
                         cond,
-                        if inj > 0 { format!(", injured ({inj}d left)") } else { String::new() }
+                        if inj > 0 {
+                            format!(", injured ({inj}d left; do not invent a specific body-part diagnosis)")
+                        } else {
+                            String::new()
+                        }
                     ));
                 }
-                if let Some(nf) = next_fixture_line(world, career) {
-                    facts.push(nf);
+                if focus.match_talk || focus.tactics {
+                    if let Some(nf) = next_fixture_line(world, career) {
+                        facts.push(nf);
+                    }
                 }
                 let domain = "your own game, playing time, fitness, dressing-room spirit, and helping the team on the pitch".to_string();
                 RoleBrief {
@@ -560,7 +1085,7 @@ pub fn build(world: &World, career: &Career, who: Who) -> RoleBrief {
             }
         }
 
-        Who::Staff(sid) => build_staff_brief(world, career, sid, &person_name, &role_lbl, at_user_club, willing),
+        Who::Staff(sid) => build_staff_brief(world, career, sid, &person_name, &role_lbl, at_user_club, willing, focus),
 
         Who::Referee(_) | Who::User => RoleBrief {
             insider: false,
@@ -583,6 +1108,7 @@ fn build_staff_brief(
     role_lbl: &str,
     at_user_club: bool,
     willing: bool,
+    focus: BriefFocus,
 ) -> RoleBrief {
     let user_club_id = career.club_id;
     let user_club_name = world.club(user_club_id).map(|c| c.name.as_str()).unwrap_or("the club");
@@ -618,15 +1144,19 @@ fn build_staff_brief(
     let is_board = world.club_board(user_club_id).any(|b| b.id == sid);
     if is_board {
         let mut facts = Vec::new();
-        if let Some(cs) = career.clubs.get(&user_club_id) {
-            facts.push(format!("- Board confidence: {:.0}/100, expected league position: #{}.", cs.board_confidence, cs.expected_position));
-        }
-        if let Some(cl) = world.club(user_club_id) {
-            facts.push(format!(
-                "- Budgets: transfer {}, spare wage room {}/wk.",
-                fmt_money(cl.finances.transfer_budget),
-                fmt_money(market::wage_room(world, user_club_id))
-            ));
+        if focus.finances || focus.recruitment || focus.contracts {
+            if let Some(cs) = career.clubs.get(&user_club_id) {
+                facts.push(format!("- Board confidence: {:.0}/100, expected league position: #{}.", cs.board_confidence, cs.expected_position));
+            }
+            if let Some(cl) = world.club(user_club_id) {
+                facts.push(format!(
+                    "- Budgets: transfer {}, spare wage room {}/wk.",
+                    fmt_money(cl.finances.transfer_budget),
+                    fmt_money(market::wage_room(world, user_club_id))
+                ));
+            }
+        } else {
+            facts.push("- Board oversight: save budget or expectation figures for when the manager raises finances or club targets.".into());
         }
         let domain = "boardroom oversight, club finances, commercial strategy, and governance".to_string();
         return RoleBrief {
@@ -648,10 +1178,18 @@ fn build_staff_brief(
 
     match role {
         StaffRole::Scout | StaffRole::ChiefScout | StaffRole::RecruitmentAnalyst => {
-            let mut facts = market::recruitment_briefing(world, career, user_club_id);
-            facts.extend(squad_profile_gaps_for_recruitment(world, career));
-            if facts.is_empty() {
-                facts.push("- No active shortlist entries yet — ask the manager which positions or profiles to scout.".into());
+            let mut facts = Vec::new();
+            if focus.recruitment || focus.finances {
+                facts.extend(market::recruitment_briefing(world, career, user_club_id));
+                facts.extend(squad_profile_gaps_for_recruitment(world, career));
+                if facts.is_empty() {
+                    facts.push("- No active shortlist entries yet — ask the manager which positions or profiles to scout.".into());
+                }
+            } else {
+                facts.push(
+                    "- Scouting status: keeping tabs on the market; wait for the manager to ask before listing transfer targets or squad weaknesses."
+                        .into(),
+                );
             }
             let domain = "scouting, transfer recommendations, shortlisted targets, and matching player profiles to squad needs".to_string();
             RoleBrief {
@@ -672,25 +1210,45 @@ fn build_staff_brief(
         }
 
         StaffRole::DirectorOfFootball | StaffRole::TechnicalDirector | StaffRole::LoanManager => {
-            let mut facts = market::recruitment_briefing(world, career, user_club_id);
-            let expiring: Vec<String> = world
-                .squad(user_club_id)
-                .filter(|p| p.contract.as_ref().is_some_and(|ct| career.date.days_until(ct.expires) <= 365))
-                .take(4)
-                .map(|p| format!("{} ({})", p.person.display_name(), p.contract.as_ref().map(|c| c.expires.to_string()).unwrap_or_default()))
-                .collect();
-            if !expiring.is_empty() {
-                facts.push(format!("- Expiring contracts within 12 months: {}.", expiring.join(", ")));
-            }
-            let loans_out: Vec<String> = world
-                .players
-                .iter()
-                .filter(|p| p.loan.as_ref().is_some_and(|l| l.parent_id == user_club_id))
-                .take(4)
-                .map(|p| p.person.display_name())
-                .collect();
-            if !loans_out.is_empty() {
-                facts.push(format!("- Key players currently out on loan: {}.", loans_out.join(", ")));
+            let mut facts = Vec::new();
+            let window_open = matches!(career.date.month, 1 | 7 | 8);
+            let window_lbl = if window_open { "open" } else { "closed" };
+            let any_dof_topic = focus.recruitment || focus.loans || focus.contracts || focus.finances || focus.academy;
+
+            if !any_dof_topic {
+                facts.push(format!(
+                    "- Department overview: transfer window is currently {window_lbl}; no urgent recalls, bids, or contract moves pending unless the manager raises them (keep casual chat natural without reciting targets or loan lists)."
+                ));
+            } else {
+                facts.push(format!("- Transfer window status: currently {window_lbl}."));
+                if focus.recruitment || focus.finances {
+                    facts.extend(market::recruitment_briefing(world, career, user_club_id));
+                }
+                if focus.contracts {
+                    let expiring: Vec<String> = world
+                        .squad(user_club_id)
+                        .filter(|p| p.loan.is_none() && p.contract.as_ref().is_some_and(|ct| career.date.days_until(ct.expires) <= 365))
+                        .take(4)
+                        .map(|p| {
+                            format!(
+                                "{} ({})",
+                                p.person.display_name(),
+                                p.contract.as_ref().map(|c| c.expires.to_string()).unwrap_or_default()
+                            )
+                        })
+                        .collect();
+                    if !expiring.is_empty() {
+                        facts.push(format!("- Expiring contracts within 12 months: {}.", expiring.join(", ")));
+                    } else {
+                        facts.push("- No senior contracts expiring within the next 12 months.".into());
+                    }
+                }
+                if focus.loans {
+                    facts.extend(loan_brief_lines(world, career, user_club_id));
+                }
+                if focus.academy {
+                    facts.extend(crate::career::academy::talk_lines(world, career, sid));
+                }
             }
             let domain = "squad building, transfer strategy, budgets, contracts, and loan pathways".to_string();
             RoleBrief {
@@ -720,21 +1278,33 @@ fn build_staff_brief(
                 })
                 .take(6)
                 .collect();
-            if injured.is_empty() {
-                facts.push("- Treatment room is currently clear (no injured first-team players).".into());
+            if focus.medical {
+                if injured.is_empty() {
+                    facts.push("- Treatment room is currently clear (no injured first-team players).".into());
+                } else {
+                    facts.push(format!(
+                        "- Current injuries: {} (no specific body-part diagnosis is recorded — speak about rehab timelines generally without inventing a specific injury like ACL or hamstring).",
+                        injured.join(", ")
+                    ));
+                }
+                let red_zone: Vec<String> = world
+                    .squad(user_club_id)
+                    .filter_map(|p| {
+                        let st = career.players.get(&p.id)?;
+                        (st.injury_days == 0 && st.condition < 0.78).then(|| format!("{} ({:.0}% cond)", p.person.display_name(), st.condition * 100.0))
+                    })
+                    .take(4)
+                    .collect();
+                if !red_zone.is_empty() {
+                    facts.push(format!("- Fatigue / injury-risk watch: {}.", red_zone.join(", ")));
+                }
+            } else if injured.is_empty() {
+                facts.push("- Treatment room is clear (no injured first-team players right now).".into());
             } else {
-                facts.push(format!("- Current injuries: {}.", injured.join(", ")));
-            }
-            let red_zone: Vec<String> = world
-                .squad(user_club_id)
-                .filter_map(|p| {
-                    let st = career.players.get(&p.id)?;
-                    (st.injury_days == 0 && st.condition < 0.78).then(|| format!("{} ({:.0}% cond)", p.person.display_name(), st.condition * 100.0))
-                })
-                .take(4)
-                .collect();
-            if !red_zone.is_empty() {
-                facts.push(format!("- Fatigue / injury-risk watch: {}.", red_zone.join(", ")));
+                facts.push(format!(
+                    "- Treatment room has {} player(s) in rehab (share individual details only if asked; never invent body-part diagnoses).",
+                    injured.len()
+                ));
             }
             let domain = "injuries, rehabilitation timelines, medical clearance, and injury-risk prevention".to_string();
             RoleBrief {
@@ -763,22 +1333,30 @@ fn build_staff_brief(
                     .map(|p| f64::from(career.players.get(&p.id).map(|s| s.condition * 100.0).unwrap_or(95.0)))
                     .sum::<f64>()
                     / squad.len() as f64;
-                let avg_stam = squad.iter().map(|p| f64::from(p.attributes.stamina)).sum::<f64>() / squad.len() as f64;
-                facts.push(format!("- Squad conditioning: average condition {avg_cond:.0}%, average stamina {avg_stam:.0}/100."));
-                let tired: Vec<String> = squad
-                    .iter()
-                    .filter_map(|p| {
-                        let c = career.players.get(&p.id)?.condition;
-                        (c < 0.82).then(|| format!("{} ({:.0}%)", p.person.display_name(), c * 100.0))
-                    })
-                    .take(4)
-                    .collect();
-                if !tired.is_empty() {
-                    facts.push(format!("- Players needing load management: {}.", tired.join(", ")));
+                if focus.medical {
+                    let avg_stam = squad.iter().map(|p| f64::from(p.attributes.stamina)).sum::<f64>() / squad.len() as f64;
+                    facts.push(format!("- Squad conditioning: average condition {avg_cond:.0}%, average stamina {avg_stam:.0}/100."));
+                    let tired: Vec<String> = squad
+                        .iter()
+                        .filter_map(|p| {
+                            let c = career.players.get(&p.id)?.condition;
+                            (c < 0.82).then(|| format!("{} ({:.0}%)", p.person.display_name(), c * 100.0))
+                        })
+                        .take(4)
+                        .collect();
+                    if !tired.is_empty() {
+                        facts.push(format!("- Players needing load management: {}.", tired.join(", ")));
+                    }
+                } else {
+                    facts.push(format!(
+                        "- Squad conditioning overview: group averages {avg_cond:.0}% condition (share individual load-management details only if asked)."
+                    ));
                 }
             }
-            if let Some(nf) = next_fixture_line(world, career) {
-                facts.push(nf);
+            if focus.match_talk || focus.medical {
+                if let Some(nf) = next_fixture_line(world, career) {
+                    facts.push(nf);
+                }
             }
             let domain = "physical conditioning, stamina, training workload, fatigue management, and match sharpness".to_string();
             RoleBrief {
@@ -800,27 +1378,31 @@ fn build_staff_brief(
 
         StaffRole::Analyst | StaffRole::HeadPerformanceAnalyst => {
             let mut facts = Vec::new();
-            if let Some(nf) = next_fixture_line(world, career) {
-                facts.push(nf);
-            }
-            if let Some(lf) = last_fixture_line(world, career) {
-                facts.push(lf);
-            }
-            let mut rated: Vec<(&Player, f32, u16)> = world
-                .squad(user_club_id)
-                .filter_map(|p| {
-                    let st = career.players.get(&p.id)?;
-                    (st.apps > 0).then(|| (p, st.rating_sum / f32::from(st.apps), st.goals))
-                })
-                .collect();
-            rated.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-            if !rated.is_empty() {
-                let top: Vec<String> = rated
-                    .iter()
-                    .take(3)
-                    .map(|(p, r, g)| format!("{} ({:.2} avg, {g}g)", p.person.display_name(), r))
+            if focus.tactics || focus.match_talk {
+                if let Some(nf) = next_fixture_line(world, career) {
+                    facts.push(nf);
+                }
+                if let Some(lf) = last_fixture_line(world, career) {
+                    facts.push(lf);
+                }
+                let mut rated: Vec<(&Player, f32, u16)> = world
+                    .squad(user_club_id)
+                    .filter_map(|p| {
+                        let st = career.players.get(&p.id)?;
+                        (st.apps > 0).then(|| (p, st.rating_sum / f32::from(st.apps), st.goals))
+                    })
                     .collect();
-                facts.push(format!("- Top performers by match data: {}.", top.join(", ")));
+                rated.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                if !rated.is_empty() {
+                    let top: Vec<String> = rated
+                        .iter()
+                        .take(3)
+                        .map(|(p, r, g)| format!("{} ({:.2} avg, {g}g)", p.person.display_name(), r))
+                        .collect();
+                    facts.push(format!("- Top performers by match data: {}.", top.join(", ")));
+                }
+            } else {
+                facts.push("- Analysis desk: working through match clips and data; share specific metrics or opposition breakdowns only if asked.".into());
             }
             let domain = "opposition analysis, tactical video/data insights, and match performance metrics".to_string();
             RoleBrief {
@@ -841,26 +1423,36 @@ fn build_staff_brief(
         }
 
         StaffRole::GoalkeepingCoach => {
-            let gks: Vec<String> = world
-                .squad(user_club_id)
-                .filter(|p| p.position == Position::GK)
-                .map(|p| {
-                    let inj = career.players.get(&p.id).map(|s| s.injury_days).unwrap_or(0);
-                    format!(
-                        "{} ({}yo, handling {}, reflexes {}{})",
-                        p.person.display_name(),
-                        p.person.birth_date.age_on(career.date),
-                        p.attributes.handling,
-                        p.attributes.reflexes,
-                        if inj > 0 { format!(", injured {inj}d") } else { String::new() }
-                    )
-                })
-                .collect();
-            let facts = if gks.is_empty() {
-                vec!["- No senior goalkeepers currently registered.".into()]
+            let mut facts = Vec::new();
+            if focus.goalkeepers || focus.tactics || focus.medical {
+                let gks: Vec<String> = world
+                    .squad(user_club_id)
+                    .filter(|p| p.position == Position::GK)
+                    .map(|p| {
+                        let inj = career.players.get(&p.id).map(|s| s.injury_days).unwrap_or(0);
+                        let quality = |v: u8| match v {
+                            75.. => "strong",
+                            60..=74 => "solid",
+                            _ => "developing",
+                        };
+                        format!(
+                            "{} ({}yo, {} handling, {} reflexes{})",
+                            p.person.display_name(),
+                            p.person.birth_date.age_on(career.date),
+                            quality(p.attributes.handling),
+                            quality(p.attributes.reflexes),
+                            if inj > 0 { format!(", injured {inj}d") } else { String::new() }
+                        )
+                    })
+                    .collect();
+                if gks.is_empty() {
+                    facts.push("- No senior goalkeepers currently registered.".into());
+                } else {
+                    facts.push(format!("- Goalkeeping unit: {}.", gks.join("; ")));
+                }
             } else {
-                vec![format!("- Goalkeeping unit: {}.", gks.join("; "))]
-            };
+                facts.push("- Goalkeeping unit: monitoring the keepers; share individual keeper assessments only if asked.".into());
+            }
             let domain = "goalkeeper coaching, shot-stopping, handling, distribution, and goalkeeper selection".to_string();
             RoleBrief {
                 insider: true,
@@ -880,17 +1472,21 @@ fn build_staff_brief(
         }
 
         StaffRole::SetPieceCoach => {
-            let mut squad: Vec<&Player> = world.squad(user_club_id).collect();
-            squad.sort_by_key(|p| std::cmp::Reverse(p.attributes.corners));
-            let takers: Vec<String> = squad.iter().take(3).map(|p| format!("{} (corners {})", p.person.display_name(), p.attributes.corners)).collect();
-            squad.sort_by_key(|p| std::cmp::Reverse(u16::from(p.attributes.heading) + u16::from(p.attributes.jumping)));
-            let targets: Vec<String> = squad.iter().take(3).map(|p| p.person.display_name()).collect();
             let mut facts = Vec::new();
-            if !takers.is_empty() {
-                facts.push(format!("- Best dead-ball deliverers: {}.", takers.join(", ")));
-            }
-            if !targets.is_empty() {
-                facts.push(format!("- Main aerial targets on corners/free kicks: {}.", targets.join(", ")));
+            if focus.set_pieces || focus.tactics || focus.match_talk {
+                let mut squad: Vec<&Player> = world.squad(user_club_id).collect();
+                squad.sort_by_key(|p| std::cmp::Reverse(p.attributes.corners));
+                let takers: Vec<String> = squad.iter().take(3).map(|p| p.person.display_name()).collect();
+                squad.sort_by_key(|p| std::cmp::Reverse(u16::from(p.attributes.heading) + u16::from(p.attributes.jumping)));
+                let targets: Vec<String> = squad.iter().take(3).map(|p| p.person.display_name()).collect();
+                if !takers.is_empty() {
+                    facts.push(format!("- Best dead-ball deliverers: {}.", takers.join(", ")));
+                }
+                if !targets.is_empty() {
+                    facts.push(format!("- Main aerial targets on corners/free kicks: {}.", targets.join(", ")));
+                }
+            } else {
+                facts.push("- Set-piece prep: reviewing dead-ball routines; share taker/target lists only if asked.".into());
             }
             let domain = "attacking and defending set pieces (corners, free kicks, throw-ins, penalties)".to_string();
             RoleBrief {
@@ -911,15 +1507,20 @@ fn build_staff_brief(
         }
 
         StaffRole::HeadOfYouthDevelopment | StaffRole::YouthCoach => {
-            let mut facts = crate::career::academy::talk_lines(world, career, sid);
-            let kids: Vec<String> = world
-                .squad(user_club_id)
-                .filter(|p| p.person.birth_date.age_on(career.date) <= 20)
-                .take(4)
-                .map(|p| format!("{} ({:?}, {}yo)", p.person.display_name(), p.position, p.person.birth_date.age_on(career.date)))
-                .collect();
-            if !kids.is_empty() {
-                facts.push(format!("- Young players around the first team: {}.", kids.join(", ")));
+            let mut facts = Vec::new();
+            if focus.academy || focus.recruitment || focus.loans {
+                facts.extend(crate::career::academy::talk_lines(world, career, sid));
+                let kids: Vec<String> = world
+                    .squad(user_club_id)
+                    .filter(|p| p.person.birth_date.age_on(career.date) <= 20)
+                    .take(4)
+                    .map(|p| format!("{} ({:?}, {}yo)", p.person.display_name(), p.position, p.person.birth_date.age_on(career.date)))
+                    .collect();
+                if !kids.is_empty() {
+                    facts.push(format!("- Young players around the first team: {}.", kids.join(", ")));
+                }
+            } else {
+                facts.push("- Academy desk: keeping an eye on the U18/U21 groups; share specific prospect names or intake details only if asked.".into());
             }
             let domain = "youth academy, U18/U21 development, youth intakes, and promoting homegrown prospects".to_string();
             RoleBrief {
@@ -941,26 +1542,60 @@ fn build_staff_brief(
 
         StaffRole::AssistantManager | StaffRole::Manager => {
             let mut facts = Vec::new();
-            if let Some(nf) = next_fixture_line(world, career) {
-                facts.push(nf);
+            if focus.match_talk || focus.tactics {
+                if let Some(nf) = next_fixture_line(world, career) {
+                    facts.push(nf);
+                }
+                if let Some(lf) = last_fixture_line(world, career) {
+                    facts.push(lf);
+                }
             }
-            if let Some(lf) = last_fixture_line(world, career) {
-                facts.push(lf);
+            if focus.medical {
+                let injured: Vec<String> = world
+                    .squad(user_club_id)
+                    .filter_map(|p| {
+                        let d = career.players.get(&p.id)?.injury_days;
+                        (d > 0).then(|| format!("{} ({d}d left)", p.person.display_name()))
+                    })
+                    .take(6)
+                    .collect();
+                if injured.is_empty() {
+                    facts.push("- Treatment room is clear (no injured players).".into());
+                } else {
+                    facts.push(format!(
+                        "- Currently injured: {} (do not invent specific body-part diagnoses not stated).",
+                        injured.join(", ")
+                    ));
+                }
             }
-            let injured_n = world.squad(user_club_id).filter(|p| career.players.get(&p.id).is_some_and(|s| s.injury_days > 0)).count();
-            if injured_n > 0 {
-                facts.push(format!("- Currently {injured_n} player(s) injured."));
+            if focus.morale {
+                let ctx = crate::career::dynamics::Context::new(world, career);
+                let unhappy: Vec<String> = world
+                    .squad(user_club_id)
+                    .filter(|p| career.talk.mood(p.id) <= -25)
+                    .take(3)
+                    .map(|p| {
+                        let reason = crate::career::dynamics::factors(world, career, &ctx, p)
+                            .into_iter()
+                            .filter(|x| x.value < 0)
+                            .min_by_key(|x| x.value)
+                            .map(|x| format!(" ({})", x.label.to_lowercase()))
+                            .unwrap_or_default();
+                        format!("{}{reason}", p.person.display_name())
+                    })
+                    .collect();
+                if !unhappy.is_empty() {
+                    facts.push(format!("- Players with low morale: {}.", unhappy.join(", ")));
+                } else {
+                    facts.push("- Dressing-room morale is steady with no major grievances.".into());
+                }
             }
-            let unhappy: Vec<String> = world
-                .squad(user_club_id)
-                .filter(|p| career.talk.mood(p.id) <= -25)
-                .take(3)
-                .map(|p| p.person.display_name())
-                .collect();
-            if !unhappy.is_empty() {
-                facts.push(format!("- Players with low morale: {}.", unhappy.join(", ")));
+            if focus.recruitment {
+                facts.extend(market::recruitment_briefing(world, career, user_club_id).into_iter().take(2));
             }
-            facts.extend(market::recruitment_briefing(world, career, user_club_id).into_iter().take(2));
+            if facts.is_empty() {
+                facts.push("- General status: everything is ticking over on the football side — keep casual chat natural until the manager asks about tactics, fitness, morale, or transfers.".into());
+            }
             let domain = "all-round assistant management: tactics, match prep, dressing-room morale, and squad selection".to_string();
             RoleBrief {
                 insider: true,
@@ -981,11 +1616,15 @@ fn build_staff_brief(
 
         StaffRole::Coach => {
             let mut facts = Vec::new();
-            if let Some(nf) = next_fixture_line(world, career) {
-                facts.push(nf);
-            }
-            if let Some(lf) = last_fixture_line(world, career) {
-                facts.push(lf);
+            if focus.match_talk || focus.tactics {
+                if let Some(nf) = next_fixture_line(world, career) {
+                    facts.push(nf);
+                }
+                if let Some(lf) = last_fixture_line(world, career) {
+                    facts.push(lf);
+                }
+            } else {
+                facts.push("- Coaching staff: ready to help on the pitch; save tactical or drill details for when the manager asks.".into());
             }
             let domain = "training pitch drills, tactical execution on the grass, and individual player coaching".to_string();
             RoleBrief {
@@ -1008,15 +1647,19 @@ fn build_staff_brief(
         _ => {
             // Board / executive / commercial / club administration roles.
             let mut facts = Vec::new();
-            if let Some(cs) = career.clubs.get(&user_club_id) {
-                facts.push(format!("- Board confidence: {:.0}/100, expected league position: #{}.", cs.board_confidence, cs.expected_position));
-            }
-            if let Some(cl) = world.club(user_club_id) {
-                facts.push(format!(
-                    "- Club finances: transfer budget {}, spare wage room {}/wk.",
-                    fmt_money(cl.finances.transfer_budget),
-                    fmt_money(market::wage_room(world, user_club_id))
-                ));
+            if focus.finances || focus.recruitment || focus.contracts {
+                if let Some(cs) = career.clubs.get(&user_club_id) {
+                    facts.push(format!("- Board confidence: {:.0}/100, expected league position: #{}.", cs.board_confidence, cs.expected_position));
+                }
+                if let Some(cl) = world.club(user_club_id) {
+                    facts.push(format!(
+                        "- Club finances: transfer budget {}, spare wage room {}/wk.",
+                        fmt_money(cl.finances.transfer_budget),
+                        fmt_money(market::wage_room(world, user_club_id))
+                    ));
+                }
+            } else {
+                facts.push("- Club executive operations: ticking over smoothly; share budget or board figures only if asked.".into());
             }
             let domain = format!("{role_lbl} responsibilities — club operations, finances, commercial health, and board strategy");
             RoleBrief {
@@ -1091,5 +1734,130 @@ mod tests {
         assert!(b.domain.contains("injuries"));
         assert!(b.boundary_rule.contains("Chief Scout"));
         assert_eq!(b.topics, vec![Topic::Injury]);
+    }
+
+    #[test]
+    fn dof_casual_greeting_omits_targets_and_loan_roster() {
+        let (mut world, career) = fixture();
+        let club_id = career.club_id;
+        let other_club = world.clubs.iter().find(|c| c.id != club_id).unwrap().id;
+        // Put a club player out on loan so loan facts exist in the save.
+        if let Some(p) = world.players.iter_mut().find(|p| p.club_id == Some(club_id) && p.loan.is_none()) {
+            p.club_id = Some(other_club);
+            p.loan = Some(crate::model::Loan {
+                parent_id: club_id,
+                until: career.date.add_days(240),
+                wage_pct: 50,
+                option_to_buy: None,
+                clauses: crate::model::LoanClauses::default(),
+            });
+        }
+        let dof = world
+            .club_staff(club_id)
+            .find(|s| matches!(s.role, StaffRole::DirectorOfFootball | StaffRole::TechnicalDirector))
+            .or_else(|| world.club_staff(club_id).next())
+            .expect("staff");
+        let dof_id = dof.id;
+        if let Some(s) = world.staff.iter_mut().find(|s| s.id == dof_id) {
+            s.role = StaffRole::DirectorOfFootball;
+        }
+
+        let focus = BriefFocus::for_conversation(&world, &career, Who::Staff(dof_id), Some(Subject::General), None, &[], "how are you");
+        assert!(!focus.loans && !focus.recruitment && !focus.contracts);
+
+        let b = build_focused(&world, &career, Who::Staff(dof_id), focus);
+        let joined = b.facts.join("\n");
+        assert!(joined.contains("Department overview"), "casual DoF chat should stay lean: {joined}");
+        assert!(!joined.contains("Players currently out on loan"), "casual DoF chat must not dump loan roster: {joined}");
+        assert!(!joined.contains("Shortlist"), "casual DoF chat must not dump transfer shortlist: {joined}");
+    }
+
+    #[test]
+    fn dof_loan_query_grounds_club_date_and_recall_policy() {
+        let (mut world, career) = fixture();
+        let club_id = career.club_id;
+        let other_club = world.clubs.iter().find(|c| c.id != club_id).unwrap().id;
+        let other_name = world.club(other_club).unwrap().name.clone();
+        let loanee_name = {
+            let p = world.players.iter_mut().find(|p| p.club_id == Some(club_id) && p.loan.is_none()).unwrap();
+            p.club_id = Some(other_club);
+            p.loan = Some(crate::model::Loan {
+                parent_id: club_id,
+                until: career.date.add_days(240),
+                wage_pct: 50,
+                option_to_buy: None,
+                clauses: crate::model::LoanClauses::default(),
+            });
+            p.person.display_name()
+        };
+        let dof_id = world.club_staff(club_id).next().unwrap().id;
+        if let Some(s) = world.staff.iter_mut().find(|s| s.id == dof_id) {
+            s.role = StaffRole::DirectorOfFootball;
+        }
+
+        let focus = BriefFocus::for_conversation(
+            &world,
+            &career,
+            Who::Staff(dof_id),
+            Some(Subject::General),
+            None,
+            &[],
+            "how are our players on loan doing?",
+        );
+        assert!(focus.loans);
+
+        let b = build_focused(&world, &career, Who::Staff(dof_id), focus);
+        let joined = b.facts.join("\n");
+        assert!(joined.contains(&loanee_name), "should list loanee: {joined}");
+        assert!(joined.contains(&other_name), "should list borrowing club: {joined}");
+        assert!(joined.contains("NOT scheduled for recall"), "should explicitly state not scheduled for recall: {joined}");
+        assert!(joined.contains("NONE of these loanees are scheduled for recall"), "should state no-recall policy: {joined}");
+    }
+
+    #[test]
+    fn agent_never_pitches_own_club_loanee() {
+        let (mut world, career) = fixture();
+        let club_id = career.club_id;
+        let other_club = world.clubs.iter().find(|c| c.id != club_id).unwrap().id;
+        let agent_id = world.agents[0].id;
+        let loanee_full = {
+            let p = world.players.iter_mut().find(|p| p.club_id == Some(club_id) && p.loan.is_none()).unwrap();
+            p.agent_id = Some(agent_id);
+            p.club_id = Some(other_club);
+            p.loan = Some(crate::model::Loan {
+                parent_id: club_id,
+                until: career.date.add_days(200),
+                wage_pct: 50,
+                option_to_buy: None,
+                clauses: crate::model::LoanClauses::default(),
+            });
+            p.person.full_name()
+        };
+
+        let b = build_focused(&world, &career, Who::Agent(agent_id), BriefFocus::full());
+        let own_line = b.facts.iter().find(|l| l.contains("Your clients owned by")).expect("own clients line");
+        assert!(own_line.contains(&loanee_full), "loaned-out own client should be under owned clients: {own_line}");
+        let pitched_lines: Vec<&String> = b.facts.iter().filter(|l| l.trim_start().starts_with("* ")).collect();
+        assert!(
+            !pitched_lines.iter().any(|l| l.contains(&loanee_full)),
+            "agent must NEVER pitch a player owned by the user's club: {pitched_lines:?}"
+        );
+    }
+
+    #[test]
+    fn preseason_player_gets_preseason_note_not_zero_apps() {
+        let (world, mut career) = fixture();
+        // Ensure zero competitive matches played.
+        for f in &mut career.season.fixtures {
+            f.result = None;
+        }
+        let pid = world.squad(career.club_id).next().unwrap().id;
+        if let Some(st) = career.players.get_mut(&pid) {
+            st.apps = 0;
+        }
+        let b = build_focused(&world, &career, Who::Player(pid), BriefFocus::casual());
+        let joined = b.facts.join("\n");
+        assert!(joined.contains("pre-season"), "pre-season player should see pre-season note: {joined}");
+        assert!(!joined.contains("0 apps, 0 goals"), "pre-season player should not see 0 apps stat dump: {joined}");
     }
 }

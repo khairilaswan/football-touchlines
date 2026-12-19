@@ -1000,7 +1000,8 @@ pub fn quick_word_presets(world: &World, career: &Career, who: Who) -> Vec<Quick
 /// Builds a lightweight single-turn prompt to voice a Quick Word reply via AI.
 pub fn quick_word_prompt(world: &World, career: &Career, who: Who, text: &str) -> Prompt {
     let rel = relations::get(world, career, who, Who::User);
-    let brief = super::role_brief::build(world, career, who);
+    let focus = super::role_brief::BriefFocus::for_conversation(world, career, who, None, None, &[], text);
+    let brief = super::role_brief::build_focused(world, career, who, focus);
     let now_line = super::whereabouts::describe_now(world, career, who)
         .unwrap_or_else(|| super::whereabouts::now_clock_line(world, career));
     let match_line = if brief.insider {
@@ -1022,7 +1023,7 @@ pub fn quick_word_prompt(world: &World, career: &Career, who: Who, text: &str) -
     };
     let system = format!(
         "{}\n{}\n{now_line}{match_line}\nYou just received a brief passing message / text from the manager (trust: {}, respect: {}).{facts_block}\n\
-         Reply naturally in ONE short sentence (under 24 words), strictly in character for your role. No markdown, no quotes, no JSON — just your spoken 1-line reply.",
+         Reply naturally in ONE short sentence (under 24 words), strictly in character for your role. Match their tone (on a casual check-in, do not recite unsolicited target lists, loans, or stats) and never invent injuries, recall dates, bids, or tasks not stated above. No markdown, no quotes, no JSON — just your spoken 1-line reply.",
         brief.affiliation,
         brief.boundary_rule,
         trust_word(rel.trust),
