@@ -306,26 +306,99 @@ export function buildPitch(
   };
 }
 
-export function ballMesh(snow: boolean) {
-  const ball = new T.Mesh(
-    new T.SphereGeometry(0.119, 24, 16),
-    new T.MeshStandardMaterial({ color: snow ? 0xff6500 : 0xffffff, roughness: 0.36 }),
-  );
-  const patches = new T.MeshLambertMaterial({ color: 0x132440 });
-  const phi = (1 + Math.sqrt(5)) / 2;
-  for (const a of [-1, 1])
-    for (const b of [-phi, phi])
-      for (const v of [
-        [0, a, b],
-        [a, b, 0],
-        [b, 0, a],
-      ]) {
-        const n = new T.Vector3(...v).normalize();
-        const patch = new T.Mesh(new T.CircleGeometry(0.039, 5), patches);
-        patch.position.copy(n).multiplyScalar(0.116);
-        patch.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), n);
-        ball.add(patch);
+// Ball designs by competition: accent and second colour on white panels
+// (no greens: the graphic has to stand out against the pitch).
+const BALL_COLOURS: [string, string][] = [
+  ["#d7262e", "#13233f"],
+  ["#1d58c8", "#f2b705"],
+  ["#c61f5f", "#1d2a44"],
+  ["#f26a1b", "#202734"],
+  ["#7b2bc4", "#22c3d6"],
+  ["#e3b21a", "#173a8c"],
+  ["#0f9fb4", "#e2314b"],
+  ["#202733", "#c8ef3d"],
+];
+
+/**
+ * A modern six-panel ball: wavy panel seams pressed into the cover, a bold
+ * graphic per panel in the competition's colours, mud in the rain and a wet
+ * clear coat. Everything is drawn in the shader from the ball's own
+ * direction, so it has no texture seams and shows the spin.
+ */
+export function ballMesh(snow: boolean, design: string | number = 0, wet = false, mud = 0) {
+  let seed = 7;
+  for (const c of String(design)) seed = (seed * 31 + c.charCodeAt(0)) >>> 0;
+  const [accent, second] = BALL_COLOURS[seed % BALL_COLOURS.length];
+  const material = new T.MeshPhysicalMaterial({
+    color: snow ? 0xff6a10 : 0xf3f2ec,
+    roughness: wet ? 0.24 : 0.4,
+    clearcoat: wet ? 1 : 0.5,
+    clearcoatRoughness: wet ? 0.05 : 0.28,
+  });
+  const uniforms = {
+    ballAccent: { value: new T.Color(snow ? "#13233f" : accent) },
+    ballSecond: { value: new T.Color(snow ? "#f3f2ec" : second) },
+    ballStyle: { value: new T.Vector3((seed >>> 4) % 3, ((seed >>> 8) % 628) / 100, mud) },
+  };
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = "varying vec3 ballDir;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nballDir=position;");
+    shader.fragmentShader =
+      `varying vec3 ballDir;
+      uniform vec3 ballAccent, ballSecond, ballStyle;
+      float ballNoise(vec3 p){
+        vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+        float n=dot(i,vec3(1.,57.,113.));
+        vec4 a=fract(sin(vec4(n,n+1.,n+57.,n+58.))*43758.55), b=fract(sin(vec4(n+113.,n+114.,n+170.,n+171.))*43758.55);
+        vec4 m=mix(a,b,f.z); vec2 k=mix(m.xy,m.zw,f.y); return mix(k.x,k.y,f.x);
       }
+      ` +
+      shader.fragmentShader
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+      vec3 n=normalize(ballDir);
+      float tw=ballStyle.y;
+      // Six panels around the cube axes, their seams bent into waves.
+      vec3 q=n+.2*sin(3.1*n.yzx+tw);
+      vec3 a=abs(q);
+      float top=max(a.x,max(a.y,a.z));
+      float mid=a.x+a.y+a.z-top-min(a.x,min(a.y,a.z));
+      float seam=1.-smoothstep(.012,.03,top-mid);
+      // Panel coordinates for its graphic.
+      vec2 uv=a.x==top?q.yz/q.x:a.y==top?q.zx/q.y:q.xy/q.z;
+      float face=a.x==top?sign(q.x):a.y==top?2.*sign(q.y):3.*sign(q.z);
+      float turn=face*1.7+tw;
+      uv=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*uv;
+      float shape;
+      if(ballStyle.x<.5){
+        // A bold triangle with a thin echo.
+        float tri=max(abs(uv.x)*.866+uv.y*.5,-uv.y);
+        shape=step(tri,.32)+.5*step(abs(tri-.42),.025);
+      }else if(ballStyle.x<1.5){
+        // A swept band across each panel.
+        float band=abs(uv.y+.28*sin(3.4*uv.x));
+        shape=step(band,.12)+.5*step(abs(band-.19),.022);
+      }else{
+        // A chevron with a thin echo.
+        float v=uv.y+.12-.62*abs(uv.x);
+        shape=step(abs(v),.085)*step(abs(uv.x),.62)+.5*step(abs(v-.17),.022)*step(abs(uv.x),.55);
+      }
+      vec3 paint=shape>.9?ballAccent:shape>.4?ballSecond:diffuseColor.rgb;
+      // Thin seam-side lines in the second colour.
+      paint=mix(paint,ballSecond,(1.-smoothstep(.04,.05,top-mid))*smoothstep(.03,.04,top-mid)*.85);
+      diffuseColor.rgb=paint*(1.-.6*seam);
+      float dirt=min(1.,ballStyle.z*2.2)*smoothstep(.68,.9,ballNoise(n*6.)+.4*ballNoise(n*21.));
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.26,.15,.06),dirt*.8);`,
+        )
+        .replace(
+          "#include <roughnessmap_fragment>",
+          `#include <roughnessmap_fragment>
+      roughnessFactor=min(1.,roughnessFactor+.35*seam+.45*dirt);`,
+        );
+  };
+  const ball = new T.Mesh(new T.SphereGeometry(0.119, 40, 24), material);
+  ball.userData.design = uniforms;
   ball.castShadow = true;
   return ball;
 }
