@@ -1,0 +1,182 @@
+import type { MatchMove } from "../../../../types";
+import type { MatchFrame } from "../matchFrame";
+import { moveFrame, isBallImpact } from "../tracking";
+import { ease } from "./motion";
+import { controlTravel } from "./kicks";
+import { eventIndex } from "./swingLibrary";
+
+type Control = NonNullable<MatchMove["control"]>;
+const rad = Math.PI / 180;
+const clamp = (x: number, limit: number) => Math.max(-limit, Math.min(x, limit));
+
+// Secondary motion around the recorded touch. Signed out is away from
+// the midline. The boot arcs into the ball, then folds into recovery.
+// Durations in ms, clearances in cm, angles in degrees.
+function take(name: string, load: number, release: number, arc: number, lift: number, exit: number, toe: number, hip: number, arm: number) {
+  return {
+    name,
+    load: load / 1000,
+    release: release / 1000,
+    arc: arc / 100,
+    lift: lift / 100,
+    exit: exit / 100,
+    toe: toe * rad,
+    hip: hip * rad,
+    arm: arm * rad,
+  };
+}
+export const dribbles = {
+  close: [
+    take("Short nudge", 164, 146, 3, 3, 1, 7, 4, 5),
+    take("Hook and guide", 196, 169, 9, 5, -5, -5, 8, 10),
+    take("Quick brush", 152, 158, -3, 2, 6, 10, -4, 7),
+    take("Bent-knee push", 205, 183, 5, 9, 3, 3, 6, 13),
+  ],
+  sprint: [
+    take("Laces push", 202, 170, 2, 5, 1, 13, 3, 7),
+    take("Long knock-on", 226, 196, 6, 10, -3, 9, 7, 12),
+    take("Clipped stride", 179, 148, -2, 4, 5, 15, -4, 5),
+    take("Sweeping push", 219, 187, 8, 7, -6, 5, 9, 10),
+  ],
+  roll: [
+    take("Sole glide", 199, 195, 10, 2, -7, 0, 9, 15),
+    take("Lift and roll", 223, 174, 6, 7, -4, -7, 5, 9),
+    take("Tight sole switch", 169, 156, 2, 4, -10, 4, 12, 18),
+  ],
+  drag: [
+    take("Straight pull", 209, 208, 1, 3, 1, -3, 5, 13),
+    take("Hook behind", 182, 193, 8, 5, -8, 5, 13, 18),
+    take("Open drag", 217, 186, -4, 7, 9, -6, -8, 11),
+  ],
+  feint: [
+    take("Shoulder fake", 226, 183, -6, 4, 7, 6, -13, 20),
+    take("Half circle", 225, 212, 13, 11, -3, -5, 15, 16),
+    take("Stutter touch", 152, 177, 5, 7, 6, 10, -6, 9),
+  ],
+  shield: [
+    take("Wide guard", 223, 222, 7, 2, 8, 3, 9, 21),
+    take("Tuck away", 190, 202, -4, 4, -5, -5, 4, 14),
+    take("Brace and turn", 214, 183, 10, 6, -2, 7, -10, 24),
+  ],
+  cushion: [
+    take("Soft check", 223, 227, 2, 4, 1, -8, 4, 8),
+    take("Open ankle", 205, 198, 10, 6, 7, -4, 11, 13),
+    take("Withdraw foot", 196, 234, 5, 9, -6, 4, -8, 16),
+  ],
+  across: [
+    take("Open and sweep", 236, 215, 12, 5, -9, -6, 13, 14),
+    take("Short redirect", 188, 164, 3, 3, -4, 6, 6, 8),
+    take("Lift across", 218, 229, 7, 10, -11, 2, 10, 20),
+  ],
+  heavy: [
+    take("Reaching touch", 222, 214, 1, 7, 5, 10, 7, 19),
+    take("Off-balance poke", 165, 203, -6, 4, 9, 13, -12, 24),
+    take("Late check", 189, 231, 9, 9, -4, -4, 11, 16),
+  ],
+} satisfies Record<Control, ReturnType<typeof take>[]>;
+
+export function isControl(m: MatchMove) {
+  return m.kind === "carry" || m.kind === "control" || m.kind === "touch";
+}
+
+function independentBoot(a: MatchMove, b: MatchMove) {
+  return (
+    a.left !== undefined &&
+    b.left !== undefined &&
+    a.left !== b.left &&
+    isControl(a) &&
+    isControl(b) &&
+    !!a.contact &&
+    !!b.contact &&
+    a.contact[2] < 40 &&
+    b.contact[2] < 40
+  );
+}
+
+// The pelvis can only follow one contact. Its weight and slope must
+// vanish at the midpoint, including between a control and a strike.
+// Opposite boots may keep swinging independently across that midpoint.
+export function contactWeight(f: MatchFrame, m: MatchMove, age: number, duration: number, singleBoot = false) {
+  if (Math.abs(age) >= duration) return 0;
+  const frame = moveFrame(m, f.fps);
+  for (const other of f.moves) {
+    if (other.slot !== m.slot || other === m || !other.contact || isBallImpact(other) || other.kind === "throw") continue;
+    const gap = (moveFrame(other, f.fps) - frame) / f.fps;
+    if (gap * age > 0) {
+      const fraction = singleBoot && independentBoot(m, other) ? 0.9 : 0.5;
+      duration = Math.min(duration, Math.abs(gap) * fraction);
+    }
+  }
+  return 1 - ease(Math.abs(age) / duration);
+}
+
+// Steer the swing leg toward late recovery *before* a touch. Never
+// reverse the gait clock, skip a step, or fire a new stride at rest.
+// A repeated tap with the same foot need not fit a whole stride.
+export function carryPhase(f: MatchFrame, slot: number, phase: number, rate: number, dt: number) {
+  let until = 0.4,
+    side = 0;
+  for (const m of f.moves) {
+    if (m.slot !== slot || !isControl(m) || m.left === undefined || !m.contact || m.contact[2] > 40) continue;
+    const gap = (moveFrame(m, f.fps) - f.viewFrame) / f.fps;
+    if (gap >= 0 && gap <= until) {
+      until = gap;
+      side = m.left ? 1 : -1;
+    }
+  }
+  if (!side) return phase;
+  const expected = (side === 1 ? 0.9 : 0.4) - rate * until;
+  const error = expected - phase - Math.round(expected - phase);
+  if (dt < 0) return expected - Math.floor(expected);
+  const correction = clamp(error / Math.max(0.065, until + dt), Math.min(0.95, rate * 0.49));
+  return (phase + dt * correction + 1) % 1;
+}
+
+// Give a resting ball a quiet guard. Repeated zero-speed possession
+// samples aren't new tricks. Keep a genuine first reception expressive.
+export function touchIntensity(m: MatchMove, speed: number) {
+  return m.kind === "carry" && (m.control === "close" || m.control === "shield") ? ease(Math.max(speed, m.speed ?? 0) / 1.35) : 1;
+}
+
+export function dribblePose(f: MatchFrame, m: MatchMove, seed: number, age: number, side: number, speed: number) {
+  const set = dribbles[m.control ?? "close"];
+  const form = set[eventIndex(m, seed, set.length)];
+  const duration = age < 0 ? form.load : form.release;
+  const weight = contactWeight(f, m, age, duration);
+  const amount = touchIntensity(m, speed);
+  const t = Math.min(1, Math.abs(age) / duration);
+  const arc = Math.sin(t * Math.PI * 0.5) ** 2;
+  const travel = controlTravel(m.control, age, side);
+  const load = age < 0 ? form.arc : form.exit;
+  return {
+    move: m,
+    age,
+    weight: weight * (0.09 + 0.91 * amount),
+    boot: contactWeight(f, m, age, duration, true) * (0.09 + 0.91 * amount),
+    forward: travel.forward * amount,
+    across: (travel.across + side * load * arc * 2) * amount,
+    lift: form.lift * arc * (age < 0 ? 2 : 1.25) * amount,
+    pitch: m.surface === "sole" ? form.toe * arc : form.toe,
+    twist: side * form.hip * weight * amount,
+    freeArm: form.arm * weight * amount,
+  };
+}
+
+// Let the outgoing foot complete its follow-through while the other
+// starts a touch. No secondary target on strikes, aerials or old tracks
+// without foot information.
+export function oppositeControl(f: MatchFrame, current: MatchMove, seed: number, side: number, speed: number) {
+  let closest: MatchMove | undefined;
+  let age = Infinity;
+  for (const move of f.moves) {
+    if (move.slot !== current.slot || !independentBoot(current, move)) continue;
+    const time = (f.viewFrame - moveFrame(move, f.fps)) / f.fps;
+    if (Math.abs(time) < Math.abs(age)) {
+      closest = move;
+      age = time;
+    }
+  }
+  if (!closest) return;
+  const pose = dribblePose(f, closest, seed, age, -side, speed);
+  return pose.boot ? pose : undefined;
+}

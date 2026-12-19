@@ -196,12 +196,22 @@ export function bootTarget(
   drive: boolean,
   out: T.Vector3,
   surface?: MatchMove["surface"],
+  carrying = false,
 ) {
   const scale = root.scale.y;
   const sole = surface === "sole";
   const front = drive || surface === "instep" || surface === "toe";
-  const forward = surface === "heel" ? -0.18 : front ? 0.198 * scale + 0.112 : 0.123 * scale;
-  const inside = front || sole || surface === "heel" ? 0 : side * (surface === "outside" ? -1 : 1) * (0.119 + 0.046 * scale);
+  let forward = surface === "heel" ? -0.18 : front ? 0.198 * scale + 0.112 : 0.123 * scale;
+  let inside = front || sole || surface === "heel" ? 0 : side * (surface === "outside" ? -1 : 1) * (0.119 + 0.046 * scale);
+  if (carrying && !sole && surface !== "heel") {
+    // A tap across the centre line needs a more oblique approach.
+    // Roll the point of contact round the ball towards the toe so the
+    // ankle doesn't cross through the supporting shin.
+    const outwards = side * ((impact.x - root.position.x) * Math.cos(yaw) - (impact.z - root.position.z) * Math.sin(yaw));
+    const cross = ease((0.09 - outwards - side * inside) / 0.22);
+    inside += (side * (0.119 + 0.046 * scale) - inside) * cross;
+    if (!front) forward += (0.173 * scale + 0.112 - forward) * 4 * cross * (1 - cross);
+  }
   out.set(
     impact.x - Math.sin(yaw) * forward + Math.cos(yaw) * inside,
     Math.max(0.109 * scale, impact.y + (sole ? 0.176 : -0.02)),
