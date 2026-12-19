@@ -1761,6 +1761,18 @@ pub(crate) fn note_free_signing(world: &World, career: &mut Career, player: Id, 
     trim_news(career);
 }
 
+/// A free agent signed outside a deal (the season-end squad top-up): a
+/// news line, so his latest move is on record like any other.
+pub(crate) fn record_free_signing(world: &World, career: &mut Career, player_id: Id, club: Id) {
+    let today = career.date;
+    let Some(p) = world.player(player_id) else { return };
+    let name = p.person.full_name();
+    let text = format!("{name} joins {} on a free transfer.", club_name(world, Some(club)));
+    career.market.news.push(News { date: today, player_id, player_name: name, from: None, to: Some(club), kind: DealKind::Free, fee: 0, text });
+    career.market.history.push(career.market.news.last().cloned().unwrap());
+    trim_news(career);
+}
+
 fn trim_news(career: &mut Career) {
     let n = career.market.news.len();
     if n > NEWS_KEEP {
