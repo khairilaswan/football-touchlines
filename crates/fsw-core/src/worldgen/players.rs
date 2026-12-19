@@ -19,6 +19,10 @@ crate::knobs! {
     YOUTH_SQUAD: [usize; 5] = [18, 16, 15, 14, 0];
     /// How likely a generated player is foreign, by tier (1 = normal).
     FOREIGN_MULT: [f64; 5] = [2.0, 1.4, 1.0, 0.8, 0.6];
+    /// The same for academy (youth) players: academies take mostly local
+    /// boys, so about four in five of a top academy's intake are home
+    /// players, not the half that the senior market's mix would give.
+    YOUTH_FOREIGN_MULT: [f64; 5] = [0.5, 0.45, 0.4, 0.35, 0.3];
     /// Weekly wage of a player at the tier's target ability, by tier; each point of ability above or below scales it by 1.09.
     WAGE_BASE: [f64; 5] = [22_000.0, 6_500.0, 2_400.0, 1_200.0, 350.0];
     /// Weekly U21 / Reserves wage by tier.
@@ -372,7 +376,8 @@ pub(crate) struct PlayerSpec {
 }
 
 pub(crate) fn make_player(g: &Gen, rng: &mut Rng, id: Id, spec: PlayerSpec) -> Player {
-    let drawn = g.draw_person(rng, &PersonSpec { foreign_mult: FOREIGN_MULT()[spec.tier], age: spec.age });
+    let mult = if spec.squad == SquadRole::Youth { YOUTH_FOREIGN_MULT()[spec.tier] } else { FOREIGN_MULT()[spec.tier] };
+    let drawn = g.draw_person(rng, &PersonSpec { foreign_mult: mult, age: spec.age });
     // A young senior is still short of the player he will become: start him
     // below the level so that his growth carries him to it, not past it.
     let unripe = match (spec.squad, spec.age) {

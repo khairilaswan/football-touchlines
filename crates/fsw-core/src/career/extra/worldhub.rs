@@ -221,6 +221,9 @@ fn away(
                 career::play_match(world, career, pack, false)?;
                 *played += 1;
             }
+            Stop::IntlMatchDay { .. } => {
+                career::intl::job::play_match(world, career, false)?;
+            }
             Stop::SeasonEnd { .. } => {
                 *why = "The season has ended, so you are called back.".into();
                 break;
@@ -339,6 +342,16 @@ pub fn holiday_step(world: &mut World, career: &mut Career, pack: &Pack, until: 
             let h = world.club(pm.fixture.home).map(|c| c.short_name.as_str()).unwrap_or("Home");
             let a = world.club(pm.fixture.away).map(|c| c.short_name.as_str()).unwrap_or("Away");
             match_summary = Some(format!("{h} {}-{} {a}", pm.outcome.home_goals, pm.outcome.away_goals));
+        }
+        Stop::IntlMatchDay { .. } => {
+            let res = career::intl::job::play_match(world, career, false);
+            career.speed.skipping = was;
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.tactic.auto_select = prev_auto;
+            }
+            let pm = res?;
+            played_today = true;
+            match_summary = Some(format!("{} {}-{} {}", pm.home.name, pm.outcome.home_goals, pm.outcome.away_goals, pm.away.name));
         }
         Stop::SeasonEnd { .. } => {
             career.speed.skipping = was;

@@ -455,7 +455,7 @@ fn advance(app: tauri::AppHandle, state: State<AppState>) -> Result<Advanced, St
         let stop = career::advance(w, c, pack);
         Ok(Advanced { stop, header: view::header(w, c) })
     })?;
-    if !matches!(out.stop, Stop::MatchDay { .. }) {
+    if !matches!(out.stop, Stop::MatchDay { .. } | Stop::IntlMatchDay { .. }) {
         saves::tick(&app, false)?;
     }
     Ok(out)
@@ -465,6 +465,15 @@ fn advance(app: tauri::AppHandle, state: State<AppState>) -> Result<Advanced, St
 #[tauri::command(async)]
 fn play_match(app: tauri::AppHandle, state: State<AppState>, watch: bool) -> Result<PlayedMatch, String> {
     let played = with_career_mut(&state, "play_match", |w, c, pack| career::play_match(w, c, pack, watch))?;
+    saves::tick(&app, false)?;
+    Ok(played)
+}
+
+/// Plays today's match of the national team the player coaches: `watch`
+/// keeps a replay for the 2D viewer.
+#[tauri::command(async)]
+fn play_intl_match(app: tauri::AppHandle, state: State<AppState>, watch: bool) -> Result<PlayedMatch, String> {
+    let played = with_career_mut(&state, "play_intl_match", |w, c, _| career::intl::job::play_match(w, c, watch))?;
     saves::tick(&app, false)?;
     Ok(played)
 }
@@ -1188,6 +1197,7 @@ pub fn run() {
             career_header,
             advance,
             play_match,
+            play_intl_match,
             match_start,
             match_step,
             match_command,

@@ -31,6 +31,7 @@ fn to_match(world: &mut World, c: &mut Career, pack: &Pack) -> u32 {
             Stop::SeasonEnd { .. } => panic!("season ended before a match"),
             Stop::Sacked => panic!("sacked"),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     panic!("no match day");
@@ -182,6 +183,7 @@ fn a_season_ends_with_awards_and_a_review() {
             Stop::SeasonEnd { .. } => break,
             Stop::Sacked => panic!("owner cannot be sacked"),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
         if !checked_midseason && c.date.month == 1 {
             checked_midseason = true;

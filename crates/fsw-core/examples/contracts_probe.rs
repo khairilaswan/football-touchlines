@@ -77,6 +77,7 @@ fn main() {
             }
             Stop::Sacked => unreachable!(),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     eprintln!("{seasons} seasons in {:.1}s", t.elapsed().as_secs_f32());

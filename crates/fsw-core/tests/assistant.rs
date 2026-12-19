@@ -191,6 +191,7 @@ fn keeps_the_diary_and_sums_up_the_news() {
             }
             Stop::SeasonEnd { .. } | Stop::Sacked => break,
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     let r = assistant::handle(&world, &mut c, "can you summarise the news for me", &s);

@@ -40,7 +40,7 @@ pub fn rank_nations(world: &mut World, intl: &Intl) {
     }
 }
 
-fn group_of(p: Position) -> usize {
+pub(crate) fn group_of(p: Position) -> usize {
     match p {
         Position::GK => 0,
         Position::LB | Position::CB | Position::RB => 1,
@@ -51,7 +51,7 @@ fn group_of(p: Position) -> usize {
 
 /// The best players of each nation by primary nationality, for deciding
 /// whether a dual national is wanted by his first nation.
-fn primary_cutoffs(world: &World) -> BTreeMap<String, u8> {
+pub(crate) fn primary_cutoffs(world: &World) -> BTreeMap<String, u8> {
     let mut by: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
     for p in &world.players {
         if p.club_id.is_some() {
@@ -247,6 +247,24 @@ pub fn announce(world: &mut World, career: &mut Career) {
             t.squad_for = Some(until);
         }
     }
+    // The player's own national team: the assistant's squad, to change.
+    if let Some(code) = career.intl.job.as_ref().map(|j| j.nation.clone()) {
+        let named = career.intl.away.iter().filter(|(_, a)| a.2 == code && a.0 > today).map(|(_, a)| a.0).min();
+        if let (Some(from), true) = (named, career.intl.teams.get(&code).is_some_and(|t| t.squad_for.is_some_and(|u| u >= today) && !t.squad.is_empty())) {
+            if !career.intl.done.contains(&format!("squad-note:{code}:{from}")) {
+                career.intl.done.push(format!("squad-note:{code}:{from}"));
+                let n = career.intl.teams.get(&code).map(|t| t.squad.len()).unwrap_or(0);
+                career.message(
+                    "Assistant coach",
+                    "The national squad",
+                    format!(
+                        "I have drawn up a squad of {n} for {}. Change it on the International page, under My national team, until the players meet up on {from}. Set the tactic there too.",
+                        nation_name(world, &code)
+                    ),
+                );
+            }
+        }
+    }
     if career.seat.at_club() && !ours.is_empty() {
         career.message(
             "Club secretary",
@@ -259,7 +277,7 @@ pub fn announce(world: &mut World, career: &mut Career) {
     }
 }
 
-fn conditions(f: &IntlFixture, intl: &Intl) -> MatchConditions {
+pub(crate) fn conditions(f: &IntlFixture, intl: &Intl) -> MatchConditions {
     let aggregate = if f.leg == 2 {
         intl.fixtures
             .iter()
@@ -286,17 +304,52 @@ fn conditions(f: &IntlFixture, intl: &Intl) -> MatchConditions {
     }
 }
 
-fn sheet_for(world: &World, career: &Career, code: &str, date: Date) -> TeamSheet {
+pub(crate) fn sheet_for(world: &World, career: &Career, code: &str, date: Date) -> TeamSheet {
     let team = career.intl.teams.get(code);
     let fresh = team.and_then(|t| t.squad_for).is_some_and(|u| u >= date) && team.is_some_and(|t| t.squad.len() >= 16);
     let squad: Vec<Id> = if fresh { team.unwrap().squad.clone() } else { pick_squad(world, career, code, 23, date, &primary_cutoffs(world)) };
     let (p, s) = data::colours(code);
-    sheets_national(world, career, code, &squad, (&p, &s))
+    // The player's own national team plays his tactic, with his squad.
+    if let Some(j) = career.intl.job.as_ref().filter(|j| j.nation == code) {
+        let name = nation_name(world, code);
+        return crate::career::sheets::squad_sheet(world, career, (&name, code, 0), &squad, j.tactic_or_default(), crate::matchsim::AiCoach::default(), (&p, &s), &[]);
+    }
+    let extra = career.intl.stand_ins.get(code).map(Vec::as_slice).unwrap_or(&[]);
+    let squad = with_stand_ins(world, career, &squad, extra, 23);
+    let name = nation_name(world, code);
+    crate::career::sheets::national_sheet(world, career, &name, code, &squad, coach(world, code), (&p, &s), extra)
 }
 
-fn sheets_national(world: &World, career: &Career, code: &str, squad: &[Id], kit: (&str, &str)) -> TeamSheet {
-    let name = nation_name(world, code);
-    crate::career::sheets::national_sheet(world, career, &name, code, squad, coach(world, code), kit)
+/// The match-day squad of a nation with stand-ins: the best of its real
+/// players and its stand-ins, by part of the team, a real player first
+/// when they are level.
+fn with_stand_ins(world: &World, career: &Career, squad: &[Id], extra: &[Player], size: usize) -> Vec<Id> {
+    if extra.is_empty() {
+        return squad.to_vec();
+    }
+    let fit = |id: Id| career.players.get(&id).is_none_or(|s| s.injury_days == 0);
+    let mut all: Vec<(u8, bool, &Player)> = squad.iter().filter_map(|id| world.player(*id)).filter(|p| fit(p.id)).map(|p| (p.ability, true, p)).collect();
+    all.extend(extra.iter().map(|p| (p.ability, false, p)));
+    all.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.id.cmp(&b.2.id)));
+    let want = if size >= 26 { [3usize, 9, 8, 6] } else { [3usize, 8, 7, 5] };
+    let mut have = [0usize; 4];
+    let mut out: Vec<Id> = Vec::new();
+    for (_, _, p) in &all {
+        let g = group_of(p.position);
+        if have[g] < want[g] {
+            have[g] += 1;
+            out.push(p.id);
+        }
+    }
+    for (_, _, p) in &all {
+        if out.len() >= size {
+            break;
+        }
+        if p.position != Position::GK && !out.contains(&p.id) {
+            out.push(p.id);
+        }
+    }
+    out
 }
 
 /// Plays today's international matches.
@@ -346,7 +399,7 @@ pub fn play_today(world: &mut World, career: &mut Career) {
     }
 }
 
-fn apply(world: &mut World, career: &mut Career, i: usize, home: &TeamSheet, away: &TeamSheet, outcome: &MatchOutcome, hurt: &mut Vec<(Id, String, u16)>) {
+pub(crate) fn apply(world: &mut World, career: &mut Career, i: usize, home: &TeamSheet, away: &TeamSheet, outcome: &MatchOutcome, hurt: &mut Vec<(Id, String, u16)>) {
     let f = career.intl.fixtures[i].clone();
     let goals: Vec<GoalNote> = outcome
         .events
@@ -394,6 +447,10 @@ fn apply(world: &mut World, career: &mut Career, i: usize, home: &TeamSheet, awa
             }
             p.record.international_goals = p.record.international_goals.saturating_add(u16::from(line.goals));
         }
+        // A stand-in lives outside the world: nothing to carry over.
+        if line.id >= super::setup::STAND_IN_BASE {
+            continue;
+        }
         let s = career.players.entry(line.id).or_default();
         if line.minutes > 0 {
             s.condition = line.condition_after.clamp(0.4, 1.0);
@@ -405,8 +462,8 @@ fn apply(world: &mut World, career: &mut Career, i: usize, home: &TeamSheet, awa
     }
     // Ranking points, as the real ranking: P + I * (W - We).
     let (ph, pa) = (career.intl.points(&f.home), career.intl.points(&f.away));
-    let edge = if f.neutral { 0.0 } else { 0.0 };
-    let we = 1.0 / (10f32.powf(-(ph - pa + edge) / 600.0) + 1.0);
+    // No home term, as in the real formula.
+    let we = 1.0 / (10f32.powf(-(ph - pa) / 600.0) + 1.0);
     let w = match (outcome.home_goals.cmp(&outcome.away_goals), outcome.penalties) {
         (std::cmp::Ordering::Greater, _) => 1.0,
         (std::cmp::Ordering::Less, _) => 0.0,
@@ -431,6 +488,7 @@ fn apply(world: &mut World, career: &mut Career, i: usize, home: &TeamSheet, awa
         }
         _ => 0.5,
     };
+    super::job::on_result(&mut career.intl, &f.home, &f.away, (w, w_away), we, f.weight, (outcome.home_goals, outcome.away_goals));
     let imp = f32::from(f.weight.max(5));
     // A knockout loser keeps his points (as the real ranking).
     let dh = imp * (w - we);
@@ -474,6 +532,13 @@ pub fn ask_to_spare(world: &mut World, career: &mut Career, id: Id) -> Result<St
     }
     let p = world.player(id).ok_or("Unknown player.")?;
     let name = p.person.full_name();
+    // The player coaches that nation himself: there is nobody to ask.
+    if career.intl.user_nation.as_deref() == Some(code.as_str()) {
+        let nation = nation_name(world, &code);
+        let rep = super::job::drop_player(world, career, id, true)?;
+        let rep = rep.and_then(|r| world.player(r)).map(|r| format!(" {} takes his place.", r.person.full_name())).unwrap_or_default();
+        return Ok(format!("You coach {nation} yourself: {name} is left out of the squad and stays with the club.{rep}"));
+    }
     let squad = career.intl.teams.get(&code).map(|t| t.squad.clone()).unwrap_or_default();
     let mut ranked: Vec<(u8, Id)> = squad.iter().filter_map(|x| world.player(*x)).map(|q| (q.ability, q.id)).collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -522,5 +587,77 @@ pub fn ask_to_spare(world: &mut World, career: &mut Career, id: Id) -> Result<St
     } else {
         let why = if place < 11 { "He is one of the first names on my team sheet" } else { "I need him in this squad" };
         Ok(format!("{coach_name} says no: \"{why}. He will be looked after and back with you after the window.\" {name} goes with {nation}."))
+    }
+}
+
+// ------------------------------------------------------------ withdrawals
+
+/// Players who will not be fit for any of their nation's remaining matches
+/// in a call-up go back to their clubs, and the head coach calls up the
+/// next man in the same part of the team. Once a nation has played at a
+/// tournament its squad stays as it is (as the real rules say).
+pub fn withdrawals(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    // Each nation's matches still to play, from today.
+    let mut left: BTreeMap<&str, Vec<(Date, &str)>> = BTreeMap::new();
+    for f in career.intl.fixtures.iter().filter(|f| f.result.is_none() && f.date >= today) {
+        left.entry(f.home.as_str()).or_default().push((f.date, f.edition.as_str()));
+        left.entry(f.away.as_str()).or_default().push((f.date, f.edition.as_str()));
+    }
+    let mut out: Vec<(Id, String, Date, Date, Date)> = Vec::new();
+    for (id, (from, until, code)) in &career.intl.away {
+        if *until < today {
+            continue;
+        }
+        let Some(days) = career.players.get(id).map(|s| s.injury_days).filter(|d| *d > 0) else { continue };
+        let mine: Vec<&(Date, &str)> = left.get(code.as_str()).map(|v| v.iter().filter(|(d, _)| *d >= *from && *d <= *until).collect()).unwrap_or_default();
+        let Some(last) = mine.iter().map(|(d, _)| *d).max() else { continue };
+        if today.add_days(i64::from(days)) <= last {
+            continue;
+        }
+        // At a tournament already under way the squad is fixed.
+        let started = mine.iter().any(|(_, e)| {
+            (e.starts_with("euro_crown-") || e.starts_with("globe_cup-"))
+                && career.intl.fixtures.iter().any(|f| f.edition == *e && f.result.is_some() && (&f.home == code || &f.away == code))
+        });
+        if started {
+            continue;
+        }
+        let first = mine.iter().map(|(d, _)| *d).min().unwrap_or(*from);
+        out.push((*id, code.clone(), *from, *until, first));
+    }
+    drop(left);
+    if out.is_empty() {
+        return;
+    }
+    let cutoffs = primary_cutoffs(world);
+    let club = career.club_id;
+    for (id, code, from, until, first) in out {
+        let squad = career.intl.teams.get(&code).map(|t| t.squad.clone()).unwrap_or_default();
+        career.intl.away.remove(&id);
+        let group = world.player(id).map(|p| group_of(p.position)).unwrap_or(3);
+        let cands = pick_squad(world, career, &code, (squad.len() + 12).min(60), first, &cutoffs);
+        let fresh: Vec<Id> = cands.into_iter().filter(|x| !squad.contains(x) && *x != id && !career.intl.away.contains_key(x)).collect();
+        let replacement = fresh.iter().copied().find(|x| world.player(*x).is_some_and(|p| group_of(p.position) == group)).or_else(|| fresh.first().copied());
+        if let Some(t) = career.intl.teams.get_mut(&code) {
+            t.squad.retain(|x| *x != id);
+            if let Some(r) = replacement {
+                t.squad.push(r);
+            }
+        }
+        if let Some(r) = replacement {
+            career.intl.away.insert(r, (from, until, code.clone()));
+        }
+        let name = world.player(id).map(|p| p.person.full_name()).unwrap_or_default();
+        let rep_name = replacement.and_then(|r| world.player(r)).map(|r| r.person.full_name());
+        let nation = nation_name(world, &code);
+        let rep_line = rep_name.as_ref().map(|r| format!(" {r} is called up in his place.")).unwrap_or_default();
+        if world.player(id).is_some_and(|p| p.club_id == Some(club)) && career.seat.at_club() {
+            career.message("Head physio", "Back from international duty", format!("{name} has withdrawn from the {nation} squad injured and stays with us for treatment.{rep_line}"));
+        }
+        if career.intl.user_nation.as_deref() == Some(code.as_str()) {
+            let who = rep_name.map(|r| format!(" Your assistant has called up {r} in his place; you can change that on the International page until the squad meets up.")).unwrap_or_default();
+            career.message("National team doctor", &format!("{name} withdraws from the squad"), format!("{name} will not be fit in time for {nation}'s matches and goes back to his club.{who}"));
+        }
     }
 }

@@ -140,6 +140,7 @@ fn every_club_has_a_page_and_history_after_a_season() {
             Stop::SeasonEnd { .. } => break,
             Stop::Sacked => panic!("sacked"),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     let rec = c.history.last().unwrap();

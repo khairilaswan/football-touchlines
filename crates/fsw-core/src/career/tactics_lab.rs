@@ -1492,6 +1492,7 @@ mod tests {
                 }
                 Stop::Sacked | Stop::SeasonEnd { .. } => break,
                 Stop::Week { .. } => {}
+                Stop::IntlMatchDay { .. } => {}
             }
         }
         assert_eq!(career.tactics_lab.matches.len(), 2);

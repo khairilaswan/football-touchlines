@@ -346,6 +346,21 @@ const EMBEDDED_ABROAD: [(&str, [&str; 6]); 24] = [
     ("slovakia", embedded!("slovakia")),
 ];
 
+/// The name pools of every pack built into the game, by nation code: for
+/// naming players of a nation whose league is not in this world.
+pub fn embedded_names() -> &'static BTreeMap<String, NamesDef> {
+    static CELL: std::sync::OnceLock<BTreeMap<String, NamesDef>> = std::sync::OnceLock::new();
+    CELL.get_or_init(|| {
+        let mut out = BTreeMap::new();
+        for texts in std::iter::once(&EMBEDDED_ENGLAND).chain(EMBEDDED_ABROAD.iter().map(|(_, t)| t)) {
+            if let (Ok(info), Ok(names)) = (parse::<PackInfo>(FILES[0], texts[0]), parse::<NamesDef>(FILES[3], texts[3])) {
+                out.insert(info.nation_code, names);
+            }
+        }
+        out
+    })
+}
+
 fn parse<T: serde::de::DeserializeOwned>(file: &str, text: &str) -> Result<T, PackError> {
     serde_json::from_str(text).map_err(|source| PackError::Json { file: file.to_string(), source })
 }

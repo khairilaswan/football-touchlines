@@ -178,7 +178,7 @@ fn outlet(world: &World, rng: &mut Rng, prefer_reliable: bool) -> (String, u8) {
 
 impl NewsDesk {
     #[allow(clippy::too_many_arguments)]
-    fn push(
+    pub(crate) fn push(
         &mut self,
         date: Date,
         category: Category,

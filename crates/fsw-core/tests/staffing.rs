@@ -20,6 +20,7 @@ fn to_season_end(world: &mut World, c: &mut Career, pack: &Pack) {
                 career::play_match(world, c, pack, false).unwrap();
             }
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
             Stop::SeasonEnd { year: y } => {
                 assert_eq!(y, year);
                 return;

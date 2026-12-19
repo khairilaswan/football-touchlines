@@ -157,6 +157,8 @@ export default function SchedulePanel({
                 onGoToMatch?.();
               } else if (res.step.kind === "in_progress") {
                 setNote(`${res.step.title} is already underway.`);
+              } else if (res.step.kind === "day" && res.step.stop.kind === "intl_match_day") {
+                setNote("Stopped for your national team's match: press Continue to play it.");
               } else if (res.step.kind === "day") {
                 setNote("Paused for a club event.");
               }

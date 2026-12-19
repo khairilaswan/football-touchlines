@@ -282,7 +282,7 @@ pub(crate) fn agenda_next(
         let step = agenda::next_with_mode(w, c, pack, &target_mode, pause_ev, auto_fl);
         Ok(Stepped { step, header: view::header(w, c) })
     })?;
-    if matches!(out.step, Step::Day { ref stop } if !matches!(stop, Stop::MatchDay { .. })) {
+    if matches!(out.step, Step::Day { ref stop } if !matches!(stop, Stop::MatchDay { .. } | Stop::IntlMatchDay { .. })) {
         crate::saves::tick(&app, false)?;
     }
     Ok(out)
@@ -301,7 +301,7 @@ pub(crate) fn agenda_fast_forward_to(
         let step = agenda::fast_forward_to(w, c, pack, target_date, target_minute, delegate_intervening);
         Ok(Stepped { step, header: view::header(w, c) })
     })?;
-    if matches!(out.step, Step::Day { ref stop } if !matches!(stop, Stop::MatchDay { .. })) {
+    if matches!(out.step, Step::Day { ref stop } if !matches!(stop, Stop::MatchDay { .. } | Stop::IntlMatchDay { .. })) {
         crate::saves::tick(&app, false)?;
     }
     Ok(out)

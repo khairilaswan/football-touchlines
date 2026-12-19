@@ -135,7 +135,8 @@ fn call_ups_in_a_career() {
     let p = pages::view(&world, &c, "international", &serde_json::json!({ "nation": "FRA" })).unwrap();
     assert_eq!(p.tabs[0].key, "nation");
     let p = pages::view(&world, &c, "international", &serde_json::Value::Null).unwrap();
-    assert!(p.tabs.len() == 5);
+    // Overview, my players, competitions, national teams, national jobs, ranking.
+    assert!(p.tabs.len() == 6, "{} tabs", p.tabs.len());
     // Match details for a played international.
     let d = fsw_core::career::matchinfo::intl_details(&world, &c, played[0].id).unwrap();
     assert!(d.played && !d.lineups[0].is_empty());

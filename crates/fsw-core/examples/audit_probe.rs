@@ -62,7 +62,7 @@ fn main() {
             snap = c.clubs.iter().map(|(id, cs)| (*id as u32, cs.ledger.clone())).collect();
         }
         let stop = career::advance(&mut world, &mut c, &pack);
-        let k = match &stop { Stop::MatchDay{..} => "match", Stop::SeasonEnd{..} => "season", Stop::Sacked => "sacked", Stop::Week{..} => "week" };
+        let k = match &stop { Stop::MatchDay{..} => "match", Stop::SeasonEnd{..} => "season", Stop::Sacked => "sacked", Stop::Week{..} => "week", Stop::IntlMatchDay{..} => "intl" };
         *stops.entry(k.into()).or_default() += 1;
         match stop {
             Stop::MatchDay { .. } => {
@@ -75,6 +75,7 @@ fn main() {
                 if let Stop::MatchDay{..} = s2 { career::play_match(&mut world, &mut c, &pack, false).ok(); matches += 1; }
                 if let Stop::SeasonEnd{year} = s2 { done += 1; report(&world, &c, year, t.elapsed().as_secs_f32(), matches, &stops, &mut last_inbox); econ(&world, &snap, &mut start_bal); }
             }
+            Stop::IntlMatchDay { .. } => {}
             Stop::Sacked => {
                 println!("SACKED on {}", c.date);
                 let comp = world.club(club).unwrap().competition_id;

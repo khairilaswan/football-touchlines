@@ -181,7 +181,10 @@ fn bids_for_the_players_own_squad_wait_for_an_answer() {
                 let d2 = c.market.deals.iter().find(|x| x.id == id).unwrap().clone();
                 if d2.stage == Stage::Done && d.kind == DealKind::Permanent {
                     assert_ne!(world.player(d.player_id).unwrap().club_id, Some(me));
-                    assert_eq!(world.club(me).unwrap().finances.balance - before, d2.offer.fee);
+                    // The first part now when the fee comes in instalments.
+                    let parts = i64::from(d2.offer.installments.clamp(1, 3));
+                    let first = d2.offer.fee - d2.offer.fee / parts * (parts - 1);
+                    assert_eq!(world.club(me).unwrap().finances.balance - before, first);
                 }
             }
             answered += 1;
@@ -212,6 +215,7 @@ fn contracts_renew_or_run_out() {
             Stop::SeasonEnd { .. } => break,
             Stop::Sacked => panic!(),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     if renewed {

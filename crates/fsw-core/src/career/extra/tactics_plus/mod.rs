@@ -202,6 +202,7 @@ pub(crate) mod tests {
                 }
                 Stop::Sacked | Stop::SeasonEnd { .. } => break,
                 Stop::Week { .. } => {}
+                Stop::IntlMatchDay { .. } => {}
             }
         }
         let tp = &career.extra.tactics_plus;

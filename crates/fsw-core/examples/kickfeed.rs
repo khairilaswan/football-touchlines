@@ -25,6 +25,7 @@ fn main() {
             }
             Stop::SeasonEnd { .. } | Stop::Sacked => break,
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     let kf = &c.kickfeed;

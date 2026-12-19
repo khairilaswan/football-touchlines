@@ -29,6 +29,7 @@ fn a_full_season_plays_and_rolls_over() {
             Stop::SeasonEnd { year } => break year,
             Stop::Sacked => panic!("owner-manager cannot be sacked"),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     };
     assert_eq!(finished_season, year);

@@ -23,6 +23,7 @@ fn a_season_leaves_a_chronicle() {
             Stop::SeasonEnd { .. } => break,
             Stop::Sacked => panic!("owner cannot be sacked"),
             Stop::Week { .. } => {}
+            Stop::IntlMatchDay { .. } => {}
         }
     }
     let ch = &c.chronicle;
