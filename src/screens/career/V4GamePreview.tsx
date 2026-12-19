@@ -8,6 +8,7 @@ import type {
   FixtureRow,
   LeagueStats,
   MatchDetails,
+  MatchForecast,
   PlayerProfile,
   Session,
   SessionInfo,
@@ -210,6 +211,25 @@ const SAMPLE_FIXTURE: FixtureRow = {
   aggregate: null,
   kickoff: "16:30",
   kickoff_set: true,
+};
+
+const SAMPLE_PREMATCH_FORECAST: MatchForecast = {
+  confidence: 100,
+  days_ahead: 0,
+  referee_named: true,
+  conditions: {
+    weather: "clear",
+    weather_label: "Clear",
+    temperature: 26,
+    pitch: 84,
+    pitch_label: "Very good",
+    referee: 12,
+    referee_name: "Reece Sharples",
+    referee_strictness: 78,
+    referee_type: "Card-happy disciplinarian",
+    referee_style: { whistle: 82, advantage: 44, consistency: 74, accuracy: 76, home_bias: 50 },
+    advice: ["A strict referee; tell your players to stay on their feet, especially anyone on a yellow."],
+  },
 };
 
 const SAMPLE_HEADER: CareerHeader = {
@@ -641,6 +661,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [mdView, setMdView] = useState<"summary" | "stats" | "lineups" | "charts">("summary");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [preMatchOpen, setPreMatchOpen] = useState(false);
+  const [liveCinemaOpen, setLiveCinemaOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [visibleNavCount, setVisibleNavCount] = useState(10);
@@ -2339,11 +2360,12 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             fixture={SAMPLE_FIXTURE}
             header={SAMPLE_HEADER}
             busy={null}
+            initialForecast={SAMPLE_PREMATCH_FORECAST}
+            initialMd={null}
             onPlay={(watch) => {
               setPreMatchOpen(false);
               if (watch) {
-                setPreviewMode("ft12");
-                setToast("Opened V4 Matchday Opening Sequence preview (select the Matchday tab).");
+                setLiveCinemaOpen(true);
               }
             }}
             onTactics={() => {
@@ -2351,6 +2373,14 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
               setTab("tactics");
             }}
             onClose={() => setPreMatchOpen(false)}
+          />
+        )}
+
+        {liveCinemaOpen && (
+          <Ft12PreviewDemo
+            initialTab="matchday"
+            cinemaFullscreen
+            onExitCinema={() => setLiveCinemaOpen(false)}
           />
         )}
 

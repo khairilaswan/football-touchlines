@@ -10,6 +10,7 @@ import StateChips, { ImpactArrows } from "../../pds/StateChips";
 import type { MatchdayOverview } from "../../pds/types";
 import { CompetitionLink } from "../../ui/GameNav";
 import { usePrefs } from "../../ui/prefs";
+import { getCachedPreMatch, preMatchCacheKey, prefetchPreMatch } from "./preMatchLoad";
 
 function MatchdayPdsStrip({ md, showNumbers }: { md: MatchdayOverview; showNumbers: boolean }) {
   const hasAny = md.team.length > 0 || md.players.length > 0 || md.opponent_intel.length > 0 || md.opponent_team.length > 0;
@@ -62,6 +63,20 @@ function MatchdayPdsStrip({ md, showNumbers }: { md: MatchdayOverview; showNumbe
   );
 }
 
+function ConditionsPlaceholder() {
+  return (
+    <div className="v4-prematch-cond-placeholder" aria-hidden="true">
+      <div className="v4-prematch-skel-row">
+        <span className="v4-prematch-skel-chip" style={{ width: 78 }} />
+        <span className="v4-prematch-skel-chip" style={{ width: 54 }} />
+        <span className="v4-prematch-skel-chip" style={{ width: 124 }} />
+        <span className="v4-prematch-skel-chip" style={{ width: 176 }} />
+      </div>
+      <span className="v4-prematch-skel-line" />
+    </div>
+  );
+}
+
 export default function PreMatch({
   fixture,
   header,
@@ -69,6 +84,8 @@ export default function PreMatch({
   onPlay,
   onTactics,
   onClose,
+  initialForecast,
+  initialMd,
 }: {
   fixture: FixtureRow;
   header: CareerHeader;
@@ -76,29 +93,58 @@ export default function PreMatch({
   onPlay: (watch: boolean) => void;
   onTactics: () => void;
   onClose: () => void;
+  initialForecast?: MatchForecast | null;
+  initialMd?: MatchdayOverview | null;
 }) {
   const [prefs] = usePrefs();
   const isV4 = prefs.uiVersion === "v4";
-  const [forecast, setForecast] = useState<MatchForecast | null>(null);
-  const [md, setMd] = useState<MatchdayOverview | null>(null);
+  const cacheKey = preMatchCacheKey(header.date, fixture.id);
+  const cached = getCachedPreMatch(cacheKey);
+  const hasPreset = initialForecast !== undefined || initialMd !== undefined;
+
+  const [forecast, setForecast] = useState<MatchForecast | null>(() =>
+    initialForecast !== undefined ? initialForecast : (cached?.forecast ?? null),
+  );
+  const [md, setMd] = useState<MatchdayOverview | null>(() =>
+    initialMd !== undefined ? initialMd : (cached?.md ?? null),
+  );
+  const [loading, setLoading] = useState<boolean>(() => !hasPreset && !cached);
+
   useEffect(() => {
+    if (hasPreset) {
+      setForecast(initialForecast ?? null);
+      setMd(initialMd ?? null);
+      setLoading(false);
+      return;
+    }
+    const hit = getCachedPreMatch(cacheKey);
+    if (hit) {
+      setForecast(hit.forecast);
+      setMd(hit.md);
+      setLoading(false);
+      return;
+    }
     let live = true;
-    invoke<MatchForecast>("match_forecast", { fixture: fixture.id })
-      .then((f) => live && setForecast(f))
-      .catch(() => live && setForecast(null));
-    pdsApi
-      .matchday(fixture.id)
-      .then((m) => live && setMd(m))
-      .catch(() => live && setMd(null));
+    setLoading(true);
+    prefetchPreMatch(
+      cacheKey,
+      () => invoke<MatchForecast>("match_forecast", { fixture: fixture.id }),
+      () => pdsApi.matchday(fixture.id),
+    ).then((bundle) => {
+      if (!live) return;
+      setForecast(bundle.forecast);
+      setMd(bundle.md);
+      setLoading(false);
+    });
     return () => {
       live = false;
     };
-  }, [fixture.id]);
+  }, [cacheKey, fixture.id, hasPreset, initialForecast, initialMd]);
 
   if (isV4) {
     return (
       <div className="modal-backdrop">
-        <div className="modal prematch v4-prematch-modal" role="dialog" aria-label="Match day">
+        <div className="modal prematch v4-prematch-modal" role="dialog" aria-label="Match day" data-testid="prematch-modal">
           <div className="v4-prematch-top">
             <p className="v4-hero-meta" style={{ margin: 0 }}>
               <CompetitionLink id={fixture.competition_id} name={fixture.competition} />
@@ -142,11 +188,13 @@ export default function PreMatch({
           </div>
 
           <p className="v4-prematch-venue">{fixture.venue}</p>
-          {forecast && (
-            <div className="v4-prematch-cond">
+          <div className="v4-prematch-cond">
+            {forecast ? (
               <ConditionsStrip c={forecast.conditions} confidence={forecast.confidence} />
-            </div>
-          )}
+            ) : loading ? (
+              <ConditionsPlaceholder />
+            ) : null}
+          </div>
           {md && <MatchdayPdsStrip md={md} showNumbers={prefs.pdsNumbers} />}
 
           <div className="v4-prematch-actions">
@@ -172,7 +220,7 @@ export default function PreMatch({
 
   return (
     <div className="modal-backdrop">
-      <div className="modal prematch" role="dialog" aria-label="Match day">
+      <div className="modal prematch" role="dialog" aria-label="Match day" data-testid="prematch-modal">
         <p className="muted small">
           <CompetitionLink id={fixture.competition_id} name={fixture.competition} />, {fixture.round_name} · {niceDate(fixture.date)} · {koText(fixture)}
         </p>
@@ -190,7 +238,13 @@ export default function PreMatch({
           </div>
         </div>
         <p className="muted small center-text">{fixture.venue}</p>
-        {forecast && <ConditionsStrip c={forecast.conditions} confidence={forecast.confidence} />}
+        <div className="v4-prematch-cond">
+          {forecast ? (
+            <ConditionsStrip c={forecast.conditions} confidence={forecast.confidence} />
+          ) : loading ? (
+            <ConditionsPlaceholder />
+          ) : null}
+        </div>
         {md && <MatchdayPdsStrip md={md} showNumbers={prefs.pdsNumbers} />}
         <div className="row end">
           {header.seat.manager && (

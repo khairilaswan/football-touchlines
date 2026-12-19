@@ -884,6 +884,48 @@
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 
+.pmd-mute-btn {
+  min-width: 34px;
+  padding: 5px 8px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.pmd-mute-btn.is-muted {
+  opacity: 0.72;
+  border-color: rgba(248, 113, 113, 0.45) !important;
+}
+
+.pmb-mute-btn {
+  pointer-events: auto;
+  width: 34px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--v4-glass-strong, rgba(8, 14, 28, 0.86));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text, #f4f7fc);
+  backdrop-filter: blur(8px);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, opacity 0.16s ease;
+}
+
+.pmb-mute-btn:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(18, 28, 50, 0.92);
+}
+
+.pmb-mute-btn.is-muted {
+  opacity: 0.75;
+  border-color: rgba(248, 113, 113, 0.48);
+}
+
 .pmb-center {
   flex: 1;
   display: flex;

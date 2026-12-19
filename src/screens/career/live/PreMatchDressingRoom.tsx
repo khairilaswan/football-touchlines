@@ -77,6 +77,9 @@ export interface PreMatchDressingRoomProps {
   onOpenTactics: () => void;
   onProceedToPreview?: () => void;
   onSkipToKickOff?: () => void;
+  /** Compact audio mute state & toggle shown while live match header is hidden in pre-match cinema mode. */
+  crowdMuted?: boolean;
+  onToggleCrowdMute?: () => void;
   /** Legacy preview callbacks kept optional for standalone demo harnesses. */
   onOpenTalk?: () => void;
   onKickOff?: () => void;
@@ -104,6 +107,8 @@ export default function PreMatchDressingRoom({
   onOpenTactics,
   onProceedToPreview,
   onSkipToKickOff,
+  crowdMuted,
+  onToggleCrowdMute,
   onOpenTalk,
   onKickOff,
 }: PreMatchDressingRoomProps) {
@@ -214,6 +219,18 @@ export default function PreMatchDressingRoom({
           </nav>
 
           <div className="pmd-top-cta-group">
+            {onToggleCrowdMute && (
+              <button
+                type="button"
+                className={`secondary small v4-sec-gloss pmd-mute-btn${crowdMuted ? " is-muted" : ""}`}
+                onClick={onToggleCrowdMute}
+                aria-label={crowdMuted ? "Unmute match audio" : "Mute match audio"}
+                aria-pressed={Boolean(crowdMuted)}
+                data-tip={crowdMuted ? "Unmute crowd audio" : "Mute crowd audio"}
+              >
+                <span aria-hidden="true">{crowdMuted ? "🔇" : "🔊"}</span>
+              </button>
+            )}
             {start.controls && (
               <button type="button" className="secondary small v4-sec-gloss" onClick={onOpenTactics}>
                 Tactics &amp; Subs

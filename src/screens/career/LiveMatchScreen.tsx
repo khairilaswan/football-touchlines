@@ -79,7 +79,14 @@ import { countActiveOverlays, shouldBufferMatchFrames } from "./live/matchUiHelp
 import PreMatchDressingRoom from "./live/PreMatchDressingRoom";
 import PreMatchBroadcastOverlay from "./live/PreMatchBroadcastOverlay";
 import { drawPreMatch2DCanvas } from "./live/preMatch2D";
-import { BROADCAST_AUTO_DURATION, WALKOUT_TOTAL_DURATION, type PreMatchStage } from "./live/preMatchSequence";
+import {
+  BROADCAST_AUTO_DURATION,
+  WALKOUT_TOTAL_DURATION,
+  isPreMatchCinema,
+  shouldShowCommentaryTicker,
+  shouldShowLiveChrome,
+  type PreMatchStage,
+} from "./live/preMatchSequence";
 
 const SPEEDS = [1, 2, 4, 8, 16, 32];
 
@@ -281,7 +288,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, [start.fixture_id]);
   const [preElapsed, setPreElapsed] = useState(0);
   const preElapsedRef = useRef(0);
+  const [kickoffRevealed, setKickoffRevealed] = useState(false);
   const kickOffNow = useCallback(() => {
+    setKickoffRevealed(true);
     setPreStage("live");
     setTalks(NO_TALKS);
     setPlaying(true);
@@ -2317,15 +2326,24 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const tabWins = narrow ? [...leftWins, ...rightWins] : leftWins;
   const activeTab = tabWins.find((w) => w.id === leftTab) ?? tabWins[0];
   const GROW: WinId[] = ["commentary", "events", "scores", "ratings", "touchline"];
-  const showLeft = !expanded && !hideLeft && tabWins.length > 0;
-  const showRight = !expanded && !hideRight && !narrow && rightWins.length > 0;
-  const showBottom = !expanded && !hideBottom;
+  const preMatchCinema = isPreMatchCinema(preStage, ended);
+  const showLiveChrome = shouldShowLiveChrome(preStage, ended);
+  const showTicker = shouldShowCommentaryTicker(preStage, ended);
+  const showLeft = showLiveChrome && !expanded && !hideLeft && tabWins.length > 0;
+  const showRight = showLiveChrome && !expanded && !hideRight && !narrow && rightWins.length > 0;
+  const showBottom = showLiveChrome && !expanded && !hideBottom;
   const toggleExpand = () => {
     setExpanded((e) => !e);
   };
+  const audioMuted = crowdMuted || crowdVol === 0;
+  const toggleAudioMute = () => setCrowdMuted((m) => !m);
 
   return (
-    <div className={`live ${!showLeft ? "no-left" : ""} ${!showRight ? "no-right" : ""} ${expanded ? "expanded" : ""} ${!showBottom ? "no-bottom" : ""}`}>
+    <div
+      className={`live ${preMatchCinema ? "prematch-cinema" : ""} ${kickoffRevealed && showLiveChrome ? "kickoff-reveal" : ""} ${!showLeft ? "no-left" : ""} ${!showRight ? "no-right" : ""} ${expanded ? "expanded" : ""} ${!showBottom ? "no-bottom" : ""}`}
+      data-match-stage={preStage}
+    >
+      {showLiveChrome && (
       <header className="live-top">
         <div className="live-top-left" aria-label="Match layout controls">
           <button
@@ -2470,6 +2488,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
           )}
         </div>
       </header>
+      )}
 
       <div className="live-body">
         {showLeft && (
@@ -2530,6 +2549,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 onOpenTactics={() => setDialog({ tab: "tactics", notice: null, preselectOff: null, resume: false })}
                 onProceedToPreview={enterBroadcastPreview}
                 onSkipToKickOff={kickOffNow}
+                crowdMuted={audioMuted}
+                onToggleCrowdMute={toggleAudioMute}
               />
             ) : (
               <>
@@ -2569,6 +2590,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                     elapsedSec={preElapsed}
                     onStartWalkout={startWalkout}
                     onSkipToKickOff={kickOffNow}
+                    crowdMuted={audioMuted}
+                    onToggleCrowdMute={toggleAudioMute}
                   />
                 )}
               </>
@@ -2604,7 +2627,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 <span>{flash.sub}</span>
               </div>
             )}
-            {!inPreMatchBroadcast && tickerPos !== "below" && tickerPos !== "hidden" && (
+            {showTicker && tickerPos !== "below" && tickerPos !== "hidden" && (
               <div className={`ticker-overlay pos-${tickerPos}`} aria-live="polite">
                 {lastLine ? (
                   <>
@@ -2617,7 +2640,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               </div>
             )}
           </div>
-          {!inPreMatchBroadcast && tickerPos === "below" && (
+          {showTicker && tickerPos === "below" && (
             <div className={`ticker-line ${expanded ? "expanded-ticker" : ""}`} aria-live="polite">
               {expanded ? (
                 shownLines.length > 0 ? (
@@ -2649,7 +2672,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               )}
             </div>
           )}
-          {(() => {
+          {showLiveChrome && (() => {
             const subEvents = shownEvents.filter((e) => e.kind.type === "substitution");
             if (subEvents.length === 0) return null;
             const byTeam = [0, 1].map((t) => subEvents.filter((e) => e.team === t));
@@ -2721,6 +2744,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               </div>
             );
           })()}
+          {showLiveChrome && (
           <div className="controls">
             <button
               onClick={() => setPlaying((p) => !p)}
@@ -3012,6 +3036,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             <span className="spacer" />
             {error && <span className="error small">{error}</span>}
           </div>
+          )}
           {showBottom && start.controls && (
             <TouchlineDock
               snapshot={shown}

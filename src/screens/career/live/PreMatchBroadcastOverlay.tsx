@@ -181,6 +181,8 @@ export interface PreMatchBroadcastOverlayProps {
   elapsedSec: number;
   onStartWalkout: () => void;
   onSkipToKickOff: () => void;
+  crowdMuted?: boolean;
+  onToggleCrowdMute?: () => void;
 }
 
 export default function PreMatchBroadcastOverlay({
@@ -190,6 +192,8 @@ export default function PreMatchBroadcastOverlay({
   elapsedSec,
   onStartWalkout,
   onSkipToKickOff,
+  crowdMuted,
+  onToggleCrowdMute,
 }: PreMatchBroadcastOverlayProps) {
   const [manualTeam, setManualTeam] = useState<0 | 1 | null>(null);
   const awayKit = useMemo(
@@ -226,6 +230,18 @@ export default function PreMatchBroadcastOverlay({
         </div>
 
         <div className="pmb-top-actions">
+          {onToggleCrowdMute && (
+            <button
+              type="button"
+              className={`pmb-mute-btn${crowdMuted ? " is-muted" : ""}`}
+              onClick={onToggleCrowdMute}
+              aria-label={crowdMuted ? "Unmute match audio" : "Mute match audio"}
+              aria-pressed={Boolean(crowdMuted)}
+              data-tip={crowdMuted ? "Unmute crowd audio" : "Mute crowd audio"}
+            >
+              <span aria-hidden="true">{crowdMuted ? "🔇" : "🔊"}</span>
+            </button>
+          )}
           {stage === "broadcast_lineups" && (
             <div className="pmb-side-toggle" role="group" aria-label="Inspect starting XI">
               <button

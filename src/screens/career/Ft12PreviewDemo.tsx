@@ -291,8 +291,16 @@ const PREVIEW_RECENT_MEETINGS: EntryView[] = [
   }),
 ];
 
-export default function Ft12PreviewDemo() {
-  const [tab, setTab] = useState<PreviewTab>("routine");
+export default function Ft12PreviewDemo({
+  initialTab = "routine",
+  cinemaFullscreen = false,
+  onExitCinema,
+}: {
+  initialTab?: PreviewTab;
+  cinemaFullscreen?: boolean;
+  onExitCinema?: () => void;
+} = {}) {
+  const [tab, setTab] = useState<PreviewTab>(initialTab);
   const [toast, setToast] = useState<string | null>(null);
 
   // 1. Live RoutineSetup state backed by production AgendaView shape
@@ -373,6 +381,7 @@ export default function Ft12PreviewDemo() {
   const [matchTalks, setMatchTalks] = useState<Talks>(NO_TALKS);
   const [matchStage, setMatchStage] = useState<PreMatchStage>("team_news");
   const matchPreMatch = matchStage !== "live";
+  const [matchMuted, setMatchMuted] = useState(false);
   const [matchElapsed, setMatchElapsed] = useState(0);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const previewWrapRef = useRef<HTMLDivElement>(null);
@@ -553,7 +562,156 @@ export default function Ft12PreviewDemo() {
       )}
 
       {/* 6. Production V4 Pre-Match Opening Sequence + Widened V4 TouchlineDialog */}
-      {tab === "matchday" && (
+      {tab === "matchday" && cinemaFullscreen && (
+        <div
+          className={`live ${matchPreMatch ? "prematch-cinema" : "kickoff-reveal"}`}
+          data-match-stage={matchStage}
+          style={{ position: "fixed", inset: 0, zIndex: 90, background: "var(--bg, #070b14)" }}
+        >
+          {!matchPreMatch && (
+            <header className="live-top">
+              <div className="live-top-left">
+                {onExitCinema && (
+                  <button type="button" className="secondary small layout-btn" onClick={onExitCinema}>
+                    ← Portal
+                  </button>
+                )}
+                <button type="button" className="secondary small layout-btn" onClick={() => setMatchStage("team_news")}>
+                  Replay Pre-Match
+                </button>
+              </div>
+              <div className="team home">
+                <span className="kit-dot" style={{ background: matchdayBase.start.home.kit_primary, borderColor: matchdayBase.start.home.kit_secondary }} />
+                {matchdayBase.start.home.name}
+              </div>
+              <div className="score-box">
+                <span className="score-big">0 – 0</span>
+                <span className="clock">00:01</span>
+                <span className="score-xg">xG 0.00 – 0.00</span>
+              </div>
+              <div className="team">
+                {matchdayBase.start.away.name}
+                <span className="kit-dot" style={{ background: matchdayBase.start.away.kit_primary, borderColor: matchdayBase.start.away.kit_secondary }} />
+              </div>
+              <div className="live-top-actions">
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => setMatchMuted((m) => !m)}
+                  aria-label={matchMuted ? "Unmute match audio" : "Mute match audio"}
+                >
+                  {matchMuted ? "🔇" : "🔊"}
+                </button>
+                <button type="button" className="secondary small" onClick={() => setTouchlineTab("tactics")}>
+                  Tactics &amp; Subs
+                </button>
+              </div>
+            </header>
+          )}
+
+          <div className="live-body">
+            {!matchPreMatch && (
+              <div className="live-col">
+                <div className="live-panel">
+                  <h3>Live Commentary</h3>
+                  <p className="muted small">0&apos; Kick-off! {matchdayBase.start.home.name} get us underway at {matchdayBase.start.stadium}.</p>
+                </div>
+              </div>
+            )}
+
+            <div className="live-centre">
+              <div ref={previewWrapRef} className="canvas-wrap">
+                {matchStage === "team_news" || matchStage === "dressing_room" ? (
+                  <PreMatchDressingRoom
+                    stage={matchStage}
+                    start={matchdayBase.start}
+                    snapshot={matchSnap}
+                    homeFormation={matchSnap.formation[0]}
+                    awayFormation={matchSnap.formation[1]}
+                    name={matchName}
+                    talks={matchTalks}
+                    onTalk={setMatchTalks}
+                    onSnapshot={setMatchSnap}
+                    onSelectStage={setMatchStage}
+                    onOpenTactics={() => setTouchlineTab("tactics")}
+                    onProceedToPreview={() => setMatchStage("broadcast_lineups")}
+                    onSkipToKickOff={() => setMatchStage("live")}
+                    crowdMuted={matchMuted}
+                    onToggleCrowdMute={() => setMatchMuted((m) => !m)}
+                  />
+                ) : matchStage === "broadcast_lineups" || matchStage === "walkout" ? (
+                  <>
+                    <canvas ref={previewCanvasRef} aria-label="2D Pre-match walkout preview" />
+                    <PreMatchBroadcastOverlay
+                      stage={matchStage}
+                      start={matchdayBase.start}
+                      details={null}
+                      elapsedSec={matchElapsed}
+                      onStartWalkout={() => setMatchStage("walkout")}
+                      onSkipToKickOff={() => setMatchStage("live")}
+                      crowdMuted={matchMuted}
+                      onToggleCrowdMute={() => setMatchMuted((m) => !m)}
+                    />
+                  </>
+                ) : (
+                  <div className="pmd-stage" style={{ justifyContent: "center" }}>
+                    <div style={{ textAlign: "center", display: "grid", gap: 10 }}>
+                      <strong>00:01 — Kick-Off! Live Match Menus Revealed</strong>
+                      <span className="muted small">Top scoreboard, left/right sidebars, and bottom touchline controls appeared at kick-off.</span>
+                      <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
+                        <button type="button" className="v4-cta-gloss small" onClick={() => setMatchStage("team_news")}>
+                          Replay Full-Screen Pre-Match
+                        </button>
+                        {onExitCinema && (
+                          <button type="button" className="secondary small" onClick={onExitCinema}>
+                            Back to Portal
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {!matchPreMatch && (
+                <div className="controls">
+                  <button type="button">Pause</button>
+                  <button type="button" className="secondary small active">1×</button>
+                  <button type="button" className="secondary small">2×</button>
+                  <button type="button" className="secondary small">4×</button>
+                  <button type="button" className="secondary small" onClick={() => setTouchlineTab("tactics")}>
+                    Tactics &amp; Subs
+                  </button>
+                  <span className="spacer" />
+                  <span className="muted small">Live match controls active</span>
+                </div>
+              )}
+            </div>
+
+            {!matchPreMatch && (
+              <div className="live-col live-right">
+                <div className="live-panel live-team">
+                  <h3>Your team</h3>
+                  <table className="ratings">
+                    <tbody>
+                      {matchdayBase.start.home.starters.slice(0, 6).map((p) => (
+                        <tr key={p.id}>
+                          <td><span className={`pos pos-${p.natural_position}`}>{p.natural_position}</span></td>
+                          <td className="num muted">{p.number}</td>
+                          <td>{p.name}</td>
+                          <td className="num strong">6.5</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "matchday" && !cinemaFullscreen && (
         <div style={{ display: "grid", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
             <div className="muted small">
@@ -597,6 +755,8 @@ export default function Ft12PreviewDemo() {
                 setMatchStage("live");
                 showToast("Skipped straight to kick-off — match engine starts from 0:00.");
               }}
+              crowdMuted={matchMuted}
+              onToggleCrowdMute={() => setMatchMuted((m) => !m)}
             />
           ) : matchStage === "broadcast_lineups" || matchStage === "walkout" ? (
             <div
@@ -615,6 +775,8 @@ export default function Ft12PreviewDemo() {
                   setMatchStage("live");
                   showToast("Kick-off! Live match underway.");
                 }}
+                crowdMuted={matchMuted}
+                onToggleCrowdMute={() => setMatchMuted((m) => !m)}
               />
             </div>
           ) : (
@@ -630,8 +792,10 @@ export default function Ft12PreviewDemo() {
               </div>
             </div>
           )}
+        </div>
+      )}
 
-          {touchlineTab && (
+      {tab === "matchday" && touchlineTab && (
             <TouchlineDialog
               catalogue={matchdayBase.catalogue}
               snapshot={matchSnap}
@@ -662,9 +826,7 @@ export default function Ft12PreviewDemo() {
                 }
                 return res.line;
               }}
-            />
-          )}
-        </div>
+        />
       )}
 
       {/* Travel Confirmation Modal */}

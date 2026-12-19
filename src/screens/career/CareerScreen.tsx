@@ -1,8 +1,10 @@
 import ErrorBoundary from "../../ui/ErrorBoundary";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { api, money, niceDate, ordinal } from "../../api";
 import { perf } from "../../speed/perf";
-import type { CareerHeader, LiveStart, Loaded, OfferDraft, PlayedMatch, SavedMatchInfo, ScreenContext, Stop, SuggestedOffer, TalkView } from "../../types";
+import type { CareerHeader, LiveStart, Loaded, MatchForecast, OfferDraft, PlayedMatch, SavedMatchInfo, ScreenContext, Stop, SuggestedOffer, TalkView } from "../../types";
+import { pdsApi } from "../../pds/api";
 import Crest from "../../components/Crest";
 import PlayerProfile from "./PlayerProfile";
 import OptionsDialog from "../../ui/OptionsDialog";
@@ -13,6 +15,7 @@ import SideMenu from "../../ui/SideMenu";
 import GoTo, { type GoToEntry, useRecentScreens } from "../../ui/GoTo";
 import { ProspectDialog } from "./market";
 import PreMatch from "./PreMatch";
+import { canUseFastMatchdayStep, preMatchCacheKey, prefetchPreMatch, shouldWaitCalendarBeat } from "./preMatchLoad";
 import MatchScreen from "./MatchScreen";
 import AiSettings from "../AiSettings";
 import PortraitSettings from "../PortraitSettings";
@@ -281,19 +284,45 @@ export default function CareerScreen({
 
   const [procCal, setProcCal] = useState<ProcessingCalendarView | null>(null);
   const [procDismissed, setProcDismissed] = useState(false);
+  const deferredPortalRefreshRef = useRef(false);
 
-  async function guard(label: string, task: () => Promise<void>) {
+  // Warm the Matchday modal's forecast & PDS data in the background while on Matchday
+  // so clicking "Matchday" opens the modal immediately with zero height jump.
+  useEffect(() => {
+    if (!header.match_today || !header.next_fixture || header.out_of_work) return;
+    const fid = header.next_fixture.id;
+    const key = preMatchCacheKey(header.date, fid);
+    void prefetchPreMatch(
+      key,
+      () => invoke<MatchForecast>("match_forecast", { fixture: fid }),
+      () => pdsApi.matchday(fid),
+    );
+  }, [header.match_today, header.date, header.next_fixture?.id, header.out_of_work]);
+
+  async function guard(
+    label: string,
+    task: (ctx: { markOpenedPreMatch: () => void }) => Promise<void>,
+    opts?: { fastMatchday?: boolean },
+  ) {
+    const fastMatchday = Boolean(opts?.fastMatchday);
+    let openedPreMatch = false;
     setBusy(label);
     setError(null);
     const isAdvancing = label === "Advancing…";
-    if (isAdvancing) {
+    if (isAdvancing && !fastMatchday) {
       setProcDismissed(false);
       api.processingCalendarView().then(setProcCal).catch(() => {});
     }
     const started = Date.now();
     try {
-      await task();
-      if (isAdvancing) {
+      await task({
+        markOpenedPreMatch: () => {
+          openedPreMatch = true;
+          setProcCal(null);
+          setBusy(null);
+        },
+      });
+      if (shouldWaitCalendarBeat({ isAdvancing, fastMatchday, openedPreMatch })) {
         // Brief minimum beat so the 7-day calendar strip is readable instead of flashing.
         const waitMs = Math.max(0, 380 - (Date.now() - started));
         if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
@@ -306,10 +335,24 @@ export default function CareerScreen({
     }
   }
 
+  const warmPreMatchForHeader = (h: CareerHeader) => {
+    if (!h.next_fixture) return;
+    const fid = h.next_fixture.id;
+    const key = preMatchCacheKey(h.date, fid);
+    void prefetchPreMatch(
+      key,
+      () => invoke<MatchForecast>("match_forecast", { fixture: fid }),
+      () => pdsApi.matchday(fid),
+    );
+  };
+
   /** What happens after a day ends (or the game stops for something). */
-  const afterDay = (stop: Stop, h: CareerHeader) => {
-    if (stop.kind === "match_day") setOverlay({ kind: "prematch" });
-    else if (stop.kind === "season_end") setOverlay({ kind: "season_end", year: stop.year });
+  const afterDay = (stop: Stop, h: CareerHeader, onPreMatch?: () => void) => {
+    if (stop.kind === "match_day") {
+      warmPreMatchForHeader(h);
+      onPreMatch?.();
+      setOverlay({ kind: "prematch" });
+    } else if (stop.kind === "season_end") setOverlay({ kind: "season_end", year: stop.year });
     else if (stop.kind === "week") {
       if (h.decisions > 0) setTab("job");
     } else setOverlay({ kind: "sacked" });
@@ -317,38 +360,55 @@ export default function CareerScreen({
 
   // Continue: club seats step through today's diary using Option A (auto-flow routines)
   // and Option B (explicit target mode: smart | evening | next_day | matchday).
-  const step = (mode: ContinueMode = "smart") =>
-    guard("Advancing…", async () => {
-      const res = await agendaApi.next({
-        mode,
-        pauseEvening: continuePrefs.pauseAtEvening,
-        autoFlow: continuePrefs.autoFlowRoutines,
-      });
-      setHeader(res.header);
-      setRefresh((r) => r + 1);
-      setSaved(false);
-      const s = res.step;
-      setStepNote(s.kind === "event" ? s.text : null);
-      setStepKnock(s.kind === "event" ? (s.knock ?? null) : null);
-      if (s.kind === "upcoming") setUpcoming(s);
-      else if (s.kind === "in_progress") setOngoing(s);
-      else if (s.kind === "match") setOverlay({ kind: "prematch" });
-      else if (s.kind === "event") {
-        // Arriving at a meeting starts it: open it as a conversation.
-        if (s.hold && s.entry !== null) {
-          setTab("schedule");
-          try {
-            const r = await agendaApi.openMeeting(s.entry);
-            setResume({ id: r.conv, kind: r.press ? { kind: "press", fixture: null } : { kind: "team" } });
-          } catch {
-            // Nobody there, or a statement already made: the Schedule shows it.
-          }
+  const step = (mode: ContinueMode = "smart", opts?: { fastMatchday?: boolean }) =>
+    guard(
+      opts?.fastMatchday ? "Opening matchday…" : "Advancing…",
+      async ({ markOpenedPreMatch }) => {
+        const res = await agendaApi.next({
+          mode,
+          pauseEvening: continuePrefs.pauseAtEvening,
+          autoFlow: continuePrefs.autoFlowRoutines,
+        });
+        setHeader(res.header);
+        setSaved(false);
+        const s = res.step;
+        const opensPreMatch = s.kind === "match" || (s.kind === "day" && s.stop.kind === "match_day");
+        if (opensPreMatch) {
+          // Defer the background Portal refresh storm until the modal is dismissed so
+          // PreMatch never contends with 6+ Portal widgets for the career lock.
+          deferredPortalRefreshRef.current = true;
+          warmPreMatchForHeader(res.header);
+          markOpenedPreMatch();
+        } else {
+          setRefresh((r) => r + 1);
         }
-      } else afterDay(s.stop, res.header);
-    });
+        setStepNote(s.kind === "event" ? s.text : null);
+        setStepKnock(s.kind === "event" ? (s.knock ?? null) : null);
+        if (s.kind === "upcoming") setUpcoming(s);
+        else if (s.kind === "in_progress") setOngoing(s);
+        else if (s.kind === "match") setOverlay({ kind: "prematch" });
+        else if (s.kind === "event") {
+          // Arriving at a meeting starts it: open it as a conversation.
+          if (s.hold && s.entry !== null) {
+            setTab("schedule");
+            try {
+              const r = await agendaApi.openMeeting(s.entry);
+              setResume({ id: r.conv, kind: r.press ? { kind: "press", fixture: null } : { kind: "team" } });
+            } catch {
+              // Nobody there, or a statement already made: the Schedule shows it.
+            }
+          }
+        } else afterDay(s.stop, res.header, markOpenedPreMatch);
+      },
+      opts,
+    );
 
   /** Continue may take the player away from a talk in person: ask first (Options). */
   const continueGuarded = async (mode: ContinueMode = "smart") => {
+    if (canUseFastMatchdayStep({ matchToday: header.match_today, mode, agendaView })) {
+      void step(mode, { fastMatchday: true });
+      return;
+    }
     const v = await agendaApi.view().catch(() => null);
     // A meeting under way: say so and offer the ways out, instead of moving on.
     if (v?.ongoing) {
@@ -360,7 +420,7 @@ export default function CareerScreen({
       detail: "Continue moves on to what is next, which may take you somewhere else.",
       move: false,
       inPerson: v?.in_person ?? [],
-      run: () => step(mode),
+      run: () => step(mode, { fastMatchday: header.match_today && (mode === "matchday" || mode === "smart") }),
     });
   };
 
@@ -440,16 +500,22 @@ export default function CareerScreen({
       void continueGuarded(effectiveMode);
       return;
     }
-    return guard("Advancing…", async () => {
-      if (header.match_today) {
-        setOverlay({ kind: "prematch" });
-        return;
-      }
+    if (header.match_today) {
+      warmPreMatchForHeader(header);
+      setOverlay({ kind: "prematch" });
+      return;
+    }
+    return guard("Advancing…", async ({ markOpenedPreMatch }) => {
       const res = await api.advance();
       setHeader(res.header);
-      setRefresh((r) => r + 1);
       setSaved(false);
-      afterDay(res.stop, res.header);
+      if (res.stop.kind === "match_day") {
+        deferredPortalRefreshRef.current = true;
+        afterDay(res.stop, res.header, markOpenedPreMatch);
+      } else {
+        setRefresh((r) => r + 1);
+        afterDay(res.stop, res.header);
+      }
     });
   };
 
@@ -1599,13 +1665,23 @@ export default function CareerScreen({
         <PreMatch
           fixture={header.next_fixture}
           header={header}
-          busy={busy}
+          busy={busy === "Advancing…" || busy === "Opening matchday…" ? null : busy}
           onPlay={play}
           onTactics={() => {
             setOverlay(null);
+            if (deferredPortalRefreshRef.current) {
+              deferredPortalRefreshRef.current = false;
+              setRefresh((r) => r + 1);
+            }
             setTab("tactics");
           }}
-          onClose={() => setOverlay(null)}
+          onClose={() => {
+            setOverlay(null);
+            if (deferredPortalRefreshRef.current) {
+              deferredPortalRefreshRef.current = false;
+              setRefresh((r) => r + 1);
+            }
+          }}
         />
       )}
 

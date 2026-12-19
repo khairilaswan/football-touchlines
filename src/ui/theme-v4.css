@@ -2013,7 +2013,51 @@ button.v4-kpi-card:hover {
 }
 
 .v4-prematch-cond {
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   margin-bottom: 14px;
+}
+
+.v4-prematch-cond-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.v4-prematch-skel-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.v4-prematch-skel-chip {
+  height: 26px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.05) 0%,
+    rgba(255, 255, 255, 0.11) 50%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  background-size: 200% 100%;
+  animation: v4PreMatchSkel 1.2s ease-in-out infinite;
+}
+
+.v4-prematch-skel-line {
+  width: min(440px, 82%);
+  height: 14px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+@keyframes v4PreMatchSkel {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 .v4-prematch-actions {
