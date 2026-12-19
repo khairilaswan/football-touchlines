@@ -3,8 +3,6 @@
 //! FA that judges him. Also the other national posts: head coaches who
 //! leave after tournaments, the vacancies they leave and who fills them.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 use super::play::{self, group_of, nation_name, pick_squad, primary_cutoffs};
@@ -140,12 +138,12 @@ pub fn confidence_word(c: f32) -> &'static str {
 }
 
 /// Called from the ranking update after every international.
-pub(crate) fn on_result(intl: &mut Intl, home: &str, away: &str, w_home: f32, we_home: f32, weight: u8, goals: (u8, u8)) {
+pub(crate) fn on_result(intl: &mut Intl, home: &str, away: &str, w: (f32, f32), we_home: f32, weight: u8, goals: (u8, u8)) {
     let Some(j) = intl.job.as_mut() else { return };
     if j.nation == home {
-        j.result(w_home, we_home, weight, goals.0, goals.1);
+        j.result(w.0, we_home, weight, goals.0, goals.1);
     } else if j.nation == away {
-        j.result(1.0 - w_home, 1.0 - we_home, weight, goals.1, goals.0);
+        j.result(w.1, 1.0 - we_home, weight, goals.1, goals.0);
     }
 }
 
@@ -454,7 +452,13 @@ pub fn play_match(world: &mut World, career: &mut Career, watch: bool) -> Result
     let home = play::sheet_for(world, career, &f.home, f.date);
     let away = play::sheet_for(world, career, &f.away, f.date);
     let cond = play::conditions(&f, &career.intl);
-    let outcome = matchsim::engine::simulate_managed(&home, &away, &cond, watch, [false, false]);
+    // A side that cannot field a team (a nation with too few players) is
+    // beyond the full engine: the quick model settles it.
+    let outcome = if home.starters.len() < 11 || away.starters.len() < 11 {
+        matchsim::quick::simulate(&home, &away, &cond)
+    } else {
+        matchsim::engine::simulate_managed(&home, &away, &cond, watch, [false, false])
+    };
     let mut hurt = Vec::new();
     play::apply(world, career, i, &home, &away, &outcome, &mut hurt);
     play::rank_nations(world, &career.intl);
@@ -555,7 +559,7 @@ fn seed_tournaments(world: &mut World, career: &mut Career) {
         .intl
         .editions
         .iter()
-        .filter(|e| (e.comp == "euro_crown" || e.comp == "globe_cup") && !e.key.starts_with("globe_po") && !career.intl.seeding.contains_key(&e.key))
+        .filter(|e| (e.comp == "euro_crown" || e.comp == "globe_cup") && !e.done && !e.key.starts_with("globe_po") && !career.intl.seeding.contains_key(&e.key))
         .filter_map(|e| e.stage("groups").map(|s| (e.key.clone(), e.comp.clone(), s.groups.iter().flat_map(|g| g.teams.clone()).collect())))
         .collect();
     for (key, comp, teams) in finals {
@@ -805,6 +809,3 @@ pub fn vacancies(career: &Career) -> Vec<(String, Date)> {
 pub fn wanted_for(intl: &Intl, code: &str) -> u8 {
     wanted(intl.points(code))
 }
-
-#[allow(dead_code)]
-fn _unused(_: &BTreeMap<String, u8>) {}

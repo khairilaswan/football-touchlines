@@ -414,8 +414,10 @@ fn add_pools(world: &mut World, pack: &Pack, seed: u64, today: Date, keep: Id) {
 
 // ------------------------------------------------------------ yearly supply
 
-/// The most new players a nation gets in one year.
+/// The most young players a nation gets in one year.
 const SUPPLY_PER_YEAR: usize = 4;
+/// A nation with fewer good players than this gets grown players at once.
+const MIN_SENIORS: usize = 18;
 
 /// Once a year, on 1 July: young players coming through for every nation
 /// whose own league is not in this world. Without them a nation lives only
@@ -425,6 +427,12 @@ const SUPPLY_PER_YEAR: usize = 4;
 /// one that is producing enough gets nothing.
 pub fn yearly_supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack) {
     let today = career.date;
+    // Once at the start (and on an older save): nations the first pools
+    // could not fill.
+    if !career.intl.done.iter().any(|d| d == "supply-start") {
+        career.intl.done.push("supply-start".into());
+        supply(world, career, pack);
+    }
     if today.month != 7 || today.day != 1 {
         return;
     }
@@ -494,14 +502,21 @@ pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack
         if have >= POOL {
             continue;
         }
-        let n = (POOL - have).min(SUPPLY_PER_YEAR);
-        let mut rng = Rng::new(career.seed ^ hash_str(&format!("intl-supply-{}-{}", def.code, today.year)));
+        // A nation without enough players for a squad gets grown men too.
+        let seniors = MIN_SENIORS.saturating_sub(good);
+        let n = seniors + (POOL - have).saturating_sub(seniors).min(SUPPLY_PER_YEAR);
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("intl-supply-{}-{}", def.code, today)));
         let mut added = 0;
-        for _ in 0..n {
-            let pos = *rng.pick(&POOL_POSITIONS);
-            let age = rng.range_u32(17, 19);
-            let ability = (sf - 24.0 + f64::from(age - 17) * 3.0 + rng.normal(0.0, 2.0)).clamp(30.0, (sf - 8.0).max(30.0));
-            let raw_potential = sf + rng.normal(0.0, 4.0);
+        for k in 0..n {
+            let senior = k < seniors;
+            let pos = if senior { POOL_POSITIONS[(good + k) % POOL] } else { *rng.pick(&POOL_POSITIONS) };
+            let age = if senior { rng.normal(26.0, 3.0).round().clamp(21.0, 31.0) as u32 } else { rng.range_u32(17, 19) };
+            let ability = if senior {
+                (sf - 1.5 - ((good + k) as f64) * 0.55 + rng.normal(0.0, 1.5)).max(25.0)
+            } else {
+                (sf - 24.0 + f64::from(age - 17) * 3.0 + rng.normal(0.0, 2.0)).clamp(30.0, (sf - 8.0).max(30.0))
+            };
+            let raw_potential = if senior { ability + rng.normal(1.0, 1.5).max(0.0) } else { sf + rng.normal(0.0, 4.0) };
             // A club a little below the nation's best players' level, in a
             // league its countrymen go to when one fits.
             let fits: Vec<&(Id, f64, String, u8)> = clubs.iter().filter(|c| c.1 >= sf - 16.0 && c.1 <= sf && used.get(&c.0).copied().unwrap_or(0) < 1).collect();
@@ -513,8 +528,8 @@ pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack
             };
             let Some(&(club, _, ref nation, tier)) = pick else { break };
             *used.entry(club).or_default() += 1;
-            let mut p = factory.player_in(nation, &mut rng, next, tier, pos, ability, age, Some(club), age <= 18);
-            if age > 18 {
+            let mut p = factory.player_in(nation, &mut rng, next, tier, pos, ability, age, Some(club), !senior && age <= 18);
+            if !senior && age > 18 {
                 p.squad = if tier <= 3 { crate::model::SquadRole::Reserve } else { crate::model::SquadRole::Senior };
             }
             naturalise(pack, def, &mut rng, &mut p.person, &mut p.appearance);

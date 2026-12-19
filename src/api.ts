@@ -131,6 +131,7 @@ export const api = {
   careerHeader: () => invoke<CareerHeader>("career_header"),
   advance: () => invoke<Advanced>("advance"),
   playMatch: (watch: boolean) => invoke<WirePlayed>("play_match", { watch }).then(decodePlayed),
+  playIntlMatch: (watch: boolean) => invoke<WirePlayed>("play_intl_match", { watch }).then(decodePlayed),
   lastMatch: () => invoke<WirePlayed | null>("last_match").then(m => m && decodePlayed(m)),
   matchStart: () => invoke<LiveStart>("match_start"),
   matchStep: (seconds: number) => invoke<WireTrack<LiveChunk>>("match_step", { seconds }).then(decodeTrack<LiveChunk>),

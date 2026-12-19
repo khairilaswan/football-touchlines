@@ -13,6 +13,7 @@ import SideMenu from "../../ui/SideMenu";
 import GoTo, { type GoToEntry, useRecentScreens } from "../../ui/GoTo";
 import { ProspectDialog } from "./market";
 import PreMatch from "./PreMatch";
+import IntlPreMatch from "./IntlPreMatch";
 import MatchScreen from "./MatchScreen";
 import AiSettings from "../AiSettings";
 import PortraitSettings from "../PortraitSettings";
@@ -90,6 +91,7 @@ export type Tab = "home" | "location" | "team_overview" | "academy_overview" | "
 
 type Overlay =
   | { kind: "prematch" }
+  | { kind: "intl_prematch"; fixture: number }
   | { kind: "match"; played: PlayedMatch; watch: boolean; saved?: SavedMatchInfo }
   | { kind: "live"; start: LiveStart }
   | { kind: "season_end"; year: number }
@@ -309,6 +311,7 @@ export default function CareerScreen({
   /** What happens after a day ends (or the game stops for something). */
   const afterDay = (stop: Stop, h: CareerHeader) => {
     if (stop.kind === "match_day") setOverlay({ kind: "prematch" });
+    else if (stop.kind === "intl_match_day") setOverlay({ kind: "intl_prematch", fixture: stop.fixture_id });
     else if (stop.kind === "season_end") setOverlay({ kind: "season_end", year: stop.year });
     else if (stop.kind === "week") {
       if (h.decisions > 0) setTab("job");
@@ -462,6 +465,31 @@ export default function CareerScreen({
       }
       const played = await api.playMatch(false);
       setOverlay({ kind: "match", played, watch: false });
+      await reload();
+    });
+
+  // The national team's match: played with the full engine, then shown in
+  // the match viewer as a finished match (no club-only tools).
+  const playIntl = (watch: boolean) =>
+    guard(watch ? "Loading match…" : "Playing…", async () => {
+      const played = await api.playIntlMatch(watch);
+      const info: SavedMatchInfo = {
+        id: `intl-${played.fixture.id}`,
+        title: `${played.home.name} v ${played.away.name}`,
+        date: played.fixture.date,
+        fixture_id: played.fixture.id,
+        competition: played.fixture.round_name,
+        round: played.fixture.round_name,
+        home: played.home.name,
+        away: played.away.name,
+        home_id: 0,
+        away_id: 0,
+        home_goals: played.outcome.home_goals,
+        away_goals: played.outcome.away_goals,
+        has_replay: watch,
+        bytes: 0,
+      };
+      setOverlay({ kind: "match", played, watch, saved: info });
       await reload();
     });
 
@@ -1592,6 +1620,19 @@ export default function CareerScreen({
                 }
               : undefined
           }
+        />
+      )}
+
+      {overlay?.kind === "intl_prematch" && (
+        <IntlPreMatch
+          fixture={overlay.fixture}
+          busy={busy}
+          onPlay={playIntl}
+          onSquad={() => {
+            setOverlay(null);
+            setTab("page:international");
+          }}
+          onClose={() => setOverlay(null)}
         />
       )}
 

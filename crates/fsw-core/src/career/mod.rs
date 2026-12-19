@@ -632,6 +632,11 @@ pub enum Stop {
     MatchDay {
         fixture_id: u32,
     },
+    /// The national team the player coaches plays today; call
+    /// [`intl::job::play_match`].
+    IntlMatchDay {
+        fixture_id: u32,
+    },
     /// A season finished and the next one is set up.
     SeasonEnd {
         year: i32,
@@ -1379,6 +1384,9 @@ pub fn advance(world: &mut World, career: &mut Career, pack: &Pack) -> Stop {
                 return Stop::MatchDay { fixture_id: f.id };
             }
         }
+        if let Some(id) = intl::job::match_today(career) {
+            return Stop::IntlMatchDay { fixture_id: id };
+        }
         if schedule::stop_today(career) {
             return Stop::Week { date: career.date };
         }
@@ -1414,6 +1422,9 @@ pub fn advance_day(world: &mut World, career: &mut Career, pack: &Pack) -> Stop 
         if roles::follows_matches(career) {
             return Stop::MatchDay { fixture_id: f.id };
         }
+    }
+    if let Some(id) = intl::job::match_today(career) {
+        return Stop::IntlMatchDay { fixture_id: id };
     }
     let rolled = end_day(world, career, pack);
     if career.sacked {

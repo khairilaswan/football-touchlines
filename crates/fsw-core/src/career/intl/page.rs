@@ -83,6 +83,7 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
         tab("players", "My players", my_players(world, career)),
         tab("competitions", "Competitions", competitions(world, intl, edition)),
         tab("nation", "National teams", nation_tab(world, career, nation)),
+        tab("job", if intl.job.is_some() { "My national team" } else { "National jobs" }, job_tab(world, career)),
         tab("ranking", "World ranking", ranking(world, intl)),
     ];
     if let Some(t) = tabs.iter_mut().find(|t| t.key == "players") {
@@ -93,6 +94,8 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
         "nation"
     } else if !edition.is_empty() {
         "competitions"
+    } else if args.get("tab").and_then(|v| v.as_str()) == Some("job") || intl.job.is_some() {
+        "job"
     } else {
         ""
     };
@@ -331,17 +334,21 @@ fn nation_tab(world: &World, career: &Career, pick: &str) -> Vec<Block> {
     };
     let managing_this = intl.user_nation.as_deref() == Some(pick);
     if managing_this {
-        out.push(actions(
-            "Your national team role",
-            vec![act("Step down as national coach", "resign_nation").danger().confirm("Step down as national team head coach? You will keep your club job.")],
-        ));
-    } else if career.seat.at_club() && !career.sacked {
-        let label = format!("Apply to manage {}", nation_name(world, pick));
+        out.push(note("You are this nation's head coach: pick the squad and the tactic under My national team."));
+    } else if career.seat.at_club() && !career.sacked && intl.job.is_none() {
+        let vacant = intl.vacant.contains_key(pick) || coach(world, pick).is_none();
+        let label = if vacant { format!("Apply to manage {}", nation_name(world, pick)) } else { format!("Approach the {} FA", nation_name(world, pick)) };
+        let why = super::job::application(world, career, pick).err();
         out.push(actions(
             "International management",
             vec![act(&label, "apply_nation")
                 .arg("nation", pick)
-                .confirm("Apply to dual-manage this national team alongside your club?")],
+                .confirm(if vacant {
+                    "Apply to manage this national team alongside your club?"
+                } else {
+                    "This post has a head coach. Ask the FA to bring you in instead, alongside your club?"
+                })
+                .tip(why.unwrap_or_default())],
         ));
     }
     let team = intl.teams.get(pick).cloned().unwrap_or_default();
@@ -462,35 +469,208 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
         }
         "apply_nation" => {
             let code = args.get("nation").and_then(|v| v.as_str()).ok_or("Missing nation code.")?.to_string();
-            let nation_name = world.nations.iter().find(|n| n.code == code).map(|n| n.name.clone()).unwrap_or_else(|| code.clone());
-            let pts = career.intl.teams.get(&code).map(|t| t.points).unwrap_or(1400.0);
-            let club_rep = world.club(career.club_id).map(|c| c.reputation).unwrap_or(50);
-            let needed = if pts >= 1850.0 { 72 } else if pts >= 1650.0 { 55 } else { 35 };
-            if club_rep < needed && career.history.len() < 2 {
-                return Err(format!(
-                    "The {} FA thanked you for your interest, but wants a manager with higher standing (reputation {needed}+ or more seasons).",
-                    nation_name
-                ));
-            }
-            career.intl.user_nation = Some(code.clone());
-            crate::career::news::club_story(
-                world,
-                career,
-                crate::career::news::Category::Club,
-                &format!("Dual role: {} appoint new national team boss", nation_name),
-                &format!("The {} FA have appointed you to manage the national side alongside your club duties.", nation_name),
-                4,
-            );
-            Ok(format!("Appointed head coach of {} (dual-managing alongside your club).", nation_name))
+            super::job::appoint(world, career, &code)
         }
         "resign_nation" => {
-            if let Some(code) = career.intl.user_nation.take() {
-                let nation_name = world.nations.iter().find(|n| n.code == code).map(|n| n.name.clone()).unwrap_or(code);
-                Ok(format!("You have stepped down as head coach of {}.", nation_name))
-            } else {
-                Err("You are not currently managing a national team.".into())
-            }
+            let name = career.intl.user_nation.as_deref().map(|c| nation_name(world, c)).ok_or("You are not currently managing a national team.")?;
+            super::job::leave(world, career, "Resigned", "");
+            Ok(format!("You have stepped down as head coach of {name}."))
+        }
+        "drop" => {
+            let id = pages::arg_id(args, "player")?;
+            let name = world.player(id).map(|p| p.person.full_name()).unwrap_or_default();
+            super::job::drop_player(world, career, id, false)?;
+            Ok(format!("{name} is left out of the squad."))
+        }
+        "callup" => {
+            let id = pages::arg_id(args, "player")?;
+            super::job::call_up(world, career, id)
+        }
+        "national_tactic" => {
+            let formation = pages::arg_str(args, "formation")?.to_string();
+            let style = pages::arg_str(args, "style")?.to_string();
+            super::job::set_tactic(career, &formation, &style)
+        }
+        "national_club_tactic" => super::job::copy_club_tactic(career),
+        "national_delegate" => {
+            let on = args.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+            super::job::set_delegate(career, on)
         }
         _ => Err("Unknown command.".into()),
     }
+}
+
+// ------------------------------------------------------------ the job
+
+fn job_tab(world: &World, career: &Career) -> Vec<Block> {
+    use super::job::{self, LEVELS};
+    let intl = &career.intl;
+    let today = career.date;
+    let mut out = Vec::new();
+    let Some(j) = intl.job.as_ref() else {
+        out.push(note("National head coaches leave after tournaments, and their posts fall vacant for a few weeks. Apply for an open post below, or approach an FA from its page under National teams (it would let its head coach go only for a manager of real standing). You keep your club job."));
+        let rows: Vec<Row> = job::vacancies(career)
+            .into_iter()
+            .map(|(code, since)| {
+                let why = job::application(world, career, &code).err();
+                row(vec![
+                    ncell(world, &code),
+                    cell(intl.rank_of(&code).to_string()),
+                    cell(day(since)),
+                    cell(format!("{}+", job::wanted_for(intl, &code))),
+                ])
+                .act(act("Apply", "apply_nation").arg("nation", code.clone()).confirm("Apply to manage this national team alongside your club?").off(why))
+            })
+            .collect();
+        out.push(ptable("Vacant national posts", &["Team", "Ranking", "Vacant since", "Reputation wanted"], rows, "No national post is vacant at the moment."));
+        past_jobs(world, intl, &mut out);
+        coach_news(intl, &mut out);
+        return out;
+    };
+    let code = j.nation.as_str();
+    let name = nation_name(world, code);
+    let team = intl.teams.get(code).cloned().unwrap_or_default();
+    out.push(facts(
+        &format!("Head coach of {name}"),
+        vec![
+            fact("Since", day(j.since)),
+            fact("Contract until", day(j.until)),
+            fact("The FA's view", format!("{} ({:.0} of 100)", job::confidence_word(j.confidence), j.confidence)).tone(if j.confidence >= 45.0 {
+                "good"
+            } else if j.confidence >= 30.0 {
+                "warn"
+            } else {
+                "bad"
+            }),
+            fact("Your record", format!("Played {}, won {}, drawn {}, lost {}", j.played, j.won, j.drawn, j.lost)),
+            fact("World ranking", format!("{} ({} points)", intl.rank_of(code), team.points.round() as i32)),
+            fact("Matches", if j.delegate { "Your assistant takes them" } else { "You take them" }),
+        ],
+    ));
+    out.push(pages::meter("FA confidence", j.confidence, job::confidence_word(j.confidence)));
+    out.push(actions(
+        "",
+        vec![
+            if j.delegate {
+                act("Take the matches yourself", "national_delegate").arg("on", false)
+            } else {
+                act("Let the assistant take the matches", "national_delegate").arg("on", true)
+            },
+            act(&format!("Show {name}"), "show").arg("nation", code),
+            act("Step down", "resign_nation").danger().confirm("Step down as national team head coach? You keep your club job."),
+        ],
+    ));
+    // The squad.
+    let open = job::squad_open(career);
+    let squad: Vec<&crate::model::Player> = team.squad.iter().filter_map(|id| world.player(*id)).collect();
+    let named = team.squad_for.is_some_and(|u| u >= today) && !squad.is_empty();
+    if let Some((from, until, size)) = open {
+        out.push(note(format!(
+            "Your assistant named this squad. Change it until the players meet up on {}: up to {size} players, at least 18 and two goalkeepers. They are away from {} to {}.",
+            day(from),
+            day(from),
+            day(until)
+        )));
+    } else if named {
+        out.push(note("The squad has met up: only an injury changes it now (the doctor sends injured players home and your assistant calls up a replacement)."));
+    } else {
+        let next = [today.year, today.year + 1].iter().flat_map(|y| super::windows_of(*y)).map(|w| w[0].add_days(-play::ANNOUNCE)).find(|d| *d >= today);
+        out.push(note(match next {
+            Some(d) => format!("No squad named. Your assistant names the next one on {} (sixteen days before a tournament), and you can change it until the players meet up.", day(d)),
+            None => "No squad named.".to_string(),
+        }));
+    }
+    if named {
+        let rows: Vec<Row> = squad
+            .iter()
+            .map(|p| {
+                let s = career.players.get(&p.id);
+                let fit = s.map(|s| s.injury_days).unwrap_or(0);
+                let club = p.club_id.map(|c| pages::ccell(world, c)).unwrap_or_else(|| cell("Free agent"));
+                let mut r = row(vec![
+                    cell(format!("{:?}", p.position)),
+                    pcell(world, p.id),
+                    cell(world.age(&p.person).to_string()),
+                    club,
+                    cell(p.caps.to_string()),
+                    cell(p.record.international_goals.to_string()),
+                    if fit > 0 { cell(format!("Injured ({fit} days)")).tone("bad") } else { cell("Fit") },
+                ]);
+                if open.is_some() {
+                    r = r.act(act("Leave out", "drop").arg("player", p.id));
+                }
+                r
+            })
+            .collect();
+        out.push(ptable(&format!("Squad ({})", squad.len()), &["Pos", "Player", "Age", "Club", "Caps", "Goals", "Fitness"], rows, ""));
+    }
+    if open.is_some() {
+        let opts: Vec<(String, String)> = job::candidates(world, career)
+            .into_iter()
+            .filter_map(|id| world.player(id))
+            .map(|p| {
+                let club = p.club_id.and_then(|c| world.club(c)).map(|c| c.short_name.clone()).unwrap_or_default();
+                (p.id.to_string(), format!("{:?} {} ({}, {}, {} caps)", p.position, p.person.full_name(), world.age(&p.person), club, p.caps))
+            })
+            .collect();
+        if let Some(first) = opts.first().map(|o| o.0.clone()) {
+            out.push(actions("Call up a player", vec![act("Call up", "callup").input(select("player", "Player", opts, &first)).primary()]));
+        }
+    }
+    // The tactic.
+    let t = j.tactic_or_default();
+    let style = t.style.clone().unwrap_or_else(|| "Your own".into());
+    let forms: Vec<(String, String)> = crate::tactics::FORMATIONS.iter().map(|f| (f.to_string(), f.to_string())).collect();
+    let styles: Vec<(String, String)> = crate::tactics::styles::styles().iter().map(|s| (s.name.to_string(), s.name.to_string())).collect();
+    out.push(facts("National team tactic", vec![fact("Formation", t.formation.clone()), fact("Style", style.clone())]));
+    out.push(actions(
+        "",
+        vec![
+            act("Set tactic", "national_tactic")
+                .input(select("formation", "Formation", forms, &t.formation))
+                .input(select("style", "Playing style", styles, &style))
+                .primary(),
+            act("Use my club's tactic", "national_club_tactic").tip("The national team plays the formation, instructions and roles your club plays."),
+        ],
+    ));
+    out.push(note("The best eleven of the squad on the day start, picked for the formation; your assistant makes the substitutions."));
+    // Targets and verdicts.
+    let rows: Vec<Row> = j
+        .targets
+        .iter()
+        .rev()
+        .map(|t| {
+            let ed = intl.edition(&t.edition).map(|e| e.name.clone()).unwrap_or_else(|| t.edition.clone());
+            let got = t.reached.map(|r| LEVELS[usize::from(r)].to_string()).unwrap_or_else(|| "To come".into());
+            row(vec![cell(ed), cell(LEVELS[usize::from(t.aim)]), cell(got)])
+        })
+        .collect();
+    out.push(ptable("The FA's targets", &["Tournament", "Target", "Reached"], rows, "The FA set a target when a tournament's groups are drawn."));
+    let rows: Vec<Row> = j.verdicts.iter().rev().take(10).map(|(d, v)| row(vec![cell(day(*d)), cell(v.clone())])).collect();
+    out.push(ptable("The FA's verdicts", &["Date", "Verdict"], rows, ""));
+    let mut upcoming: Vec<&IntlFixture> = intl.fixtures.iter().filter(|f| (f.home == code || f.away == code) && f.result.is_none()).collect();
+    upcoming.sort_by_key(|f| f.date);
+    upcoming.truncate(8);
+    out.push(fixtures_table(world, intl, "Coming up", &upcoming, true, "Nothing scheduled yet."));
+    past_jobs(world, intl, &mut out);
+    coach_news(intl, &mut out);
+    out
+}
+
+fn past_jobs(world: &World, intl: &Intl, out: &mut Vec<Block>) {
+    if intl.past.is_empty() {
+        return;
+    }
+    let rows: Vec<Row> = intl
+        .past
+        .iter()
+        .rev()
+        .map(|p| row(vec![ncell(world, &p.nation), cell(format!("{} to {}", day(p.from), day(p.to))), cell(p.ended.clone()), cell(format!("{}-{}-{}", p.won, p.drawn, p.lost))]))
+        .collect();
+    out.push(ptable("Your national jobs", &["Team", "When", "How it ended", "W-D-L"], rows, ""));
+}
+
+fn coach_news(intl: &Intl, out: &mut Vec<Block>) {
+    let rows: Vec<Row> = intl.coach_news.iter().rev().take(15).map(|(d, t)| row(vec![cell(day(*d)), cell(t.clone())])).collect();
+    out.push(ptable("Head coaches coming and going", &["Date", "News"], rows, "No changes yet."));
 }

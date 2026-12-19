@@ -335,6 +335,7 @@ export interface CareerHeader {
 
 export type Stop =
   | { kind: "match_day"; fixture_id: number }
+  | { kind: "intl_match_day"; fixture_id: number }
   | { kind: "season_end"; year: number }
   | { kind: "sacked" }
   | { kind: "week"; date: string };

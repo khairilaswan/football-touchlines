@@ -247,6 +247,24 @@ pub fn announce(world: &mut World, career: &mut Career) {
             t.squad_for = Some(until);
         }
     }
+    // The player's own national team: the assistant's squad, to change.
+    if let Some(code) = career.intl.job.as_ref().map(|j| j.nation.clone()) {
+        let named = career.intl.away.iter().filter(|(_, a)| a.2 == code && a.0 > today).map(|(_, a)| a.0).min();
+        if let (Some(from), true) = (named, career.intl.teams.get(&code).is_some_and(|t| t.squad_for.is_some_and(|u| u >= today) && !t.squad.is_empty())) {
+            if !career.intl.done.contains(&format!("squad-note:{code}:{from}")) {
+                career.intl.done.push(format!("squad-note:{code}:{from}"));
+                let n = career.intl.teams.get(&code).map(|t| t.squad.len()).unwrap_or(0);
+                career.message(
+                    "Assistant coach",
+                    "The national squad",
+                    format!(
+                        "I have drawn up a squad of {n} for {}. Change it on the International page, under My national team, until the players meet up on {from}. Set the tactic there too.",
+                        nation_name(world, &code)
+                    ),
+                );
+            }
+        }
+    }
     if career.seat.at_club() && !ours.is_empty() {
         career.message(
             "Club secretary",
@@ -436,7 +454,7 @@ pub(crate) fn apply(world: &mut World, career: &mut Career, i: usize, home: &Tea
         }
         _ => 0.5,
     };
-    super::job::on_result(&mut career.intl, &f.home, &f.away, w, we, f.weight, (outcome.home_goals, outcome.away_goals));
+    super::job::on_result(&mut career.intl, &f.home, &f.away, (w, w_away), we, f.weight, (outcome.home_goals, outcome.away_goals));
     let imp = f32::from(f.weight.max(5));
     // A knockout loser keeps his points (as the real ranking).
     let dh = imp * (w - we);
