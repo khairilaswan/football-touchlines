@@ -125,7 +125,9 @@ fn sensitive_people_are_swept_up_more_than_steady_ones() {
 fn states_start_reach_the_sheet_and_stay_hidden_until_found_out() {
     let (mut world, mut c, pack) = setup(5151);
     let club = c.club_id;
-    let p = world.squad(club).find(|p| p.position != fsw_core::model::Position::GK).unwrap().clone();
+    // A regular starter, so that he plays the match the state is for.
+    let first = fsw_core::career::sheets::build_sheet(&world, &c, club, false).starters.iter().find(|m| m.natural_position != fsw_core::model::Position::GK).unwrap().id;
+    let p = world.player(first).unwrap().clone();
     // A hangover nobody told the manager about.
     assert!(cpds::put(&world, &mut c, &p, Kind::Hungover, 1.0, "out late the night before", None));
     let view = cpds::view::player(&world, &c, p.id).unwrap();
