@@ -791,7 +791,7 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
 pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result<(String, String, Vec<SuggestedReply>), String> {
     let conv = career.talk.conversations.iter().find(|c| c.id == id).ok_or("Conversation not found.")?;
     let fallback = build_suggestions(world, career, conv);
-    let system = "You suggest 3 short, natural replies a football manager could say next. Return ONLY a JSON array of 3 objects, each with \"tone\" (one of \"calm\", \"encouraging\", \"assertive\", \"cautious\", \"passionate\") and \"text\" (1 concise sentence, no quotes around the whole sentence).".to_string();
+    let system = "You suggest 3 short, natural replies a football manager could say next. Stay strictly grounded in the club context and recent lines — never invent players, injuries, training sessions on a rest day, or loan recalls. Return ONLY a JSON array of 3 objects, each with \"tone\" (one of \"calm\", \"encouraging\", \"assertive\", \"cautious\", \"passionate\") and \"text\" (1 concise sentence, no quotes around the whole sentence).".to_string();
     let recent: Vec<String> = conv
         .turns
         .iter()
@@ -800,8 +800,18 @@ pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result
         .rev()
         .map(|t| format!("{}: {}", if t.user { "Manager" } else { t.speaker.as_deref().unwrap_or(&conv.with_name) }, t.text))
         .collect();
+    let mut ctx_bits = vec![super::whereabouts::now_clock_line(world, career)];
+    if super::today_fixture(career).is_none()
+        && super::whereabouts::is_squad_rest_day(&crate::career::training::day_plan(world, career, career.date))
+    {
+        ctx_bits.push("Today is a squad rest day (no team training).".into());
+    }
+    if let Some(m) = super::relative_match_line(world, career) {
+        ctx_bits.push(m);
+    }
     let user = format!(
-        "Conversation with {} ({:?}).\nRecent lines:\n{}\n\nSuggest 3 distinct manager replies with varied tones as a JSON array.",
+        "Context: {}\nConversation with {} ({:?}).\nRecent lines:\n{}\n\nSuggest 3 distinct manager replies with varied tones as a JSON array.",
+        ctx_bits.join(" "),
         conv.with_name,
         conv.kind,
         recent.join("\n")

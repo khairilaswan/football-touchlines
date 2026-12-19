@@ -382,7 +382,7 @@ pub async fn phone_send_kickchat(
                     let ctx = request_context(&req);
                     let mut grounded = ground_text(&state, &ctx, &cleaned).trim().to_string();
                     let temporal_fix = with_career(&state, |w, c, _| {
-                        Ok(grounding::temporal_match_issue(w, c, &ctx, &grounded))
+                        Ok(grounding::temporal_match_issue_plain(w, c, &ctx, &grounded))
                     })
                     .ok()
                     .flatten();
@@ -422,8 +422,32 @@ pub async fn phone_send_kickchat(
         Some(KickChatAiPlan::Group { targets, req }) => {
             if let Ok(comp) = ai::ask(&ai, &req).await {
                 let stripped = model_text::strip_thinking(&comp.text);
-                let ctx = request_context(&req);
-                if let Some(parsed) = model_text::find_json::<GroupRepliesJson>(&stripped, |g| !g.replies.is_empty()) {
+                let mut ctx = request_context(&req);
+                let mut parsed_opt = model_text::find_json::<GroupRepliesJson>(&stripped, |g| !g.replies.is_empty());
+                if let Some(parsed) = &parsed_opt {
+                    let combined: String = parsed.replies.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
+                    let temporal_fix = with_career(&state, |w, c, _| {
+                        Ok(grounding::temporal_match_issue(w, c, &ctx, &combined))
+                    })
+                    .ok()
+                    .flatten();
+                    if let Some(correction) = temporal_fix {
+                        let retry_req = Request {
+                            system: format!("{}\n{}", req.system, correction),
+                            history: req.history.clone(),
+                            user: req.user.clone(),
+                            big: req.big,
+                        };
+                        if let Ok(retry_comp) = ai::ask(&ai, &retry_req).await {
+                            let retry_stripped = model_text::strip_thinking(&retry_comp.text);
+                            if let Some(retry_parsed) = model_text::find_json::<GroupRepliesJson>(&retry_stripped, |g| !g.replies.is_empty()) {
+                                ctx = request_context(&retry_req);
+                                parsed_opt = Some(retry_parsed);
+                            }
+                        }
+                    }
+                }
+                if let Some(parsed) = parsed_opt {
                     let mut used_indices = std::collections::HashSet::<usize>::new();
                     let mut accepted_texts: Vec<String> = Vec::new();
                     let mut updates: Vec<(u32, String)> = Vec::new();
@@ -578,7 +602,7 @@ pub async fn phone_create_group(
         let info = if ai_enabled {
             out.thread.as_ref().and_then(|tv| {
                 let msg = tv.messages.iter().rev().find(|m| !m.system)?;
-                let brief = talk::role_brief::build(w, c, msg.from);
+                let brief = talk::role_brief::build_focused(w, c, msg.from, talk::role_brief::BriefFocus::casual());
                 let world_ctx = if brief.insider { club_snapshot(w, c) } else { format!("Date: {}.", c.date) };
                 let req = Request {
                     system: format!(
@@ -653,7 +677,7 @@ pub async fn phone_ask_contact(
                 if reply_msg.from == Who::User {
                     return None;
                 }
-                let brief = talk::role_brief::build(w, c, via);
+                let brief = talk::role_brief::build_focused(w, c, via, talk::role_brief::BriefFocus::casual());
                 let world_ctx = if brief.insider { club_snapshot(w, c) } else { format!("Date: {}.", c.date) };
                 let target_name = talk::name(w, c, target);
                 let outcome_guidance = match out.outcome {

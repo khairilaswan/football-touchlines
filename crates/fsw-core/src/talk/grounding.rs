@@ -854,203 +854,10 @@ pub fn matchday_issue(world: &World, career: &Career, context: &str, reply: &str
     temporal_match_issue(world, career, context, reply)
 }
 
-/// Generalised temporal & home/away fixture grounding check across ALL days
-/// (matchday, pre-match day, and multi-day build-up).
+/// Generalised temporal, venue, friendly-framing, rest-day, and loan-recall
+/// grounding check for JSON-formatted replies (face-to-face, phone, group chat).
 pub fn temporal_match_issue(world: &World, career: &Career, context: &str, reply: &str) -> Option<String> {
-    if !checking() || reply.trim().is_empty() {
-        return None;
-    }
-    // Skip if a club match was already played today (replies may legitimately talk about "today's match").
-    if super::today_fixture(career).is_some_and(|f| f.result.is_some()) {
-        return None;
-    }
-    let f = career.next_fixture()?;
-    let days = career.date.days_until(f.date);
-    if days < 0 || days > 14 {
-        return None;
-    }
-
-    let club = career.club_id;
-    let opp_id = if f.home == club { f.away } else { f.home };
-    let opp_club = world.club(opp_id);
-    let opp_name = opp_club.map(|c| c.name.as_str()).unwrap_or("the opposition");
-    let opp_short = opp_club.map(|c| c.short_name.as_str()).unwrap_or(opp_name);
-    let opp_low = opp_name.to_lowercase();
-    let opp_short_low = opp_short.to_lowercase();
-
-    // Only apply when the prompt actually concerns the club's upcoming/today fixture.
-    let ctx_low = context.to_lowercase();
-    if !ctx_low.contains("matchday today")
-        && !ctx_low.contains("next match (")
-        && !ctx_low.contains(&opp_low)
-        && !ctx_low.contains(&opp_short_low)
-    {
-        return None;
-    }
-
-    let low = reply.to_lowercase().replace('’', "'");
-    let venue = world
-        .club(f.home)
-        .and_then(|c| world.stadium(c.stadium_id))
-        .map(|s| s.name.clone())
-        .unwrap_or_else(|| "the stadium".into());
-    let ko = crate::career::tv::clock(f.ko());
-    let date_label = super::date_with_weekday(f.date);
-
-    let mut problems: Vec<String> = Vec::new();
-
-    let match_tomorrow_phrases = [
-        "tomorrow's match",
-        "tomorrow's game",
-        "tomorrow's fixture",
-        "tomorrow's clash",
-        "tomorrow's trip",
-        "tomorrow's kick-off",
-        "tomorrow's kickoff",
-        "match tomorrow",
-        "game tomorrow",
-        "fixture tomorrow",
-        "clash tomorrow",
-        "play tomorrow",
-        "playing tomorrow",
-        "kick-off tomorrow",
-        "kickoff tomorrow",
-        "trip tomorrow",
-        "ready for tomorrow",
-        "ahead of tomorrow",
-        "for tomorrow",
-    ];
-    let match_today_phrases = [
-        "today's match",
-        "today's game",
-        "today's fixture",
-        "today's clash",
-        "today's kick-off",
-        "today's kickoff",
-        "match today",
-        "game today",
-        "fixture today",
-        "clash today",
-        "play today",
-        "playing today",
-        "kick-off today",
-        "kickoff today",
-        "kick-off tonight",
-        "kickoff tonight",
-        "match tonight",
-        "game tonight",
-        "matchday today",
-    ];
-
-    let mentions_match_word = [
-        "match", "game", "fixture", "clash", "kick-off", "kickoff", "trip", "marking", "lineup", "line-up", "tactic", "pressing",
-    ]
-    .iter()
-    .any(|w| contains_word(&low, w))
-        || contains_word(&low, &opp_low)
-        || contains_word(&low, &opp_short_low);
-
-    if days == 0 {
-        // 1a. On matchday: forbid calling today's match "tomorrow".
-        if contains_word(&low, "tomorrow") || contains_word(&low, "tomorrow's") {
-            let explicitly_post_match_recovery = (contains_word(&low, "today") || contains_word(&low, "tonight"))
-                && (contains_word(&low, "recovery") || contains_word(&low, "rest") || contains_word(&low, "training"))
-                && !match_tomorrow_phrases.iter().any(|p| low.contains(p));
-            let explicit_match_tomorrow = match_tomorrow_phrases.iter().any(|p| low.contains(p))
-                || low.contains(&format!("{opp_low} tomorrow"))
-                || low.contains(&format!("{opp_short_low} tomorrow"))
-                || low.contains(&format!("tomorrow against {opp_low}"))
-                || low.contains(&format!("tomorrow against {opp_short_low}"))
-                || low.contains(&format!("tomorrow's trip to {opp_low}"))
-                || low.contains(&format!("tomorrow's trip to {opp_short_low}"));
-
-            if explicit_match_tomorrow || (mentions_match_word && !explicitly_post_match_recovery) {
-                problems.push(format!(
-                    "You referred to today's match as 'tomorrow', which is WRONG. Today IS matchday — kick-off against {opp_name} is TODAY at {ko}."
-                ));
-            }
-        }
-    } else if days == 1 {
-        // 1b. Pre-match day: forbid calling tomorrow's match "today".
-        let said_match_today = match_today_phrases.iter().any(|p| low.contains(p))
-            || low.contains(&format!("{opp_low} today"))
-            || low.contains(&format!("{opp_short_low} today"))
-            || low.contains(&format!("today against {opp_low}"))
-            || low.contains(&format!("today against {opp_short_low}"));
-        if said_match_today {
-            problems.push(format!(
-                "You referred to the {opp_name} match as 'today', which is WRONG. The match against {opp_name} is TOMORROW ({date_label}, kick-off {ko}), NOT today."
-            ));
-        }
-    } else {
-        // 1c. Match is in 2+ days: forbid calling it "today" or "tomorrow".
-        let said_match_today = match_today_phrases.iter().any(|p| low.contains(p))
-            || low.contains(&format!("{opp_low} today"))
-            || low.contains(&format!("{opp_short_low} today"));
-        let said_match_tomorrow = match_tomorrow_phrases.iter().any(|p| p != &"for tomorrow" && low.contains(p))
-            || low.contains(&format!("{opp_low} tomorrow"))
-            || low.contains(&format!("{opp_short_low} tomorrow"))
-            || low.contains(&format!("tomorrow against {opp_low}"))
-            || low.contains(&format!("tomorrow against {opp_short_low}"));
-        if said_match_today || said_match_tomorrow {
-            problems.push(format!(
-                "You got the match date WRONG. The next match against {opp_name} is in {days} days ({date_label}, kick-off {ko}) — NOT today and NOT tomorrow."
-            ));
-        }
-    }
-
-    // 2. Venue check (HOME vs AWAY) whenever the reply explicitly talks about the upcoming match/opponent.
-    if !f.neutral && mentions_match_word {
-        let day_desc = match days {
-            0 => "Today's match".to_string(),
-            1 => "Tomorrow's match".to_string(),
-            d => format!("The upcoming match in {d} days ({date_label})"),
-        };
-        if f.home == club {
-            let away_phrases = [
-                format!("trip to {opp_low}"),
-                format!("trip to {opp_short_low}"),
-                format!("away at {opp_low}"),
-                format!("away at {opp_short_low}"),
-                format!("away to {opp_low}"),
-                format!("away to {opp_short_low}"),
-                format!("travelling to {opp_low}"),
-                format!("traveling to {opp_low}"),
-                format!("travelling up to {opp_low}"),
-                format!("traveling up to {opp_low}"),
-                "away trip".into(),
-                "away game".into(),
-                "away match".into(),
-            ];
-            let opp_stadium = opp_club
-                .and_then(|c| world.stadium(c.stadium_id))
-                .map(|s| s.name.to_lowercase())
-                .filter(|s| !s.is_empty());
-            let wrong_venue = away_phrases.iter().any(|p| low.contains(p))
-                || opp_stadium.as_deref().is_some_and(|st| low.contains(&format!("at {st}")));
-            if wrong_venue {
-                problems.push(format!(
-                    "You called the {opp_name} match an away trip, which is WRONG. {day_desc} against {opp_name} is at HOME at {venue} — we are NOT travelling away."
-                ));
-            }
-        } else if f.away == club {
-            let own_stadium = world
-                .club(club)
-                .and_then(|c| world.stadium(c.stadium_id))
-                .map(|s| s.name.to_lowercase())
-                .filter(|s| !s.is_empty());
-            let wrong_venue = low.contains("home game")
-                || low.contains("home match")
-                || low.contains("playing at home")
-                || own_stadium.as_deref().is_some_and(|st| low.contains(&format!("at {st}")));
-            if wrong_venue {
-                problems.push(format!(
-                    "You called the {opp_name} match a home match, which is WRONG. {day_desc} against {opp_name} is AWAY at {venue}."
-                ));
-            }
-        }
-    }
-
+    let problems = detect_context_issues(world, career, context, reply);
     if problems.is_empty() {
         None
     } else {
@@ -1059,6 +866,315 @@ pub fn temporal_match_issue(world: &World, career: &Career, context: &str, reply
             problems.join(" ")
         ))
     }
+}
+
+/// Same grounding checks as [`temporal_match_issue`], formatted for plain-text
+/// replies (KickChat DMs and Quick Words) so retries never ask for JSON.
+pub fn temporal_match_issue_plain(world: &World, career: &Career, context: &str, reply: &str) -> Option<String> {
+    let problems = detect_context_issues(world, career, context, reply);
+    if problems.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "{} Reply again in 1-2 short plain-text sentences (no JSON, no quotes), fixing the mistake naturally.",
+            problems.join(" ")
+        ))
+    }
+}
+
+fn detect_context_issues(world: &World, career: &Career, context: &str, reply: &str) -> Vec<String> {
+    if !checking() || reply.trim().is_empty() {
+        return Vec::new();
+    }
+
+    let club = career.club_id;
+    let ctx_low = context.to_lowercase();
+    let low = reply.to_lowercase().replace('’', "'");
+    let mut problems: Vec<String> = Vec::new();
+
+    // 1–3. Upcoming / today's fixture checks (skipped if today's match is already finished).
+    if !super::today_fixture(career).is_some_and(|f| f.result.is_some()) {
+        if let Some(f) = career.next_fixture() {
+            let days = career.date.days_until(f.date);
+            if (0..=14).contains(&days) {
+                let opp_id = if f.home == club { f.away } else { f.home };
+                let opp_club = world.club(opp_id);
+                let opp_name = opp_club.map(|c| c.name.as_str()).unwrap_or("the opposition");
+                let opp_short = opp_club.map(|c| c.short_name.as_str()).unwrap_or(opp_name);
+                let opp_low = opp_name.to_lowercase();
+                let opp_short_low = opp_short.to_lowercase();
+
+                if ctx_low.contains("matchday today")
+                    || ctx_low.contains("next match (")
+                    || ctx_low.contains(&opp_low)
+                    || ctx_low.contains(&opp_short_low)
+                {
+                    let venue = world
+                        .club(f.home)
+                        .and_then(|c| world.stadium(c.stadium_id))
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| "the stadium".into());
+                    let ko = crate::career::tv::clock(f.ko());
+                    let date_label = super::date_with_weekday(f.date);
+
+                    let match_tomorrow_phrases = [
+                        "tomorrow's match",
+                        "tomorrow's game",
+                        "tomorrow's fixture",
+                        "tomorrow's clash",
+                        "tomorrow's trip",
+                        "tomorrow's kick-off",
+                        "tomorrow's kickoff",
+                        "match tomorrow",
+                        "game tomorrow",
+                        "fixture tomorrow",
+                        "clash tomorrow",
+                        "play tomorrow",
+                        "playing tomorrow",
+                        "kick-off tomorrow",
+                        "kickoff tomorrow",
+                        "trip tomorrow",
+                        "ready for tomorrow",
+                        "ahead of tomorrow",
+                        "for tomorrow",
+                    ];
+                    let match_today_phrases = [
+                        "today's match",
+                        "today's game",
+                        "today's fixture",
+                        "today's clash",
+                        "today's kick-off",
+                        "today's kickoff",
+                        "match today",
+                        "game today",
+                        "fixture today",
+                        "clash today",
+                        "play today",
+                        "playing today",
+                        "kick-off today",
+                        "kickoff today",
+                        "kick-off tonight",
+                        "kickoff tonight",
+                        "match tonight",
+                        "game tonight",
+                        "matchday today",
+                    ];
+
+                    let mentions_match_word = [
+                        "match", "game", "fixture", "clash", "kick-off", "kickoff", "trip", "marking", "lineup", "line-up", "tactic", "pressing",
+                        "leg", "tie", "points",
+                    ]
+                    .iter()
+                    .any(|w| contains_word(&low, w))
+                        || contains_word(&low, &opp_low)
+                        || contains_word(&low, &opp_short_low);
+
+                    if days == 0 {
+                        // 1a. On matchday: forbid calling today's match "tomorrow".
+                        if contains_word(&low, "tomorrow") || contains_word(&low, "tomorrow's") {
+                            let explicitly_post_match_recovery = (contains_word(&low, "today") || contains_word(&low, "tonight"))
+                                && (contains_word(&low, "recovery") || contains_word(&low, "rest") || contains_word(&low, "training"))
+                                && !match_tomorrow_phrases.iter().any(|p| low.contains(p));
+                            let explicit_match_tomorrow = match_tomorrow_phrases.iter().any(|p| low.contains(p))
+                                || low.contains(&format!("{opp_low} tomorrow"))
+                                || low.contains(&format!("{opp_short_low} tomorrow"))
+                                || low.contains(&format!("tomorrow against {opp_low}"))
+                                || low.contains(&format!("tomorrow against {opp_short_low}"))
+                                || low.contains(&format!("tomorrow's trip to {opp_low}"))
+                                || low.contains(&format!("tomorrow's trip to {opp_short_low}"));
+
+                            if explicit_match_tomorrow || (mentions_match_word && !explicitly_post_match_recovery) {
+                                problems.push(format!(
+                                    "You referred to today's match as 'tomorrow', which is WRONG. Today IS matchday — kick-off against {opp_name} is TODAY at {ko}."
+                                ));
+                            }
+                        }
+                    } else if days == 1 {
+                        // 1b. Pre-match day: forbid calling tomorrow's match "today".
+                        let said_match_today = match_today_phrases.iter().any(|p| low.contains(p))
+                            || low.contains(&format!("{opp_low} today"))
+                            || low.contains(&format!("{opp_short_low} today"))
+                            || low.contains(&format!("today against {opp_low}"))
+                            || low.contains(&format!("today against {opp_short_low}"));
+                        if said_match_today {
+                            problems.push(format!(
+                                "You referred to the {opp_name} match as 'today', which is WRONG. The match against {opp_name} is TOMORROW ({date_label}, kick-off {ko}), NOT today."
+                            ));
+                        }
+                    } else {
+                        // 1c. Match is in 2+ days: forbid calling it "today" or "tomorrow".
+                        let said_match_today = match_today_phrases.iter().any(|p| low.contains(p))
+                            || low.contains(&format!("{opp_low} today"))
+                            || low.contains(&format!("{opp_short_low} today"));
+                        let said_match_tomorrow = match_tomorrow_phrases.iter().any(|p| p != &"for tomorrow" && low.contains(p))
+                            || low.contains(&format!("{opp_low} tomorrow"))
+                            || low.contains(&format!("{opp_short_low} tomorrow"))
+                            || low.contains(&format!("tomorrow against {opp_low}"))
+                            || low.contains(&format!("tomorrow against {opp_short_low}"));
+                        if said_match_today || said_match_tomorrow {
+                            problems.push(format!(
+                                "You got the match date WRONG. The next match against {opp_name} is in {days} days ({date_label}, kick-off {ko}) — NOT today and NOT tomorrow."
+                            ));
+                        }
+                    }
+
+                    // 2. Venue check (HOME vs AWAY) whenever the reply explicitly talks about the upcoming match/opponent.
+                    if !f.neutral && mentions_match_word {
+                        let day_desc = match days {
+                            0 => "Today's match".to_string(),
+                            1 => "Tomorrow's match".to_string(),
+                            d => format!("The upcoming match in {d} days ({date_label})"),
+                        };
+                        if f.home == club {
+                            let away_phrases = [
+                                format!("trip to {opp_low}"),
+                                format!("trip to {opp_short_low}"),
+                                format!("away at {opp_low}"),
+                                format!("away at {opp_short_low}"),
+                                format!("away to {opp_low}"),
+                                format!("away to {opp_short_low}"),
+                                format!("travelling to {opp_low}"),
+                                format!("traveling to {opp_low}"),
+                                format!("travelling up to {opp_low}"),
+                                format!("traveling up to {opp_low}"),
+                                "away trip".into(),
+                                "away game".into(),
+                                "away match".into(),
+                            ];
+                            let opp_stadium = opp_club
+                                .and_then(|c| world.stadium(c.stadium_id))
+                                .map(|s| s.name.to_lowercase())
+                                .filter(|s| !s.is_empty());
+                            let wrong_venue = away_phrases.iter().any(|p| low.contains(p))
+                                || opp_stadium.as_deref().is_some_and(|st| low.contains(&format!("at {st}")));
+                            if wrong_venue {
+                                problems.push(format!(
+                                    "You called the {opp_name} match an away trip, which is WRONG. {day_desc} against {opp_name} is at HOME at {venue} — we are NOT travelling away."
+                                ));
+                            }
+                        } else if f.away == club {
+                            let own_stadium = world
+                                .club(club)
+                                .and_then(|c| world.stadium(c.stadium_id))
+                                .map(|s| s.name.to_lowercase())
+                                .filter(|s| !s.is_empty());
+                            let wrong_venue = low.contains("home game")
+                                || low.contains("home match")
+                                || low.contains("playing at home")
+                                || own_stadium.as_deref().is_some_and(|st| low.contains(&format!("at {st}")));
+                            if wrong_venue {
+                                problems.push(format!(
+                                    "You called the {opp_name} match a home match, which is WRONG. {day_desc} against {opp_name} is AWAY at {venue}."
+                                ));
+                            }
+                        }
+                    }
+
+                    // 3. Friendly-stakes check: forbid calling a non-competitive friendly an away leg, cup tie, or league points match.
+                    if f.kind == crate::career::FixtureKind::Friendly && mentions_match_word {
+                        let competitive_mislabels = [
+                            "away leg",
+                            "first leg",
+                            "second leg",
+                            "1st leg",
+                            "2nd leg",
+                            "cup tie",
+                            "knockout tie",
+                            "league points",
+                            "three points",
+                            "3 points",
+                            "vital points",
+                            "crucial points",
+                        ];
+                        let negated = low.contains("not a cup")
+                            || low.contains("not an away leg")
+                            || low.contains("just a friendly")
+                            || low.contains("only a friendly");
+                        if !negated && competitive_mislabels.iter().any(|p| low.contains(p)) {
+                            problems.push(format!(
+                                "You described the {opp_name} match as a competitive tie or points fixture, which is WRONG. It is a NON-COMPETITIVE FRIENDLY for fitness and rotation — never call it an away leg, cup tie, or points match."
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Rest-day training check: forbid claiming the squad is training today on a squad rest day.
+    if super::today_fixture(career).is_none()
+        && super::whereabouts::is_squad_rest_day(&crate::career::training::day_plan(world, career, career.date))
+        && (ctx_low.contains("squad rest day") || ctx_low.contains("training ground"))
+    {
+        let training_claims = [
+            "back at training",
+            "at training today",
+            "in training today",
+            "out on the training pitch",
+            "running training",
+            "running recovery",
+            "finished training",
+            "after training today",
+            "training session today",
+            "watching training",
+            "watch training",
+            "squad training today",
+        ];
+        let rest_negated = low.contains("no training")
+            || low.contains("no team training")
+            || low.contains("not training")
+            || low.contains("rest day")
+            || low.contains("day off")
+            || low.contains("squad is off")
+            || low.contains("players are off")
+            || low.contains("back tomorrow");
+        if !rest_negated && training_claims.iter().any(|p| low.contains(p)) {
+            problems.push(
+                "You claimed the squad is training today, which is WRONG. Today is a SQUAD REST DAY — there is NO team training session and the first-team squad is off."
+                    .into(),
+            );
+        }
+    }
+
+    // 5. Bogus loan-recall check: forbid inventing recall dates or plans when no loanee is eligible/scheduled for recall.
+    if !super::role_brief::has_active_recall_candidate(world, career, club)
+        && (ctx_low.contains("out on loan")
+            || ctx_low.contains("loan policy")
+            || ctx_low.contains("no urgent recalls")
+            || ctx_low.contains("director of football")
+            || ctx_low.contains("technical director")
+            || ctx_low.contains("loan manager"))
+    {
+        let recall_claims = [
+            "recall date",
+            "recall dates",
+            "recalling ",
+            "recalled ",
+            "recall them",
+            "recall him",
+            "scheduled for recall",
+            "planned recall",
+            "back in position for",
+        ];
+        let recall_negated = low.contains("no recall")
+            || low.contains("not recalling")
+            || low.contains("aren't recalling")
+            || low.contains("won't recall")
+            || low.contains("not scheduled for recall")
+            || low.contains("no plans to recall")
+            || low.contains("staying on loan")
+            || low.contains("stay on loan")
+            || low.contains("can't recall")
+            || low.contains("cannot recall");
+        if !recall_negated && recall_claims.iter().any(|p| low.contains(p)) {
+            problems.push(
+                "You claimed players on loan are being recalled or have recall dates aligned with an upcoming fixture, which is WRONG. NO loanees are scheduled for recall — they stay at their loan clubs."
+                    .into(),
+            );
+        }
+    }
+
+    problems
 }
 
 #[cfg(test)]

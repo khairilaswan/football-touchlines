@@ -620,9 +620,29 @@ pub async fn talk_suggest_replies(
     if ai.config().mode == Mode::Off {
         return Ok(fallback);
     }
+    let ctx = format!("{system}\n{user}");
     let req = Request { system, history: vec![], user, big: false };
     match ask_background(&ai, &req).await {
-        Ok(done) => Ok(chat::parse_ai_suggestions(&done.text).unwrap_or(fallback)),
+        Ok(done) => {
+            let clean = fsw_core::talk::model_text::strip_thinking(&done.text);
+            let parsed = chat::parse_ai_suggestions(&clean).unwrap_or_default();
+            let valid: Vec<chat::SuggestedReply> = parsed
+                .into_iter()
+                .filter(|s| {
+                    with_career(&state, |w, c, _| {
+                        let bad_name = fsw_core::talk::grounding::verify(w, c, &ctx, &s.text).is_err();
+                        let bad_ctx = fsw_core::talk::grounding::temporal_match_issue_plain(w, c, &ctx, &s.text).is_some();
+                        Ok(!bad_name && !bad_ctx)
+                    })
+                    .unwrap_or(true)
+                })
+                .collect();
+            if valid.is_empty() {
+                Ok(fallback)
+            } else {
+                Ok(valid)
+            }
+        }
         Err(_) => Ok(fallback),
     }
 }
@@ -686,8 +706,49 @@ pub async fn talk_quick_word(
     } else {
         let p = with_career(&state, |w, c, _| Ok(fsw_core::talk::quick::quick_word_prompt(w, c, who, &text)))?;
         let req = Request { system: p.system, history: p.history, user: p.user, big: false };
+        let clean_line = |raw: &str| -> Option<String> {
+            let stripped = fsw_core::talk::model_text::strip_thinking(raw);
+            stripped
+                .lines()
+                .map(|l| l.trim().trim_matches('"').trim_matches('\''))
+                .find(|l| !l.is_empty())
+                .map(|l| l.to_string())
+        };
         match ask_background(&ai, &req).await {
-            Ok(done) => Some(done.text.lines().next().unwrap_or("").trim().to_string()).filter(|s| !s.is_empty()),
+            Ok(done) => {
+                if let Some(mut line) = clean_line(&done.text) {
+                    let mut ctx = format!("{}\n{}", req.system, req.user);
+                    let temporal_fix = with_career(&state, |w, c, _| {
+                        Ok(fsw_core::talk::grounding::temporal_match_issue_plain(w, c, &ctx, &line))
+                    })
+                    .ok()
+                    .flatten();
+                    if let Some(correction) = temporal_fix {
+                        let retry_req = Request {
+                            system: format!("{}\n{}", req.system, correction),
+                            history: req.history.clone(),
+                            user: req.user.clone(),
+                            big: false,
+                        };
+                        if let Ok(retry_done) = ask_background(&ai, &retry_req).await {
+                            if let Some(retry_line) = clean_line(&retry_done.text) {
+                                ctx = format!("{}\n{}", retry_req.system, retry_req.user);
+                                line = retry_line;
+                            }
+                        }
+                    }
+                    let grounded = with_career(&state, |w, c, _| {
+                        Ok(match fsw_core::talk::grounding::verify(w, c, &ctx, &line) {
+                            Ok(()) => line.clone(),
+                            Err(bad) => fsw_core::talk::grounding::strip(&line, &bad).trim().to_string(),
+                        })
+                    })
+                    .unwrap_or(line);
+                    if grounded.is_empty() { None } else { Some(grounded) }
+                } else {
+                    None
+                }
+            }
             Err(_) => None,
         }
     };

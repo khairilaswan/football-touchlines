@@ -627,6 +627,43 @@ fn loan_brief_lines(world: &World, career: &Career, club_id: Id) -> Vec<String> 
     out
 }
 
+/// True only when at least one loanee owned by `club_id` currently has an active
+/// recall clause AND meets a real recall trigger (positional injury crisis or
+/// mid-season underplaying). Used by `grounding` to catch bogus recall claims.
+pub(crate) fn has_active_recall_candidate(world: &World, career: &Career, club_id: Id) -> bool {
+    let comp_played = club_competitive_played(career, club_id);
+    for p in world.players.iter().filter(|p| p.loan.as_ref().is_some_and(|l| l.parent_id == club_id)) {
+        let Some(loan) = &p.loan else { continue };
+        let recall_open = loan.clauses.recall_from.is_some_and(|rf| career.date.days_until(rf) <= 0);
+        if !recall_open {
+            continue;
+        }
+        let pos = p.position;
+        let injured_same_pos = world
+            .squad(club_id)
+            .filter(|s| s.squad == SquadRole::Senior && s.loan.is_none() && s.position == pos)
+            .filter(|s| career.players.get(&s.id).is_some_and(|st| st.injury_days > 0))
+            .count();
+        let fit_same_pos = world
+            .squad(club_id)
+            .filter(|s| s.squad == SquadRole::Senior && s.loan.is_none() && s.position == pos)
+            .filter(|s| career.players.get(&s.id).is_none_or(|st| st.injury_days == 0))
+            .count();
+        if injured_same_pos >= 2 || fit_same_pos == 0 {
+            return true;
+        }
+        if comp_played >= 10 {
+            let st = career.players.get(&p.id);
+            let apps = st.map(|s| s.apps).unwrap_or(0);
+            let mins = st.map(|s| s.minutes).unwrap_or(0);
+            if apps <= 2 || mins < 180 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Builds a real, grounded client dossier for an Agent (their direct clients + agency colleagues).
 /// Excludes players owned by `user_club_id` (even if out on loan!) from external pitches.
 fn agent_facts(world: &World, career: &Career, agent_id: Id, focus: BriefFocus) -> (String, Vec<String>) {

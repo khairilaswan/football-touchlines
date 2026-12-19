@@ -499,4 +499,123 @@ fn dof_casual_vs_loan_prompt_friendly_framing_and_owner_training_ground_scene() 
     }
 }
 
+#[test]
+fn grounding_catches_friendly_rest_day_and_bogus_recall_hallucinations() {
+    let pack = Pack::england();
+    let mut world = generate(&pack, 52);
+    let club = world.clubs.iter().filter(|c| c.tier == 2).max_by_key(|c| c.reputation).unwrap().id;
+    let other_club = world.clubs.iter().find(|c| c.id != club).unwrap().id;
+    let mut c = career::new_career(&mut world, club, Seat::club(false, true)).unwrap();
+
+    // Set up a loanee with no recall clause.
+    if let Some(p) = world.players.iter_mut().find(|p| p.club_id == Some(club) && p.loan.is_none()) {
+        p.club_id = Some(other_club);
+        p.loan = Some(fsw_core::model::Loan {
+            parent_id: club,
+            until: c.date.add_days(220),
+            wage_pct: 50,
+            option_to_buy: None,
+            clauses: fsw_core::model::LoanClauses::default(),
+        });
+    }
+
+    // Set next fixture as a Friendly 3 days from now, and make today a squad rest day.
+    let opp_name = {
+        let fx = c
+            .season
+            .fixtures
+            .iter_mut()
+            .find(|f| f.result.is_none() && (f.home == club || f.away == club))
+            .expect("fixture");
+        fx.kind = fsw_core::career::FixtureKind::Friendly;
+        c.date = fx.date.add_days(-3);
+        let oid = if fx.home == club { fx.away } else { fx.home };
+        world.club(oid).unwrap().name.clone()
+    };
+    let wd = usize::from(c.date.weekday()) % 7;
+    c.training.hourly[wd].fill(fsw_core::career::training::Session::Rest);
+    c.training.schedule[wd].fill(fsw_core::career::training::Session::Rest);
+
+    // Add a transfer rumour fact and verify it does NOT leak into a casual DoF greeting.
+    c.talk.add(
+        c.date,
+        fsw_core::talk::facts::Draft::new(
+            fsw_core::talk::facts::Topic::Transfer,
+            fsw_core::talk::facts::Scope::Public,
+            4,
+            "Rumour: big-money striker link circulating around the club.",
+        )
+        .club(club),
+    );
+    let dof_id = world.club_staff(club).next().unwrap().id;
+    if let Some(s) = world.staff.iter_mut().find(|s| s.id == dof_id) {
+        s.role = fsw_core::model::StaffRole::DirectorOfFootball;
+    }
+    let dof_conv = chat::start(&world, &mut c, Kind::Staff { staff: dof_id }).unwrap();
+    let casual = chat::prepare_led(&world, &c, dof_conv, "how are you", None, 1, true).unwrap();
+    assert!(
+        !casual.prompt.system.contains("big-money striker link"),
+        "Casual greeting must not inject unsolicited ranked_facts:\n{}",
+        casual.prompt.system
+    );
+
+    // 1. Friendly mislabelled as an away leg / cup tie is caught.
+    let friendly_err = grounding::temporal_match_issue(
+        &world,
+        &c,
+        &casual.prompt.system,
+        &format!("We can't afford to be short for the {opp_name} away leg."),
+    );
+    assert!(friendly_err.is_some(), "should catch calling a friendly an away leg");
+    assert!(
+        grounding::temporal_match_issue(
+            &world,
+            &c,
+            &casual.prompt.system,
+            &format!("Good fitness run-out ahead of the {opp_name} friendly."),
+        )
+        .is_none(),
+        "accurate friendly framing should pass cleanly"
+    );
+
+    // 2. Claiming squad is back at training on a rest day is caught.
+    let rest_err = grounding::temporal_match_issue(
+        &world,
+        &c,
+        &casual.prompt.system,
+        "Good morning. Glad to see the squad is back at training.",
+    );
+    assert!(rest_err.is_some(), "should catch claiming squad is back at training on a rest day");
+    assert!(
+        grounding::temporal_match_issue(
+            &world,
+            &c,
+            &casual.prompt.system,
+            "Good morning, quiet around the place on a rest day.",
+        )
+        .is_none(),
+        "acknowledging a rest day should pass cleanly"
+    );
+
+    // 3. Bogus loan recall claim is caught, and plain-text retry never asks for JSON.
+    let plain_err = grounding::temporal_match_issue_plain(
+        &world,
+        &c,
+        &casual.prompt.system,
+        "Just ensuring their recall dates align with Saturday.",
+    );
+    let plain_msg = plain_err.expect("should catch bogus recall date claim");
+    assert!(plain_msg.contains("no JSON"), "plain-text retry must not demand JSON: {plain_msg}");
+    assert!(
+        grounding::temporal_match_issue_plain(
+            &world,
+            &c,
+            &casual.prompt.system,
+            "They are staying on loan and we have no plans to recall them.",
+        )
+        .is_none(),
+        "stating no recall should pass cleanly"
+    );
+}
+
 

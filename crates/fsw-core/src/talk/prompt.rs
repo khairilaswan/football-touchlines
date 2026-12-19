@@ -710,7 +710,7 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
     situation_focused(world, career, who, super::role_brief::BriefFocus::full(), true)
 }
 
-fn situation_focused(world: &World, career: &Career, who: Who, focus: super::role_brief::BriefFocus, has_request: bool) -> String {
+pub(crate) fn situation_focused(world: &World, career: &Career, who: Who, focus: super::role_brief::BriefFocus, has_request: bool) -> String {
     let mut out = Vec::new();
     let user_label = super::user_title(world, career);
     let rel = relations::get(world, career, who, Who::User);
@@ -1033,7 +1033,6 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
     let who = conv.with;
     let first = person_line(world, who).map(|(n, _, _)| n.split(' ').next().unwrap_or("them").to_string()).unwrap_or_else(|| name(world, career, who));
     let (people, clubs, topics) = focus(world, career, conv);
-    let facts = ranked_facts(world, career, who, &people, &clubs, &topics);
     let mut shareable = Vec::new();
     let reason: Option<String> = conv
         .request
@@ -1050,6 +1049,14 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
         &recent_texts,
         user_text,
     );
+    let include_world_facts = brief_focus.any()
+        || has_request
+        || matches!(conv.kind, Kind::Press { .. } | Kind::Agent { .. } | Kind::ClubRep { .. });
+    let facts = if include_world_facts {
+        ranked_facts(world, career, who, &people, &clubs, &topics)
+    } else {
+        Vec::new()
+    };
     let brief = super::role_brief::build_focused(world, career, who, brief_focus);
     let scene = scene(world, career, conv);
     let scene_has_match = scene.contains("MATCHDAY TODAY") || scene.contains("MATCH ALREADY PLAYED TODAY") || scene.contains("NEXT MATCH (");

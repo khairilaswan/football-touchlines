@@ -699,7 +699,8 @@ pub fn comment_plan(world: &World, career: &Career, post: u32, text: &str, reply
     ));
     if let Some(who) = speaker.who() {
         if super::club_of(world, career, speaker) == Some(career.club_id) {
-            user.push_str(&format!("Your situation: {}\n", prompt::situation(world, career, who)));
+            let focus = crate::talk::role_brief::BriefFocus { social: true, morale: true, ..Default::default() };
+            user.push_str(&format!("Your situation: {}\n", prompt::situation_focused(world, career, who, focus, false)));
         }
     }
     if p.hint.is_some() && speaker == p.by {

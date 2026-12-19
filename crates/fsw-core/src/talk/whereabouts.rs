@@ -80,7 +80,7 @@ fn weekend(d: Date) -> bool {
 
 /// True when today is a non-match day with no active squad training sessions scheduled
 /// (covers explicit +2MD auto rest days, date overrides, and weekly template rest days).
-fn is_squad_rest_day(dp: &crate::career::training::DayPlan) -> bool {
+pub(crate) fn is_squad_rest_day(dp: &crate::career::training::DayPlan) -> bool {
     dp.match_today.is_none() && (dp.rest_day || !dp.hourly.iter().any(|s| s.is_active_player()))
 }
 
