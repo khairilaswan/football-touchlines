@@ -2233,7 +2233,15 @@ impl Engine {
     /// Threat of having the ball at a point, for a team: rises sharply near goal.
     fn threat(&self, team: usize, p: (f32, f32)) -> f32 {
         let d = dist(p, self.goal_centre(team));
-        0.015 + 0.32 * (-d / 13.0).exp()
+        // Away from goal the worth of the ball still rises the further up
+        // it is: expected-threat grids built from real matches (Karun
+        // Singh's xT) double from a side's own box to halfway, about 0.006
+        // to 0.013. A flat floor there left a back pair nothing to gain by
+        // moving it on, so they could swap it for minutes. Near goal the
+        // curve is as before.
+        let up = (1.0 - d / 105.0).clamp(0.0, 1.0);
+        let floor = 0.006 + 0.012 * up;
+        floor + 0.32 * (-d / 13.0).exp()
     }
 
     fn pressure(&self, i: usize, radius: f32) -> f32 {
