@@ -1,3 +1,4 @@
+import { attention } from "./awareness";
 import { playerSurface } from "./playerSurface";
 import { duelLeg, duelPose, saveLimb } from "./duels";
 import { stridePlan } from "./locomotion";
@@ -138,6 +139,9 @@ export function buildPlayers(
       arms = 0,
       fall = 0,
       gaze = 0,
+      watch = 0,
+      prepare = 0,
+      braceSide = 0,
       bank = 0,
       fatigue = 0,
       strain = 0,
@@ -203,7 +207,7 @@ export function buildPlayers(
       speed = damp(speed, clamp(pace, 0, 9), 11 - 4 * control);
       const effort = ease((speed - 1.1) / 6.8),
         stride = ease(speed / 1.18);
-      const plan = stridePlan(f, i, reset ? -1 : strideIndex);
+      const plan = stridePlan(f, i, reset ? -1 : strideIndex, reset ? undefined : yaw);
       strideIndex = plan?.sample.index ?? -1;
       const naturalLength = plan?.length ?? 1.16 + speed * 0.331;
       const carryingLength = Math.min(naturalLength, 0.85 + 0.36 * speed);
@@ -213,7 +217,7 @@ export function buildPlayers(
       // during a fast change of direction. Advance by actual metres covered.
       const desired = strideLength * profile.scale * profile.stride * movement.rhythm * (1 - 0.08 * fatigue - 0.055 * strain);
       const length = Math.max(desired * (0.44 + 0.56 * ease(speed / 1.35)), speed / (2.48 - 0.16 * control), 0.52);
-      const offset = bootTouch && pos ? (impact.x - x) * sin(pos.angle) - (impact.z - z) * cos(pos.angle) : 0;
+      const offset = bootTouch && plan ? (impact.x - x) * cos(plan.yaw) - (impact.z - z) * sin(plan.yaw) : 0;
       const touchSide = touch?.left !== undefined ? (touch.left ? 1 : -1) : Math.abs(offset) > 0.1 ? Math.sign(offset) : preferred;
       const dribble = bootTouch && pos && isControl(touch) ? dribblePose(f, touch, profile.seed, touchAge, touchSide, speed) : undefined;
       const proximity = dribble?.weight ?? (touch ? contactWeight(f, touch, touchAge, touch === strike?.move ? contactWindow : 0.17) : 0);
@@ -268,7 +272,19 @@ export function buildPlayers(
         phase = carryPhase(f, i, phase, rate, reset ? -1 : dt);
       }
       const angle = phase * 2 * PI;
-      gaze = damp(gaze, clamp(wrap(toBall - yaw), -0.86, 0.86), 9);
+      const receive = plan?.receive ?? 0;
+      const look = pos && !keeper ? attention(f, i, yaw, profile, receive) : undefined;
+      // Shoulders follow a fraction later than the eyes. Leave contact,
+      // fall and aerial poses in charge throughout their own actions.
+      const attentionWeight = 1 - Math.max(kick, challenge, fall, throwing, Number(header));
+      watch = damp(watch, (look?.chest ?? 0) * attentionWeight, 9);
+      const nextGaze = damp(gaze, look ? look.head * attentionWeight : clamp(wrap(toBall - yaw), -0.86, 0.86), look ? 16 : 9);
+      // A new marker can become closest mid-glance. Limit neck speed
+      // when the target changes shoulders, including across the yaw seam.
+      gaze = reset || !look ? nextGaze : gaze + clamp(nextGaze - gaze, -dt * 8, dt * 8);
+      const load = receive * attentionWeight * (1 - 0.75 * effort);
+      prepare = damp(prepare, load * (0.72 + 0.28 * (look?.pressure ?? 0)), 16);
+      braceSide = damp(braceSide, touch?.kind === "control" ? load * touchSide : 0, 15);
       const down = Number(pose === "down" || pose === "dive");
       fall = tumble?.grounded ?? damp(fall, down, 9);
       arms = damp(arms, Number(pose === "arms_up" || pose === "jump" || pose === "hands_head"), 10);
@@ -387,7 +403,7 @@ export function buildPlayers(
       const midStance = angle - PI * support;
       // Walkers vault over the support leg. Runners compress it on landing.
       const bob = cos(2 * midStance) * (1 - 2 * ease((speed - 1.6) / 1.5));
-      const idle = (1 - drive) * (1 - kick) * (1 - fall) * (1 - dive) * (1 - pivot);
+      const idle = (1 - prepare) * (1 - drive) * (1 - kick) * (1 - fall) * (1 - dive) * (1 - pivot);
       const rest = restingPose(time, movement, preferred, Math.max(ready, proximity, challenge, shielding, throwing));
       const stagger = rest.stagger * idle;
       const reachWeight = ease(speed / 0.46) * (1 - fall) * (1 - dive);
@@ -414,12 +430,13 @@ export function buildPlayers(
         0.014 * running +
         shape.bounce * drive * bob * 0.85 -
         clamp(drop, -0.04, 0.1) * 0.32;
-      const hips = lerp(baseHips, carryHips, settleBody);
+      const hips = lerp(baseHips, carryHips, settleBody) - 0.036 * prepare;
       const rise = header ? clamp(impact.y - 0.12 - (hips + 0.81) * profile.scale, -0.12, 0.65) : jump;
       // Transfer weight to the support foot before a cut or a boot contact.
       const shift =
         rest.shift * idle +
         drive * ((shape.sway + 0.042 * plantLoad) * cos(midStance) - 0.035 * bank) * (1 - kick) -
+        braceSide * 0.032 -
         kickingSide * 0.049 * kick -
         touchSide * (bootTouch ? 0.028 * proximity : 0);
       root.position.set(
@@ -452,7 +469,7 @@ export function buildPlayers(
           0.22 * ready -
           (0.045 + 0.095 * effort) * kick -
           0.055 * arms,
-        0.4 * twist -
+        0.35 * watch + 0.4 * twist -
           (dribble?.twist ?? 0) * 0.8 -
           rest.twist * idle * 0.65 +
           0.14 * swing -
@@ -467,14 +484,14 @@ export function buildPlayers(
       );
       chest.rotation.set(
         0.4 * lean + 0.018 * sin(breath * 2 * PI),
-        0.6 * twist + (contact?.rotation ?? 0) * kick * kickingSide,
+        0.65 * watch + 0.6 * twist + (contact?.rotation ?? 0) * kick * kickingSide,
         0.54 * roll,
       );
       neck.rotation.set(-0.45 * profile.posture + 0.4 * nod, 0.38 * gaze - 0.29 * twist, 0.045 * bank);
       for (const side of [-1, 1])
         bones[side === 1 ? 19 : 18].rotation.set(0, side * 0.07 * armPitch, 0.047 * swing + side * (0.16 * arms + 0.065 * ready));
       skull.rotation.set(
-        0.6 * nod - 0.035 - 0.14 * effort - 0.12 * ready - clamp((f.bz - 1.3) / Math.max(5, Math.hypot(bm - x, bym - z)), -0.12, 0.34),
+        0.14 * prepare + 0.6 * nod - 0.035 - 0.14 * effort - 0.12 * ready - clamp((f.bz - 1.3) / Math.max(5, Math.hypot(bm - x, bym - z)), -0.12, 0.34),
         0.62 * gaze - 0.65 * (contact?.rotation ?? 0) * kick * kickingSide - 0.25 * twist - 0.14 * swing,
         0.064 * bank,
       );
@@ -530,7 +547,7 @@ export function buildPlayers(
           lerp(lerp(foot.lift * drive + shuffleLift, strikeFoot ? (contact?.lift ?? 0) : 0, legBlend), step?.lift ?? 0, contest);
         const touchPitch = footPose?.pitch ?? (touch?.surface === "sole" ? 0 : touch === strike?.move ? (contact?.pitch ?? 0.11) : 0.11);
         const pitch = lerp(lerp(foot.pitch * drive, strikeFoot ? (contact?.pitch ?? 0) : 0, legBlend), touchPitch, blend) * (1 - contest);
-        const width = lerp(0.131, shape.width, drive) + 0.058 * contain + 0.135 * ready + 0.28 * block;
+        const width = lerp(0.131, shape.width, drive) + 0.032 * prepare + 0.058 * contain + 0.135 * ready + 0.28 * block;
         const arc = side * reach * across * (1 - legBlend);
         const room = Math.max(0.015, width - 0.056);
         // Round the inside step into a shuffle instead of hard-clamping
@@ -647,6 +664,7 @@ export function buildPlayers(
               side *
                 (0.13 +
                   (0.055 + cycle.out) * drive +
+                  0.19 * prepare - 0.07 * side * braceSide +
                   0.405 * ready +
                   braceArm * counter +
                   (side !== touchSide ? (dribble?.freeArm ?? 0) : 0) +

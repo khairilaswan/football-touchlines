@@ -1,3 +1,4 @@
+import { anticipation, bodyFacing } from "./awareness";
 import type { MatchFrame } from "../matchFrame";
 
 // Match the recorded trajectory against a small bank of directional
@@ -35,14 +36,11 @@ export function selectStride(x: number, z: number, futureX: number, futureZ: num
 }
 
 const unit = (n: number) => Math.max(0, Math.min(1, n));
-export function stridePlan(f: MatchFrame, i: number, previous: number) {
+export function stridePlan(f: MatchFrame, i: number, previous: number, previousYaw?: number) {
   const p = f.coords[i];
   if (!p) return;
-  const dx = f.bm - p.xm,
-    dz = f.bym - p.ym;
-  const defending = f.possession.team !== null && f.possession.team !== p.team;
-  const jockey = defending && p.speed < 5 && Math.hypot(dx, dz) < (p.gk ? 24 : 11);
-  const yaw = jockey ? Math.atan2(dx, dz) : Math.PI / 2 - p.angle;
+  const receive = p.gk ? 0 : anticipation(f, i);
+  const yaw = bodyFacing(f, i, receive, previousYaw);
   let vx = p.vx,
     vz = p.vy;
   const next = Math.min(f.f0 + 2, f.total - 1),
@@ -73,5 +71,5 @@ export function stridePlan(f: MatchFrame, i: number, previous: number) {
   const reverse = Math.max(0, -p.vx * sin - p.vy * cos) / Math.max(0.6, p.speed);
   const pace = Math.min(9, 0.8 * p.speed + 0.2 * future);
   const length = (0.98 + pace * 0.37) * (1 - 0.23 * across - 0.18 * reverse) * (1 - 0.19 * plant - 0.1 * brake);
-  return { sample, yaw, length, plant, brake, start, curve };
+  return { sample, yaw, receive, length, plant, brake, start, curve };
 }

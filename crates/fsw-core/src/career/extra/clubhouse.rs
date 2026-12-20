@@ -762,7 +762,7 @@ fn pick_bidder(world: &World, career: &Career, club: Id, rng: &mut Rng) -> (&'st
 }
 
 fn wants_own_manager_chance(style: BidStyle, conf: f32) -> f64 {
-    let base = match style {
+    let base: f64 = match style {
         BidStyle::Tycoon => 0.45,
         BidStyle::Leveraged => 0.40,
         BidStyle::Consortium => 0.20,
