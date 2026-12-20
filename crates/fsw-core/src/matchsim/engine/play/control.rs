@@ -427,9 +427,10 @@ mod tests {
         assert_eq!(e.body(), natural);
         assert!(e.moves.is_empty());
         assert!(!e.carry.left);
-        // A new lateral target needs a real cut, even on the next substep.
-        e.agents[9].tx = 35.;
-        e.agents[9].ty = 25.;
+        // Cut diagonally into the space ahead on the next substep.
+        // A waypoint level with the hips would instead trigger braking.
+        e.agents[9].x += e.agents[9].vx * dt;
+        e.agents[9].ty = 22.;
         e.roll_control(9, dt, 0.);
         assert_eq!(e.moves.len(), 1);
         assert!(e.bvy > 0.);

@@ -6996,7 +6996,20 @@ mod contact_tests {
         }
         assert!(chased);
         assert_eq!(e.ball, Ball::Held(9));
-        assert!(e.moves.iter().filter(|m| m.kind == MoveKind::Carry).count() >= 2);
+        assert!(e.moves.iter().any(|m| m.control == Some(Control::Heavy)));
+        assert!(e.moves.iter().any(|m| m.kind == MoveKind::Carry && m.control == Some(Control::Close)));
+        assert!(dist(e.pos(9), e.ball_pos()) <= TOUCH_REACH());
+        // Once he has caught and stopped it, another kick needs a step.
+        let caught = e.moves.len();
+        e.agents[9].vx = 2.;
+        // Walk through the remaining gap and on for several strides.
+        for _ in 0..45 {
+            e.agents[9].x += 2. * DT / 3.;
+            e.roll_control(9, DT / 3., 0.);
+        }
+        assert_eq!(e.ball, Ball::Held(9));
+        assert!(e.moves[caught..].iter().any(|m| m.kind == MoveKind::Carry && m.speed.unwrap_or(0) > 0));
+        assert!(e.bvx > 0.);
     }
     #[test]
     fn recovery_limits_second_save() {
