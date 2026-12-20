@@ -162,6 +162,10 @@ impl Engine {
             // Hysteresis deadband: avoid flipping the ball back and forth across
             // the body when a presser hovers directly in front of the carrier.
             if side.abs() > 0.25 { side > 0. } else { self.carry.left }
+        } else if control == Sprint && prev == Some(Sprint) {
+            // An open-field knock covers a full running stride. The other
+            // foot takes the intervening step, not another touch.
+            self.carry.left
         } else if stationary {
             // Standing/holding on the spot: keep the controlling foot steady
             // instead of tapping the ball left-and-right every quarter second.
@@ -191,6 +195,9 @@ impl Engine {
             Heavy => 1.18 + 0.45 * (1. - skill),
             Shield => 0.14 + 0.06 * moving,
             Sprint => 0.88 + 0.16 * (1. - skill),
+            // Keep a boot-length of space even on a slow moving touch.
+            // Shrinking it on every braking step puts the ball under him.
+            Close if !stationary && moving < 1. => 0.18 + 0.20 + 0.12 * (1. - skill),
             Drag => 0.18 + 0.06 * moving,
             Feint => 0.22 + 0.10 * moving,
             _ => 0.18 + (0.20 + 0.12 * (1. - skill)) * moving,
@@ -205,15 +212,50 @@ impl Engine {
         let travel = (a.tspeed - speed).clamp(-0.6, 0.8) * 0.35 * period * moving;
         let target_x = a.x + a.vx * period + ux * (lead + travel) - uy * offset;
         let target_y = a.y + a.vy * period + uy * (lead + travel) + ux * offset;
-        let dx = target_x - self.bx;
-        let dy = target_y - self.by;
-        let distance = dx.hypot(dy);
-        if !first && stationary && distance < 0.30 && self.bvx.hypot(self.bvy) < 1.2 {
-            // Ball is already resting comfortably at his feet while he looks up:
-            // glide gently with his body instead of kicking it back and forth.
-            self.bvx = a.vx + dx / period.max(0.2) * 0.45;
-            self.bvy = a.vy + dy / period.max(0.2) * 0.45;
+        let mut dx = target_x - self.bx;
+        let mut dy = target_y - self.by;
+        // Keep the established forward touch at running pace. Use the
+        // close-footwork solve below walking/jogging pace or when the
+        // old target would send the ball back against his stride.
+        if control == Close && (moving < 1. || dx * a.vx + dy * a.vy < 0.) {
+            // A short "look up" waypoint can already be behind his hips
+            // while he is still braking. It isn't a request for a drag.
+            // Play into the space the body will cover on this stride.
+            // The carrier has already taken the first integration step.
+            let dt = DT / MOVEMENT_STEPS as f32;
+            let span = (period / dt).ceil() * dt;
+            let (hx, hy) = if speed > 0.5 { (a.vx / speed, a.vy / speed) } else { (a.hx, a.hy) };
+            let along = (self.bx - a.x) * hx + (self.by - a.y) * hy;
+            let across = (self.by - a.y) * hx - (self.bx - a.x) * hy;
+            let remaining = (x * hx + y * hy).max(0.);
+            let stride = speed * (span - dt);
+            // Even if he brakes to a stop beyond a short waypoint the
+            // body still travels. Integrate a steady pace up to the spot,
+            // then a linear deceleration for the rest of this stride.
+            let step = if remaining < stride { remaining + (stride - remaining) * 0.5 } else { (stride + travel).max(0.) };
+            // Keep the roll between his boots. Do not zigzag across the
+            // midline just because the *next foot* alternates. A deliberate
+            // cut still takes the ball into the turn.
+            let forward = (step + lead - along).max(0.);
+            let cut = if remaining > 0. { turn * lead } else { 0. };
+            let wide = cut + (across - cut).clamp(-offset.abs(), offset.abs()) - across;
+            (dx, dy) = (hx * forward - hy * wide, hy * forward + hx * wide);
+            if stationary && (self.bx - a.x).hypot(self.by - a.y) < CONTROL_REACH() {
+                // Cushion it to rest. The feet can move around a still ball.
+                (dx, dy) = (0., 0.);
+            }
+            let distance = dx.hypot(dy);
+            let friction = self.friction();
+            // A very soft tap can come to rest before the next contact.
+            let v = if distance < 0.5 * friction * span * span {
+                (2. * friction * distance).sqrt()
+            } else {
+                (distance / span + friction * 0.5 * span).min(11.)
+            };
+            self.bvx = v * dx / distance.max(f32::EPSILON);
+            self.bvy = v * dy / distance.max(f32::EPSILON);
         } else {
+            let distance = dx.hypot(dy);
             let v = (distance / period + self.friction() * 0.5 * period).min(11.);
             self.bvx = v * dx / distance.max(0.01);
             self.bvy = v * dy / distance.max(0.01);
@@ -241,5 +283,91 @@ impl Engine {
             }
         }
         self.moves.push(m);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::matchsim::engine::tests::{conditions, with_bench};
+
+    fn carrier() -> Engine {
+        let mut e = Engine::new(with_bench(1), with_bench(2), conditions(11), true);
+        e.restart = None;
+        for o in &mut e.agents[11..22] {
+            o.x = 90.;
+        }
+        let a = &mut e.agents[9];
+        (a.x, a.y, a.tx, a.ty) = (35., 20., 37., 20.);
+        (a.hx, a.hy, a.vx, a.vy, a.tspeed) = (1., 0., 1.4, 0., 2.);
+        (e.bx, e.by) = (35.7, 20.);
+        e.ball = Ball::Held(9);
+        e
+    }
+
+    #[test]
+    fn braking_past_a_waypoint_does_not_pull_the_ball_back() {
+        let mut e = carrier();
+        e.agents[9].tx = 34.8;
+        e.bvx = 2.;
+        e.boot_touch(9, 0.);
+        assert_eq!(e.carry.control, Some(Control::Close));
+        assert_eq!((e.bvx, e.bvy), (0., 0.));
+        // He catches up and pushes it on, with no artificial sideways tap.
+        e.agents[9].x += 0.5;
+        e.agents[9].tx = 38.;
+        e.boot_touch(9, 0.);
+        assert!(e.bvx > 0.);
+        assert_eq!(e.bvy, 0.);
+    }
+
+    #[test]
+    fn a_short_step_leaves_space_for_the_boot() {
+        let mut e = carrier();
+        e.agents[9].tx = 35.1;
+        e.agents[9].vx = 2.;
+        e.bx = 35.4;
+        e.boot_touch(9, 0.);
+        let mut ball = e.body();
+        for _ in 0..8 {
+            ball.step(DT / 3., e.friction());
+        }
+        // The carrier takes another 30 cm while braking.
+        assert!(ball.x > 35.3 + 0.25);
+        assert!(ball.x < 35.3 + TOUCH_REACH());
+    }
+
+    #[test]
+    fn a_forward_running_touch_still_uses_the_intended_cross_body_offset() {
+        let mut e = carrier();
+        e.agents[9].vx = 4.;
+        e.agents[9].tspeed = 4.;
+        e.boot_touch(9, 0.);
+        assert_eq!(e.carry.control, Some(Control::Close));
+        assert!(e.bvx > 0. && e.bvy < 0.);
+    }
+
+    #[test]
+    fn feet_can_change_without_moving_a_settled_ball() {
+        let mut e = carrier();
+        e.agents[9].tx = 35.;
+        e.agents[9].vx = 0.;
+        e.bx = 35.4;
+        e.by = 20.1;
+        for _ in 0..60 {
+            e.roll_control(9, DT / 3., 0.);
+            assert_eq!(e.ball_pos(), (35.4, 20.1));
+        }
+    }
+
+    #[test]
+    fn pressure_can_still_prompt_a_real_sole_drag() {
+        let mut e = carrier();
+        e.agents[9].tx = 32.;
+        e.agents[12].x = 37.;
+        e.agents[12].y = 20.;
+        e.boot_touch(9, 0.);
+        assert_eq!(e.carry.control, Some(Control::Drag));
+        assert!(e.bvx < 0.);
     }
 }

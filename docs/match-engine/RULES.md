@@ -171,6 +171,7 @@ bug back.
 | Real roll time in `pass_success` | `ground_time_to` | Passers overrating passes (PR #42) |
 | Honest interception count (`Interception` vs `Recovery`) | analysis | A stat that counted headers and deflections as interceptions (PR #42) |
 | Reach check at the moment of the touch, chasing your own touch | `control.rs` | 294 loose dribble touches a match (PR #37) |
+| Aim ordinary close touches along the current stride and cushion a reachable ball when stationary. Keep deliberate sole drags, rolls, shielding and open-field knock-ons distinct. | `control.rs` | Reversing the ball every time a short look-up waypoint passed behind a braking carrier |
 | Passing skill gives real scuffs (`pass_miss`) used in belief and in execution | `pass()` | Passing skill changing choices only (PR #37) |
 | Attributes push the right way (positioning, marking, keepers, weak foot) | many | Wrong-way and dead attributes (PR #40) |
 | Keepers guard any ball running into goal | `guard_goal` | Clearances rolling past keepers (PR #11) |
