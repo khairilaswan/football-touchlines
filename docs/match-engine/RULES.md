@@ -172,6 +172,8 @@ bug back.
 | Honest interception count (`Interception` vs `Recovery`) | analysis | A stat that counted headers and deflections as interceptions (PR #42) |
 | Reach check at the moment of the touch, chasing your own touch | `control.rs` | 294 loose dribble touches a match (PR #37) |
 | Aim ordinary close touches along the current stride and cushion a reachable ball when stationary. Keep deliberate sole drags, rolls, shielding and open-field knock-ons distinct. | `control.rs` | Reversing the ball every time a short look-up waypoint passed behind a braking carrier |
+| At a close touch, let the ball rest or coast if its natural roll over the next stride brings it within boot adjustment range. Recheck reach on the next substep. Keep the initial control, genuine stops and changes of direction. | `control.rs` | Repeated kick events over a still ball and unnecessary corrections to an already accurate roll |
+| Trigger a poor-touch press on an observed heavy touch. Hand off an unavailable presser's job. The covering player screens a free forward lane without sacrificing goal-side depth or chasing a lane already assigned to a teammate. | `plan_moves`, `press_cover`, `read_lane` | Pressing a player on reputation and leaving a beaten defender responsible for pressure |
 | Passing skill gives real scuffs (`pass_miss`) used in belief and in execution | `pass()` | Passing skill changing choices only (PR #37) |
 | Attributes push the right way (positioning, marking, keepers, weak foot) | many | Wrong-way and dead attributes (PR #40) |
 | Keepers guard any ball running into goal | `guard_goal` | Clearances rolling past keepers (PR #11) |
