@@ -6,6 +6,8 @@ pub(super) struct Scan {
     at: Option<f32>,
     outlet: Option<(Id, (f32, f32))>,
     pressure: f32,
+    // One open player beyond the ball, observed on the same scan.
+    beyond: Option<(usize, Id, (f32, f32))>,
 }
 fn interval(vision: f32, concentration: f32, fitness: f32, pressure: f32) -> f32 {
     (1.42 - 0.59 * vision - 0.38 * concentration + 0.39 * (1. - fitness) + 0.2 * pressure).clamp(0.38, 2.)
@@ -29,13 +31,25 @@ impl Engine {
             let pressure = self.pressure(i, 3.5).min(1.);
             let mut best = 0.;
             let mut outlet = None;
-            for m in &self.agents {
+            let mut beyond = None;
+            let mut best_threat = self.threat(team, self.pos(i));
+            for (j, m) in self.agents.iter().enumerate() {
                 if !m.on_pitch || m.team != team || a.player.id == m.player.id {
                     continue;
                 }
                 let (dx, dy) = (m.x - a.x, m.y - a.y);
                 let d = dx.hypot(dy);
-                if d < 4. || d > 17. + 20. * vision || dx * a.hx + dy * a.hy > 0.32 * d {
+                if d < 4. || d > 17. + 20. * vision {
+                    continue;
+                }
+                if dx * a.hx + dy * a.hy > 0.32 * d {
+                    // In front of him, remember a possible third man.
+                    // Do not infer where the runner will end up.
+                    let threat = self.threat(team, self.pos(j));
+                    if m.slot.position != GK && m.busy <= 0. && threat > best_threat && self.pressure(j, HOLD_ROOM()) == 0. {
+                        best_threat = threat;
+                        beyond = Some((j, m.player.id, self.pos(j)));
+                    }
                     continue;
                 }
                 let space = self
@@ -51,9 +65,51 @@ impl Engine {
                     best = value;
                 }
             }
-            self.agents[i].scan = Scan { next: self.clock + interval(vision, concentration, a.fitness, pressure), at: Some(self.clock), outlet, pressure };
+            self.agents[i].scan = Scan { next: self.clock + interval(vision, concentration, a.fitness, pressure), at: Some(self.clock), outlet, pressure, beyond };
         }
     }
+    fn scan_weight(&self, at: f32) -> f32 {
+        (1. - (self.clock - at) / SCAN_LIFE().max(DT)).clamp(0., 1.)
+    }
+
+    // Compare the receiver's own next action with a pass to a third man
+    // the carrier saw. Only trust the angle for a short, open lay-off.
+    // A stale read falls back to the receiver's ordinary options.
+    pub(super) fn link_value(&self, c: usize, m: usize, at: (f32, f32), free: f32, direct: f32) -> f32 {
+        let scan = self.agents[c].scan;
+        let (Some(when), Some((r, id, seen))) = (scan.at, scan.beyond) else { return direct };
+        let mate = &self.agents[m];
+        let team = mate.team;
+        let run = &self.agents[r];
+        if r == m || r == c || run.player.id != id || !run.on_pitch || run.team != team || run.busy > 0.
+            || mate.slot.position == GK || mate.busy > 0. || free <= 0. || dist(at, self.pos(m)) > RACE_LEAD()
+        {
+            return direct;
+        }
+        let now = self.pos(r);
+        let d = dist(at, now);
+        let shift = dist(seen, now);
+        let confidence = self.scan_weight(when) * (1. - shift / SCAN_SHIFT().max(f32::EPSILON)).max(0.);
+        if confidence <= 0. || d < OFFER_SPACE() || d > SUPPORT_RANGE() || self.pressure(r, HOLD_ROOM()) > 0. {
+            return direct;
+        }
+        let facing = ((now.0 - at.0) * mate.hx + (now.1 - at.1) * mate.hy) / d.max(f32::EPSILON);
+        let turn = TURN_TIME() * facing.clamp(-1., 1.).acos() / std::f32::consts::PI;
+        if free < turn || self.to_frac(team, now.0) > self.offside_line(team).max(self.to_frac(team, at.0)) {
+            return direct;
+        }
+        let gain = self.threat(team, now) + KEEP_VALUE;
+        if gain <= direct {
+            return direct;
+        }
+        // The next kick risks a turnover too. No bonus for chaining
+        // passes, and no commitment by the actual receiver.
+        let success = self.pass_success_from(m, at, r, now).0;
+        let cost = self.threat(1 - team, now) + POSS_WORTH() * (self.threat(team, at) + KEEP_VALUE);
+        let onward = success * gain - (1. - success) * cost;
+        direct + confidence * (onward - direct).max(0.)
+    }
+
     // Weigh the last shoulder check against what can still be seen. A
     // remembered option fades with both elapsed time and displacement.
     pub(super) fn read_pass(&self, c: usize, m: usize, p: (f32, f32), vision: f32, decisions: f32) -> f32 {
@@ -67,8 +123,8 @@ impl Engine {
         let d = dist(self.pos(c), p).max(1.);
         let forward = ((p.0 - a.x) * a.hx + (p.1 - a.y) * a.hy) / d;
         let blind = (0.35 - forward).clamp(0., 1.);
-        let recent = (1. - (self.clock - at) / 2.).clamp(0., 1.);
-        let memory = scan.outlet.filter(|(id, _)| *id == b.player.id).map_or(0., |(_, prev)| recent * (1. - dist(prev, self.pos(m)) / 9.).max(0.));
+        let recent = self.scan_weight(at);
+        let memory = scan.outlet.filter(|(id, _)| *id == b.player.id).map_or(0., |(_, prev)| recent * (1. - dist(prev, self.pos(m)) / SCAN_SHIFT().max(f32::EPSILON)).max(0.));
         let urgency = scan.pressure * recent;
         let unseen = blind * (1. - memory) * (1. - 0.8 * vision) * (0.12 + 0.22 * urgency);
         let time = (d / 15.).clamp(0.22, 1.35);
