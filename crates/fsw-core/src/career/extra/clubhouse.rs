@@ -2,13 +2,16 @@
 //! is heading, moving money between the budgets, stadium naming rights,
 //! affiliated clubs, the club's vision, the supporters and takeovers.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::career::pages::{self, act, ccell, cell, fact, facts, meter, money_input, note, pcell, row, select, tab, table, toned, Block, Page};
-use crate::career::{market, news, Career, FixtureKind};
+use crate::career::{market, news, Career, Fixture, FixtureKind};
 use crate::date::Date;
-use crate::model::{Id, Loan, OwnerKind, Player, SquadRole, World};
+use crate::matchsim::MatchOutcome;
+use crate::model::{BankLoan, Id, Loan, Owner, OwnerKind, Personality, Player, Shareholding, SquadRole, World};
 use crate::rng::{hash_str, Rng};
 
 crate::knobs! {
@@ -114,12 +117,95 @@ impl Aim {
     }
 }
 
+/// Financial and managerial character of a takeover bidder.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BidStyle {
+    /// Deep-pocketed investment fund: big wealth, ambitious, impatient, day-one war chest.
+    Tycoon,
+    /// Private-equity / debt-backed buyout: adds a club loan, sharp scrutiny, low fan goodwill.
+    Leveraged,
+    /// Balanced consortium: clears overdraft, steady backing.
+    #[default]
+    Consortium,
+    /// Local business group: prudent, community-rooted, modest stabilisation cash.
+    Local,
+    /// Supporters' trust: low personal wealth, patient, high goodwill and stability.
+    FanTrust,
+}
+
+impl BidStyle {
+    pub fn label(self) -> &'static str {
+        match self {
+            BidStyle::Tycoon => "Ambitious investor",
+            BidStyle::Leveraged => "Leveraged buyout",
+            BidStyle::Consortium => "Consortium",
+            BidStyle::Local => "Local business",
+            BidStyle::FanTrust => "Supporters' trust",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Bid {
     pub name: String,
     pub kind: OwnerKind,
+    #[serde(default)]
+    pub style: BidStyle,
     pub announced: Date,
     pub completes: Date,
+    /// True when the incoming buyers are rumoured to want their own manager.
+    #[serde(default)]
+    pub wants_own_manager: bool,
+}
+
+/// Short proving spell after a demanding new owner takes over the club.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Probation {
+    pub owner_name: String,
+    pub started: Date,
+    pub matches_required: u8,
+    pub matches_played: u8,
+    pub points_earned: u8,
+    pub target_points: u8,
+    pub min_confidence: f32,
+}
+
+/// Active takeover talks at an AI-controlled club.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AiBid {
+    pub club: Id,
+    pub name: String,
+    pub kind: OwnerKind,
+    #[serde(default)]
+    pub style: BidStyle,
+    pub announced: Date,
+    pub completes: Date,
+}
+
+/// Completed takeover recorded in the world feed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WorldTakeover {
+    pub date: Date,
+    pub club: Id,
+    pub club_name: String,
+    pub summary: String,
+    #[serde(default)]
+    pub style: BidStyle,
+}
+
+/// Summary returned when a takeover completes on any club.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TakeoverOutcome {
+    pub owner_id: Id,
+    pub owner_name: String,
+    pub style: BidStyle,
+    pub overdraft_cleared: i64,
+    pub cash_injected: i64,
+    pub transfer_budget_added: i64,
+    pub wage_budget_added: i64,
+    pub buyout_loan_added: i64,
+    pub probation_started: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -141,6 +227,16 @@ pub struct ClubHouse {
     pub takeover: Option<Bid>,
     #[serde(default)]
     pub takeovers: Vec<(Date, String)>,
+    #[serde(default)]
+    pub probation: Option<Probation>,
+    #[serde(default)]
+    pub cooldown_until: Option<Date>,
+    #[serde(default)]
+    pub ai_bids: Vec<AiBid>,
+    #[serde(default)]
+    pub ai_cooldowns: BTreeMap<Id, Date>,
+    #[serde(default)]
+    pub world_takeovers: Vec<WorldTakeover>,
 }
 
 const SPONSORS: [&str; 8] =
@@ -525,6 +621,163 @@ pub(super) fn judge(world: &World, career: &Career, aim: Aim) -> (bool, String) 
 
 // ------------------------------------------------------------ takeover
 
+const MAX_AI_BIDS: usize = 3;
+const MAX_WORLD_TAKEOVERS: usize = 40;
+
+const BIDDERS: [(&str, OwnerKind, BidStyle); 7] = [
+    ("an overseas investment fund", OwnerKind::Investor, BidStyle::Tycoon),
+    ("a sports investment group", OwnerKind::Investor, BidStyle::Tycoon),
+    ("a private equity group", OwnerKind::Investor, BidStyle::Leveraged),
+    ("a consortium of former players", OwnerKind::Consortium, BidStyle::Consortium),
+    ("a family-owned holding company", OwnerKind::Consortium, BidStyle::Consortium),
+    ("a local business group", OwnerKind::LocalBusiness, BidStyle::Local),
+    ("a supporters' trust", OwnerKind::FanTrust, BidStyle::FanTrust),
+];
+
+/// Active takeover bid freezing paid transfers and major board spend at the career club.
+pub fn takeover_freeze(career: &Career) -> Option<&Bid> {
+    if !career.seat.at_club() || career.seat.owner || career.sacked {
+        return None;
+    }
+    career.extra.clubhouse.takeover.as_ref()
+}
+
+/// Active takeover completion target freezing paid signings for any club (career or AI).
+pub fn club_takeover_freeze(career: &Career, club: Id) -> Option<Date> {
+    if club == career.club_id && career.seat.at_club() && !career.sacked {
+        return takeover_freeze(career).map(|b| b.completes);
+    }
+    career.extra.clubhouse.ai_bids.iter().find(|b| b.club == club).map(|b| b.completes)
+}
+
+/// Blocks paid signings while takeover talks are live at the career club.
+/// Free agents and zero-fee loans remain allowed.
+pub fn signing_check(career: &Career, fee: i64) -> Result<(), String> {
+    if fee <= 0 {
+        return Ok(());
+    }
+    if let Some(b) = takeover_freeze(career) {
+        return Err(format!(
+            "Paid signings are frozen while takeover talks with {} continue (decision expected by {}). Free agents and loans without a fee are still allowed.",
+            b.name, b.completes
+        ));
+    }
+    Ok(())
+}
+
+/// Tier cushion used for gauging deep financial distress and takeover package scale.
+fn tier_cushion(t: usize) -> i64 {
+    [15_000_000, 3_500_000, 800_000, 200_000, 50_000][t.min(4)]
+}
+
+/// Monthly probability that a club attracts a serious takeover approach,
+/// driven by financial distress, owner fatigue, supporter unrest and prestige.
+pub fn monthly_takeover_chance(world: &World, career: &Career, club: Id) -> f64 {
+    let Some(c) = world.club(club) else { return 0.0 };
+    if c.is_reserve_team() {
+        return 0.0;
+    }
+    let today = career.date;
+    let is_active_user = club == career.club_id && career.seat.at_club() && !career.sacked;
+    if is_active_user {
+        if career.extra.clubhouse.cooldown_until.is_some_and(|d| today < d) {
+            return 0.0;
+        }
+    } else if career.extra.clubhouse.ai_cooldowns.get(&club).is_some_and(|d| today < *d) {
+        return 0.0;
+    }
+
+    let t = tier_of(world, club);
+    let cushion = tier_cushion(t);
+    let owner = world.owner(c.owner_id);
+    let mut chance = 0.006_f64;
+
+    if c.finances.balance < 0 {
+        chance += 0.015;
+    }
+    if c.finances.balance < -cushion || super::fairplay::club_embargo(career, club).is_some() {
+        chance += 0.020;
+    }
+    if let Some(o) = owner {
+        let age = o.person.birth_date.age_on(today);
+        if age >= 68 {
+            chance += 0.008;
+        }
+        if c.finances.balance < 0 && o.willingness_to_invest <= 35 {
+            chance += 0.010;
+        }
+    }
+    let sentiment = c.record.supporters.culture.sentiment;
+    let credit = crate::career::supporters::credit_in_the_bank(career, club);
+    if sentiment <= -30 || credit <= -12 {
+        chance += 0.008;
+    }
+    if c.tier <= 2 && c.reputation >= 70 && c.finances.balance >= 0 {
+        chance += 0.004;
+    }
+
+    chance.clamp(0.003, 0.08)
+}
+
+fn pick_bidder(world: &World, career: &Career, club: Id, rng: &mut Rng) -> (&'static str, OwnerKind, BidStyle) {
+    let Some(c) = world.club(club) else {
+        return BIDDERS[3];
+    };
+    let t = tier_of(world, club);
+    let distressed = c.finances.balance < 0 || super::fairplay::club_embargo(career, club).is_some();
+    let angry_fans = c.record.supporters.culture.sentiment <= -25 || crate::career::supporters::credit_in_the_bank(career, club) <= -10;
+
+    let weights: Vec<f64> = BIDDERS
+        .iter()
+        .map(|(_, _, style)| match style {
+            BidStyle::Tycoon => {
+                let base = [3.2, 2.2, 1.0, 0.5, 0.35][t];
+                if c.reputation >= 72 { base * 1.4 } else { base }
+            }
+            BidStyle::Leveraged => {
+                let base = [2.4, 1.8, 0.9, 0.4, 0.2][t];
+                if distressed { base * 1.35 } else { base }
+            }
+            BidStyle::Consortium => {
+                let base = [2.2, 2.4, 2.2, 1.6, 1.2][t];
+                if distressed { base * 1.2 } else { base }
+            }
+            BidStyle::Local => {
+                let base = [0.7, 1.6, 2.8, 3.6, 4.0][t];
+                if distressed { base * 1.3 } else { base }
+            }
+            BidStyle::FanTrust => {
+                let mut w = [0.2, 0.6, 1.4, 2.2, 3.0][t];
+                if distressed {
+                    w *= 2.0;
+                }
+                if angry_fans {
+                    w *= 1.8;
+                }
+                w
+            }
+        })
+        .collect();
+    BIDDERS[rng.weighted_index(&weights)]
+}
+
+fn wants_own_manager_chance(style: BidStyle, conf: f32) -> f64 {
+    let base = match style {
+        BidStyle::Tycoon => 0.45,
+        BidStyle::Leveraged => 0.40,
+        BidStyle::Consortium => 0.20,
+        BidStyle::Local => 0.10,
+        BidStyle::FanTrust => 0.0,
+    };
+    if conf < 40.0 {
+        (base + 0.25).min(0.85)
+    } else if conf >= 75.0 {
+        base * 0.55
+    } else {
+        base
+    }
+}
+
 fn takeover_person(world: &World, rng: &mut Rng) -> Option<(crate::model::Person, crate::model::Appearance)> {
     // A name put together from two people in the game, so it fits the world.
     let pool: Vec<&crate::model::Staff> = world.staff.iter().filter(|s| world.age(&s.person) >= 45).collect();
@@ -539,70 +792,712 @@ fn takeover_person(world: &World, rng: &mut Rng) -> Option<(crate::model::Person
     Some((person, a.appearance.clone()))
 }
 
-fn complete_takeover(world: &mut World, career: &mut Career, bid: &Bid) {
-    let club = career.club_id;
-    let mut rng = Rng::new(career.seed ^ hash_str(&format!("takeover-{}", bid.announced)));
-    let Some(old) = world.club(club).and_then(|c| world.owner(c.owner_id)).cloned() else { return };
-    let Some((person, appearance)) = takeover_person(world, &mut rng) else { return };
-    let id = world.owners.iter().map(|o| o.id).max().unwrap_or(0) + 1;
-    let mut new = old.clone();
-    new.id = id;
-    new.person = person;
-    new.appearance = appearance;
-    new.kind = bid.kind;
-    new.wealth = (old.wealth as f64 * rng.uniform(1.3, 3.0)) as i64;
-    for v in [
-        &mut new.involvement,
-        &mut new.business_acumen,
-        &mut new.willingness_to_invest,
-        &mut new.interference,
-        &mut new.risk_tolerance,
-        &mut new.financial_prudence,
-        &mut new.decision_making,
-        &mut new.trust_in_management,
-        &mut new.long_term_vision,
-        &mut new.fan_relations,
-        &mut new.negotiating,
-    ] {
-        *v = rng.range_u32(30, 85) as u8;
+fn build_takeover_owner(
+    id: Id,
+    old: &Owner,
+    person: crate::model::Person,
+    appearance: crate::model::Appearance,
+    kind: OwnerKind,
+    style: BidStyle,
+    tier: u8,
+    rng: &mut Rng,
+) -> Owner {
+    let t = crate::worldgen::tier_index(tier);
+    let (tier_lo, tier_hi) = [(50e6_f64, 2e9_f64), (10e6, 200e6), (2e6, 40e6), (5e5, 10e6), (5e4, 2e6)][t];
+    let old_w = (old.wealth.max(50_000)) as f64;
+    let raw_wealth = match style {
+        BidStyle::Tycoon => (old_w * rng.uniform(1.8, 3.5)).max(tier_hi * rng.uniform(0.45, 1.25)),
+        BidStyle::Leveraged => (old_w * rng.uniform(1.1, 2.0)).max((tier_lo + tier_hi * 0.35) * rng.uniform(0.8, 1.4)),
+        BidStyle::Consortium => (old_w * rng.uniform(1.0, 1.7)).max(tier_lo * rng.uniform(1.2, 3.0)),
+        BidStyle::Local => (old_w * rng.uniform(0.75, 1.35)).clamp(tier_lo * 0.5, tier_hi * 0.45),
+        BidStyle::FanTrust => tier_lo * rng.uniform(0.05, 0.18),
+    };
+    let wealth = market::round_fee(raw_wealth).max(25_000);
+
+    // Freshly roll every personality trait instead of cloning the outgoing owner's traits.
+    let mut personality = Personality::default();
+    for (_, slot) in personality.fields_mut() {
+        *slot = rng.range_u32(35, 70) as u8;
     }
-    new.personality.ambition = rng.range_u32(50, 95) as u8;
-    new.personality.patience = rng.range_u32(25, 80) as u8;
+
+    let (
+        involvement,
+        business_acumen,
+        willingness_to_invest,
+        interference,
+        risk_tolerance,
+        financial_prudence,
+        decision_making,
+        trust_in_management,
+        long_term_vision,
+        fan_relations,
+        negotiating,
+        ambition,
+        patience,
+        loyalty,
+    ) = match style {
+        BidStyle::Tycoon => (
+            rng.range_u32(55, 88),
+            rng.range_u32(55, 86),
+            rng.range_u32(68, 94),
+            rng.range_u32(50, 84),
+            rng.range_u32(58, 88),
+            rng.range_u32(28, 58),
+            rng.range_u32(50, 82),
+            rng.range_u32(28, 58),
+            rng.range_u32(38, 72),
+            rng.range_u32(32, 62),
+            rng.range_u32(58, 88),
+            rng.range_u32(74, 96),
+            rng.range_u32(20, 52),
+            rng.range_u32(25, 55),
+        ),
+        BidStyle::Leveraged => (
+            rng.range_u32(45, 78),
+            rng.range_u32(68, 92),
+            rng.range_u32(32, 58),
+            rng.range_u32(45, 76),
+            rng.range_u32(42, 72),
+            rng.range_u32(60, 86),
+            rng.range_u32(58, 85),
+            rng.range_u32(30, 56),
+            rng.range_u32(35, 65),
+            rng.range_u32(20, 48),
+            rng.range_u32(68, 92),
+            rng.range_u32(60, 85),
+            rng.range_u32(22, 50),
+            rng.range_u32(20, 45),
+        ),
+        BidStyle::Consortium => (
+            rng.range_u32(42, 75),
+            rng.range_u32(50, 80),
+            rng.range_u32(48, 76),
+            rng.range_u32(35, 65),
+            rng.range_u32(42, 70),
+            rng.range_u32(48, 76),
+            rng.range_u32(48, 78),
+            rng.range_u32(48, 76),
+            rng.range_u32(52, 82),
+            rng.range_u32(48, 78),
+            rng.range_u32(48, 78),
+            rng.range_u32(56, 84),
+            rng.range_u32(42, 74),
+            rng.range_u32(48, 76),
+        ),
+        BidStyle::Local => (
+            rng.range_u32(45, 76),
+            rng.range_u32(45, 76),
+            rng.range_u32(35, 62),
+            rng.range_u32(28, 58),
+            rng.range_u32(28, 56),
+            rng.range_u32(62, 88),
+            rng.range_u32(46, 75),
+            rng.range_u32(55, 84),
+            rng.range_u32(56, 84),
+            rng.range_u32(62, 88),
+            rng.range_u32(44, 74),
+            rng.range_u32(45, 74),
+            rng.range_u32(56, 86),
+            rng.range_u32(65, 92),
+        ),
+        BidStyle::FanTrust => (
+            rng.range_u32(35, 65),
+            rng.range_u32(40, 70),
+            rng.range_u32(22, 46),
+            rng.range_u32(15, 40),
+            rng.range_u32(18, 42),
+            rng.range_u32(72, 94),
+            rng.range_u32(46, 74),
+            rng.range_u32(64, 90),
+            rng.range_u32(68, 92),
+            rng.range_u32(78, 98),
+            rng.range_u32(38, 66),
+            rng.range_u32(42, 72),
+            rng.range_u32(68, 94),
+            rng.range_u32(80, 98),
+        ),
+    };
+
+    personality.ambition = ambition as u8;
+    personality.patience = patience as u8;
+    personality.loyalty = loyalty as u8;
+    personality.controversy = match style {
+        BidStyle::Tycoon | BidStyle::Leveraged => rng.range_u32(45, 82) as u8,
+        BidStyle::FanTrust => rng.range_u32(15, 45) as u8,
+        _ => rng.range_u32(25, 62) as u8,
+    };
+
+    let mut owner = Owner {
+        id,
+        person,
+        kind,
+        wealth,
+        involvement: involvement as u8,
+        appearance,
+        business_acumen: business_acumen as u8,
+        willingness_to_invest: willingness_to_invest as u8,
+        interference: interference as u8,
+        risk_tolerance: risk_tolerance as u8,
+        financial_prudence: financial_prudence as u8,
+        decision_making: decision_making as u8,
+        trust_in_management: trust_in_management as u8,
+        long_term_vision: long_term_vision as u8,
+        fan_relations: fan_relations as u8,
+        negotiating: negotiating as u8,
+        reputation: 50,
+        personality,
+    };
+    owner.reputation = ((f64::from(owner.financial_resources()) * 0.6 + (5.0 - f64::from(tier.min(5))) * 6.0 + 10.0).round().clamp(10.0, 98.0)) as u8;
+    owner
+}
+
+fn sync_shareholders(world: &mut World, club: Id, owner_id: Id, owner_name: &str, kind: OwnerKind, rng: &mut Rng) {
+    let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) else { return };
+    c.record.operations.shareholders = match kind {
+        OwnerKind::FanTrust => vec![
+            Shareholding { holder: "Supporters' trust".into(), owner_id: Some(owner_id), pct: 60 },
+            Shareholding { holder: "Local investors".into(), owner_id: None, pct: 40 },
+        ],
+        OwnerKind::Consortium => vec![
+            Shareholding { holder: owner_name.to_string(), owner_id: Some(owner_id), pct: 55 },
+            Shareholding { holder: "Consortium partners".into(), owner_id: None, pct: 45 },
+        ],
+        OwnerKind::Investor | OwnerKind::LocalBusiness => vec![Shareholding {
+            holder: owner_name.to_string(),
+            owner_id: Some(owner_id),
+            pct: rng.range_u32(80, 100) as u8,
+        }],
+    };
+}
+
+/// Applies archetype-specific day-one cash injections, overdraft clearance,
+/// budget boosts, or leveraged buyout debt on takeover completion.
+fn apply_takeover_finances(
+    world: &mut World,
+    career: &mut Career,
+    club: Id,
+    owner_id: Id,
+    bid_name: &str,
+    style: BidStyle,
+    rng: &mut Rng,
+) -> (i64, i64, i64, i64, i64) {
+    let t = tier_of(world, club);
+    let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
+    let owner_wealth = world.owner(owner_id).map(|o| o.wealth.max(0)).unwrap_or(0);
+    let embargoed = super::fairplay::club_embargo(career, club).is_some();
+
+    let mut overdraft_cleared = 0_i64;
+    let mut cash_injected = 0_i64;
+    let mut transfer_budget_added = 0_i64;
+    let mut wage_budget_added = 0_i64;
+    let mut buyout_loan_added = 0_i64;
+
+    if style == BidStyle::Leveraged {
+        let (lo, hi) = [(22e6_f64, 55e6_f64), (5e6, 14e6), (1.0e6, 3.0e6), (250e3, 750e3), (75e3, 200e3)][t];
+        let principal = market::round_fee(rng.uniform(lo, hi)).max(50_000);
+        let rate = 6.5_f64;
+        let years = 10_i64;
+        let monthly = super::finance::monthly_payment(principal, rate, years);
+        let today = career.date;
+        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+            c.finances.loans.push(BankLoan {
+                lender: format!("Buyout facility ({})", capital(bid_name)),
+                borrowed: principal,
+                remaining: principal,
+                interest_pct: rate as f32,
+                monthly_repayment: monthly,
+                taken: today,
+                ends: today.add_days(years * 365),
+            });
+        }
+        buyout_loan_added = principal;
+        return (overdraft_cleared, cash_injected, transfer_budget_added, wage_budget_added, buyout_loan_added);
+    }
+
+    // 1) Overdraft clearance.
+    if balance < 0 {
+        let (cover_share, wealth_cap) = match style {
+            BidStyle::Tycoon => (1.0, 0.15),
+            BidStyle::Consortium => (0.75, 0.10),
+            BidStyle::Local => (0.45, 0.08),
+            BidStyle::FanTrust => (0.25, 0.25),
+            BidStyle::Leveraged => (0.0, 0.0),
+        };
+        let raw = ((-balance) as f64 * cover_share).min(owner_wealth as f64 * wealth_cap);
+        let clear = market::round_fee(raw);
+        if clear >= 10_000 {
+            overdraft_cleared = clear;
+            if let Some(o) = world.owners.iter_mut().find(|o| o.id == owner_id) {
+                o.wealth = (o.wealth - clear).max(0);
+            }
+            crate::career::credit(world, career, club, clear, |l, v| l.owner_funding += v);
+        }
+    }
+
+    // 2) Fresh capital injection & transfer/wage budget boost.
+    let remaining_wealth = world.owner(owner_id).map(|o| o.wealth.max(0)).unwrap_or(0);
+    let (inj_range, wealth_cap, tb_share, wage_bump_pct) = match style {
+        BidStyle::Tycoon => ([(20e6_f64, 60e6_f64), (5e6, 15e6), (1.2e6, 3.8e6), (300e3, 950e3), (80e3, 240e3)][t], 0.12, 0.60, 0.12),
+        BidStyle::Consortium => ([(6e6, 16e6), (1.4e6, 4.2e6), (350e3, 1.1e6), (80e3, 280e3), (25e3, 75e3)][t], 0.06, 0.45, 0.05),
+        BidStyle::Local => {
+            if balance < tier_cushion(t) {
+                ([(1.8e6, 4.5e6), (450e3, 1.3e6), (120e3, 360e3), (30e3, 90e3), (10e3, 30e3)][t], 0.04, 0.30, 0.0)
+            } else {
+                ((0.0, 0.0), 0.0, 0.0, 0.0)
+            }
+        }
+        BidStyle::FanTrust | BidStyle::Leveraged => ((0.0, 0.0), 0.0, 0.0, 0.0),
+    };
+
+    if inj_range.1 > 0.0 && remaining_wealth > 0 {
+        let raw = rng.uniform(inj_range.0, inj_range.1).min(remaining_wealth as f64 * wealth_cap);
+        let inj = market::round_fee(raw);
+        if inj >= 10_000 {
+            cash_injected = inj;
+            if let Some(o) = world.owners.iter_mut().find(|o| o.id == owner_id) {
+                o.wealth = (o.wealth - inj).max(0);
+            }
+            crate::career::credit(world, career, club, inj, |l, v| l.owner_funding += v);
+            if !embargoed {
+                let tb = market::round_fee(inj as f64 * tb_share);
+                if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+                    if tb > 0 {
+                        c.finances.transfer_budget += tb;
+                        transfer_budget_added = tb;
+                    }
+                    if wage_bump_pct > 0.0 && c.finances.wage_budget_weekly > 0 {
+                        let bump = ((c.finances.wage_budget_weekly as f64 * wage_bump_pct) / 50.0).round() as i64 * 50;
+                        if bump > 0 {
+                            c.finances.wage_budget_weekly += bump;
+                            wage_budget_added = bump;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (overdraft_cleared, cash_injected, transfer_budget_added, wage_budget_added, buyout_loan_added)
+}
+
+fn finance_sentence(o: &TakeoverOutcome) -> String {
+    let mut parts = Vec::new();
+    if o.buyout_loan_added > 0 {
+        parts.push(format!("a {} buyout loan has been placed on the club's books", market::money(o.buyout_loan_added)));
+    }
+    if o.overdraft_cleared > 0 {
+        parts.push(format!("{} put in to clear the overdraft", market::money(o.overdraft_cleared)));
+    }
+    if o.cash_injected > 0 {
+        parts.push(format!("{} injected into club funds", market::money(o.cash_injected)));
+    }
+    if o.transfer_budget_added > 0 {
+        parts.push(format!("{} added to the transfer budget", market::money(o.transfer_budget_added)));
+    }
+    if o.wage_budget_added > 0 {
+        parts.push(format!("{} a week added to the wage budget", market::money(o.wage_budget_added)));
+    }
+    if parts.is_empty() {
+        "No immediate cash injection was announced.".into()
+    } else {
+        format!("Finances: {}.", parts.join(", "))
+    }
+}
+
+fn probation_target_points(world: &World, career: &Career, club: Id, matches: u8) -> u8 {
+    let comp = world.club(club).map(|c| c.competition_id).unwrap_or(0);
+    let size = career.season.leagues.get(&comp).map(|v| v.len()).unwrap_or(20).max(4);
+    let exp = usize::from(career.clubs.get(&club).map(|cs| cs.expected_position).unwrap_or((size / 2) as u8));
+    let ppg = if exp <= size / 4 {
+        1.85
+    } else if exp <= size / 2 {
+        1.45
+    } else if exp <= (size * 3) / 4 {
+        1.15
+    } else {
+        0.95
+    };
+    ((f64::from(matches) * ppg).round() as u8).clamp(matches.saturating_sub(2), matches * 3 - 2)
+}
+
+/// Completes a takeover on any club (user or AI), creating the new owner NPC,
+/// syncing shareholders, applying archetype finances, recording terrace memory,
+/// and updating news / board jeopardy.
+#[allow(clippy::too_many_arguments)]
+pub fn complete_takeover_for_club(
+    world: &mut World,
+    career: &mut Career,
+    club: Id,
+    bid_name: &str,
+    kind: OwnerKind,
+    style: BidStyle,
+    announced: Date,
+    wants_own_manager: bool,
+) -> Option<TakeoverOutcome> {
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("takeover-{club}-{announced}")));
+    let old = world.club(club).and_then(|c| world.owner(c.owner_id)).cloned()?;
+    let tier = world.club(club).map(|c| c.tier).unwrap_or(3);
+    let was_overdrawn = world.club(club).is_some_and(|c| c.finances.balance < 0);
+    let (person, appearance) = takeover_person(world, &mut rng)?;
+    let id = world.owners.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+
+    let new = build_takeover_owner(id, &old, person, appearance, kind, style, tier, &mut rng);
     let name = new.person.full_name();
+    let new_patience = new.personality.patience;
+    let new_interference = new.interference;
     world.owners.push(new);
+
     let cname = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
     if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
         c.owner_id = id;
     }
-    // A new owner starts from a neutral view of the manager.
-    if let Some(conf) = career.clubs.get(&club).map(|cs| cs.board_confidence) {
-        crate::career::board::shift_confidence(career, club, (55.0 - conf) / 2.0, "A new owner took over");
+    sync_shareholders(world, club, id, &name, kind, &mut rng);
+
+    let (overdraft_cleared, cash_injected, transfer_budget_added, wage_budget_added, buyout_loan_added) =
+        apply_takeover_finances(world, career, club, id, bid_name, style, &mut rng);
+
+    // Supporter reaction and terrace memory.
+    let hardcore = world.club(club).map(|c| c.record.supporters.culture.hardcore_pct).unwrap_or(20);
+    let (sent_delta, conf_delta, mem_sent, mem_imp, mem_line) = match style {
+        BidStyle::FanTrust => (18, 10, 8, 9, format!("Supporters' trust led by {name} completed a community takeover")),
+        BidStyle::Tycoon => {
+            let s = if hardcore >= 50 { 4 } else { 12 };
+            let ms = if hardcore >= 50 { 3 } else { 6 };
+            (s, 6, ms, 9, format!("{name} ({bid_name}) completed an ambitious takeover"))
+        }
+        BidStyle::Consortium => {
+            let s = if was_overdrawn { 10 } else { 5 };
+            (s, 4, if was_overdrawn { 5 } else { 2 }, 8, format!("{name} led a consortium takeover of {cname}"))
+        }
+        BidStyle::Local => {
+            let s = if was_overdrawn { 10 } else { 6 };
+            (s, 4, if was_overdrawn { 5 } else { 3 }, 8, format!("Local business group fronted by {name} bought {cname}"))
+        }
+        BidStyle::Leveraged => (-16, -8, -7, 8, format!("Leveraged buyout by {name} saddled {cname} with buyout debt")),
+    };
+    if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+        let f = &mut c.record.supporters.culture;
+        f.sentiment = (i32::from(f.sentiment) + sent_delta).clamp(-100, 100) as i8;
+        f.confidence = (i32::from(f.confidence) + conf_delta).clamp(0, 100) as u8;
     }
-    career.extra.clubhouse.vision.clear();
-    career.extra.clubhouse.takeovers.push((career.date, format!("{name} ({}) bought the club from {}", bid.name, old.person.full_name())));
-    news::club_story(
-        world,
-        career,
-        news::Category::Club,
-        &format!("{cname} takeover complete"),
-        &format!("{name}, of {}, is the new owner of {cname}.", bid.name),
-        85,
-    );
-    career.message("Board", "New owner", format!("The takeover is complete. {name} is the club's new owner and will set out a new vision for the club. Your position is being looked at afresh: results in the coming weeks matter."));
+    crate::career::supporters::remember(career, club, crate::career::supporters::TerraceKind::Takeover, mem_line, mem_sent, mem_imp, None);
+
+    let is_user = club == career.club_id && career.seat.at_club() && !career.sacked;
+    let mut probation_started = false;
+
+    if is_user {
+        let demanding = wants_own_manager || (new_patience <= 40 && new_interference >= 60);
+        if let Some(conf) = career.clubs.get(&club).map(|cs| cs.board_confidence) {
+            if demanding && career.seat.manager && !career.seat.owner {
+                // Demanding buyers scrutinise the incumbent rather than gifting goodwill.
+                let mut delta = (44.0 - conf) * 0.55;
+                if conf < 46.0 {
+                    delta = delta.min((46.0 - conf).max(0.0));
+                }
+                crate::career::board::shift_confidence(career, club, delta, "Demanding new owner took over");
+                let matches_required = 6_u8;
+                let target_points = probation_target_points(world, career, club, matches_required);
+                career.extra.clubhouse.probation = Some(Probation {
+                    owner_name: name.clone(),
+                    started: career.date,
+                    matches_required,
+                    matches_played: 0,
+                    points_earned: 0,
+                    target_points,
+                    min_confidence: 62.0,
+                });
+                probation_started = true;
+            } else {
+                // Supportive or neutral buyers start fresh without punishing a thriving manager.
+                let delta = if conf > 65.0 && matches!(style, BidStyle::FanTrust | BidStyle::Local | BidStyle::Consortium) {
+                    (65.0 - conf) * 0.25
+                } else {
+                    (58.0 - conf) * 0.45
+                };
+                crate::career::board::shift_confidence(career, club, delta, "A new owner took over");
+                career.extra.clubhouse.probation = None;
+            }
+        }
+        career.extra.clubhouse.vision.clear();
+        career.extra.clubhouse.cooldown_until = Some(career.date.add_days(3 * 365));
+    } else {
+        career.extra.clubhouse.ai_cooldowns.insert(club, career.date.add_days(4 * 365));
+    }
+
+    let outcome = TakeoverOutcome {
+        owner_id: id,
+        owner_name: name.clone(),
+        style,
+        overdraft_cleared,
+        cash_injected,
+        transfer_budget_added,
+        wage_budget_added,
+        buyout_loan_added,
+        probation_started,
+    };
+
+    let fin_line = finance_sentence(&outcome);
+    let summary = format!("{name} ({bid_name}, {}) bought the club from {}. {fin_line}", style.label(), old.person.full_name());
+
+    career.extra.clubhouse.world_takeovers.push(WorldTakeover {
+        date: career.date,
+        club,
+        club_name: cname.clone(),
+        summary: summary.clone(),
+        style,
+    });
+    if career.extra.clubhouse.world_takeovers.len() > MAX_WORLD_TAKEOVERS {
+        let extra = career.extra.clubhouse.world_takeovers.len() - MAX_WORLD_TAKEOVERS;
+        career.extra.clubhouse.world_takeovers.drain(0..extra);
+    }
+
+    if is_user {
+        career.extra.clubhouse.takeovers.push((career.date, summary));
+        news::club_story(
+            world,
+            career,
+            news::Category::Club,
+            &format!("{cname} takeover complete"),
+            &format!("{name}, of {bid_name}, is the new owner of {cname}. {fin_line}"),
+            5,
+        );
+        let job_note = if let Some(p) = &career.extra.clubhouse.probation {
+            format!(
+                " The new regime had been weighing its own managerial appointment: you have {} competitive matches to earn at least {} points and prove you are the right person for the job.",
+                p.matches_required, p.target_points
+            )
+        } else {
+            " Your position is being looked at afresh and the new owner will set out a revised club vision.".into()
+        };
+        career.message(
+            "Board",
+            "New owner",
+            format!("The takeover is complete. {name} ({bid_name}) is the club's new owner. {fin_line}{job_note}"),
+        );
+    } else {
+        let user_comp = world.club(career.club_id).map(|c| c.competition_id);
+        let same_league = world.club(club).is_some_and(|c| Some(c.competition_id) == user_comp);
+        let importance = if same_league || tier == 1 { 4 } else { 3 };
+        news::statement(
+            career,
+            news::Category::Club,
+            club,
+            format!("{cname} takeover complete"),
+            format!("{name}, of {bid_name}, has completed a takeover of {cname}. {fin_line}"),
+            importance,
+        );
+    }
+
+    Some(outcome)
 }
 
-const BIDDERS: [(&str, OwnerKind); 6] = [
-    ("a local business group", OwnerKind::LocalBusiness),
-    ("an overseas investment fund", OwnerKind::Investor),
-    ("a consortium of former players", OwnerKind::Consortium),
-    ("a supporters' trust", OwnerKind::FanTrust),
-    ("a sports investment group", OwnerKind::Investor),
-    ("a family-owned holding company", OwnerKind::Consortium),
-];
+fn finish_probation(world: &World, career: &mut Career, p: Probation, passed: bool) {
+    let club = career.club_id;
+    let cname = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
+    if passed {
+        crate::career::board::shift_confidence(career, club, 8.0, "Won over the new owner during probation");
+        news::club_story(
+            world,
+            career,
+            news::Category::Press,
+            &format!("{} backs {cname} boss", p.owner_name),
+            &format!("After taking {} points from {} games under the new regime, the manager has earned {}'s backing.", p.points_earned, p.matches_played, p.owner_name),
+            4,
+        );
+        career.message(
+            "Board",
+            "New owner backs you",
+            format!(
+                "{}: you took {} points from your first {} matches under our ownership (target {}). You have our full backing going forward.",
+                p.owner_name, p.points_earned, p.matches_played, p.target_points
+            ),
+        );
+    } else {
+        crate::career::board::shift_confidence(career, club, -12.0, "Failed to convince the new owner");
+        news::club_story(
+            world,
+            career,
+            news::Category::Press,
+            &format!("Pressure mounts on {cname} manager under new owner"),
+            &format!(
+                "{} is unconvinced after {} points from {} matches since the takeover, with the manager's position under serious scrutiny.",
+                p.owner_name, p.points_earned, p.matches_played
+            ),
+            4,
+        );
+        career.message(
+            "Board",
+            "New owner unconvinced",
+            format!(
+                "{}: {} points from {} matches fell short of the {} we asked to see. Your position is now under serious review.",
+                p.owner_name, p.points_earned, p.matches_played, p.target_points
+            ),
+        );
+    }
+}
+
+/// Tracks competitive match results during a new-owner probation spell.
+pub fn after_match(world: &mut World, career: &mut Career, fixture: &Fixture, outcome: &MatchOutcome) {
+    if fixture.kind == FixtureKind::Friendly || !career.seat.at_club() || career.seat.owner || career.sacked {
+        return;
+    }
+    let club = career.club_id;
+    if fixture.home != club && fixture.away != club {
+        return;
+    }
+    let Some(mut p) = career.extra.clubhouse.probation.clone() else { return };
+    let (gf, ga) = if fixture.home == club { (outcome.home_goals, outcome.away_goals) } else { (outcome.away_goals, outcome.home_goals) };
+    let pts = match gf.cmp(&ga) {
+        std::cmp::Ordering::Greater => 3,
+        std::cmp::Ordering::Equal => 1,
+        std::cmp::Ordering::Less => 0,
+    };
+    p.matches_played = p.matches_played.saturating_add(1);
+    p.points_earned = p.points_earned.saturating_add(pts);
+
+    let conf = career.clubs.get(&club).map(|cs| cs.board_confidence).unwrap_or(50.0);
+    if p.matches_played >= p.matches_required {
+        career.extra.clubhouse.probation = None;
+        let passed = p.points_earned >= p.target_points || conf >= p.min_confidence;
+        finish_probation(world, career, p, passed);
+    } else {
+        career.extra.clubhouse.probation = Some(p);
+    }
+}
+
+fn tick_ai_takeovers(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    let active_user_club = (career.seat.at_club() && !career.sacked).then_some(career.club_id);
+    let user_comp = active_user_club.and_then(|id| world.club(id)).map(|c| c.competition_id);
+    let user_nation = active_user_club.and_then(|id| world.club(id)).map(|c| c.nation.clone()).unwrap_or_default();
+
+    // 1) Resolve due AI takeover bids.
+    let mut still_active = Vec::new();
+    let due: Vec<AiBid> = career
+        .extra
+        .clubhouse
+        .ai_bids
+        .drain(..)
+        .filter(|b| {
+            if b.completes <= today {
+                true
+            } else {
+                still_active.push(b.clone());
+                false
+            }
+        })
+        .collect();
+    career.extra.clubhouse.ai_bids = still_active;
+
+    for bid in due {
+        if Some(bid.club) == active_user_club || world.club(bid.club).is_none() {
+            continue;
+        }
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("ai-takeover-end-{}-{}", bid.club, bid.announced)));
+        if rng.chance(0.65) {
+            complete_takeover_for_club(world, career, bid.club, &bid.name, bid.kind, bid.style, bid.announced, false);
+        } else {
+            career.extra.clubhouse.ai_cooldowns.insert(bid.club, today.add_days(365));
+            let (cname, tier, same_league) = world
+                .club(bid.club)
+                .map(|c| (c.name.clone(), c.tier, Some(c.competition_id) == user_comp))
+                .unwrap_or_default();
+            if same_league || tier == 1 {
+                news::statement(
+                    career,
+                    news::Category::Club,
+                    bid.club,
+                    format!("{cname} takeover collapses"),
+                    format!("Takeover talks between {cname} and {} have ended without a deal.", bid.name),
+                    if same_league { 3 } else { 2 },
+                );
+            }
+        }
+    }
+
+    // 2) On the 1st of each month, potentially open a new AI club takeover saga.
+    if today.day != 1 || career.extra.clubhouse.ai_bids.len() >= MAX_AI_BIDS {
+        return;
+    }
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("ai-takeover-{today}")));
+    let mut candidates: Vec<(Id, f64)> = Vec::new();
+    for c in &world.clubs {
+        if Some(c.id) == active_user_club || c.is_reserve_team() {
+            continue;
+        }
+        if career.extra.clubhouse.ai_bids.iter().any(|b| b.club == c.id) {
+            continue;
+        }
+        let p = monthly_takeover_chance(world, career, c.id);
+        if p <= 0.0 {
+            continue;
+        }
+        // Slightly favour the user's nation and top divisions so the world feels connected.
+        let focus = if c.nation == user_nation { 2.0 } else { 0.8 } * if c.tier <= 2 { 1.5 } else { 0.7 };
+        candidates.push((c.id, p * focus));
+    }
+    if candidates.is_empty() {
+        return;
+    }
+    // Scale monthly world trigger rate smoothly (~3-4 AI bids/year across a full world).
+    let total_pressure: f64 = candidates.iter().map(|(_, w)| *w).sum();
+    let world_chance = (1.0 - (-total_pressure * 0.35).exp()).clamp(0.08, 0.36);
+    if !rng.chance(world_chance) {
+        return;
+    }
+    let weights: Vec<f64> = candidates.iter().map(|(_, w)| *w).collect();
+    let club = candidates[rng.weighted_index(&weights)].0;
+    let (name, kind, style) = pick_bidder(world, career, club, &mut rng);
+    let completes = today.add_days(i64::from(rng.range_u32(21, 50)));
+    career.extra.clubhouse.ai_bids.push(AiBid {
+        club,
+        name: name.to_string(),
+        kind,
+        style,
+        announced: today,
+        completes,
+    });
+    let (cname, tier, same_league) = world
+        .club(club)
+        .map(|c| (c.name.clone(), c.tier, Some(c.competition_id) == user_comp))
+        .unwrap_or_default();
+    if same_league || tier <= 2 {
+        news::statement(
+            career,
+            news::Category::Club,
+            club,
+            format!("Takeover talks at {cname}"),
+            format!("{} is in talks to buy {cname}. Paid signings are on hold while discussions continue.", capital(name)),
+            if same_league { 4 } else { 3 },
+        );
+    }
+}
 
 // ------------------------------------------------------------ hooks
 
 pub fn daily(world: &mut World, career: &mut Career) {
+    if career.seat.at_club() && !career.sacked {
+        let club = career.club_id;
+        if career.seat.owner {
+            career.extra.clubhouse.ai_bids.retain(|b| b.club != club);
+        } else if let Some(pos) = career.extra.clubhouse.ai_bids.iter().position(|b| b.club == club) {
+            let b = career.extra.clubhouse.ai_bids.remove(pos);
+            if career.extra.clubhouse.takeover.is_none() {
+                career.extra.clubhouse.takeover = Some(Bid {
+                    name: b.name,
+                    kind: b.kind,
+                    style: b.style,
+                    announced: b.announced,
+                    completes: b.completes,
+                    wants_own_manager: false,
+                });
+            }
+        }
+    }
+
+    // AI clubs across the football world can change hands regardless of the user's seat.
+    tick_ai_takeovers(world, career);
+
     if !career.seat.at_club() || career.sacked {
         return;
     }
@@ -615,6 +1510,7 @@ pub fn daily(world: &mut World, career: &mut Career) {
     // Takeovers: never while the player owns the club.
     if career.seat.owner {
         career.extra.clubhouse.takeover = None;
+        career.extra.clubhouse.probation = None;
         return;
     }
     if let Some(bid) = career.extra.clubhouse.takeover.clone() {
@@ -622,42 +1518,61 @@ pub fn daily(world: &mut World, career: &mut Career) {
             career.extra.clubhouse.takeover = None;
             let mut rng = Rng::new(career.seed ^ hash_str(&format!("takeover-end-{}", bid.announced)));
             if rng.chance(0.65) {
-                complete_takeover(world, career, &bid);
+                complete_takeover_for_club(world, career, club, &bid.name, bid.kind, bid.style, bid.announced, bid.wants_own_manager);
             } else {
+                career.extra.clubhouse.cooldown_until = Some(today.add_days(180));
                 let cname = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
                 news::club_story(
                     world,
                     career,
                     news::Category::Club,
                     &format!("{cname} takeover collapses"),
-                    &format!("Talks with {} have ended without a deal. The club stays in the same hands.", bid.name),
-                    60,
+                    &format!("Talks with {} have ended without a deal. The transfer freeze is lifted and the club stays in the same hands.", bid.name),
+                    4,
                 );
-                career.message("Board", "Takeover talks over", format!("The talks with {} have ended without a deal. Nothing changes.", bid.name));
+                career.message(
+                    "Board",
+                    "Takeover talks over",
+                    format!("The talks with {} have ended without a deal. The transfer freeze has been lifted and nothing changes.", bid.name),
+                );
             }
         }
     } else if today.day == 1 {
-        // Rare; a little likelier when the club is short of money.
-        let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
+        let chance = monthly_takeover_chance(world, career, club);
         let mut rng = Rng::new(career.seed ^ hash_str(&format!("takeover-{today}")));
-        if rng.chance(if balance < 0 { 0.03 } else { 0.012 }) {
-            let (name, kind) = *rng.pick(&BIDDERS);
+        if chance > 0.0 && rng.chance(chance) {
+            let (name, kind, style) = pick_bidder(world, career, club, &mut rng);
+            let conf = career.clubs.get(&club).map(|cs| cs.board_confidence).unwrap_or(55.0);
+            let wants_own_manager = career.seat.manager && !career.seat.owner && rng.chance(wants_own_manager_chance(style, conf));
             let completes = today.add_days(i64::from(rng.range_u32(21, 50)));
-            career.extra.clubhouse.takeover = Some(Bid { name: name.to_string(), kind, announced: today, completes });
+            career.extra.clubhouse.takeover = Some(Bid {
+                name: name.to_string(),
+                kind,
+                style,
+                announced: today,
+                completes,
+                wants_own_manager,
+            });
             let cname = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
+            let rumour = if wants_own_manager {
+                " Reports suggest the prospective buyers are already sounding out their own managerial candidates."
+            } else {
+                ""
+            };
             news::club_story(
                 world,
                 career,
                 news::Category::Club,
                 &format!("Takeover talks at {cname}"),
-                &format!("{} is in talks to buy {cname}. A decision is expected within weeks.", capital(name)),
-                75,
+                &format!("{} is in talks to buy {cname}. Paid signings are frozen while discussions continue.{rumour}", capital(name)),
+                4,
             );
             career.message(
                 "Board",
                 "Takeover talks",
                 format!(
-                    "You should hear this from us first: {name} is in talks to buy the club. We expect to know by {completes}. Until then, nothing changes."
+                    "You should hear this from us first: {name} ({}) is in talks to buy the club. We expect a decision by {completes}. Paid transfer signings and major facility approvals are paused until talks conclude.{rumour}",
+                    style.label()
                 ),
             );
         }
@@ -679,6 +1594,18 @@ pub fn season_end(world: &mut World, career: &mut Career) {
     }
     let club = career.club_id;
     let year = career.season.year;
+    // Resolve a probation spell at season end if at least half of it was played.
+    if !career.sacked {
+        if let Some(p) = career.extra.clubhouse.probation.clone() {
+            if p.matches_played >= 3 {
+                career.extra.clubhouse.probation = None;
+                let conf = career.clubs.get(&club).map(|cs| cs.board_confidence).unwrap_or(50.0);
+                let scaled_target = ((u16::from(p.target_points) * u16::from(p.matches_played)) / u16::from(p.matches_required.max(1))) as u8;
+                let passed = p.points_earned >= scaled_target || conf >= p.min_confidence;
+                finish_probation(world, career, p, passed);
+            }
+        }
+    }
     // Naming rights: next year's payment, or the name comes back.
     if let Some(n) = career.extra.clubhouse.naming.clone() {
         if year + 1 >= n.until {
@@ -713,14 +1640,43 @@ pub fn season_end(world: &mut World, career: &mut Career) {
     }
 }
 
-/// The new club's business is its own.
+/// The new club's business is its own; world takeover history and AI sagas continue.
 pub fn reset(career: &mut Career) {
     let past = std::mem::take(&mut career.extra.clubhouse.takeovers);
-    career.extra.clubhouse = ClubHouse { takeovers: past, ..Default::default() };
+    let mut ai_bids = std::mem::take(&mut career.extra.clubhouse.ai_bids);
+    let mut ai_cooldowns = std::mem::take(&mut career.extra.clubhouse.ai_cooldowns);
+    let world_takeovers = std::mem::take(&mut career.extra.clubhouse.world_takeovers);
+    let club = career.club_id;
+    let promoted = if !career.seat.owner {
+        ai_bids.iter().position(|b| b.club == club).map(|i| {
+            let b = ai_bids.remove(i);
+            Bid {
+                name: b.name,
+                kind: b.kind,
+                style: b.style,
+                announced: b.announced,
+                completes: b.completes,
+                wants_own_manager: false,
+            }
+        })
+    } else {
+        ai_bids.retain(|b| b.club != club);
+        None
+    };
+    let cooldown_until = ai_cooldowns.remove(&club);
+    career.extra.clubhouse = ClubHouse {
+        takeover: promoted,
+        takeovers: past,
+        cooldown_until,
+        ai_bids,
+        ai_cooldowns,
+        world_takeovers,
+        ..Default::default()
+    };
 }
 
 pub fn badge(career: &Career) -> usize {
-    usize::from(career.extra.clubhouse.takeover.is_some())
+    usize::from(career.extra.clubhouse.takeover.is_some()) + usize::from(career.extra.clubhouse.probation.is_some())
 }
 
 pub fn page(world: &World, career: &Career) -> Page {
@@ -920,8 +1876,14 @@ pub fn page(world: &World, career: &Career) -> Page {
         ("Ticket prices", "See the prices as fair.", "")
     });
     views.push(if h.naming.is_some() { ("The ground", "Still call it by its old name.", "bad") } else { ("The ground", "Proud of its name.", "") });
-    if h.takeover.is_some() {
-        views.push(("Ownership", "Nervous about the takeover talks.", "ok"));
+    if let Some(b) = &h.takeover {
+        let (msg, tone) = match b.style {
+            BidStyle::FanTrust => ("Excited about the supporters' trust takeover bid.", "good"),
+            BidStyle::Tycoon => ("Buzzing about the prospect of major investment.", "good"),
+            BidStyle::Leveraged => ("Worried a leveraged buyout could saddle the club with debt.", "bad"),
+            BidStyle::Consortium | BidStyle::Local => ("Nervous about the takeover talks.", "ok"),
+        };
+        views.push(("Ownership", msg, tone));
     }
     let view_rows = views.into_iter().map(|(a, b, tone)| row(vec![cell(a), cell(b).tone(tone)])).collect();
     let groups = [
@@ -1011,19 +1973,72 @@ pub fn page(world: &World, career: &Career) -> Page {
                 fact("Wealth", market::money(o.wealth)),
                 fact("Ambition", o.personality.ambition.to_string()),
                 fact("Patience", o.personality.patience.to_string()),
+                fact("Willingness to invest", o.willingness_to_invest.to_string()),
             ],
         ));
     }
     match &h.takeover {
-        Some(b) => own_tab.push(toned(format!("Takeover talks: {} is in talks to buy the club. A decision is expected by {}.", b.name, b.completes), "ok")),
+        Some(b) => {
+            let rumour = if b.wants_own_manager {
+                " Reports suggest the buyers are considering bringing in their own manager."
+            } else {
+                ""
+            };
+            own_tab.push(toned(
+                format!(
+                    "Takeover talks ({}): {} is in talks to buy the club. Decision expected by {}. Paid transfer signings and major facility approvals are frozen until talks conclude.{rumour}",
+                    b.style.label(),
+                    b.name,
+                    b.completes
+                ),
+                if b.wants_own_manager || b.style == BidStyle::Leveraged { "bad" } else { "ok" },
+            ));
+        }
         None => own_tab.push(note(if career.seat.owner {
             "You own the club, so nobody can buy it from under you."
         } else {
-            "Nobody is trying to buy the club. Takeovers are rare; a new owner brings a new vision and looks at the manager afresh."
+            "Nobody is trying to buy the club. Takeovers depend on club finances, supporter mood and owner appetite; a new owner brings a new vision and may reshape the club's finances."
         })),
+    }
+    if let Some(p) = &h.probation {
+        own_tab.push(toned(
+            format!(
+                "New-owner probation: {} is evaluating your position over {} competitive matches — {} played, {} of {} points earned.",
+                p.owner_name, p.matches_required, p.matches_played, p.points_earned, p.target_points
+            ),
+            "bad",
+        ));
     }
     let past = h.takeovers.iter().rev().map(|(d, t)| row(vec![cell(d.to_string()), cell(t.clone())])).collect();
     own_tab.push(table("Changes of owner", &["Date", "What happened"], past, "The club has not changed hands in your time."));
+
+    if !h.ai_bids.is_empty() {
+        let active_world = h
+            .ai_bids
+            .iter()
+            .map(|b| {
+                row(vec![
+                    ccell(world, b.club),
+                    cell(format!("{} ({})", b.name, b.style.label())),
+                    cell(b.completes.to_string()),
+                ])
+            })
+            .collect();
+        own_tab.push(table("Active talks around the world", &["Club", "Bidder", "Decision due"], active_world, ""));
+    }
+    let world_past = h
+        .world_takeovers
+        .iter()
+        .rev()
+        .take(15)
+        .map(|w| row(vec![cell(w.date.to_string()), ccell(world, w.club), cell(w.style.label()), cell(w.summary.clone())]))
+        .collect();
+    own_tab.push(table(
+        "Around the football world",
+        &["Date", "Club", "Type", "What happened"],
+        world_past,
+        "No club takeovers have completed around the football world yet.",
+    ));
     Page {
         title: "Club business".into(),
         intro: "Where the money is heading, the budgets, naming rights, affiliated clubs, the supporters and who owns the club. The club's vision has its own screen.".into(),

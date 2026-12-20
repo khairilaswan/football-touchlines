@@ -493,7 +493,7 @@ pub fn offers(world: &World, career: &Career, club: Id) -> Vec<(&'static str, i6
     .collect()
 }
 
-fn monthly_payment(amount: i64, rate: f64, years: i64) -> i64 {
+pub(crate) fn monthly_payment(amount: i64, rate: f64, years: i64) -> i64 {
     let n = (years * 12) as f64;
     let i = rate / 1200.0;
     if i <= 0.0 {

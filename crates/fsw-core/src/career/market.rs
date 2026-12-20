@@ -1920,6 +1920,7 @@ pub fn make_offer(world: &mut World, career: &mut Career, player_id: Id, loan: b
     let offer = if matches!(kind, DealKind::Free | DealKind::PreContract) { Offer::fee(0) } else { offer };
     let comp = if kind == DealKind::PreContract { u24_training_compensation(world, &p, p.club_id) } else { 0 };
     super::extra::fairplay::signing_check(career, offer.fee + comp)?;
+    super::extra::clubhouse::signing_check(career, offer.fee + comp)?;
     if kind != DealKind::Loan {
         player_interest(world, career, club, &p)?;
     }
@@ -2020,6 +2021,7 @@ pub fn revise_offer(world: &mut World, career: &mut Career, deal_id: u32, offer:
     }
     validate_offer(&offer, d.kind, career.date)?;
     super::extra::fairplay::signing_check(career, offer.fee)?;
+    super::extra::clubhouse::signing_check(career, offer.fee)?;
     can_afford(world, career, club, d.kind, &offer, None, 0, 0)?;
     // A new offer that is not a real step up wins no ground on the price.
     let step = world.player(d.player_id).map(|p| asking_price(world, career, p) / 50).unwrap_or(0);
@@ -2038,6 +2040,7 @@ pub fn accept_counter(world: &mut World, career: &mut Career, deal_id: u32) -> R
     let d = career.market.deals.iter().find(|d| d.id == deal_id && d.to == club).ok_or("unknown deal")?.clone();
     let counter = d.counter.clone().ok_or("there is no counter-offer")?;
     super::extra::fairplay::signing_check(career, counter.fee)?;
+    super::extra::clubhouse::signing_check(career, counter.fee)?;
     can_afford(world, career, club, d.kind, &counter, None, 0, 0)?;
     {
         let deal = deal_mut(career, deal_id)?;
@@ -2571,6 +2574,7 @@ pub fn exercise_option(world: &mut World, career: &mut Career, player_id: Id) ->
     let loan = p.loan.clone().filter(|_| p.club_id == Some(club)).ok_or("that player is not on loan with you")?;
     let fee = loan.option_to_buy.ok_or("the loan has no option to buy")?;
     super::extra::fairplay::signing_check(career, fee)?;
+    super::extra::clubhouse::signing_check(career, fee)?;
     let terms = demand(world, career, club, &p, DealKind::Permanent);
     let ag_fee = agent_fee(fee, terms.wage_weekly, DealKind::Permanent);
     let extra_costs = terms.signing_bonus + ag_fee;
@@ -3659,7 +3663,11 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
         } else {
             0
         };
-        if kind == DealKind::Permanent && (max_fee <= 0 || super::extra::fairplay::club_embargo(career, club).is_some()) {
+        if kind == DealKind::Permanent
+            && (max_fee <= 0
+                || super::extra::fairplay::club_embargo(career, club).is_some()
+                || super::extra::clubhouse::club_takeover_freeze(career, club).is_some())
+        {
             continue;
         }
         if price > max_fee {
@@ -4027,6 +4035,9 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
         if let Some(d) = super::extra::fairplay::club_embargo(career, club) {
             return Err(format!("the club may not pay transfer fees until {d}"));
         }
+        if let Some(d) = super::extra::clubhouse::club_takeover_freeze(career, club) {
+            return Err(format!("paid signings are frozen during takeover talks until {d}"));
+        }
     }
     let binding = kind == DealKind::Permanent && offer.installments <= 1 && binding_fee(world, career, &player, club).is_some_and(|b| offer.fee >= b);
     let id = new_deal(world, career, &player, club, kind, offer.clone());
@@ -4096,7 +4107,9 @@ fn process_follow_ups(world: &mut World, career: &mut Career) {
         if busy(career, f.player_id) || career.market.deals.iter().any(|d| d.open() && d.player_id == f.player_id && d.to == f.buyer) {
             continue;
         }
-        if super::extra::fairplay::club_embargo(career, f.buyer).is_some() {
+        if super::extra::fairplay::club_embargo(career, f.buyer).is_some()
+            || super::extra::clubhouse::club_takeover_freeze(career, f.buyer).is_some()
+        {
             continue;
         }
         if player_interest(world, career, f.buyer, &player).is_err() {
@@ -4230,6 +4243,7 @@ fn maybe_gazump(world: &mut World, career: &mut Career, deal_id: u32) {
                 && c.reputation >= our_rep.saturating_sub(2)
                 && c.finances.transfer_budget >= fee
                 && super::extra::fairplay::club_embargo(career, c.id).is_none()
+                && super::extra::clubhouse::club_takeover_freeze(career, c.id).is_none()
                 && !career.market.deals.iter().any(|x| x.open() && x.player_id == player.id && x.to == c.id)
         })
         .filter(|c| super::economy::going_wage(world, c.id, c.tier, player.ability) <= wage_room(world, c.id))

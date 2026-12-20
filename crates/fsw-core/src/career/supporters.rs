@@ -41,6 +41,7 @@ pub enum TerraceKind {
     NamingRights,
     BigSigning,
     StyleIdentity,
+    Takeover,
 }
 
 /// One moment the terrace still talks about.
@@ -134,7 +135,13 @@ pub fn remember(
     }
     let big = matches!(
         kind,
-        TerraceKind::DerbyWin | TerraceKind::DerbyLoss | TerraceKind::Trophy | TerraceKind::Promotion | TerraceKind::Relegation | TerraceKind::RivalBetrayal
+        TerraceKind::DerbyWin
+            | TerraceKind::DerbyLoss
+            | TerraceKind::Trophy
+            | TerraceKind::Promotion
+            | TerraceKind::Relegation
+            | TerraceKind::RivalBetrayal
+            | TerraceKind::Takeover
     );
     update_fan_stances(career, club_id, i32::from(sent) * 2, big, if sent <= -4 { Some(headline) } else { None });
 }

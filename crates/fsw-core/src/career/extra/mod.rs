@@ -385,4 +385,5 @@ pub fn after_match(world: &mut World, career: &mut Career, fixture: &super::Fixt
     }
     matchday::after_match(world, career, fixture);
     prep::after_match(world, career, fixture, outcome);
+    clubhouse::after_match(world, career, fixture, outcome);
 }

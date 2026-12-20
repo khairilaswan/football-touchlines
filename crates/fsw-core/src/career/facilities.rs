@@ -744,6 +744,12 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
                 };
                 Ok(format!("Done: {}.{price} Ready {}.", verb.to_lowercase(), talk::day_text(p.done)))
             } else {
+                if let Some(b) = super::extra::clubhouse::takeover_freeze(career) {
+                    return Err(format!(
+                        "The board has paused major facility approvals while takeover talks with {} are under way (decision expected by {}).",
+                        b.name, b.completes
+                    ));
+                }
                 career.facilities.next_id += 1;
                 let id = career.facilities.next_id;
                 let today = career.date;
@@ -835,6 +841,8 @@ pub fn board_decides(world: &mut World, career: &mut Career, weight: f32) -> Str
             // The owner chairs the board; it signs off if the money is there.
             let wealth = owner.map(|o| o.wealth).unwrap_or(0);
             (p.cost > 0 && balance + wealth < p.cost).then_some("neither the club nor you have the money")
+        } else if super::extra::clubhouse::takeover_freeze(career).is_some() {
+            Some("major facility decisions are paused while takeover talks are under way")
         } else {
             let backs = owner.is_some_and(|o| o.wealth >= p.cost * 10 && o.personality.ambition >= 50);
             let needed = if weight < 1.0 { 50.0 } else { 40.0 };
