@@ -13,6 +13,7 @@ import {
   stepPose,
   strideShape,
   supportLength,
+  swingFreedom,
   walks,
 } from "./gait";
 import { controlTravel, strikePose, strikeTravel, techniqueFor, techniques } from "./kicks";
@@ -247,4 +248,24 @@ test("a partial touch keeps a planted anchor and full contact clears residual co
   boot.z = 7.18;
   plant.apply(boot, 0.04, 0, false, false, 1 / 60, 1);
   assert.equal(boot.z, 7.18);
+});
+
+test("a sprint touch cannot tow the supporting leg and there is time to plant between touches", () => {
+  for (const pace of [4.5, 6, 7.5]) {
+    const length = pace / 2.2;
+    const shape = strideShape(movementStyle(52), 1, 0, 0, 1);
+    let planted = 0;
+    for (let i = 0; i < 240; i++) {
+      const phase = i / 240;
+      const leg = stepPose(phase, length, shape, 1);
+      const weight = swingFreedom(leg.swing, 1);
+      if (leg.stance) {
+        planted++;
+        assert.equal(weight, 0);
+        assert.ok(Math.abs(phase * length + leg.forward - stepPose(0, length, shape, 1).forward) < 1e-5);
+      }
+      if (phase === 0.75) assert.equal(weight, 1);
+    }
+    assert.ok(planted / 240 / 2.2 > 0.1);
+  }
 });

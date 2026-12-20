@@ -4,7 +4,7 @@ import * as T from "three";
 import type { MatchMove } from "../../../../types";
 import { sampleMatch } from "../matchFrame";
 import { moveFrame } from "../tracking";
-import { carryPhase, contactWeight, dribblePose, dribbles, oppositeControl, touchIntensity } from "./dribble";
+import { closeStride, carryPhase, contactWeight, dribblePose, dribbles, oppositeControl, touchIntensity } from "./dribble";
 import { clipFor } from "./clips";
 import { bootTarget, closestTouch } from "./ik";
 
@@ -195,4 +195,15 @@ test("both boots meet the inside of the ball when opening up or reaching across"
       }
     }
   }
+});
+
+test("close carries fit one short step per alternating tap without forcing a shuffle at rest", () => {
+  const next = { ...tap, frame: tap.frame + 3, left: false };
+  const f = sample([tap, next]);
+  assert.ok(Math.abs(closeStride(f, 8, 2, 1.65) - 1.2) < 1e-5);
+  assert.equal(closeStride(f, 8, 0, 1.65), 1.65);
+  assert.equal(closeStride(f, 8, 7, 3.2), 3.2);
+  assert.equal(closeStride(f, 9, 2, 1.65), 1.65);
+  assert.equal(closeStride(sample([tap, { ...next, left: tap.left }]), 8, 2, 1.65), 1.65);
+  assert.equal(closeStride(sample([tap, { ...next, control: "feint" }]), 8, 2, 1.65), 1.65);
 });

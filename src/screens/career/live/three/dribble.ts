@@ -110,6 +110,26 @@ export function contactWeight(f: MatchFrame, m: MatchMove, age: number, duration
   return 1 - ease(Math.abs(age) / duration);
 }
 
+// Repeated close taps alternate every half stride. Shorten the steps
+// before the touch rather than making a long stride and pulling the
+// planted boot forward to meet it. Do not double-step for a feint, a
+// switch in possession or consecutive touches with the same boot.
+export function closeStride(f: MatchFrame, slot: number, speed: number, natural: number) {
+  let previous: MatchMove | undefined;
+  let cycle = Infinity;
+  for (const m of f.moves) {
+    if (m.slot !== slot || !m.contact) continue;
+    if (m.kind === "carry" && m.control === "close" && previous?.control === "close" && independentBoot(m, previous)) {
+      const when = moveFrame(m, f.fps);
+      const gap = (when - moveFrame(previous, f.fps)) / f.fps;
+      if (gap >= 0.22 && gap <= 0.39 && Math.abs(when - f.viewFrame) < 0.4 * f.fps) cycle = 2 * gap;
+    }
+    previous = m;
+  }
+  if (!Number.isFinite(cycle)) return natural;
+  return natural + (Math.min(natural, speed * cycle) - natural) * ease((speed - 0.6) / 0.75);
+}
+
 // Steer the swing leg toward late recovery *before* a touch. Never
 // reverse the gait clock, skip a step, or fire a new stride at rest.
 // A repeated tap with the same foot need not fit a whole stride.
@@ -130,7 +150,7 @@ export function carryPhase(f: MatchFrame, slot: number, phase: number, rate: num
   // On the run, meet the ball while the opposite leg bears weight.
   // Touch intervals and step intervals need not agree. Chasing every
   // touch with the gait clock can almost halve the running cadence.
-  const lead = continuing ? 0.79 : 0.9;
+  const lead = continuing ? 0.81 : 0.9;
   const expected = lead - (side === 1 ? 0 : 0.5) - rate * until;
   const error = expected - phase - Math.round(expected - phase);
   if (dt < 0) return expected - Math.floor(expected);

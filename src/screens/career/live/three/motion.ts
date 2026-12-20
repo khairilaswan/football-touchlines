@@ -92,12 +92,21 @@ export function interception(f: MatchFrame, events: MatchEvent[], i: number) {
     const across = Math.sin(((dive.direction ?? 0) * Math.PI) / 128) * (f.flip ? -1 : 1);
     const weight = ease(age / (dive.save === "collapse" ? 0.16 : 0.25)) * (1 - ease((age - 0.62) / 0.73));
     const stretch = 0.48 + Math.abs(across) * 0.52;
-    const landing = ease((age - 0.24) / 0.32);
+    // A high ball can meet the gloves well after the push-off. Start
+    // rolling onto the shoulder at that contact, not in mid-reach.
+    const touch =
+      dive.save === "high"
+        ? f.moves.find((m) => m.kind === "keeper_touch" && m.slot === i && m.frame >= dive.frame && m.frame <= dive.frame + 0.6 * fps)
+        : undefined;
+    const peak = touch ? Math.max(0.24, (moveFrame(touch, fps) - moveFrame(dive, fps)) / fps) : 0.24;
+    const landing = ease((age - peak) / 0.32);
     const low = 1 - clamp(at(dive.frame, 2) / 23);
     return {
       weight,
+      style: dive.save,
+      landing,
       side: across < 0 ? -1 : 1,
-      lean: weight * stretch * mix(0.9 + low * 0.4, 1.53, landing),
+      lean: weight * stretch * mix(dive.save === "high" ? 0.63 : 0.9 + low * 0.4, 1.53, landing),
       drop: weight * stretch * mix(dive.save === "high" ? -0.24 : dive.save === "collapse" ? 0.4 : low * 0.3, 0.75, landing),
     };
   }
@@ -129,6 +138,8 @@ export function interception(f: MatchFrame, events: MatchEvent[], i: number) {
   const landing = ease((age + 0.05) / 0.36);
   return {
     weight,
+    landing,
+    style: undefined,
     side: Math.sign(side),
     lean: weight * mix(stretch * (0.92 + 0.37 * low), 1.56 * ease(stretch / 0.76), landing),
     drop: weight * mix(stretch * 0.32 * low, 0.74 * ease(stretch / 0.76), landing),
