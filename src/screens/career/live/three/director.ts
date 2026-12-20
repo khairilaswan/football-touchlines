@@ -1,20 +1,23 @@
 import * as T from "three";
 import { followPath } from "./procession";
 import type { Identity } from "./identity";
-import type { MatchFrame } from "../matchFrame";
+import type { MatchActors, MatchFrame } from "../matchFrame";
 import type { ViewOptions } from "./overlays";
 import type { Pulse } from "./atmosphere";
 import { coachPosition } from "./touchline";
+import { selectDynamicLiveAngle, type Angle, type CameraMode, type DynamicDirectorState } from "./cameras";
 
-export type CameraMode = "broadcast" | "end" | "aerial" | "touchline" | "director" | "goalLine" | "follow";
-export type Angle = Exclude<CameraMode, "director"> | "dugout" | "crowd" | "portrait" | "procession" | "photo" | "stadium_pan" | "huddle";
+export type { Angle, CameraMode };
 export const introDuration = 10;
 export function selectAngle(
   mode: CameraMode,
-  f: Pick<MatchFrame, "bm" | "L" | "viewFrame" | "fps">,
+  f: Pick<MatchFrame, "bm" | "L" | "viewFrame" | "fps"> & Partial<Pick<MatchFrame, "bym" | "bz" | "W">>,
   pulse: Pulse,
   opts: Pick<ViewOptions, "clip" | "offside" | "intro" | "introMode">,
   spectators = true,
+  actors?: Pick<MatchActors, "setPiece" | "recentCardEv">,
+  dynamicState?: DynamicDirectorState,
+  ballSpeed = 0,
 ): Angle {
   if (opts.introMode === "stadium_pan") return "stadium_pan";
   if (opts.introMode === "walkout" && opts.intro != null) {
@@ -39,6 +42,16 @@ export function selectAngle(
     if (pulse.goalAge >= 0.82 && pulse.goalAge < 3.1) return "portrait";
     if (pulse.goalAge >= 3.1 && pulse.goalAge < 4.7) return "dugout";
     if (spectators && pulse.goalAge >= 4.7 && pulse.goalAge < 6.5) return "crowd";
+  }
+  if (actors && dynamicState && f.bym != null && f.bz != null && f.W != null) {
+    return selectDynamicLiveAngle(
+      dynamicState,
+      { bm: f.bm, bym: f.bym, bz: f.bz, L: f.L, W: f.W, viewFrame: f.viewFrame, fps: f.fps },
+      pulse,
+      actors,
+      ballSpeed,
+      spectators,
+    );
   }
   return "broadcast";
 }

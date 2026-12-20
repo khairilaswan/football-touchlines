@@ -33,6 +33,7 @@ export function touchline(
   const dark = "#162234",
     trim = "#e3ecf4";
   const models: T.SkinnedMesh[] = [];
+  const coaches: T.SkinnedMesh[] = [];
   // The code-built body is the fallback when the MakeHuman athlete did not load.
   const tracksuit = modelled ? undefined : athleteGeometry(budget.detail > 0 ? 1 : 2, true);
   const crew = modelled || !budget.detail ? tracksuit : athleteGeometry(3, true);
@@ -109,6 +110,7 @@ export function touchline(
   }
   teams.forEach((team, i) => {
     const coach = person(dark, colours[i], undefined, true, i);
+    coaches[i] = coach.mesh;
     updates.push((f, p, t) => {
       const { x, z } = coachPosition(L, W, i, t);
       const reacts = p.reaction === i ? p.energy : 0.09 * p.energy;
@@ -198,5 +200,5 @@ export function touchline(
   const step = (f: MatchFrame, pulse: Pulse, warming?: number[]) => {
     for (const update of updates) update(f, pulse, f.viewFrame / f.fps, warming);
   };
-  return { models, step };
+  return { models, coaches, step };
 }

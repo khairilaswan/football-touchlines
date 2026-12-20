@@ -331,6 +331,7 @@ export function stageMatch(frame: MatchFrame, events: MatchEvent[], notes: Note[
     offsideSide,
     whistlePulse,
     recentCardEv,
+    setPiece,
     leftDefTeam,
     rightDefTeam,
     leftOffsideLineX,

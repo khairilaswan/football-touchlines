@@ -10,7 +10,14 @@
 .match-stadium + canvas {
   position: relative;
 }
-.controls .match-view-select,
+.controls .match-view-select {
+  width: auto;
+  min-width: 0;
+  max-width: 12.2rem;
+  padding: 5px 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
 .controls .match-quality-select {
   width: auto;
   min-width: 0;
@@ -18,6 +25,60 @@
   padding: 5px 6px;
   font-size: 12px;
   font-weight: 600;
+}
+.match-cam-hud {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 8;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  max-width: min(96%, 920px);
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(191, 212, 236, 0.24);
+  background: rgba(9, 20, 34, 0.9);
+  color: #edf4fc;
+  font-size: 11.5px;
+  line-height: 1.3;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+}
+.match-cam-hud-label {
+  font-weight: 700;
+  color: #bcff47;
+  white-space: nowrap;
+}
+.match-cam-hud-hint {
+  color: #c3d3e6;
+}
+.match-cam-hud-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.match-cam-btn {
+  appearance: none;
+  border: 1px solid rgba(195, 211, 230, 0.28);
+  background: rgba(25, 45, 72, 0.92);
+  color: #f3f8ff;
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.match-cam-btn:hover {
+  background: rgba(41, 70, 108, 0.96);
+  border-color: rgba(188, 255, 71, 0.5);
+}
+.match-cam-btn.is-active {
+  background: #bcff47;
+  color: #0b1628;
+  border-color: #bcff47;
 }
 .match-caption {
   position: absolute;

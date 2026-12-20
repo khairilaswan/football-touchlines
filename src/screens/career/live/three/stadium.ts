@@ -1,4 +1,20 @@
 import { selectAngle, followSlot, lead, specialShot, lineUp, huddlePose, type Angle, type CameraMode } from "./director";
+import {
+  aimFromYawPitch,
+  CLOSE_GRASS_ANGLES,
+  createCameraControlInput,
+  createDroneRigState,
+  createDynamicDirectorState,
+  createManagerRigState,
+  createPlayerPovState,
+  farPlaneFor,
+  helicopterOrbit,
+  resolvePlayerPovSlot,
+  stepDroneRig,
+  stepManagerRig,
+  type CameraControlInput,
+  type HiddenRigTargets,
+} from "./cameras";
 import { drawBroadcast } from "./television";
 export type { CameraMode } from "./director";
 import { matchPulse } from "./atmosphere";
@@ -22,17 +38,50 @@ import { randomStream, texture } from "./surfaces";
 
 const clamp = T.MathUtils.clamp;
 
+const _aim = new T.Vector3();
+const _focus = new T.Vector3();
+const _headPos = new T.Vector3();
+const _desiredPos = new T.Vector3();
+const _up = new T.Vector3(0, 1, 0);
+
 function cameraOperator(camera: T.PerspectiveCamera) {
   const target = new T.Vector3();
+  const smoothPos = new T.Vector3();
   let previous: Angle | undefined;
   let end = 0,
+    cornerZ = 0,
     spanNow = 44,
-    direction = 1;
-  return (mode: Angle, f: MatchFrame, aspect: number, dt: number, automatic: boolean, opts: ViewOptions) => {
+    direction = 1,
+    ballDirX = 1,
+    ballDirZ = 0,
+    spiderSide = 1,
+    refBob = 0;
+  const managerState = createManagerRigState();
+  const droneState = createDroneRigState();
+  const playerPovState = createPlayerPovState();
+  const defaultCtrl = createCameraControlInput();
+
+  return (
+    mode: Angle,
+    f: MatchFrame,
+    actors: MatchActors,
+    models: T.SkinnedMesh[],
+    aspect: number,
+    dt: number,
+    realDt: number,
+    wallTime: number,
+    automatic: boolean,
+    opts: ViewOptions,
+    ctrl: CameraControlInput = defaultCtrl,
+  ): { distance: number; hidden: HiddenRigTargets; povSlot: number; managerPos?: { x: number; z: number; yaw: number } } => {
     const { L, W, bm, bym, bz } = f;
+    const hidden: HiddenRigTargets = { hideCoachSide: null, hidePlayerSlot: null };
+    let povSlot = -1;
+    let managerPos: { x: number; z: number; yaw: number } | undefined;
+
     // Smooth a short window of the recorded track. Ignore resets (e.g. a
     // kick-off after a goal) so that the lens never pans across a cut.
-    const focus = new T.Vector3(bm, 0.86 + bz * 0.34, bym);
+    _focus.set(bm, 0.86 + bz * 0.34, bym);
     let sum = 1;
     for (let k = f.f0 - 2; k <= f.f0 + (automatic ? 0 : 3); k++) {
       if (k < 0 || k >= f.total) continue;
@@ -40,44 +89,300 @@ function cameraOperator(camera: T.PerspectiveCamera) {
         z = f.fy(f.at(k, 1) / 10);
       if (Math.hypot(x - bm, z - bym) > 10) continue;
       const weight = Math.max(0, 1 - Math.abs(k - f.viewFrame) / 3);
-      focus.x += x * weight;
-      focus.z += z * weight;
+      _focus.x += x * weight;
+      _focus.z += z * weight;
       sum += weight;
     }
-    focus.x /= sum;
-    focus.z /= sum;
+    _focus.x /= sum;
+    _focus.z /= sum;
+
+    const ahead = lead(f);
     const close = mode === "touchline";
     let requested = 44;
     if (automatic && mode === "broadcast") {
-      const ahead = lead(f);
-      focus.x = clamp(focus.x + ahead.x, -1, L + 1);
-      focus.z = clamp(focus.z + ahead.z, -1, W + 1);
+      _focus.x = clamp(_focus.x + ahead.x, -1, L + 1);
+      _focus.z = clamp(_focus.z + ahead.z, -1, W + 1);
       requested = clamp(31 + Math.min(bm, L - bm) * 0.26 + ahead.speed * 0.56, 32, 53);
     }
+
     const reset = previous !== mode || dt < 0;
-    spanNow = reset ? requested : spanNow + (requested - spanNow) * (1 - Math.exp(-dt * 2.2));
+    const stepDt = dt > 0 ? dt : clamp(realDt, 0.001, 0.08);
+    spanNow = reset ? requested : spanNow + (requested - spanNow) * (1 - Math.exp(-stepDt * 2.2));
+
+    // Track smoothed horizontal ball direction for Ball Cam & Spidercam
+    if (ahead.speed > 1.2) {
+      const mag = Math.hypot(ahead.x, ahead.z);
+      if (mag > 0.01) {
+        const nx = ahead.x / mag;
+        const nz = ahead.z / mag;
+        const dirAlpha = reset ? 1 : 1 - Math.exp(-stepDt * 3.8);
+        ballDirX += (nx - ballDirX) * dirAlpha;
+        ballDirZ += (nz - ballDirZ) * dirAlpha;
+        const bMag = Math.hypot(ballDirX, ballDirZ);
+        if (bMag > 0.001) {
+          ballDirX /= bMag;
+          ballDirZ /= bMag;
+        }
+      }
+    }
+
     if (mode === "follow") {
       const i = followSlot(f, opts.focus?.actor_id);
       const player = f.coords[i];
       if (player) {
-        focus.set(player.xm, 1.13, player.ym);
+        _focus.set(player.xm, 1.13, player.ym);
         const facing = player.team === Number(f.flip) ? 1 : -1;
-        direction = reset ? facing : direction + (facing - direction) * (1 - Math.exp(-dt * 3));
+        direction = reset ? facing : direction + (facing - direction) * (1 - Math.exp(-stepDt * 3));
       }
     }
+
     if (reset || bm < L * 0.38 || bm > L * 0.62) end = bm > L / 2 ? L : 0;
-    const alpha = 1 - Math.exp(-dt * (close ? 10 : 5.6));
-    if (previous !== mode || dt < 0 || target.distanceTo(focus) > 22) target.copy(focus);
-    else target.lerp(focus, alpha);
-    previous = mode;
-    const { x, y, z } = target;
+    if (reset || bym < W * 0.32 || bym > W * 0.68) cornerZ = bym > W / 2 ? W : 0;
+
+    const alpha = 1 - Math.exp(-stepDt * (close || mode === "ballCam" ? 10 : 5.6));
+    if (previous !== mode || dt < 0 || target.distanceTo(_focus) > 22) target.copy(_focus);
+    else target.lerp(_focus, alpha);
+
+    // Update far plane when switching between wide exterior and interior cameras
+    const desiredFar = farPlaneFor(mode);
+    if (camera.far !== desiredFar) camera.far = desiredFar;
+    camera.up.copy(_up);
     camera.aspect = aspect;
+
+    const { x, y, z } = target;
     let vertical = 0;
-    if (mode === "aerial") {
+    let explicitFov: number | null = null;
+    let focusDist = 20;
+
+    if (mode === "managerPov") {
+      const userSide = opts.side === 1 ? 1 : 0;
+      stepManagerRig(managerState, ctrl, L, W, userSide, bm, bz, bym, realDt);
+      camera.position.set(managerState.x, managerState.y, managerState.z);
+      aimFromYawPitch(managerState.x, managerState.y, managerState.z, managerState.yaw, managerState.pitch, _aim, 24);
+      camera.lookAt(_aim);
+      explicitFov = managerState.fov;
+      focusDist = Math.hypot(bm - managerState.x, bym - managerState.z);
+      hidden.hideCoachSide = userSide;
+      managerPos = { x: managerState.x, z: managerState.z, yaw: managerState.yaw };
+    } else if (mode === "freeDrone") {
+      stepDroneRig(droneState, ctrl, L, W, realDt);
+      camera.position.set(droneState.x, droneState.y, droneState.z);
+      aimFromYawPitch(droneState.x, droneState.y, droneState.z, droneState.yaw, droneState.pitch, _aim, 24);
+      camera.lookAt(_aim);
+      explicitFov = droneState.fov;
+      focusDist = camera.position.distanceTo(target);
+    } else if (mode === "playerPov") {
+      const slot = resolvePlayerPovSlot(f, ctrl.playerSlotOffset, opts.focus?.actor_id);
+      povSlot = slot;
+      if (ctrl.resetToken !== playerPovState.lastResetToken || previous !== "playerPov") {
+        playerPovState.glanceYaw = 0;
+        playerPovState.glancePitch = -0.05;
+        playerPovState.lastResetToken = ctrl.resetToken;
+      }
+      if (Math.abs(ctrl.lookDeltaX) > 1e-6 || Math.abs(ctrl.lookDeltaY) > 1e-6) {
+        playerPovState.glanceYaw = clamp(playerPovState.glanceYaw + ctrl.lookDeltaX * 0.0038, -1.35, 1.35);
+        playerPovState.glancePitch = clamp(playerPovState.glancePitch - ctrl.lookDeltaY * 0.0032, -0.55, 0.55);
+      } else {
+        // Gently ease glance pitch back toward level when not dragging
+        playerPovState.glanceYaw *= Math.exp(-realDt * 1.4);
+        playerPovState.glancePitch += (-0.05 - playerPovState.glancePitch) * (1 - Math.exp(-realDt * 1.8));
+      }
+      const p = slot >= 0 ? f.coords[slot] : null;
+      if (p && slot >= 0) {
+        hidden.hidePlayerSlot = slot;
+        const mesh = models[slot];
+        if (mesh && mesh.skeleton.bones[2]) {
+          mesh.skeleton.bones[0].updateMatrixWorld(true);
+          _headPos.setFromMatrixPosition(mesh.skeleton.bones[2].matrixWorld);
+          _headPos.y = Math.max(1.42, _headPos.y + 0.08);
+        } else {
+          _headPos.set(p.xm, 1.68, p.ym);
+        }
+        // Blend player body heading with ball bearing so POV always feels natural on the pitch
+        const toBallYaw = Math.atan2(bm - p.xm, -(bym - p.ym));
+        const bodyYaw = Math.atan2(Math.cos(p.angle), -Math.sin(p.angle));
+        const distBall = Math.hypot(bm - p.xm, bym - p.ym);
+        const ballBlend = distBall < 2.2 ? 0.55 : 0.78;
+        const diff = Math.atan2(Math.sin(toBallYaw - bodyYaw), Math.cos(toBallYaw - bodyYaw));
+        const baseYaw = bodyYaw + diff * ballBlend;
+        if (!playerPovState.initialized || playerPovState.lastSlot !== slot || previous !== "playerPov") {
+          playerPovState.smoothYaw = baseYaw;
+          playerPovState.initialized = true;
+          playerPovState.lastSlot = slot;
+        } else {
+          const yDiff = Math.atan2(Math.sin(baseYaw - playerPovState.smoothYaw), Math.cos(baseYaw - playerPovState.smoothYaw));
+          playerPovState.smoothYaw += yDiff * (1 - Math.exp(-stepDt * 7.5));
+        }
+        const finalYaw = playerPovState.smoothYaw + playerPovState.glanceYaw;
+        const ballPitch = clamp(Math.atan2(bz + 0.55 - _headPos.y, Math.max(1.8, distBall)), -0.35, 0.35);
+        const finalPitch = clamp(ballPitch * 0.55 + playerPovState.glancePitch, -0.58, 0.58);
+        // Offset eye slightly forward so helmet/collar never clips near plane
+        const eyeX = _headPos.x + Math.sin(finalYaw) * 0.14;
+        const eyeY = _headPos.y;
+        const eyeZ = _headPos.z - Math.cos(finalYaw) * 0.14;
+        camera.position.set(eyeX, eyeY, eyeZ);
+        aimFromYawPitch(eyeX, eyeY, eyeZ, finalYaw, finalPitch, _aim, 18);
+        camera.lookAt(_aim);
+        explicitFov = 68;
+        focusDist = Math.max(2, distBall);
+      } else {
+        camera.position.set(L * 0.5, 1.72, W * 0.5);
+        camera.lookAt(x, y, z);
+        explicitFov = 66;
+        focusDist = camera.position.distanceTo(target);
+      }
+    } else if (mode === "ballCam") {
+      const distBack = 2.45 + clamp(bz * 0.25, 0, 2.2);
+      const lift = Math.max(0.78, 0.92 + bz * 0.62);
+      _desiredPos.set(
+        clamp(bm - ballDirX * distBack, -3.5, L + 3.5),
+        lift,
+        clamp(bym - ballDirZ * distBack, -3.5, W + 3.5),
+      );
+      if (reset || smoothPos.distanceTo(_desiredPos) > 18) smoothPos.copy(_desiredPos);
+      else smoothPos.lerp(_desiredPos, 1 - Math.exp(-stepDt * 8.5));
+      camera.position.copy(smoothPos);
+      _aim.set(bm + ballDirX * 3.8, Math.max(0.45, bz + 0.42), bym + ballDirZ * 3.8);
+      camera.lookAt(_aim);
+      explicitFov = 62;
+      focusDist = Math.max(1.5, camera.position.distanceTo(_focus.set(bm, bz + 0.12, bym)));
+    } else if (mode === "refCam") {
+      hidden.hidePlayerSlot = 22;
+      const o = actors.officials;
+      const refMesh = models[22];
+      let rx = o.refX,
+        rz = o.refY,
+        ry = 1.5;
+      if (refMesh && refMesh.skeleton.bones[1]) {
+        refMesh.skeleton.bones[0].updateMatrixWorld(true);
+        _headPos.setFromMatrixPosition(refMesh.skeleton.bones[1].matrixWorld);
+        rx = _headPos.x;
+        rz = _headPos.z;
+        ry = Math.max(1.38, _headPos.y + 0.22);
+      } else {
+        refBob += stepDt * 7.5;
+        ry = 1.48 + Math.sin(refBob) * 0.03;
+      }
+      const dx = x - rx;
+      const dz = z - rz;
+      const d = Math.max(0.5, Math.hypot(dx, dz));
+      camera.position.set(rx + (dx / d) * 0.18, ry, rz + (dz / d) * 0.18);
+      camera.lookAt(x, Math.max(0.7, y + 0.15), z);
+      explicitFov = 64;
+      focusDist = d;
+    } else if (mode === "dugoutSeat") {
+      const userSide = opts.side === 1 ? 1 : 0;
+      const shelterX = L / 2 + (userSide ? 1 : -1) * 9.5;
+      const seatX = shelterX + (userSide ? -1.8 : 1.8);
+      const seatZ = W + 3.82;
+      camera.position.set(seatX, 1.32, seatZ);
+      camera.lookAt(x, Math.max(0.85, y), z);
+      const distance = camera.position.distanceTo(target);
+      const span = clamp(16 + distance * 0.28, 18, 42);
+      vertical = 2 * Math.atan(span / (2 * distance * clamp(aspect, 1.16, 2.12)));
+      focusDist = distance;
+    } else if (mode === "fanPov") {
+      const sway = Math.sin(wallTime * 1.9) * 0.06;
+      const seatX = -15.2;
+      const seatY = 5.4 + Math.sin(wallTime * 3.1) * 0.04;
+      const seatZ = W * 0.36 + sway;
+      camera.position.set(seatX, seatY, seatZ);
+      camera.lookAt(x, Math.max(0.8, y), z);
+      const distance = camera.position.distanceTo(target);
+      const span = clamp(24 + distance * 0.36, 26, 58);
+      vertical = 2 * Math.atan(span / (2 * distance * clamp(aspect, 1.16, 2.12)));
+      focusDist = distance;
+    } else if (mode === "helicopter") {
+      const orbit = helicopterOrbit(L, W, wallTime, bm, bym);
+      camera.position.set(orbit.x, orbit.y, orbit.z);
+      _aim.set(orbit.aimX, orbit.aimY, orbit.aimZ);
+      camera.lookAt(_aim);
+      const distance = camera.position.distanceTo(_aim);
+      vertical = 2 * Math.atan(Math.max((L + 16) / aspect, W + 22) / (distance * 2.25));
+      focusDist = distance;
+    } else if (mode === "blimp") {
+      const cx = L * 0.5 + (x - L * 0.5) * 0.36;
+      const cz = W * 0.5 + 28 + (z - W * 0.5) * 0.24;
+      camera.position.set(cx, 58, cz);
+      _aim.set(L * 0.5 + (x - L * 0.5) * 0.54, 0.8, W * 0.5 + (z - W * 0.5) * 0.44);
+      camera.lookAt(_aim);
+      const distance = camera.position.distanceTo(_aim);
+      vertical = 2 * Math.atan(Math.max((L + 14) / aspect, W + 18) / (distance * 2.25));
+      focusDist = distance;
+    } else if (mode === "spidercam") {
+      const attackDir = bm > L * 0.55 ? 1 : bm < L * 0.45 ? -1 : ballDirX >= 0 ? 1 : -1;
+      spiderSide = reset ? attackDir : spiderSide + (attackDir - spiderSide) * (1 - Math.exp(-stepDt * 1.1));
+      const sx = clamp(x - spiderSide * 19.5, 4, L - 4);
+      const sz = clamp(z + (W * 0.5 - z) * 0.32 + 12.5, 5, W - 3);
+      const sy = clamp(12.8 + Math.min(bm, L - bm) * 0.08 + bz * 0.28, 12.2, 17.5);
+      _desiredPos.set(sx, sy, sz);
+      if (reset || smoothPos.distanceTo(_desiredPos) > 28) smoothPos.copy(_desiredPos);
+      else smoothPos.lerp(_desiredPos, 1 - Math.exp(-stepDt * 3.4));
+      camera.position.copy(smoothPos);
+      _aim.set(clamp(x + ahead.x * 0.7, 0, L), Math.max(0.75, y), clamp(z + ahead.z * 0.7, 0, W));
+      camera.lookAt(_aim);
+      const distance = camera.position.distanceTo(_aim);
+      const span = clamp(24 + ahead.speed * 0.42, 23, 38);
+      vertical = 2 * Math.atan(span / (2 * distance * clamp(aspect, 1.16, 2.12)));
+      focusDist = distance;
+    } else if (mode === "cornerJib") {
+      const cx = end === 0 ? -2.9 : L + 2.9;
+      const cz = cornerZ === 0 ? -2.9 : W + 2.9;
+      const sweep = Math.sin(wallTime * 0.55) * 1.4;
+      camera.position.set(cx + (end === 0 ? -0.4 : 0.4), 3.6 + Math.cos(wallTime * 0.4) * 0.5, cz + sweep * 0.35);
+      const boxAimX = end === 0 ? clamp(x, 4, 24) : clamp(x, L - 24, L - 4);
+      _aim.set(boxAimX, Math.max(1.0, y), clamp(z, W * 0.22, W * 0.78));
+      camera.lookAt(_aim);
+      const distance = camera.position.distanceTo(_aim);
+      const span = clamp(14 + distance * 0.36, 16, 36);
+      vertical = 2 * Math.atan(span / (2 * distance * clamp(aspect, 1.16, 2.12)));
+      focusDist = distance;
+    } else if (mode === "goalNet") {
+      const gx = end === 0 ? -1.45 : L + 1.45;
+      const gz = W * 0.5 + clamp((z - W * 0.5) * 0.14, -2.2, 2.2);
+      camera.position.set(gx, 1.38, gz);
+      const lookX = end === 0 ? Math.max(6, x) : Math.min(L - 6, x);
+      _aim.set(lookX, Math.max(0.85, y), z);
+      camera.lookAt(_aim);
+      explicitFov = 66;
+      focusDist = camera.position.distanceTo(_aim);
+    } else if (mode === "behindKeeper") {
+      const userSide = opts.side === 1 ? 1 : 0;
+      const gkSlot = userSide === 1 ? 11 : 0;
+      const gk = f.coords[gkSlot];
+      const ownGoalX = (userSide === 0) !== f.flip ? 0 : L;
+      const dirToPitch = ownGoalX === 0 ? 1 : -1;
+      const gkX = gk ? gk.xm : ownGoalX + dirToPitch * 3.5;
+      const gkZ = gk ? gk.ym : W * 0.5;
+      _desiredPos.set(gkX - dirToPitch * 5.8, 4.8, clamp(gkZ + (z - gkZ) * 0.12, W * 0.2, W * 0.8));
+      if (reset || smoothPos.distanceTo(_desiredPos) > 25) smoothPos.copy(_desiredPos);
+      else smoothPos.lerp(_desiredPos, 1 - Math.exp(-stepDt * 4.5));
+      camera.position.copy(smoothPos);
+      _aim.set(x * 0.72 + (L * 0.5) * 0.28, Math.max(0.9, y), z * 0.78 + (W * 0.5) * 0.22);
+      camera.lookAt(_aim);
+      const distance = camera.position.distanceTo(_aim);
+      const span = clamp(24 + distance * 0.42, 28, 56);
+      vertical = 2 * Math.atan(span / (2 * distance * clamp(aspect, 1.16, 2.12)));
+      focusDist = distance;
+    } else if (mode === "coOp") {
+      camera.position.set(x * 0.46 + L * 0.27, 29.5, Math.min(W + 28, z * 0.28 + W + 19));
+      camera.lookAt(x * 0.76 + L * 0.12, 0.7, z * 0.65 + W * 0.175);
+      const distance = camera.position.distanceTo(target);
+      vertical = 2 * Math.atan(62 / (2 * distance * clamp(aspect, 1.16, 2.12)));
+      focusDist = distance;
+    } else if (mode === "reverseBroadcast") {
+      camera.position.set(x * 0.63 + L * 0.185, 15.2, Math.max(-7, z - 39));
+      camera.lookAt(x, y, z);
+      const distance = camera.position.distanceTo(target);
+      vertical = 2 * Math.atan(spanNow / (2 * distance * clamp(aspect, 1.16, 2.12)));
+      vertical = Math.max(vertical, 2 * Math.atan((bz * 0.52 + 1.98) / distance));
+      focusDist = distance;
+    } else if (mode === "aerial") {
       camera.position.set(L / 2, 105, W / 2 + 37);
       camera.lookAt(L / 2, 0, W / 2 + 3);
       const near = Math.hypot(105, 37) - W * 0.2;
       vertical = 2 * Math.atan(Math.max((L + 17) / aspect, W + 14) / (near * 2));
+      focusDist = camera.position.distanceTo(target);
     } else {
       if (mode === "follow") {
         camera.position.set(x - direction * 5.4, 3.6, z + 4.4);
@@ -107,11 +412,14 @@ function cameraOperator(camera: T.PerspectiveCamera) {
       vertical = 2 * Math.atan(span / (2 * distance * clamp(aspect, 1.16, 2.12)));
       // Include high clearances as well as the patch of turf below them.
       vertical = Math.max(vertical, 2 * Math.atan((bz * 0.52 + 1.98) / distance));
+      focusDist = distance;
     }
-    camera.fov = clamp(T.MathUtils.radToDeg(vertical), 14, 100);
+
+    previous = mode;
+    camera.fov = explicitFov != null ? clamp(explicitFov, 14, 100) : clamp(T.MathUtils.radToDeg(vertical), 14, 100);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
-    return camera.position.distanceTo(target);
+    return { distance: focusDist, hidden, povSlot, managerPos };
   };
 }
 
@@ -342,6 +650,7 @@ export async function createStadium(
     );
     const heat = heatLayer(scene, L, W);
     const follow = cameraOperator(camera);
+    const dynamicDirector = createDynamicDirectorState();
     const shadow = contactShadows(scene, players.boots, players.centres, staff.models, sun, !!budget.shadow);
     const ball = new T.Group();
     // One ball design per competition; mud in the rain or on a poor pitch.
@@ -359,7 +668,19 @@ export async function createStadium(
     let wasIntro = false;
     const intervals: number[] = [];
     let lastDraw = 0;
-    const metrics = { fps: 0, p95: 0, nearFans: 0, draws: 0, triangles: 0, textureCount: 0, resolution: 1 };
+    let lastWallMs = performance.now();
+    const startWallMs = lastWallMs;
+    const metrics = {
+      fps: 0,
+      p95: 0,
+      nearFans: 0,
+      draws: 0,
+      triangles: 0,
+      textureCount: 0,
+      resolution: 1,
+      angle: "broadcast" as Angle,
+      povPlayer: "",
+    };
     renderer.info.autoReset = false;
     function draw(
       mode: CameraMode,
@@ -368,21 +689,26 @@ export async function createStadium(
       actors: MatchActors,
       events: MatchEvent[],
       opts: ViewOptions,
+      cameraControl?: CameraControlInput,
     ) {
       const { width, height } = opts;
       if (disposed || width < 1 || height < 1) return [];
       try {
+        const now = performance.now();
+        const realDt = clamp((now - lastWallMs) / 1000, 0.001, 0.1);
+        lastWallMs = now;
+        const wallTime = (now - startWallMs) / 1000;
         const time = f.viewFrame / f.fps;
         const [minute, extra] = minuteParts(f.periods, f.fps, f.viewFrame);
         const pulse = matchPulse(events, f.viewFrame, f.fps, minute + extra);
-        const angle = selectAngle(mode, f, pulse, opts, attendance?.attendance !== 0);
+        const ballSpeed = mode === "director" ? lead(f).speed : 0;
+        const angle = selectAngle(mode, f, pulse, opts, attendance?.attendance !== 0, actors, dynamicDirector, ballSpeed);
         const intro = angle === "stadium_pan" || angle === "procession" || angle === "photo" || angle === "huddle";
         const cut = lastAngle !== angle;
         lastAngle = angle;
         const dt = (wasIntro && !intro) || last < 0 || time < last || time - last > 0.7 || flip !== f.flip ? -1 : time - last;
         last = time;
         flip = f.flip;
-        const now = performance.now();
         governor.observe(now, dt > 0);
         const gap = now - lastDraw;
         if (dt <= 0 || gap >= 1000) {
@@ -430,32 +756,49 @@ export async function createStadium(
         }
         wasIntro = intro;
         const special = specialShot(camera, angle, f, opts, pulse, players.models);
-        const focusDistance = special ?? follow(angle, f, width / height, cut ? -1 : dt, mode === "director", opts);
+        const op =
+          special == null
+            ? follow(angle, f, actors, players.models, width / height, cut ? -1 : dt, realDt, wallTime, mode === "director", opts, cameraControl)
+            : null;
+        if (cameraControl) {
+          cameraControl.lookDeltaX = 0;
+          cameraControl.lookDeltaY = 0;
+          cameraControl.zoomDelta = 0;
+        }
+        const focusDistance = special ?? op!.distance;
         ball.visible = !intro;
         players.detail(camera, canvas.height);
         const { omega, age: spinAge, squash, axis } = ballResponse(f.moves, f.viewFrame, f.fps);
         if (omega && f.bz > 0.015) {
           const sign = f.flip ? 1 : -1;
           spin.set(sign * omega[0], -omega[2], sign * omega[1]);
-          const angle = (spin.length() * (1 - Math.exp(-0.22 * spinAge))) / 0.22;
-          if (angle > 0) leather.quaternion.setFromAxisAngle(spin.normalize(), angle);
+          const spinAngle = (spin.length() * (1 - Math.exp(-0.22 * spinAge))) / 0.22;
+          if (spinAngle > 0) leather.quaternion.setFromAxisAngle(spin.normalize(), spinAngle);
           else leather.quaternion.identity();
         } else if (dt < 0) leather.quaternion.identity();
         else {
           spin.set(f.bym - ball.position.z, 0, ball.position.x - f.bm);
-          const angle = spin.length() / 0.119;
-          if (angle > 0) leather.rotateOnWorldAxis(spin.normalize(), angle);
+          const rollAngle = spin.length() / 0.119;
+          if (rollAngle > 0) leather.rotateOnWorldAxis(spin.normalize(), rollAngle);
         }
-        // Keep the ball legible in compact windows and the high aerial view.
+        // Keep the ball legible in compact windows and high aerial/helicopter views.
         const metresPerPixel =
           (2 * camera.position.distanceTo(targetBall.set(f.bm, f.bz, f.bym)) * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / height;
-        const radius = clamp(2.6 * metresPerPixel, 0.119, 0.36);
+        const maxBallRadius = angle === "helicopter" || angle === "blimp" ? 0.44 : 0.36;
+        const radius = clamp(2.6 * metresPerPixel, 0.119, maxBallRadius);
         ball.scale.setScalar(radius / 0.119 / Math.sqrt(1 - squash));
         ball.scale[axis] *= (1 - squash) ** 1.5;
         ball.position.set(f.bm, radius + f.bz, f.bym);
         staff.step(f, pulse, opts.warming);
+        // Hide self-occluding meshes in first-person POV angles (manager, player, referee)
+        for (let ci = 0; ci < staff.coaches.length; ci++) {
+          if (staff.coaches[ci]) staff.coaches[ci].visible = op?.hidden.hideCoachSide !== ci;
+        }
+        if (op?.hidden.hidePlayerSlot != null && players.models[op.hidden.hidePlayerSlot]) {
+          players.models[op.hidden.hidePlayerSlot].visible = false;
+        }
         metrics.nearFans = crowd(time, pulse.reaction, pulse.age, camera, canvas.height, minute + extra, pulse.score.join(" – "), pulse);
-        pitchFx(f, angle === "touchline" || angle === "follow" || angle === "portrait", players.boots);
+        pitchFx(f, CLOSE_GRASS_ANGLES.has(angle), players.boots);
         shadow(f, actors, intro);
         heat(special ? null : opts.heat, f.flip);
         weatherFx(time);
@@ -465,6 +808,16 @@ export async function createStadium(
         metrics.triangles = renderer.info.render.triangles;
         metrics.textureCount = renderer.info.memory.textures;
         metrics.resolution = governor.scale;
+        metrics.angle = angle;
+        const povId = op && op.povSlot >= 0 ? f.slots[op.povSlot] : undefined;
+        metrics.povPlayer = povId != null ? (people.get(povId)?.name ?? "") : "";
+        canvas.dataset.camera = mode;
+        canvas.dataset.angle = angle;
+        if (op?.managerPos) {
+          canvas.dataset.manager = `${op.managerPos.x.toFixed(1)},${op.managerPos.z.toFixed(1)},${op.managerPos.yaw.toFixed(2)}`;
+        } else {
+          delete canvas.dataset.manager;
+        }
         if (special) ctx.clearRect(0, 0, width, height);
         const hits = special ? [] : drawOverlays(ctx, camera, f, actors, opts, people, colours);
         if (mode === "director") drawBroadcast(ctx, f, pulse, opts, [home, away], people, colours, match.stadium, angle);

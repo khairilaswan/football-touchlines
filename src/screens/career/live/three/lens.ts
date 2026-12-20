@@ -7,7 +7,9 @@ import type { Angle } from "./director";
  * as a full-size stadium, a blurred one as a model. Only the close shots
  * (celebration portraits and the dugout) keep a shallow lens. */
 export function apertureFor(mode: Angle) {
-  return mode === "portrait" || mode === "dugout" ? 6.7 : 0;
+  if (mode === "portrait" || mode === "dugout") return 6.7;
+  if (mode === "dugoutSeat") return 3.4;
+  return 0;
 }
 
 /** One gentle grade per weather and time of day, applied after the

@@ -1,44 +1,60 @@
 import { ResourceMonitor, useMatchResources } from "./ResourceMonitor";
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import type { LiveStart, PlayedMatch } from "../../../types";
-import type { Pitch } from "./matchFrame";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import type { LiveStart, MatchEvent, PlayedMatch } from "../../../types";
+import type { MatchActors, MatchFrame, Pitch } from "./matchFrame";
 import type { createStadium } from "./three/stadium";
+import type { ViewOptions } from "./three/overlays";
+import {
+  CAMERA_GROUPS,
+  CAMERA_MODE_MAP,
+  CAMERA_MODES,
+  createCameraControlInput,
+  type CameraMode,
+} from "./three/cameras";
 import { presets, savedQuality, type Quality } from "./three/quality";
 import "./match-view.css";
 
-const modes = {
-  flat: "2D · Tactical",
-  director: "3D · TV director",
-  broadcast: "3D · Broadcast",
-  follow: "3D · Player cam",
-  goalLine: "3D · Goal line",
-  touchline: "3D · Touchline",
-  end: "3D · Behind goal",
-  aerial: "3D · Aerial",
-} as const;
-type Mode = keyof typeof modes;
+type Mode = "flat" | CameraMode;
+const ALL_3D_MODES = CAMERA_MODES.map((m) => m.id);
+const VALID_MODES = new Set<string>(["flat", ...ALL_3D_MODES]);
 const qualityKey = "fsw.match.quality";
 const preference = "fsw.match.view";
+
+function isTypingTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
 
 /** The existing canvas stays mounted as a transparent HUD, or takes back
  * the whole picture if WebGL is unavailable. Only the match owns the clock. */
 export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null, redraw: MutableRefObject<() => void>, expanded = false) {
   const [mode, setMode] = useState<Mode>(() => {
     const saved = localStorage.getItem(preference);
-    return saved && Object.hasOwnProperty.call(modes, saved) ? (saved as Mode) : "flat";
+    return saved && VALID_MODES.has(saved) ? (saved as Mode) : "flat";
   });
   const [requested, setQuality] = useState<Quality>(() => savedQuality(localStorage.getItem(qualityKey), navigator.hardwareConcurrency));
   const [failed, setFailed] = useState(false);
+  const [pointerLocked, setPointerLocked] = useState(false);
+  const [autoLook, setAutoLook] = useState(false);
+  const [povTargetLabel, setPovTargetLabel] = useState<string>("Auto · Carrier");
   const host = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<Awaited<ReturnType<typeof createStadium>> | null>(null);
+  const controlRef = useRef(createCameraControlInput());
+  const keysRef = useRef(new Set<string>());
+  const lastDrawMsRef = useRef(0);
   const enabled = mode !== "flat" && !!pitch;
   const live = !("outcome" in match);
   const { ready, plan, pressure } = useMatchResources(live ? "live" : enabled ? "replay" : null);
   const limit = pressure ? "low" : plan?.quality;
   const quality = limit && limit !== "manual" && presets[limit].detail < presets[requested].detail ? limit : requested;
+  const descriptor = mode !== "flat" ? CAMERA_MODE_MAP[mode] : undefined;
+  const interactiveKind = descriptor?.interactive;
+
   useEffect(() => {
     localStorage.setItem(preference, mode);
   }, [mode]);
+
   useEffect(() => {
     const el = host.current;
     if (!ready || !enabled || !pitch || !el) return;
@@ -73,25 +89,335 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
       setEngine(null);
     };
   }, [match, pitch, enabled, redraw, expanded, quality, ready]);
+
+  // Reset transient movement axes when switching cameras
+  useEffect(() => {
+    keysRef.current.clear();
+    const ctrl = controlRef.current;
+    ctrl.forward = 0;
+    ctrl.right = 0;
+    ctrl.up = 0;
+    ctrl.sprint = false;
+    ctrl.lookDeltaX = 0;
+    ctrl.lookDeltaY = 0;
+    ctrl.zoomDelta = 0;
+    if (document.pointerLockElement && interactiveKind !== "manager" && interactiveKind !== "drone") {
+      document.exitPointerLock?.();
+    }
+  }, [mode, interactiveKind]);
+
+  // Global C hotkey to cycle 3D cameras + interactive WASD/mouse controls
+  useEffect(() => {
+    if (!enabled) return;
+    const ctrl = controlRef.current;
+    const keys = keysRef.current;
+    const stageEl = host.current?.parentElement ?? null;
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    let dragDist = 0;
+    let suppressNextClick = false;
+    let rafId = 0;
+
+    const syncAxes = () => {
+      const fwd = Number(keys.has("KeyW") || keys.has("ArrowUp")) - Number(keys.has("KeyS") || keys.has("ArrowDown"));
+      const right = Number(keys.has("KeyD") || keys.has("ArrowRight")) - Number(keys.has("KeyA") || keys.has("ArrowLeft"));
+      const up = Number(keys.has("KeyE") || keys.has("Space")) - Number(keys.has("KeyQ") || keys.has("ControlLeft"));
+      ctrl.forward = fwd;
+      ctrl.right = right;
+      ctrl.up = up;
+      ctrl.sprint = keys.has("ShiftLeft") || keys.has("ShiftRight");
+    };
+
+    const scheduleRedraw = () => {
+      if (performance.now() - lastDrawMsRef.current >= 14) {
+        redraw.current();
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.altKey) return;
+      if (isTypingTarget(e.target)) return;
+
+      // Cycle cameras with C
+      if (e.code === "KeyC" && !e.ctrlKey && !e.repeat) {
+        setMode((prev) => {
+          if (prev === "flat") return "director";
+          const idx = ALL_3D_MODES.indexOf(prev);
+          return ALL_3D_MODES[(idx + 1) % ALL_3D_MODES.length];
+        });
+        return;
+      }
+
+      if (!interactiveKind) return;
+
+      if (interactiveKind === "manager" || interactiveKind === "drone") {
+        if (
+          e.code === "KeyW" ||
+          e.code === "KeyA" ||
+          e.code === "KeyS" ||
+          e.code === "KeyD" ||
+          e.code === "ArrowUp" ||
+          e.code === "ArrowDown" ||
+          e.code === "ArrowLeft" ||
+          e.code === "ArrowRight" ||
+          e.code === "ShiftLeft" ||
+          e.code === "ShiftRight" ||
+          (interactiveKind === "drone" && (e.code === "KeyQ" || e.code === "KeyE" || e.code === "Space" || e.code === "ControlLeft"))
+        ) {
+          keys.add(e.code);
+          syncAxes();
+          if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
+          scheduleRedraw();
+          return;
+        }
+        if (e.code === "KeyR" && !e.repeat) {
+          ctrl.resetToken++;
+          scheduleRedraw();
+          return;
+        }
+        if (interactiveKind === "manager" && e.code === "KeyF" && !e.repeat) {
+          ctrl.autoTrackBall = !ctrl.autoTrackBall;
+          setAutoLook(ctrl.autoTrackBall);
+          scheduleRedraw();
+          return;
+        }
+      }
+
+      if (interactiveKind === "player") {
+        if ((e.code === "BracketLeft" || e.code === "BracketRight") && !e.repeat) {
+          const delta = e.code === "BracketRight" ? 1 : -1;
+          ctrl.playerSlotOffset = ctrl.playerSlotOffset == null ? (delta > 0 ? 0 : 21) : (ctrl.playerSlotOffset + delta + 22) % 22;
+          setPovTargetLabel(`Slot #${ctrl.playerSlotOffset + 1}`);
+          scheduleRedraw();
+          return;
+        }
+        if (e.code === "KeyR" && !e.repeat) {
+          ctrl.playerSlotOffset = null;
+          ctrl.resetToken++;
+          setPovTargetLabel("Auto · Carrier");
+          scheduleRedraw();
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (keys.delete(e.code)) {
+        syncAxes();
+      }
+    };
+
+    const onBlur = () => {
+      keys.clear();
+      syncAxes();
+      dragging = false;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (!interactiveKind || e.button !== 0) return;
+      const t = e.target as HTMLElement | null;
+      if (t && t.closest("button, select, input, a, .match-cam-hud, .replay-badge")) return;
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      dragDist = 0;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!interactiveKind) return;
+      if (document.pointerLockElement && stageEl && document.pointerLockElement === stageEl) {
+        ctrl.lookDeltaX += e.movementX;
+        ctrl.lookDeltaY += e.movementY;
+        scheduleRedraw();
+        return;
+      }
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      dragDist += Math.hypot(dx, dy);
+      ctrl.lookDeltaX += dx;
+      ctrl.lookDeltaY += dy;
+      scheduleRedraw();
+    };
+
+    const onPointerUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      if (dragDist > 4) suppressNextClick = true;
+    };
+
+    const onClickCapture = (e: MouseEvent) => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (interactiveKind !== "manager" && interactiveKind !== "drone") return;
+      const t = e.target as HTMLElement | null;
+      if (t && t.closest(".match-cam-hud")) return;
+      e.preventDefault();
+      ctrl.zoomDelta += e.deltaY;
+      scheduleRedraw();
+    };
+
+    const onPointerLockChange = () => {
+      setPointerLocked(Boolean(stageEl && document.pointerLockElement === stageEl));
+    };
+
+    // Keep interactive movement & helicopter orbit responsive even when the match is paused,
+    // without starving software WebGL renderers.
+    const isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement("canvas").getContext("webgl2");
+        if (!probe) return true;
+        const ext = probe.getExtension("WEBGL_debug_renderer_info");
+        const gpu = String(probe.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER));
+        probe.getExtension("WEBGL_lose_context")?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+    const minInterval = isSoftwareGl ? 110 : 16;
+    let timerId = 0;
+
+    const needsTick = () =>
+      mode === "helicopter" ||
+      ((interactiveKind === "manager" || interactiveKind === "drone") &&
+        (ctrl.forward !== 0 || ctrl.right !== 0 || ctrl.up !== 0 || ctrl.lookDeltaX !== 0 || ctrl.lookDeltaY !== 0));
+
+    const tick = () => {
+      if (needsTick() && performance.now() - lastDrawMsRef.current >= minInterval) {
+        redraw.current();
+      }
+      if (isSoftwareGl) {
+        timerId = window.setTimeout(() => {
+          rafId = requestAnimationFrame(tick);
+        }, minInterval);
+      } else {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    if (interactiveKind === "manager" || interactiveKind === "drone" || mode === "helicopter") {
+      rafId = requestAnimationFrame(tick);
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    document.addEventListener("pointerlockchange", onPointerLockChange);
+    stageEl?.addEventListener("pointerdown", onPointerDown);
+    stageEl?.addEventListener("click", onClickCapture, true);
+    stageEl?.addEventListener("wheel", onWheel, { passive: false });
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      document.removeEventListener("pointerlockchange", onPointerLockChange);
+      stageEl?.removeEventListener("pointerdown", onPointerDown);
+      stageEl?.removeEventListener("click", onClickCapture, true);
+      stageEl?.removeEventListener("wheel", onWheel);
+    };
+  }, [enabled, interactiveKind, mode, redraw]);
+
+  const requestLock = useCallback(() => {
+    const stageEl = host.current?.parentElement;
+    if (!stageEl) return;
+    if (document.pointerLockElement === stageEl) {
+      document.exitPointerLock?.();
+    } else {
+      stageEl.requestPointerLock?.();
+    }
+  }, []);
+
+  const resetRig = useCallback(() => {
+    const ctrl = controlRef.current;
+    ctrl.resetToken++;
+    if (interactiveKind === "player") {
+      ctrl.playerSlotOffset = null;
+      setPovTargetLabel("Auto · Carrier");
+    }
+    redraw.current();
+  }, [interactiveKind, redraw]);
+
+  const toggleAutoLook = useCallback(() => {
+    const ctrl = controlRef.current;
+    ctrl.autoTrackBall = !ctrl.autoTrackBall;
+    setAutoLook(ctrl.autoTrackBall);
+    redraw.current();
+  }, [redraw]);
+
+  const stepPovPlayer = useCallback(
+    (delta: number) => {
+      const ctrl = controlRef.current;
+      ctrl.playerSlotOffset = ctrl.playerSlotOffset == null ? (delta > 0 ? 0 : 21) : (ctrl.playerSlotOffset + delta + 22) % 22;
+      setPovTargetLabel(`Slot #${ctrl.playerSlotOffset + 1}`);
+      redraw.current();
+    },
+    [redraw],
+  );
+
+  // Sync active POV player name lightly without 60Hz React renders
+  useEffect(() => {
+    if (mode !== "playerPov" || !engine) return;
+    const id = window.setInterval(() => {
+      const name = engine.metrics.povPlayer;
+      if (name) {
+        const suffix = controlRef.current.playerSlotOffset == null ? " (auto)" : "";
+        setPovTargetLabel(`${name}${suffix}`);
+      }
+    }, 300);
+    return () => window.clearInterval(id);
+  }, [mode, engine]);
+
   const stadium = useMemo(() => {
     if (!enabled || !engine) return null;
-    return { mode, draw: engine.draw.bind(engine, mode) };
+    const draw = (
+      ctx: CanvasRenderingContext2D,
+      f: MatchFrame,
+      actors: MatchActors,
+      events: MatchEvent[],
+      opts: ViewOptions,
+    ) => {
+      lastDrawMsRef.current = performance.now();
+      return engine.draw(mode, ctx, f, actors, events, opts, controlRef.current);
+    };
+    return { mode, draw };
   }, [enabled, engine, mode]);
+
   const selector = (
     <>
       <select
         className="match-view-select"
         aria-label="Match view and camera"
+        title="Match view and camera (press C to cycle 3D cameras)"
         value={mode}
         onChange={(e) => {
           setFailed(false);
           setMode(e.target.value as Mode);
         }}
       >
-        {Object.entries(modes).map(([key, title]) => (
-          <option key={key} value={key}>
-            {title}
-          </option>
+        <option value="flat">2D · Tactical</option>
+        {CAMERA_GROUPS.map((group) => (
+          <optgroup key={group.id} label={group.label}>
+            {CAMERA_MODES.filter((m) => m.group === group.id).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </optgroup>
         ))}
       </select>
       {mode !== "flat" && (
@@ -131,5 +457,53 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
       )}
     </>
   );
-  return { stadium, selector, layer: enabled ? <div aria-hidden="true" className="match-stadium" ref={host} /> : null };
+
+  const camHud =
+    enabled && stadium && interactiveKind ? (
+      <div className="match-cam-hud" role="region" aria-label="Interactive camera controls">
+        <span className="match-cam-hud-label">
+          {interactiveKind === "player" ? `Player POV · ${povTargetLabel}` : descriptor?.label.replace(/^3D · /, "")}
+        </span>
+        <span className="match-cam-hud-hint">{descriptor?.hint}</span>
+        <div className="match-cam-hud-actions">
+          {(interactiveKind === "manager" || interactiveKind === "drone") && (
+            <button type="button" className="match-cam-btn" onClick={requestLock}>
+              {pointerLocked ? "Unlock mouse (Esc)" : "Lock mouse"}
+            </button>
+          )}
+          {interactiveKind === "manager" && (
+            <button
+              type="button"
+              className={`match-cam-btn${autoLook ? " is-active" : ""}`}
+              onClick={toggleAutoLook}
+              aria-pressed={autoLook}
+            >
+              Auto-look: {autoLook ? "On" : "Off"}
+            </button>
+          )}
+          {interactiveKind === "player" && (
+            <>
+              <button type="button" className="match-cam-btn" onClick={() => stepPovPlayer(-1)} aria-label="Previous player POV">
+                ◀ Prev
+              </button>
+              <button type="button" className="match-cam-btn" onClick={() => stepPovPlayer(1)} aria-label="Next player POV">
+                Next ▶
+              </button>
+            </>
+          )}
+          <button type="button" className="match-cam-btn" onClick={resetRig}>
+            {interactiveKind === "player" ? "Auto" : "Reset"}
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  const layer = enabled ? (
+    <>
+      {camHud}
+      <div aria-hidden="true" className="match-stadium" ref={host} />
+    </>
+  ) : null;
+
+  return { stadium, selector, layer };
 }

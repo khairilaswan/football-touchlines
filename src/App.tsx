@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { api, inDesktop } from "./api";
 import { refreshLayoutState, setLiveEdit } from "./layout/store";
 import type { CareerHeader, Loaded, WorldSummary } from "./types";
@@ -10,6 +10,8 @@ import SceneLab from "./scenelab/SceneLab";
 import ThemeLab from "./themelab/ThemeLab";
 import V4GamePreview from "./screens/career/V4GamePreview";
 import { installGlobalTableSort } from "./ui/tableSort";
+
+const Match3DPreview = lazy(() => import("./screens/career/live/Match3DPreview"));
 
 export default function App() {
   const [world, setWorld] = useState<WorldSummary | null>(null);
@@ -32,6 +34,8 @@ export default function App() {
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("theme-lab") === "1";
   const forceV4Preview =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("v4-preview") === "1";
+  const forceMatch3D =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("match3d") === "1";
 
   useEffect(() => {
     void refreshLayoutState();
@@ -70,6 +74,14 @@ export default function App() {
   }, []);
 
   useEffect(() => installGlobalTableSort(), []);
+
+  if (forceMatch3D) {
+    return (
+      <Suspense fallback={null}>
+        <Match3DPreview />
+      </Suspense>
+    );
+  }
 
   if (!inDesktop || forceSceneLab || forceThemeLab || forceV4Preview) {
     if (browserLab === "scene") {
