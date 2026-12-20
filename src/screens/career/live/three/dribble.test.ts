@@ -207,3 +207,20 @@ test("close carries fit one short step per alternating tap without forcing a shu
   assert.equal(closeStride(sample([tap, { ...next, left: tap.left }]), 8, 2, 1.65), 1.65);
   assert.equal(closeStride(sample([tap, { ...next, control: "feint" }]), 8, 2, 1.65), 1.65);
 });
+
+test("stopping a rolling ball brings the boot to contact without a kick or repeated taps", () => {
+  const stop = { ...tap, speed: 0 };
+  const data = new Int16Array(47 * 12);
+  const at = (x: number) => {
+    data[3 * 47] = x;
+    data[3 * 47 + 1] = 200;
+    const f = sampleMatch(pitch, data, [], [], moveFrame(stop), { moves: [stop] })!;
+    return dribblePose(f, stop, 12, 0, 1, 0);
+  };
+  const hit = at(296);
+  assert.equal(hit.boot, 1);
+  assert.equal(hit.twist, 0);
+  assert.equal(hit.forward, 0);
+  assert.equal(at(300).boot, 0);
+  assert.equal(at(0).boot, 0);
+});

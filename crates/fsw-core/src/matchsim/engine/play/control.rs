@@ -102,6 +102,32 @@ impl Engine {
         Some((self.bx + self.bvx * 0.1, self.by + self.bvy * 0.1, self.bvx.hypot(self.bvy)))
     }
 
+    /// A heavy first touch is visible until the carrier regains control.
+    pub(super) fn heavy_touch(&self) -> bool {
+        self.carry.control == Some(Control::Heavy)
+    }
+
+    // Check where the ball will arrive naturally at the next stride.
+    // Use the actual turf and substeps, without advancing the real ball.
+    fn rolls_to_foot(&self, dx: f32, dy: f32, steps: usize, dt: f32) -> bool {
+        let mut b = self.body();
+        if b.airborne() {
+            return false;
+        }
+        if b.stopped() {
+            // A forward push, however small, must still start a new dribble.
+            return dx == 0. && dy == 0.;
+        }
+        if dx * b.vx + dy * b.vy <= 0. {
+            return false; // a stop or cut needs a real contact
+        }
+        let friction = self.friction();
+        for _ in 0..steps {
+            b.step(dt, friction);
+        }
+        dist((b.x, b.y), (self.bx + dx, self.by + dy)) <= FOOT_ROOM()
+    }
+
     fn boot_touch(&mut self, i: usize, elapsed: f32) {
         let a = &self.agents[i];
         let (x, y) = (a.tx - a.x, a.ty - a.y);
@@ -223,7 +249,8 @@ impl Engine {
             // Play into the space the body will cover on this stride.
             // The carrier has already taken the first integration step.
             let dt = DT / MOVEMENT_STEPS as f32;
-            let span = (period / dt).ceil() * dt;
+            let steps = (period / dt).ceil() as usize;
+            let span = steps as f32 * dt;
             let (hx, hy) = if speed > 0.5 { (a.vx / speed, a.vy / speed) } else { (a.hx, a.hy) };
             let along = (self.bx - a.x) * hx + (self.by - a.y) * hy;
             let across = (self.by - a.y) * hx - (self.bx - a.x) * hy;
@@ -243,6 +270,12 @@ impl Engine {
             if stationary && (self.bx - a.x).hypot(self.by - a.y) < CONTROL_REACH() {
                 // Cushion it to rest. The feet can move around a still ball.
                 (dx, dy) = (0., 0.);
+            }
+            if self.rolls_to_foot(dx, dy, steps, dt) {
+                // Recheck on the next substep, without swapping feet or
+                // starting a recovery. No impulse, sound or replay kick.
+                self.carry.control = Some(Close);
+                return;
             }
             let distance = dx.hypot(dy);
             let friction = self.friction();
@@ -358,6 +391,73 @@ mod tests {
             e.roll_control(9, DT / 3., 0.);
             assert_eq!(e.ball_pos(), (35.4, 20.1));
         }
+        assert!(e.moves.is_empty(), "standing over the ball is not a series of kicks");
+        // The first new step is free to push the ball.
+        e.agents[9].tx = 39.;
+        e.agents[9].vx = 1.4;
+        e.roll_control(9, DT / 3., 0.);
+        assert_eq!(e.moves.len(), 1);
+        assert!(e.bvx > 0.);
+    }
+
+    #[test]
+    fn one_cushion_then_stillness_does_not_hide_the_stop() {
+        let mut e = carrier();
+        e.agents[9].tx = 35.;
+        e.agents[9].vx = 0.;
+        e.bvx = 1.8;
+        for _ in 0..45 {
+            e.roll_control(9, DT / 3., 0.);
+        }
+        assert_eq!(e.moves.len(), 1);
+        assert_eq!(e.moves[0].control, Some(Control::Close));
+        assert_eq!(e.ball_pos(), (35.7, 20.));
+        assert!(e.body().stopped());
+    }
+
+    #[test]
+    fn a_roll_can_meet_the_next_foot_without_another_impulse() {
+        let mut e = carrier();
+        e.bx = 35.4;
+        e.bvx = 1.7;
+        let dt = DT / MOVEMENT_STEPS as f32;
+        let mut natural = e.body();
+        natural.step(dt, e.friction());
+        e.roll_control(9, dt, 0.);
+        assert_eq!(e.body(), natural);
+        assert!(e.moves.is_empty());
+        assert!(!e.carry.left);
+        // A new lateral target needs a real cut, even on the next substep.
+        e.agents[9].tx = 35.;
+        e.agents[9].ty = 25.;
+        e.roll_control(9, dt, 0.);
+        assert_eq!(e.moves.len(), 1);
+        assert!(e.bvy > 0.);
+    }
+
+    #[test]
+    fn poor_touch_press_follows_the_touch_not_the_rating() {
+        let mut e = carrier();
+        e.sheets[1].instructions.advanced.trigger_poor_touch = true;
+        e.sheets[1].instructions.engagement = 100;
+        e.sheets[1].instructions.pressing = 60;
+        for i in [20, 21] {
+            (e.agents[i].x, e.agents[i].y) = (38., 20. + (i - 20) as f32 * 4.);
+        }
+        e.give_ball(9);
+        e.boot_touch(9, 0.);
+        e.plan_moves();
+        assert_eq!(e.pressers.len(), 1);
+        e.agents[9].player.attributes.first_touch = 98;
+        e.give_ball(9);
+        e.touch_loose = HEAVY_LOOSE();
+        e.boot_touch(9, 0.);
+        assert!(e.heavy_touch());
+        e.plan_moves();
+        assert_eq!(e.pressers.len(), 2);
+        e.boot_touch(9, 0.);
+        e.plan_moves();
+        assert_eq!(e.pressers.len(), 1);
     }
 
     #[test]

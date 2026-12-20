@@ -89,6 +89,9 @@ crate::knobs! {
     /// How far ahead of a carrier his own ball can be when his next touch
     /// is due and he still plays it; further and it has run away from him.
     TOUCH_REACH: f32 = 1.15;
+    /// Metres of adjustment a boot can make at a close-control contact
+    /// without redirecting a ball already rolling towards it.
+    FOOT_ROOM: f32 = 0.07;
     /// Easy jogging pace off the ball, in metres per second.
     JOG_SPEED: f32 = 3.0;
     /// Walking pace, for getting into place while the ball is dead.
@@ -5379,7 +5382,7 @@ impl Engine {
     /// pass near him, so that it is his to cut out. How far he leans, and
     /// how well he picks the lane, is his positioning: a poor reader stays
     /// where the shape put him.
-    fn read_lane(&self, i: usize, carrier: Option<usize>, spot: (f32, f32)) -> (f32, f32) {
+    fn read_lane(&self, i: usize, carrier: Option<usize>, spot: (f32, f32), cover: Option<&[(usize, usize)]>) -> (f32, f32) {
         let lean_max = LANE_LEAN();
         if lean_max <= 0.0 || self.agents[i].slot.position == GK {
             return spot;
@@ -5402,6 +5405,13 @@ impl Engine {
             if dist(op, spot) > 14.0 || dist(op, own) > dist(cp, own) + 12.0 {
                 continue;
             }
+            // The second presser only slides across to a forward outlet
+            // beyond him. Leave an assigned screen to its own defender.
+            if let Some(screens) = cover {
+                if dist(op, own) >= dist(spot, own) || screens.iter().any(|&(_, receiver)| receiver == o) {
+                    continue;
+                }
+            }
             let (lane, t) = segment_distance(spot, cp, op);
             if !(0.25..=0.9).contains(&t) || lane > 7.0 {
                 continue;
@@ -5418,6 +5428,23 @@ impl Engine {
         }
         let m = lean.min(d) / d;
         (spot.0 + (pt.0 - spot.0) * m, spot.1 + (pt.1 - spot.1) * m)
+    }
+
+    fn press_cover(&self, i: usize, c: usize, cover_gap: f32, lanes: &[(usize, usize)]) -> (f32, f32) {
+        // The cover: goal-side of the carrier, a few metres behind
+        // the presser and on the inside, ready if he is beaten.
+        let cp = self.pos(c);
+        let own = self.goal_centre(self.agents[c].team);
+        let d = dist(cp, own).max(0.1);
+        let gap = cover_gap.min(d - 1.0).max(2.2);
+        let inside = (self.width() / 2.0 - cp.1).clamp(-2.2, 2.2);
+        let spot = (cp.0 + (own.0 - cp.0) / d * gap, cp.1 + (own.1 - cp.1) / d * gap + inside);
+        // Project the lane read onto the transverse axis to keep the
+        // same goal-side depth behind the first defender.
+        let lane = self.read_lane(i, Some(c), spot, Some(lanes));
+        let across = ((own.1 - cp.1) / d, (cp.0 - own.0) / d);
+        let shift = (lane.0 - spot.0) * across.0 + (lane.1 - spot.1) * across.1;
+        (spot.0 + shift * across.0, spot.1 + shift * across.1)
     }
 
     /// The defending side's marking picture: who picks up whom among the
@@ -5668,7 +5695,13 @@ impl Engine {
             let pressing = f32::from(self.instr(def).pressing) / 100.0;
             let press_drill = self.sheets[def].drill.pressing;
             let press_range = (8.5 + 17.5 * pressing) * (0.85 + 0.15 * press_drill);
-            let mut by_dist: Vec<usize> = self.on_pitch(def).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
+            // Hand the press to a team-mate while the previous defender
+            // is grounded or recovering from a lost duel.
+            let available = |i: usize| {
+                let a = &self.agents[i];
+                a.slot.position != GK && a.busy <= 0. && a.beaten_timer <= 0.
+            };
+            let mut by_dist: Vec<usize> = self.on_pitch(def).into_iter().filter(|&i| available(i)).collect();
             let cp = self.pos(c);
             // Zonal pressing discipline:
             // - The man already pressing keeps the job unless a team-mate is
@@ -5780,7 +5813,7 @@ impl Engine {
                     count += 1;
                     range += 8.0;
                 }
-                if adv.trigger_poor_touch && fresh < 1.0 && self.attr(c, |a| a.first_touch) < 0.65 {
+                if adv.trigger_poor_touch && self.heavy_touch() {
                     count += 1;
                     range += 8.0;
                 }
@@ -5828,7 +5861,7 @@ impl Engine {
             // A player told to close down this opponent always goes, ahead of the others.
             let cid = self.agents[c].player.id;
             for i in self.on_pitch(def) {
-                if self.beh(i).press_player == Some(cid) && !pressers.contains(&i) && dist(self.pos(i), cp) < 30.0 && !self.carry.hands {
+                if available(i) && self.beh(i).press_player == Some(cid) && !pressers.contains(&i) && dist(self.pos(i), cp) < 30.0 && !self.carry.hands {
                     pressers.insert(0, i);
                 }
             }
@@ -5877,7 +5910,8 @@ impl Engine {
                         let pick = self
                             .on_pitch(def)
                             .into_iter()
-                            .filter(|&d| !pressers.contains(&d) && !matches!(self.agents[d].slot.position, GK | CB))
+                            .filter(|&d| available(d) && !pressers.contains(&d) && self.agents[d].slot.position != CB)
+                            .filter(|&d| self.beh(d).mark_player.is_none())
                             .map(|d| (dist(self.pos(d), spot), d))
                             .filter(|&(g, _)| g < 15.0)
                             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -5984,14 +6018,7 @@ impl Engine {
             }
             if cover_on && pressers.len() > 1 && pressers[1] == i {
                 if let Some(c) = carrier {
-                    // The cover: goal-side of the carrier, a few metres behind
-                    // the presser and on the inside, ready if he is beaten.
-                    let cp = self.pos(c);
-                    let own = self.goal_centre(1 - team);
-                    let d = dist(cp, own).max(0.1);
-                    let gap = cover_gap.min(d - 1.0).max(2.2);
-                    let inside = (self.width() / 2.0 - cp.1).clamp(-2.2, 2.2);
-                    let spot = (cp.0 + (own.0 - cp.0) / d * gap, cp.1 + (own.1 - cp.1) / d * gap + inside);
+                    let spot = self.press_cover(i, c, cover_gap, &lanes);
                     let cover_d = dist(self.pos(i), spot);
                     let cover_spd = if cover_d > 5.0 { max * 0.82 } else { (cover_d * 1.4).clamp(max * 0.35, max * 0.72) };
                     moves.push((i, spot, cover_spd));
@@ -6169,7 +6196,7 @@ impl Engine {
                 Some(&(_, o, gap)) => self.mark_spot(i, o, gap, caps[i]),
                 None => {
                     let t = self.shape_target(i, !defending);
-                    if defending { self.read_lane(i, carrier, t) } else { t }
+                    if defending { self.read_lane(i, carrier, t, None) } else { t }
                 }
             };
             let mut showing = false;
@@ -6878,6 +6905,50 @@ mod contact_tests {
         e.by = 20.;
         e
     }
+    #[test]
+    fn cover_screens_an_open_forward_lane_without_giving_up_depth() {
+        let mut e = setup();
+        for a in &mut e.agents[..11] {
+            (a.x, a.y) = (10., 34.);
+        }
+        (e.agents[9].x, e.agents[9].y) = (50., 34.);
+        (e.agents[7].x, e.agents[7].y) = (62., 39.);
+        let open = e.press_cover(20, 9, 6., &[]);
+        assert_eq!(open.0, 56.);
+        assert!(open.1 > 34. && open.1 < 39.);
+        let screened = e.press_cover(20, 9, 6., &[(21, 7)]);
+        assert_eq!(screened, (56., 34.));
+        e.agents[7].x = 50.;
+        assert_eq!(e.press_cover(20, 9, 6., &[]), screened);
+    }
+
+    #[test]
+    fn hand_off_the_press_and_respect_keeper_possession() {
+        let mut e = setup();
+        for a in &mut e.agents[11..22] {
+            (a.x, a.y) = (95., 34.);
+        }
+        for i in [20, 21] {
+            (e.agents[i].x, e.agents[i].y) = (36. + (i - 20) as f32 * 5., 20.);
+        }
+        e.sheets[1].instructions.engagement = 100;
+        e.sheets[1].instructions.pressing = 95;
+        e.give_ball(9);
+        e.plan_moves();
+        assert_eq!(e.pressers, [20, 21]);
+        e.agents[20].beaten_timer = 0.7;
+        e.plan_moves();
+        assert_eq!(e.pressers, [21]);
+        e.agents[20].beaten_timer = 0.;
+        e.agents[20].busy = 0.4;
+        e.plan_moves();
+        assert_eq!(e.pressers, [21]);
+        e.give_ball(0);
+        e.carry.hands = true;
+        e.plan_moves();
+        assert!(e.pressers.is_empty());
+    }
+
     /// A heavy first touch towards an opponent: at the next touch he is as
     /// close to it as the carrier, so it is a loose ball.
     #[test]

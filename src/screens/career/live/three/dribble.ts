@@ -169,6 +169,20 @@ export function touchIntensity(m: MatchMove, speed: number) {
   return ease(Math.max(speed, (m.speed ?? 0) - 1) / 1.55);
 }
 
+// The recorded speed is outgoing. When a player kills an incoming
+// roll, bring his boot to the ball without adding a kick to his torso.
+// Use raw pitch coordinates on both sides of the half-time flip.
+function stopReach(f: MatchFrame, m: MatchMove) {
+  if (m.kind !== "carry" || m.control !== "close" || m.speed !== 0 || !m.contact) return 0;
+  const at = moveFrame(m, f.fps);
+  const from = Math.floor(at) - 1;
+  if (from < 0 || from >= f.total) return 0;
+  const distance = Math.hypot(m.contact[0] / 100 - f.at(from, 0) / 10, m.contact[1] / 100 - f.at(from, 1) / 10);
+  const dt = (at - from) / f.fps;
+  // Allow for decimetre rounding on older recordings and cuts at restarts.
+  return distance > 11 * dt ? 0 : ease((distance - 0.075) / (dt * 0.85));
+}
+
 export function dribblePose(f: MatchFrame, m: MatchMove, seed: number, age: number, side: number, speed: number) {
   const set = dribbles[m.control ?? "close"];
   const form = set[eventIndex(m, seed, set.length)];
@@ -185,7 +199,7 @@ export function dribblePose(f: MatchFrame, m: MatchMove, seed: number, age: numb
     move: m,
     age,
     weight: weight * amount * balance,
-    boot: contactWeight(f, m, age, duration, true) * amount,
+    boot: contactWeight(f, m, age, duration, true) * Math.max(amount, stopReach(f, m)),
     forward: travel.forward * amount * (routine ? 0.52 : 1),
     across: (travel.across + side * load * arc * 2) * amount,
     lift: form.lift * arc * (age < 0 ? 2 : 1.25) * amount,
