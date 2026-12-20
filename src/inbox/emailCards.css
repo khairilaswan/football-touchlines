@@ -1,0 +1,951 @@
+/* Composable FM-inspired broadcast email cards aligned with Theme V4 glass/neon dark aesthetic. */
+
+.ec-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  min-height: 0;
+  color: var(--text, #eef2fa);
+}
+
+.ec-card.is-compact {
+  gap: 10px;
+  height: auto;
+  min-height: 0;
+}
+
+.ec-scroll-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ec-card.is-compact .ec-scroll-body {
+  gap: 10px;
+  overflow-y: visible;
+  padding-right: 0;
+}
+
+/* 1. Sender Masthead */
+.ec-masthead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.ec-card.is-compact .ec-masthead {
+  padding-bottom: 8px;
+}
+
+.ec-masthead-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ec-emblem {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(244, 247, 252, 0.88);
+}
+
+.ec-emblem-euro {
+  background: rgba(11, 31, 77, 0.72);
+  border-color: rgba(232, 194, 90, 0.4);
+}
+
+.ec-tone-accent {
+  background: color-mix(in srgb, var(--v4-accent-1, var(--accent, #c8ff32)) 14%, rgba(12, 18, 34, 0.8));
+  border-color: color-mix(in srgb, var(--v4-accent-1, var(--accent, #c8ff32)) 42%, transparent);
+  color: var(--v4-accent-1, var(--accent, #c8ff32));
+}
+
+.ec-tone-board {
+  background: rgba(212, 167, 44, 0.14);
+  border-color: rgba(212, 167, 44, 0.36);
+  color: #f4d37a;
+}
+
+.ec-tone-positive {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.34);
+  color: #4ade80;
+}
+
+.ec-tone-warning {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.34);
+  color: #fbbf24;
+}
+
+.ec-tone-danger {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.34);
+  color: #f87171;
+}
+
+.ec-tone-media {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.34);
+  color: #7dd3fc;
+}
+
+.ec-masthead-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ec-sender-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+
+.ec-sender-name {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.ec-sender-role {
+  color: var(--muted, #94a3b8);
+  font-size: 12.5px;
+}
+
+.ec-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted, #94a3b8);
+}
+
+.ec-meta-date {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ec-sep {
+  opacity: 0.45;
+}
+
+.ec-utility-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* 2. Subject Headline */
+.ec-subject {
+  margin: 0;
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: 0.015em;
+  color: #ffffff;
+  text-wrap: balance;
+}
+
+.ec-card.is-compact .ec-subject {
+  font-size: 20px;
+}
+
+/* 3. Composable Block Stack */
+.ec-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ec-card.is-compact .ec-blocks {
+  gap: 10px;
+}
+
+/* Hero Banner */
+.ec-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(125deg, rgba(22, 32, 56, 0.82), rgba(9, 14, 28, 0.92));
+}
+
+.ec-hero.is-compact {
+  padding: 12px 14px;
+  gap: 12px;
+}
+
+.ec-hero-euro {
+  background: linear-gradient(125deg, rgba(14, 42, 108, 0.88), rgba(8, 17, 42, 0.96));
+  border-color: rgba(232, 194, 90, 0.38);
+}
+
+.ec-hero-board {
+  background: linear-gradient(125deg, rgba(58, 44, 16, 0.56), rgba(11, 16, 30, 0.94));
+  border-color: rgba(212, 167, 44, 0.34);
+}
+
+.ec-hero-accent {
+  background: linear-gradient(
+    125deg,
+    color-mix(in srgb, var(--v4-accent-1, var(--accent, #c8ff32)) 14%, rgba(12, 18, 34, 0.92)),
+    rgba(9, 14, 28, 0.96)
+  );
+  border-color: color-mix(in srgb, var(--v4-accent-1, var(--accent, #c8ff32)) 32%, transparent);
+}
+
+.ec-hero-badge {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ec-hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ec-kicker {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #94a3b8);
+  letter-spacing: 0.02em;
+}
+
+.ec-hero-euro .ec-kicker {
+  color: #f0d07a;
+}
+
+.ec-hero-board .ec-kicker {
+  color: #f4d37a;
+}
+
+.ec-hero-title {
+  margin: 0;
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #ffffff;
+  text-wrap: balance;
+}
+
+.ec-hero.is-compact .ec-hero-title {
+  font-size: 20px;
+}
+
+.ec-hero-sub {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: rgba(235, 240, 250, 0.84);
+}
+
+/* KPI Strip */
+.ec-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ec-kpi-strip.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ec-kpi-strip.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ec-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  background: rgba(10, 15, 28, 0.88);
+  min-width: 0;
+}
+
+.ec-card.is-compact .ec-kpi {
+  padding: 9px 11px;
+}
+
+.ec-kpi-label {
+  font-size: 11.5px;
+  color: var(--muted, #94a3b8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ec-kpi-val {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ec-card.is-compact .ec-kpi-val {
+  font-size: 14px;
+}
+
+.ec-kpi-sub {
+  font-size: 11.5px;
+  color: rgba(226, 232, 240, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Section Head */
+.ec-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ec-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ec-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(244, 247, 252, 0.9);
+  letter-spacing: 0.01em;
+}
+
+.ec-section-count {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted, #94a3b8);
+}
+
+/* Data Table */
+.ec-table-wrap {
+  overflow-x: auto;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: rgba(8, 12, 24, 0.72);
+}
+
+.ec-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.ec-table th {
+  padding: 0;
+  text-align: left;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ec-th-btn {
+  width: 100%;
+  min-height: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 9px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--muted, #94a3b8);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s ease;
+}
+
+.ec-table th.is-right .ec-th-btn {
+  justify-content: flex-end;
+}
+
+.ec-table th.is-center .ec-th-btn {
+  justify-content: center;
+}
+
+.ec-th-btn:hover,
+.ec-table th.is-sorted .ec-th-btn {
+  color: #ffffff;
+}
+
+.ec-sort-arrow {
+  font-size: 9px;
+  color: var(--v4-accent-1, var(--accent, #c8ff32));
+}
+
+.ec-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  color: rgba(240, 244, 252, 0.9);
+  vertical-align: middle;
+}
+
+.ec-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.ec-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.ec-table td.is-right {
+  text-align: right;
+}
+
+.ec-table td.is-center {
+  text-align: center;
+}
+
+.ec-table td.is-num {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ec-table-footer {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.ec-expand-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(240, 244, 252, 0.86);
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.ec-expand-btn:hover {
+  border-color: var(--v4-accent-1, var(--accent, #c8ff32));
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* Fixture Strip */
+.ec-fixture-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.ec-fixture-grid.is-compact {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ec-fixture-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(10, 15, 28, 0.8);
+}
+
+.ec-fixture-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.ec-fixture-date {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  color: rgba(240, 244, 252, 0.82);
+}
+
+.ec-fixture-venue {
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.ec-fixture-venue.is-home {
+  color: var(--v4-accent-1, var(--accent, #c8ff32));
+}
+
+.ec-fixture-venue.is-away {
+  color: #93c5fd;
+}
+
+.ec-fixture-opp {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ec-fixture-gap {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--muted, #94a3b8);
+}
+
+/* Roster Grid (Staff / Board) */
+.ec-roster-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ec-roster-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ec-dept-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted, #94a3b8);
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ec-roster-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ec-roster-grid.is-compact {
+  grid-template-columns: 1fr;
+}
+
+.ec-person-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(10, 15, 28, 0.72);
+  min-width: 0;
+}
+
+.ec-person-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ec-person-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ec-person-role {
+  font-size: 12px;
+  color: var(--muted, #94a3b8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ec-person-meta {
+  flex: none;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(240, 244, 252, 0.85);
+}
+
+/* Deal Summary (Transfer Bids / Counter-Offers / Sponsors) */
+.ec-deal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(135deg, rgba(16, 24, 44, 0.9), rgba(8, 13, 25, 0.95));
+}
+
+.ec-deal-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.ec-deal-ident {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ec-deal-subject {
+  margin: 0;
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #ffffff;
+}
+
+.ec-deal-figure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.ec-deal-figure-label {
+  font-size: 11.5px;
+  color: var(--muted, #94a3b8);
+}
+
+.ec-deal-figure-val {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 22px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--v4-accent-1, var(--accent, #c8ff32));
+}
+
+.ec-deal-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ec-deal-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ec-deal-stat-label {
+  font-size: 11.5px;
+  color: var(--muted, #94a3b8);
+}
+
+.ec-deal-stat-val {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.ec-deal-note {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: rgba(235, 240, 250, 0.84);
+}
+
+/* Checklist (Objectives / Tactical Notes / Bullet Fallback) */
+.ec-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  background: rgba(8, 12, 24, 0.65);
+  overflow: hidden;
+}
+
+.ec-checklist-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: rgba(240, 244, 252, 0.9);
+}
+
+.ec-checklist-item:last-child {
+  border-bottom: none;
+}
+
+.ec-checklist-priority {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Progression Bar (European 36-club League Phase) */
+.ec-progression {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+
+.ec-prog-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  min-width: 0;
+}
+
+.ec-prog-positive {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.34);
+}
+
+.ec-prog-accent {
+  background: rgba(56, 189, 248, 0.13);
+  border-color: rgba(56, 189, 248, 0.32);
+}
+
+.ec-prog-danger {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+.ec-prog-range {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+.ec-prog-outcome {
+  font-size: 12px;
+  color: rgba(235, 240, 250, 0.82);
+}
+
+/* Callout (hairline border only — no thick left stripe) */
+.ec-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.ec-callout-media {
+  background: rgba(56, 189, 248, 0.08);
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.ec-callout-warning {
+  background: rgba(245, 158, 11, 0.09);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.ec-callout-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.ec-callout-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(235, 240, 250, 0.82);
+}
+
+/* Prose */
+.ec-prose {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 72ch;
+}
+
+.ec-prose p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.62;
+  color: rgba(240, 244, 252, 0.88);
+}
+
+.ec-card.is-compact .ec-prose p {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Semantic Text Tones */
+.ec-text-accent {
+  color: var(--v4-accent-1, var(--accent, #c8ff32));
+  font-weight: 700;
+}
+
+.ec-text-positive {
+  color: #4ade80;
+  font-weight: 600;
+}
+
+.ec-text-warning {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.ec-text-danger {
+  color: #f87171;
+  font-weight: 600;
+}
+
+.ec-text-euro {
+  color: #f0d07a;
+  font-weight: 700;
+}
+
+.ec-text-board {
+  color: #f4d37a;
+  font-weight: 600;
+}
+
+.ec-text-media {
+  color: #7dd3fc;
+  font-weight: 600;
+}
+
+/* Inline Feedback Banner */
+.ec-feedback {
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.14);
+  color: #bbf7d0;
+}
+
+.ec-feedback.is-error {
+  border-color: rgba(239, 68, 68, 0.38);
+  background: rgba(239, 68, 68, 0.15);
+  color: #fecaca;
+}
+
+/* Footer Action Bar */
+.ec-footer {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ec-card.is-compact .ec-footer {
+  padding-top: 10px;
+}
+
+.ec-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ec-action-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ec-btn-primary {
+  background: var(--v4-accent-1, var(--accent, #c8ff32));
+  color: var(--accent-text, #060912);
+  border: 1px solid transparent;
+  font-weight: 700;
+}
+
+.ec-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.ec-btn-danger {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.38);
+  font-weight: 600;
+}
+
+.ec-btn-danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.24);
+  color: #ffffff;
+}
+
+.ec-footer-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted, #94a3b8);
+}
+
+/* Responsive Reflow */
+@media (max-width: 900px) {
+  .ec-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ec-roster-grid {
+    grid-template-columns: 1fr;
+  }
+  .ec-progression {
+    flex-direction: column;
+  }
+}

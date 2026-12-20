@@ -21,7 +21,13 @@ import type {
 } from "../../types";
 import type { AgendaView, DayCell, EntryView, Kind, PersonHere, Place, Preset, Routine, Slot, VipArrival } from "../../agenda/types";
 import type { ClubPage } from "../../recruitment/types";
-import type { InboxView } from "../../inbox/types";
+import type { EmailInlineAction, InboxChange, InboxItem, InboxView } from "../../inbox/types";
+import InboxPanel from "../../inbox/InboxPanel";
+import {
+  applyPreviewInboxChange,
+  applyPreviewInlineAction,
+  createPreviewInboxView,
+} from "../../inbox/previewData";
 import type { NewsFeed } from "../../officeTypes";
 import { CareerModuleProvider, type CareerModuleContextValue } from "../../layout/context";
 import { ClubLink, GameNavProvider, PlayerLink } from "../../ui/GameNav";
@@ -606,12 +612,13 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [prefs, savePrefs] = usePrefs();
   const initialV4Tab = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("v4-tab") : null;
   const [tab, setTab] = useState<Tab>(
-    initialV4Tab === "tactics" ? "tactics" : initialV4Tab === "location" ? "location" : "home",
+    initialV4Tab === "tactics" ? "tactics" : initialV4Tab === "location" ? "location" : initialV4Tab === "inbox" ? "inbox" : "home",
   );
   const [previewMode, setPreviewMode] = useState<
-    "ft12" | "u21nav" | "portal" | "location" | "tactics" | "diary" | "routines" | "training" | "headers" | "jobsecurity" | "dynamics" | "youthcomps"
+    "ft12" | "u21nav" | "portal" | "inbox" | "location" | "tactics" | "diary" | "routines" | "training" | "headers" | "jobsecurity" | "dynamics" | "youthcomps"
   >(
     initialV4Tab === "portal" ||
+      initialV4Tab === "inbox" ||
       initialV4Tab === "tactics" ||
       initialV4Tab === "location" ||
       initialV4Tab === "diary" ||
@@ -621,6 +628,27 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       initialV4Tab === "u21nav"
       ? initialV4Tab
       : "ft12",
+  );
+  const [previewInbox, setPreviewInbox] = useState<InboxView>(() => createPreviewInboxView());
+  const handlePreviewInboxChange = useCallback((c: InboxChange) => {
+    setPreviewInbox((prev) => applyPreviewInboxChange(prev, c));
+  }, []);
+  const handlePreviewInboxInlineAction = useCallback(
+    (action: EmailInlineAction, item: InboxItem) => {
+      let msg = "Decision recorded.";
+      setPreviewInbox((prev) => {
+        const res = applyPreviewInlineAction(prev, action, item);
+        msg = res.message;
+        return res.view;
+      });
+      setToast(msg);
+      return msg;
+    },
+    [],
+  );
+  const livePreviewBundle = useMemo<PortalV4PreviewBundle>(
+    () => ({ ...SAMPLE_PREVIEW_BUNDLE, inboxView: previewInbox }),
+    [previewInbox],
   );
   const [jobSecurityData, setJobSecurityData] = useState(SAMPLE_JOB_SECURITY_VIEW);
   const [tacticsPreview, setTacticsPreview] = useState(() => createInitialV4TacticsPreviewState());
@@ -727,6 +755,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       { key: "ft12", label: "FT12 Redesign", active: previewMode === "ft12", run: () => { setTab("home"); setPreviewMode("ft12"); } },
       { key: "u21nav", label: "U21 / U18 Hub", active: previewMode === "u21nav", run: () => { setTab("tactics"); setPreviewMode("u21nav"); } },
       { key: "home", label: "Portal", active: previewMode === "portal" && tab === "home", run: () => { setTab("home"); setPreviewMode("portal"); } },
+      { key: "inbox", label: `Inbox (${previewInbox.unread})`, active: previewMode === "inbox", run: () => { setTab("inbox"); setPreviewMode("inbox"); setToast(null); } },
       { key: "location", label: "Location", active: previewMode === "location", run: () => { setTab("location"); setPreviewMode("location"); } },
       { key: "tactics", label: "Tactics", active: previewMode === "tactics", run: () => { setTab("tactics"); setTacticsSubTab("overview"); setPreviewMode("tactics"); } },
       { key: "transfers", label: "Transfers", active: previewMode === "portal" && tab === "transfers", run: () => { setTab("transfers"); setPreviewMode("portal"); } },
@@ -740,7 +769,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       { key: "routines", label: "Routines", active: previewMode === "routines", run: () => setPreviewMode("routines") },
       { key: "headers", label: "Entity Headers", active: previewMode === "headers", run: () => setPreviewMode("headers") },
     ],
-    [previewMode, tab],
+    [previewMode, tab, previewInbox.unread],
   );
 
   const recomputePreviewNav = useCallback(() => {
@@ -1340,7 +1369,10 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       setCompPage: () => {},
       onTab: (t) => {
         setTab(t);
-        if (t === "tactics") {
+        if (t === "inbox") {
+          setPreviewMode("inbox");
+          setToast(null);
+        } else if (t === "tactics") {
           setTacticsSubTab("overview");
           setPreviewMode("tactics");
           setToast(null);
@@ -2058,6 +2090,34 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     onPreviewChange={handlePreviewTrainingChange}
                   />
                 </>
+              ) : previewMode === "inbox" ? (
+                <div className="panel page-panel">
+                  <InboxPanel
+                    refresh={0}
+                    onChange={() => {}}
+                    screens={["home", "tactics", "transfers", "competitions", "training", "squad", "tables", "inbox", "staff", "club", "fixtures", "schedule", "news"]}
+                    onOpen={(screen) => {
+                      if (screen === "tactics") {
+                        setTab("tactics");
+                        setTacticsSubTab("overview");
+                        setPreviewMode("tactics");
+                      } else if (screen === "training") {
+                        setTab("training");
+                        setPreviewMode("training");
+                      } else if (screen === "schedule") {
+                        setPreviewMode("diary");
+                      } else {
+                        setTab(screen as Tab);
+                        setPreviewMode("portal");
+                        setToast(`Navigated from email to "${screen}".`);
+                      }
+                    }}
+                    previewView={previewInbox}
+                    onPreviewChange={handlePreviewInboxChange}
+                    onPreviewInlineAction={handlePreviewInboxInlineAction}
+                    initialSelectedKey="m101"
+                  />
+                </div>
               ) : (
                 <>
                   {toast && (
@@ -2074,7 +2134,10 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     refresh={0}
                     onTab={(t) => {
                       setTab(t);
-                      if (t === "tactics") {
+                      if (t === "inbox") {
+                        setPreviewMode("inbox");
+                        setToast(null);
+                      } else if (t === "tactics") {
                         setTacticsSubTab("overview");
                         setPreviewMode("tactics");
                         setToast(null);
@@ -2087,7 +2150,8 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                       }
                     }}
                     onChange={() => {}}
-                    previewData={SAMPLE_PREVIEW_BUNDLE}
+                    previewData={livePreviewBundle}
+                    onPreviewInlineAction={handlePreviewInboxInlineAction}
                   />
                 </>
               )}

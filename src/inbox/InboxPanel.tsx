@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { niceDate } from "../api";
 import Tabs from "../ui/Tabs";
-import { RichText } from "../comms/names";
 import { inboxApi } from "./api";
-import type { InboxCategory, InboxChange, InboxItem, InboxView } from "./types";
+import EmailCardView from "./EmailCardView";
+import { executeInlineEmailAction } from "./inboxActions";
+import type { EmailInlineAction, InboxCategory, InboxChange, InboxItem, InboxView } from "./types";
 import "./inbox.css";
 
 type Filter = "all" | "unread" | "decision" | "deadline" | "message" | "flagged" | "archived";
@@ -33,6 +34,19 @@ function dueText(i: InboxItem) {
 
 const KIND_LABEL = { message: "Message", decision: "Decision", deadline: "Deadline" } as const;
 
+const CAT_SHORT: Record<InboxCategory, string> = {
+  board: "Board",
+  staff: "Staff",
+  squad: "Squad",
+  transfers: "Transfers",
+  scouting: "Scouting",
+  money: "Finance",
+  media: "Media",
+  matches: "Matches",
+  diary: "Diary",
+  other: "Club",
+};
+
 function matches(i: InboxItem, filter: Filter, category: InboxCategory | "", q: string, seen: ReadonlySet<string>) {
   if (filter === "archived" ? !i.archived : i.archived) return false;
   // Read on this visit: stays in Unread until you leave, so it does not vanish under the pointer.
@@ -47,12 +61,16 @@ function matches(i: InboxItem, filter: Filter, category: InboxCategory | "", q: 
   return true;
 }
 
-/** Every message, decision and deadline in one place, with filters. */
+/** Every message, decision and deadline in one place, with composable broadcast email templates. */
 export default function InboxPanel({
   refresh,
   onChange,
   onOpen,
   screens,
+  previewView,
+  onPreviewChange,
+  onPreviewInlineAction,
+  initialSelectedKey,
 }: {
   refresh: number;
   onChange: () => void;
@@ -60,8 +78,13 @@ export default function InboxPanel({
   onOpen: (screen: string) => void;
   /** Screens this seat can open. */
   screens: string[];
+  /** Optional controlled preview data for browser V4 preview mode. */
+  previewView?: InboxView;
+  onPreviewChange?: (c: InboxChange) => void;
+  onPreviewInlineAction?: (action: EmailInlineAction, item: InboxItem) => string | Promise<string>;
+  initialSelectedKey?: string | null;
 }) {
-  const [view, setView] = useState<InboxView | null>(null);
+  const [liveView, setLiveView] = useState<InboxView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>(() => (sessionStorage.getItem("fsw.inbox.filter") as Filter) || "all");
   const [sort, setSort] = useState<Sort>(() => {
@@ -70,18 +93,23 @@ export default function InboxPanel({
   });
   const [category, setCategory] = useState<InboxCategory | "">("");
   const [query, setQuery] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(initialSelectedKey ?? null);
   /** Opened during this visit to the inbox. */
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
 
+  const view = previewView ?? liveView;
+
   useEffect(() => {
+    if (previewView) return;
     inboxApi
       .view()
-      .then(setView)
+      .then(setLiveView)
       .catch((e) => setError(String(e)));
-  }, [refresh]);
+  }, [refresh, previewView]);
 
   useEffect(() => sessionStorage.setItem("fsw.inbox.filter", filter), [filter]);
   useEffect(() => sessionStorage.setItem("fsw.inbox.sort", sort), [sort]);
@@ -93,31 +121,65 @@ export default function InboxPanel({
 
     const byDeadline = sort === "due_asc" || sort === "due_desc";
     const direction = sort.endsWith("_asc") ? 1 : -1;
-    return items.sort((a, b) => {
+    return [...items].sort((a, b) => {
       const first = byDeadline ? a.due : a.date;
       const second = byDeadline ? b.due : b.date;
       if (first === second) return 0;
-      // Items without deadlines stay at the bottom in both directions.
       if (first === null) return 1;
       if (second === null) return -1;
       return (first < second ? -1 : 1) * direction;
     });
   }, [view, filter, category, q, sort, seen]);
+
   const current = shown.find((i) => i.key === open) ?? null;
 
-  // Nothing is opened for you: a message is only read when you pick it
-  // (click, J/K or Enter). When the open one leaves the list, the reading
-  // pane goes back to empty rather than opening the next one.
+  // Auto-open the first visible item on initial load when nothing is selected yet,
+  // or clear if the open message disappears from the current filter.
   useEffect(() => {
-    if (open !== null && !shown.some((i) => i.key === open)) setOpen(null);
-  }, [shown, open]);
+    if (open !== null && !shown.some((i) => i.key === open)) {
+      setOpen(shown[0]?.key ?? null);
+    } else if (open === null && shown.length > 0 && initialSelectedKey) {
+      setOpen(shown.find((i) => i.key === initialSelectedKey)?.key ?? shown[0].key);
+    }
+  }, [shown, open, initialSelectedKey]);
+
+  useEffect(() => {
+    setActionFeedback(null);
+  }, [open]);
 
   async function change(c: InboxChange) {
+    if (previewView && onPreviewChange) {
+      onPreviewChange(c);
+      onChange();
+      return;
+    }
     try {
-      setView(await inboxApi.change(c));
+      setLiveView(await inboxApi.change(c));
       onChange();
     } catch (e) {
       setError(String(e));
+    }
+  }
+
+  async function handleInlineAction(action: EmailInlineAction, item: InboxItem) {
+    setBusyActionId(action.id);
+    setActionFeedback(null);
+    setError(null);
+    try {
+      if (previewView && onPreviewInlineAction) {
+        const msg = await onPreviewInlineAction(action, item);
+        setActionFeedback({ tone: "ok", text: msg });
+        onChange();
+      } else {
+        const outcome = await executeInlineEmailAction(action.command);
+        setLiveView(await inboxApi.view());
+        setActionFeedback({ tone: "ok", text: outcome.message });
+        onChange();
+      }
+    } catch (e) {
+      setActionFeedback({ tone: "error", text: String(e) });
+    } finally {
+      setBusyActionId(null);
     }
   }
 
@@ -126,14 +188,11 @@ export default function InboxPanel({
     setSeen((s) => (s.has(i.key) ? s : new Set(s).add(i.key)));
   }
 
-  // Whatever is open is being read: the one clicked, moved to with J/K, or
-  // picked when the inbox opens. Once read it is no longer shown in bold.
-  // "Mark unread" sets it back; that sticks until another message is opened.
   const readKey = useRef<string | null>(null);
   useEffect(() => {
     if (!current || current.message_id === null || readKey.current === current.key) return;
     readKey.current = current.key;
-    if (!current.read) change({ kind: "read", id: current.message_id, read: true });
+    if (!current.read) void change({ kind: "read", id: current.message_id, read: true });
   }, [current?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function move(by: number) {
@@ -148,14 +207,13 @@ export default function InboxPanel({
   const flag = (i: InboxItem) => i.message_id !== null && change({ kind: "flag", id: i.message_id, flagged: !i.flagged });
   const archive = (i: InboxItem) => {
     if (i.message_id === null) return;
-    // Move on to the next item, as a mail program does.
     const at = shown.findIndex((x) => x.key === i.key);
     const next = shown[at + 1] ?? shown[at - 1];
     if (next) select(next);
-    change({ kind: "archive", id: i.message_id, archived: !i.archived });
+    void change({ kind: "archive", id: i.message_id, archived: !i.archived });
   };
 
-  // Inbox keys, in the capture phase so they win over the game-wide ones.
+  // Inbox keyboard shortcuts
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keys.current = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey || typing(e) || document.querySelector(".modal-backdrop")) return;
@@ -175,13 +233,13 @@ export default function InboxPanel({
       search.current?.focus();
     } else if (current && (k === "s" || k === "*")) {
       used();
-      flag(current);
+      void flag(current);
     } else if (current && k === "e") {
       used();
       archive(current);
     } else if (current && k === "u" && current.message_id !== null) {
       used();
-      change({ kind: "read", id: current.message_id, read: !current.read });
+      void change({ kind: "read", id: current.message_id, read: !current.read });
     } else if (current && k === "Enter" && canOpen(current)) {
       used();
       onOpen(current.screen!);
@@ -218,14 +276,14 @@ export default function InboxPanel({
     all: "Everything that is not archived",
     unread: "Messages you have not opened yet",
     decision: "Things waiting for your answer: bids, offers, approvals, the press",
-    deadline: `Dates in the next two weeks: matches, meetings, reminders, the window, promises`,
+    deadline: "Dates in the next two weeks: matches, meetings, reminders, the window, promises",
     message: "Messages from staff, the board, the media and others",
     flagged: "Messages you flagged to come back to (S)",
     archived: "Messages you filed away (E)",
   };
 
   return (
-    <>
+    <div className="inbox-shell">
       <header className="page-head spread">
         <div>
           <h1>Inbox</h1>
@@ -236,15 +294,28 @@ export default function InboxPanel({
           </p>
         </div>
         <div className="row tight">
-          <button className="secondary" onClick={() => change({ kind: "read_all" })} disabled={view.unread === 0} data-tip="Mark every message as read">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void change({ kind: "read_all" })}
+            disabled={view.unread === 0}
+            data-tip="Mark every message as read"
+          >
             Mark all read
           </button>
-          <button className="secondary" onClick={() => change({ kind: "archive_read" })} data-tip="File away every read message that is not flagged">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void change({ kind: "archive_read" })}
+            data-tip="File away every read message that is not flagged"
+          >
             Archive read
           </button>
         </div>
       </header>
+
       <Tabs small tabs={FILTERS.map((f) => [f, label[f], count(f), tips[f]])} value={filter} onChange={setFilter} />
+
       <div className="inbox-tools">
         <select aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value as InboxCategory | "")}>
           <option value="">All categories</option>
@@ -254,19 +325,31 @@ export default function InboxPanel({
             </option>
           ))}
         </select>
-        <input ref={search} type="search" placeholder="Search the inbox  ( / )" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search the inbox" onKeyDown={(e) => e.key === "Escape" && (e.currentTarget.blur(), setQuery(""))} />
+        <input
+          ref={search}
+          type="search"
+          placeholder="Search the inbox  ( / )"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Search the inbox"
+          onKeyDown={(e) => e.key === "Escape" && (e.currentTarget.blur(), setQuery(""))}
+        />
         <select aria-label="Sort inbox" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
           {SORT_OPTIONS.map(([value, text]) => (
-            <option key={value} value={value}>{text}</option>
+            <option key={value} value={value}>
+              {text}
+            </option>
           ))}
         </select>
-        <span className="muted small" data-tip="J and K move, S flags, E archives, U marks unread, Enter opens the screen, / searches">
+        <span className="muted small inbox-keys-hint" data-tip="J and K move, S flags, E archives, U marks unread, Enter opens the screen, / searches">
           Keys: J K S E U Enter
         </span>
       </div>
+
       {error && <p className="error small">{error}</p>}
-      <div className="inbox">
-        <ul className="messages list inbox-list" ref={list}>
+
+      <div className="inbox inbox-broadcast">
+        <ul className="messages list inbox-list" ref={list} aria-label="Inbox messages">
           {shown.map((i) => {
             const Subject = i.read ? "span" : "strong";
             return (
@@ -274,93 +357,91 @@ export default function InboxPanel({
                 key={i.key}
                 data-key={i.key}
                 className={`inbox-item kind-${i.kind} ${i.read ? "" : "unread"} ${i.key === open ? "active" : ""} ${i.urgent ? "urgent" : ""}`}
-                onClick={() => select(i)}
               >
-                <span className="inbox-meta muted small">
-                  {i.kind !== "message" && <span className={`inbox-kind ${i.kind}`}>{KIND_LABEL[i.kind]}</span>}
-                  <span className="inbox-from">{i.from}</span>
-                  <span className="inbox-when">{i.due ? dueText(i) : niceDate(i.date, false)}</span>
-                </span>
-                <Subject>
-                  {i.flagged && (
-                    <span className="inbox-flag" aria-label="Flagged">
-                      ★
-                    </span>
-                  )}
-                  {i.subject}
-                </Subject>
+                <button
+                  type="button"
+                  className="inbox-row-btn"
+                  aria-current={i.key === open ? "true" : undefined}
+                  onClick={() => select(i)}
+                >
+                  <span className="inbox-meta muted small">
+                    <span className="inbox-from">{i.from}</span>
+                    <span className="inbox-when">{i.due ? dueText(i) : niceDate(i.date, false)}</span>
+                  </span>
+                  <Subject className="inbox-subj">
+                    {i.flagged && (
+                      <span className="inbox-flag" aria-label="Flagged">
+                        ★
+                      </span>
+                    )}
+                    {i.subject}
+                  </Subject>
+                  <span className="inbox-submeta">
+                    <span>{CAT_SHORT[i.category]}</span>
+                    {i.kind !== "message" && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className={`inbox-kind-text is-${i.kind}`}>{KIND_LABEL[i.kind]}</span>
+                      </>
+                    )}
+                  </span>
+                </button>
               </li>
             );
           })}
           {shown.length === 0 && (
             <li className="muted inbox-empty">
-              {filter === "decision" ? "Nothing is waiting for your answer." : filter === "deadline" ? "No dates in the next two weeks." : "Nothing here."}
+              {filter === "decision"
+                ? "Nothing is waiting for your answer."
+                : filter === "deadline"
+                  ? "No dates in the next two weeks."
+                  : "Nothing here."}
             </li>
           )}
         </ul>
-        <article className="card message-body">
+
+        <article className="card message-body inbox-reader-pane" aria-label="Message reader">
           {current ? (
-            <>
-              <p className="muted small">
-                {KIND_LABEL[current.kind]} · from <RichText text={current.from} /> · {niceDate(current.date)}
-                {current.due && (
+            <EmailCardView
+              item={current}
+              canOpenScreen={canOpen(current)}
+              onOpenScreen={onOpen}
+              onInlineAction={handleInlineAction}
+              busyActionId={busyActionId}
+              actionFeedback={actionFeedback}
+              utilityActions={
+                current.message_id !== null ? (
                   <>
-                    {" "}
-                    · <span className={current.urgent ? "inbox-due urgent" : "inbox-due"}>due {niceDate(current.due, false)} ({dueText(current)?.toLowerCase()})</span>
-                  </>
-                )}
-              </p>
-              <h2>
-                <RichText text={current.subject} />
-              </h2>
-              {current.body.split("\n").map((line, n) => (
-                <p key={n}>
-                  <RichText text={line} />
-                </p>
-              ))}
-              <div className="row tight inbox-actions">
-                {canOpen(current) && (
-                  <button onClick={() => onOpen(current.screen!)} data-tip="Enter">
-                    {current.action ?? "Go there"}
-                  </button>
-                )}
-                {current.key === "press" && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => change({ kind: "send_assistant_press" })}
-                    data-tip="Let your assistant manager handle this press conference"
-                  >
-                    Send Assistant
-                  </button>
-                )}
-                {current.message_id !== null && (
-                  <>
-                    <button className="secondary" onClick={() => flag(current)} data-tip="S">
+                    <button type="button" className="secondary small" onClick={() => void flag(current)} data-tip="Flag (S)">
                       {current.flagged ? "Unflag" : "Flag"}
                     </button>
-                    <button className="secondary" onClick={() => archive(current)} data-tip="E">
-                      {current.archived ? "Move back to inbox" : "Archive"}
+                    <button type="button" className="secondary small" onClick={() => archive(current)} data-tip="Archive (E)">
+                      {current.archived ? "Restore" : "Archive"}
                     </button>
                     {!current.archived && (
-                      <button className="secondary" onClick={() => change({ kind: "read", id: current.message_id!, read: !current.read })} data-tip="U">
-                        {current.read ? "Mark unread" : "Mark read"}
+                      <button
+                        type="button"
+                        className="secondary small"
+                        onClick={() => void change({ kind: "read", id: current.message_id!, read: !current.read })}
+                        data-tip="Toggle read (U)"
+                      >
+                        {current.read ? "Unread" : "Read"}
                       </button>
                     )}
                   </>
-                )}
-              </div>
-              {current.kind !== "message" && (
-                <p className="muted small">
-                  {current.kind === "decision" ? "This leaves the inbox once you have answered it." : "This leaves the inbox once the date has passed."}
-                </p>
-              )}
-            </>
+                ) : null
+              }
+            />
           ) : (
-            <p className="muted">Pick something from the list.</p>
+            <div className="inbox-reader-empty">
+              <p className="inbox-reader-empty-title">Select a message</p>
+              <p className="muted small">
+                Choose an item from the list on the left or press J / K to step through your inbox.
+              </p>
+            </div>
           )}
         </article>
       </div>
-    </>
+    </div>
   );
 }

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, niceDate, scoreText } from "../../api";
 import { inboxApi } from "../../inbox/api";
-import type { InboxCategory, InboxItem, InboxView } from "../../inbox/types";
+import EmailCardView from "../../inbox/EmailCardView";
+import { executeInlineEmailAction } from "../../inbox/inboxActions";
+import type { EmailInlineAction, InboxCategory, InboxItem, InboxView } from "../../inbox/types";
 import type { NewsFeed, NewsView } from "../../officeTypes";
 import type {
   CareerHeader,
@@ -73,6 +75,7 @@ export default function PortalV4({
   onTab,
   onChange,
   previewData,
+  onPreviewInlineAction,
 }: {
   header: CareerHeader;
   refresh: number;
@@ -80,6 +83,7 @@ export default function PortalV4({
   onChange: () => void;
   onResume?: (c: { id: number; kind: TalkKind }) => void;
   previewData?: PortalV4PreviewBundle;
+  onPreviewInlineAction?: (action: EmailInlineAction, item: InboxItem) => string | Promise<string>;
 }) {
   const careerCtx = useCareerModule();
   const nav = useGameNav();
@@ -95,6 +99,8 @@ export default function PortalV4({
   const [selectedMsgKey, setSelectedMsgKey] = useState<string | null>(null);
   const [selectedNews, setSelectedNews] = useState<NewsView | null>(null);
   const [pressOpen, setPressOpen] = useState(false);
+  const [busyInlineId, setBusyInlineId] = useState<string | null>(null);
+  const [inlineFeedback, setInlineFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
   const next = header.next_fixture;
   const oppId = next ? (next.home_id === header.club_id ? next.away_id : next.home_id) : null;
@@ -181,6 +187,7 @@ export default function PortalV4({
 
   function handleSelectMsg(item: InboxItem) {
     setSelectedMsgKey(item.key);
+    setInlineFeedback(null);
     if (!previewData && !item.read && item.message_id !== null) {
       inboxApi
         .change({ kind: "read", id: item.message_id, read: true })
@@ -189,6 +196,28 @@ export default function PortalV4({
           onChange();
         })
         .catch(() => {});
+    }
+  }
+
+  async function handlePortalInlineAction(action: EmailInlineAction, item: InboxItem) {
+    setBusyInlineId(action.id);
+    setInlineFeedback(null);
+    try {
+      if (previewData && onPreviewInlineAction) {
+        const msg = await onPreviewInlineAction(action, item);
+        setInlineFeedback({ tone: "ok", text: msg });
+        onChange();
+      } else {
+        const outcome = await executeInlineEmailAction(action.command);
+        const refreshed = await inboxApi.view();
+        setInboxView(refreshed);
+        setInlineFeedback({ tone: "ok", text: outcome.message });
+        onChange();
+      }
+    } catch (e) {
+      setInlineFeedback({ tone: "error", text: String(e) });
+    } finally {
+      setBusyInlineId(null);
     }
   }
 
@@ -514,33 +543,24 @@ export default function PortalV4({
 
               {activeMsg && (
                 <article className="v4-inbox-reader">
-                  <div className="v4-reader-meta">
-                    <span>{activeMsg.from}</span>
-                    <span className="v4-dot" aria-hidden="true">·</span>
-                    <span>{CAT_LABELS[activeMsg.category] ?? "Brief"}</span>
-                    <span className="v4-dot" aria-hidden="true">·</span>
-                    <span>{formatInboxWhen(activeMsg, niceDate, true)}</span>
-                  </div>
-                  <h4>{activeMsg.subject}</h4>
-                  <p className="v4-reader-body">{activeMsg.body}</p>
-                  <div className="v4-reader-actions">
-                    {activeMsg.screen && (
+                  <EmailCardView
+                    item={activeMsg}
+                    compact
+                    canOpenScreen={Boolean(activeMsg.screen)}
+                    onOpenScreen={(screen) => onTab(screen as Tab)}
+                    onInlineAction={handlePortalInlineAction}
+                    busyActionId={busyInlineId}
+                    actionFeedback={inlineFeedback}
+                    extraFooterActions={
                       <button
                         type="button"
-                        className="v4-cta-gloss small"
-                        onClick={() => onTab(activeMsg.screen as Tab)}
+                        className="secondary small"
+                        onClick={() => onTab("inbox")}
                       >
-                        {activeMsg.action || "Handle now"} →
+                        Open in Inbox
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="secondary small"
-                      onClick={() => onTab("inbox")}
-                    >
-                      Open in Inbox
-                    </button>
-                  </div>
+                    }
+                  />
                 </article>
               )}
             </div>

@@ -1,19 +1,194 @@
-/* Unified inbox. Classes are prefixed inbox- to stay clear of global ones. */
-.inbox-summary { margin: 2px 0 0; }
-.inbox-tools { display: flex; gap: 8px; align-items: center; margin: 8px 0 10px; flex-wrap: wrap; }
-.inbox-tools select { width: auto; }
-.inbox-tools input[type="search"] { flex: 1 1 220px; max-width: 360px; }
-.inbox-list { max-height: calc(100vh - 250px); overflow-y: auto; }
-.inbox-item { gap: 2px; }
-.inbox-meta { display: flex; gap: 6px; align-items: center; min-width: 0; }
-.inbox-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
-.inbox-when { flex-shrink: 0; }
-.inbox-kind { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 0 5px; border-radius: 4px; flex-shrink: 0; }
-.inbox-kind.decision { background: var(--accent); color: var(--accent-text); }
-.inbox-kind.deadline { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
-.inbox-item.kind-decision { border-left: 3px solid var(--accent); }
-.inbox-item.urgent .inbox-when, .inbox-due.urgent { color: var(--negative); font-weight: 600; }
-.inbox-flag { color: var(--bar-low); margin-right: 5px; }
-.inbox-actions { margin: 14px 0 6px; flex-wrap: wrap; }
-.inbox-empty { padding: 14px 10px; }
-.inbox-item:not(.unread) { font-weight: 400; }
+/* Unified broadcast inbox. Classes are prefixed inbox- to stay clear of global ones. */
+.inbox-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inbox-summary {
+  margin: 2px 0 0;
+}
+
+.inbox-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 4px 0 6px;
+  flex-wrap: wrap;
+}
+
+.inbox-tools select {
+  width: auto;
+}
+
+.inbox-tools input[type="search"] {
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
+.inbox-keys-hint {
+  margin-left: auto;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.inbox.inbox-broadcast {
+  display: grid;
+  grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: calc(100vh - 265px);
+  min-height: 420px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.messages.inbox-list li.inbox-item {
+  padding: 0;
+  border-radius: 10px;
+  background: rgba(11, 16, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.messages.inbox-list li.inbox-item:hover {
+  background: rgba(18, 26, 46, 0.84);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.messages.inbox-list li.inbox-item.active {
+  background: color-mix(in srgb, var(--v4-accent-1, var(--accent, #c8ff32)) 11%, rgba(11, 17, 32, 0.92));
+  border-color: var(--v4-accent-1, var(--accent, #c8ff32));
+}
+
+.inbox-row-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.inbox-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+
+.inbox-from {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  font-size: 12px;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.inbox-when {
+  flex-shrink: 0;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inbox-subj {
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: #ffffff;
+  display: block;
+}
+
+.inbox-item:not(.unread) .inbox-subj {
+  font-weight: 500;
+  color: rgba(240, 244, 252, 0.84);
+}
+
+.inbox-submeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted, #94a3b8);
+}
+
+.inbox-kind-text {
+  font-weight: 700;
+}
+
+.inbox-kind-text.is-decision {
+  color: var(--v4-accent-1, var(--accent, #c8ff32));
+}
+
+.inbox-kind-text.is-deadline {
+  color: #93c5fd;
+}
+
+.inbox-item.urgent .inbox-when {
+  color: #f87171;
+  font-weight: 700;
+}
+
+.inbox-flag {
+  color: #fbbf24;
+  margin-right: 5px;
+}
+
+.inbox-empty {
+  padding: 16px 12px;
+}
+
+/* Full-height V4 broadcast reading pane */
+.inbox-reader-pane {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 265px);
+  min-height: 420px;
+  overflow: hidden;
+  padding: 20px 24px 16px;
+  border-radius: 12px;
+  background: rgba(10, 15, 28, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  backdrop-filter: blur(14px);
+}
+
+.inbox-reader-empty {
+  margin: auto;
+  text-align: center;
+  max-width: 340px;
+  padding: 36px 16px;
+}
+
+.inbox-reader-empty-title {
+  margin: 0 0 6px;
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+@media (max-width: 960px) {
+  .inbox.inbox-broadcast {
+    grid-template-columns: 1fr;
+  }
+  .inbox-list {
+    max-height: 300px;
+    min-height: 0;
+  }
+  .inbox-reader-pane {
+    min-height: 360px;
+    max-height: none;
+  }
+}
