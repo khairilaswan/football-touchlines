@@ -3,8 +3,8 @@
 //!
 //! Limits come from the competition's rules where the database sets them;
 //! otherwise the top two divisions use the usual 25 with 8 homegrown.
-//! Players aged 21 or under need no place. Only the career's club has to
-//! choose: clubs run by the game are taken to register their best players.
+//! Players aged 21 or under need no place. Both the career's club and
+//! AI-run clubs enforce the competition's registration limits.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +13,8 @@ use serde_json::Value;
 
 use crate::career::pages::{self, act, cell, fact, facts, note, pcell, row, tab, table, toned, Page};
 use crate::career::{market, Career, FixtureKind};
-use crate::model::{Homegrown, Id, Player, SquadRole, World};
+use crate::date::Date;
+use crate::model::{Homegrown, Id, Player, Position, SquadRole, World};
 use crate::rng::{hash_str, Rng};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -21,6 +22,12 @@ pub struct Registration {
     /// The career club's senior players left out of the registered squad.
     #[serde(default)]
     pub left_out: BTreeSet<Id>,
+    /// AI clubs' senior players left out of their registered squads.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub ai_left_out: BTreeSet<Id>,
+    /// Last date AI club registrations were synced across the world.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_synced_day: Option<Date>,
     /// Work permit appeals this season: player to the answer.
     #[serde(default)]
     pub appeals: BTreeMap<Id, bool>,
@@ -150,11 +157,12 @@ pub fn needs_place(world: &World, p: &Player) -> bool {
     p.squad == SquadRole::Senior && world.age(&p.person) > FREE_AGE()
 }
 
-/// Whether the career club's player may be picked. Everyone else always may.
+/// Whether a player is registered and eligible to be picked.
 pub fn eligible(career: &Career, player: Id) -> bool {
-    !career.extra.registration.left_out.contains(&player)
+    !career.extra.registration.left_out.contains(&player) && !career.extra.registration.ai_left_out.contains(&player)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Count {
     pub registered: usize,
     pub homegrown: usize,
@@ -163,8 +171,8 @@ pub struct Count {
     pub lost: usize,
 }
 
-pub fn count(world: &World, career: &Career) -> Count {
-    let club = career.club_id;
+/// Counts registered senior players, homegrown places and foreign players for `club`.
+pub fn count_club(world: &World, career: &Career, club: Id) -> Count {
     let nation = world.club_nation(club).to_string();
     let r = rules(world, club);
     let reg: Vec<&Player> = world.squad(club).filter(|p| needs_place(world, p) && eligible(career, p.id)).collect();
@@ -173,10 +181,14 @@ pub fn count(world: &World, career: &Career) -> Count {
     Count { registered: reg.len(), homegrown: hg, foreign, lost: usize::from(r.homegrown_min).saturating_sub(hg) }
 }
 
-/// Why the registered squad breaks the rules, if it does.
-pub fn problem(world: &World, career: &Career) -> Option<String> {
-    let r = rules(world, career.club_id);
-    let c = count(world, career);
+pub fn count(world: &World, career: &Career) -> Count {
+    count_club(world, career, career.club_id)
+}
+
+/// Why `club`'s registered squad breaks the rules, if it does.
+pub fn problem_for(world: &World, career: &Career, club: Id) -> Option<String> {
+    let r = rules(world, club);
+    let c = count_club(world, career, club);
     if let Some(limit) = r.limit {
         let room = usize::from(limit).saturating_sub(c.lost);
         if c.registered > room {
@@ -193,6 +205,106 @@ pub fn problem(world: &World, career: &Career) -> Option<String> {
         }
     }
     None
+}
+
+/// Why the registered squad breaks the rules, if it does.
+pub fn problem(world: &World, career: &Career) -> Option<String> {
+    problem_for(world, career, career.club_id)
+}
+
+/// Precomputed registration state for a club, used by AI transfer targeting
+/// to score homegrown and foreign-quota fit in O(1) per candidate.
+#[derive(Debug, Clone)]
+pub struct ClubRegSnapshot {
+    pub rules: Rules,
+    pub count: Count,
+    pub nation: String,
+    pub weakest_foreign_ability: Option<u8>,
+}
+
+pub fn club_snapshot(world: &World, career: &Career, club: Id) -> ClubRegSnapshot {
+    let nation = world.club_nation(club).to_string();
+    let r = rules(world, club);
+    let mut registered = 0usize;
+    let mut hg = 0usize;
+    let mut foreign = 0usize;
+    let mut weakest_foreign: Option<u8> = None;
+    for p in world.squad(club).filter(|p| needs_place(world, p) && eligible(career, p.id)) {
+        registered += 1;
+        if homegrown(p, world, club) {
+            hg += 1;
+        }
+        if !domestic(world, p, &nation) {
+            foreign += 1;
+            weakest_foreign = Some(weakest_foreign.map_or(p.ability, |w| w.min(p.ability)));
+        }
+    }
+    let count = Count { registered, homegrown: hg, foreign, lost: usize::from(r.homegrown_min).saturating_sub(hg) };
+    ClubRegSnapshot { rules: r, count, nation, weakest_foreign_ability: weakest_foreign }
+}
+
+/// Evaluates how well `player` fits `club`'s registration quotas.
+/// Returns `None` if signing them would breach a full foreign-player cap without
+/// clearly upgrading on the weakest registered foreign player; otherwise returns
+/// a score modifier rewarding homegrown cover and exempt U21 signings.
+pub fn target_fit(world: &World, snap: &ClubRegSnapshot, club: Id, player: &Player) -> Option<f64> {
+    let r = snap.rules;
+    let c = &snap.count;
+    let at_squad_cap = r.limit.is_some_and(|l| c.registered >= usize::from(l).saturating_sub(c.lost));
+    let at_foreign_cap = r.foreign_limit.is_some_and(|f| c.foreign >= usize::from(f));
+    if world.age(&player.person) <= FREE_AGE() {
+        return Some(if at_squad_cap || at_foreign_cap || c.lost > 0 { 1.0 } else { 0.0 });
+    }
+    let is_dom = domestic(world, player, &snap.nation);
+    let mut bonus = 0.0;
+    if at_foreign_cap && !is_dom {
+        if snap.weakest_foreign_ability.is_none_or(|w| player.ability <= w.saturating_add(3)) {
+            return None;
+        }
+        bonus -= 2.0;
+    }
+    if r.homegrown_min > 0 {
+        if homegrown(player, world, club) {
+            if c.lost > 0 {
+                bonus += 3.5;
+            } else if c.homegrown <= usize::from(r.homegrown_min) + 1 {
+                bonus += 1.2;
+            }
+        } else if c.lost > 0 && at_squad_cap {
+            bonus -= 2.5;
+        }
+    }
+    Some(bonus)
+}
+
+/// Convenience wrapper around [`club_snapshot`] and [`target_fit`] for single-target checks.
+pub fn registration_fit(world: &World, career: &Career, club: Id, player: &Player) -> Option<f64> {
+    let snap = club_snapshot(world, career, club);
+    target_fit(world, &snap, club, player)
+}
+
+/// Clears only the user club's registration state on a club switch while
+/// keeping AI clubs' registration lists intact.
+pub fn reset_club(career: &mut Career) {
+    let r = &mut career.extra.registration;
+    r.left_out.clear();
+    r.appeals.clear();
+    r.appeals_year = 0;
+    r.ai_synced_day = None;
+}
+
+/// Promotes the newly joined club's existing AI registration exclusions into
+/// the user's `left_out` set and reconciles the rest of the world immediately.
+pub fn take_over_club(world: &World, career: &mut Career) {
+    let club = career.club_id;
+    let squad_ids: BTreeSet<Id> = world.squad(club).filter(|p| needs_place(world, p)).map(|p| p.id).collect();
+    let r = &mut career.extra.registration;
+    for id in &squad_ids {
+        if r.ai_left_out.remove(id) {
+            r.left_out.insert(*id);
+        }
+    }
+    sync_ai_registrations(world, career);
 }
 
 /// Registration is open in a transfer window and before the first league match.
@@ -227,6 +339,7 @@ pub fn set(world: &World, career: &mut Career, player: Id, registered: bool) -> 
     }
     if registered {
         career.extra.registration.left_out.remove(&player);
+        career.extra.registration.ai_left_out.remove(&player);
         if let Some(why) = problem(world, career) {
             career.extra.registration.left_out.insert(player);
             return Err(format!("There is no room for {name}: {why}"));
@@ -238,17 +351,119 @@ pub fn set(world: &World, career: &mut Career, player: Id, registered: bool) -> 
     }
 }
 
+/// Reconciles every AI-managed club's registered squad against its competition's
+/// squad limit, homegrown minimum and foreign-player cap in a single pass.
+pub fn sync_ai_registrations(world: &World, career: &mut Career) {
+    let user_club = (career.seat.at_club() && career.seat.person.is_none() && !career.sacked).then_some(career.club_id);
+    let mut by_club: BTreeMap<Id, Vec<&Player>> = BTreeMap::new();
+    for p in &world.players {
+        let Some(cid) = p.club_id else { continue };
+        if Some(cid) == user_club || !needs_place(world, p) {
+            continue;
+        }
+        by_club.entry(cid).or_default().push(p);
+    }
+
+    struct Cand {
+        id: Id,
+        score: i32,
+        is_hg: bool,
+        is_dom: bool,
+        is_gk: bool,
+        left_out: bool,
+    }
+
+    let mut ai_left = BTreeSet::new();
+    for (club_id, players) in by_club {
+        let r = rules(world, club_id);
+        if r.limit.is_none() && r.foreign_limit.is_none() {
+            continue;
+        }
+        let nation = world.club_nation(club_id).to_string();
+        let mut cands: Vec<Cand> = players
+            .into_iter()
+            .map(|p| {
+                let long_injury = career.players.get(&p.id).is_some_and(|s| s.injury_days >= 60);
+                let score = i32::from(p.ability) - if long_injury { 30 } else { 0 };
+                Cand {
+                    id: p.id,
+                    score,
+                    is_hg: homegrown(p, world, club_id),
+                    is_dom: domestic(world, p, &nation),
+                    is_gk: p.position == Position::GK,
+                    left_out: false,
+                }
+            })
+            .collect();
+
+        for _ in 0..cands.len() {
+            let mut reg_count = 0usize;
+            let mut hg_count = 0usize;
+            let mut foreign_count = 0usize;
+            let mut gk_count = 0usize;
+            for c in &cands {
+                if c.left_out {
+                    continue;
+                }
+                reg_count += 1;
+                if c.is_hg {
+                    hg_count += 1;
+                }
+                if !c.is_dom {
+                    foreign_count += 1;
+                }
+                if c.is_gk {
+                    gk_count += 1;
+                }
+            }
+            let lost = usize::from(r.homegrown_min).saturating_sub(hg_count);
+            let over_foreign = r.foreign_limit.is_some_and(|f| foreign_count > usize::from(f));
+            let over_limit = r.limit.is_some_and(|l| reg_count > usize::from(l).saturating_sub(lost));
+            if !over_foreign && !over_limit {
+                break;
+            }
+            let protect_hg = !over_foreign && hg_count <= usize::from(r.homegrown_min);
+            let pick_idx = cands
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.left_out && (!over_foreign || !c.is_dom))
+                .min_by_key(|(_, c)| {
+                    let gk_bonus = if c.is_gk && gk_count <= 1 { 200 } else { 0 };
+                    let hg_bonus = if c.is_hg && protect_hg { 40 } else { 0 };
+                    (c.score + gk_bonus + hg_bonus, c.id)
+                })
+                .map(|(idx, _)| idx);
+            let Some(idx) = pick_idx else { break };
+            cands[idx].left_out = true;
+            ai_left.insert(cands[idx].id);
+        }
+    }
+    career.extra.registration.ai_left_out = ai_left;
+    career.extra.registration.ai_synced_day = Some(career.date);
+}
+
 /// Keeps the list legal: forgets players who left, and when the squad is
-/// over the limit leaves out the weakest until it fits.
+/// over the limit leaves out the weakest until it fits. Also enforces
+/// competition registration rules across AI clubs.
 pub fn daily(world: &World, career: &mut Career) {
     let club = career.club_id;
+    let user_active = career.seat.at_club() && career.seat.person.is_none() && !career.sacked;
     let mine: BTreeSet<Id> = world.squad(club).filter(|p| needs_place(world, p)).map(|p| p.id).collect();
     career.extra.registration.left_out.retain(|id| mine.contains(id));
+    if user_active {
+        let user_squad: BTreeSet<Id> = world.squad(club).map(|p| p.id).collect();
+        career.extra.registration.ai_left_out.retain(|id| !user_squad.contains(id));
+    }
     if career.extra.registration.appeals_year != career.season.year {
         career.extra.registration.appeals_year = career.season.year;
         career.extra.registration.appeals.clear();
     }
-    if !career.seat.at_club() || career.seat.person.is_some() || career.sacked {
+    let need_ai_sync = market::window_closes(career.date).is_some()
+        || career.extra.registration.ai_synced_day.is_none_or(|d| d.days_until(career.date) >= 14);
+    if need_ai_sync {
+        sync_ai_registrations(world, career);
+    }
+    if !user_active {
         career.extra.registration.left_out.clear();
         return;
     }
@@ -261,12 +476,13 @@ pub fn daily(world: &World, career: &mut Career) {
         let r = rules(world, club);
         let c = count(world, career);
         let over_foreign = r.foreign_limit.is_some_and(|f| c.foreign > usize::from(f));
-        // Weakest first; a homegrown player is kept while places are being lost for lack of them.
+        // Weakest first; a homegrown player is kept while places would be lost for lack of them.
+        let protect_hg = !over_foreign && c.homegrown <= usize::from(r.homegrown_min);
         let pick = world
             .squad(club)
             .filter(|p| needs_place(world, p) && eligible(career, p.id))
             .filter(|p| !over_foreign || !domestic(world, p, &nation))
-            .min_by_key(|p| (u32::from(p.ability) + if homegrown(p, world, club) && c.lost > 0 { 40 } else { 0 }, p.id))
+            .min_by_key(|p| (u32::from(p.ability) + if homegrown(p, world, club) && protect_hg { 40 } else { 0 }, p.id))
             .map(|p| (p.id, p.person.full_name()));
         let Some((id, name)) = pick else { break };
         career.extra.registration.left_out.insert(id);

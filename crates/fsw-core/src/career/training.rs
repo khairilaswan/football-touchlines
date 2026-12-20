@@ -22,13 +22,13 @@
 //!   match days (ease off the day before, recover the day after) that the
 //!   manager can switch off.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::date::Date;
 use crate::matchsim::{Drill, MatchOutcome, TeamSheet};
-use crate::model::{Attributes, DevelopmentCurve, Id, Player, Position, StaffRole, World};
+use crate::model::{Attributes, DevelopmentCurve, Id, Player, Position, SquadRole, StaffRole, World};
 use crate::rng::Rng;
 use crate::tactics::roles::default_role;
 use crate::tactics::Role;
@@ -170,6 +170,31 @@ impl Freshness {
 fn jaded_excess(level: f32) -> f32 {
     let from = jaded::TIRING_FROM();
     ((level - from) / (1.0 - from).max(0.01)).clamp(0.0, 1.0)
+}
+
+/// Public helper for how far from tiring to fully jaded a player is (0 to 1).
+pub fn jaded_excess_of(level: f32) -> f32 {
+    jaded_excess(level)
+}
+
+/// A player's current jadedness (0 fresh to 1 jaded), whether at the user's
+/// club or an AI club.
+pub fn player_jaded(career: &Career, id: Id) -> f32 {
+    if let Some(pt) = career.training.players.get(&id) {
+        pt.jaded
+    } else {
+        career.players.get(&id).map(|s| s.jaded).unwrap_or(0.0)
+    }
+}
+
+/// A player's current match sharpness (0 to 1), whether at the user's club or
+/// an AI club.
+pub fn player_sharpness(career: &Career, id: Id) -> f32 {
+    if let Some(pt) = career.training.players.get(&id) {
+        pt.sharpness
+    } else {
+        career.players.get(&id).map(|s| s.sharpness).unwrap_or(0.85)
+    }
 }
 
 /// How training shows on match day (your club; AI clubs work it out from
@@ -1300,7 +1325,13 @@ pub fn ensure(world: &World, career: &mut Career) {
     t.players.retain(|id, _| squad.contains(id));
     for id in &squad {
         if !t.players.contains_key(id) {
-            t.players.insert(*id, PlayerTraining::new(base));
+            let mut pt = PlayerTraining::new(base);
+            if let Some(s) = career.players.get(id) {
+                pt.jaded = s.jaded.clamp(0.0, 1.0);
+                pt.sharpness = s.sharpness.clamp(0.0, 1.0);
+                pt.last_match = s.last_match;
+            }
+            t.players.insert(*id, pt);
             // A new face costs a little cohesion.
             if !fresh {
                 t.cohesion = (t.cohesion - 0.03).max(0.3);
@@ -2213,10 +2244,14 @@ pub fn daily(world: &mut World, career: &mut Career) {
         if delta > 0.0 {
             delta *= 1.0 - excess * jaded::RECOVERY_CUT();
         }
+        let (pt_jaded, pt_sharpness, pt_last_match) = (pt.jaded, pt.sharpness, pt.last_match);
         if let Some(s) = career.players.get_mut(&id) {
             if s.injury_days == 0 {
                 s.condition = (s.condition + delta).clamp(day::MIN_CONDITION(), 1.0);
             }
+            s.jaded = pt_jaded;
+            s.sharpness = pt_sharpness;
+            s.last_match = pt_last_match;
         }
         if late_heavy {
             late_night_grumble.push(id);
@@ -2287,6 +2322,124 @@ pub fn daily(world: &mut World, career: &mut Career) {
     t.recent.push(std::mem::take(&mut sessions_today));
     while t.recent.len() > DAYS {
         t.recent.remove(0);
+    }
+    ai_daily(world, career);
+}
+
+/// Daily jadedness decay, sharpness drift and training-ground knocks for
+/// players at AI-run clubs.
+pub fn ai_daily(world: &World, career: &mut Career) {
+    let today = career.date;
+    let yesterday = today.add_days(-1);
+    let wd = today.weekday();
+    let active_day = wd < 5 && today.month != 6;
+    let skip_club = career.training.club_id;
+
+    let mut best_physio: BTreeMap<Id, u8> = BTreeMap::new();
+    for st in &world.staff {
+        if let Some(cid) = st.club_id {
+            if !st.role.is_board() && st.role.base() == StaffRole::Physio {
+                let entry = best_physio.entry(cid).or_insert(0);
+                if st.attributes.medical > *entry {
+                    *entry = st.attributes.medical;
+                }
+            }
+        }
+    }
+    let match_clubs: BTreeSet<Id> = career.season.fixtures.iter().filter(|f| f.date == today).flat_map(|f| [f.home, f.away]).collect();
+    let user_comp = world.club(career.club_id).map(|c| c.competition_id);
+    let mut rng = career.rng("ai-training");
+    let mut news_hits: Vec<(Id, String, u16)> = Vec::new();
+
+    for p in &world.players {
+        if p.club_id == skip_club && skip_club.is_some() {
+            continue;
+        }
+        let Some(cid) = p.club_id else {
+            if let Some(s) = career.players.get_mut(&p.id) {
+                if s.jaded > 0.0 {
+                    s.jaded = (s.jaded - jaded::DAILY_LOSS() * jaded::REST_FACTOR()).clamp(0.0, 1.0);
+                }
+                if s.sharpness > 0.35 {
+                    s.sharpness = (s.sharpness - day::SHARPNESS_LOSS()).max(0.35);
+                }
+            }
+            continue;
+        };
+        let is_senior = p.squad == SquadRole::Senior;
+        let has_entry = career.players.contains_key(&p.id);
+        if !is_senior && !has_entry {
+            continue;
+        }
+        let fragile = super::extra::medical::fragile_risk(career, p.id);
+        let intl_away = career.intl.is_away(p.id, today);
+        let s = career.players.entry(p.id).or_default();
+        let injured = s.injury_days > 0;
+        let played_yesterday = s.last_match == Some(yesterday);
+        let club_match_today = match_clubs.contains(&cid);
+
+        // Sharpness: injured players lose full sharpness; fit seniors in weekday
+        // training lose half as much (flooring at 0.50 so unused subs get rusty
+        // without collapsing to zero).
+        if injured {
+            s.sharpness = (s.sharpness - day::SHARPNESS_LOSS()).max(0.2);
+        } else if !club_match_today && !intl_away {
+            let loss = if active_day { day::SHARPNESS_LOSS() * 0.5 } else { day::SHARPNESS_LOSS() };
+            if s.sharpness > 0.5 {
+                s.sharpness = (s.sharpness - loss).max(0.5);
+            }
+        }
+
+        // Jadedness decays every day, faster on recovery/weekend/off-season/injury days.
+        if s.jaded > 0.0 {
+            let loss_mult = if injured || today.month == 6 {
+                jaded::REST_FACTOR()
+            } else if !active_day || played_yesterday {
+                jaded::LIGHT_FACTOR()
+            } else {
+                1.0
+            };
+            s.jaded = (s.jaded - jaded::DAILY_LOSS() * loss_mult).clamp(0.0, 1.0);
+        }
+
+        // Weekday senior training-ground knocks using the same injury_chance model.
+        if is_senior && active_day && !injured && !club_match_today && !played_yesterday && !intl_away {
+            let excess = jaded_excess(s.jaded);
+            let proneness = f32::from(p.hidden.injury_proneness.saturating_add(fragile).min(100));
+            let physio = best_physio.get(&cid).copied().unwrap_or(30);
+            let medical = 1.2 - 0.4 * f32::from(physio) / 100.0;
+            let p_inj = injury_chance(1.0, s.condition, Intensity::Normal, PlayerLoad::Normal, proneness, medical) * (1.0 + excess * jaded::INJURY_WEIGHT());
+            if rng.chance(f64::from(p_inj)) {
+                let overloaded = s.condition < injury::TIRED_BELOW() || excess > 0.0;
+                let days = if overloaded {
+                    let (lo, hi) = day::INJURY_DAYS();
+                    rng.range_u32(lo, hi).min(rng.range_u32(lo, hi)) as u16
+                } else {
+                    rng.range_u32(2, 6) as u16
+                };
+                s.injury_days = s.injury_days.max(days);
+                if days >= 14 && p.ability >= 74 {
+                    if let Some(c) = world.club(cid) {
+                        if c.tier <= 1 || Some(c.competition_id) == user_comp {
+                            news_hits.push((cid, p.person.full_name(), days));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for (cid, pname, days) in news_hits {
+        let cname = world.club(cid).map(|c| c.name.as_str()).unwrap_or("the club");
+        let weeks = ((days + 3) / 7).max(2);
+        super::news::statement(
+            career,
+            super::news::Category::Injury,
+            cid,
+            format!("{pname} picks up training injury"),
+            format!("{cname} have confirmed that {pname} suffered an injury on the training ground and is expected to be sidelined for around {weeks} weeks."),
+            2,
+        );
     }
 }
 
@@ -2566,6 +2719,7 @@ pub fn after_match(career: &mut Career, sheet: &TeamSheet, won: bool, outcome: &
             .unwrap_or(0.5)
     };
     let t = &mut career.training;
+    let players = &mut career.players;
     for line in &outcome.players {
         if let Some(pt) = t.players.get_mut(&line.id) {
             let share = f32::from(line.minutes) / 90.0;
@@ -2583,6 +2737,10 @@ pub fn after_match(career: &mut Career, sheet: &TeamSheet, won: bool, outcome: &
                 pt.jaded = (pt.jaded + add).min(1.0);
                 pt.last_match = Some(date);
             }
+            let s = players.entry(line.id).or_default();
+            s.jaded = pt.jaded;
+            s.sharpness = pt.sharpness;
+            s.last_match = pt.last_match;
             // Matches teach the game too.
             for a in ["decisions", "composure", "teamwork", "concentration"] {
                 if let Some(i) = Attributes::NAMES.iter().position(|n| *n == a) {
@@ -2602,6 +2760,27 @@ pub fn after_match(career: &mut Career, sheet: &TeamSheet, won: bool, outcome: &
     }
     if won {
         t.cohesion = (t.cohesion + day::WIN_COHESION()).min(1.0);
+    }
+}
+
+/// Jadedness and match sharpness after a match for an AI-run club.
+pub fn ai_after_match(career: &mut Career, sheet: &TeamSheet, outcome: &MatchOutcome) {
+    let date = career.date;
+    for line in &outcome.players {
+        let Some(p) = sheet.starters.iter().chain(sheet.bench.iter()).find(|p| p.id == line.id) else {
+            continue;
+        };
+        let share = f32::from(line.minutes) / 90.0;
+        let s = career.players.entry(line.id).or_default();
+        s.sharpness = (s.sharpness + day::SHARPNESS_MATCH() * share).min(1.0);
+        if line.minutes > 0 {
+            let congested = s.last_match.is_some_and(|d| d.days_until(date) <= jaded::CONGESTED_DAYS());
+            let nf = f32::from(p.attributes.natural_fitness.max(1)) / 100.0;
+            let nf_mult = (1.25 - 0.50 * nf).clamp(0.75, 1.25);
+            let add = jaded::PER_MATCH() * share.min(1.3) * nf_mult * if congested { 1.0 + jaded::CONGESTED_EXTRA() } else { 1.0 };
+            s.jaded = (s.jaded + add).min(1.0);
+            s.last_match = Some(date);
+        }
     }
 }
 
@@ -2719,8 +2898,17 @@ fn ai_match_effects(world: &World, career: &Career, sheet: &mut TeamSheet) {
     let cohesion_pen = ((0.5 - cohesion).max(0.0) / 0.5) * 0.05;
     let scale = |v: u8, f: f32| -> u8 { ((f32::from(v) * (1.0 - f)).round() as i32).clamp(1, 99) as u8 };
     for p in sheet.starters.iter_mut().chain(sheet.bench.iter_mut()) {
-        let minutes = career.players.get(&p.id).map(|s| s.minutes as f32).unwrap_or(0.0);
-        let sharp = if games < 3.0 { 0.9 } else { (0.55 + 0.6 * minutes / (games * 90.0)).min(1.0) };
+        let state = career.players.get(&p.id);
+        let excess = state.map(|s| jaded_excess(s.jaded)).unwrap_or(0.0);
+        if excess > 0.0 {
+            let pen = excess * jaded::MATCH_PENALTY();
+            let a = &mut p.attributes;
+            a.stamina = scale(a.stamina, pen);
+            a.work_rate = scale(a.work_rate, pen);
+            a.acceleration = scale(a.acceleration, pen);
+            a.decisions = scale(a.decisions, pen);
+        }
+        let sharp = state.map(|s| s.sharpness).unwrap_or_else(|| if games < 3.0 { 0.9 } else { 0.55 });
         let sharp_pen = ((matchday::SHARP_FROM() - sharp).max(0.0) / matchday::SHARP_FROM()) * matchday::SHARP_PENALTY();
         let a = &mut p.attributes;
         if sharp_pen > 0.0 {
@@ -3603,6 +3791,10 @@ pub fn new_season(career: &mut Career) {
         // The summer break freshens everyone up.
         pt.jaded = (pt.jaded * jaded::SUMMER_KEEP()).min(jaded::TIRING_FROM() * 0.5);
         pt.warned = Freshness::Fresh;
+    }
+    for s in career.players.values_mut() {
+        s.sharpness = s.sharpness.min(0.75);
+        s.jaded = (s.jaded * jaded::SUMMER_KEEP()).min(jaded::TIRING_FROM() * 0.5);
     }
 }
 

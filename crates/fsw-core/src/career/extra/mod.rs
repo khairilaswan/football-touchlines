@@ -96,7 +96,6 @@ pub fn reset_club(career: &mut Career) {
     let e = &mut career.extra;
     e.medical = Default::default();
     e.preseason = Default::default();
-    e.registration = Default::default();
     e.loans = Default::default();
     e.fairplay.strikes = 0;
     e.fairplay.embargo_until = None;
@@ -108,6 +107,7 @@ pub fn reset_club(career: &mut Career) {
     e.prep = Default::default();
     e.staffroom.courses.retain(|c| c.staff.is_none());
     e.staffroom.retiring.clear();
+    registration::reset_club(career);
     clubhouse::reset(career);
     tactics_plus::reset_club(career);
     career.dynamics = Default::default();
@@ -357,6 +357,7 @@ pub fn daily(world: &mut World, career: &mut Career, pack: &Pack) {
 /// Runs once the new season's fixtures exist.
 pub fn new_season(world: &mut World, career: &mut Career) {
     career.extra.preseason.camp = None;
+    career.extra.registration.ai_synced_day = None;
     vision::new_season(world, career);
 }
 

@@ -1635,6 +1635,9 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
         super::extra::loans::started(world, d.player_id, today);
     }
     career.players.entry(d.player_id).or_default();
+    career.extra.registration.left_out.remove(&d.player_id);
+    career.extra.registration.ai_left_out.remove(&d.player_id);
+    career.extra.registration.ai_synced_day = None;
     career.market.listed.remove(&d.player_id);
     career.market.loan_listed.remove(&d.player_id);
     career.market.shortlist.retain(|&id| id != d.player_id);
@@ -3516,6 +3519,7 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
         .filter(|d| d.open() && (d.stage == Stage::Agreed || d.to == club))
         .map(|d| d.player_id)
         .collect();
+    let reg_snap = super::extra::registration::club_snapshot(world, career, club);
     for (idx, p) in world.players.iter().enumerate() {
         if p.club_id == Some(club) || p.loan.is_some() {
             continue;
@@ -3542,10 +3546,13 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
         if age > if identity == ClubIdentity::BargainHunter { 34 } else { 33 } {
             continue;
         }
-        // AI clubs need work permits too.
+        // AI clubs need work permits and registration room too.
         if matches!(super::extra::registration::permit(world, career, club, p), super::extra::registration::Permit::Refused(_)) {
             continue;
         }
+        let Some(reg_bonus) = super::extra::registration::target_fit(world, &reg_snap, club, p) else {
+            continue;
+        };
         let cur_wage = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
         let wage = super::economy::going_wage(world, club, tier, p.ability).max(cur_wage * 110 / 100);
         // Tactical fit & live match form modifiers.
@@ -3611,7 +3618,7 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             } else {
                 2.0
             };
-            let score = a + free_bonus + id_age_pot + fit_bonus + form_bonus + geo_bonus + shortlist_bonus;
+            let score = a + free_bonus + id_age_pot + fit_bonus + form_bonus + geo_bonus + shortlist_bonus + reg_bonus;
             cands.push((score, idx, DealKind::Free));
             continue;
         };
@@ -3731,7 +3738,8 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             + fit_bonus
             + form_bonus
             + geo_bonus
-            + shortlist_bonus;
+            + shortlist_bonus
+            + reg_bonus;
         cands.push((score, idx, kind));
     }
     cands.sort_by(|a, b| {
@@ -4109,6 +4117,7 @@ fn process_follow_ups(world: &mut World, career: &mut Career) {
         }
         if super::extra::fairplay::club_embargo(career, f.buyer).is_some()
             || super::extra::clubhouse::club_takeover_freeze(career, f.buyer).is_some()
+            || matches!(super::extra::registration::permit(world, career, f.buyer, &player), super::extra::registration::Permit::Refused(_))
         {
             continue;
         }
@@ -4247,6 +4256,8 @@ fn maybe_gazump(world: &mut World, career: &mut Career, deal_id: u32) {
                 && !career.market.deals.iter().any(|x| x.open() && x.player_id == player.id && x.to == c.id)
         })
         .filter(|c| super::economy::going_wage(world, c.id, c.tier, player.ability) <= wage_room(world, c.id))
+        .filter(|c| !matches!(super::extra::registration::permit(world, career, c.id, &player), super::extra::registration::Permit::Refused(_)))
+        .filter(|c| super::extra::registration::registration_fit(world, career, c.id, &player).is_some())
         .filter(|c| player_interest(world, career, c.id, &player).is_ok())
         .map(|c| c.id)
         .collect();

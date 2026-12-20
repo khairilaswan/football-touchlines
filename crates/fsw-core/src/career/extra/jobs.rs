@@ -677,6 +677,7 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
         c.open = false;
     }
     super::reset_club(career);
+    super::registration::take_over_club(world, career);
     if let Some(cs) = career.clubs.get_mut(&club) {
         cs.board_confidence = 60.0;
         cs.saved_tactics.clear();

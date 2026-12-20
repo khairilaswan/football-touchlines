@@ -212,7 +212,7 @@ pub struct SquadRow {
     pub ability: u8,
     pub potential_hint: String,
     pub condition: f32,
-    /// Fresh, tiring or jaded (your club only; others are always fresh).
+    /// Fresh, tiring or jaded.
     pub freshness: super::training::Freshness,
     pub injury_days: u16,
     pub suspended: u8,
@@ -875,7 +875,7 @@ pub fn squad(world: &World, career: &Career, club_id: Id) -> Vec<SquadRow> {
                 ability: p.ability,
                 potential_hint: potential_hint(p.ability, p.hidden.potential, age, p.position),
                 condition: s.condition,
-                freshness: career.training.players.get(&p.id).map(|t| super::training::Freshness::of(t.jaded)).unwrap_or(super::training::Freshness::Fresh),
+                freshness: super::training::Freshness::of(super::training::player_jaded(career, p.id)),
                 injury_days: s.injury_days,
                 suspended: s.bans_left(None),
                 yellows: s.yellows,

@@ -341,7 +341,12 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
     };
     let available = |id: Id| available(career, id) && !barred.contains(&id);
 
-    let auto = auto_select_slots(&slots, &squad, &available, |id| condition(career, id));
+    let readiness = |id: Id| {
+        let cond = condition(career, id);
+        let excess = super::training::jaded_excess_of(super::training::player_jaded(career, id));
+        (cond - excess * 0.25).clamp(0.1, 1.0)
+    };
+    let auto = auto_select_slots(&slots, &squad, &available, readiness);
     let mut starters: Vec<Option<Id>> = auto.starters.clone();
     let mut bench: Vec<Id> = auto.bench.clone();
     if user_fixed && tactic.lineup.len() == slots.len() {

@@ -281,6 +281,15 @@ pub struct PlayerState {
     pub assists: u16,
     pub rating_sum: f32,
     pub minutes: u32,
+    /// Jadedness, 0 (fresh) to 1, tracked across all clubs (mirrored with training for the user's club).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub jaded: f32,
+    /// Match sharpness, 0 to 1, tracked across all clubs (mirrored with training for the user's club).
+    #[serde(default = "default_sharpness")]
+    pub sharpness: f32,
+    /// Last date the player appeared in a match (for fixture congestion).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_match: Option<Date>,
 }
 
 impl Default for PlayerState {
@@ -297,6 +306,9 @@ impl Default for PlayerState {
             assists: 0,
             rating_sum: 0.0,
             minutes: 0,
+            jaded: 0.0,
+            sharpness: 0.85,
+            last_match: None,
         }
     }
 }
@@ -318,6 +330,14 @@ impl PlayerState {
 
 fn is_zero(n: &u8) -> bool {
     *n == 0
+}
+
+fn is_zero_f32(n: &f32) -> bool {
+    *n == 0.0
+}
+
+fn default_sharpness() -> f32 {
+    0.85
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1973,11 +1993,13 @@ fn apply_result(
         roles::staff::note_injury(career, id);
     }
     for (sheet, gf, ga) in [(home, outcome.home_goals, outcome.away_goals), (away, outcome.away_goals, outcome.home_goals)] {
-        if sheet.club_id == career.club_id {
+        if career.training.club_id == Some(sheet.club_id) {
             training::after_match(career, sheet, gf > ga, outcome);
-            if career.seat.manager {
-                tactics_lab::record_match(world, career, &fixture, sheet, outcome, usize::from(sheet.club_id != fixture.home));
-            }
+        } else {
+            training::ai_after_match(career, sheet, outcome);
+        }
+        if sheet.club_id == career.club_id && career.seat.manager {
+            tactics_lab::record_match(world, career, &fixture, sheet, outcome, usize::from(sheet.club_id != fixture.home));
         }
     }
     record_stats(career, &fixture, home, away, outcome);
@@ -2198,11 +2220,13 @@ fn friendly_result(world: &mut World, career: &mut Career, fixture: &Fixture, ho
         }
     }
     for (sheet, gf, ga) in [(home, outcome.home_goals, outcome.away_goals), (away, outcome.away_goals, outcome.home_goals)] {
-        if sheet.club_id == career.club_id {
+        if career.training.club_id == Some(sheet.club_id) {
             training::after_match(career, sheet, gf > ga, outcome);
-            if career.seat.manager {
-                tactics_lab::record_match(world, career, fixture, sheet, outcome, usize::from(sheet.club_id != fixture.home));
-            }
+        } else {
+            training::ai_after_match(career, sheet, outcome);
+        }
+        if sheet.club_id == career.club_id && career.seat.manager {
+            tactics_lab::record_match(world, career, fixture, sheet, outcome, usize::from(sheet.club_id != fixture.home));
         }
     }
     statlab::record(world, career, fixture, home, away, outcome);
@@ -2278,11 +2302,21 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     span("youth::daily", || youth::daily(world, career, pack));
 
     // Daily recovery. Only players with something to recover from wake up.
+    let trained_club = career.training.club_id;
     for p in &world.players {
         if let Some(s) = career.players.get_mut(&p.id).filter(|s| s.condition < 1.0 || s.injury_days > 0) {
             let nf_raw = if p.attributes.natural_fitness > 0 { p.attributes.natural_fitness } else { p.attributes.stamina };
             let nf = f32::from(nf_raw) / 100.0;
-            s.condition = (s.condition + training::day::DAILY_RECOVERY_BASE() + training::day::DAILY_RECOVERY_NF() * nf).min(1.0);
+            let mut rec = training::day::DAILY_RECOVERY_BASE() + training::day::DAILY_RECOVERY_NF() * nf;
+            // Jaded players at AI clubs bounce back slower overnight, matching
+            // the recovery cut applied during daily training at the user's club.
+            if p.club_id != trained_club && s.jaded > 0.0 {
+                let excess = training::jaded_excess_of(s.jaded);
+                if excess > 0.0 {
+                    rec *= 1.0 - excess * training::jaded::RECOVERY_CUT();
+                }
+            }
+            s.condition = (s.condition + rec).min(1.0);
             if s.injury_days > 0 {
                 s.injury_days -= 1;
                 if s.injury_days == 0 {
