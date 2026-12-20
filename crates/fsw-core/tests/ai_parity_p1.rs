@@ -392,7 +392,19 @@ fn ai_daily_decays_jadedness_produces_training_knocks_and_summer_resets() {
         "AI training injury should receive a medical diagnosis via medical::sync"
     );
 
-    // 3) Summer rollover freshens AI players just like user-club players.
+    // 3) Returning fit AI player with low sharpness rebuilds training sharpness toward 0.50 on active weekdays.
+    {
+        let s = c.players.entry(first).or_default();
+        s.injury_days = 0;
+        s.sharpness = 0.25;
+        s.last_match = None;
+    }
+    c.date = Date::new(c.date.year, 9, 1).next_weekday(2); // Wednesday
+    training::ai_daily(&world, &mut c);
+    let rebuilt = training::player_sharpness(&c, first);
+    assert!(rebuilt > 0.25 && rebuilt <= 0.50, "fit returning AI player should rebuild training sharpness toward 0.50, got {rebuilt}");
+
+    // 4) Summer rollover freshens AI players just like user-club players.
     {
         let s = c.players.entry(first).or_default();
         s.jaded = 0.85;
@@ -402,6 +414,62 @@ fn ai_daily_decays_jadedness_produces_training_knocks_and_summer_resets() {
     let s = c.players.get(&first).unwrap();
     assert!(s.jaded <= training::jaded::TIRING_FROM() * 0.5 + 1e-5, "summer reset must clear AI jadedness");
     assert!(s.sharpness <= 0.75 + 1e-5, "summer reset must trim AI match sharpness");
+
+    // 5) Once sacked, the former club is handled by AI daily training rather than stale user training.
+    let former_player = world.squad(c.club_id).find(|p| p.squad == SquadRole::Senior).unwrap().id;
+    c.sacked = true;
+    {
+        let s = c.players.entry(former_player).or_default();
+        s.jaded = 0.70;
+        s.sharpness = 0.88;
+        s.injury_days = 0;
+    }
+    c.date = Date::new(c.date.year, 9, 1).next_weekday(3); // Thursday
+    training::daily(&mut world, &mut c);
+    assert!(
+        training::player_jaded(&c, former_player) < 0.70,
+        "sacked user's former club should fall back to AI daily training"
+    );
+}
+
+#[test]
+fn ai_registration_never_drops_weak_homegrown_over_strong_non_homegrown_when_at_minimum() {
+    let (_pack, mut world, mut c) = setup(205, 1);
+    let ai_club = pick_ai_club(&world, &c, 1);
+    let nation = world.club_nation(ai_club).to_string();
+    let template = world.squad(ai_club).next().unwrap().clone();
+    let next_id_base = world.players.iter().map(|p| p.id).max().unwrap_or(10_000) + 800;
+
+    // 6 homegrown players (short of 8 -> lost = 2, room = 23), including one weak long-injured HG (ability 42),
+    // plus 18 high-ability non-homegrown players (82..99) -> total 24 > room 23.
+    // Must drop the weakest non-homegrown (ability 82), NOT the weak homegrown player!
+    world.players.retain(|p| p.club_id != Some(ai_club));
+    let adult = Date::new(c.date.year - 25, 2, 12);
+    let weak_hg_id = next_id_base;
+    world.players.push(clone_senior_player(&template, weak_hg_id, ai_club, Position::CM, 42, &nation, Some(&nation), adult));
+    c.players.entry(weak_hg_id).or_default().injury_days = 90;
+    for i in 1..6u32 {
+        world.players.push(clone_senior_player(&template, next_id_base + i, ai_club, Position::CB, 78, &nation, Some(&nation), adult));
+    }
+    let weakest_non_hg_id = next_id_base + 20;
+    for i in 0..18u32 {
+        let pos = if i == 0 { Position::CM } else if i == 1 { Position::GK } else { Position::ST };
+        world.players.push(clone_senior_player(
+            &template,
+            next_id_base + 20 + i,
+            ai_club,
+            pos,
+            (82 + i as u8).min(99),
+            "ESP",
+            Some("ESP"),
+            adult,
+        ));
+    }
+
+    registration::sync_ai_registrations(&world, &mut c);
+    assert!(registration::problem_for(&world, &c, ai_club).is_none(), "squad must become legal");
+    assert!(registration::eligible(&c, weak_hg_id), "weak homegrown player must not be dropped when at/below homegrown_min");
+    assert!(!registration::eligible(&c, weakest_non_hg_id), "weakest non-homegrown player should be dropped to free a real slot");
 }
 
 #[test]

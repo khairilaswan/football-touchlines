@@ -989,7 +989,9 @@ pub(super) fn monthly_free_agents(world: &mut World, career: &mut Career) {
                     continue;
                 }
                 let p = &world.players[idx];
-                if matches!(super::extra::registration::permit(world, career, club, p), super::extra::registration::Permit::Refused(_)) {
+                if matches!(super::extra::registration::permit(world, career, club, p), super::extra::registration::Permit::Refused(_))
+                    || super::extra::registration::registration_fit(world, career, club, p).is_none()
+                {
                     continue;
                 }
                 pick = Some((bi, idx, wage));
@@ -1016,7 +1018,12 @@ pub(super) fn monthly_free_agents(world: &mut World, career: &mut Career) {
             signed.push((p.id, club));
         }
     }
+    if !signed.is_empty() {
+        career.extra.registration.ai_synced_day = None;
+    }
     for (player, club) in signed {
+        career.extra.registration.ai_left_out.remove(&player);
+        career.extra.registration.left_out.remove(&player);
         market::note_free_signing(world, career, player, club);
     }
 }

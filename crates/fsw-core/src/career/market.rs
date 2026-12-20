@@ -3945,6 +3945,9 @@ pub(crate) fn ai_bid(world: &mut World, career: &mut Career, club: Id, player_id
     if matches!(super::extra::registration::permit(world, career, club, &p), super::extra::registration::Permit::Refused(_)) {
         return Err("he would not get a work permit".into());
     }
+    if super::extra::registration::registration_fit(world, career, club, &p).is_none() {
+        return Err("they have no foreign registration slot available".into());
+    }
     let price = asking_price(world, career, &p).min(binding_fee(world, career, &p, club).unwrap_or(i64::MAX));
     let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0);
     let kind = match p.club_id {
@@ -4118,6 +4121,7 @@ fn process_follow_ups(world: &mut World, career: &mut Career) {
         if super::extra::fairplay::club_embargo(career, f.buyer).is_some()
             || super::extra::clubhouse::club_takeover_freeze(career, f.buyer).is_some()
             || matches!(super::extra::registration::permit(world, career, f.buyer, &player), super::extra::registration::Permit::Refused(_))
+            || super::extra::registration::registration_fit(world, career, f.buyer, &player).is_none()
         {
             continue;
         }

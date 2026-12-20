@@ -423,14 +423,14 @@ pub fn sync_ai_registrations(world: &World, career: &mut Career) {
                 break;
             }
             let protect_hg = !over_foreign && hg_count <= usize::from(r.homegrown_min);
+            let has_non_hg = protect_hg && cands.iter().any(|c| !c.left_out && !c.is_hg);
             let pick_idx = cands
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| !c.left_out && (!over_foreign || !c.is_dom))
+                .filter(|(_, c)| !c.left_out && (!over_foreign || !c.is_dom) && (!has_non_hg || !c.is_hg))
                 .min_by_key(|(_, c)| {
                     let gk_bonus = if c.is_gk && gk_count <= 1 { 200 } else { 0 };
-                    let hg_bonus = if c.is_hg && protect_hg { 40 } else { 0 };
-                    (c.score + gk_bonus + hg_bonus, c.id)
+                    (c.score + gk_bonus, c.id)
                 })
                 .map(|(idx, _)| idx);
             let Some(idx) = pick_idx else { break };
@@ -476,13 +476,20 @@ pub fn daily(world: &World, career: &mut Career) {
         let r = rules(world, club);
         let c = count(world, career);
         let over_foreign = r.foreign_limit.is_some_and(|f| c.foreign > usize::from(f));
-        // Weakest first; a homegrown player is kept while places would be lost for lack of them.
+        // Weakest first; never drop a homegrown player while at or below the minimum
+        // if any non-homegrown player can be dropped instead (dropping a homegrown
+        // player costs a squad slot and makes zero progress toward compliance).
         let protect_hg = !over_foreign && c.homegrown <= usize::from(r.homegrown_min);
+        let has_non_hg = protect_hg
+            && world
+                .squad(club)
+                .any(|p| needs_place(world, p) && eligible(career, p.id) && !homegrown(p, world, club));
         let pick = world
             .squad(club)
             .filter(|p| needs_place(world, p) && eligible(career, p.id))
             .filter(|p| !over_foreign || !domestic(world, p, &nation))
-            .min_by_key(|p| (u32::from(p.ability) + if homegrown(p, world, club) && protect_hg { 40 } else { 0 }, p.id))
+            .filter(|p| !has_non_hg || !homegrown(p, world, club))
+            .min_by_key(|p| (u32::from(p.ability), p.id))
             .map(|p| (p.id, p.person.full_name()));
         let Some((id, name)) = pick else { break };
         career.extra.registration.left_out.insert(id);

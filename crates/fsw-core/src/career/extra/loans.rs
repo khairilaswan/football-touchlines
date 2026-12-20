@@ -71,6 +71,8 @@ pub fn recall(world: &mut World, career: &mut Career, player: Id) -> Result<Stri
     }
     p.club_id = Some(club);
     p.loan = None;
+    career.extra.registration.ai_left_out.remove(&player);
+    career.extra.registration.ai_synced_day = None;
     career.message("Club secretary", &format!("{name} recalled"), format!("{name} is back from his loan and available to you again."));
     Ok(format!("{name} has been recalled."))
 }

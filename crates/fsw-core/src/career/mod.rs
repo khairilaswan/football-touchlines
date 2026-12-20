@@ -1146,6 +1146,7 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
     }
     board::new_season(world, career);
     extra::new_season(world, career);
+    extra::registration::sync_ai_registrations(world, career);
 }
 
 /// Gate, TV, commercial, sponsorship and prize money: what a club earns
@@ -1993,12 +1994,12 @@ fn apply_result(
         roles::staff::note_injury(career, id);
     }
     for (sheet, gf, ga) in [(home, outcome.home_goals, outcome.away_goals), (away, outcome.away_goals, outcome.home_goals)] {
-        if career.training.club_id == Some(sheet.club_id) {
+        if career.seat.at_club() && !career.sacked && career.training.club_id == Some(sheet.club_id) {
             training::after_match(career, sheet, gf > ga, outcome);
         } else {
             training::ai_after_match(career, sheet, outcome);
         }
-        if sheet.club_id == career.club_id && career.seat.manager {
+        if sheet.club_id == career.club_id && career.seat.manager && !career.sacked {
             tactics_lab::record_match(world, career, &fixture, sheet, outcome, usize::from(sheet.club_id != fixture.home));
         }
     }
@@ -2220,12 +2221,12 @@ fn friendly_result(world: &mut World, career: &mut Career, fixture: &Fixture, ho
         }
     }
     for (sheet, gf, ga) in [(home, outcome.home_goals, outcome.away_goals), (away, outcome.away_goals, outcome.home_goals)] {
-        if career.training.club_id == Some(sheet.club_id) {
+        if career.seat.at_club() && !career.sacked && career.training.club_id == Some(sheet.club_id) {
             training::after_match(career, sheet, gf > ga, outcome);
         } else {
             training::ai_after_match(career, sheet, outcome);
         }
-        if sheet.club_id == career.club_id && career.seat.manager {
+        if sheet.club_id == career.club_id && career.seat.manager && !career.sacked {
             tactics_lab::record_match(world, career, fixture, sheet, outcome, usize::from(sheet.club_id != fixture.home));
         }
     }
@@ -2302,7 +2303,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     span("youth::daily", || youth::daily(world, career, pack));
 
     // Daily recovery. Only players with something to recover from wake up.
-    let trained_club = career.training.club_id;
+    let trained_club = (career.seat.at_club() && !career.sacked).then_some(career.training.club_id).flatten();
     for p in &world.players {
         if let Some(s) = career.players.get_mut(&p.id).filter(|s| s.condition < 1.0 || s.injury_days > 0) {
             let nf_raw = if p.attributes.natural_fitness > 0 { p.attributes.natural_fitness } else { p.attributes.stamina };

@@ -180,21 +180,23 @@ pub fn jaded_excess_of(level: f32) -> f32 {
 /// A player's current jadedness (0 fresh to 1 jaded), whether at the user's
 /// club or an AI club.
 pub fn player_jaded(career: &Career, id: Id) -> f32 {
-    if let Some(pt) = career.training.players.get(&id) {
-        pt.jaded
-    } else {
-        career.players.get(&id).map(|s| s.jaded).unwrap_or(0.0)
+    if career.seat.at_club() && !career.sacked {
+        if let Some(pt) = career.training.players.get(&id) {
+            return pt.jaded;
+        }
     }
+    career.players.get(&id).map(|s| s.jaded).unwrap_or(0.0)
 }
 
 /// A player's current match sharpness (0 to 1), whether at the user's club or
 /// an AI club.
 pub fn player_sharpness(career: &Career, id: Id) -> f32 {
-    if let Some(pt) = career.training.players.get(&id) {
-        pt.sharpness
-    } else {
-        career.players.get(&id).map(|s| s.sharpness).unwrap_or(0.85)
+    if career.seat.at_club() && !career.sacked {
+        if let Some(pt) = career.training.players.get(&id) {
+            return pt.sharpness;
+        }
     }
+    career.players.get(&id).map(|s| s.sharpness).unwrap_or(0.85)
 }
 
 /// How training shows on match day (your club; AI clubs work it out from
@@ -2011,8 +2013,12 @@ fn player_day(career: &Career, p: &Player, plan: &DayPlan, played_yesterday: boo
     (sessions, load, true)
 }
 
-/// Runs today's training at the career's club. Called at the end of each day.
+/// Runs today's training at the career's club and across AI clubs. Called at the end of each day.
 pub fn daily(world: &mut World, career: &mut Career) {
+    if !career.seat.at_club() || career.sacked {
+        ai_daily(world, career);
+        return;
+    }
     ensure(world, career);
     let today = career.date;
     let plan = day_plan(world, career, today);
@@ -2333,7 +2339,7 @@ pub fn ai_daily(world: &World, career: &mut Career) {
     let yesterday = today.add_days(-1);
     let wd = today.weekday();
     let active_day = wd < 5 && today.month != 6;
-    let skip_club = career.training.club_id;
+    let skip_club = (career.seat.at_club() && !career.sacked).then_some(career.training.club_id).flatten();
 
     let mut best_physio: BTreeMap<Id, u8> = BTreeMap::new();
     for st in &world.staff {
@@ -2379,14 +2385,16 @@ pub fn ai_daily(world: &World, career: &mut Career) {
         let club_match_today = match_clubs.contains(&cid);
 
         // Sharpness: injured players lose full sharpness; fit seniors in weekday
-        // training lose half as much (flooring at 0.50 so unused subs get rusty
-        // without collapsing to zero).
+        // training drift down slowly above 0.50 and rebuild back toward 0.50 when
+        // returning from a lay-off.
         if injured {
             s.sharpness = (s.sharpness - day::SHARPNESS_LOSS()).max(0.2);
         } else if !club_match_today && !intl_away {
             let loss = if active_day { day::SHARPNESS_LOSS() * 0.5 } else { day::SHARPNESS_LOSS() };
             if s.sharpness > 0.5 {
                 s.sharpness = (s.sharpness - loss).max(0.5);
+            } else if active_day && s.sharpness < 0.5 {
+                s.sharpness = (s.sharpness + day::SHARPNESS_PRACTICE() * 0.5).min(0.5);
             }
         }
 
@@ -2789,7 +2797,7 @@ pub fn ai_after_match(career: &mut Career, sheet: &TeamSheet, outcome: &MatchOut
 /// nothing.
 pub fn match_effects(world: &World, career: &Career, sheet: &mut TeamSheet) {
     let t = &career.training;
-    if t.club_id != Some(sheet.club_id) {
+    if !career.seat.at_club() || career.sacked || t.club_id != Some(sheet.club_id) {
         ai_match_effects(world, career, sheet);
         return;
     }
