@@ -390,7 +390,7 @@ impl Engine {
         if self.possession_team != team || kind == RestartKind::KickOff {
             self.an.teams[team].possessions += 1;
         }
-        self.possession_team = team;
+        self.set_possession(team);
         for a in &mut self.agents {
             a.dive = None;
         }
@@ -1073,7 +1073,7 @@ impl Engine {
         self.claim = None;
         self.chasers.clear();
         self.last_touch = i;
-        self.possession_team = team;
+        self.set_possession(team);
         self.dribble_target = None;
         self.settle_to = self.settle_spot(i);
         self.agents[i].busy = 0.0;
@@ -2106,7 +2106,7 @@ impl Engine {
                 self.settle_kick(Some(i));
                 self.last_touch = i;
                 self.record_touch(i);
-                self.possession_team = team;
+                self.set_possession(team);
                 self.first_time = true;
                 count(17);
                 count(0);
@@ -2511,7 +2511,7 @@ impl Engine {
                 let seen = v * (1.0 + self.rng.normal(0.0, f64::from(0.3 * (1.1 - decisions))) as f32);
                 let threshold = if near_post { hx * 0.9 } else { hx * 1.25 };
                 if seen > threshold {
-                    self.possession_team = team;
+                    self.set_possession(team);
                     let mp = self.pos(m);
                     let ang = (mp.1 - bp.1).atan2(mp.0 - bp.0) + self.rng.normal(0.0, f64::from(0.4 - 0.28 * heading)) as f32;
                     let sp = (dist(mp, bp) * 0.85).clamp(4.0, 9.0);
@@ -2527,7 +2527,7 @@ impl Engine {
                 }
             }
             if dg < 11.5 || hx > 0.035 {
-                self.possession_team = team;
+                self.set_possession(team);
                 count(1);
                 self.shoot(w, true);
                 return;
@@ -2563,7 +2563,7 @@ impl Engine {
         });
         match mate {
             Some(m) => {
-                self.possession_team = team;
+                self.set_possession(team);
                 let mp = self.pos(m);
                 let ang = (mp.1 - bp.1).atan2(mp.0 - bp.0) + self.rng.normal(0.0, f64::from(0.45 - 0.3 * heading)) as f32;
                 let sp = (dist(mp, bp) * 0.9).clamp(5.0, 11.0);
@@ -5246,7 +5246,7 @@ impl Engine {
         let team = self.agents[i].team;
         let g = self.goal_centre(team);
         let bd = dist(self.ball_pos(), g);
-        let back = self.on_pitch(1 - team).into_iter().filter(|&o| self.agents[o].slot.position != GK && dist(self.pos(o), g) < bd).count() as f32;
+        let back = self.defenders_back(team, g, bd) as f32;
         let mut on = ((BREAK_BACK() - back) / 3.0).clamp(0.0, 1.0);
         match self.instr(team).on_win {
             OnWin::Counter => on = (on + 0.25 * (0.5 + self.sheets[team].drill.transition)).min(1.0),
@@ -5630,7 +5630,16 @@ impl Engine {
             .collect();
         mates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let opps = self.on_pitch(1 - team);
-        for &(_, m) in mates.iter().take(SUPPORT_N()) {
+        // Keep the pair local. A runner occupying a defender can be
+        // more useful staying high than dropping into a neighbour's lane.
+        let duties = self.support_duties(c, &mates);
+        for (&(_, m), duty) in mates.iter().zip(duties) {
+            if self.support.len() >= SUPPORT_N() {
+                break;
+            }
+            if duty == intent::Duty::Stretch {
+                continue;
+            }
             let mp = self.pos(m);
             let speed = self.max_speed(m) * (0.6 + 0.2 * self.attr(m, |a| a.off_ball) + 0.1 * self.attr(m, |a| a.teamwork));
             let mut best: Option<(f32, (f32, f32))> = None;
@@ -5643,6 +5652,9 @@ impl Engine {
                     }
                     let sf = self.to_frac(team, s.0);
                     if sf > offside && sf > 0.5 {
+                        continue;
+                    }
+                    if !self.can_show(c, m, s, duty) {
                         continue;
                     }
                     let open = opps.iter().map(|&o| dist(self.pos(o), s)).fold(f32::MAX, f32::min);
@@ -5676,6 +5688,7 @@ impl Engine {
         };
         let dead = self.ball == Ball::Dead;
         let attacking = self.possession_team;
+        let breakout = self.read_breakout(carrier);
         // Pressers: the nearest defender closes the carrier down, and a
         // second may come across to cover him. Nobody else leaves his post.
         let mut pressers: Vec<usize> = Vec::new();
@@ -6287,7 +6300,7 @@ impl Engine {
             }
             let urgency = dist(self.pos(i), target);
             let effort = self.effort_mode(i);
-            let transitioning = (!defending && self.just_won(team)) || (defending && self.just_lost(team));
+            let transitioning = breakout || (!defending && self.just_won(team)) || (defending && self.just_lost(team));
             // A keeper with the ball near his goal sets himself with a few
             // quick steps, not a jog across.
             let keeper_set = self.agents[i].slot.position == GK && dist(self.ball_pos(), self.goal_centre(1 - team)) < 35.0;

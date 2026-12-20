@@ -25,6 +25,7 @@ use crate::tactics::{
 };
 
 mod awareness;
+mod intent;
 mod pds;
 pub(crate) mod play;
 #[cfg(test)]
@@ -815,6 +816,20 @@ crate::knobs! {
     SUPPORT_LOOK: f32 = 1.0;
     /// Metres within which a team-mate comes to show for the carrier.
     SUPPORT_RANGE: f32 = 25.0;
+    /// Seconds over which a side can compare the space it has now to
+    /// the press it just faced, including a short pass and first touch.
+    PRESS_MEMORY: f32 = 3.0;
+    /// Metres of movement from a scanned passing option before the
+    /// remembered angle is no longer useful.
+    SCAN_SHIFT: f32 = 9.0;
+    /// Seconds before an unrefreshed shoulder check loses its value.
+    SCAN_LIFE: f32 = 2.0;
+    /// Minimum separation in metres between a new support spot and
+    /// another team-mate already offering a pass in the same space.
+    OFFER_SPACE: f32 = 4.0;
+    /// Outside lane as a fraction of pitch width, measured from
+    /// either touchline. Preserve the weak-side outlet in this lane.
+    OUTLET_WIDTH: f32 = 0.25;
     /// Seconds before the nearest opponent can reach a carrier under which
     /// his team-mates come to show for him at once, not after
     /// `SUPPORT_AFTER`: the press is on its way.
@@ -1248,6 +1263,7 @@ struct Engine {
     support: Vec<(usize, (f32, f32))>,
     support_for: Option<usize>,
     support_at: f32,
+    press_picture: Option<intent::PressPicture>,
     /// The man each defender picked up at the last look, if any: he sticks
     /// with him until he is passed on.
     marking: Vec<Option<usize>>,
@@ -1583,6 +1599,7 @@ impl Engine {
             support: Vec::new(),
             support_for: None,
             support_at: -10.0,
+            press_picture: None,
             marking: Vec::new(),
             restart: None,
             spots: Vec::new(),
@@ -1720,8 +1737,9 @@ impl Engine {
     /// he is met: the open grass ahead of him, and the time between the ball
     /// reaching him (a pass of `d` metres, then his touch) and the nearest
     /// opponent getting there. Holding on is valued the same way, from the
-    /// grass ahead of the carrier (`HOLD_DRIFT`).
-    fn receive_drift(&self, team: usize, at: (f32, f32), d: f32) -> f32 {
+    /// grass ahead of the carrier (`HOLD_DRIFT`). Also return the
+    /// time after control available to turn and find another pass.
+    fn receive_drift(&self, team: usize, at: (f32, f32), d: f32) -> (f32, f32) {
         let fwd = if team == 0 { 1.0 } else { -1.0 };
         let ahead = (at.0 + fwd * 16.0, at.1);
         let mut room = 16.0f32;
@@ -1737,7 +1755,7 @@ impl Engine {
             }
         }
         let free = (first - d / PASS_PACE() - RECEIVE_CONTROL()).max(0.0);
-        (room - 4.0).min(CARRY_PACE() * free).min(RECEIVE_DRIFT()).max(0.0)
+        ((room - 4.0).min(CARRY_PACE() * free).min(RECEIVE_DRIFT()).max(0.0), free)
     }
 
     fn length(&self) -> f32 {
@@ -2754,10 +2772,17 @@ impl Engine {
             let his_shot = if self.agents[m].slot.position == GK { 0.0 } else { self.chance_at(team, target, rec_press_now) * control };
             // With room he carries it on into open grass before he is met:
             // the pass is worth where he will have it then.
-            let drift = self.receive_drift(team, target, d);
+            let (drift, free_time) = self.receive_drift(team, target, d);
             let fwd = if team == 0 { 1.0 } else { -1.0 };
             let carried = ((target.0 + fwd * drift).clamp(1.0, self.length() - 1.0), target.1);
             let gain = self.threat(team, carried).max(his_shot) + KEEP_VALUE;
+            // Can a team-mate see a better continuation than carrying or
+            // shooting? The first ball can still go sideways or backwards.
+            let gain = if !dead && !throw && !is_gk && fl.is_none() {
+                self.link_value(c, m, target, free_time, gain)
+            } else {
+                gain
+            };
             let long = d > 30.0;
             let progress = self.to_frac(team, target.0) - frac;
             let style = if long || progress > 0.15 {
@@ -3100,7 +3125,7 @@ impl Engine {
                 self.settle_kick(Some(c));
                 self.last_touch = c;
                 self.record_touch(c);
-                self.possession_team = team;
+                self.set_possession(team);
                 self.first_time_pass = true;
                 count(34);
                 self.pass(c, best.2);
@@ -3447,8 +3472,12 @@ impl Engine {
     /// length and a man on him. A ball in the air is his reading of its
     /// error in length and line, which `pass` plays out as it flies.
     fn pass_miss(&self, c: usize, d: f32, lofted: bool) -> f32 {
+        self.pass_miss_from(c, self.pos(c), d, lofted)
+    }
+
+    fn pass_miss_from(&self, c: usize, from: (f32, f32), d: f32, lofted: bool) -> f32 {
         let passing = self.attr(c, |a| if self.agents[c].slot.position == GK { a.kicking } else { a.passing });
-        let pressure = self.pressure(c, 2.5);
+        let pressure = self.pressure_at(self.agents[c].team, from, 2.5);
         let foot = self.foot_cost(c);
         if lofted {
             (d / 60.0).powf(1.6) * (1.1 - 0.8 * passing) * foot + 0.05 * pressure
@@ -3459,8 +3488,13 @@ impl Engine {
 
     /// Chance a pass reaches the receiver, and the likeliest interceptor.
     fn pass_success(&self, c: usize, m: usize, target: (f32, f32)) -> (f32, Option<usize>) {
+        self.pass_success_from(c, self.pos(c), m, target)
+    }
+
+    // For a possible second pass, judge the whole lane from the point
+    // of reception. The receiver may still be moving into that space.
+    fn pass_success_from(&self, c: usize, from: (f32, f32), m: usize, target: (f32, f32)) -> (f32, Option<usize>) {
         let team = self.agents[c].team;
-        let from = self.pos(c);
         let d = dist(from, target);
         let long = d > 30.0;
         let mut worst: (f32, Option<usize>) = (0.0, None);
@@ -3472,7 +3506,7 @@ impl Engine {
                 lane < 1.1 && t > 0.1 && t < 0.8
             });
         let lofted = long || d > 28.0 || lane_blocked || self.throw;
-        let miss = self.pass_miss(c, d, lofted) + self.weather_pass_penalty(long);
+        let miss = self.pass_miss_from(c, from, d, lofted) + self.weather_pass_penalty(long);
         let mut keep = 1.0 - miss.clamp(0.01, 0.8);
         // A ball into space has to be weighted for the runner to reach it.
         if self.instr(team).reception == Reception::Space {
@@ -3584,10 +3618,13 @@ impl Engine {
         let team_runs = self.instr(team).advanced.third_man_runs;
         if short && self.runner[team].is_none_or(|(_, until)| self.clock >= until) {
             let mates = self.on_pitch(team);
+            let eligible = |r: usize| {
+                r != c && r != m && self.agents[r].busy <= 0.0 && self.agents[r].slot.position != GK && !self.covering_attack(r)
+            };
             let marked = mates
                 .iter()
                 .copied()
-                .filter(|&r| r != c && r != m && self.beh(r).third_man && self.agents[r].slot.position != GK)
+                .filter(|&r| eligible(r) && self.beh(r).third_man)
                 .filter(|&r| self.to_frac(team, self.agents[r].x) < tf + 0.12)
                 .max_by(|&a, &b| self.agents[a].slot.x.total_cmp(&self.agents[b].slot.x));
             let pick = marked.or_else(|| {
@@ -3597,7 +3634,7 @@ impl Engine {
                 mates
                     .iter()
                     .copied()
-                    .filter(|&r| r != c && r != m && matches!(self.agents[r].slot.position, CM | AM | LW | RW | ST))
+                    .filter(|&r| eligible(r) && matches!(self.agents[r].slot.position, CM | AM | LW | RW | ST))
                     .filter(|&r| self.to_frac(team, self.agents[r].x) < tf + 0.12)
                     .max_by(|&a, &b| self.attr(a, |x| x.off_ball).total_cmp(&self.attr(b, |x| x.off_ball)))
             });

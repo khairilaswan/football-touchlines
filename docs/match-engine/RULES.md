@@ -107,7 +107,8 @@ When Khai says "brainstorm only" or "plan only", change no code.
 | `matchsim/engine/play.rs` | Ball physics and play: restarts, `contacts()`, `touch()`, `deflect()`, headers, keepers (`keeper_contact`, `guard_goal`, `keeper_reacts`), `pass()`, `clear()`, `cross()`, `take_shot()`, `arrival()`, `carrier_step()`, `challenges()`, fouls, offside, movement (`plan_moves`, `plan_support`, `mark_spot`, `read_lane`, `move_players`, `integrate`) |
 | `engine/play/control.rs` | Close control: receiving, carry touches, knock-ons |
 | `engine/play/impact.rs` | Recording ball impacts for the replay (presentation only) |
-| `engine/awareness.rs` | Shoulder checks and scans. Present observations only, **draws no RNG** |
+| `engine/awareness.rs` | Shoulder checks and scans. Recent observations fade with age and displacement. **Draws no RNG** |
+| `engine/intent.rs` | Support responsibilities, press observations, and recognition of space after escaping a press |
 | `engine/roles.rs` | Where roles move (regista, mezzala, raumdeuter...) |
 | `engine/pds.rs` | Live states of mind (goal, miss, booking) on top of attributes |
 | `matchsim/quick.rs` | The quick sim for matches nobody watches. Fitted separately (`BASE_XG`) and shares the work-based fitness drain with the engine |
@@ -174,6 +175,9 @@ bug back.
 | Aim ordinary close touches along the current stride and cushion a reachable ball when stationary. Keep deliberate sole drags, rolls, shielding and open-field knock-ons distinct. | `control.rs` | Reversing the ball every time a short look-up waypoint passed behind a braking carrier |
 | At a close touch, let the ball rest or coast if its natural roll over the next stride brings it within boot adjustment range. Recheck reach on the next substep. Keep the initial control, genuine stops and changes of direction. | `control.rs` | Repeated kick events over a still ball and unnecessary corrections to an already accurate roll |
 | Trigger a poor-touch press on an observed heavy touch. Hand off an unavailable presser's job. The covering player screens a free forward lane without sacrificing goal-side depth or chasing a lane already assigned to a teammate. | `plan_moves`, `press_cover`, `read_lane` | Pressing a player on reputation and leaving a beaten defender responsible for pressure |
+| Reserve third-man and marked high runs, keep the weak-side outlet wide, and give short support distinct passing lanes within role constraints. | `plan_support`, `support_duties`, `can_show` | Calling the runner short, or letting a single presser screen both short options |
+| Weigh one observed onward pass against carrying or shooting, including time to turn, pressure, offside and the second turnover risk. | `scan_pitch`, `link_value`, `decide` | Missing a useful lay-off because the first receiver has little space to advance |
+| Compare the current defence with the one at the last press. An open release past defenders can trigger runs and recovery in the same possession. Clear the picture and runs on turnovers and restarts. | `read_breakout`, `set_possession`, `plan_moves` | Recognising a break only immediately after a regain |
 | Passing skill gives real scuffs (`pass_miss`) used in belief and in execution | `pass()` | Passing skill changing choices only (PR #37) |
 | Attributes push the right way (positioning, marking, keepers, weak foot) | many | Wrong-way and dead attributes (PR #40) |
 | Keepers guard any ball running into goal | `guard_goal` | Clearances rolling past keepers (PR #11) |
