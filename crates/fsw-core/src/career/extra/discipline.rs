@@ -3,13 +3,16 @@
 //! manager does about each, and a code of conduct that deals with them
 //! automatically.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::career::news;
 use crate::career::pages::{self, act, cell, fact, facts, meter, note, pcell, row, select, tab, table, Page};
 use crate::career::{market, Career};
 use crate::date::Date;
-use crate::model::{Id, SquadRole, World};
+use crate::model::{Id, SquadRole, StaffRole, World};
 use crate::rng::{hash_str, Rng};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -64,8 +67,40 @@ pub struct Incident {
     pub outcome: String,
 }
 
+/// Recorded disciplinary incident for an AI-controlled club (used for repeat-offender checks).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AiIncident {
+    pub player: Id,
+    pub date: Date,
+    pub kind: Kind,
+    #[serde(default)]
+    pub step: u8,
+}
+
+/// Disciplinary standards, fines, and recent history for an AI-controlled club.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AiClubDiscipline {
+    /// How well the squad keeps to the rules, 0 to 100.
+    #[serde(default = "sixty")]
+    pub standard: f32,
+    /// Fines collected by the club.
+    #[serde(default)]
+    pub fines: i64,
+    /// Recent resolved incidents kept for repeat-offender checks.
+    #[serde(default)]
+    pub recent: Vec<AiIncident>,
+}
+
+impl Default for AiClubDiscipline {
+    fn default() -> Self {
+        AiClubDiscipline { standard: 60.0, fines: 0, recent: Vec::new() }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Discipline {
+    #[serde(default)]
+    pub club_id: Id,
     #[serde(default)]
     pub incidents: Vec<Incident>,
     #[serde(default)]
@@ -82,6 +117,9 @@ pub struct Discipline {
     /// Incidents from people's own time, raised the next time the day runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending: Vec<(Id, Kind)>,
+    /// Disciplinary state tracked for AI-controlled clubs across the world.
+    #[serde(default)]
+    pub ai_clubs: BTreeMap<Id, AiClubDiscipline>,
 }
 
 fn sixty() -> f32 {
@@ -90,7 +128,130 @@ fn sixty() -> f32 {
 
 impl Default for Discipline {
     fn default() -> Self {
-        Discipline { incidents: vec![], next_id: 0, code: [None; 4], standard: 60.0, fines: 0, pending: vec![] }
+        Discipline {
+            club_id: 0,
+            incidents: vec![],
+            next_id: 0,
+            code: [None; 4],
+            standard: 60.0,
+            fines: 0,
+            pending: vec![],
+            ai_clubs: BTreeMap::new(),
+        }
+    }
+}
+
+fn active_user_club(career: &Career) -> Option<Id> {
+    if career.seat.at_club() && !career.sacked {
+        Some(career.club_id)
+    } else {
+        None
+    }
+}
+
+fn has_user_history(d: &Discipline) -> bool {
+    !d.incidents.is_empty() || d.fines != 0 || (d.standard - 60.0).abs() > f32::EPSILON
+}
+
+fn to_ai_incidents(incidents: &[Incident]) -> Vec<AiIncident> {
+    let mut recent: Vec<AiIncident> = incidents
+        .iter()
+        .filter_map(|i| i.step.map(|step| AiIncident { player: i.player, date: i.date, kind: i.kind, step: step.min(3) }))
+        .collect();
+    if recent.len() > 20 {
+        let drop_n = recent.len() - 20;
+        recent.drain(0..drop_n);
+    }
+    recent
+}
+
+fn archive_user_to_ai(career: &mut Career) {
+    let d = &mut career.extra.discipline;
+    let old = if d.club_id != 0 { d.club_id } else { career.club_id };
+    if old != 0 && has_user_history(d) {
+        let entry = AiClubDiscipline {
+            standard: d.standard,
+            fines: d.fines,
+            recent: to_ai_incidents(&d.incidents),
+        };
+        d.ai_clubs.insert(old, entry);
+    }
+    d.club_id = 0;
+    d.incidents.clear();
+    d.next_id = 0;
+    d.code = [None; 4];
+    d.standard = 60.0;
+    d.fines = 0;
+    d.pending.clear();
+}
+
+/// Switches discipline tracking to `career.club_id`, archiving the departed
+/// club's standards, fines, and recent history into `ai_clubs` and promoting
+/// the newly joined club's existing disciplinary record.
+pub fn reset_club(career: &mut Career) {
+    let new_club = career.club_id;
+    let old_club = career.extra.discipline.club_id;
+    let mut ai_clubs = std::mem::take(&mut career.extra.discipline.ai_clubs);
+
+    if old_club == new_club && has_user_history(&career.extra.discipline) {
+        career.extra.discipline.ai_clubs = ai_clubs;
+        career.extra.discipline.pending.clear();
+        return;
+    }
+
+    if old_club != 0 && has_user_history(&career.extra.discipline) {
+        ai_clubs.insert(
+            old_club,
+            AiClubDiscipline {
+                standard: career.extra.discipline.standard,
+                fines: career.extra.discipline.fines,
+                recent: to_ai_incidents(&career.extra.discipline.incidents),
+            },
+        );
+    }
+
+    let promoted = ai_clubs.remove(&new_club);
+    let (standard, fines, incidents, next_id) = if let Some(p) = promoted {
+        let mut next_id = 0u32;
+        let incidents: Vec<Incident> = p
+            .recent
+            .into_iter()
+            .map(|a| {
+                next_id += 1;
+                let step = a.step.min(3);
+                Incident {
+                    id: next_id,
+                    player: a.player,
+                    date: a.date,
+                    kind: a.kind,
+                    step: Some(step),
+                    outcome: format!("{}. Dealt with under the previous regime.", STEPS[usize::from(step)]),
+                }
+            })
+            .collect();
+        (p.standard, p.fines, incidents, next_id)
+    } else {
+        (60.0, 0, Vec::new(), 0)
+    };
+
+    career.extra.discipline = Discipline {
+        club_id: new_club,
+        incidents,
+        next_id,
+        code: [None; 4],
+        standard,
+        fines,
+        pending: Vec::new(),
+        ai_clubs,
+    };
+}
+
+/// Squad discipline standard (0–100) for any club (user or AI).
+pub fn standard_of(career: &Career, club: Id) -> f32 {
+    if active_user_club(career) == Some(club) {
+        career.extra.discipline.standard
+    } else {
+        career.extra.discipline.ai_clubs.get(&club).map(|a| a.standard).unwrap_or(60.0)
     }
 }
 
@@ -107,6 +268,7 @@ fn raise(world: &mut World, career: &mut Career, player: Id, kind: Kind) {
         return;
     }
     let d = &mut career.extra.discipline;
+    d.club_id = career.club_id;
     d.next_id += 1;
     let id = d.next_id;
     let date = career.date;
@@ -186,6 +348,7 @@ fn apply(world: &mut World, career: &mut Career, id: u32, step: u8) -> Result<St
         crate::talk::relations::adjust(career, crate::talk::Who::Player(inc.player), crate::talk::Who::User, 0, 2, 0);
     }
     let d = &mut career.extra.discipline;
+    d.club_id = career.club_id;
     d.standard = (d.standard + standard).clamp(0.0, 100.0);
     d.fines += fine;
     if fine > 0 {
@@ -220,6 +383,7 @@ pub fn set_code(career: &mut Career, kind: usize, step: Option<u8>) -> Result<St
     if kind >= 4 {
         return Err("Unknown rule.".into());
     }
+    career.extra.discipline.club_id = career.club_id;
     career.extra.discipline.code[kind] = step.map(|s| s.min(3));
     Ok("The code of conduct has been updated.".into())
 }
@@ -228,6 +392,176 @@ pub fn set_code(career: &mut Career, kind: usize, step: Option<u8>) -> Result<St
 pub fn sent_off(world: &mut World, career: &mut Career, player: Id) {
     if career.seat.at_club() && !career.sacked {
         raise(world, career, player, Kind::RedCard);
+    }
+}
+
+/// Chooses the disciplinary step an AI manager hands down based on his
+/// `discipline` attribute, the offence kind, and repeat history.
+fn ai_step(manager_discipline: u8, kind: Kind, is_repeat: bool) -> u8 {
+    let fair = kind.fair(is_repeat).min(3);
+    if manager_discipline >= 72 {
+        if is_repeat || matches!(kind, Kind::BustUp | Kind::Criticism) {
+            (fair + 1).min(3)
+        } else {
+            fair
+        }
+    } else if manager_discipline < 40 {
+        if !is_repeat && matches!(kind, Kind::Late | Kind::RedCard) {
+            fair.saturating_sub(1)
+        } else {
+            fair
+        }
+    } else {
+        fair
+    }
+}
+
+fn handle_ai_incident(world: &mut World, career: &mut Career, club: Id, player: Id, kind: Kind, news_budget: &mut usize) -> Option<(u8, i64)> {
+    if active_user_club(career) == Some(club) {
+        return None;
+    }
+    let (h, wage, name) = {
+        let p = world.player(player)?;
+        if p.club_id != Some(club) {
+            return None;
+        }
+        (p.hidden.personality.clone(), p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0), p.person.full_name())
+    };
+    let today = career.date;
+    let mgr_disc = world.club_staff(club).find(|s| s.role == StaffRole::Manager).map(|m| m.attributes.discipline).unwrap_or(50);
+    let is_repeat = career
+        .extra
+        .discipline
+        .ai_clubs
+        .get(&club)
+        .is_some_and(|a| a.recent.iter().any(|i| i.player == player && i.kind == kind && i.date.days_until(today) <= 365));
+    let fair = kind.fair(is_repeat).min(3);
+    let step = ai_step(mgr_disc, kind, is_repeat);
+    let fine = match step {
+        2 => wage,
+        3 => wage * 2,
+        _ => 0,
+    };
+    let (mood_delta, standard_delta) = if step > fair {
+        let d = -(3 * i32::from(step - fair)) - i32::from(h.temperament < 40) * 2;
+        (d, 1.0)
+    } else if step == fair {
+        (if h.professionalism >= 55 { 0 } else { -1 }, 3.0)
+    } else if step == 0 {
+        (1, -4.0)
+    } else {
+        (0, -1.0)
+    };
+    career.talk.shift_mood(player, mood_delta);
+
+    let entry = career.extra.discipline.ai_clubs.entry(club).or_default();
+    entry.standard = (entry.standard + standard_delta).clamp(0.0, 100.0);
+    entry.fines += fine;
+    entry.recent.push(AiIncident { player, date: today, kind, step });
+    if entry.recent.len() > 20 {
+        entry.recent.remove(0);
+    }
+
+    if fine > 0 {
+        if let Some(cs) = career.clubs.get_mut(&club) {
+            cs.ledger.fines += fine;
+        }
+        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+            c.finances.balance += fine;
+        }
+    }
+
+    if *news_budget > 0 && matches!(kind, Kind::BustUp | Kind::Criticism) {
+        let user_comp = world.club(career.club_id).map(|c| c.competition_id);
+        if let Some(c) = world.club(club) {
+            let same_league = Some(c.competition_id) == user_comp;
+            if same_league || c.tier == 1 {
+                let cname = c.name.clone();
+                let (headline, body) = match kind {
+                    Kind::BustUp => (
+                        format!("Training-ground bust-up at {cname}"),
+                        format!(
+                            "{name} was involved in a training-ground bust-up at {cname}. The club responded with: {}.",
+                            STEPS[usize::from(step)].to_lowercase()
+                        ),
+                    ),
+                    Kind::Criticism => (
+                        format!("{name} criticises {cname} in public"),
+                        format!(
+                            "{name} spoke out against {cname} in public. The club responded with: {}.",
+                            STEPS[usize::from(step)].to_lowercase()
+                        ),
+                    ),
+                    _ => unreachable!(),
+                };
+                news::statement(career, news::Category::Club, club, headline, body, if same_league { 3 } else { 2 });
+                *news_budget -= 1;
+            }
+        }
+    }
+
+    Some((step, fine))
+}
+
+/// Processes a disciplinary incident at an AI club and returns `(step, fine)` if applied.
+pub fn ai_incident(world: &mut World, career: &mut Career, club: Id, player: Id, kind: Kind) -> Option<(u8, i64)> {
+    let mut budget = 1usize;
+    handle_ai_incident(world, career, club, player, kind, &mut budget)
+}
+
+/// A straight red card in a competitive match for an AI-controlled club's player.
+pub fn ai_sent_off(world: &mut World, career: &mut Career, club: Id, player: Id) {
+    let mut budget = 0usize;
+    let _ = handle_ai_incident(world, career, club, player, Kind::RedCard, &mut budget);
+}
+
+fn tick_ai_discipline(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    let user = active_user_club(career);
+
+    // Single-pass index of senior players per AI club with the three personality traits needed.
+    let mut seniors_by_club: BTreeMap<Id, Vec<(Id, u8, u8, u8)>> = BTreeMap::new();
+    for p in &world.players {
+        if p.squad != SquadRole::Senior {
+            continue;
+        }
+        let Some(c) = p.club_id else { continue };
+        if Some(c) == user {
+            continue;
+        }
+        let h = &p.hidden.personality;
+        seniors_by_club.entry(c).or_default().push((p.id, h.professionalism, h.temperament, h.controversy));
+    }
+
+    let club_ids: Vec<Id> = world.clubs.iter().map(|c| c.id).filter(|&id| Some(id) != user).collect();
+    let mut news_budget = 2usize;
+
+    for club in club_ids {
+        let Some(seniors) = seniors_by_club.get(&club) else { continue };
+        if seniors.is_empty() {
+            continue;
+        }
+        let standard = career.extra.discipline.ai_clubs.get(&club).map(|a| a.standard).unwrap_or(60.0);
+        let slack = f64::from(1.4 - standard / 100.0);
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("ai-discipline-{club}-{today}")));
+        for &(id, prof, temp, contr) in seniors {
+            let mood = career.talk.mood(id);
+            let kind = if prof < 40 && rng.chance(crate::talk::life_tune::variety::MONDAY_LATE() * slack) {
+                Some(Kind::Late)
+            } else if temp < 35 && rng.chance(0.01 * slack) {
+                Some(Kind::BustUp)
+            } else if mood < -40 && contr > 60 && rng.chance(0.03 * slack) {
+                Some(Kind::Criticism)
+            } else {
+                None
+            };
+            if let Some(k) = kind {
+                let _ = handle_ai_incident(world, career, club, id, k, &mut news_budget);
+            }
+        }
+        if let Some(entry) = career.extra.discipline.ai_clubs.get_mut(&club) {
+            entry.standard += (60.0 - entry.standard) * 0.02;
+        }
     }
 }
 
@@ -240,45 +574,50 @@ pub fn queue(career: &mut Career, player: Id, kind: Kind) {
 }
 
 pub fn daily(world: &mut World, career: &mut Career) {
-    if !career.seat.at_club() || career.sacked {
-        career.extra.discipline.pending.clear();
-        return;
-    }
-    for (player, kind) in std::mem::take(&mut career.extra.discipline.pending) {
-        raise(world, career, player, kind);
-    }
     let today = career.date;
-    // Left for a week, an incident is let go.
-    let stale: Vec<u32> = career.extra.discipline.incidents.iter().filter(|i| i.step.is_none() && i.date.days_until(today) >= 7).map(|i| i.id).collect();
-    for id in stale {
-        let _ = apply(world, career, id, 0);
-    }
-    if today.weekday() != 0 {
-        return;
-    }
-    // Monday: what happened in the week. A slack squad offends more often.
-    let slack = f64::from(1.4 - career.extra.discipline.standard / 100.0);
-    let ids: Vec<Id> = world.squad(career.club_id).filter(|p| p.squad == SquadRole::Senior && p.club_id == Some(career.club_id)).map(|p| p.id).collect();
-    let mut rng = Rng::new(career.seed ^ hash_str(&format!("discipline-{today}")));
-    for id in ids {
-        let Some(h) = world.player(id).map(|p| p.hidden.personality.clone()) else { continue };
-        let mood = career.talk.mood(id);
-        let kind = if h.professionalism < 40 && rng.chance(crate::talk::life_tune::variety::MONDAY_LATE() * slack) {
-            Some(Kind::Late)
-        } else if h.temperament < 35 && rng.chance(0.01 * slack) {
-            Some(Kind::BustUp)
-        } else if mood < -40 && h.controversy > 60 && rng.chance(0.03 * slack) {
-            Some(Kind::Criticism)
-        } else {
-            None
-        };
-        if let Some(k) = kind {
-            raise(world, career, id, k);
+    if active_user_club(career).is_some() {
+        career.extra.discipline.club_id = career.club_id;
+        for (player, kind) in std::mem::take(&mut career.extra.discipline.pending) {
+            raise(world, career, player, kind);
         }
+        // Left for a week, an incident is let go.
+        let stale: Vec<u32> = career.extra.discipline.incidents.iter().filter(|i| i.step.is_none() && i.date.days_until(today) >= 7).map(|i| i.id).collect();
+        for id in stale {
+            let _ = apply(world, career, id, 0);
+        }
+        if today.weekday() == 0 {
+            // Monday: what happened in the week. A slack squad offends more often.
+            let slack = f64::from(1.4 - career.extra.discipline.standard / 100.0);
+            let ids: Vec<Id> = world.squad(career.club_id).filter(|p| p.squad == SquadRole::Senior && p.club_id == Some(career.club_id)).map(|p| p.id).collect();
+            let mut rng = Rng::new(career.seed ^ hash_str(&format!("discipline-{today}")));
+            for id in ids {
+                let Some(h) = world.player(id).map(|p| p.hidden.personality.clone()) else { continue };
+                let mood = career.talk.mood(id);
+                let kind = if h.professionalism < 40 && rng.chance(crate::talk::life_tune::variety::MONDAY_LATE() * slack) {
+                    Some(Kind::Late)
+                } else if h.temperament < 35 && rng.chance(0.01 * slack) {
+                    Some(Kind::BustUp)
+                } else if mood < -40 && h.controversy > 60 && rng.chance(0.03 * slack) {
+                    Some(Kind::Criticism)
+                } else {
+                    None
+                };
+                if let Some(k) = kind {
+                    raise(world, career, id, k);
+                }
+            }
+            // Standards drift back to the middle.
+            let d = &mut career.extra.discipline;
+            d.standard += (60.0 - d.standard) * 0.02;
+        }
+    } else {
+        career.extra.discipline.pending.clear();
+        archive_user_to_ai(career);
     }
-    // Standards drift back to the middle.
-    let d = &mut career.extra.discipline;
-    d.standard += (60.0 - d.standard) * 0.02;
+
+    if today.weekday() == 0 {
+        tick_ai_discipline(world, career);
+    }
 }
 
 pub fn badge(career: &Career) -> usize {

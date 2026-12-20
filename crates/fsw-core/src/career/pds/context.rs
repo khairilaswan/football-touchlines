@@ -115,7 +115,7 @@ pub fn standing_team(world: &World, career: &Career, club: Id) -> Vec<Tagged> {
             }
         }
     }
-    if club == career.club_id && career.seat.at_club() {
+    if club == career.club_id && career.seat.at_club() && !career.sacked {
         let cliques = crate::career::dynamics::cliques(world, career);
         let cohesion = f32::from(crate::career::dynamics::cohesion(world, career, &cliques)) / 100.0;
         if cohesion <= f::DIVIDED_COHESION() {
@@ -124,6 +124,16 @@ pub fn standing_team(world: &World, career: &Career, club: Id) -> Vec<Tagged> {
             let mood = squad_mood(world, career, club);
             if mood >= 15 {
                 out.push(Tagged::new(Kind::UnitedDressingRoom, format!("cohesion {:.0}% and a happy squad", cohesion * 100.0), true));
+            }
+        }
+    } else if let Some(coh) = crate::career::dynamics::club_cohesion(career, club) {
+        let cohesion = f32::from(coh) / 100.0;
+        if cohesion <= f::DIVIDED_COHESION() {
+            out.push(Tagged::new(Kind::DividedDressingRoom, format!("cohesion {:.0}%", cohesion * 100.0), false));
+        } else if cohesion >= f::UNITED_COHESION() {
+            let mood = squad_mood(world, career, club);
+            if mood >= 15 {
+                out.push(Tagged::new(Kind::UnitedDressingRoom, format!("cohesion {:.0}% and a happy squad", cohesion * 100.0), false));
             }
         }
     }
@@ -159,7 +169,7 @@ pub fn club_ctx(world: &World, career: &Career, club: Id) -> ClubCtx {
         club,
         captain: cap.map(|c| c.0),
         captain_lead: cap.map(|c| c.1).unwrap_or(0),
-        ours: club == career.club_id && career.seat.at_club(),
+        ours: club == career.club_id && career.seat.at_club() && !career.sacked,
         nations,
         town: world.club(club).map(|c| c.town.clone()).unwrap_or_default(),
     }
@@ -218,7 +228,7 @@ pub fn standing_player(world: &World, career: &Career, p: &Player, cc: &ClubCtx)
         }
     }
     // A foreigner far from home with nobody from his country.
-    let joined = if cc.ours { career.dynamics.joined.get(&p.id).copied() } else { None };
+    let joined = crate::career::dynamics::joined_date_of(career, cc.club, p.id);
     if let Some(j) = joined {
         let days = j.days_until(today);
         let foreign = !p.person.nationality.is_empty() && world.club(cc.club).is_some_and(|cl| !cl.nation.is_empty() && cl.nation != p.person.nationality);

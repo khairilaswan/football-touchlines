@@ -97,9 +97,44 @@ pub mod happy {
     }
 }
 
+fn default_ai_cohesion() -> u8 {
+    55
+}
+
+/// Persisted dressing-room state for an AI-controlled club.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AiClubDynamics {
+    /// The day each player at this club joined it.
+    #[serde(default)]
+    pub joined: BTreeMap<Id, Date>,
+    /// Latest weekly cohesion (0 to 100).
+    #[serde(default = "default_ai_cohesion")]
+    pub cohesion: u8,
+    /// Latest weekly average senior squad happiness (-100 to 100).
+    #[serde(default)]
+    pub happiness: i8,
+    /// Last date an unrest news story was published for this club.
+    #[serde(default)]
+    pub last_unrest_news: Option<Date>,
+}
+
+impl Default for AiClubDynamics {
+    fn default() -> Self {
+        AiClubDynamics {
+            joined: BTreeMap::new(),
+            cohesion: default_ai_cohesion(),
+            happiness: 0,
+            last_unrest_news: None,
+        }
+    }
+}
+
 /// Saved with the career.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Dynamics {
+    /// Club the active user-facing dynamics state belongs to.
+    #[serde(default)]
+    pub club_id: Id,
     /// The day each player at the club joined it.
     #[serde(default)]
     pub joined: BTreeMap<Id, Date>,
@@ -118,6 +153,9 @@ pub struct Dynamics {
     /// Active dressing-room mentoring groups (senior mentor -> youth mentees).
     #[serde(default)]
     pub mentoring: Vec<MentoringGroup>,
+    /// Dressing-room state for AI-controlled clubs across the world.
+    #[serde(default)]
+    pub ai_clubs: BTreeMap<Id, AiClubDynamics>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -205,6 +243,62 @@ fn seniors(world: &World, career: &Career) -> Vec<Id> {
     world.squad(career.club_id).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect()
 }
 
+fn active_user_club(career: &Career) -> Option<Id> {
+    if career.seat.at_club() && !career.sacked {
+        Some(career.club_id)
+    } else {
+        None
+    }
+}
+
+/// Archives the current user club's join dates and latest cohesion/happiness into
+/// `ai_clubs` so its dressing room keeps evolving under AI management.
+fn archive_user_to_ai(career: &mut Career) {
+    let old = if career.dynamics.club_id != 0 { career.dynamics.club_id } else { career.club_id };
+    if old == 0 || career.dynamics.joined.is_empty() {
+        return;
+    }
+    let joined = std::mem::take(&mut career.dynamics.joined);
+    let last = career.dynamics.weeks.last().copied();
+    let entry = career.dynamics.ai_clubs.entry(old).or_default();
+    entry.joined = joined;
+    if let Some(w) = last {
+        entry.cohesion = w.cohesion;
+        entry.happiness = w.happiness;
+    }
+    career.dynamics.club_id = 0;
+}
+
+/// Switches the user-facing dynamics workspace to the newly joined `career.club_id`,
+/// archiving the outgoing club's join dates into `ai_clubs` and promoting the
+/// incoming club's existing AI join dates.
+pub fn reset_club(career: &mut Career) {
+    let new_club = career.club_id;
+    let old_club = career.dynamics.club_id;
+    let mut ai_clubs = std::mem::take(&mut career.dynamics.ai_clubs);
+    let old_joined = std::mem::take(&mut career.dynamics.joined);
+    let old_week = career.dynamics.weeks.last().copied();
+    let promoted_joined = if old_club == new_club && !old_joined.is_empty() {
+        old_joined
+    } else {
+        if old_club != 0 && !old_joined.is_empty() {
+            let entry = ai_clubs.entry(old_club).or_default();
+            entry.joined = old_joined;
+            if let Some(w) = old_week {
+                entry.cohesion = w.cohesion;
+                entry.happiness = w.happiness;
+            }
+        }
+        ai_clubs.remove(&new_club).map(|a| a.joined).unwrap_or_default()
+    };
+    career.dynamics = Dynamics {
+        club_id: new_club,
+        joined: promoted_joined,
+        ai_clubs,
+        ..Dynamics::default()
+    };
+}
+
 /// Records the day new players joined and forgets those who left. On the
 /// first call for a club, existing squad members have their join date derived
 /// from real pack/career records:
@@ -218,6 +312,15 @@ fn seniors(world: &World, career: &Career) -> Vec<Id> {
 pub fn ensure(world: &World, career: &mut Career) {
     let club = career.club_id;
     let today = career.date;
+    if career.dynamics.club_id != 0 && career.dynamics.club_id != club && !career.dynamics.joined.is_empty() {
+        archive_user_to_ai(career);
+    }
+    if career.dynamics.joined.is_empty() {
+        if let Some(ai) = career.dynamics.ai_clubs.remove(&club) {
+            career.dynamics.joined = ai.joined;
+        }
+    }
+    career.dynamics.club_id = club;
     let here: BTreeSet<Id> = world.squad(club).map(|p| p.id).collect();
     career.dynamics.joined.retain(|id, _| here.contains(id));
     let initializing = career.dynamics.joined.is_empty();
@@ -232,6 +335,31 @@ pub fn ensure(world: &World, career: &mut Career) {
         };
         career.dynamics.joined.insert(p.id, date);
     }
+}
+
+/// Ensures an AI club has join dates tracked for its squad.
+pub fn ensure_ai_club(world: &World, career: &mut Career, club: Id) {
+    if active_user_club(career) == Some(club) {
+        return;
+    }
+    let today = career.date;
+    let squad: Vec<&Player> = world.squad(club).collect();
+    let here: BTreeSet<Id> = squad.iter().map(|p| p.id).collect();
+    let mut joined = career.dynamics.ai_clubs.get(&club).map(|a| a.joined.clone()).unwrap_or_default();
+    joined.retain(|id, _| here.contains(id));
+    let initializing = joined.is_empty();
+    for p in squad {
+        if joined.contains_key(&p.id) {
+            continue;
+        }
+        let date = if initializing && p.loan.is_none() {
+            resolve_initial_join_date(world, career, p, club)
+        } else {
+            today
+        };
+        joined.insert(p.id, date);
+    }
+    career.dynamics.ai_clubs.entry(club).or_default().joined = joined;
 }
 
 /// Computes an academy-inclusive start date (from age 16) for a continuous
@@ -408,9 +536,52 @@ fn resolve_initial_join_date(world: &World, career: &Career, p: &Player, club: I
     }
 }
 
-/// Years at the club, as a fraction.
+/// Join date recorded for `player` at `club` (user or AI).
+pub fn joined_date_of(career: &Career, club: Id, player: Id) -> Option<Date> {
+    if (career.dynamics.club_id == club || (career.dynamics.club_id == 0 && career.club_id == club)) && !career.dynamics.joined.is_empty() {
+        career.dynamics.joined.get(&player).copied()
+    } else {
+        career.dynamics.ai_clubs.get(&club).and_then(|a| a.joined.get(&player).copied())
+    }
+}
+
+/// Years `player` has spent at `club`, as a fraction.
+pub fn tenure_years_at(career: &Career, club: Id, player: Id) -> f64 {
+    joined_date_of(career, club, player).map(|d| d.days_until(career.date).max(0) as f64 / 365.0).unwrap_or(0.0)
+}
+
+/// Years at the career club, as a fraction.
 pub fn tenure_years(career: &Career, player: Id) -> f64 {
-    career.dynamics.joined.get(&player).map(|d| d.days_until(career.date).max(0) as f64 / 365.0).unwrap_or(0.0)
+    tenure_years_at(career, career.club_id, player)
+}
+
+/// Latest tracked cohesion (0 to 100) for any club, if simulated.
+pub fn club_cohesion(career: &Career, club: Id) -> Option<u8> {
+    if active_user_club(career) == Some(club) {
+        career.dynamics.weeks.last().map(|w| w.cohesion)
+    } else {
+        career.dynamics.ai_clubs.get(&club).filter(|a| !a.joined.is_empty()).map(|a| a.cohesion)
+    }
+}
+
+/// The captain of any club: the explicit tactic captain if still at the club,
+/// else for AI clubs the appointed AI captain, else the natural senior leader.
+pub fn captain_of(world: &World, career: &Career, club: Id) -> Option<Id> {
+    let at_club = |id: &Id| world.player(*id).is_some_and(|p| p.club_id == Some(club));
+    if let Some(picked) = career.clubs.get(&club).and_then(|c| c.tactic.takers.captain).filter(at_club) {
+        return Some(picked);
+    }
+    if active_user_club(career) == Some(club) {
+        return talk::chat::captain(world, career);
+    }
+    if let Some(ai_cap) = career.extra.captaincy.ai_clubs.get(&club).and_then(|a| a.captain).filter(at_club) {
+        return Some(ai_cap);
+    }
+    world
+        .squad(club)
+        .filter(|p| p.squad == SquadRole::Senior)
+        .max_by_key(|p| (p.attributes.leadership, world.age(&p.person), std::cmp::Reverse(p.id)))
+        .map(|p| p.id)
 }
 
 /// The captain: the one picked on the tactics screen, else the most senior.
@@ -419,14 +590,24 @@ pub fn captain(world: &World, career: &Career) -> Option<Id> {
     picked.filter(|id| world.player(*id).is_some_and(|p| p.club_id == Some(career.club_id))).or_else(|| talk::chat::captain(world, career))
 }
 
-/// How much say a player has in the dressing room (about 0 to 130).
-fn influence(world: &World, career: &Career, p: &Player, captain: Option<Id>) -> i32 {
+fn leadership_roles_for(career: &Career, club: Id) -> (Option<Id>, Option<Id>) {
+    if active_user_club(career) == Some(club) {
+        (career.extra.captaincy.vice, career.extra.captaincy.third)
+    } else if let Some(ai) = career.extra.captaincy.ai_clubs.get(&club) {
+        (ai.vice, ai.third)
+    } else {
+        (None, None)
+    }
+}
+
+/// How much say a player has in his club's dressing room (about 0 to 130).
+fn influence_at(world: &World, career: &Career, club: Id, p: &Player, captain: Option<Id>, vice: Option<Id>, third: Option<Id>, role: Role) -> i32 {
     let age = world.age(&p.person) as i32;
-    let mut s = (tenure_years(career, p.id).min(8.0) * 5.0).round() as i32;
+    let mut s = (tenure_years_at(career, club, p.id).min(8.0) * 5.0).round() as i32;
     s += ((age - 18).clamp(0, 14)) * 2;
     s += i32::from(p.attributes.leadership) / 4;
     s += i32::from(p.hidden.personality.professionalism) / 10;
-    s += match market::role_at(world, career.club_id, p) {
+    s += match role {
         Role::Star => 20,
         Role::Key => 15,
         Role::Regular => 10,
@@ -435,9 +616,9 @@ fn influence(world: &World, career: &Career, p: &Player, captain: Option<Id>) ->
     };
     if captain == Some(p.id) {
         s += 25;
-    } else if career.extra.captaincy.vice == Some(p.id) {
+    } else if vice == Some(p.id) {
         s += 12;
-    } else if career.extra.captaincy.third == Some(p.id) {
+    } else if third == Some(p.id) {
         s += 6;
     }
     if p.loan.is_some() {
@@ -446,13 +627,16 @@ fn influence(world: &World, career: &Career, p: &Player, captain: Option<Id>) ->
     s
 }
 
-/// The hierarchy: every senior player with his tier and influence, most
-/// influential first. Two team leaders (the captain always one of them),
-/// then four highly influential and six influential players.
-pub fn hierarchy(world: &World, career: &Career) -> Vec<(Id, Tier, i32)> {
-    let cap = captain(world, career);
-    let mut v: Vec<(Id, i32)> =
-        world.squad(career.club_id).filter(|p| p.squad == SquadRole::Senior).map(|p| (p.id, influence(world, career, p, cap))).collect();
+fn hierarchy_for_squad(world: &World, career: &Career, club: Id, squad: &[&Player], roles: Option<&market::RoleIndex>) -> Vec<(Id, Tier, i32)> {
+    let cap = captain_of(world, career, club);
+    let (vice, third) = leadership_roles_for(career, club);
+    let mut v: Vec<(Id, i32)> = squad
+        .iter()
+        .map(|p| {
+            let role = roles.map(|r| r.role(world, club, p)).unwrap_or_else(|| market::role_at(world, club, p));
+            (p.id, influence_at(world, career, club, p, cap, vice, third, role))
+        })
+        .collect();
     v.sort_by_key(|&(id, s)| (std::cmp::Reverse(s), id));
     v.into_iter()
         .enumerate()
@@ -468,6 +652,19 @@ pub fn hierarchy(world: &World, career: &Career) -> Vec<(Id, Tier, i32)> {
         .collect()
 }
 
+/// The hierarchy for any club: every senior player with his tier and influence.
+pub fn hierarchy_for(world: &World, career: &Career, club: Id) -> Vec<(Id, Tier, i32)> {
+    let squad: Vec<&Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
+    hierarchy_for_squad(world, career, club, &squad, None)
+}
+
+/// The hierarchy: every senior player with his tier and influence, most
+/// influential first. Two team leaders (the captain always one of them),
+/// then four highly influential and six influential players.
+pub fn hierarchy(world: &World, career: &Career) -> Vec<(Id, Tier, i32)> {
+    hierarchy_for(world, career, career.club_id)
+}
+
 // --------------------------------------------------------------- cliques
 
 fn line(p: Position) -> u8 {
@@ -480,7 +677,7 @@ fn line(p: Position) -> u8 {
 }
 
 /// How naturally two players get on (0 to about 10).
-fn affinity(world: &World, career: &Career, a: &Player, b: &Player) -> i32 {
+fn affinity_at(world: &World, career: &Career, club: Id, a: &Player, b: &Player) -> i32 {
     let mut s = 0;
     if a.person.nationality == b.person.nationality {
         s += 3;
@@ -495,7 +692,7 @@ fn affinity(world: &World, career: &Career, a: &Player, b: &Player) -> i32 {
     if aa <= 21 && ab <= 21 {
         s += 2;
     }
-    let (ta, tb) = (tenure_years(career, a.id), tenure_years(career, b.id));
+    let (ta, tb) = (tenure_years_at(career, club, a.id), tenure_years_at(career, club, b.id));
     if ta >= 3.0 && tb >= 3.0 {
         s += 2;
     }
@@ -508,23 +705,18 @@ fn affinity(world: &World, career: &Career, a: &Player, b: &Player) -> i32 {
     s
 }
 
-/// The squad's social groups. The most influential players pull in those
-/// they get on with best; up to five groups of two to six. Players in no
-/// group are on the fringes.
-pub fn cliques(world: &World, career: &Career) -> Vec<Clique> {
-    let order = hierarchy(world, career);
-    let players: BTreeMap<Id, &Player> = order.iter().filter_map(|(id, _, _)| world.player(*id).map(|p| (*id, p))).collect();
+fn cliques_for_order(world: &World, career: &Career, club: Id, order: &[(Id, Tier, i32)], players: &BTreeMap<Id, &Player>) -> Vec<Clique> {
     let mut taken: BTreeSet<Id> = BTreeSet::new();
     let mut out = Vec::new();
-    for (seed, tier, _) in &order {
+    for (seed, tier, _) in order {
         if out.len() >= 5 || taken.contains(seed) || *tier == Tier::Other {
             continue;
         }
-        let a = players[seed];
+        let Some(&a) = players.get(seed) else { continue };
         let mut cands: Vec<(i32, Id)> = order
             .iter()
             .filter(|(id, _, _)| id != seed && !taken.contains(id))
-            .map(|(id, _, _)| (affinity(world, career, a, players[id]), *id))
+            .filter_map(|(id, _, _)| players.get(id).map(|b| (affinity_at(world, career, club, a, b), *id)))
             .filter(|(s, _)| *s >= 4)
             .collect();
         cands.sort_by_key(|&(s, id)| (std::cmp::Reverse(s), id));
@@ -533,7 +725,8 @@ pub fn cliques(world: &World, career: &Career) -> Vec<Clique> {
             if members.len() >= 6 {
                 break;
             }
-            let avg = members.iter().map(|m| affinity(world, career, players[m], players[&id])).sum::<i32>() / members.len() as i32;
+            let Some(&cand) = players.get(&id) else { continue };
+            let avg = members.iter().map(|m| affinity_at(world, career, club, players[m], cand)).sum::<i32>() / members.len() as i32;
             if avg >= 3 {
                 members.push(id);
             }
@@ -543,7 +736,7 @@ pub fn cliques(world: &World, career: &Career) -> Vec<Clique> {
         }
         taken.extend(members.iter().copied());
         let ps: Vec<&Player> = members.iter().map(|m| players[m]).collect();
-        let (mut name, mut bond) = describe(world, career, &ps);
+        let (mut name, mut bond) = describe_at(world, career, club, &ps);
         if out.iter().any(|c: &Clique| c.name == name) {
             let lead = ps[0];
             bond = format!("{bond} Gathered around {}.", lead.person.full_name());
@@ -555,7 +748,22 @@ pub fn cliques(world: &World, career: &Career) -> Vec<Clique> {
     out
 }
 
-fn describe(world: &World, career: &Career, ps: &[&Player]) -> (String, String) {
+/// Social groups for any club's senior squad.
+pub fn cliques_for(world: &World, career: &Career, club: Id) -> Vec<Clique> {
+    let squad: Vec<&Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
+    let order = hierarchy_for_squad(world, career, club, &squad, None);
+    let players: BTreeMap<Id, &Player> = squad.into_iter().map(|p| (p.id, p)).collect();
+    cliques_for_order(world, career, club, &order, &players)
+}
+
+/// The squad's social groups. The most influential players pull in those
+/// they get on with best; up to five groups of two to six. Players in no
+/// group are on the fringes.
+pub fn cliques(world: &World, career: &Career) -> Vec<Clique> {
+    cliques_for(world, career, career.club_id)
+}
+
+fn describe_at(world: &World, career: &Career, club: Id, ps: &[&Player]) -> (String, String) {
     let n = ps.len() as f64;
     let mut nat: BTreeMap<&str, usize> = BTreeMap::new();
     for p in ps {
@@ -563,8 +771,8 @@ fn describe(world: &World, career: &Career, ps: &[&Player]) -> (String, String) 
     }
     let (top_nat, top_n) = nat.iter().max_by_key(|(_, c)| **c).map(|(k, c)| (*k, *c)).unwrap_or(("", 0));
     let age = ps.iter().map(|p| world.age(&p.person) as f64).sum::<f64>() / n;
-    let ten = ps.iter().map(|p| tenure_years(career, p.id)).sum::<f64>() / n;
-    let home = world.club_nation(career.club_id);
+    let ten = ps.iter().map(|p| tenure_years_at(career, club, p.id)).sum::<f64>() / n;
+    let home = world.club_nation(club);
     let leader = ps[0].person.last_name.clone();
     if top_n * 4 >= ps.len() * 3 && top_nat != home {
         let nation = world.nation_name(top_nat);
@@ -927,15 +1135,13 @@ pub fn targets(world: &World, career: &Career) -> BTreeMap<Id, i32> {
         .collect()
 }
 
-/// 0 to 100: how well the squad gets on. Shown only for now.
-pub fn cohesion(world: &World, career: &Career, cliques: &[Clique]) -> u8 {
-    let ids = seniors(world, career);
+fn cohesion_for_ids(career: &Career, club: Id, ids: &[Id], cliques: &[Clique]) -> u8 {
     if ids.is_empty() {
         return 50;
     }
     let n = ids.len() as f64;
     let mood = ids.iter().map(|i| f64::from(career.talk.mood(*i))).sum::<f64>() / n;
-    let tenure = ids.iter().map(|i| tenure_years(career, *i).min(5.0)).sum::<f64>() / n;
+    let tenure = ids.iter().map(|i| tenure_years_at(career, club, *i).min(5.0)).sum::<f64>() / n;
     let spread = match (cliques.iter().map(|c| c.mood).max(), cliques.iter().map(|c| c.mood).min()) {
         (Some(a), Some(b)) => f64::from(a) - f64::from(b),
         _ => 0.0,
@@ -946,6 +1152,18 @@ pub fn cohesion(world: &World, career: &Career, cliques: &[Clique]) -> u8 {
         - fringe * happy::COHESION_FRINGE())
     .round()
     .clamp(0.0, 100.0) as u8
+}
+
+/// 0 to 100: how well any club's senior squad gets on.
+pub fn cohesion_for(world: &World, career: &Career, club: Id, cliques: &[Clique]) -> u8 {
+    let ids: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
+    cohesion_for_ids(career, club, &ids, cliques)
+}
+
+/// 0 to 100: how well the squad gets on.
+pub fn cohesion(world: &World, career: &Career, cliques: &[Clique]) -> u8 {
+    let ids = seniors(world, career);
+    cohesion_for_ids(career, career.club_id, &ids, cliques)
 }
 
 fn log(career: &mut Career, text: String, tone: i8, player: Option<Id>) {
@@ -1006,7 +1224,7 @@ pub(crate) fn note_event(career: &mut Career, text: String, tone: i8, player: Op
 /// his clique mates feel the loss and, if he was a Team Leader, another
 /// senior figure may ask about the club's ambition.
 pub(crate) fn on_leader_sold(world: &World, career: &mut Career, player: Id, buyer_name: &str) {
-    if !career.seat.at_club() || world.player(player).is_none_or(|p| p.club_id != Some(career.club_id)) {
+    if !career.seat.at_club() || career.sacked || world.player(player).is_none_or(|p| p.club_id != Some(career.club_id)) {
         return;
     }
     let ctx = Context::new(world, career);
@@ -1046,87 +1264,400 @@ pub(crate) fn on_leader_sold(world: &World, career: &mut Career, player: Id, buy
     }
 }
 
+/// Dressing-room morale fallout when an AI club permanently sells one of its
+/// senior leaders or highly influential figures.
+pub fn on_ai_leader_sold(world: &World, career: &mut Career, club: Id, player: Id) {
+    if active_user_club(career) == Some(club) {
+        return;
+    }
+    if world.player(player).is_none_or(|p| p.club_id != Some(club) || p.squad != SquadRole::Senior) {
+        return;
+    }
+    ensure_ai_club(world, career, club);
+    let order = hierarchy_for(world, career, club);
+    let Some((_, tier, _)) = order.iter().find(|(id, _, _)| *id == player).copied() else { return };
+    if !matches!(tier, Tier::TeamLeader | Tier::HighlyInfluential) {
+        return;
+    }
+    let mut groups = cliques_for(world, career, club);
+    let friends: Vec<Id> = clique_of(&groups, player)
+        .map(|c| c.members.iter().copied().filter(|m| *m != player).collect())
+        .unwrap_or_default();
+    let hit = if tier == Tier::TeamLeader { -5 } else { -3 };
+    for f in &friends {
+        career.talk.shift_mood(*f, hit);
+    }
+    if tier == Tier::TeamLeader {
+        for (id, _, _) in &order {
+            if *id != player && !friends.contains(id) {
+                career.talk.shift_mood(*id, -2);
+            }
+        }
+    }
+    // Refresh post-sale clique moods, cached cohesion, and average happiness right away.
+    for g in &mut groups {
+        g.members.retain(|&m| m != player);
+        if !g.members.is_empty() {
+            g.mood = (g.members.iter().map(|m| i32::from(career.talk.mood(*m))).sum::<i32>() / g.members.len() as i32) as i8;
+        }
+    }
+    groups.retain(|g| g.members.len() >= 2);
+    let remaining: Vec<Id> = order.into_iter().map(|(id, _, _)| id).filter(|id| *id != player).collect();
+    if !remaining.is_empty() {
+        let happiness = (remaining.iter().map(|i| i32::from(career.talk.mood(*i))).sum::<i32>() / remaining.len() as i32) as i8;
+        let coh = cohesion_for_ids(career, club, &remaining, &groups);
+        let entry = career.dynamics.ai_clubs.entry(club).or_default();
+        entry.happiness = happiness;
+        entry.cohesion = coh;
+    }
+}
+
 fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
-/// Weekly, after the moods move: join dates, the snapshot, and a word from
-/// the staff when a team leader turns.
+/// Weekly, after the moods move: join dates, the snapshot, a word from
+/// the staff when a team leader turns, and AI club dressing-room simulation
+/// across the rest of the world.
 pub fn weekly(world: &World, career: &mut Career) {
-    if !career.seat.at_club() || career.sacked {
-        return;
-    }
-    ensure(world, career);
-    let ctx = Context::new(world, career);
-    let today = career.date;
-    let ids = seniors(world, career);
-    let happiness = if ids.is_empty() { 0 } else { ids.iter().map(|i| i32::from(career.talk.mood(*i))).sum::<i32>() / ids.len() as i32 };
-    let coh = cohesion(world, career, &ctx.cliques);
-    career.dynamics.weeks.push(Week { date: today, happiness: happiness as i8, cohesion: coh });
-    let n = career.dynamics.weeks.len();
-    if n > KEEP_WEEKS {
-        career.dynamics.weeks.drain(0..n - KEEP_WEEKS);
-    }
-
-    // Big swings are worth a line in the log.
-    for &id in &ids {
-        let now = career.talk.mood(id);
-        if let Some(&before) = career.dynamics.last_moods.get(&id) {
-            let (a, b) = (mood_word(before), mood_word(now));
-            if a != b && (i32::from(now) - i32::from(before)).abs() >= 8 {
-                let tone = if now > before { 1 } else { -1 };
-                log(career, format!("{} went from {a} to {b}.", player_name(world, id)), tone, Some(id));
-            }
+    if active_user_club(career).is_some() {
+        ensure(world, career);
+        let ctx = Context::new(world, career);
+        let today = career.date;
+        let ids = seniors(world, career);
+        let happiness = if ids.is_empty() { 0 } else { ids.iter().map(|i| i32::from(career.talk.mood(*i))).sum::<i32>() / ids.len() as i32 };
+        let coh = cohesion(world, career, &ctx.cliques);
+        career.dynamics.weeks.push(Week { date: today, happiness: happiness as i8, cohesion: coh });
+        let n = career.dynamics.weeks.len();
+        if n > KEEP_WEEKS {
+            career.dynamics.weeks.drain(0..n - KEEP_WEEKS);
         }
-    }
-    career.dynamics.last_moods = ids.iter().map(|i| (*i, career.talk.mood(*i))).collect();
 
-    // Happiness from talks fades unless renewed.
-    let fade = f64::from(crate::talk::verdict::HAPPINESS_FADE().clamp(0, 100)) / 100.0;
-    career.talk.glow.retain(|_, g| {
-        let left = f64::from(*g) * (1.0 - fade);
-        *g = left.trunc() as i8;
-        *g != 0
-    });
-
-    // Mentoring groups: steady morale & maturity lift for younger mentees.
-    let groups = career.dynamics.mentoring.clone();
-    for g in groups {
-        let Some(mentor) = world.player(g.mentor_id) else { continue };
-        if mentor.club_id != Some(career.club_id) {
-            continue;
-        }
-        let mentor_mood = career.talk.mood(g.mentor_id);
-        if mentor_mood >= -10 {
-            for mid in g.mentee_ids {
-                if world.player(mid).is_some_and(|p| p.club_id == Some(career.club_id)) {
-                    career.talk.shift_mood(mid, 1);
+        // Big swings are worth a line in the log.
+        for &id in &ids {
+            let now = career.talk.mood(id);
+            if let Some(&before) = career.dynamics.last_moods.get(&id) {
+                let (a, b) = (mood_word(before), mood_word(now));
+                if a != b && (i32::from(now) - i32::from(before)).abs() >= 8 {
+                    let tone = if now > before { 1 } else { -1 };
+                    log(career, format!("{} went from {a} to {b}.", player_name(world, id)), tone, Some(id));
                 }
             }
         }
+        career.dynamics.last_moods = ids.iter().map(|i| (*i, career.talk.mood(*i))).collect();
+
+        // Happiness from talks fades unless renewed.
+        let fade = f64::from(crate::talk::verdict::HAPPINESS_FADE().clamp(0, 100)) / 100.0;
+        career.talk.glow.retain(|_, g| {
+            let left = f64::from(*g) * (1.0 - fade);
+            *g = left.trunc() as i8;
+            *g != 0
+        });
+
+        // Mentoring groups: steady morale & maturity lift for younger mentees.
+        let groups = career.dynamics.mentoring.clone();
+        for g in groups {
+            let Some(mentor) = world.player(g.mentor_id) else { continue };
+            if mentor.club_id != Some(career.club_id) {
+                continue;
+            }
+            let mentor_mood = career.talk.mood(g.mentor_id);
+            if mentor_mood >= -10 {
+                for mid in g.mentee_ids {
+                    if world.player(mid).is_some_and(|p| p.club_id == Some(career.club_id)) {
+                        career.talk.shift_mood(mid, 1);
+                    }
+                }
+            }
+        }
+
+        // An unhappy leader is a problem the staff raise, once a month at most.
+        let leaders: Vec<Id> = ids.iter().copied().filter(|i| ctx.tier(*i) == Tier::TeamLeader && career.talk.mood(*i) <= happy::UNSETTLING_LEADER()).collect();
+        for id in leaders {
+            if career.dynamics.warned.get(&id).is_some_and(|d| d.days_until(today) < 28) {
+                continue;
+            }
+            career.dynamics.warned.insert(id, today);
+            let name = player_name(world, id);
+            let group = clique_of(&ctx.cliques, id).map(|c| format!(" {} follow his lead.", c.name)).unwrap_or_default();
+            let staff = world
+                .club_staff(career.club_id)
+                .find(|s| s.role == StaffRole::AssistantManager)
+                .map(|s| format!("{} (assistant manager)", s.person.full_name()))
+                .unwrap_or_else(|| "Coaching staff".into());
+            let body = format!(
+                "{name} is {} and he is one of the voices the dressing room listens to.{group} If this goes on it will spread. A word with him, or with his friends, would help.",
+                mood_word(career.talk.mood(id))
+            );
+            career.message(&staff, &format!("{name} is unsettling the dressing room"), body);
+            log(career, format!("{name}, a team leader, is unhappy and unsettling the squad."), -1, Some(id));
+        }
+    } else if !career.dynamics.joined.is_empty() {
+        archive_user_to_ai(career);
     }
 
-    // An unhappy leader is a problem the staff raise, once a month at most.
-    let leaders: Vec<Id> = ids.iter().copied().filter(|i| ctx.tier(*i) == Tier::TeamLeader && career.talk.mood(*i) <= happy::UNSETTLING_LEADER()).collect();
-    for id in leaders {
-        if career.dynamics.warned.get(&id).is_some_and(|d| d.days_until(today) < 28) {
+    weekly_ai(world, career);
+}
+
+/// Weekly AI dressing-room simulation across every AI-controlled club:
+/// syncs join dates, computes cliques & hierarchy, drifts senior player moods
+/// from playing time/results/table stakes/contracts/jadedness/cliques, updates
+/// cached cohesion, and feeds severe unrest into board confidence & world news.
+pub fn weekly_ai(world: &World, career: &mut Career) {
+    let today = career.date;
+    let user = active_user_club(career);
+    let user_comp = world.club(career.club_id).map(|c| c.competition_id);
+
+    // 1. Single-pass squad index across all clubs (all players for join dates, seniors for dynamics).
+    let mut all_by_club: BTreeMap<Id, Vec<&Player>> = BTreeMap::new();
+    let mut seniors_by_club: BTreeMap<Id, Vec<&Player>> = BTreeMap::new();
+    for p in &world.players {
+        let Some(c) = p.club_id else { continue };
+        if Some(c) == user {
             continue;
         }
-        career.dynamics.warned.insert(id, today);
-        let name = player_name(world, id);
-        let group = clique_of(&ctx.cliques, id).map(|c| format!(" {} follow his lead.", c.name)).unwrap_or_default();
-        let staff = world
-            .club_staff(career.club_id)
-            .find(|s| s.role == StaffRole::AssistantManager)
-            .map(|s| format!("{} (assistant manager)", s.person.full_name()))
-            .unwrap_or_else(|| "Coaching staff".into());
-        let body = format!(
-            "{name} is {} and he is one of the voices the dressing room listens to.{group} If this goes on it will spread. A word with him, or with his friends, would help.",
-            mood_word(career.talk.mood(id))
-        );
-        career.message(&staff, &format!("{name} is unsettling the dressing room"), body);
-        log(career, format!("{name}, a team leader, is unhappy and unsettling the squad."), -1, Some(id));
+        all_by_club.entry(c).or_default().push(p);
+        if p.squad == SquadRole::Senior {
+            seniors_by_club.entry(c).or_default().push(p);
+        }
+    }
+
+    // 2. Single-pass league games & recent 5-match form per club.
+    let mut league_results: BTreeMap<Id, Vec<(Date, i32)>> = BTreeMap::new();
+    for f in &career.season.fixtures {
+        if f.kind != super::FixtureKind::League {
+            continue;
+        }
+        let Some(r) = &f.result else { continue };
+        let (hp, ap) = match r.home_goals.cmp(&r.away_goals) {
+            std::cmp::Ordering::Greater => (3, 0),
+            std::cmp::Ordering::Equal => (1, 1),
+            std::cmp::Ordering::Less => (0, 3),
+        };
+        if Some(f.home) != user {
+            league_results.entry(f.home).or_default().push((f.date, hp));
+        }
+        if Some(f.away) != user {
+            league_results.entry(f.away).or_default().push((f.date, ap));
+        }
+    }
+    let mut form_by_club: BTreeMap<Id, (u16, i32)> = BTreeMap::new();
+    for (club, mut list) in league_results {
+        list.sort_by_key(|x| x.0);
+        let games = list.len() as u16;
+        let pts: i32 = list.iter().rev().take(5).map(|x| x.1).sum();
+        form_by_club.insert(club, (games, pts));
+    }
+
+    // 3. Single-pass table stakes (title race vs relegation fight) per league.
+    let mut stakes_by_club: BTreeMap<Id, (bool, bool)> = BTreeMap::new();
+    for &comp in career.season.leagues.keys() {
+        let rows = career.table(comp);
+        let n = rows.len();
+        if n < 6 {
+            continue;
+        }
+        let top_pts = rows[0].points;
+        for (pos, row) in rows.iter().enumerate() {
+            if row.played < 15 {
+                continue;
+            }
+            let title = pos <= 1 && top_pts.saturating_sub(row.points) <= 4;
+            let drop = pos >= n.saturating_sub(3);
+            if title || drop {
+                stakes_by_club.insert(row.club_id, (title, drop));
+            }
+        }
+    }
+
+    let roles = market::RoleIndex::new(world);
+    let club_ids: Vec<Id> = world.clubs.iter().map(|c| c.id).filter(|&id| Some(id) != user).collect();
+    let mut news_posted = 0usize;
+
+    for club in club_ids {
+        // Sync join dates for every player at this AI club.
+        if let Some(all) = all_by_club.get(&club) {
+            let here: BTreeSet<Id> = all.iter().map(|p| p.id).collect();
+            let mut joined = career.dynamics.ai_clubs.get(&club).map(|a| a.joined.clone()).unwrap_or_default();
+            joined.retain(|id, _| here.contains(id));
+            let initializing = joined.is_empty();
+            for p in all {
+                if joined.contains_key(&p.id) {
+                    continue;
+                }
+                let date = if initializing && p.loan.is_none() {
+                    resolve_initial_join_date(world, career, p, club)
+                } else {
+                    today
+                };
+                joined.insert(p.id, date);
+            }
+            career.dynamics.ai_clubs.entry(club).or_default().joined = joined;
+        }
+
+        let Some(seniors) = seniors_by_club.get(&club) else { continue };
+        if seniors.is_empty() {
+            continue;
+        }
+
+        let order = hierarchy_for_squad(world, career, club, seniors, Some(&roles));
+        let tiers: BTreeMap<Id, Tier> = order.iter().map(|(id, t, _)| (*id, *t)).collect();
+        let players_map: BTreeMap<Id, &Player> = seniors.iter().map(|&p| (p.id, p)).collect();
+        let mut groups = cliques_for_order(world, career, club, &order, &players_map);
+
+        let leaders: Vec<i32> = order.iter().filter(|(_, t, _)| *t == Tier::TeamLeader).map(|(id, _, _)| i32::from(career.talk.mood(*id))).collect();
+        let leaders_mood = (!leaders.is_empty()).then(|| leaders.iter().sum::<i32>() / leaders.len() as i32);
+        let squad_mood = order.iter().map(|(id, _, _)| i32::from(career.talk.mood(*id))).sum::<i32>() / order.len() as i32;
+        let (games, form) = form_by_club.get(&club).copied().unwrap_or((0, happy::FORM_PAR()));
+        let (title_race, drop_battle) = stakes_by_club.get(&club).copied().unwrap_or((false, false));
+
+        // Compute target moods first against the pre-drift snapshot, then apply weekly drift.
+        let mut next_moods: Vec<(Id, i8)> = Vec::with_capacity(seniors.len());
+        for &p in seniors {
+            let id = p.id;
+            let ranked = roles.role(world, club, p);
+            let role = p.contract.as_ref().and_then(|c| c.terms.status).map_or(ranked, |promised| promised.min(ranked));
+            let ambition = f64::from(p.hidden.personality.ambition);
+            let mut target = 0i32;
+
+            // Playing time & results.
+            if games >= 3 {
+                let apps = career.players.get(&id).map(|s| s.apps).unwrap_or(0);
+                let share = f64::from(apps) / f64::from(games);
+                target += ((share - expected_share(role)) * 100.0 * (happy::MINUTES_BASE() + ambition / happy::MINUTES_AMBITION())).round() as i32;
+                target += (form - happy::FORM_PAR()) * happy::FORM_POINT();
+            }
+
+            // Table stakes.
+            if title_race {
+                target += 2;
+            } else if drop_battle && ambition >= 55.0 {
+                target -= 4;
+            }
+
+            // Jadedness / workload (linked with Phase 1 AI fatigue).
+            if let Some(st) = career.players.get(&id) {
+                if st.jaded >= 0.72 {
+                    target -= 6;
+                } else if st.jaded >= 0.65 {
+                    target -= 3;
+                }
+            }
+
+            // Contract expiry anxiety.
+            if let Some(con) = &p.contract {
+                if p.loan.is_none() {
+                    let months = today.days_until(con.expires) / 30;
+                    if months <= 6 {
+                        target -= happy::CONTRACT_EXPIRING() + (ambition / happy::CONTRACT_AMBITION()) as i32;
+                    } else if months <= 12 && ambition >= 70.0 {
+                        target -= happy::CONTRACT_YEAR_LEFT();
+                    }
+                }
+            }
+
+            // Transfer interest & positional rival arrival.
+            if career.market.head_turned.get(&id).is_some_and(|(_, _, until)| *until >= today) {
+                target -= 10;
+            }
+            if career.market.rival_signed.get(&id).is_some_and(|(_, until)| *until >= today) {
+                target -= 6;
+            }
+
+            // Dressing-room standing.
+            let tier = tiers.get(&id).copied().unwrap_or(Tier::Other);
+            match tier {
+                Tier::TeamLeader => target += happy::LEADER_STATUS(),
+                Tier::Other if role == Role::Star => target -= happy::STAR_NO_SAY(),
+                _ => {}
+            }
+
+            // Clique pull.
+            if let Some(c) = clique_of(&groups, id) {
+                let mut sum = 0i32;
+                let mut cnt = 0i32;
+                for &m in &c.members {
+                    if m != id {
+                        sum += i32::from(career.talk.mood(m));
+                        cnt += 1;
+                    }
+                }
+                if cnt > 0 {
+                    let avg = sum / cnt;
+                    let lead = if c.leader == id { avg } else { i32::from(career.talk.mood(c.leader)) };
+                    let group = (avg + lead) / 2;
+                    target += (f64::from(group - squad_mood) * happy::CLIQUE_PULL()).round().clamp(-happy::CLIQUE_CAP(), happy::CLIQUE_CAP()) as i32;
+                }
+            }
+
+            // Leaders' mood pull.
+            if tier != Tier::TeamLeader {
+                if let Some(l) = leaders_mood {
+                    let v = (f64::from(l - squad_mood) * happy::LEADERS_PULL()).round().clamp(-happy::LEADERS_CAP(), happy::LEADERS_CAP()) as i32;
+                    if v.abs() >= happy::LEADERS_MIN() {
+                        target += v;
+                    }
+                }
+            }
+
+            let clamped = target.clamp(happy::TARGET_MIN(), happy::TARGET_MAX());
+            let now = f64::from(career.talk.mood(id));
+            let next = (now + (f64::from(clamped) - now) * happy::WEEKLY_DRIFT()).round().clamp(-100.0, 100.0) as i8;
+            next_moods.push((id, next));
+        }
+
+        for (id, next) in next_moods {
+            career.talk.moods.insert(id, next);
+        }
+
+        // Refresh clique moods and store cohesion + average happiness.
+        for g in &mut groups {
+            if !g.members.is_empty() {
+                g.mood = (g.members.iter().map(|m| i32::from(career.talk.mood(*m))).sum::<i32>() / g.members.len() as i32) as i8;
+            }
+        }
+        let ids: Vec<Id> = seniors.iter().map(|p| p.id).collect();
+        let happiness = (ids.iter().map(|i| i32::from(career.talk.mood(*i))).sum::<i32>() / ids.len() as i32) as i8;
+        let coh = cohesion_for_ids(career, club, &ids, &groups);
+        let unhappy_leader = order
+            .iter()
+            .find(|(id, t, _)| *t == Tier::TeamLeader && career.talk.mood(*id) <= happy::UNSETTLING_LEADER())
+            .map(|(id, _, _)| *id);
+
+        let last_news = {
+            let entry = career.dynamics.ai_clubs.entry(club).or_default();
+            entry.cohesion = coh;
+            entry.happiness = happiness;
+            entry.last_unrest_news
+        };
+
+        // Severe dressing-room unrest puts pressure on the AI manager's board confidence.
+        if happiness <= -25 || (coh <= 35 && unhappy_leader.is_some()) {
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.board_confidence = (cs.board_confidence - 1.5).max(5.0);
+            }
+            let can_report = last_news.is_none_or(|d| d.days_until(today) >= 90);
+            if can_report && news_posted < 2 {
+                if let Some(c) = world.club(club) {
+                    let same_league = Some(c.competition_id) == user_comp;
+                    if same_league || c.tier == 1 {
+                        let cname = c.name.clone();
+                        let body = if let Some(lid) = unhappy_leader {
+                            format!(
+                                "Reports from inside the {cname} dressing room point to growing unrest, with senior figure {} among the players understood to be deeply unhappy.",
+                                player_name(world, lid)
+                            )
+                        } else {
+                            format!("Morale in the {cname} dressing room has sunk sharply, increasing pressure on the coaching staff.")
+                        };
+                        super::news::statement(career, super::news::Category::Club, club, format!("Dressing-room unrest at {cname}"), body, if same_league { 3 } else { 2 });
+                        career.dynamics.ai_clubs.entry(club).or_default().last_unrest_news = Some(today);
+                        news_posted += 1;
+                    }
+                }
+            }
+        }
     }
 }
 

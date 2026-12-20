@@ -654,6 +654,25 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     if career.commercial.ready && career.commercial.club_id == 0 {
         career.commercial.club_id = career.club_id;
     }
+    if !career.dynamics.joined.is_empty() && career.dynamics.club_id == 0 && !career.dynamics.ai_clubs.contains_key(&career.club_id) {
+        career.dynamics.club_id = career.club_id;
+    }
+    if career.extra.captaincy.club_id == 0
+        && !career.extra.captaincy.ai_clubs.contains_key(&career.club_id)
+        && (career.clubs.get(&career.club_id).and_then(|c| c.tactic.takers.captain).is_some()
+            || career.extra.captaincy.vice.is_some()
+            || career.extra.captaincy.third.is_some())
+    {
+        career.extra.captaincy.club_id = career.club_id;
+    }
+    if career.extra.discipline.club_id == 0
+        && !career.extra.discipline.ai_clubs.contains_key(&career.club_id)
+        && (!career.extra.discipline.incidents.is_empty()
+            || career.extra.discipline.fines != 0
+            || (career.extra.discipline.standard - 60.0).abs() > f32::EPSILON)
+    {
+        career.extra.discipline.club_id = career.club_id;
+    }
     career.club_id = club;
     career.seat.manager = true;
     career.sacked = false;
@@ -661,7 +680,6 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     // Everything that belonged to the old job starts again.
     career.training = Default::default();
     career.duties = Default::default();
-    career.dynamics = Default::default();
     career.academy = Default::default();
     career.board = Default::default();
     career.recruit = Default::default();
@@ -672,7 +690,6 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     career.last_match = None;
     career.market.shortlist.clear();
     career.market.listed.clear();
-    career.talk.moods.clear();
     career.talk.promises.clear();
     career.talk.press_due = None;
     career.talk.negotiations.clear();

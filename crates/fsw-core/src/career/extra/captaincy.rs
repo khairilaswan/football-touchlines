@@ -10,21 +10,35 @@
 //! and how well it lands depends on the captain's leadership and how much he
 //! trusts the manager.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::career::dynamics::{self, Tier};
+use crate::career::news;
 use crate::career::pages::{self, act, arg_id, arg_str, cell, fact, facts, note, pcell, row, select, tab, table, toned, Block, Page};
 use crate::career::Career;
 use crate::date::Date;
-use crate::model::{Id, SquadRole, World};
+use crate::model::{Id, Player, SquadRole, World};
 use crate::talk::{self, memory, relations, Who};
 
 const LOG_KEPT: usize = 30;
 
+/// Leadership group persisted for an AI-controlled club.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiCaptaincy {
+    pub captain: Option<Id>,
+    pub vice: Option<Id>,
+    pub third: Option<Id>,
+    pub since: Option<Date>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Captaincy {
+    pub club_id: Id,
     pub vice: Option<Id>,
     pub third: Option<Id>,
     /// When the current captain was given the armband by the player.
@@ -33,31 +47,125 @@ pub struct Captaincy {
     pub log: Vec<(Date, String)>,
     /// The last day the captain passed a message on.
     pub relayed: Option<Date>,
+    /// Leadership groups tracked for AI-controlled clubs across the world.
+    pub ai_clubs: BTreeMap<Id, AiCaptaincy>,
+}
+
+fn active_user_club(career: &Career) -> Option<Id> {
+    if career.seat.at_club() && !career.sacked {
+        Some(career.club_id)
+    } else {
+        None
+    }
+}
+
+fn archive_user_to_ai(career: &mut Career) {
+    let old = if career.extra.captaincy.club_id != 0 {
+        career.extra.captaincy.club_id
+    } else {
+        career.club_id
+    };
+    if old == 0 {
+        return;
+    }
+    let cap = career.clubs.get(&old).and_then(|c| c.tactic.takers.captain);
+    let vice = career.extra.captaincy.vice.take();
+    let third = career.extra.captaincy.third.take();
+    let since = career.extra.captaincy.since.take();
+    if cap.is_some() || vice.is_some() || third.is_some() {
+        career.extra.captaincy.ai_clubs.insert(old, AiCaptaincy { captain: cap, vice, third, since });
+    }
+    career.extra.captaincy.relayed = None;
+    career.extra.captaincy.club_id = 0;
+}
+
+/// Switches captaincy tracking to `career.club_id`, archiving the departed
+/// club's leadership group into `ai_clubs` and promoting the newly joined
+/// club's existing leadership group.
+pub fn reset_club(career: &mut Career) {
+    let new_club = career.club_id;
+    let old_club = career.extra.captaincy.club_id;
+    let mut ai_clubs = std::mem::take(&mut career.extra.captaincy.ai_clubs);
+    let old_vice = career.extra.captaincy.vice.take();
+    let old_third = career.extra.captaincy.third.take();
+    let old_since = career.extra.captaincy.since.take();
+
+    let (vice, third, since) = if old_club == new_club && (old_vice.is_some() || old_third.is_some() || old_since.is_some()) {
+        (old_vice, old_third, old_since)
+    } else {
+        if old_club != 0 {
+            let old_cap = career.clubs.get(&old_club).and_then(|c| c.tactic.takers.captain);
+            if old_cap.is_some() || old_vice.is_some() || old_third.is_some() {
+                ai_clubs.insert(old_club, AiCaptaincy { captain: old_cap, vice: old_vice, third: old_third, since: old_since });
+            }
+        }
+        if let Some(promoted) = ai_clubs.remove(&new_club) {
+            if let Some(cap) = promoted.captain {
+                if let Some(cs) = career.clubs.get_mut(&new_club) {
+                    cs.tactic.takers.captain = Some(cap);
+                }
+            }
+            (promoted.vice, promoted.third, promoted.since)
+        } else {
+            (None, None, None)
+        }
+    };
+
+    career.extra.captaincy = Captaincy {
+        club_id: new_club,
+        vice,
+        third,
+        since,
+        log: Vec::new(),
+        relayed: None,
+        ai_clubs,
+    };
+}
+
+/// The three captains for any club (user or AI), only while still at the club.
+pub fn leaders_of(world: &World, career: &Career, club: Id) -> (Option<Id>, Option<Id>, Option<Id>) {
+    let ours = |id: &Id| world.player(*id).is_some_and(|p| p.club_id == Some(club));
+    if active_user_club(career) == Some(club) {
+        let cap = dynamics::captain(world, career);
+        let c = &career.extra.captaincy;
+        let vice = c.vice.filter(ours).filter(|v| Some(*v) != cap);
+        let third = c.third.filter(ours).filter(|t| Some(*t) != cap && Some(*t) != vice);
+        return (cap, vice, third);
+    }
+    let cap = dynamics::captain_of(world, career, club);
+    if let Some(ai) = career.extra.captaincy.ai_clubs.get(&club) {
+        let cap = ai.captain.filter(ours).or(cap);
+        let vice = ai.vice.filter(ours).filter(|v| Some(*v) != cap);
+        let third = ai.third.filter(ours).filter(|t| Some(*t) != cap && Some(*t) != vice);
+        (cap, vice, third)
+    } else {
+        (cap, None, None)
+    }
 }
 
 /// The three captains, the vice and third only while still at the club.
 pub fn leaders(world: &World, career: &Career) -> (Option<Id>, Option<Id>, Option<Id>) {
-    let ours = |id: &Id| world.player(*id).is_some_and(|p| p.club_id == Some(career.club_id));
-    let cap = dynamics::captain(world, career);
-    let c = &career.extra.captaincy;
-    let vice = c.vice.filter(ours).filter(|v| Some(*v) != cap);
-    let third = c.third.filter(ours).filter(|t| Some(*t) != cap && Some(*t) != vice);
-    (cap, vice, third)
+    leaders_of(world, career, career.club_id)
 }
 
 pub fn is_vice(world: &World, career: &Career, id: Id) -> bool {
     leaders(world, career).1 == Some(id)
 }
 
-/// How well suited a player is to the armband, 0 to 100.
-pub fn suitability(world: &World, career: &Career, id: Id) -> u8 {
+/// How well suited a player is to the armband at `club`, 0 to 100.
+pub fn suitability_at(world: &World, career: &Career, club: Id, id: Id) -> u8 {
     let Some(p) = world.player(id) else { return 0 };
     let age = world.age(&p.person) as f64;
     let lead = f64::from(p.attributes.leadership);
     let pro = f64::from(p.hidden.personality.professionalism);
-    let tenure = dynamics::tenure_years(career, id).min(6.0);
+    let tenure = dynamics::tenure_years_at(career, club, id).min(6.0);
     let s = 0.5 * lead + 0.2 * pro + 2.0 * (age - 20.0).clamp(0.0, 10.0) + 2.5 * tenure;
     s.clamp(0.0, 100.0).round() as u8
+}
+
+/// How well suited a player is to the armband, 0 to 100.
+pub fn suitability(world: &World, career: &Career, id: Id) -> u8 {
+    suitability_at(world, career, career.club_id, id)
 }
 
 fn stars(v: u8) -> &'static str {
@@ -99,6 +207,7 @@ pub fn appoint(world: &World, career: &mut Career, id: Id, which: &str) -> Resul
     let name = p.person.full_name();
     let (cap, vice, third) = leaders(world, career);
     let club = career.club_id;
+    career.extra.captaincy.club_id = club;
     let me = Who::Player(id);
     match which {
         "captain" => {
@@ -269,53 +378,273 @@ pub fn relay(world: &World, career: &mut Career, key: &str) -> Result<String, St
     Ok(text)
 }
 
-/// Every Monday: what the captain does in the dressing room on his own.
-pub fn daily(world: &World, career: &mut Career) {
-    if !career.seat.at_club() || career.seat.person.is_some() || career.date.weekday() != 0 {
+fn ranked_candidates(world: &World, career: &Career, club: Id, seniors: &[&Player]) -> Vec<(u8, Id)> {
+    let mut pool: Vec<(u8, Id)> = seniors
+        .iter()
+        .filter(|p| p.loan.is_none())
+        .map(|p| (suitability_at(world, career, club, p.id), p.id))
+        .collect();
+    if pool.len() < 3 {
+        pool = seniors.iter().map(|p| (suitability_at(world, career, club, p.id), p.id)).collect();
+    }
+    pool.sort_by_key(|&(s, id)| (std::cmp::Reverse(s), id));
+    pool
+}
+
+/// Ensures an AI club has its captain, vice-captain, and third captain seeded
+/// and synced onto `career.clubs[club].tactic.takers.captain`.
+pub fn ensure_ai_club(world: &World, career: &mut Career, club: Id) {
+    if active_user_club(career) == Some(club) {
         return;
     }
-    let (cap, vice, _) = leaders(world, career);
-    let Some(cap) = cap else { return };
-    let Some(p) = world.player(cap) else { return };
-    let lead = i32::from(p.attributes.leadership);
-    let mood = i32::from(career.talk.mood(cap));
-    let squad: Vec<(Id, i8)> =
-        world.squad(career.club_id).filter(|x| x.squad == SquadRole::Senior && x.id != cap).map(|x| (x.id, career.talk.mood(x.id))).collect();
-    let name = p.person.full_name();
-    if mood >= 0 && lead >= 55 {
-        // A good, happy captain settles the unhappy ones.
-        let low: Vec<Id> = squad.iter().filter(|(_, m)| *m <= -25).map(|(i, _)| *i).collect();
-        if !low.is_empty() {
+    let seniors: Vec<&Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
+    if seniors.is_empty() {
+        return;
+    }
+    let existing = career.extra.captaincy.ai_clubs.get(&club).cloned();
+    if existing.as_ref().is_some_and(|e| e.captain.is_some_and(|id| seniors.iter().any(|p| p.id == id))) {
+        return;
+    }
+    let ranked = ranked_candidates(world, career, club, &seniors);
+    let cap = ranked.first().map(|x| x.1);
+    let vice = ranked.get(1).map(|x| x.1);
+    let third = ranked.get(2).map(|x| x.1);
+    career.extra.captaincy.ai_clubs.insert(club, AiCaptaincy { captain: cap, vice, third, since: None });
+    if let Some(cs) = career.clubs.get_mut(&club) {
+        cs.tactic.takers.captain = cap;
+    }
+}
+
+fn tick_ai_captaincy(world: &World, career: &mut Career) {
+    let today = career.date;
+    let user = active_user_club(career);
+    let user_comp = world.club(career.club_id).map(|c| c.competition_id);
+
+    // Single-pass senior squad index for all AI clubs.
+    let mut seniors_by_club: BTreeMap<Id, Vec<&Player>> = BTreeMap::new();
+    for p in &world.players {
+        if p.squad != SquadRole::Senior {
+            continue;
+        }
+        let Some(c) = p.club_id else { continue };
+        if Some(c) == user {
+            continue;
+        }
+        seniors_by_club.entry(c).or_default().push(p);
+    }
+
+    let club_ids: Vec<Id> = world.clubs.iter().map(|c| c.id).filter(|&id| Some(id) != user).collect();
+    let mut news_posted = 0usize;
+
+    for club in club_ids {
+        let Some(seniors) = seniors_by_club.get(&club) else { continue };
+        if seniors.is_empty() {
+            continue;
+        }
+        let in_squad = |id: Id| seniors.iter().any(|p| p.id == id);
+        let prev = career.extra.captaincy.ai_clubs.get(&club).cloned();
+        let seeded_before = prev.is_some();
+        let mut entry = prev.unwrap_or_default();
+
+        let prev_cap = entry.captain;
+        if entry.captain.is_some_and(|id| !in_squad(id)) {
+            entry.captain = None;
+        }
+        if entry.vice.is_some_and(|id| !in_squad(id) || Some(id) == entry.captain) {
+            entry.vice = None;
+        }
+        if entry.third.is_some_and(|id| !in_squad(id) || Some(id) == entry.captain || Some(id) == entry.vice) {
+            entry.third = None;
+        }
+
+        let ranked = ranked_candidates(world, career, club, seniors);
+
+        // 1. Seed initial leadership group, or handle captain departure succession.
+        if entry.captain.is_none() {
+            let next_cap = entry.vice.or_else(|| ranked.first().map(|x| x.1));
+            entry.captain = next_cap;
+            if entry.vice == next_cap {
+                entry.vice = entry.third.take();
+            }
+            if seeded_before && prev_cap.is_some() {
+                if let Some(new_cap) = next_cap {
+                    entry.since = Some(today);
+                    career.talk.shift_mood(new_cap, 8);
+                    if news_posted < 2 {
+                        if let Some(c) = world.club(club) {
+                            let same_league = Some(c.competition_id) == user_comp;
+                            if same_league || c.tier == 1 {
+                                let pname = world.player(new_cap).map(|p| p.person.full_name()).unwrap_or_default();
+                                let cname = c.name.clone();
+                                news::statement(
+                                    career,
+                                    news::Category::Club,
+                                    club,
+                                    format!("{pname} named {cname} captain"),
+                                    format!("{cname} have handed the captain's armband to {pname}."),
+                                    if same_league { 3 } else { 2 },
+                                );
+                                news_posted += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        } else if let Some(cur_cap) = entry.captain {
+            // 2. Strip armband if the captain is openly revolting and a steady replacement is ready.
+            let settled = entry.since.is_none_or(|d| d.days_until(today) >= 60);
+            if settled && career.talk.mood(cur_cap) <= -40 {
+                let replacement = entry
+                    .vice
+                    .filter(|&v| career.talk.mood(v) >= 0 && suitability_at(world, career, club, v) >= 45)
+                    .or_else(|| {
+                        ranked
+                            .iter()
+                            .find(|&&(s, id)| id != cur_cap && s >= 45 && career.talk.mood(id) >= 0)
+                            .map(|&(_, id)| id)
+                    });
+                if let Some(new_cap) = replacement {
+                    let ego = world.player(cur_cap).map(|p| i32::from(p.hidden.personality.ambition)).unwrap_or(50);
+                    career.talk.shift_mood(cur_cap, -(6 + ego / 15));
+                    career.talk.shift_mood(new_cap, 8);
+                    entry.captain = Some(new_cap);
+                    if entry.vice == Some(new_cap) {
+                        entry.vice = entry.third.take();
+                    }
+                    if entry.third == Some(new_cap) {
+                        entry.third = None;
+                    }
+                    entry.since = Some(today);
+                    if news_posted < 2 {
+                        if let Some(c) = world.club(club) {
+                            let same_league = Some(c.competition_id) == user_comp;
+                            if same_league || c.tier == 1 {
+                                let old_name = world.player(cur_cap).map(|p| p.person.full_name()).unwrap_or_default();
+                                let new_name = world.player(new_cap).map(|p| p.person.full_name()).unwrap_or_default();
+                                let cname = c.name.clone();
+                                news::statement(
+                                    career,
+                                    news::Category::Club,
+                                    club,
+                                    format!("{cname} strip {old_name} of captaincy"),
+                                    format!("{cname} have taken the armband off {old_name} and named {new_name} as club captain."),
+                                    if same_league { 3 } else { 2 },
+                                );
+                                news_posted += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fill vacant vice / third captain slots.
+        if entry.vice.is_none() {
+            entry.vice = ranked.iter().map(|&(_, id)| id).find(|&id| Some(id) != entry.captain && Some(id) != entry.third);
+        }
+        if entry.third.is_none() {
+            entry.third = ranked.iter().map(|&(_, id)| id).find(|&id| Some(id) != entry.captain && Some(id) != entry.vice);
+        }
+
+        let cap = entry.captain;
+        let vice = entry.vice;
+        career.extra.captaincy.ai_clubs.insert(club, entry);
+        if let Some(cs) = career.clubs.get_mut(&club) {
+            cs.tactic.takers.captain = cap;
+        }
+
+        // 3. Monday dressing-room leadership effect (same rules as the user club).
+        let Some(cap_id) = cap else { continue };
+        let Some(cap_player) = seniors.iter().find(|p| p.id == cap_id).copied() else { continue };
+        let lead = i32::from(cap_player.attributes.leadership);
+        let mood = i32::from(career.talk.mood(cap_id));
+        let mates: Vec<(Id, i8)> = seniors.iter().filter(|x| x.id != cap_id).map(|x| (x.id, career.talk.mood(x.id))).collect();
+        if mood >= 0 && lead >= 55 {
             let step = if lead >= 75 { 2 } else { 1 };
-            for id in &low {
-                career.talk.shift_mood(*id, step);
+            for (id, m) in &mates {
+                if *m <= -25 {
+                    career.talk.shift_mood(*id, step);
+                }
             }
-            let names: Vec<String> = low.iter().take(3).map(|i| talk::name(world, career, Who::Player(*i))).collect();
-            log(career, format!("{name} had a quiet word with {} to keep the dressing room steady.", names.join(", ")));
-        }
-    } else if mood <= -30 {
-        // An unhappy captain's mood spreads.
-        for (id, m) in &squad {
-            if *m > 0 {
-                career.talk.shift_mood(*id, -1);
+        } else if mood <= -30 {
+            for (id, m) in &mates {
+                if *m > 0 {
+                    career.talk.shift_mood(*id, -1);
+                }
             }
-        }
-        let extra = vice.and_then(|v| world.player(v)).filter(|v| v.attributes.leadership >= 60 && career.talk.mood(v.id) >= 0);
-        match extra {
-            Some(v) => {
-                for (id, m) in &squad {
+            let steady_vice = vice
+                .and_then(|v| seniors.iter().find(|p| p.id == v).copied())
+                .is_some_and(|v| v.attributes.leadership >= 60 && career.talk.mood(v.id) >= 0);
+            if steady_vice {
+                for (id, m) in &mates {
                     if *m < -20 {
                         career.talk.shift_mood(*id, 1);
                     }
                 }
-                log(
-                    career,
-                    format!("{name} is unhappy and it shows in the dressing room. The vice-captain, {}, is holding things together.", v.person.full_name()),
-                );
             }
-            None => log(career, format!("{name} is unhappy and it is spreading through the dressing room.")),
         }
     }
+}
+
+/// Every Monday: what the captain does in the dressing room on his own (user club and AI clubs).
+pub fn daily(world: &World, career: &mut Career) {
+    if career.date.weekday() != 0 {
+        return;
+    }
+    if active_user_club(career).is_some() && career.seat.person.is_none() {
+        career.extra.captaincy.club_id = career.club_id;
+        let (cap, vice, _) = leaders(world, career);
+        if let Some((cap, p)) = cap.and_then(|c| world.player(c).map(|p| (c, p))) {
+            let lead = i32::from(p.attributes.leadership);
+            let mood = i32::from(career.talk.mood(cap));
+            let squad: Vec<(Id, i8)> =
+                world.squad(career.club_id).filter(|x| x.squad == SquadRole::Senior && x.id != cap).map(|x| (x.id, career.talk.mood(x.id))).collect();
+            let name = p.person.full_name();
+            if mood >= 0 && lead >= 55 {
+                // A good, happy captain settles the unhappy ones.
+                let low: Vec<Id> = squad.iter().filter(|(_, m)| *m <= -25).map(|(i, _)| *i).collect();
+                if !low.is_empty() {
+                    let step = if lead >= 75 { 2 } else { 1 };
+                    for id in &low {
+                        career.talk.shift_mood(*id, step);
+                    }
+                    let names: Vec<String> = low.iter().take(3).map(|i| talk::name(world, career, Who::Player(*i))).collect();
+                    log(career, format!("{name} had a quiet word with {} to keep the dressing room steady.", names.join(", ")));
+                }
+            } else if mood <= -30 {
+                // An unhappy captain's mood spreads.
+                for (id, m) in &squad {
+                    if *m > 0 {
+                        career.talk.shift_mood(*id, -1);
+                    }
+                }
+                let extra = vice.and_then(|v| world.player(v)).filter(|v| v.attributes.leadership >= 60 && career.talk.mood(v.id) >= 0);
+                match extra {
+                    Some(v) => {
+                        for (id, m) in &squad {
+                            if *m < -20 {
+                                career.talk.shift_mood(*id, 1);
+                            }
+                        }
+                        log(
+                            career,
+                            format!("{name} is unhappy and it shows in the dressing room. The vice-captain, {}, is holding things together.", v.person.full_name()),
+                        );
+                    }
+                    None => log(career, format!("{name} is unhappy and it is spreading through the dressing room.")),
+                }
+            }
+        }
+    } else if active_user_club(career).is_none()
+        && (career.extra.captaincy.club_id != 0
+            || career.extra.captaincy.vice.is_some()
+            || career.extra.captaincy.third.is_some()
+            || career.extra.captaincy.since.is_some())
+    {
+        archive_user_to_ai(career);
+    }
+
+    tick_ai_captaincy(world, career);
 }
 
 pub fn badge(world: &World, career: &Career) -> usize {

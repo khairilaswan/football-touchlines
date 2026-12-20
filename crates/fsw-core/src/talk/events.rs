@@ -294,6 +294,9 @@ fn transfer_facts(world: &World, career: &mut Career) {
 }
 
 fn weekly_moods(world: &World, career: &mut Career) {
+    if !career.seat.at_club() || career.sacked {
+        return;
+    }
     let user = career.club_id;
     let today = career.date;
     let (games, _form) = games_and_form(career, user);
@@ -361,7 +364,7 @@ fn weekly_moods(world: &World, career: &mut Career) {
 /// The dressing room's view of the manager: known to the staff and senior
 /// players, blind to the manager until the assistant reports it.
 fn dressing_room(world: &World, career: &mut Career) {
-    if !career.seat.manager {
+    if !career.seat.manager || career.sacked {
         return;
     }
     let user = career.club_id;

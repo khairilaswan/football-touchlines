@@ -266,10 +266,8 @@ pub fn human_skills(career: &Career) -> (u8, u8) {
 
 /// The captain of a club and his leadership.
 pub fn captain_of(world: &World, career: &Career, club: Id) -> Option<(Id, u8)> {
-    if club == career.club_id {
-        if let Some(c) = super::dynamics::captain(world, career) {
-            return world.player(c).map(|p| (c, p.attributes.leadership));
-        }
+    if let Some(c) = super::dynamics::captain_of(world, career, club) {
+        return world.player(c).map(|p| (c, p.attributes.leadership));
     }
     world.squad(club).filter(|p| p.squad == crate::model::SquadRole::Senior).map(|p| (p.id, p.attributes.leadership)).max_by_key(|x| x.1)
 }

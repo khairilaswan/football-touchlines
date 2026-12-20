@@ -101,16 +101,16 @@ pub fn reset_club(career: &mut Career) {
     e.fairplay.embargo_until = None;
     e.matchday = Default::default();
     e.develop = Default::default();
-    e.discipline = Default::default();
     e.deals = Default::default();
-    e.captaincy = Default::default();
     e.prep = Default::default();
     e.staffroom.courses.retain(|c| c.staff.is_none());
     e.staffroom.retiring.clear();
+    discipline::reset_club(career);
+    captaincy::reset_club(career);
     registration::reset_club(career);
     clubhouse::reset(career);
     tactics_plus::reset_club(career);
-    career.dynamics = Default::default();
+    crate::career::dynamics::reset_club(career);
     crate::talk::life::reset_club(career);
     crate::career::kickfeed::reset_club(career);
 }

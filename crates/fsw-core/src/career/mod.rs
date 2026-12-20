@@ -1909,6 +1909,8 @@ fn apply_result(
     let mut injured = Vec::new();
     // Match bonuses in the players' contracts, paid by the club each plays for.
     let mut bonuses: [i64; 2] = [0, 0];
+    let mut ai_reds: Vec<(Id, Id)> = Vec::new();
+    let user_active_club = if career.seat.at_club() && !career.sacked { Some(career.club_id) } else { None };
     for line in &outcome.players {
         if line.minutes > 0 {
             let side = usize::from(line.team != 0);
@@ -1934,10 +1936,14 @@ fn apply_result(
             injured.push(line.id);
         }
         let mut ban = 0;
+        let club = if line.team == 0 { fixture.home } else { fixture.away };
         if competitive {
             if line.red {
                 ban = if line.yellow >= 2 { 1 } else { red_ban };
                 s.suspended += ban;
+                if line.yellow < 2 && user_active_club != Some(club) {
+                    ai_reds.push((club, line.id));
+                }
             } else if line.yellow > 0 {
                 s.yellows += 1;
                 if s.yellows.is_multiple_of(yellow_limit.max(1)) {
@@ -1947,9 +1953,11 @@ fn apply_result(
             }
         }
         if line.injury_days.is_some() || line.red || line.yellow > 0 {
-            let club = if line.team == 0 { fixture.home } else { fixture.away };
             chronicle::after_match(career, &fixture, line, club, ban);
         }
+    }
+    for (club, player) in ai_reds {
+        extra::discipline::ai_sent_off(world, career, club, player);
     }
     chronicle::record_book(career, &fixture, outcome.home_goals, outcome.away_goals, attendance);
 

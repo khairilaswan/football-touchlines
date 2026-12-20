@@ -2902,7 +2902,7 @@ fn ai_match_effects(world: &World, career: &Career, sheet: &mut TeamSheet) {
     let games = crate::career::pds::context::results(career, club).len() as f32;
     let since = career.date.add_days(-180);
     let signings = career.market.history.iter().filter(|n| n.to == Some(club) && n.date >= since).count() as f32;
-    let cohesion = (0.85 - 0.03 * signings).max(0.2);
+    let cohesion = super::dynamics::club_cohesion(career, club).map(|c| f32::from(c) / 100.0).unwrap_or_else(|| (0.85 - 0.03 * signings).max(0.2));
     let cohesion_pen = ((0.5 - cohesion).max(0.0) / 0.5) * 0.05;
     let scale = |v: u8, f: f32| -> u8 { ((f32::from(v) * (1.0 - f)).round() as i32).clamp(1, 99) as u8 };
     for p in sheet.starters.iter_mut().chain(sheet.bench.iter_mut()) {
