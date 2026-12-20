@@ -6,6 +6,8 @@
 //! side on Standard, Push hard and Conserve, and see what each lever is
 //! worth. The quick sim's condition loss is shown next to the engine's.
 //! Top-flight matches have VAR, as the career gives them.
+//! Set FSW_REPLAY_DIR to a fresh directory to audit the same matches
+//! with tools/match-audit.ts. Export does not alter any gate.
 use fsw_core::career::{self, sheets, Seat};
 use fsw_core::matchsim::realism::{self, RealismReport};
 use fsw_core::matchsim::{engine, quick, MatchConditions, RefereeStyle, TeamSheet, Weather};
@@ -53,6 +55,14 @@ fn add(t: &mut Side, s: &Side) {
 fn play(hs: &TeamSheet, as_: &TeamSheet, seed: u64, var: bool) -> Side {
     let cond = conditions(seed, var);
     let o = engine::simulate_with(hs, as_, &cond, true);
+    if let Some(dir) = std::env::var_os("FSW_REPLAY_DIR") {
+        use std::io::{BufWriter, Write};
+        let path = std::path::Path::new(&dir).join(format!("{seed}.json"));
+        let file = std::fs::File::create_new(path).expect("use a fresh FSW_REPLAY_DIR for each run");
+        let mut out = BufWriter::new(file);
+        serde_json::to_writer(&mut out, o.replay.as_ref().expect("missing replay")).expect("write replay");
+        out.flush().expect("flush replay");
+    }
     let report = realism::measure(&o, hs, as_);
     let mut s = Side { report, goals_for: f64::from(o.home_goals), goals_against: f64::from(o.away_goals), ..Default::default() };
     for p in o.players.iter().filter(|p| p.team == 0 && p.minutes >= 90) {
@@ -83,6 +93,11 @@ fn main() {
     let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(48);
     let tier: u8 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(1);
     let effort = std::env::var("EFFORT").is_ok();
+    if let Some(dir) = std::env::var_os("FSW_REPLAY_DIR") {
+        assert!(!effort, "replay export requires one effort mode per seed");
+        std::fs::create_dir_all(&dir).expect("create replay directory");
+        assert!(std::fs::read_dir(dir).expect("read replay directory").next().is_none(), "use an empty FSW_REPLAY_DIR");
+    }
     let pack = Pack::england();
     let mut world = generate(&pack, 2026);
     let club = world.clubs.iter().find(|c| c.tier == 1).unwrap().id;

@@ -1,0 +1,77 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Replay } from "../src/types";
+import { audit } from "./match-audit";
+
+function scene(n: number, owner = 6): Replay {
+  const frames = new Int16Array(n * 47).fill(-1);
+  for (let k = 0; k < n; k++) {
+    frames.set([400, 340, 0], k * 47);
+    frames.set([400, 340], k * 47 + 3 + owner * 2);
+  }
+  return {
+    frame_len: 47,
+    fps: 10,
+    pitch_length: 105,
+    pitch_width: 68,
+    periods: [],
+    slot_players: Array.from({ length: 22 }, (_, i) => i + 1),
+    frames,
+    fine: new Int16Array(n * 141),
+    motion: new Uint8Array(n * 66),
+    ball_state: new Uint8Array(n).fill(((owner + 1) << 3) | (owner < 11 ? 0 : 4)),
+    moves: [],
+  };
+}
+
+test("separate a long hold, a frozen ball and stationary contact events", () => {
+  const t = scene(210);
+  t.moves!.push({ frame: 42, slot: 6, kind: "carry" });
+  const a = audit(t);
+  assert.equal(a.longHolds, 1);
+  assert.equal(a.frozen, 1);
+  assert.equal(a.stillContacts, 1);
+  t.frames[100 * 47]++;
+  t.fine![42 * 141 + 2 * 47]++;
+  const b = audit(t);
+  assert.equal(b.longHolds, 1);
+  assert.equal(b.frozen, 0);
+  assert.equal(b.stillContacts, 0);
+});
+
+test("count a six-pass spell once and split it on a restart", () => {
+  const t = scene(42);
+  for (let i = 0; i < 8; i++) t.moves!.push({ frame: 2 + i * 5, slot: i % 2 ? 7 : 6, kind: "pass" });
+  assert.equal(audit(t).alternatingSix, 1);
+  t.ball_state![15] = 2;
+  assert.equal(audit(t).alternatingSix, 0);
+});
+
+test("check the same beaten defender in both directions and stop at loss of possession", () => {
+  for (const c of [6, 17]) {
+    const t = scene(24, c);
+    const sign = c === 6 ? 1 : -1,
+      opponent = c === 6 ? 12 : 2;
+    for (let k = 0; k < 24; k++) {
+      t.frames.set([400 + sign * k * 5, 340], k * 47 + 3 + 2 * c);
+      t.frames.set([400 + sign * 20, 340], k * 47 + 3 + opponent * 2);
+    }
+    const a = audit(t);
+    assert.equal(a.escapes, 1);
+    assert.equal(a.beaten, 1);
+    assert.equal(a.quickProgress, 1);
+    assert.equal(a.progressSeconds, 0.8);
+    t.ball_state!.fill(2, 13);
+    assert.equal(audit(t).quickProgress, 0);
+  }
+});
+
+test("a player in the passing lane closes an otherwise open option", () => {
+  const t = scene(1);
+  t.frames.set([490, 340], 3 + 2 * 8);
+  assert.equal(audit(t).openForward, 1);
+  t.frames.set([450, 340], 3 + 2 * 13);
+  assert.equal(audit(t).openForward, 0);
+  delete t.motion;
+  assert.throws(() => audit(t), /motion/);
+});

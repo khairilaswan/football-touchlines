@@ -1,13 +1,22 @@
 //! Shoulder checks use present observations only, without drawing extra RNG.
 use super::*;
+
+#[derive(Clone, Copy)]
+struct Sight {
+    slot: usize,
+    id: Id,
+    at: (f32, f32),
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Scan {
     next: f32,
     at: Option<f32>,
     outlet: Option<(Id, (f32, f32))>,
     pressure: f32,
-    // One open player beyond the ball, observed on the same scan.
-    beyond: Option<(usize, Id, (f32, f32))>,
+    // First look upfield and a second angle. Both can go stale.
+    beyond: [Option<Sight>; 2],
+    marker: Option<Sight>,
 }
 fn interval(vision: f32, concentration: f32, fitness: f32, pressure: f32) -> f32 {
     (1.42 - 0.59 * vision - 0.38 * concentration + 0.39 * (1. - fitness) + 0.2 * pressure).clamp(0.38, 2.)
@@ -31,14 +40,28 @@ impl Engine {
             let pressure = self.pressure(i, 3.5).min(1.);
             let mut best = 0.;
             let mut outlet = None;
-            let mut beyond = None;
-            let mut best_threat = self.threat(team, self.pos(i));
+            let mut beyond = [None; 2];
+            let here = self.threat(team, self.pos(i));
+            let mut best_threat = here;
+            let mut next = f32::NEG_INFINITY;
+            let mut marker = None;
+            let mut nearest = SHOULDER_RANGE();
+            let role = self.beh(i);
+            let seek_run = role.through > 1. || (role.risk > 1. && !role.hold_up);
             for (j, m) in self.agents.iter().enumerate() {
-                if !m.on_pitch || m.team != team || a.player.id == m.player.id {
+                if !m.on_pitch || i == j {
                     continue;
                 }
                 let (dx, dy) = (m.x - a.x, m.y - a.y);
                 let d = dx.hypot(dy);
+                let sight = Sight { slot: j, id: m.player.id, at: (m.x, m.y) };
+                if m.team != team {
+                    if d < nearest && dx * a.hx + dy * a.hy < 0. {
+                        nearest = d;
+                        marker = Some(sight);
+                    }
+                    continue;
+                }
                 if d < 4. || d > 17. + 20. * vision {
                     continue;
                 }
@@ -46,9 +69,25 @@ impl Engine {
                     // In front of him, remember a possible third man.
                     // Do not infer where the runner will end up.
                     let threat = self.threat(team, self.pos(j));
-                    if m.slot.position != GK && m.busy <= 0. && threat > best_threat && self.pressure(j, HOLD_ROOM()) == 0. {
+                    if m.slot.position == GK || m.busy > 0. || threat <= here || self.pressure(j, HOLD_ROOM()) > 0. {
+                        continue;
+                    }
+                    // Which player gets the second glance? A player
+                    // looking for a through ball tracks the other high
+                    // run. A link player checks a nearer outlet. Both
+                    // still price the actual pass the same way.
+                    let other = if threat > best_threat {
                         best_threat = threat;
-                        beyond = Some((j, m.player.id, self.pos(j)));
+                        beyond[0].replace(sight)
+                    } else {
+                        Some(sight)
+                    };
+                    if let Some(other) = other {
+                        let priority = if seek_run { self.threat(team, other.at) } else { -dist(self.pos(i), other.at) };
+                        if priority > next {
+                            next = priority;
+                            beyond[1] = Some(other);
+                        }
                     }
                     continue;
                 }
@@ -65,11 +104,50 @@ impl Engine {
                     best = value;
                 }
             }
-            self.agents[i].scan = Scan { next: self.clock + interval(vision, concentration, a.fitness, pressure), at: Some(self.clock), outlet, pressure, beyond };
+            self.agents[i].scan =
+                Scan { next: self.clock + interval(vision, concentration, a.fitness, pressure), at: Some(self.clock), outlet, pressure, beyond, marker };
         }
     }
-    fn scan_weight(&self, at: f32) -> f32 {
-        (1. - (self.clock - at) / SCAN_LIFE().max(DT)).clamp(0., 1.)
+    fn scan_weight(&self, i: usize, at: f32) -> f32 {
+        let read = (self.attr(i, |a| a.concentration) + self.attr(i, |a| a.decisions)) / 2.;
+        let life = SCAN_LIFE() + SCAN_RECALL() * (read.clamp(0., 1.) - TYPICAL_READ);
+        (1. - (self.clock - at) / life.max(DT)).clamp(0., 1.)
+    }
+
+    // Only the man actually seen can reduce the blind-side error.
+    // A substitute in the same slot inherits neither the sighting nor
+    // the player's own scan. Departure from the observed spot matters.
+    pub(super) fn recalls_marker(&self, c: usize, o: usize) -> f32 {
+        let scan = self.agents[c].scan;
+        let (Some(at), Some(seen)) = (scan.at, scan.marker) else { return 0. };
+        if seen.slot != o || self.agents[o].player.id != seen.id {
+            return 0.;
+        }
+        let moved = dist(seen.at, self.pos(o));
+        self.scan_weight(c, at) * (1. - moved / SCAN_SHIFT().max(f32::EPSILON)).max(0.)
+    }
+
+    // Estimate a visible runner's position from his current movement.
+    // The cover still keeps his depth and cannot read the runner's plan.
+    pub(super) fn read_cover_run(&self, i: usize, o: usize, ball: (f32, f32)) -> (f32, f32) {
+        let defender = &self.agents[i];
+        let runner = &self.agents[o];
+        let p = self.pos(o);
+        let facing = (p.0 - defender.x) * defender.hx + (p.1 - defender.y) * defender.hy;
+        if facing < 0. || runner.busy > 0. {
+            return p;
+        }
+        let d = dist(ball, p);
+        let horizon = self.ground_time_to(runner.team, d, d).min(COVER_FORECAST().max(0.));
+        let time = horizon * self.anticipation(i).clamp(0., 1.);
+        ((p.0 + runner.vx * time).clamp(0., self.length()), (p.1 + runner.vy * time).clamp(0., self.width()))
+    }
+
+    // A more secure first touch can be taken on the half-turn.
+    fn turn_to_play(&self, i: usize, facing: f32) -> f32 {
+        let control = (self.attr(i, |a| a.first_touch) + self.attr_or(i, |a| a.technique, |a| a.first_touch)) / 2.;
+        let angle = facing.clamp(-1., 1.).acos() / std::f32::consts::PI;
+        TURN_TIME() * angle * (1. + TYPICAL_READ - control.clamp(0., 1.))
     }
 
     // Compare the receiver's own next action with a pass to a third man
@@ -77,24 +155,39 @@ impl Engine {
     // A stale read falls back to the receiver's ordinary options.
     pub(super) fn link_value(&self, c: usize, m: usize, at: (f32, f32), free: f32, direct: f32) -> f32 {
         let scan = self.agents[c].scan;
-        let (Some(when), Some((r, id, seen))) = (scan.at, scan.beyond) else { return direct };
+        let Some(when) = scan.at else { return direct };
+        let recall = self.scan_weight(c, when);
+        if recall <= 0. || free <= 0. {
+            return direct;
+        }
+        scan.beyond.into_iter().flatten().fold(direct, |best, run| best.max(self.onward_value(m, at, free, direct, recall, run)))
+    }
+
+    fn onward_value(&self, m: usize, at: (f32, f32), free: f32, direct: f32, recall: f32, sight: Sight) -> f32 {
+        let Sight { slot: r, id, at: seen } = sight;
         let mate = &self.agents[m];
         let team = mate.team;
         let run = &self.agents[r];
-        if r == m || r == c || run.player.id != id || !run.on_pitch || run.team != team || run.busy > 0.
-            || mate.slot.position == GK || mate.busy > 0. || free <= 0. || dist(at, self.pos(m)) > RACE_LEAD()
+        if r == m
+            || run.player.id != id
+            || !run.on_pitch
+            || run.team != team
+            || run.busy > 0.
+            || mate.slot.position == GK
+            || mate.busy > 0.
+            || dist(at, self.pos(m)) > RACE_LEAD()
         {
             return direct;
         }
         let now = self.pos(r);
         let d = dist(at, now);
         let shift = dist(seen, now);
-        let confidence = self.scan_weight(when) * (1. - shift / SCAN_SHIFT().max(f32::EPSILON)).max(0.);
+        let confidence = recall * (1. - shift / SCAN_SHIFT().max(f32::EPSILON)).max(0.);
         if confidence <= 0. || d < OFFER_SPACE() || d > SUPPORT_RANGE() || self.pressure(r, HOLD_ROOM()) > 0. {
             return direct;
         }
         let facing = ((now.0 - at.0) * mate.hx + (now.1 - at.1) * mate.hy) / d.max(f32::EPSILON);
-        let turn = TURN_TIME() * facing.clamp(-1., 1.).acos() / std::f32::consts::PI;
+        let turn = self.turn_to_play(m, facing);
         if free < turn || self.to_frac(team, now.0) > self.offside_line(team).max(self.to_frac(team, at.0)) {
             return direct;
         }
@@ -123,8 +216,11 @@ impl Engine {
         let d = dist(self.pos(c), p).max(1.);
         let forward = ((p.0 - a.x) * a.hx + (p.1 - a.y) * a.hy) / d;
         let blind = (0.35 - forward).clamp(0., 1.);
-        let recent = self.scan_weight(at);
-        let memory = scan.outlet.filter(|(id, _)| *id == b.player.id).map_or(0., |(_, prev)| recent * (1. - dist(prev, self.pos(m)) / SCAN_SHIFT().max(f32::EPSILON)).max(0.));
+        let recent = self.scan_weight(c, at);
+        let memory = scan
+            .outlet
+            .filter(|(id, _)| *id == b.player.id)
+            .map_or(0., |(_, prev)| recent * (1. - dist(prev, self.pos(m)) / SCAN_SHIFT().max(f32::EPSILON)).max(0.));
         let urgency = scan.pressure * recent;
         let unseen = blind * (1. - memory) * (1. - 0.8 * vision) * (0.12 + 0.22 * urgency);
         let time = (d / 15.).clamp(0.22, 1.35);
@@ -197,5 +293,89 @@ mod tests {
         assert!(clear > closing);
         e.clock += 3.;
         assert!(clear > value(&e));
+    }
+
+    fn picture() -> Engine {
+        let mut e = Engine::new(with_bench(1), with_bench(2), conditions(89), false);
+        e.restart = None;
+        e.guard = None;
+        e.ball = Ball::Held(6);
+        e.possession_team = 0;
+        (e.bx, e.by) = (46., 34.);
+        for a in &mut e.agents {
+            (a.x, a.y) = if a.team == 0 { (3., 5.) } else { (100., 5.) };
+            (a.hx, a.hy) = (1., 0.);
+        }
+        (e.agents[6].x, e.agents[6].y) = (46., 34.);
+        e
+    }
+
+    #[test]
+    fn recall_belongs_to_the_spotted_opponent_and_fades() {
+        let mut e = picture();
+        (e.agents[12].x, e.agents[12].y) = (42., 34.);
+        (e.agents[13].x, e.agents[13].y) = (50., 34.);
+        e.scan_pitch();
+        assert_eq!(e.recalls_marker(6, 12), 1.);
+        assert_eq!(e.recalls_marker(6, 13), 0.);
+        e.clock += 1.;
+        e.agents[6].eff.concentration = 35;
+        let weak = e.recalls_marker(6, 12);
+        e.agents[6].eff.concentration = 95;
+        let strong = e.recalls_marker(6, 12);
+        assert!(0. < weak && weak < strong && strong < 1.);
+        e.agents[12].x += 2.;
+        assert!(e.recalls_marker(6, 12) < strong);
+        e.agents[12].player.id += 50;
+        assert_eq!(e.recalls_marker(6, 12), 0.);
+    }
+
+    #[test]
+    fn different_roles_notice_different_second_options_in_the_same_scene() {
+        let mut e = picture();
+        for (i, x) in [(7, 53.), (8, 58.), (9, 65.)] {
+            (e.agents[i].x, e.agents[i].y) = (x, 34.);
+        }
+        e.agents[6].behaviour.risk = 1.;
+        e.agents[6].behaviour.through = 1.;
+        e.scan_pitch();
+        assert_eq!(e.agents[6].scan.beyond.map(|s| s.unwrap().slot), [9, 7]);
+        e.agents[6].behaviour.through = 1.2;
+        e.clock += 3.;
+        e.scan_pitch();
+        assert_eq!(e.agents[6].scan.beyond.map(|s| s.unwrap().slot), [9, 8]);
+    }
+
+    #[test]
+    fn technique_helps_only_when_a_change_of_heading_is_needed() {
+        let mut e = picture();
+        e.agents[7].eff.technique = 25;
+        let slow = e.turn_to_play(7, 0.);
+        e.agents[7].eff.technique = 90;
+        assert!(e.turn_to_play(7, 0.) < slow);
+        assert_eq!(e.turn_to_play(7, 1.), 0.);
+        // Old saves lack the base attribute as well as its effective value.
+        e.agents[7].player.attributes.technique = 0;
+        e.agents[7].eff.technique = 0;
+        let fallback = e.turn_to_play(7, -1.);
+        e.agents[7].player.attributes.technique = e.agents[7].player.attributes.first_touch;
+        e.agents[7].eff.technique = e.agents[7].eff.first_touch;
+        assert_eq!(e.turn_to_play(7, -1.), fallback);
+    }
+
+    #[test]
+    fn defender_can_only_anticipate_visible_movement() {
+        let mut e = picture();
+        (e.agents[18].x, e.agents[18].y) = (49., 34.);
+        (e.agents[9].x, e.agents[9].y) = (55., 36.);
+        e.agents[9].vy = 4.;
+        e.agents[18].eff.anticipation = 30;
+        let early = e.read_cover_run(18, 9, e.ball_pos());
+        e.agents[18].eff.anticipation = 90;
+        let alert = e.read_cover_run(18, 9, e.ball_pos());
+        assert!(alert.1 > early.1 && early.1 > 36.);
+        assert!(alert.1 <= 36. + 4. * COVER_FORECAST());
+        e.agents[18].hx = -1.;
+        assert_eq!(e.read_cover_run(18, 9, e.ball_pos()), e.pos(9));
     }
 }

@@ -176,7 +176,8 @@ bug back.
 | At a close touch, let the ball rest or coast if its natural roll over the next stride brings it within boot adjustment range. Recheck reach on the next substep. Keep the initial control, genuine stops and changes of direction. | `control.rs` | Repeated kick events over a still ball and unnecessary corrections to an already accurate roll |
 | Trigger a poor-touch press on an observed heavy touch. Hand off an unavailable presser's job. The covering player screens a free forward lane without sacrificing goal-side depth or chasing a lane already assigned to a teammate. | `plan_moves`, `press_cover`, `read_lane` | Pressing a player on reputation and leaving a beaten defender responsible for pressure |
 | Reserve third-man and marked high runs, keep the weak-side outlet wide, and give short support distinct passing lanes within role constraints. | `plan_support`, `support_duties`, `can_show` | Calling the runner short, or letting a single presser screen both short options |
-| Weigh one observed onward pass against carrying or shooting, including time to turn, pressure, offside and the second turnover risk. | `scan_pitch`, `link_value`, `decide` | Missing a useful lay-off because the first receiver has little space to advance |
+| Weigh up to two observed onward passes against carrying or shooting, including the receiver's technique, time to turn, pressure, offside and the second turnover risk. | `scan_pitch`, `link_value`, `decide` | Missing a useful lay-off because the first receiver has little space to advance |
+| A shoulder check remembers one actual blind-side marker and two forward options. The role directs the second look. Recall fades with time, movement and the observer’s judgement. The cover reads visible runs over a bounded part of the ball flight. | `scan_pitch`, `recalls_marker`, `arrival`, `read_cover_run` | Treating a spotted defender behind the carrier like an unseen one and covering only the runner’s old position |
 | Compare the current defence with the one at the last press. An open release past defenders can trigger runs and recovery in the same possession. Clear the picture and runs on turnovers and restarts. | `read_breakout`, `set_possession`, `plan_moves` | Recognising a break only immediately after a regain |
 | Passing skill gives real scuffs (`pass_miss`) used in belief and in execution | `pass()` | Passing skill changing choices only (PR #37) |
 | Attributes push the right way (positioning, marking, keepers, weak foot) | many | Wrong-way and dead attributes (PR #40) |
@@ -256,6 +257,8 @@ cargo run --release -p fsw-core --example lab -- 150 4 7
 # Determinism of the whole game (digests must match across runs and FSW_THREADS=1)
 cargo run --release -p fsw-core --example perf
 ```
+
+To inspect behaviour from the same matches, see [Replay audit](REPLAY_AUDIT.md). The optional export leaves all 32 gates unchanged.
 
 ### 5.2 Sample sizes and noise
 

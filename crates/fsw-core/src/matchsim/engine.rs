@@ -824,6 +824,15 @@ crate::knobs! {
     SCAN_SHIFT: f32 = 9.0;
     /// Seconds before an unrefreshed shoulder check loses its value.
     SCAN_LIFE: f32 = 2.0;
+    /// Seconds gained or lost in recall per unit of concentration
+    /// and judgement above or below a typical reader.
+    SCAN_RECALL: f32 = 1.0;
+    /// Metres behind the shoulder within which a player checks for a
+    /// closing marker as well as a passing outlet.
+    SHOULDER_RANGE: f32 = 8.0;
+    /// Seconds a covering defender can look ahead along a visible run.
+    /// The pass flight and his anticipation limit the projection too.
+    COVER_FORECAST: f32 = 0.6;
     /// Minimum separation in metres between a new support spot and
     /// another team-mate already offering a pass in the same space.
     OFFER_SPACE: f32 = 4.0;

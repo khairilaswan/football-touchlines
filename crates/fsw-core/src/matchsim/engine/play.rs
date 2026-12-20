@@ -3978,7 +3978,7 @@ impl Engine {
     fn arrival(&self, c: usize) -> f32 {
         let a = &self.agents[c];
         let (team, p) = (a.team, (a.x, a.y));
-        let blind = HURRY_BLIND() * (1.0 - self.anticipation(c));
+        let blind = HURRY_BLIND() * (1.0 - self.anticipation(c)).max(0.);
         let mut best = f32::MAX;
         for o in self.on_pitch(1 - team) {
             let b = &self.agents[o];
@@ -3993,7 +3993,7 @@ impl Engine {
             // Facing away from him: the carrier's heading against the line to the man.
             let towards = -(a.hx * dx + a.hy * dy) / d;
             if towards < 0.0 {
-                t *= 1.0 + blind * -towards;
+                t *= 1.0 + blind * -towards * (1. - self.recalls_marker(c, o));
             }
             best = best.min(t);
         }
@@ -5412,6 +5412,9 @@ impl Engine {
                     continue;
                 }
             }
+            // Only the covering player shadows a visible moving outlet.
+            // The presser still attacks the ball and the rest hold shape.
+            let op = if cover.is_some() { self.read_cover_run(i, o, cp) } else { op };
             let (lane, t) = segment_distance(spot, cp, op);
             if !(0.25..=0.9).contains(&t) || lane > 7.0 {
                 continue;
