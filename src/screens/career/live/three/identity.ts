@@ -134,6 +134,7 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook, mod
     swing,
     lean,
     flair,
+    awareness: 0.6 * axis(stats?.vision) + 0.4 * axis(stats?.concentration),
     agility: axis(stats?.agility),
     balance: axis(stats?.balance),
     stamina: axis(stats?.stamina),
