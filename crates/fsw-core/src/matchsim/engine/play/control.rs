@@ -197,7 +197,7 @@ impl Engine {
             Sprint => 0.88 + 0.16 * (1. - skill),
             // Keep a boot-length of space even on a slow moving touch.
             // Shrinking it on every braking step puts the ball under him.
-            Close if !stationary => 0.18 + 0.20 + 0.12 * (1. - skill),
+            Close if !stationary && moving < 1. => 0.18 + 0.20 + 0.12 * (1. - skill),
             Drag => 0.18 + 0.06 * moving,
             Feint => 0.22 + 0.10 * moving,
             _ => 0.18 + (0.20 + 0.12 * (1. - skill)) * moving,
@@ -214,7 +214,10 @@ impl Engine {
         let target_y = a.y + a.vy * period + uy * (lead + travel) + ux * offset;
         let mut dx = target_x - self.bx;
         let mut dy = target_y - self.by;
-        if control == Close {
+        // Keep the established forward touch at running pace. Use the
+        // close-footwork solve below walking/jogging pace or when the
+        // old target would send the ball back against his stride.
+        if control == Close && (moving < 1. || dx * a.vx + dy * a.vy < 0.) {
             // A short "look up" waypoint can already be behind his hips
             // while he is still braking. It isn't a request for a drag.
             // Play into the space the body will cover on this stride.
@@ -332,6 +335,16 @@ mod tests {
         // The carrier takes another 30 cm while braking.
         assert!(ball.x > 35.3 + 0.25);
         assert!(ball.x < 35.3 + TOUCH_REACH());
+    }
+
+    #[test]
+    fn a_forward_running_touch_still_uses_the_intended_cross_body_offset() {
+        let mut e = carrier();
+        e.agents[9].vx = 4.;
+        e.agents[9].tspeed = 4.;
+        e.boot_touch(9, 0.);
+        assert_eq!(e.carry.control, Some(Control::Close));
+        assert!(e.bvx > 0. && e.bvy < 0.);
     }
 
     #[test]
