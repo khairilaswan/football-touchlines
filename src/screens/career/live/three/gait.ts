@@ -188,7 +188,9 @@ export function curve(a: number, b: number, da: number, db: number, t: number) {
 }
 
 export function supportLength(length: number, run: number) {
-  return Math.min(0.56 - 0.19 * run, (0.626 + 0.034 * run) / length);
+  // A sprinter rolls through the forefoot before toe-off. Include that
+  // travel in the weight-bearing part of the stride.
+  return Math.min(0.57 - 0.2 * run, (0.69 + 0.134 * run) / length);
 }
 
 // One full cycle starts at heel strike. The forward velocity on both sides
@@ -202,7 +204,7 @@ export function stepPose(phase: number, length: number, shape: StrideShape, cont
   const distance = length * (1 - support);
   const unload = Math.min(0.17, (2.8 * shape.trail) / distance);
   const sweep = Math.min(0.16, (2.8 * shape.extension) / distance);
-  const trailing = -reach - shape.trail,
+  const trailing = -Math.min(0.59, reach + shape.trail),
     front = reach + shape.extension;
   const forward =
     p <= support
@@ -213,10 +215,10 @@ export function stepPose(phase: number, length: number, shape: StrideShape, cont
           ? curve(front, reach, 0, -distance * sweep, (swing - 1 + sweep) / sweep)
           : mix(trailing, front, smooth((swing - unload) / (1 - sweep - unload)));
   const heel = smooth(swing / shape.recovery) * (1 - smooth((swing - shape.recovery) / (1 - shape.recovery)));
-  const push = smooth((p / support - 0.65) / 0.35) * (1 - smooth(swing / 0.33));
+  const push = smooth((p / support - 0.51) / 0.49) * (1 - smooth(swing / 0.33));
   const toe = smooth(swing / shape.recovery) * (1 - smooth((swing - shape.recovery) / 0.43));
   const land = smooth((swing - 0.76) / 0.21) + 1 - smooth(p / (support * 0.23));
-  const pitch = shape.toe * (toe + 0.38 * push) - (0.145 - 0.11 * shape.run) * land;
+  const pitch = shape.toe * (toe + (0.38 + shape.run * 0.22) * push) - (0.145 - 0.11 * shape.run) * land;
   // Carry the knee ahead before unfolding the shin. Keep the toe clear
   // of the turf until the last part of the recovery.
   const knee = smooth((swing - 0.31) / 0.35) * (1 - smooth((swing - 0.66) / 0.32));
@@ -225,7 +227,14 @@ export function stepPose(phase: number, length: number, shape: StrideShape, cont
   // space. Subtract the runner's travel to get rig coordinates. Both
   // ends match the stance velocity even as the stride shortens.
   const sweepThrough = reach - p * length + length * smooth(swing);
-  return { forward: mix(forward, sweepThrough, control * 0.8), lift, pitch, stance: p < support, swing };
+  return { forward: mix(forward, sweepThrough, control * (0.8 - 0.65 * shape.run)), lift, pitch, stance: p < support, swing };
+}
+
+// The studs stay on their pitch-space anchor until toe-off. A ball
+// contact can guide the swing leg, but must not tow a loaded leg along.
+// Walking has a longer double-support period than running.
+export function swingFreedom(swing: number, run: number) {
+  return smooth(swing / (0.19 + 0.08 * run)) * smooth((1 - swing) / (0.18 + 0.04 * run));
 }
 
 export function soleHeight(pitch: number) {
@@ -261,7 +270,9 @@ export function landingDrop(leg: number, length: number, run: number, angle: num
   const needed = Math.max(0, 0.967 + (leg - 1) * 0.87 - 0.055 - 0.022 * run - ceiling);
   const impact = angle - Math.PI * supportLength(length, run) * 0.5;
   const transfer = mix(-Math.cos(impact * 2), Math.cos(2 * angle - 0.42), run);
-  return needed * (0.62 + 0.38 * transfer);
+  // Absorb the extra reach of a long sprint in the resting knee angle.
+  // Keep the oscillating component small on short legs.
+  return needed - Math.min(0.013, needed * 0.38) * (1 - transfer);
 }
 
 // A staggered idle stance shifts the centre of mass from boot to boot.

@@ -116,3 +116,15 @@ test("a raised arm lifts its collarbone and still points where the pose aimed it
   const rise = rightArm.getWorldPosition(new T.Vector3()).y - joint.y;
   assert.ok(rise > 0.02 && rise < 0.07, `shoulder joint rises ${rise}`);
 });
+
+test("high dives stay extended until the recorded glove impact, then gather for landing", () => {
+  const dive = { kind: "dive", slot: 11, frame: 1, direction: 64, save: "high" } as const;
+  const glove = { kind: "keeper_touch", slot: 11, frame: 6, early_ms: 50, save: "claim" } as const;
+  const at = (viewFrame: number) =>
+    interception({ ...sample([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], viewFrame), tracked: true, moves: [dive, glove] }, [], 11)!;
+  assert.equal(at(5.5).landing, 0);
+  assert.ok(at(5.5).drop < 0);
+  assert.ok(at(7).landing > 0 && at(7).landing < 1);
+  assert.equal(at(9).landing, 1);
+  assert.ok(at(9).drop > 0);
+});

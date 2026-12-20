@@ -1,4 +1,5 @@
 import { playerSurface } from "./playerSurface";
+import { duelLeg, duelPose, saveLimb } from "./duels";
 import { stridePlan } from "./locomotion";
 import { isDive, moveFrame } from "../tracking";
 import * as T from "three";
@@ -14,10 +15,10 @@ import type { AthleteArt } from "./athleteModel";
 import { athleteSurface, type Outfit } from "./athleteSurface";
 import type { KitPattern } from "../../../../components/Kit";
 import { ease, interception, release } from "./motion";
-import { soleHeight, armCycle, stepPose, strideShape, supportLength, landingDrop, restingPose } from "./gait";
+import { soleHeight, armCycle, stepPose, swingFreedom, strideShape, supportLength, landingDrop, restingPose } from "./gait";
 import { swingFor } from "./swingLibrary";
 import { strikePose, techniqueFor, strikeTravel } from "./kicks";
-import { carryPhase, contactWeight, dribblePose, oppositeControl, isControl, touchIntensity } from "./dribble";
+import { closeStride, carryPhase, contactWeight, dribblePose, oppositeControl, isControl, touchIntensity } from "./dribble";
 
 const { sin, cos, PI } = Math;
 const { clamp, lerp } = T.MathUtils;
@@ -205,18 +206,22 @@ export function buildPlayers(
       const plan = stridePlan(f, i, reset ? -1 : strideIndex);
       strideIndex = plan?.sample.index ?? -1;
       const naturalLength = plan?.length ?? 1.16 + speed * 0.331;
-      strideLength = damp(strideLength, lerp(naturalLength, Math.min(naturalLength, 0.85 + 0.36 * speed), control), 11 - 4 * control);
+      const carryingLength = Math.min(naturalLength, 0.85 + 0.36 * speed);
+      const nextLength = onBall ? closeStride(f, i, speed, carryingLength) : carryingLength;
+      strideLength = damp(strideLength, lerp(naturalLength, nextLength, control), 11 - 4 * control);
       // Bound cadence for short-legged and tiring players, especially
       // during a fast change of direction. Advance by actual metres covered.
       const desired = strideLength * profile.scale * profile.stride * movement.rhythm * (1 - 0.08 * fatigue - 0.055 * strain);
-      const length = Math.max(desired * (0.44 + 0.56 * ease(speed / 1.35)), speed / (2.48 - 0.32 * control), 0.52);
+      const length = Math.max(desired * (0.44 + 0.56 * ease(speed / 1.35)), speed / (2.48 - 0.16 * control), 0.52);
       const offset = bootTouch && pos ? (impact.x - x) * sin(pos.angle) - (impact.z - z) * cos(pos.angle) : 0;
       const touchSide = touch?.left !== undefined ? (touch.left ? 1 : -1) : Math.abs(offset) > 0.1 ? Math.sign(offset) : preferred;
       const dribble = bootTouch && pos && isControl(touch) ? dribblePose(f, touch, profile.seed, touchAge, touchSide, speed) : undefined;
       const proximity = dribble?.weight ?? (touch ? contactWeight(f, touch, touchAge, touch === strike?.move ? contactWindow : 0.17) : 0);
       // A control with the other foot may overlap the pass wind-up.
       const kickingSide = strike?.left !== undefined ? (strike.left ? 1 : -1) : touchSide;
-      const challenge = actors.challenges.get(i) ?? 0;
+      const duel = official || keeper ? undefined : duelPose(f, i, preferred, profile.seed);
+      const challenge = duel?.form ? duel.weight : 0;
+      const tumble = duel?.fall ? duel : undefined;
       const throwAge = actors.throws.get(i);
       const throwing = throwAge === undefined ? 0 : ease((throwAge + 0.4) / 0.23) * (1 - ease((throwAge - 0.1) / 0.25));
       const accel = pos ? clamp((pos.ax * pos.vx + pos.ay * pos.vy) / Math.max(1, pos.speed), -6, 6) : 0;
@@ -230,6 +235,11 @@ export function buildPlayers(
       start = damp(start, Math.max(plan?.start ?? 0, stride * ease(effortChange / 6)), 10 - 5 * control);
       const save = keeper ? interception(f, events, i) : undefined;
       const dive = save?.weight ?? 0;
+      const diveSide = (save?.side ?? 1) * (x < f.L / 2 ? 1 : -1);
+      const gloveSide =
+        glove && touch.contact
+          ? Math.sign(f.fy(f.at(touch.frame, 4 + i * 2) / 10) - f.fy(touch.contact[1] / 100)) * (x < f.L / 2 ? 1 : -1) || preferred
+          : preferred;
       const ready = keeper ? ease((24 - Math.hypot(bm - x, bym - z)) / 13) * (1 - dive) : 0;
       const toBall = Math.atan2(bm - x, bym - z);
       let target = plan?.yaw ?? PI / 2 - (pos?.angle ?? (i === 22 ? officials.refAngle : i === 23 ? PI / 2 : -PI / 2));
@@ -260,7 +270,7 @@ export function buildPlayers(
       const angle = phase * 2 * PI;
       gaze = damp(gaze, clamp(wrap(toBall - yaw), -0.86, 0.86), 9);
       const down = Number(pose === "down" || pose === "dive");
-      fall = damp(fall, down, 9);
+      fall = tumble?.grounded ?? damp(fall, down, 9);
       arms = damp(arms, Number(pose === "arms_up" || pose === "jump" || pose === "hands_head"), 10);
       animate(
         time,
@@ -293,7 +303,7 @@ export function buildPlayers(
       lead = damp(
         lead,
         onBall && f.possession.phase === "held" && f.bz < 0.3
-          ? 0.45 * ease((ahead - 0.43) / 0.72) * ease(speed / 4.3) - 0.17 * ease((0.33 - ahead) / 0.36)
+          ? 0.43 * ease((ahead - 0.33) / 0.72) * ease(speed / 4.3) - 0.1 * ease((0.29 - ahead) / 0.36)
           : 0,
         6,
       );
@@ -336,7 +346,14 @@ export function buildPlayers(
         if (move.slot !== i) continue;
         const age = (viewFrame - moveFrame(move, fps)) / fps;
         const clip = clipFor(f, move, speed);
-        const side = move.left === undefined ? kickingSide : move.left ? 1 : -1;
+        const side =
+          (move.kind === "contact" || move.kind === "tackle") && duel
+            ? duel.side
+            : move.left === undefined
+              ? kickingSide
+              : move.left
+                ? 1
+                : -1;
         const weight = move.kind === "tackle" ? profile.tackle : move.kind === "shot" ? profile.power : 1;
         if (clip) {
           // Don't stack a full receiving pose on every short footfall.
@@ -348,7 +365,7 @@ export function buildPlayers(
         if (move.kind !== "keeper_set" && move.save === "spread") block = Math.max(block, 1 - ease(Math.abs(age - 0.08) / 0.36));
         if (move.control === "heavy" || move.kind === "contact") layers.add("regain", age - 0.34, 0.65, side);
         if (isDive(move) && save) {
-          const direction = (save?.side ?? 1) * (x < f.L / 2 ? 1 : -1);
+          const direction = diveSide;
           layers.add((move.save ? move.save === "high" : f.at(move.frame, 2) > 11) ? "highDive" : "lowDive", age - 0.22, 1, direction);
           layers.add("land", age - 0.55, 1, direction);
           layers.add("rise", age - 0.96, 1, direction);
@@ -385,16 +402,17 @@ export function buildPlayers(
         0.047 * drive -
         0.015 * effort -
         0.116 * ready -
-        0.13 * challenge -
+        (duel?.sink ?? 0) -
         (0.03 + (contact?.dip ?? 0)) * kick +
         0.004 * sin(breath * 2 * PI);
       const carryHips =
         profile.hips -
         0.045 -
         0.039 * drive -
-        0.012 * effort -
-        0.023 * plantLoad +
-        shape.bounce * drive * bob * 0.55 -
+        0.022 * effort -
+        0.023 * plantLoad -
+        0.014 * running +
+        shape.bounce * drive * bob * 0.85 -
         clamp(drop, -0.04, 0.1) * 0.32;
       const hips = lerp(baseHips, carryHips, settleBody);
       const rise = header ? clamp(impact.y - 0.12 - (hips + 0.81) * profile.scale, -0.12, 0.65) : jump;
@@ -410,13 +428,14 @@ export function buildPlayers(
         strideZ - sin(yaw) * shift,
       );
       root.rotation.set(
-        fall * 1.38,
+        fall * (tumble?.pitch ?? 1.38),
         yaw +
+          (duel?.twist ?? 0) +
           (dribble?.twist ?? 0) * 0.45 +
           rest.twist * idle -
           swing * 0.092 * profile.swing +
           (contact?.twist ?? 0) * kickingSide * kick * 0.36,
-        (save?.lean ?? 0) * (save?.side ?? 1) * (x < f.L / 2 ? 1 : -1) + rest.roll * idle - 0.03 * swing * profile.swing,
+        (save?.lean ?? 0) * diveSide + (tumble ? tumble.roll * fall : 0) + rest.roll * idle - 0.03 * swing * profile.swing,
         "YXZ",
       );
       spine.rotation.set(
@@ -438,7 +457,13 @@ export function buildPlayers(
           rest.twist * idle * 0.65 +
           0.14 * swing -
           (contact?.twist ?? 0) * kick * kickingSide * 0.38,
-        -reachSide - rest.roll * idle + 0.46 * roll - 0.11 * bank * effort + 0.058 * swing + 0.16 * kick * kickingSide,
+        (duel && !duel.fall ? duel.roll : 0) -
+          reachSide -
+          rest.roll * idle +
+          0.46 * roll -
+          0.11 * bank * effort +
+          0.058 * swing +
+          0.16 * kick * kickingSide,
       );
       chest.rotation.set(
         0.4 * lean + 0.018 * sin(breath * 2 * PI),
@@ -485,9 +510,13 @@ export function buildPlayers(
         const strikeFoot = kickingSide === side;
         const active = touchSide === side;
         const footPose = active ? dribble : otherPose;
-        const blend = footPose?.boot ?? (bootTouch && active ? proximity : 0);
+        const routine = footPose?.move.kind === "carry" && (footPose.move.control === "close" || footPose.move.control === "sprint");
+        const free = routine ? lerp(1, swingFreedom(foot.swing, running), ease((speed - 0.35) / 0.95)) : 1;
+        const blend = footPose ? footPose.boot * free : bootTouch && active ? proximity : 0;
         const reach = foot.forward * reachWeight;
-        const push = challenge * (side === preferred ? 0.35 : -0.12);
+        const step = duel && duelLeg(duel, side);
+        const contest = step && duel ? duel.weight * (1 - kick) * (1 - blend) : 0;
+        const savePose = save && saveLimb(save.style, side === -diveSide, save.landing);
         // The support boot plants for just the weight-bearing part of a
         // strike. At a sprint it must release earlier than on a standing pass.
         const braceAge = strike?.age ?? 0;
@@ -496,23 +525,35 @@ export function buildPlayers(
         const kickReach = strikeFoot ? (contact?.reach ?? 0) : clamp(0.035 - (braceAge * speed) / profile.scale, -0.33, 0.32);
         const legBlend = swingKick + brace;
         const shuffleLift = pivot * 0.075 * sin(PI * foot.swing) ** 2;
-        const lift = split * 0.065 + lerp(foot.lift * drive + shuffleLift, strikeFoot ? (contact?.lift ?? 0) : 0, legBlend);
+        const lift =
+          split * 0.065 +
+          lerp(lerp(foot.lift * drive + shuffleLift, strikeFoot ? (contact?.lift ?? 0) : 0, legBlend), step?.lift ?? 0, contest);
         const touchPitch = footPose?.pitch ?? (touch?.surface === "sole" ? 0 : touch === strike?.move ? (contact?.pitch ?? 0.11) : 0.11);
-        const pitch = lerp(lerp(foot.pitch * drive, strikeFoot ? (contact?.pitch ?? 0) : 0, legBlend), touchPitch, blend);
+        const pitch = lerp(lerp(foot.pitch * drive, strikeFoot ? (contact?.pitch ?? 0) : 0, legBlend), touchPitch, blend) * (1 - contest);
         const width = lerp(0.131, shape.width, drive) + 0.058 * contain + 0.135 * ready + 0.28 * block;
         const arc = side * reach * across * (1 - legBlend);
         const room = Math.max(0.015, width - 0.056);
         // Round the inside step into a shuffle instead of hard-clamping
         // it at the midline, where its sideways velocity would jump.
-        const lateral = side * (width + (contact?.out ?? 0) * swingKick + 0.044 * brace + (arc < 0 ? room * Math.tanh(arc / room) : arc));
-        const travel = lerp(reach * forward - 0.023 + push + side * stagger, kickReach, legBlend);
+        const lateral =
+          side *
+          (width +
+            (step?.wide ?? 0) * contest +
+            (contact?.out ?? 0) * swingKick +
+            0.044 * brace +
+            (arc < 0 ? room * Math.tanh(arc / room) : arc));
+        const travel = lerp(
+          lerp(reach * forward - 0.023 - 0.037 * running + side * stagger, kickReach, legBlend),
+          step?.reach ?? 0,
+          contest,
+        );
         const stance =
           (foot.stance || (drive < 0.09 && pivot < 0.1) || brace > 0.88) &&
           lift < 0.018 &&
           fall < 0.001 &&
           dive < 0.01 &&
           jump < 0.01 &&
-          challenge < 0.1 &&
+          contest < 0.1 &&
           swingKick < 0.04 &&
           (blend === 0 || !!footPose);
         const clearance = soleHeight(pitch);
@@ -550,7 +591,7 @@ export function buildPlayers(
           ankle,
           footGoal,
           pitch,
-          side * (strikeFoot && contact ? contact.turn * swingKick : angleBoot * blend) +
+          side * ((strikeFoot && contact ? contact.turn * swingKick : angleBoot * blend) + (step?.open ?? 0) * contest) +
             turnFoot +
             side * 0.055 * (footPose ? 1 - blend : 1) +
             yaw -
@@ -559,8 +600,15 @@ export function buildPlayers(
         bones[side === 1 ? 21 : 20].rotation.x = -0.66 * Math.max(0, pitch) * (1 - ease(lift / 0.145));
         if (dive > 0 || fall > 0.001) {
           const prone = Math.max(dive, fall);
-          hip.rotation.set(lerp(hip.rotation.x, side * 0.24 - 0.18, prone), 0, lerp(hip.rotation.z, side * 0.09, prone));
-          shin.rotation.x = lerp(shin.rotation.x, 0.24 + 0.16 * side, prone);
+          const tucked = tumble && side === tumble.side;
+          const bend = tumble ? tumble.bend + (tucked ? 0.42 : -0.18) : 0.24 + 0.16 * side;
+          const hipPitch = tumble ? (tumble.kind === "fold" ? -0.82 : -0.34) * bend : side * 0.24 - 0.18;
+          hip.rotation.set(
+            lerp(hip.rotation.x, savePose?.hip ?? hipPitch, prone),
+            0,
+            lerp(hip.rotation.z, side * (savePose?.spread ?? (tucked ? 0.32 : 0.09)), prone),
+          );
+          shin.rotation.x = lerp(shin.rotation.x, savePose?.knee ?? bend, prone);
           ankle.rotation.x = lerp(ankle.rotation.x, 0.56, prone);
         }
         const signal =
@@ -579,7 +627,13 @@ export function buildPlayers(
         const braceArm = strikeFoot ? 0.28 : 1;
         const settle = sin(breath * 2 * PI + side * 0.7) * (1 - drive);
         const liftArm = signal ? 1 : Math.max(throwing, arms * (1 - dive), dive, pose === "dive" ? fall : 0);
-        const spread = signal ? 3.07 : dive > 0.03 ? 2.92 : pose === "hands_head" ? 2.21 : 2.39 + 0.15 * sin(time * 5 + i + side);
+        const spread = signal
+          ? 3.07
+          : dive > 0.03
+            ? (savePose?.arm ?? 2.92)
+            : pose === "hands_head"
+              ? 2.21
+              : 2.39 + 0.15 * sin(time * 5 + i + side);
         shoulder.rotation.set(
           armPitch +
             lerp(
@@ -608,6 +662,20 @@ export function buildPlayers(
           0,
           side * ((pose === "hands_head" && dive < 0.04 ? 1.99 : 0.15) * liftArm - cycle.inward * drive * (1 - liftArm)),
         );
+        if (duel && !duel.fall) {
+          const same = side === duel.side;
+          shoulder.rotation.z += side * (same ? 0.15 : 0.46) * duel.weight;
+          shoulder.rotation.x += (same ? 0.37 : -0.38) * duel.weight;
+          elbow.rotation.x -= (same ? 0.19 : 0.33) * duel.weight;
+        }
+        if (tumble) {
+          // Hands brace the fall before the elbow folds under load.
+          const near = side === -tumble.side;
+          shoulder.rotation.x = lerp(shoulder.rotation.x, (tumble.kind === "fold" ? 0.65 : -1.28) * tumble.brace, fall);
+          shoulder.rotation.z = lerp(shoulder.rotation.z, side * (near ? 0.61 : 0.91), fall);
+          elbow.rotation.x = lerp(elbow.rotation.x, -0.89 + 0.6 * tumble.brace, fall);
+        }
+        if (savePose) elbow.rotation.x = lerp(elbow.rotation.x, savePose.curl, dive);
         if (throwAge !== undefined) {
           const forward = ease((throwAge + 0.17) / 0.29);
           shoulder.rotation.x = lerp(shoulder.rotation.x, -0.55 + 1.3 * forward, throwing);
@@ -615,20 +683,40 @@ export function buildPlayers(
           elbow.rotation.x = lerp(elbow.rotation.x, -0.9 + 0.72 * forward, throwing);
         }
         wrist.rotation.set(-0.075 + cycle.wrist * drive, side * 0.14 * running, side * (0.05 * settle - 0.1 * running));
+        if (tumble && fall > 0) {
+          // Bend the arm into a turf contact. A straight hanging arm
+          // would prop the entire torso up on one wrist after impact.
+          const width = side * 0.23;
+          const front = tumble.kind === "fold" ? -0.35 : 0.32;
+          targetHand.setFromMatrixPosition(shoulder.matrixWorld);
+          targetHand.x += cos(yaw) * width + sin(yaw) * front;
+          targetHand.z += -sin(yaw) * width + cos(yaw) * front;
+          targetHand.y = 0.025;
+          reachHand(shoulder, elbow, wrist, targetHand, side, ease(fall / 0.82));
+        }
         if (glove || holding) {
           const hold = holding
             ? 1
             : caught
               ? ease((touchAge + 0.28) / 0.26) * (1 - ease((touchAge - 0.16) / 0.19))
               : 1 - ease(Math.abs(touchAge) / 0.245);
-          const inset = caught || holding ? 0.126 : 0.025;
-          if (holding) targetHand.set(bm, f.bz + 0.119, bym);
+          // Keep the far arm out for balance on a fingertip diversion
+          // or punch. Both gloves still close on the ball for a catch.
+          const single = holding
+            ? 0
+            : touch?.save === "tip" || touch?.save === "punch"
+              ? 1
+              : touch?.save === "parry"
+                ? ease(dive / 0.72)
+                : 0;
+          const inset = caught || holding ? 0.126 : (1 - single) * 0.025;
+          if (holding || (caught && touchAge >= 0)) targetHand.set(bm, f.bz + 0.119, bym);
           else targetHand.copy(impact);
           targetHand.x += side * cos(yaw) * inset;
           targetHand.z -= side * sin(yaw) * inset;
           const tuck = caught && !holding ? ease(touchAge / 0.25) : 0;
           if (tuck) targetHand.lerp(footGoal.set(side * 0.105, 0.32, 0.27).applyMatrix4(root.matrixWorld), tuck);
-          reachHand(shoulder, elbow, wrist, targetHand, side, hold);
+          reachHand(shoulder, elbow, wrist, targetHand, side, side === gloveSide ? hold : hold * (1 - single));
         }
         shrug(bones[side === 1 ? 19 : 18], shoulder, side);
       }
@@ -636,7 +724,7 @@ export function buildPlayers(
       // during the side roll.
       if (dive > 0 || fall > 0.001) {
         root.updateMatrixWorld(true);
-        let floor = 0;
+        let floor = Math.min(0, soles.setFromMatrixPosition(skull.matrixWorld).y - 0.12);
         for (const { ankle, wrist, shin } of limbs) {
           for (const tip of [-0.04, 0.185]) floor = Math.min(floor, soles.set(0, -0.086, tip).applyMatrix4(ankle.matrixWorld).y);
           floor = Math.min(
