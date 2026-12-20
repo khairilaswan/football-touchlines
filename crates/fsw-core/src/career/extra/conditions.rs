@@ -193,12 +193,10 @@ pub fn pitch_for(world: &World, career: &Career, f: &Fixture, weather: Weather) 
     }
     let tier = world.club(f.home).map(|c| c.tier).unwrap_or(4);
     let usual = facilities::tier_level(Kind::Pitch, tier);
-    let (level, condition) = if f.home == career.club_id && career.facilities.club_id == career.club_id && !career.facilities.items.is_empty() {
-        let p = career.facilities.items.get(&Kind::Pitch);
-        (p.map(|x| x.level).unwrap_or(usual), p.map(|x| x.condition).unwrap_or(75.0))
+    let (level, condition) = if let Some(state) = facilities::pitch_state(career, f.home) {
+        state
     } else {
-        // Other grounds: their division's usual pitch, in a condition that
-        // drifts a little from week to week.
+        // Fallback before facilities have been seeded for this club.
         let week = career.season.year as u64 * 60 + u64::from(f.date.month) * 5 + u64::from(f.date.day) / 7;
         let h = hash_str(&format!("pitch-{}-{week}", f.home)) % 25;
         (usual, 64.0 + h as f32)

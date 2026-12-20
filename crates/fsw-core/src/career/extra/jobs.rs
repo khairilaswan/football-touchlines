@@ -648,6 +648,12 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
         s.club_id = None;
         s.contract = None;
     }
+    if career.extra.clubhouse.naming.is_some() && career.extra.clubhouse.naming_club == 0 {
+        career.extra.clubhouse.naming_club = career.club_id;
+    }
+    if career.commercial.ready && career.commercial.club_id == 0 {
+        career.commercial.club_id = career.club_id;
+    }
     career.club_id = club;
     career.seat.manager = true;
     career.sacked = false;
@@ -658,8 +664,6 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     career.dynamics = Default::default();
     career.academy = Default::default();
     career.board = Default::default();
-    career.facilities = Default::default();
-    career.commercial = Default::default();
     career.recruit = Default::default();
     career.staffing = Default::default();
     career.agenda = Default::default();
@@ -686,8 +690,8 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     crate::career::duties::ensure(world, career);
     crate::career::dynamics::ensure(world, career);
     crate::career::academy::ensure(world, career);
-    crate::career::facilities::ensure(world, career);
-    crate::career::commercial::setup(world, career, pack);
+    crate::career::facilities::switch_club(world, career);
+    crate::career::commercial::switch_club(world, career, pack);
     crate::career::board::new_season(world, career);
     crate::career::board::ensure(world, career);
 }

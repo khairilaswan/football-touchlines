@@ -272,7 +272,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             }
         }
     }
-    if career.seat.at_club() {
+    if career.seat.at_club() && !career.sacked {
         let league_size = tables.get(&old_user_comp).map(|o| o.len()).unwrap_or(0);
         let got = super::commercial::Achieved {
             champion: champions.iter().any(|(_, c)| *c == user),
@@ -283,6 +283,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         };
         super::commercial::season_bonuses(world, career, &got);
     }
+    super::commercial::ai_season_bonuses(world, career, &champions, &promoted, &relegated, &cup_winners, &tables);
     super::news::season_honours(world, career, &champions, &promoted, &relegated);
     career.history.push(SeasonRecord {
         year,

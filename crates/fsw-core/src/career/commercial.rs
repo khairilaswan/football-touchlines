@@ -11,9 +11,11 @@
 //! The owner signs deals and hires the department. In any other club seat
 //! the board does both on its own.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use super::{Career, COMMERCIAL_PER_FAN};
+use super::{news, Career, COMMERCIAL_PER_FAN};
 use crate::date::Date;
 use crate::model::{Appearance, Id, Person, World};
 use crate::pack::Pack;
@@ -259,6 +261,9 @@ pub struct Commercial {
     /// Set once [`setup`] has run for this career.
     #[serde(default)]
     pub ready: bool,
+    /// The club the user's commercial department currently belongs to (0 on legacy saves).
+    #[serde(default)]
+    pub club_id: Id,
     #[serde(default)]
     pub sponsors: Vec<Sponsor>,
     #[serde(default)]
@@ -276,6 +281,9 @@ pub struct Commercial {
     pub past: Vec<SponsorDeal>,
     #[serde(default)]
     pub next_id: u32,
+    /// Active sponsorship deals tracked for AI-controlled clubs across the world.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ai_deals: BTreeMap<Id, Vec<SponsorDeal>>,
 }
 
 impl Commercial {
@@ -366,6 +374,11 @@ pub fn base_weekly(world: &World, club: Id) -> i64 {
     weekly_for_club(world, c)
 }
 
+/// What a year of sponsorship is worth to a club, using precomputed nation scales.
+pub fn pot_with(scales: &super::economy::Scales, club: &crate::model::Club) -> i64 {
+    (weekly_with(scales, club, club.tier) as f64 * 52.0 * SPONSOR_SHARE()) as i64
+}
+
 /// What a year of sponsorship is worth to the club, before any one deal.
 pub fn pot(world: &World, club: Id) -> i64 {
     (base_weekly(world, club) as f64 * 52.0 * SPONSOR_SHARE()) as i64
@@ -396,6 +409,17 @@ pub fn week(world: &World, career: &Career) -> Week {
     let sponsorship = c.deals.iter().filter(|d| d.running(today)).map(|d| d.annual / 52).sum();
     let wages = c.staff.iter().map(|s| s.wage_weekly).sum();
     Week { shop, sponsorship, wages }
+}
+
+/// Weekly commercial breakdown `(shop, sponsorship)` for an AI club with
+/// tracked deals, or `None` if its deals have not been seeded yet.
+pub fn ai_week(scales: &super::economy::Scales, career: &Career, club: &crate::model::Club) -> Option<(i64, i64)> {
+    let deals = career.commercial.ai_deals.get(&club.id)?;
+    let base = weekly_with(scales, club, club.tier);
+    let shop = (base as f64 * (1.0 - SPONSOR_SHARE())).round() as i64;
+    let today = career.date;
+    let sponsorship = deals.iter().filter(|d| d.running(today)).map(|d| d.annual / 52).sum();
+    Some((shop, sponsorship))
 }
 
 /// Weekly wages of the department (for the wage bill on the club screen).
@@ -464,9 +488,8 @@ fn suitable(c: &Commercial, tier: u8, slot: Slot) -> Vec<u32> {
         .collect()
 }
 
-/// Bonuses a sponsor attaches, from what the club could plausibly achieve.
-fn bonuses_for(world: &World, career: &Career, annual: i64, rng: &mut Rng) -> Vec<Bonus> {
-    let club = career.club_id;
+/// Bonuses a sponsor attaches for a specific club, from what it could plausibly achieve.
+fn bonuses_for_club(world: &World, career: &Career, club: Id, annual: i64, rng: &mut Rng) -> Vec<Bonus> {
     let tier = tier_of(world, club);
     let expected = career.clubs.get(&club).map(|c| c.expected_position).unwrap_or(10);
     let size = world.club(club).and_then(|c| career.season.leagues.get(&c.competition_id)).map(|v| v.len()).unwrap_or(24) as u8;
@@ -501,40 +524,91 @@ fn bonuses_for(world: &World, career: &Career, annual: i64, rng: &mut Rng) -> Ve
         .collect()
 }
 
+/// Bonuses a sponsor attaches, from what the club could plausibly achieve.
+fn bonuses_for(world: &World, career: &Career, annual: i64, rng: &mut Rng) -> Vec<Bonus> {
+    bonuses_for_club(world, career, career.club_id, annual, rng)
+}
+
 fn round_money(v: f64) -> i64 {
     crate::worldgen::round_money(v)
+}
+
+fn active_user_club(career: &Career) -> Option<Id> {
+    if career.seat.at_club() && !career.sacked {
+        Some(career.club_id)
+    } else {
+        None
+    }
+}
+
+/// Archives the current user club's running deals into `ai_deals` so they
+/// continue ticking and renewing under AI control.
+fn archive_user_deals_to_ai(career: &mut Career) {
+    let old = if career.commercial.club_id != 0 { career.commercial.club_id } else { career.club_id };
+    if old == 0 || !career.commercial.ready {
+        return;
+    }
+    let today = career.date;
+    let live: Vec<SponsorDeal> = std::mem::take(&mut career.commercial.deals).into_iter().filter(|d| d.ends >= today).collect();
+    if !live.is_empty() {
+        career.commercial.ai_deals.insert(old, live);
+    }
+    career.commercial.ready = false;
+    career.commercial.club_id = 0;
+}
+
+/// Removes any active `Slot::StadiumNaming` deal for an AI club when an
+/// explicit stadium renaming deal is signed via `clubhouse`, avoiding double-counting.
+pub fn remove_ai_naming_slot(career: &mut Career, club: Id) {
+    if let Some(deals) = career.commercial.ai_deals.get_mut(&club) {
+        deals.retain(|d| d.slot != Slot::StadiumNaming);
+    }
 }
 
 /// Sets up the department for a career: invented sponsors, the deals already
 /// in place and the staff already employed. Safe to call more than once.
 pub fn setup(world: &World, career: &mut Career, pack: &Pack) {
-    if career.commercial.ready {
+    let club = career.club_id;
+    if career.commercial.ready && (career.commercial.club_id == 0 || career.commercial.club_id == club) {
+        career.commercial.club_id = club;
         return;
     }
-    let club = career.club_id;
+    if career.commercial.ready && career.commercial.club_id != 0 && career.commercial.club_id != club {
+        archive_user_deals_to_ai(career);
+    }
     // Staff are drawn from the club's own nation.
     let pack = pack.for_nation(world.club_nation(club));
     let tier = tier_of(world, club);
     let today = career.date;
     let mut rng = Rng::new(career.seed).fork("commercial-setup");
-    let mut c = Commercial { sponsors: super::brands::catalogue(), ..Commercial::default() };
-    c.next_id = 1000;
-    let pot = pot(world, club) as f64;
-    // Deals in place end over the next three summers, two each summer, so
-    // the club is always renewing something.
-    let mut lengths: Vec<u8> = vec![1, 1, 2, 2, 3, 3];
-    rng.shuffle(&mut lengths);
-    for (i, slot) in Slot::ALL.into_iter().enumerate() {
-        let choices = suitable(&c, tier, slot);
-        if choices.is_empty() {
-            continue;
+    let sponsors = if career.commercial.sponsors.is_empty() {
+        super::brands::catalogue()
+    } else {
+        std::mem::take(&mut career.commercial.sponsors)
+    };
+    let mut ai_deals = std::mem::take(&mut career.commercial.ai_deals);
+    let next_id = career.commercial.next_id.max(1000);
+    let mut c = Commercial { club_id: club, sponsors, next_id, ..Commercial::default() };
+    if let Some(carried) = ai_deals.remove(&club).filter(|v| !v.is_empty()) {
+        c.deals = carried.into_iter().filter(|d| d.ends >= today).collect();
+    } else {
+        let pot = pot(world, club) as f64;
+        // Deals in place end over the next three summers, two each summer, so
+        // the club is always renewing something.
+        let mut lengths: Vec<u8> = vec![1, 1, 2, 2, 3, 3];
+        rng.shuffle(&mut lengths);
+        for (i, slot) in Slot::ALL.into_iter().enumerate() {
+            let choices = suitable(&c, tier, slot);
+            if choices.is_empty() {
+                continue;
+            }
+            let sponsor_id = *rng.pick(&choices);
+            let annual = round_money(pot * slot.share() * rng.uniform(0.92, 1.08));
+            let years = lengths[i];
+            let starts = Date::new(season_of(today), 7, 1).min(today);
+            let id = c.id();
+            c.deals.push(SponsorDeal { id, slot, sponsor_id, annual, starts, ends: end_of(starts, years), bonuses: Vec::new(), bonus_paid: 0 });
         }
-        let sponsor_id = *rng.pick(&choices);
-        let annual = round_money(pot * slot.share() * rng.uniform(0.92, 1.08));
-        let years = lengths[i];
-        let starts = Date::new(season_of(today), 7, 1).min(today);
-        let id = c.id();
-        c.deals.push(SponsorDeal { id, slot, sponsor_id, annual, starts, ends: end_of(starts, years), bonuses: Vec::new(), bonus_paid: 0 });
     }
     for role in CommercialRole::ALL {
         let id = c.id();
@@ -542,9 +616,24 @@ pub fn setup(world: &World, career: &mut Career, pack: &Pack) {
         s.contract_until = Some(end_of(today, rng.range_u32(1, 3) as u8));
         c.staff.push(s);
     }
+    c.ai_deals = ai_deals;
     c.ready = true;
     career.commercial = c;
     refresh_candidates(career, tier, pack);
+}
+
+/// Moves the commercial department to the newly joined club, archiving the
+/// outgoing club's deals into AI tracking, preserving the brand catalogue and
+/// world AI deals, and promoting the new club's running AI deals.
+pub fn switch_club(world: &World, career: &mut Career, pack: &Pack) {
+    if career.commercial.ready {
+        archive_user_deals_to_ai(career);
+    }
+    let sponsors = std::mem::take(&mut career.commercial.sponsors);
+    let ai_deals = std::mem::take(&mut career.commercial.ai_deals);
+    let next_id = career.commercial.next_id.max(1000);
+    career.commercial = Commercial { sponsors, ai_deals, next_id, ..Commercial::default() };
+    setup(world, career, pack);
 }
 
 /// New people looking for work in commercial jobs (monthly).
@@ -631,87 +720,272 @@ fn make_offer(world: &World, career: &mut Career, slot: Slot, rng: &mut Rng) -> 
 }
 
 /// Daily upkeep: deals that end, offers that lapse, new offers, contracts,
-/// and (when the player is not the owner) the board's decisions.
+/// (when the player is not the owner) the board's decisions, and AI club
+/// commercial portfolios across the world.
 pub fn daily(world: &World, career: &mut Career, pack: &Pack) {
-    if !career.commercial.ready {
-        setup(world, career, pack);
-    }
-    let pack = pack.for_nation(world.club_nation(career.club_id));
     let today = career.date;
-    let tier = tier_of(world, career.club_id);
-
-    // Deals that ended yesterday.
-    let (ended, live): (Vec<SponsorDeal>, Vec<SponsorDeal>) = std::mem::take(&mut career.commercial.deals).into_iter().partition(|d| d.ends < today);
-    career.commercial.deals = live;
-    for d in ended {
-        let name = career.commercial.sponsor_name(d.sponsor_id);
-        let follows = career.commercial.deals.iter().any(|x| x.slot == d.slot);
-        if !follows {
-            career.message(
-                "Commercial department",
-                &format!("{} deal has ended", d.slot.title()),
-                format!("{name}'s deal as {} has run out and nobody is signed to replace them yet.", d.slot.title().to_lowercase()),
-            );
+    if active_user_club(career).is_some() {
+        if !career.commercial.ready || (career.commercial.club_id != 0 && career.commercial.club_id != career.club_id) {
+            setup(world, career, pack);
+        } else if career.commercial.club_id == 0 {
+            career.commercial.club_id = career.club_id;
         }
-        career.commercial.past.push(d);
-    }
+        let pack = pack.for_nation(world.club_nation(career.club_id));
+        let tier = tier_of(world, career.club_id);
 
-    // Offers that lapsed, or whose slot is now covered.
-    let covered: Vec<Slot> = Slot::ALL.iter().copied().filter(|s| !career.commercial.needs(*s, today)).collect();
-    career.commercial.offers.retain(|o| o.expires >= today && !covered.contains(&o.slot));
-
-    // New offers on Mondays for slots that need a sponsor.
-    if today.weekday() == 0 {
-        let mut rng = Rng::new(career.seed ^ hash_str(&format!("sponsor-offers-{today}")));
-        let network = career.commercial.head(CommercialRole::PartnershipsManager).map(|s| f64::from(s.network));
-        let chance = network.map(|n| 0.25 + 0.45 * n / 100.0).unwrap_or(0.15);
-        for slot in Slot::ALL {
-            let open = career.commercial.offers.iter().filter(|o| o.slot == slot).count();
-            if career.commercial.needs(slot, today) && open < OFFERS_PER_SLOT() && rng.chance(chance) {
-                make_offer(world, career, slot, &mut rng);
-            }
-        }
-    }
-
-    // Staff contracts.
-    let leaving: Vec<u32> = career.commercial.staff.iter().filter(|s| s.contract_until.is_some_and(|d| d < today)).map(|s| s.id).collect();
-    for id in leaving {
-        if career.seat.owner {
-            if let Some(s) = career.commercial.staff.iter().find(|s| s.id == id) {
-                let body = format!("{}'s contract as {} has ended and they have left the club.", s.person.full_name(), s.role.title().to_lowercase());
-                career.message("Commercial department", "Contract ended", body);
-            }
-            career.commercial.staff.retain(|s| s.id != id);
-        } else if let Some(s) = career.commercial.staff.iter_mut().find(|s| s.id == id) {
-            // The board keeps its people.
-            s.contract_until = Some(end_of(today, 2));
-        }
-    }
-    if career.seat.owner {
-        let due: Vec<(String, String)> = career
-            .commercial
-            .staff
-            .iter()
-            .filter_map(|s| s.contract_until.filter(|d| today.days_until(*d) == 30).map(|d| (s, d)))
-            .map(|(s, d)| {
-                let body = format!(
-                    "{}'s contract as {} ends on {d}. Offer an extension from Club > Commercial staff, or they will leave.",
-                    s.person.full_name(),
-                    s.role.title().to_lowercase()
+        // Deals that ended yesterday.
+        let (ended, live): (Vec<SponsorDeal>, Vec<SponsorDeal>) = std::mem::take(&mut career.commercial.deals).into_iter().partition(|d| d.ends < today);
+        career.commercial.deals = live;
+        for d in ended {
+            let name = career.commercial.sponsor_name(d.sponsor_id);
+            let follows = career.commercial.deals.iter().any(|x| x.slot == d.slot);
+            if !follows {
+                career.message(
+                    "Commercial department",
+                    &format!("{} deal has ended", d.slot.title()),
+                    format!("{name}'s deal as {} has run out and nobody is signed to replace them yet.", d.slot.title().to_lowercase()),
                 );
-                (format!("{} contract ending", s.role.title()), body)
-            })
+            }
+            career.commercial.past.push(d);
+        }
+
+        // Offers that lapsed, or whose slot is now covered (including an active clubhouse stadium naming contract).
+        let clubhouse_named = career.extra.clubhouse.naming.is_some();
+        let covered: Vec<Slot> = Slot::ALL
+            .iter()
+            .copied()
+            .filter(|s| !career.commercial.needs(*s, today) || (*s == Slot::StadiumNaming && clubhouse_named))
             .collect();
-        for (subject, body) in due {
-            career.message("Commercial department", &subject, body);
+        career.commercial.offers.retain(|o| o.expires >= today && !covered.contains(&o.slot));
+
+        // New offers on Mondays for slots that need a sponsor.
+        if today.weekday() == 0 {
+            let mut rng = Rng::new(career.seed ^ hash_str(&format!("sponsor-offers-{today}")));
+            let network = career.commercial.head(CommercialRole::PartnershipsManager).map(|s| f64::from(s.network));
+            let chance = network.map(|n| 0.25 + 0.45 * n / 100.0).unwrap_or(0.15);
+            for slot in Slot::ALL {
+                if slot == Slot::StadiumNaming && clubhouse_named {
+                    continue;
+                }
+                let open = career.commercial.offers.iter().filter(|o| o.slot == slot).count();
+                if career.commercial.needs(slot, today) && open < OFFERS_PER_SLOT() && rng.chance(chance) {
+                    make_offer(world, career, slot, &mut rng);
+                }
+            }
+        }
+
+        // Staff contracts.
+        let leaving: Vec<u32> = career.commercial.staff.iter().filter(|s| s.contract_until.is_some_and(|d| d < today)).map(|s| s.id).collect();
+        for id in leaving {
+            if career.seat.owner {
+                if let Some(s) = career.commercial.staff.iter().find(|s| s.id == id) {
+                    let body = format!("{}'s contract as {} has ended and they have left the club.", s.person.full_name(), s.role.title().to_lowercase());
+                    career.message("Commercial department", "Contract ended", body);
+                }
+                career.commercial.staff.retain(|s| s.id != id);
+            } else if let Some(s) = career.commercial.staff.iter_mut().find(|s| s.id == id) {
+                // The board keeps its people.
+                s.contract_until = Some(end_of(today, 2));
+            }
+        }
+        if career.seat.owner {
+            let due: Vec<(String, String)> = career
+                .commercial
+                .staff
+                .iter()
+                .filter_map(|s| s.contract_until.filter(|d| today.days_until(*d) == 30).map(|d| (s, d)))
+                .map(|(s, d)| {
+                    let body = format!(
+                        "{}'s contract as {} ends on {d}. Offer an extension from Club > Commercial staff, or they will leave.",
+                        s.person.full_name(),
+                        s.role.title().to_lowercase()
+                    );
+                    (format!("{} contract ending", s.role.title()), body)
+                })
+                .collect();
+            for (subject, body) in due {
+                career.message("Commercial department", &subject, body);
+            }
+        }
+
+        if today.day == 1 {
+            refresh_candidates(career, tier, pack);
+        }
+        if !career.seat.owner && today.weekday() == 0 {
+            board_decides(world, career);
         }
     }
 
-    if today.day == 1 {
-        refresh_candidates(career, tier, pack);
+    daily_ai(world, career);
+}
+
+const CORE_SLOTS: [Slot; 5] = [Slot::ShirtFront, Slot::KitSupplier, Slot::ShirtSleeve, Slot::TrainingWear, Slot::OfficialPartner];
+
+fn ai_club_wants_naming_slot(world: &World, career: &Career, club: Id) -> bool {
+    if career.extra.clubhouse.ai_naming.contains_key(&club) {
+        return false;
     }
-    if !career.seat.owner && career.seat.at_club() && today.weekday() == 0 {
-        board_decides(world, career);
+    sells_naming(world, career, club)
+}
+
+fn pick_ai_sponsor(sponsors: &[Sponsor], tier: u8, fan_base: u32, rep: u8, slot: Slot, used: &[u32], rng: &mut Rng) -> Option<(u32, SponsorSize)> {
+    let mut choices: Vec<&Sponsor> = sponsors
+        .iter()
+        .filter(|s| !s.deleted && s.size.suits(tier) && fits_slot(s, slot) && !used.contains(&s.id))
+        .collect();
+    if choices.is_empty() {
+        choices = sponsors.iter().filter(|s| !s.deleted && fits_slot(s, slot) && !used.contains(&s.id)).collect();
+    }
+    if choices.is_empty() {
+        return None;
+    }
+    choices.sort_by(|a, b| b.size.cmp(&a.size).then(a.id.cmp(&b.id)));
+    let profile = ((f64::from(fan_base) / 60_000.0).min(1.0) * 0.55 + (f64::from(rep) / 100.0) * 0.45).clamp(0.0, 1.0);
+    let reach = (1.0 - profile * 0.66).max(0.34);
+    let n = ((choices.len() as f64 * reach).ceil() as usize).clamp(1, choices.len());
+    let pick = rng.range_u32(0, (n - 1) as u32) as usize;
+    Some((choices[pick].id, choices[pick].size))
+}
+
+/// Ensures an AI club has a full set of real sponsorship deals seeded at
+/// baseline commercial value.
+pub fn ensure_ai_club(world: &World, career: &mut Career, scales: &super::economy::Scales, club: Id) {
+    if active_user_club(career) == Some(club) || career.commercial.ai_deals.contains_key(&club) {
+        return;
+    }
+    ensure_companies(career);
+    let Some(c) = world.club(club) else { return };
+    let today = career.date;
+    let tier = c.tier;
+    let fan_base = c.fan_base;
+    let rep = c.reputation;
+    let club_pot = pot_with(scales, c) as f64;
+    let has_naming = ai_club_wants_naming_slot(world, career, club);
+    let share_boost = if has_naming { 1.0 } else { 1.08 };
+    let mut rng = Rng::new(career.seed).fork(&format!("ai-commercial-{club}"));
+    let mut lengths: Vec<u8> = vec![1, 1, 2, 2, 3, 3];
+    rng.shuffle(&mut lengths);
+    let starts = Date::new(season_of(today), 7, 1).min(today);
+    let mut deals = Vec::with_capacity(if has_naming { 6 } else { 5 });
+    let mut used = Vec::with_capacity(6);
+    for (i, slot) in Slot::ALL.into_iter().enumerate() {
+        if slot == Slot::StadiumNaming && !has_naming {
+            continue;
+        }
+        let Some((sponsor_id, _)) = pick_ai_sponsor(&career.commercial.sponsors, tier, fan_base, rep, slot, &used, &mut rng) else {
+            continue;
+        };
+        used.push(sponsor_id);
+        let annual = round_money((club_pot * slot.share() * share_boost * rng.uniform(0.94, 1.06)).max(1_000.0));
+        let years = lengths[i];
+        let bonuses = bonuses_for_club(world, career, club, annual, &mut rng);
+        let id = career.commercial.id();
+        deals.push(SponsorDeal { id, slot, sponsor_id, annual, starts, ends: end_of(starts, years), bonuses, bonus_paid: 0 });
+    }
+    career.commercial.ai_deals.insert(club, deals);
+}
+
+/// Seeds AI clubs' commercial portfolios and handles expiries and dynamic
+/// renewals across the football world.
+fn daily_ai(world: &World, career: &mut Career) {
+    ensure_companies(career);
+    let user = active_user_club(career);
+    if user.is_none() && career.commercial.ready && !career.commercial.deals.is_empty() {
+        archive_user_deals_to_ai(career);
+    }
+    let today = career.date;
+    let needs_seed = world.clubs.iter().any(|c| Some(c.id) != user && !career.commercial.ai_deals.contains_key(&c.id));
+    let is_renewal_day = today.weekday() == 0 || (today.month == 7 && today.day == 1);
+    if !needs_seed && !is_renewal_day {
+        return;
+    }
+
+    let scales = super::economy::Scales::new(world);
+    let club_ids: Vec<Id> = world.clubs.iter().map(|c| c.id).filter(|&id| Some(id) != user).collect();
+    if needs_seed {
+        for &club in &club_ids {
+            ensure_ai_club(world, career, &scales, club);
+        }
+    }
+    if !is_renewal_day {
+        return;
+    }
+
+    let user_comp = world.club(career.club_id).map(|c| c.competition_id);
+    let mut news_posted = 0usize;
+
+    for club in club_ids {
+        let Some(c) = world.club(club) else { continue };
+        let tier = c.tier;
+        let fan_base = c.fan_base;
+        let rep = c.reputation;
+        let comp = c.competition_id;
+        let cname = c.name.clone();
+        let owner_id = c.owner_id;
+        let club_pot = pot_with(&scales, c) as f64;
+        let has_naming = ai_club_wants_naming_slot(world, career, club);
+
+        // Expire finished deals and drop StadiumNaming if clubhouse took over the ground's name.
+        if let Some(deals) = career.commercial.ai_deals.get_mut(&club) {
+            deals.retain(|d| d.ends >= today && (d.slot != Slot::StadiumNaming || has_naming));
+        }
+
+        let needed_slots: Vec<Slot> = {
+            let deals = career.commercial.ai_deals.get(&club);
+            let mut missing = Vec::new();
+            for slot in CORE_SLOTS {
+                if !deals.is_some_and(|v| v.iter().any(|d| d.slot == slot && d.ends >= today)) {
+                    missing.push(slot);
+                }
+            }
+            if has_naming && !deals.is_some_and(|v| v.iter().any(|d| d.slot == Slot::StadiumNaming && d.ends >= today)) {
+                missing.push(Slot::StadiumNaming);
+            }
+            missing
+        };
+        if needed_slots.is_empty() {
+            continue;
+        }
+
+        let form = career.clubs.get(&club).map(|cs| (f64::from(cs.board_confidence) - 55.0) / 400.0).unwrap_or(0.0).clamp(-0.1, 0.1);
+        let ambition = world.owner(owner_id).map(|o| o.personality.ambition).unwrap_or(50);
+        let ambition_mult = if ambition >= 70 { 1.04 } else { 1.0 };
+        let stress_mult = if super::extra::fairplay::club_embargo(career, club).is_some() { 0.92 } else { 1.0 };
+        let share_boost = if has_naming { 1.0 } else { 1.08 };
+
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("ai-sponsor-renew-{club}-{today}")));
+        let mut used: Vec<u32> = career.commercial.ai_deals.get(&club).map(|v| v.iter().map(|d| d.sponsor_id).collect()).unwrap_or_default();
+
+        for slot in needed_slots {
+            let Some((sponsor_id, size)) = pick_ai_sponsor(&career.commercial.sponsors, tier, fan_base, rep, slot, &used, &mut rng) else {
+                continue;
+            };
+            used.push(sponsor_id);
+            let price = club_pot * slot.share() * share_boost * size.value() * (1.0 + form) * ambition_mult * stress_mult * rng.uniform(0.90, 1.10);
+            let annual = round_money(price.max(1_000.0));
+            let years = rng.range_u32(1, if slot == Slot::StadiumNaming { 5 } else { 3 }) as u8;
+            let bonuses = bonuses_for_club(world, career, club, annual, &mut rng);
+            let id = career.commercial.id();
+            let ends = end_of(today, years);
+            let deal = SponsorDeal { id, slot, sponsor_id, annual, starts: today, ends, bonuses, bonus_paid: 0 };
+            let sponsor_name = career.commercial.sponsor_name(sponsor_id);
+            career.commercial.ai_deals.entry(club).or_default().push(deal);
+
+            let same_league = Some(comp) == user_comp;
+            if news_posted < 3
+                && matches!(slot, Slot::ShirtFront | Slot::KitSupplier | Slot::StadiumNaming)
+                && (same_league || (tier == 1 && (rep >= 75 || slot == Slot::StadiumNaming)))
+            {
+                let headline = format!("{cname} agree {} deal with {sponsor_name}", slot.title().to_lowercase());
+                let body = format!(
+                    "{cname} have signed {sponsor_name} as their {} until {ends} in a deal worth {} a year.",
+                    slot.title().to_lowercase(),
+                    super::market::money(annual)
+                );
+                news::statement(career, news::Category::Club, club, headline, body, if same_league { 3 } else { 2 });
+                news_posted += 1;
+            }
+        }
     }
 }
 
@@ -954,6 +1228,75 @@ pub fn season_bonuses(world: &mut World, career: &mut Career, got: &Achieved) {
     }
 }
 
+/// Pays performance bonuses on AI clubs' active sponsorship deals at season end.
+pub fn ai_season_bonuses(
+    world: &mut World,
+    career: &mut Career,
+    champions: &[(Id, Id)],
+    promoted: &[Id],
+    relegated: &[Id],
+    cup_winners: &[(Id, Id)],
+    tables: &BTreeMap<Id, Vec<Id>>,
+) {
+    let year = career.season.year;
+    let today = career.date;
+    let season_start = Date::new(year, 8, 1);
+    let user = active_user_club(career);
+    if user.is_none() && career.commercial.ready && !career.commercial.deals.is_empty() {
+        archive_user_deals_to_ai(career);
+    }
+
+    // Map each club to (position, league_size) from final tables.
+    let mut pos_map: BTreeMap<Id, (usize, usize)> = BTreeMap::new();
+    for order in tables.values() {
+        let len = order.len();
+        for (i, &club) in order.iter().enumerate() {
+            pos_map.insert(club, (i + 1, len));
+        }
+    }
+
+    let club_ids: Vec<Id> = career.commercial.ai_deals.keys().copied().filter(|&id| Some(id) != user).collect();
+    for club in club_ids {
+        let (pos, len) = pos_map.get(&club).copied().unwrap_or((0, 0));
+        let got = Achieved {
+            champion: champions.iter().any(|(_, c)| *c == club),
+            promoted: promoted.contains(&club),
+            relegated: relegated.contains(&club),
+            top_half: pos > 0 && pos * 2 <= len,
+            cups_won: cup_winners.iter().filter(|(_, w)| *w == club).count(),
+        };
+        let mut total = 0i64;
+        if let Some(deals) = career.commercial.ai_deals.get_mut(&club) {
+            for d in deals.iter_mut() {
+                if d.starts > today || d.ends < season_start {
+                    continue;
+                }
+                for b in &d.bonuses {
+                    let earned = match b.kind {
+                        BonusKind::Title => got.champion,
+                        BonusKind::Promotion => got.promoted,
+                        BonusKind::CupWin => got.cups_won > 0,
+                        BonusKind::TopHalf => got.top_half,
+                        BonusKind::Survival => !got.relegated,
+                    };
+                    if earned {
+                        d.bonus_paid += b.amount;
+                        total += b.amount;
+                    }
+                }
+            }
+        }
+        if total > 0 {
+            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+                c.finances.balance += total;
+            }
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.ledger.sponsorship += total;
+            }
+        }
+    }
+}
+
 /// Kit makers only make kits (and training wear); everyone else takes the
 /// other slots.
 fn fits_slot(s: &Sponsor, slot: Slot) -> bool {
@@ -967,15 +1310,33 @@ fn fits_slot(s: &Sponsor, slot: Slot) -> bool {
 
 // ---------------------------------------------------------------- other clubs
 
-/// Who sponsors a club in a slot on a day. The career's club has real deals;
-/// every other club gets a fixed draw per club, slot and spell of two to
-/// four seasons from the same companies, so its sponsors stay put for a few
-/// years and then change. Other clubs' money is not touched: they still earn
-/// from the weekly formula.
+/// Who sponsors a club in a slot on a day. Both the career's club and seeded
+/// AI clubs use their real active deals; before seeding, other clubs fall back
+/// to a fixed deterministic draw from the same companies.
 pub fn sponsor_of(world: &World, career: &Career, club: Id, slot: Slot, today: Date) -> Option<u32> {
     let c = &career.commercial;
-    if club == career.club_id && c.ready {
-        return c.current(slot, today).map(|d| d.sponsor_id);
+    if active_user_club(career) == Some(club) && c.ready {
+        if let Some(d) = c.current(slot, today) {
+            return Some(d.sponsor_id);
+        }
+        if slot == Slot::StadiumNaming {
+            if let Some(n) = career.extra.clubhouse.naming.as_ref() {
+                if let Some(s) = c.sponsors.iter().find(|s| !s.deleted && s.name == n.sponsor) {
+                    return Some(s.id);
+                }
+            }
+        }
+        return None;
+    }
+    if slot == Slot::StadiumNaming {
+        if let Some(n) = career.extra.clubhouse.ai_naming.get(&club) {
+            if let Some(s) = c.sponsors.iter().find(|s| !s.deleted && s.name == n.sponsor) {
+                return Some(s.id);
+            }
+        }
+    }
+    if let Some(deals) = c.ai_deals.get(&club) {
+        return deals.iter().find(|d| d.slot == slot && d.running(today)).map(|d| d.sponsor_id);
     }
     let tier = tier_of(world, club);
     if slot == Slot::StadiumNaming && !sells_naming(world, career, club) {
@@ -1074,6 +1435,9 @@ pub fn ensure_companies(career: &mut Career) {
     if career.commercial.sponsors.is_empty() {
         career.commercial.sponsors = super::brands::catalogue();
     }
+    if career.commercial.next_id < 1000 {
+        career.commercial.next_id = 1000;
+    }
 }
 
 /// Every company in the career, with the clubs each one sponsors.
@@ -1088,6 +1452,7 @@ pub fn companies(world: &World, career: &Career) -> Companies {
         }
     }
     let c = &career.commercial;
+    let user_active = active_user_club(career).is_some();
     let mut companies: Vec<CompanyView> = c
         .sponsors
         .iter()
@@ -1095,7 +1460,11 @@ pub fn companies(world: &World, career: &Career) -> Companies {
         .map(|s| {
             let mut clubs = by.remove(&s.id).unwrap_or_default();
             clubs.sort_by(|a, b| a.slot.cmp(&b.slot).then(a.club.cmp(&b.club)));
-            let yours = c.deals.iter().filter(|d| d.sponsor_id == s.id && d.ends >= today).map(|d| format!("{} until {}", d.slot.title(), d.ends)).collect();
+            let yours = if user_active {
+                c.deals.iter().filter(|d| d.sponsor_id == s.id && d.ends >= today).map(|d| format!("{} until {}", d.slot.title(), d.ends)).collect()
+            } else {
+                Vec::new()
+            };
             CompanyView { sponsor: s.clone(), stars: s.size.stars(), size_title: s.size.title().into(), kit_maker: s.industry == "Sportswear", clubs, yours }
         })
         .collect();
@@ -1152,6 +1521,9 @@ pub fn company_act(world: &World, career: &mut Career, action: CompanyAction) ->
             c.offers.retain(|o| o.sponsor_id != id);
             let (gone, keep): (Vec<SponsorDeal>, Vec<SponsorDeal>) = std::mem::take(&mut c.deals).into_iter().partition(|d| d.sponsor_id == id);
             c.deals = keep;
+            for deals in c.ai_deals.values_mut() {
+                deals.retain(|d| d.sponsor_id != id);
+            }
             let mut ended = Vec::new();
             for mut d in gone {
                 if d.starts <= today {
@@ -1287,7 +1659,7 @@ pub fn view(world: &World, career: &Career) -> CommercialView {
                         }
                     })
                     .collect(),
-                needs_sponsor: c.needs(slot, today),
+                needs_sponsor: c.needs(slot, today) && !(slot == Slot::StadiumNaming && career.extra.clubhouse.naming.is_some()),
                 typical,
             }
         })

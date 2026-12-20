@@ -212,6 +212,12 @@ pub struct TakeoverOutcome {
 pub struct ClubHouse {
     #[serde(default)]
     pub naming: Option<Naming>,
+    /// Club that `naming` belongs to (0 on legacy saves before backfill).
+    #[serde(default)]
+    pub naming_club: Id,
+    /// Active stadium naming-rights deals at AI-controlled clubs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ai_naming: BTreeMap<Id, Naming>,
     #[serde(default)]
     pub affiliates: Vec<Affiliate>,
     #[serde(default)]
@@ -329,15 +335,160 @@ pub fn shift_budget(world: &mut World, career: &mut Career, to_wages: bool, amou
 
 // ------------------------------------------------------------ naming rights
 
-fn naming_offer(world: &World, career: &Career) -> (String, i64) {
-    let club = career.club_id;
+fn naming_yearly_for(world: &World, club: Id) -> i64 {
     let t = tier_of(world, club);
     let cap = world.club(club).and_then(|c| world.stadium(c.stadium_id)).map(|s| i64::from(s.capacity)).unwrap_or(5_000);
     let per_seat = [45, 18, 8, 4, 2][t];
     let rep = i64::from(world.club(club).map(|c| c.reputation).unwrap_or(40));
-    let yearly = market::round_fee((cap * per_seat * (50 + rep) / 100) as f64);
+    market::round_fee((cap * per_seat * (50 + rep) / 100) as f64)
+}
+
+fn naming_offer(world: &World, career: &Career) -> (String, i64) {
+    let club = career.club_id;
+    let yearly = naming_yearly_for(world, club);
     let k = (hash_str(&format!("naming-{club}-{}", career.season.year)) % SPONSORS.len() as u64) as usize;
     (SPONSORS[k].to_string(), yearly)
+}
+
+fn ai_naming_sponsor(world: &World, career: &Career, club: Id) -> String {
+    let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
+    let shirt_sponsor = crate::career::commercial::sponsor_of(world, career, club, crate::career::commercial::Slot::ShirtFront, career.date);
+    let mut pool: Vec<&str> = career
+        .commercial
+        .sponsors
+        .iter()
+        .filter(|s| !s.deleted && s.industry != "Sportswear" && Some(s.id) != shirt_sponsor)
+        .filter(|s| match s.size {
+            crate::career::commercial::SponsorSize::Global => tier <= 1,
+            crate::career::commercial::SponsorSize::National => tier <= 2,
+            crate::career::commercial::SponsorSize::Regional => (1..=4).contains(&tier),
+            crate::career::commercial::SponsorSize::Local => tier >= 2,
+        })
+        .map(|s| s.name.as_str())
+        .collect();
+    if !pool.is_empty() {
+        pool.sort();
+        let k = (hash_str(&format!("{}-ai-naming-brand-{club}-{}", career.seed, career.season.year)) % pool.len() as u64) as usize;
+        return pool[k].to_string();
+    }
+    let k = (hash_str(&format!("naming-{club}-{}", career.season.year)) % SPONSORS.len() as u64) as usize;
+    SPONSORS[k].to_string()
+}
+
+/// Signs a stadium naming-rights contract for an AI-controlled club: renames
+/// the stadium, pays year one, applies supporter sentiment backlash, removes
+/// any overlapping `commercial::Slot::StadiumNaming` deal, and posts news for
+/// notable clubs.
+pub fn sell_ai_naming(world: &mut World, career: &mut Career, club: Id, years: i32) -> Option<Naming> {
+    if career.extra.clubhouse.ai_naming.contains_key(&club) {
+        return None;
+    }
+    let years = years.clamp(3, 10);
+    let sid = world.club(club).map(|c| c.stadium_id)?;
+    let old = world.stadiums.iter().find(|s| s.id == sid).map(|s| s.name.clone())?;
+    let sponsor = ai_naming_sponsor(world, career, club);
+    let yearly = naming_yearly_for(world, club);
+    let new_name = format!("{sponsor} Stadium");
+    if let Some(s) = world.stadiums.iter_mut().find(|s| s.id == sid) {
+        s.name = new_name.clone();
+    }
+    let (cname, tier, comp) = if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+        c.finances.balance += yearly;
+        let f = &mut c.record.supporters.culture;
+        f.sentiment = (i32::from(f.sentiment) - 15 - i32::from(f.hardcore_pct) / 4).clamp(-100, 100) as i8;
+        (c.name.clone(), c.tier, c.competition_id)
+    } else {
+        return None;
+    };
+    if let Some(cs) = career.clubs.get_mut(&club) {
+        cs.ledger.sponsorship += yearly;
+    }
+    crate::career::commercial::remove_ai_naming_slot(career, club);
+    let naming = Naming { sponsor: sponsor.clone(), old_name: old.clone(), yearly, until: career.season.year + years };
+    career.extra.clubhouse.ai_naming.insert(club, naming.clone());
+    crate::career::supporters::remember(
+        career,
+        club,
+        crate::career::supporters::TerraceKind::NamingRights,
+        format!("Sold naming rights of {old} to {sponsor}"),
+        -6,
+        8,
+        None,
+    );
+    let user_comp = world.club(career.club_id).map(|c| c.competition_id);
+    let same_league = Some(comp) == user_comp;
+    if same_league || tier <= 2 {
+        news::statement(
+            career,
+            news::Category::Club,
+            club,
+            format!("{old} renamed the {new_name}"),
+            format!(
+                "{cname} have sold the naming rights of {old} to {sponsor} in a {years}-year deal worth {} a year.",
+                market::money(yearly)
+            ),
+            if same_league { 4 } else { 3 },
+        );
+    }
+    Some(naming)
+}
+
+fn tick_ai_naming(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    if today.day != 1 {
+        return;
+    }
+    let user = (career.seat.at_club() && !career.sacked).then_some(career.club_id);
+    let club_ids: Vec<Id> = world.clubs.iter().map(|c| c.id).filter(|&id| Some(id) != user).collect();
+    let mut signed_this_month = 0usize;
+    for club in club_ids {
+        if signed_this_month >= 2 {
+            break;
+        }
+        if career.extra.clubhouse.ai_naming.contains_key(&club) {
+            continue;
+        }
+        if club_takeover_freeze(career, club).is_some() {
+            continue;
+        }
+        let Some(c) = world.club(club) else { continue };
+        let Some(st) = world.stadium(c.stadium_id) else { continue };
+        let tier = c.tier;
+        let balance = c.finances.balance;
+        let hardcore = c.record.supporters.culture.hardcore_pct;
+        let opened = st.opened;
+        let owner_ambition = world.owner(c.owner_id).map(|o| o.personality.ambition).unwrap_or(50);
+        let embargoed = super::fairplay::club_embargo(career, club).is_some();
+
+        // Monthly probability of an AI board monetising stadium naming rights.
+        let mut p: f64 = match tier {
+            1 => 0.008,
+            2 => 0.005,
+            3 => 0.003,
+            _ => 0.0015,
+        };
+        if balance < 0 || embargoed {
+            p *= 2.5;
+        }
+        if owner_ambition >= 68 {
+            p *= 1.4;
+        }
+        if opened >= 1995 {
+            p *= 1.5;
+        } else if opened > 0 && opened < 1950 {
+            p *= 0.2;
+        }
+        if hardcore >= 65 {
+            p *= 0.55;
+        }
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("ai-naming-roll-{club}-{today}")));
+        if rng.chance(p.min(0.06)) {
+            let years = *rng.pick(&[3, 5, 8]);
+            if sell_ai_naming(world, career, club, years).is_some() {
+                signed_this_month += 1;
+            }
+        }
+    }
 }
 
 pub fn sell_naming(world: &mut World, career: &mut Career, years: i64) -> Result<String, String> {
@@ -367,6 +518,8 @@ pub fn sell_naming(world: &mut World, career: &mut Career, years: i64) -> Result
         cs.ledger.sponsorship += yearly;
     }
     career.extra.clubhouse.naming = Some(Naming { sponsor: sponsor.clone(), old_name: old.clone(), yearly, until: career.season.year + years });
+    career.extra.clubhouse.naming_club = club;
+    career.commercial.offers.retain(|o| o.slot != crate::career::commercial::Slot::StadiumNaming);
     crate::career::supporters::remember(
         career,
         club,
@@ -1475,9 +1628,31 @@ fn tick_ai_takeovers(world: &mut World, career: &mut Career) {
 
 // ------------------------------------------------------------ hooks
 
+fn archive_user_naming_if_inactive(career: &mut Career) {
+    if (!career.seat.at_club() || career.sacked) && career.extra.clubhouse.naming.is_some() {
+        let old = if career.extra.clubhouse.naming_club != 0 {
+            career.extra.clubhouse.naming_club
+        } else {
+            career.club_id
+        };
+        if let Some(n) = career.extra.clubhouse.naming.take() {
+            if old != 0 {
+                career.extra.clubhouse.ai_naming.insert(old, n);
+            }
+        }
+        career.extra.clubhouse.naming_club = 0;
+    }
+}
+
 pub fn daily(world: &mut World, career: &mut Career) {
     if career.seat.at_club() && !career.sacked {
         let club = career.club_id;
+        if career.extra.clubhouse.naming.is_none() {
+            if let Some(n) = career.extra.clubhouse.ai_naming.remove(&club) {
+                career.extra.clubhouse.naming = Some(n);
+                career.extra.clubhouse.naming_club = club;
+            }
+        }
         if career.seat.owner {
             career.extra.clubhouse.ai_bids.retain(|b| b.club != club);
         } else if let Some(pos) = career.extra.clubhouse.ai_bids.iter().position(|b| b.club == club) {
@@ -1495,8 +1670,10 @@ pub fn daily(world: &mut World, career: &mut Career) {
         }
     }
 
-    // AI clubs across the football world can change hands regardless of the user's seat.
+    // AI clubs across the football world can change hands and sell naming rights regardless of the user's seat.
+    archive_user_naming_if_inactive(career);
     tick_ai_takeovers(world, career);
+    tick_ai_naming(world, career);
 
     if !career.seat.at_club() || career.sacked {
         return;
@@ -1587,13 +1764,38 @@ fn capital(s: &str) -> String {
     }
 }
 
-/// The season's end: the vision is judged and the naming deal moves on a year.
+/// The season's end: the vision is judged and the naming deals move on a year.
 pub fn season_end(world: &mut World, career: &mut Career) {
+    archive_user_naming_if_inactive(career);
+    let year = career.season.year;
+    let user_active = (career.seat.at_club() && !career.sacked).then_some(career.club_id);
+
+    // AI stadium naming-rights contracts: pay next year's fee, or revert the ground's name.
+    let ai_entries: Vec<(Id, Naming)> = career.extra.clubhouse.ai_naming.iter().map(|(&c, n)| (c, n.clone())).collect();
+    for (ai_club, n) in ai_entries {
+        if Some(ai_club) == user_active {
+            continue;
+        }
+        if year + 1 >= n.until {
+            let sid = world.club(ai_club).map(|c| c.stadium_id).unwrap_or(0);
+            if let Some(s) = world.stadiums.iter_mut().find(|s| s.id == sid) {
+                s.name = n.old_name.clone();
+            }
+            career.extra.clubhouse.ai_naming.remove(&ai_club);
+        } else {
+            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == ai_club) {
+                c.finances.balance += n.yearly;
+            }
+            if let Some(cs) = career.clubs.get_mut(&ai_club) {
+                cs.ledger.sponsorship += n.yearly;
+            }
+        }
+    }
+
     if !career.seat.at_club() {
         return;
     }
     let club = career.club_id;
-    let year = career.season.year;
     // Resolve a probation spell at season end if at least half of it was played.
     if !career.sacked {
         if let Some(p) = career.extra.clubhouse.probation.clone() {
@@ -1614,13 +1816,19 @@ pub fn season_end(world: &mut World, career: &mut Career) {
                 s.name = n.old_name.clone();
             }
             career.extra.clubhouse.naming = None;
+            career.extra.clubhouse.naming_club = 0;
             career.message(
                 "Commercial director",
                 "Naming rights ended",
                 format!("The deal with {} has run out. The ground is {} again.", n.sponsor, n.old_name),
             );
-        } else if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
-            c.finances.balance += n.yearly;
+        } else {
+            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+                c.finances.balance += n.yearly;
+            }
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.ledger.sponsorship += n.yearly;
+            }
         }
     }
     // Affiliates: the yearly fee, if the club can pay.
@@ -1640,13 +1848,28 @@ pub fn season_end(world: &mut World, career: &mut Career) {
     }
 }
 
-/// The new club's business is its own; world takeover history and AI sagas continue.
+/// The new club's business is its own; world takeover history, AI sagas, and
+/// AI stadium naming-rights contracts continue.
 pub fn reset(career: &mut Career) {
     let past = std::mem::take(&mut career.extra.clubhouse.takeovers);
     let mut ai_bids = std::mem::take(&mut career.extra.clubhouse.ai_bids);
     let mut ai_cooldowns = std::mem::take(&mut career.extra.clubhouse.ai_cooldowns);
     let world_takeovers = std::mem::take(&mut career.extra.clubhouse.world_takeovers);
+    let mut ai_naming = std::mem::take(&mut career.extra.clubhouse.ai_naming);
+    let old_naming = career.extra.clubhouse.naming.take();
+    let old_naming_club = career.extra.clubhouse.naming_club;
     let club = career.club_id;
+    let promoted_naming = match old_naming {
+        Some(n) if old_naming_club == club => Some(n),
+        Some(n) => {
+            if old_naming_club != 0 {
+                ai_naming.insert(old_naming_club, n);
+            }
+            ai_naming.remove(&club)
+        }
+        None => ai_naming.remove(&club),
+    };
+    let naming_club = if promoted_naming.is_some() { club } else { 0 };
     let promoted = if !career.seat.owner {
         ai_bids.iter().position(|b| b.club == club).map(|i| {
             let b = ai_bids.remove(i);
@@ -1665,6 +1888,9 @@ pub fn reset(career: &mut Career) {
     };
     let cooldown_until = ai_cooldowns.remove(&club);
     career.extra.clubhouse = ClubHouse {
+        naming: promoted_naming,
+        naming_club,
+        ai_naming,
         takeover: promoted,
         takeovers: past,
         cooldown_until,

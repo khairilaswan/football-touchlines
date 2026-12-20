@@ -2330,9 +2330,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     span("recruit::daily", || recruit::daily(world, career));
     span("scouting::daily", || scouting::daily(world, career));
     span("crate::talk::events::daily", || crate::talk::events::daily(world, career));
-    if career.seat.at_club() {
-        span("commercial::daily", || commercial::daily(world, career, pack));
-    }
+    span("commercial::daily", || commercial::daily(world, career, pack));
     span("news::daily", || news::daily(world, career));
     span("roles::daily", || roles::daily(world, career));
     span("training::daily", || training::daily(world, career));
@@ -2406,7 +2404,8 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
 fn weekly_finances(world: &mut World, career: &mut Career) {
     // Each club's wage bill on its own core (sums, so the order is no matter).
     let wages = market::all_weekly_wages(world);
-    let user_week = career.commercial.ready.then(|| commercial::week(world, career));
+    let user_club = (career.seat.at_club() && !career.sacked && career.commercial.ready).then_some(career.club_id);
+    let user_week = user_club.map(|_| commercial::week(world, career));
     let world_tv: BTreeMap<Id, i64> = world.competitions.iter().map(|c| (c.id, economy::tv_weekly(world, c.id))).collect();
     let scales = economy::Scales::new(world);
     for club in &mut world.clubs {
@@ -2415,25 +2414,38 @@ fn weekly_finances(world: &mut World, career: &mut Career) {
         // Part of the central money is held back and paid as facility fees
         // for televised matches and merit payments at the season's end.
         let tv = extra::finance::weekly_tv(career, club.id, full_tv);
-        let commercial = commercial::weekly_with(&scales, club, club.tier);
-        if let (true, Some(w)) = (club.id == career.club_id, &user_week) {
-            // The career's club: sponsors are paid deal by deal.
-            club.finances.balance += tv + w.shop + w.sponsorship - pw - sw - w.wages;
+        if let (Some(u), Some(w)) = (user_club, &user_week) {
+            if club.id == u {
+                // The career's club: sponsors are paid deal by deal.
+                club.finances.balance += tv + w.shop + w.sponsorship - pw - sw - w.wages;
+                if let Some(cs) = career.clubs.get_mut(&club.id) {
+                    cs.ledger.tv += tv;
+                    cs.ledger.commercial += w.shop;
+                    cs.ledger.sponsorship += w.sponsorship;
+                    cs.ledger.player_wages += pw;
+                    cs.ledger.staff_wages += sw + w.wages;
+                }
+                continue;
+            }
+        }
+        if let Some((shop, sponsorship)) = commercial::ai_week(&scales, career, club) {
+            club.finances.balance += tv + shop + sponsorship - pw - sw;
             if let Some(cs) = career.clubs.get_mut(&club.id) {
                 cs.ledger.tv += tv;
-                cs.ledger.commercial += w.shop;
-                cs.ledger.sponsorship += w.sponsorship;
+                cs.ledger.commercial += shop;
+                cs.ledger.sponsorship += sponsorship;
                 cs.ledger.player_wages += pw;
-                cs.ledger.staff_wages += sw + w.wages;
+                cs.ledger.staff_wages += sw;
             }
-            continue;
-        }
-        club.finances.balance += tv + commercial - pw - sw;
-        if let Some(cs) = career.clubs.get_mut(&club.id) {
-            cs.ledger.tv += tv;
-            cs.ledger.commercial += commercial;
-            cs.ledger.player_wages += pw;
-            cs.ledger.staff_wages += sw;
+        } else {
+            let commercial = commercial::weekly_with(&scales, club, club.tier);
+            club.finances.balance += tv + commercial - pw - sw;
+            if let Some(cs) = career.clubs.get_mut(&club.id) {
+                cs.ledger.tv += tv;
+                cs.ledger.commercial += commercial;
+                cs.ledger.player_wages += pw;
+                cs.ledger.staff_wages += sw;
+            }
         }
     }
 }
