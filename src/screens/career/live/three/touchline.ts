@@ -11,6 +11,7 @@ import type { AthleteArt } from "./athleteModel";
 import { followPath } from "./procession";
 import { Blocks, texture } from "./surfaces";
 import type { TouchlineNpcSnapshot } from "./managerInteract";
+import { createDugoutProps } from "./dugoutProps";
 
 const { PI, sin, cos } = Math;
 export function coachPosition(L: number, W: number, team: number, time: number) {
@@ -41,11 +42,13 @@ export function touchline(
     trim = "#e3ecf4";
   const models: T.SkinnedMesh[] = [];
   const coaches: T.SkinnedMesh[] = [];
+  const props = createDugoutProps(scene, L, W, [colours[0] ?? "#2563eb", colours[1] ?? "#dc2626"]);
   const npcs: TouchlineNpcSnapshot = {
     subs: [],
     ballBoys: [],
-    fourthOfficial: { x: L * 0.5, y: 1.55, z: W + 3.15 },
+    fourthOfficial: { x: L * 0.5, y: 1.55, z: W + 2.85 },
     assistants: [],
+    dugoutProps: props.byTeam,
   };
   // The code-built body is the fallback when the MakeHuman athlete did not load.
   const tracksuit = modelled ? undefined : athleteGeometry(budget.detail > 0 ? 1 : 2, true);
@@ -322,8 +325,9 @@ export function touchline(
     }
     gear.build(scene, true);
   }
-  const step = (f: MatchFrame, pulse: Pulse, warming?: number[]) => {
+  const step = (f: MatchFrame, pulse: Pulse, warming?: number[], realDt = 0.016) => {
     for (const update of updates) update(f, pulse, f.viewFrame / f.fps, warming);
+    props.step(realDt);
     npcs.subs.length = 0;
     for (const rec of subRecords) {
       if (!rec.mesh.visible) continue;
@@ -340,5 +344,5 @@ export function touchline(
       });
     }
   };
-  return { models, coaches, npcs, step };
+  return { models, coaches, npcs, step, kickBottle: props.kickBottle };
 }

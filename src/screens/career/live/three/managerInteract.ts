@@ -2,8 +2,9 @@ import * as T from "three";
 import type { ConfrontTarget, Id, TeamSheet } from "../../../../types";
 import type { MatchActors, MatchFrame } from "../matchFrame";
 import { assistantPosition, coachPosition, fourthOfficialPosition } from "./touchline";
+import { dugoutPropPositions, type TeamDugoutProps } from "./dugoutProps";
 
-export { assistantPosition, fourthOfficialPosition };
+export { assistantPosition, dugoutPropPositions, fourthOfficialPosition };
 
 export type InteractableKind =
   | "sub"
@@ -16,7 +17,12 @@ export type InteractableKind =
   | "our_fans"
   | "their_fans"
   | "ball_boys"
-  | "pitch_player";
+  | "pitch_player"
+  | "tactics_board"
+  | "dugout_tablet"
+  | "manager_seat"
+  | "water_crate"
+  | "physio_bag";
 
 export interface WorldInteractable {
   id: string;
@@ -55,6 +61,7 @@ export interface TouchlineNpcSnapshot {
   ballBoys: { x: number; y: number; z: number }[];
   fourthOfficial: { x: number; y: number; z: number };
   assistants: { team: number; x: number; y: number; z: number }[];
+  dugoutProps?: [TeamDugoutProps, TeamDugoutProps];
 }
 
 /**
@@ -250,6 +257,66 @@ export function buildMatchInteractables(
     });
   }
 
+  // 9. Phase 2 Physical Dugout Props & Interactive Touchline Stations
+  const props = touchlineNpcs.dugoutProps?.[side] ?? dugoutPropPositions(L, W, side);
+  out.push(
+    {
+      id: "prop:tactics_board",
+      kind: "tactics_board",
+      label: "Tactics Board",
+      role: "Presets & Shape",
+      x: props.tacticsBoard.x,
+      y: props.tacticsBoard.y,
+      z: props.tacticsBoard.z,
+      maxDist: 14,
+      maxAngle: 0.28,
+    },
+    {
+      id: "prop:dugout_tablet",
+      kind: "dugout_tablet",
+      label: "Analyst Monitor",
+      role: "Live Stats & Heatmaps",
+      x: props.dugoutTablet.x,
+      y: props.dugoutTablet.y,
+      z: props.dugoutTablet.z,
+      maxDist: 14,
+      maxAngle: 0.28,
+    },
+    {
+      id: "prop:manager_seat",
+      kind: "manager_seat",
+      label: "Dugout Seat",
+      role: "Sit Down · Team Shouts",
+      x: props.managerSeat.x,
+      y: props.managerSeat.y,
+      z: props.managerSeat.z,
+      maxDist: 12,
+      maxAngle: 0.26,
+    },
+    {
+      id: "prop:water_crate",
+      kind: "water_crate",
+      label: "Drinks Crate",
+      role: "Hydration · Kick Bottle",
+      x: props.waterCrate.x,
+      y: props.waterCrate.y,
+      z: props.waterCrate.z,
+      maxDist: 11,
+      maxAngle: 0.3,
+    },
+    {
+      id: "prop:physio_bag",
+      kind: "physio_bag",
+      label: "Medical Cooler",
+      role: "Squad Fitness & Physio",
+      x: props.physioBag.x,
+      y: props.physioBag.y,
+      z: props.physioBag.z,
+      maxDist: 14,
+      maxAngle: 0.28,
+    },
+  );
+
   return out;
 }
 
@@ -294,13 +361,21 @@ export function findFocusedInteractable(
     // Lower score wins: tightly centered angle dominates, with a gentle proximity preference
     const normalizedAngle = angle / maxAngle;
     const distFactor = dist / item.maxDist;
-    // Slightly prioritize close touchline officials over distant crowd/rival zones when overlapping
+    // Slightly prioritize close touchline officials and dugout props over distant crowd/rival zones
+    const isProp =
+      item.kind === "tactics_board" ||
+      item.kind === "dugout_tablet" ||
+      item.kind === "manager_seat" ||
+      item.kind === "water_crate" ||
+      item.kind === "physio_bag";
     const kindBias =
       item.kind === "our_fans" || item.kind === "their_fans"
         ? 0.35
         : item.kind === "fourth_official" || item.kind === "staff"
           ? -0.08
-          : 0;
+          : isProp
+            ? -0.04
+            : 0;
     const score = normalizedAngle * 0.72 + distFactor * 0.28 + kindBias;
 
     if (score < bestScore) {

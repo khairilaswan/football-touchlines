@@ -53,6 +53,7 @@ export function useMatchView(
   const controlRef = useRef(createCameraControlInput());
   const keysRef = useRef(new Set<string>());
   const lastDrawMsRef = useRef(0);
+  const bottleAnimUntilRef = useRef(0);
   const activeNpcRef = useRef<WorldInteractable | null>(null);
   activeNpcRef.current = activeNpc;
   const focusedNpcRef = useRef<FocusedInteractable | null>(null);
@@ -209,16 +210,18 @@ export function useMatchView(
 
       if (!interactiveKind) return;
 
-      // Manager POV: press E to interact with the targeted NPC
+      // Manager POV: press E to interact with the targeted NPC or dugout prop
       if (interactiveKind === "manager" && e.code === "KeyE" && !e.ctrlKey && !e.repeat) {
         if (activeNpcRef.current) {
+          ctrl.suppressReticle = false;
           setActiveNpc(null);
           return;
         }
-        const candidate = focusedNpcRef.current?.target ?? engine?.metrics.interactTarget?.target ?? null;
+        const candidate = engine?.metrics.interactTarget?.target ?? focusedNpcRef.current?.target ?? null;
         if (candidate && hasInteractionRef.current) {
           keys.clear();
           syncAxes();
+          ctrl.suppressReticle = true;
           if (document.pointerLockElement) document.exitPointerLock?.();
           setActiveNpc(candidate);
           e.preventDefault();
@@ -360,6 +363,7 @@ export function useMatchView(
 
     const needsTick = () =>
       mode === "helicopter" ||
+      performance.now() < bottleAnimUntilRef.current ||
       ((interactiveKind === "manager" || interactiveKind === "drone") &&
         (ctrl.forward !== 0 || ctrl.right !== 0 || ctrl.up !== 0 || ctrl.lookDeltaX !== 0 || ctrl.lookDeltaY !== 0));
 
@@ -492,6 +496,7 @@ export function useMatchView(
     ctrl.right = 0;
     ctrl.up = 0;
     ctrl.sprint = false;
+    ctrl.suppressReticle = true;
     if (document.pointerLockElement) document.exitPointerLock?.();
     setActiveNpc(target);
   }, []);
@@ -577,14 +582,35 @@ export function useMatchView(
     </>
   );
 
+  const handleSwitchCamera = useCallback((next: "dugoutSeat" | "coOp" | "broadcast" | "managerPov") => {
+    setActiveNpc(null);
+    setMode(next);
+  }, []);
+
+  const handleKickBottle = useCallback(() => {
+    const ctrl = controlRef.current;
+    ctrl.bottleKickToken = (ctrl.bottleKickToken ?? 0) + 1;
+    // Keep physical arc animated when paused (shorter window on low-concurrency/software environments)
+    const isSoftware = typeof navigator !== "undefined" && (navigator.hardwareConcurrency || 4) <= 4;
+    bottleAnimUntilRef.current = performance.now() + (isSoftware ? 1600 : 4500);
+    redraw.current();
+  }, [redraw]);
+
   const camHud =
-    enabled && stadium && interactiveKind ? (
+    enabled && stadium && (interactiveKind || mode === "dugoutSeat") ? (
       <div className="match-cam-hud" role="region" aria-label="Interactive camera controls">
         <span className="match-cam-hud-label">
           {interactiveKind === "player" ? `Player POV · ${povTargetLabel}` : descriptor?.label.replace(/^3D · /, "")}
         </span>
-        <span className="match-cam-hud-hint">{descriptor?.hint}</span>
+        <span className="match-cam-hud-hint">
+          {mode === "dugoutSeat" ? "Seated in the technical area" : descriptor?.hint}
+        </span>
         <div className="match-cam-hud-actions">
+          {mode === "dugoutSeat" && (
+            <button type="button" className="match-cam-btn is-active" onClick={() => setMode("managerPov")}>
+              Stand up (Manager POV)
+            </button>
+          )}
           {(interactiveKind === "manager" || interactiveKind === "drone") && (
             <button type="button" className="match-cam-btn" onClick={requestLock}>
               {pointerLocked ? "Unlock mouse (Esc)" : "Lock mouse"}
@@ -610,9 +636,11 @@ export function useMatchView(
               </button>
             </>
           )}
-          <button type="button" className="match-cam-btn" onClick={resetRig}>
-            {interactiveKind === "player" ? "Auto" : "Reset"}
-          </button>
+          {interactiveKind && (
+            <button type="button" className="match-cam-btn" onClick={resetRig}>
+              {interactiveKind === "player" ? "Auto" : "Reset"}
+            </button>
+          )}
         </div>
       </div>
     ) : null;
@@ -629,7 +657,13 @@ export function useMatchView(
         />
       )}
       {mode === "managerPov" && stadium && managerInteraction && activeNpc && (
-        <ManagerInteractPanel target={activeNpc} bridge={managerInteraction} onClose={() => setActiveNpc(null)} />
+        <ManagerInteractPanel
+          target={activeNpc}
+          bridge={managerInteraction}
+          onClose={() => setActiveNpc(null)}
+          onSwitchCamera={handleSwitchCamera}
+          onKickBottle={handleKickBottle}
+        />
       )}
       <div aria-hidden="true" className="match-stadium" ref={host} />
     </>

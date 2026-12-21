@@ -5,6 +5,7 @@ import type {
   ConfrontTarget,
   ConfrontView,
   Id,
+  PlanPreset,
   PlayerOrder,
   Shout,
   Who,
@@ -13,12 +14,16 @@ import type { FocusedInteractable, WorldInteractable } from "./three/managerInte
 import { BRIEF_PHRASES, staffAsks, SUB_ASKS } from "./phrases";
 import { AroundMeter, SANCTION_TAG, TARGET_ICON, TouchStatus } from "./Confront";
 import { SHOUTS } from "./TouchlineDialog";
+import { ManagerPropViews, type LiveMatchTelemetry } from "./ManagerPropViews";
+
+export type { LiveMatchTelemetry };
 
 export interface ManagerInteractionBridge {
   disabled?: boolean;
   nowMinute: number;
   touch: ConfrontView | null;
   delegated?: boolean;
+  telemetry?: LiveMatchTelemetry;
   loadBench: () => Promise<BenchPerson[]>;
   benchTalk: (
     who: Who,
@@ -34,8 +39,13 @@ export interface ManagerInteractionBridge {
   ) => Promise<{ view: ConfrontView; scene: { speaker: string | null; text: string }[]; landed: string[]; note?: string | null }>;
   playerTalk: (playerId: Id, shout: Shout) => Promise<string | null>;
   playerOrder: (playerId: Id, order: PlayerOrder) => Promise<string | null>;
+  teamShout?: (shout: Shout) => Promise<string | null>;
+  applyPreset?: (preset: PlanPreset) => Promise<string | null>;
+  revertTactics?: () => Promise<string | null>;
   openFullOrder?: (playerId: Id) => void;
   openSubs?: (playerId?: Id) => void;
+  openDialogTab?: (tab: "tactics" | "talk" | "subs" | "shape" | "plan" | "analysis") => void;
+  openHeatmap?: (team: number) => void;
   toggleDelegate?: (on: boolean) => Promise<string | null> | void;
 }
 
@@ -106,10 +116,14 @@ export function ManagerInteractPanel({
   target,
   bridge,
   onClose,
+  onSwitchCamera,
+  onKickBottle,
 }: {
   target: WorldInteractable;
   bridge: ManagerInteractionBridge;
   onClose: () => void;
+  onSwitchCamera?: (mode: "dugoutSeat" | "coOp" | "broadcast" | "managerPov") => void;
+  onKickBottle?: () => void;
 }) {
   const [bench, setBench] = useState<BenchPerson[]>([]);
   const [benchLoaded, setBenchLoaded] = useState(false);
@@ -122,7 +136,13 @@ export function ManagerInteractPanel({
   const [log, setLog] = useState<ExchangeLine[]>([]);
   const logEndRef = useRef<HTMLDivElement>(null);
 
-  const isBenchTarget = target.kind === "sub" || target.kind === "staff";
+  const isPropTarget =
+    target.kind === "tactics_board" ||
+    target.kind === "dugout_tablet" ||
+    target.kind === "manager_seat" ||
+    target.kind === "water_crate" ||
+    target.kind === "physio_bag";
+  const isBenchTarget = target.kind === "sub" || target.kind === "staff" || target.kind === "physio_bag";
   const isConfrontTarget = target.confrontTarget != null;
   const isPitchPlayer = target.kind === "pitch_player" && target.playerId != null;
 
@@ -624,6 +644,74 @@ export function ManagerInteractPanel({
             )}
           </div>
         </div>
+      )}
+
+      {/* Actions: Phase 2 Physical Dugout Props */}
+      {isPropTarget && (
+        <ManagerPropViews
+          target={target}
+          busy={busy}
+          onClose={onClose}
+          onAppendLog={(youText, speaker, reply, meta) => {
+            setLog((prev) => [
+              ...prev,
+              { you: true, text: youText, meta },
+              ...(reply ? [{ you: false, speaker: speaker ?? target.label, text: reply }] : []),
+            ]);
+          }}
+          cb={{
+            disabled: bridge.disabled,
+            telemetry: bridge.telemetry,
+            applyPreset: bridge.applyPreset,
+            revertTactics: bridge.revertTactics,
+            teamShout: bridge.teamShout,
+            openDialogTab: bridge.openDialogTab,
+            openHeatmap: bridge.openHeatmap,
+            openSubs: bridge.openSubs,
+            onSwitchCamera,
+            onKickBottle,
+            confrontReady: Boolean(confrontView && !confrontBlocked),
+            physioPerson: staffPeople.find((s) => /physio|doctor|medical/i.test(s.role)) ?? staffPeople[0] ?? null,
+            onAskPhysio:
+              staffPeople.length > 0
+                ? async () => {
+                    const physio =
+                      staffPeople.find((s) => /physio|doctor|medical/i.test(s.role)) ?? staffPeople[0];
+                    const res = await bridge.benchTalk(
+                      physio.who,
+                      "Who's carrying a knock or flagging out there?",
+                      null,
+                      "advice",
+                      [],
+                    );
+                    if (res.bench) setBench(res.bench);
+                    return res.reply;
+                  }
+                : undefined,
+            onConfrontKick: async () => {
+              const res = await bridge.confront(
+                "fourth_official",
+                "fume",
+                "Kicks a water bottle down the touchline in frustration!",
+              );
+              const latestClash = res.view.log[res.view.log.length - 1];
+              const sanction = latestClash ? SANCTION_TAG[latestClash.sanction] : null;
+              const lines: ExchangeLine[] = [
+                {
+                  you: true,
+                  text: "Kicked the water bottle and fumed at the fourth official!",
+                  meta: sanction ? `${sanction[0]}${res.landed[0] ? ` · ${res.landed[0]}` : ""}` : res.landed[0],
+                },
+                ...res.scene.map((s) => ({
+                  you: false,
+                  speaker: s.speaker ?? "Fourth Official",
+                  text: s.text,
+                })),
+              ];
+              setLog((prev) => [...prev, ...lines]);
+            },
+          }}
+        />
       )}
 
       {statusNote && <p className="mgr-muted">{statusNote}</p>}

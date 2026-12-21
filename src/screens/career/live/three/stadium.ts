@@ -669,6 +669,7 @@ export async function createStadium(
     let lastRatio = 0;
     let lastAngle: Angle | undefined;
     let wasIntro = false;
+  let lastBottleKickToken = 0;
     const intervals: number[] = [];
     let lastDraw = 0;
     let lastWallMs = performance.now();
@@ -793,7 +794,12 @@ export async function createStadium(
         ball.scale.setScalar(radius / 0.119 / Math.sqrt(1 - squash));
         ball.scale[axis] *= (1 - squash) ** 1.5;
         ball.position.set(f.bm, radius + f.bz, f.bym);
-        staff.step(f, pulse, opts.warming);
+        const kickTok = cameraControl?.bottleKickToken ?? 0;
+        if (kickTok !== lastBottleKickToken) {
+          lastBottleKickToken = kickTok;
+          staff.kickBottle(opts.side === 1 ? 1 : 0);
+        }
+        staff.step(f, pulse, opts.warming, realDt);
         // Hide self-occluding meshes in first-person POV angles (manager, player, referee)
         for (let ci = 0; ci < staff.coaches.length; ci++) {
           if (staff.coaches[ci]) staff.coaches[ci].visible = op?.hidden.hideCoachSide !== ci;

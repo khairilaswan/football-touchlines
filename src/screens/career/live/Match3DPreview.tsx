@@ -262,12 +262,38 @@ export default function Match3DPreview() {
       },
       playerTalk: async (_playerId, shout) => `Nods from the pitch (${shout.replace("_", " ")}).`,
       playerOrder: async (_playerId, order) => `Acknowledged: ${order.kind.replace(/_/g, " ")}.`,
+      teamShout: async (shout) => `The team responds to your shout (${shout.replace(/_/g, " ")}).`,
+      applyPreset: async (preset) => `Shape shifted to ${preset.replace(/_/g, " ")} across the pitch.`,
+      revertTactics: async () => "Back to your kickoff tactical instructions.",
+      telemetry: {
+        homeName: "NBU",
+        awayName: "SPA",
+        side: 0,
+        score: [1, 0],
+        formation: ["4-3-3", "4-2-3-1"],
+        stats: [
+          { possession: 56, shots: 8, on_target: 4, xg: 1.24, passes: 284, passes_completed: 241, tackles: 11, fouls: 5, corners: 4, yellow: 1, red: 0 },
+          { possession: 44, shots: 5, on_target: 2, xg: 0.62, passes: 219, passes_completed: 175, tackles: 9, fouls: 8, corners: 2, yellow: 2, red: 0 },
+        ],
+        subsUsed: [1, 0],
+        maxSubs: 5,
+        squadFitness: match.home.starters.map((p, idx) => ({
+          id: p.id,
+          name: p.name,
+          number: p.number,
+          position: p.natural_position,
+          fitness: idx === 7 ? 0.56 : idx === 2 ? 0.64 : Math.max(0.68, 0.92 - idx * 0.025),
+          energy: idx === 7 ? 0.41 : idx === 10 ? 0.54 : Math.max(0.62, 0.88 - idx * 0.03),
+          injured: idx === 7,
+          yellow: idx === 4 ? 1 : 0,
+        })),
+      },
       toggleDelegate: async (on) => {
         setDelegated(on);
         return on ? "Leave the touchline to me, boss." : "Back in your hands, boss.";
       },
     }),
-    [touchView, delegated],
+    [touchView, delegated, match],
   );
 
   const frameRef = useRef(80);

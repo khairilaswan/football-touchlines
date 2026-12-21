@@ -250,3 +250,53 @@ test("findFocusedInteractable selects aligned NPC, rejects behind/out-of-range, 
     "rejects targets beyond maxDist",
   );
 });
+
+test("Phase 2 dugout props are symmetrically placed, registered, and targetable", async () => {
+  const { dugoutPropPositions, createBottleKickState, launchBottleKick, stepBottleKick } = await import("./dugoutProps");
+  const L = 105;
+  const W = 68;
+  const homeProps = dugoutPropPositions(L, W, 0);
+  const awayProps = dugoutPropPositions(L, W, 1);
+
+  assert.ok(homeProps.tacticsBoard.x < L * 0.5 && awayProps.tacticsBoard.x > L * 0.5);
+  assert.ok(homeProps.dugoutTablet.x > homeProps.tacticsBoard.x, "home monitor sits on inward flank");
+  assert.ok(awayProps.dugoutTablet.x < awayProps.tacticsBoard.x, "away monitor sits on inward flank");
+  assert.ok(homeProps.waterCrate.z > W + 2 && homeProps.physioBag.z > W + 2);
+
+  // Verify buildMatchInteractables includes all 5 Phase 2 dugout props
+  const { f, actors, teams, people, touchlineNpcs } = makeFixture(L, W);
+  const items = buildMatchInteractables(f, actors, teams, 0, people, touchlineNpcs);
+  const kinds = new Set(items.map((i) => i.kind));
+  for (const kind of ["tactics_board", "dugout_tablet", "manager_seat", "water_crate", "physio_bag"] as const) {
+    assert.ok(kinds.has(kind), `expected Phase 2 prop kind ${kind}`);
+  }
+
+  // Aiming directly at the Tactics Board locks onto it cleanly
+  const cam = new T.PerspectiveCamera(54, 16 / 9, 0.2, 300);
+  cam.position.set(43, 1.72, W + 2.47);
+  cam.lookAt(homeProps.tacticsBoard.x, homeProps.tacticsBoard.y, homeProps.tacticsBoard.z);
+  cam.updateMatrixWorld(true);
+  cam.updateProjectionMatrix();
+  const focused = findFocusedInteractable(cam, items);
+  assert.ok(focused, "should focus tactics board when aimed directly at it");
+  assert.equal(focused.target.kind, "tactics_board");
+
+  // Water-bottle kick physics launches, arcs, bounces, and resets cleanly
+  const bk = createBottleKickState({ x: 45.5, y: 0.06, z: W + 2.9 });
+  launchBottleKick(bk, 0);
+  assert.equal(bk.active, true);
+  let maxHeight = bk.y;
+  for (let i = 0; i < 40; i++) {
+    stepBottleKick(bk, 0.04);
+    maxHeight = Math.max(maxHeight, bk.y);
+    assert.ok(Number.isFinite(bk.x) && Number.isFinite(bk.y) && Number.isFinite(bk.z));
+  }
+  assert.ok(maxHeight > 0.8, `bottle should arc into the air (maxHeight=${maxHeight.toFixed(2)})`);
+  assert.ok(bk.x > 46.5, "home bottle kick travels inward toward halfway");
+
+  // Advancing past 4.4s returns the bottle cleanly to the crate
+  for (let i = 0; i < 90; i++) stepBottleKick(bk, 0.05);
+  assert.equal(bk.active, false);
+  assert.equal(bk.x, bk.originX);
+  assert.equal(bk.y, bk.originY);
+});

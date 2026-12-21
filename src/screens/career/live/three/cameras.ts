@@ -134,6 +134,7 @@ export interface CameraControlInput {
   playerSlotOffset: number | null;
   isLooking: boolean;
   suppressReticle?: boolean;
+  bottleKickToken?: number;
 }
 
 export function createCameraControlInput(): CameraControlInput {
@@ -149,6 +150,7 @@ export function createCameraControlInput(): CameraControlInput {
     autoTrackBall: false,
     playerSlotOffset: null,
     isLooking: false,
+    bottleKickToken: 0,
   };
 }
 

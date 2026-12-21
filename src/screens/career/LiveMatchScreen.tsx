@@ -640,11 +640,34 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const delegatedNow = Boolean(latest.delegated?.[side]);
   const managerInteraction = useMemo<ManagerInteractionBridge | undefined>(() => {
     if (!start.controls) return undefined;
+    const squadFitness = latest.players
+      .filter((p) => p.team === side && p.on_pitch)
+      .map((p) => ({
+        id: p.id,
+        name: known.get(p.id)?.player.name ?? `#${p.number}`,
+        number: p.number,
+        position: String(p.position),
+        fitness: p.fitness,
+        energy: p.energy,
+        injured: p.injured,
+        yellow: p.yellow,
+      }));
     return {
       disabled: interactionDisabled,
       nowMinute,
       touch,
       delegated: delegatedNow,
+      telemetry: {
+        homeName: home.short_name,
+        awayName: away.short_name,
+        side,
+        score: latest.score,
+        formation: latest.formation,
+        stats: latest.stats,
+        subsUsed: latest.subs_used,
+        maxSubs: latest.max_subs,
+        squadFitness,
+      },
       loadBench: () => api.benchView(),
       benchTalk: async (who, text, shout, askAs, history) => {
         const r = await api.benchTalk(who, text, shout, askAs, history);
@@ -667,11 +690,16 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       },
       playerTalk: (playerId, shout) => commandRef.current({ type: "talk", player: playerId, shout }),
       playerOrder: (playerId, order) => commandRef.current({ type: "order", player: playerId, order }),
+      teamShout: (shout) => commandRef.current({ type: "shout", shout, team_talk: false }),
+      applyPreset: (preset) => commandRef.current({ type: "preset", preset }),
+      revertTactics: () => commandRef.current({ type: "revert" }),
       openFullOrder: (playerId) => setOrdering(playerId),
       openSubs: () => setDialog({ tab: "subs", notice: null, preselectOff: null, resume: false }),
+      openDialogTab: (tab) => setDialog({ tab, notice: null, preselectOff: null, resume: false }),
+      openHeatmap: (team) => setHeat({ team, player: null }),
       toggleDelegate: (on) => commandRef.current({ type: "delegate", on }),
     };
-  }, [start.controls, interactionDisabled, nowMinute, touch, delegatedNow]);
+  }, [start.controls, interactionDisabled, nowMinute, touch, delegatedNow, latest, side, home.short_name, away.short_name, known]);
   const { layer, selector, stadium } = useMatchView(start, !showPreMatchCard ? start : null, drawRef, false, managerInteraction);
   // Single synthetic centre-spot frame so 3D stadium pan/walkout/huddle can render
   // before `matchStep` buffers frame 1.
