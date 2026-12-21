@@ -1,4 +1,5 @@
 // Mirrors fsw-core career/facilities.rs.
+import type { Estate, Layout } from "./estate/layout";
 import type { Fact, Id, KitView, Stadium } from "../types";
 
 export type FacilityKind =
@@ -57,7 +58,7 @@ export interface FacilityRow {
 
 export interface ProposalRow {
   id: number;
-  kind: FacilityKind;
+  kind: FacilityKind | null;
   label: string;
   cost: number;
   proposed: string;
@@ -109,6 +110,7 @@ export interface SatelliteOption {
 }
 
 export interface FacilitiesView {
+  estate?: Estate;
   club: string;
   seat: "owner" | "director" | "manager";
   can_act: boolean;
@@ -132,6 +134,7 @@ export interface FacilitiesView {
 }
 
 export type FacilitiesChange =
+  | { kind: "masterplan"; club:number; revision:number; layout:Layout; expected:number }
   | { kind: "act"; facility: FacilityKind; action: FacilityAction }
   | { kind: "withdraw"; id: number }
   | { kind: "book_meeting" }

@@ -3,77 +3,47 @@ import { savedQuality } from "../../screens/career/live/three/quality";
 import Icon from "../../ui/icons";
 import { facilitiesApi } from "../api";
 import type { FacilityKind, FacilitiesView, FacilityRow } from "../types";
-import { estatePlan, type Identity, type Plan, type Plot } from "./plan";
+import { estatePlan, type Identity, type Plot } from "./plan";
 import type { Viewer } from "./viewer";
 import "./estate.css";
+import { money, niceDate } from "../../api";
+import { Blueprint } from "./Blueprint";
+import Masterplan, { SitePicker } from "./Masterplan";
+import { progress, type Site } from "./layout";
+import type { FacilitiesChange } from "../types";
 
 interface Props {
   view: FacilitiesView;
   card: (facility: FacilityRow) => ReactNode;
   problems: () => void;
+  board: () => void;
+  submit: (c: FacilitiesChange) => Promise<boolean>;
+  busy: boolean;
+  error: string | null;
 }
 
 function note(p: Plot) {
   if (p.issues) return "Problem reported";
-  if (p.row.work) return "Work underway";
+  if (p.works) return "Work underway";
   if (p.row.waiting != null) return "Awaiting board";
   return p.row.level ? p.row.condition_word : "Not installed";
 }
 
-function MapView({ plan, selected, choose }: { plan: Plan; selected?: Plot; choose: (kind: FacilityKind) => void }) {
-  return (
-    <svg className="estate-plan" viewBox="-221 -130 442 260" aria-label="Club estate site plan">
-      <defs>
-        <pattern id="estate-lines" width="8" height="8" patternUnits="userSpaceOnUse">
-          <path d="M0 8V0H8" fill="none" stroke="#c8e2d6" strokeWidth=".24" opacity=".24" />
-        </pattern>
-      </defs>
-      <rect x="-221" y="-130" width="442" height="260" fill="url(#estate-lines)" />
-      <path d="M-210 -111H210V115H-210ZM0 -111V115" fill="none" stroke="#93ada7" opacity=".45" strokeWidth="5" />
-      {[...plan.lots]
-        .sort((a, b) => Number(a.row.kind === "pitch") - Number(b.row.kind === "pitch"))
-        .map((p) => {
-          const { row: r, width: w, depth: d } = p,
-            field = r.kind === "pitch" || r.kind === "training_ground";
-          return (
-            <g
-              key={r.kind}
-              onClick={() => choose(r.kind)}
-              transform={`translate(${p.x} ${p.z})`}
-              stroke={selected === p ? "#e7ff6c" : "#b8d4cc"}
-              strokeWidth={selected === p ? 1.8 : 0.65}
-            >
-              <title>
-                {r.name} · {note(p)}
-              </title>
-              <rect
-                x={-w / 2}
-                y={-d / 2}
-                width={w}
-                height={d}
-                rx={r.kind === "stadium" ? 16 : 2}
-                fill={!r.level ? "#224047" : field ? "#35775b" : "#45606a"}
-                strokeDasharray={r.level ? undefined : "3 2"}
-              />
-              {field && r.level > 0 && (
-                <g fill="none" strokeWidth=".55">
-                  <circle r="9.15" />
-                  <path d={`M0 ${-d / 2}v${d}M${-w / 2} -20h16v40h-16M${w / 2} -20h-16v40h16`} />
-                </g>
-              )}
-            </g>
-          );
-        })}
-    </svg>
-  );
-}
-
 function Dot({ p, index }: { p: Plot; index: number }) {
-  const state = p.issues ? "alert" : p.row.work ? "work" : p.row.waiting != null ? "pending" : !p.row.level ? "empty" : "";
+  const state = p.issues ? "alert" : p.works ? "work" : p.row.waiting != null ? "pending" : !p.row.level ? "empty" : "";
   return <span className={"estate-dot " + state}>{p.issues ? "!" : String(index + 1).padStart(2, "0")}</span>;
 }
 
-export default function EstateView({ view, card, problems }: Props) {
+export default function EstateView({ view, card, problems, board, submit, busy, error }: Props) {
+  const [planning, setPlanning] = useState(false);
+  const [currentSite, setCurrentSite] = useState<Site>("home");
+  const [preview, setPreview] = useState(false);
+  const estate = view.estate,
+    works = estate?.state.works,
+    scheme = works ?? estate?.request;
+  const planned = preview && !!scheme;
+  const layout = planned ? scheme.layout : estate?.state.layout;
+  const site = currentSite === "home" || layout?.land.includes(currentSite) ? currentSite : "home";
   const [identity, setIdentity] = useState<Identity | null | undefined>();
   const [key, select] = useState<FacilityKind>();
   const [map, setMap] = useState(false),
@@ -98,7 +68,7 @@ export default function EstateView({ view, card, problems }: Props) {
       live = false;
     };
   }, [view.club]);
-  const plan = useMemo(() => estatePlan(view, identity ?? null), [view, identity]);
+  const plan = useMemo(() => estatePlan(view, identity ?? null, site, layout), [view, identity, site, layout]);
   const selected = plan.lots.find((p) => p.row.kind === key);
   const latest = useRef(selected);
   useEffect(() => {
@@ -107,7 +77,7 @@ export default function EstateView({ view, card, problems }: Props) {
   }, [selected]);
 
   useEffect(() => {
-    if (map || identity === undefined) return;
+    if (planning || map || identity === undefined) return;
     let live = true;
     function fallback() {
       if (live) {
@@ -131,16 +101,16 @@ export default function EstateView({ view, card, problems }: Props) {
       viewer.current?.dispose();
       viewer.current = undefined;
     };
-  }, [map, plan, quality, identity]);
+  }, [planning, map, plan, quality, identity]);
 
   useEffect(() => {
-    if (!wide) return;
+    if (!wide || planning) return;
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") setWide(false);
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [wide]);
+  }, [wide, planning]);
   const overview = () => {
     select(undefined);
     viewer.current?.focus();
@@ -154,7 +124,7 @@ export default function EstateView({ view, card, problems }: Props) {
   const move = (zoom: number, yaw = 0) => viewer.current?.move(zoom, yaw);
   const row = selected?.row;
   return (
-    <section className={"estate" + (wide ? " estate-wide" : "") + (failed ? " estate-fallback" : "")} aria-label="Club Estate">
+    <section className={"estate" + (wide ? " estate-wide" : "")} aria-label="Club Estate">
       <div className="estate-bar">
         <div className="estate-title">
           <span className="fac-eyebrow">
@@ -163,6 +133,21 @@ export default function EstateView({ view, card, problems }: Props) {
           </span>
           <h2>Club Estate</h2>
         </div>
+        {layout && (
+          <SitePicker
+            layout={layout}
+            site={site}
+            select={(s) => {
+              setCurrentSite(s);
+              select(undefined);
+            }}
+          />
+        )}
+        {estate && view.can_act && !scheme && (
+          <button className="primary" onClick={() => setPlanning(true)}>
+            Masterplan
+          </button>
+        )}
         <div className="estate-switch">
           <button
             aria-pressed={!map}
@@ -181,6 +166,47 @@ export default function EstateView({ view, card, problems }: Props) {
           {wide ? "Exit full view" : "Expand"}
         </button>
       </div>
+      {planning && estate && (
+        <Masterplan
+          view={view}
+          estate={estate}
+          identity={identity ?? null}
+          initialSite={site}
+          close={() => setPlanning(false)}
+          submit={submit}
+          busy={busy}
+          error={error}
+        />
+      )}
+      {scheme && estate && (
+        <div className="mp-status">
+          <strong>
+            {works ? "Estate works" : "Masterplan awaiting board"} · {money(scheme.cost)}
+          </strong>
+          {works ? (
+            <>
+              <progress max="1" value={progress(estate.today, works)} />
+              <span>
+                {Math.floor(progress(estate.today, works) * 100)}% · Handover {niceDate(works.done)}
+              </span>
+            </>
+          ) : (
+            <button className="link" onClick={board}>
+              Board requests
+            </button>
+          )}
+          <button
+            className="secondary"
+            onClick={() => {
+              setPreview(!preview);
+              setCurrentSite("home");
+              select(undefined);
+            }}
+          >
+            {planned ? "Show current estate" : "Preview plan"}
+          </button>
+        </div>
+      )}
       {failed && (
         <p role="status" className="fac-note">
           3D is unavailable. You can still explore the site plan or retry 3D view.
@@ -188,8 +214,11 @@ export default function EstateView({ view, card, problems }: Props) {
       )}
       <div className="estate-body">
         <div className="estate-stage">
-          <div className={map ? "estate-paper" : "estate-orbit"}>
-            {map ? <MapView plan={plan} selected={selected} choose={choose} /> : <div className="estate-surface" ref={surface} />}
+          <div
+            className={map ? "estate-paper" : "estate-orbit"}
+            style={map ? { aspectRatio: plan.frame.width + "/260", width: "min(100cqw," + plan.frame.width / 2.6 + "cqh)" } : undefined}
+          >
+            {map ? <Blueprint plan={plan} selected={selected} choose={choose} /> : <div className="estate-surface" ref={surface} />}
             <div key={map ? "plan" : "3d"} ref={markers} className={"estate-markers" + (pins || map ? "" : " estate-hide")}>
               {list.map((p, i) => (
                 <button
@@ -199,7 +228,7 @@ export default function EstateView({ view, card, problems }: Props) {
                   style={
                     map
                       ? {
-                          left: ((p.x + 221) / 442) * 100 + "%",
+                          left: ((p.x - plan.frame.x + plan.frame.width / 2) / plan.frame.width) * 100 + "%",
                           top: ((p.z + (p.row.kind === "stadium" ? plan.width / 2 + 14 : 0) + 130) / 260) * 100 + "%",
                         }
                       : undefined
@@ -266,6 +295,18 @@ export default function EstateView({ view, card, problems }: Props) {
                   <strong>{view.training_ground}</strong>
                 </p>
               )}
+              {selected.works && (
+                <div className="mp-job">
+                  <strong>
+                    {selected.works.label} · {Math.floor(selected.works.progress * 100)}%
+                  </strong>
+                  <progress value={selected.works.progress} max="1" />
+                  <span>
+                    {selected.works.progress < 0.25 ? "Site preparation" : selected.works.progress < 0.75 ? "Main works" : "Finishing"} ·{" "}
+                    {niceDate(selected.works.done)}
+                  </span>
+                </div>
+              )}
               {card(row)}
               {!!selected.issues && (
                 <button className="secondary" onClick={problems}>
@@ -291,6 +332,7 @@ export default function EstateView({ view, card, problems }: Props) {
                   {list.filter((p) => p.row.level).length} / {list.length} installed
                 </span>
               </div>
+              {list.length === 0 && <p className="muted small">No facilities on this site yet.</p>}
               {list.map((p, i) => (
                 <button className="estate-row" key={p.row.kind} title={note(p)} onClick={() => choose(p.row.kind)}>
                   <Dot p={p} index={i} />
@@ -298,7 +340,7 @@ export default function EstateView({ view, card, problems }: Props) {
                   <small>
                     {p.issues
                       ? "Issue"
-                      : p.row.work
+                      : p.works
                         ? "Works"
                         : p.row.waiting != null
                           ? "Board"
@@ -314,7 +356,7 @@ export default function EstateView({ view, card, problems }: Props) {
       </div>
       <div className="estate-foot">
         <span>{map ? "Select a plot to inspect its facilities." : "Drag to orbit · Right-drag to pan · Scroll to zoom"}</span>
-        <span>Illustrative layout · Current club data</span>
+        <span>{planned ? "Proposed layout · Preview only" : "Current club estate"}</span>
       </div>
     </section>
   );

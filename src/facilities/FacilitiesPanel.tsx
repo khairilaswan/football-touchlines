@@ -223,8 +223,10 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
       setV(r.view);
       setNote(r.message);
       onChange();
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -265,7 +267,7 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
   }
 
   if (!v) return error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>;
-  const working = v.projects.length;
+  const working = v.projects.length + (v.estate?.state.works ? 1 : 0);
   const search = query.trim().toLowerCase();
   const visible = v.facilities.filter((facility) => {
     const group = CATEGORY_BY_KIND[facility.kind];
@@ -339,6 +341,10 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
         <EstateView
           key={v.club}
           view={v}
+          busy={busy}
+          error={error}
+          submit={change}
+          board={() => setSection("board")}
           problems={() => setSection("situations")}
           card={(facility) => <FacilityCard facility={facility} busy={busy} onAction={(a) => setConfirm({ f: facility, a })} />}
         />

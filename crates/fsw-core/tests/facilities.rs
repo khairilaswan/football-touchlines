@@ -101,6 +101,9 @@ fn stadium_expansion_goes_through_a_board_meeting() {
     assert!(facilities::apply(&mut world, &mut c, Change::Act { facility: Kind::Stadium, action: Action::Upgrade }).is_err());
 
     until(&mut world, &mut c, &pack, entry.date);
+    // This case exercises handover after approval. A generated takeover can
+    // otherwise freeze the meeting (the freeze is exercised in takeovers.rs).
+    c.extra.clubhouse.takeover = None;
     let held = agenda::hold(&mut world, &mut c, meeting, Topic::Facilities).unwrap();
     assert!(held.text.contains("approved"), "{}", held.text);
     assert!(c.facilities.proposals.is_empty());
@@ -201,4 +204,136 @@ fn club_info_has_the_facts() {
     assert!(info.people.iter().any(|p| p.role == "Owner and chairman"));
     assert!(!info.facilities.is_empty());
     assert_eq!(info.town, club.town);
+}
+
+use facilities::estate::{Feature, Item, Land, Layout, Pose, Site};
+
+fn design(c: &Career, layout: Layout, cost: i64) -> Change {
+    Change::Masterplan { club: c.club_id, revision: 0, layout, expected: cost }
+}
+
+#[test]
+fn estate_layout_lands_once_survives_serialization_and_follows_the_club() {
+    let (_, mut w, mut c) = setup(500, 1, Seat::club(true, false));
+    rich(&mut w, &c);
+    let initial = facilities::view(&w, &c);
+    let budget = initial.balance;
+    let id = c.club_id;
+    let before = initial.estate.state.layout;
+    let mut layout = before.clone();
+    layout.land.insert(Land::Training);
+    layout.placements.insert(Kind::TrainingGround, Pose { site: Site::Training, x: 0, z: 0, turn: 1 });
+    for feature in [Feature::Road, Feature::Power] {
+        layout.items.push(Item { feature, pose: Pose { site: Site::Training, x: 0, z: 76, turn: 0 }, length: 100 });
+    }
+    let rules = serde_json::to_value(initial.estate.rules).unwrap();
+    let price = rules["prices"]["training"].as_i64().unwrap()
+        + rules["moves"]["training_ground"].as_i64().unwrap()
+        + (rules["features"]["road"][1].as_i64().unwrap() + rules["features"]["power"][1].as_i64().unwrap()) * 100;
+    let plan = design(&c, layout.clone(), price);
+    let decoded: Change = serde_json::from_value(serde_json::to_value(&plan).unwrap()).unwrap();
+    facilities::apply(&mut w, &mut c, decoded).unwrap();
+    assert_eq!(facilities::view(&w, &c).estate.state.layout, before);
+    assert!(facilities::apply(&mut w, &mut c, plan.clone()).is_err());
+    assert!(facilities::apply(&mut w, &mut c, Change::Act { facility: Kind::TrainingGround, action: Action::Upgrade }).is_err());
+    assert_eq!(w.club(id).unwrap().finances.balance, budget - price);
+    assert_eq!(c.clubs[&id].ledger.facilities, price);
+    c.facilities = serde_json::from_slice(&serde_json::to_vec(&c.facilities).unwrap()).unwrap();
+    let done = c.facilities.estates[&id].works.as_ref().unwrap().done;
+    c.club_id = w.clubs.iter().find(|club| club.id != id).unwrap().id;
+    facilities::switch_club(&w, &mut c);
+    assert!(facilities::view(&w, &c).estate.state.layout.land.is_empty());
+    c.date = done;
+    facilities::daily(&mut w, &mut c);
+    c.club_id = id;
+    facilities::switch_club(&w, &mut c);
+    let state = facilities::view(&w, &c).estate.state;
+    assert_eq!(state.layout, layout);
+    assert!(state.works.is_none());
+    assert!(facilities::apply(&mut w, &mut c, plan).is_err());
+}
+
+#[test]
+fn estate_invalid_or_unfunded_plans_never_spend() {
+    let (_, mut w, mut c) = setup(501, 1, Seat::club(true, false));
+    let v = facilities::view(&w, &c);
+    let base = v.estate.state.layout;
+    for pose in [
+        base.placements[&Kind::Office],
+        Pose { x: 0, z: 0, site: Site::Home, turn: 0 },
+        Pose { x: 260, z: 0, site: Site::Home, turn: 0 },
+        Pose { x: 0, z: 0, site: Site::Academy, turn: 0 },
+        Pose { x: i16::MIN, z: 0, site: Site::Home, turn: 0 },
+    ] {
+        let mut bad = base.clone();
+        bad.placements.insert(Kind::Gym, pose);
+        let change = design(&c, bad, 0);
+        let err = facilities::apply(&mut w, &mut c, change).unwrap_err();
+        assert!(err.contains("clear plot"), "{err}");
+    }
+    let mut bad = base.clone();
+    bad.placements.remove(&Kind::Office);
+    let change = design(&c, bad, 0);
+    assert!(facilities::apply(&mut w, &mut c, change).is_err());
+    let mut land = base.clone();
+    land.land.insert(Land::West);
+    let cheap = design(&c, land.clone(), 1);
+    assert!(facilities::apply(&mut w, &mut c, cheap).unwrap_err().contains("quote"));
+    assert_eq!(w.club(c.club_id).unwrap().finances.balance, v.balance);
+    w.clubs.iter_mut().find(|club| club.id == c.club_id).unwrap().finances.balance = 0;
+    let change = design(&c, land, 800_000);
+    assert!(facilities::apply(&mut w, &mut c, change).unwrap_err().contains("cash"));
+    assert!(c.facilities.estates.is_empty());
+    let legacy: facilities::Facilities = serde_json::from_str("{}").unwrap();
+    assert!(legacy.estates.is_empty());
+}
+
+#[test]
+fn estate_manager_can_withdraw_or_present_a_plan_without_charging_in_advance() {
+    let (_, mut w, mut c) = setup(502, 1, Seat::club(false, true));
+    rich(&mut w, &c);
+    c.clubs.get_mut(&c.club_id).unwrap().board_confidence = 85.;
+    let v = facilities::view(&w, &c);
+    let mut land = v.estate.state.layout;
+    land.land.insert(Land::East);
+    let plan = design(&c, land, 1_200_000);
+    facilities::apply(&mut w, &mut c, plan.clone()).unwrap();
+    assert_eq!(w.club(c.club_id).unwrap().finances.balance, v.balance);
+    let p = facilities::view(&w, &c).proposals.remove(0);
+    assert!(p.meeting.is_some() && facilities::has_proposals(&c));
+    facilities::apply(&mut w, &mut c, Change::Withdraw { id: p.id }).unwrap();
+    assert!(!facilities::has_proposals(&c));
+    facilities::apply(&mut w, &mut c, plan).unwrap();
+    assert!(facilities::board_decides(&mut w, &mut c, 1.).contains("approved"));
+    assert_eq!(w.club(c.club_id).unwrap().finances.balance, v.balance - 1_200_000);
+    assert!(!facilities::has_proposals(&c));
+}
+
+#[test]
+fn estate_approval_rechecks_takeover_and_finances_before_payment() {
+    use fsw_core::career::extra::clubhouse::{Bid, BidStyle};
+    let (_, mut w, mut c) = setup(503, 1, Seat::club(false, true));
+    rich(&mut w, &c);
+    c.clubs.get_mut(&c.club_id).unwrap().board_confidence = 90.;
+    let v = facilities::view(&w, &c);
+    let mut layout = v.estate.state.layout;
+    layout.land.insert(Land::West);
+    let change = design(&c, layout, 800_000);
+    facilities::apply(&mut w, &mut c, change.clone()).unwrap();
+    c.extra.clubhouse.takeover = Some(Bid {
+        name: "Incoming board".into(),
+        kind: fsw_core::model::OwnerKind::Investor,
+        style: BidStyle::Tycoon,
+        announced: c.date,
+        completes: c.date.add_days(30),
+        wants_own_manager: false,
+    });
+    assert!(facilities::board_decides(&mut w, &mut c, 1.).contains("takeover"));
+    assert!(facilities::apply(&mut w, &mut c, change.clone()).is_err());
+    assert_eq!(w.club(c.club_id).unwrap().finances.balance, v.balance);
+    c.extra.clubhouse.takeover = None;
+    facilities::apply(&mut w, &mut c, change).unwrap();
+    w.clubs.iter_mut().find(|club| club.id == c.club_id).unwrap().finances.balance = 100;
+    assert!(facilities::board_decides(&mut w, &mut c, 1.).contains("cash"));
+    assert!(c.facilities.estates.is_empty());
 }

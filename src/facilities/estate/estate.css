@@ -28,7 +28,7 @@
 .estate-paper { position: relative; width: min(100cqw, 170cqh); aspect-ratio: 442 / 260; }
 .estate-plan { width: 100%; display: block; }
 .estate-plan > g { cursor: pointer; }
-.estate-plan > g:hover rect { fill: #627e79; }
+.estate-paper .estate-plan > g:hover rect { fill: #627e79; }
 .estate-orbit, .estate-surface, .estate-markers { position: absolute; inset: 0; overflow: hidden; }
 .estate-orbit canvas { display: block; width: 100%; height: 100%; cursor: grab; }
 .estate-orbit canvas:active { cursor: grabbing; }
