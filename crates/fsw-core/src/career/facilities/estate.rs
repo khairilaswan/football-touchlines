@@ -57,6 +57,8 @@ pub struct Layout {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stadium: Option<stands::ChangeSet>,
     pub id: u32,
     pub layout: Layout,
     pub cost: i64,
@@ -123,6 +125,12 @@ pub struct Rules {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct View {
+    pub bowl: Option<crate::model::BowlView>,
+    pub available: u32,
+    pub limit: u32,
+    pub unit: i64,
+    pub matchday: bool,
+    pub history: Vec<Snapshot>,
     pub club_id: Id,
     pub today: Date,
     pub state: Estate,
@@ -132,7 +140,9 @@ pub struct View {
 
 // Preserve the E1 plot generator for every unedited or pre-Masterplan club.
 fn rules(world: &World, career: &Career) -> Rules {
-    let club = career.club_id;
+    rules_for(world, career, career.club_id)
+}
+fn rules_for(world: &World, career: &Career, club: Id) -> Rules {
     let seed = format!("estate-v1/{club}").bytes().fold(2166136261u32, |h, c| (h ^ u32::from(c)).wrapping_mul(16777619));
     let side = if seed & 1 != 0 { 1 } else { -1 };
     let front = if seed & 2 != 0 { 1 } else { -1 };
@@ -156,7 +166,7 @@ fn rules(world: &World, career: &Career) -> Rules {
     let moves = lots
         .keys()
         .map(|&k| {
-            let lvl = level(career, k);
+            let lvl = facility_of(career, club, k).map_or(0, |f| f.level);
             let cost = if lvl == 0 {
                 u / 100
             } else if matches!(k, Kind::TrainingEquipment | Kind::TeamBus) {
@@ -202,8 +212,15 @@ fn rules(world: &World, career: &Career) -> Rules {
     }
 }
 
-fn state(career: &Career, r: &Rules) -> Estate {
-    career.facilities.estates.get(&career.club_id).cloned().unwrap_or_else(|| Estate {
+pub(super) fn current(w: &World, c: &Career) -> Estate {
+    state(w, c, c.club_id, &rules(w, c))
+}
+fn state(w: &World, career: &Career, club: Id, r: &Rules) -> Estate {
+    use crate::model::EstateLayout as Preset;
+    if let Some(e) = career.facilities.estates.get(&club) {
+        return e.clone();
+    }
+    let mut state = Estate {
         layout: Layout {
             land: BTreeSet::new(),
             items: Vec::new(),
@@ -211,11 +228,48 @@ fn state(career: &Career, r: &Rules) -> Estate {
         },
         revision: 0,
         works: None,
-    })
+    };
+    let preset = w.club(club).map(|c| c.record.estate_layout).unwrap_or_default();
+    if matches!(preset, Preset::Training | Preset::Campus) {
+        add_site(&mut state.layout, Land::Training)
+    }
+    if matches!(preset, Preset::Academy | Preset::Campus) {
+        add_site(&mut state.layout, Land::Academy)
+    }
+    state
+}
+fn add_site(l: &mut Layout, land: Land) {
+    l.land.insert(land);
+    let (site, placements) = if land == Land::Training {
+        (Site::Training, [(Kind::TrainingGround, -65, 0), (Kind::TrainingEquipment, 45, -30), (Kind::Gym, 45, 35)])
+    } else {
+        (Site::Academy, [(Kind::GuestHouse, -55, 0), (Kind::Canteen, 45, -30), (Kind::MedicalCentre, 45, 35)])
+    };
+    for (k, x, z) in placements {
+        l.placements.insert(k, Pose { site, x, z, turn: 0 });
+    }
+    for (feature, x) in [(Feature::Road, 0), (Feature::Trees, 12)] {
+        if land == Land::Training || x == 0 {
+            l.items.push(Item { feature, pose: Pose { site, x, z: 0, turn: 1 }, length: 100 });
+        }
+    }
 }
 pub(super) fn view(world: &World, c: &Career) -> View {
     let rules = rules(world, c);
-    View { club_id: c.club_id, today: c.date, state: state(c, &rules), rules, request: c.facilities.estate_request.clone() }
+    let s = stands::stadium(world, c.club_id);
+    View {
+        bowl: s.map(|s| s.bowl_view()),
+        available: s.map_or(0, |s| s.available()),
+        limit: s.map_or(0, |s| s.limit()),
+        unit: unit(world, c.club_id),
+        history: c.facilities.estate_history.get(&c.club_id).cloned().unwrap_or_default(),
+        matchday: c.season.fixtures.iter().any(|f| f.home == c.club_id && f.date == c.date && !f.neutral),
+        club_id: c.club_id,
+        today: c.date,
+        state: state(world, c, c.club_id, &rules),
+        rules,
+        request: c.facilities.estate_request.clone(),
+    }
 }
 
 fn fits(r: &Rules, l: &Layout, p: Pose, rect: Rect) -> bool {
@@ -284,7 +338,10 @@ fn quote(c: &Career, r: &Rules, old: &Layout, l: &Layout) -> Result<(i64, i64), 
 }
 
 pub(super) fn moving(c: &Career, k: Kind) -> bool {
-    c.facilities.estates.get(&c.club_id).is_some_and(|e| e.works.as_ref().is_some_and(|w| w.layout.placements.get(&k) != e.layout.placements.get(&k)))
+    moving_for(c, c.club_id, k)
+}
+pub(super) fn moving_for(c: &Career, club: Id, k: Kind) -> bool {
+    c.facilities.estates.get(&club).is_some_and(|e| e.works.as_ref().is_some_and(|w| w.layout.placements.get(&k) != e.layout.placements.get(&k)))
 }
 
 fn commission(world: &mut World, c: &mut Career, layout: Layout, expected: i64) -> Result<String, String> {
@@ -296,7 +353,7 @@ fn commission(world: &mut World, c: &mut Career, layout: Layout, expected: i64) 
         return Err("Estate work is paused during takeover talks.".into());
     }
     let r = rules(world, c);
-    let mut current = state(c, &r);
+    let mut current = state(world, c, c.club_id, &r);
     if current.works.is_some() {
         return Err("The current Masterplan is still being built.".into());
     }
@@ -326,7 +383,7 @@ pub(super) fn submit(world: &mut World, c: &mut Career, club: Id, revision: u32,
         return Err("A Masterplan is already with the board.".into());
     }
     let r = rules(world, c);
-    let current = state(c, &r);
+    let current = state(world, c, c.club_id, &r);
     if current.works.is_some() || current.revision != revision {
         return Err("Refresh the estate before planning new work.".into());
     }
@@ -341,7 +398,7 @@ pub(super) fn submit(world: &mut World, c: &mut Career, club: Id, revision: u32,
         return Err("The quote changed. Review the layout again.".into());
     }
     c.facilities.next_id += 1;
-    c.facilities.estate_request = Some(Request { id: c.facilities.next_id, layout, cost, proposed: c.date, meeting: None });
+    c.facilities.estate_request = Some(Request { stadium: None, id: c.facilities.next_id, layout, cost, proposed: c.date, meeting: None });
     let when = attach_meeting(world, c).unwrap_or_else(|| "book a meeting in Board requests".into());
     let message = format!("Masterplan submitted for {} ({when}).", money(cost));
     note(c, message.clone());
@@ -356,7 +413,11 @@ pub(super) fn decide(world: &mut World, c: &mut Career, weight: f32) -> Option<S
     } else if world.club(c.club_id).is_none_or(|club| club.finances.balance < p.cost * 2) {
         "The board wants more cash in reserve.".to_string()
     } else {
-        match commission(world, c, p.layout, p.cost) {
+        let result = match p.stadium {
+            Some(plan) => stands::commission(world, c, plan, p.cost),
+            None => commission(world, c, p.layout, p.cost),
+        };
+        match result {
             Ok(msg) => return Some(format!("Masterplan approved. {msg}")),
             Err(e) => e,
         }
@@ -378,5 +439,86 @@ pub(super) fn daily(c: &mut Career) {
     if notify {
         note(c, "Masterplan complete. The new layout is in use.".into());
         c.message("Club estate", "Estate work complete", "The new site layout is ready to explore.".to_string());
+    }
+}
+
+// Yearly snapshots contain the geometry inputs, never a copy of the world
+// or its save history. Only record seasons the player actually witnessed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Snapshot {
+    pub year: i32,
+    pub date: Date,
+    pub state: Estate,
+    pub items: Vec<Facility>,
+    pub projects: Vec<Project>,
+    pub statues: Vec<Statue>,
+    pub bowl: crate::model::BowlView,
+    pub capacity: u32,
+    pub stadium: String,
+    pub surface: Surface,
+    pub length: u8,
+    pub width: u8,
+    pub training: String,
+    pub works: Option<Box<crate::model::StandWorks>>,
+}
+pub(super) fn snapshot(w: &World, c: &mut Career) {
+    let club = c.club_id;
+    if active_user_club(c) != Some(club)
+        || c.facilities.club_id != club
+        || c.facilities.items.is_empty()
+        || c.facilities.estate_history.get(&club).and_then(|v| v.last()).is_some_and(|s| s.year >= c.season.year)
+    {
+        return;
+    }
+    let Some(s) = stands::stadium(w, club) else { return };
+    let frame = Snapshot {
+        year: c.season.year,
+        date: c.date,
+        state: current(w, c),
+        items: c.facilities.items.values().cloned().collect(),
+        projects: c.facilities.projects.clone(),
+        statues: c.facilities.statues.clone(),
+        bowl: s.bowl_view(),
+        capacity: s.capacity,
+        stadium: s.name.clone(),
+        surface: s.surface,
+        length: s.pitch_length_m,
+        width: s.pitch_width_m,
+        training: c.facilities.training_ground.clone(),
+        works: s.record.venue.stand_works.clone(),
+    };
+    c.facilities.estate_history.entry(club).or_default().push(frame);
+}
+
+// Well-funded clubs with mature facilities can split off a dedicated
+// campus. Only expand untouched layouts, never overwrite a player's plan.
+pub(super) fn ai_development(w: &mut World, c: &mut Career, user: Option<Id>) {
+    let ids: Vec<_> = w.clubs.iter().filter(|a| Some(a.id) != user && a.tier <= 2 && a.finances.balance > 0).map(|a| a.id).collect();
+    for club in ids {
+        let Some(ai) = c.facilities.ai_clubs.get(&club) else { continue };
+        if !ai.projects.is_empty()
+            || !ai.items.get(&Kind::TrainingGround).is_some_and(|a| a.level >= 4)
+            || crate::career::extra::clubhouse::club_takeover_freeze(c, club).is_some()
+            || crate::career::extra::fairplay::club_embargo(c, club).is_some()
+        {
+            continue;
+        }
+        let r = rules_for(w, c, club);
+        let mut e = state(w, c, club, &r);
+        if e.works.is_some() || e.revision != 0 || !e.layout.land.is_empty() {
+            continue;
+        }
+        let mut layout = e.layout.clone();
+        add_site(&mut layout, Land::Training);
+        let cost = r.prices[&Land::Training]
+            + [Kind::TrainingGround, Kind::TrainingEquipment, Kind::Gym].iter().map(|k| r.moves[k]).sum::<i64>()
+            + layout.items.iter().map(|i| i64::from(i.length) * r.features[&i.feature].1).sum::<i64>();
+        if w.club(club).unwrap().finances.balance < cost * 8 || (club.wrapping_add(c.season.year as u32)) % 4 != 0 {
+            continue;
+        }
+        pay_club(w, c, club, cost);
+        e.works = Some(Works { layout, cost, started: c.date, done: c.date.add_days(28) });
+        e.revision += 1;
+        c.facilities.estates.insert(club, e);
     }
 }

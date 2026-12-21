@@ -337,3 +337,112 @@ fn estate_approval_rechecks_takeover_and_finances_before_payment() {
     assert!(facilities::board_decides(&mut w, &mut c, 1.).contains("cash"));
     assert!(c.facilities.estates.is_empty());
 }
+
+use facilities::stands::ChangeSet;
+
+#[test]
+fn stand_closures_follow_the_venue_and_the_replay_keeps_the_kickoff_bowl() {
+    let (_, mut w, mut c) = setup(930, 1, Seat::club(true, false));
+    rich(&mut w, &c);
+    let first = facilities::view(&w, &c);
+    let stadium = first.stadium.unwrap();
+    let original = stadium.bowl();
+    let mut design = original.clone();
+    design.sides[1].cover = if original.sides[1].cover == 100 { 0 } else { 100 };
+    design.sides[1].name = "The Railway End".into();
+    let cost = first.estate.unit * 2 + 1000;
+    let plan = ChangeSet { venue: stadium.id, original: original.clone(), design: design.clone() };
+    let change = Change::StadiumDesign { club: c.club_id, plan, expected: cost };
+    facilities::apply(&mut w, &mut c, change.clone()).unwrap();
+    assert!(facilities::apply(&mut w, &mut c, change.clone()).is_err());
+    assert!(facilities::apply(&mut w, &mut c, Change::Act { facility: Kind::Stadium, action: Action::Upgrade }).is_err());
+    assert_eq!(first.balance - cost, w.club(c.club_id).unwrap().finances.balance);
+    let s = w.stadium(stadium.id).unwrap();
+    let end = s.record.venue.stand_works.as_ref().unwrap().done;
+    assert_eq!(s.available(), stadium.capacity - original.sides[1].capacity / 2);
+    let saved: fsw_core::model::Stadium = serde_json::from_slice(&serde_json::to_vec(s).unwrap()).unwrap();
+    assert_eq!(&saved, s);
+    c.date = c.season.fixtures.iter().find(|f| f.home == c.club_id && !f.neutral).unwrap().date;
+    let (_, live) = career::live::start(&w, &c).unwrap();
+    let visual = live.visuals.unwrap();
+    assert_eq!(visual.capacity, s.available());
+    assert!(live.attendance <= visual.capacity);
+    assert_eq!(visual.bowl.as_ref().unwrap(), &s.bowl_view());
+    c.date = end;
+    facilities::daily(&mut w, &mut c);
+    let s = w.stadium(stadium.id).unwrap();
+    assert_eq!(s.bowl(), design);
+    assert_eq!(s.available(), s.capacity);
+    assert_eq!(visual.bowl.unwrap().design, original);
+    assert!(facilities::apply(&mut w, &mut c, change).is_err());
+}
+
+#[test]
+fn stadium_plans_check_costs_and_limits_before_board_approval() {
+    let (_, mut w, mut c) = setup(931, 1, Seat::club(false, true));
+    rich(&mut w, &c);
+    let club = c.club_id;
+    c.clubs.get_mut(&club).unwrap().board_confidence = 90.;
+    let v = facilities::view(&w, &c);
+    let stadium = v.stadium.unwrap();
+    let original = stadium.bowl();
+    let mut p = ChangeSet { venue: stadium.id, design: original.clone(), original };
+    let change = |plan: ChangeSet, expected| Change::StadiumDesign { club, plan, expected };
+    p.design.sides[2].capacity = u32::MAX;
+    assert!(facilities::apply(&mut w, &mut c, change(p.clone(), 1)).is_err());
+    p.design = p.original.clone();
+    p.design.sides[2].capacity -= 100;
+    assert!(facilities::apply(&mut w, &mut c, change(p.clone(), 1)).is_err());
+    facilities::apply(&mut w, &mut c, change(p, 85000)).unwrap();
+    assert_eq!(w.club(club).unwrap().finances.balance, v.balance);
+    assert!(facilities::board_decides(&mut w, &mut c, 1.).contains("approved"));
+    assert_eq!(w.club(club).unwrap().finances.balance, v.balance - 85000);
+    let s = w.stadium(stadium.id).unwrap();
+    c.date = s.record.venue.stand_works.as_ref().unwrap().done;
+    facilities::daily(&mut w, &mut c);
+    assert_eq!(w.stadium(stadium.id).unwrap().capacity, stadium.capacity - 100);
+}
+
+#[test]
+fn world_editor_layouts_and_history_survive_season_and_job_changes() {
+    use fsw_core::editor::{update, Table};
+    let (pack, mut w, mut c) = setup(932, 1, Seat::club(true, false));
+    let id = c.club_id;
+    let sid = w.club(id).unwrap().stadium_id;
+    update(&mut w, &pack, Table::Clubs, id, &[("estate_layout".into(), "campus".into())]).unwrap();
+    update(&mut w, &pack, Table::Stadiums, sid, &[("ground_style".into(), "arena".into())]).unwrap();
+    let view = facilities::view(&w, &c);
+    assert_eq!(view.estate.bowl.unwrap().design.style, fsw_core::model::GroundStyle::Arena);
+    assert_eq!(view.estate.state.layout.placements[&Kind::Gym].site, Site::Training);
+    assert_eq!(view.estate.state.layout.placements[&Kind::Canteen].site, Site::Academy);
+    let before = c.facilities.estate_history[&id][0].clone();
+    c.season.year += 1;
+    facilities::ensure(&w, &mut c);
+    facilities::ensure(&w, &mut c);
+    assert_eq!(c.facilities.estate_history[&id].len(), 2);
+    c.club_id = w.clubs.iter().find(|a| a.id != id).unwrap().id;
+    facilities::switch_club(&w, &mut c);
+    assert_eq!(c.facilities.estate_history[&id][0], before);
+    assert_eq!(facilities::view(&w, &c).estate.history.len(), 1);
+}
+
+#[test]
+fn affluent_ai_club_builds_only_once_and_keeps_its_training_campus() {
+    let (_, mut w, mut c) = setup(933, 1, Seat::club(true, false));
+    let club = w.clubs.iter_mut().find(|x| x.tier == 1 && x.id != c.club_id && (x.id + c.season.year as u32) % 4 == 0).unwrap();
+    club.finances.balance = 600_000_000;
+    let id = club.id;
+    facilities::ensure_ai_club(&w, &mut c, id);
+    c.facilities.ai_clubs.get_mut(&id).unwrap().items.get_mut(&Kind::TrainingGround).unwrap().level = 5;
+    c.date = fsw_core::date::Date::new(c.season.year, 7, 1);
+    facilities::daily(&mut w, &mut c);
+    let work = c.facilities.estates[&id].works.as_ref().unwrap();
+    assert!(work.cost > 0);
+    assert!(work.layout.land.contains(&Land::Training));
+    c.date = work.done;
+    facilities::daily(&mut w, &mut c);
+    c.club_id = id;
+    facilities::switch_club(&w, &mut c);
+    let view = facilities::view(&w, &c);
+    assert_eq!(view.estate.state.layout.placements[&Kind::TrainingGround].site, Site::Training);
+}

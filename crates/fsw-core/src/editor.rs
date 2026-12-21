@@ -210,7 +210,11 @@ pub fn grid_sorted(
     if sort_ptr.is_some() {
         rows.sort_by(|(ka, _), (kb, _)| {
             let ord = cmp_cell(ka, kb);
-            if sort_desc { ord.reverse() } else { ord }
+            if sort_desc {
+                ord.reverse()
+            } else {
+                ord
+            }
         });
     }
     let total = rows.len();
@@ -385,7 +389,26 @@ fn apply(world: &mut World, table: Table, id: Id, changes: &[(String, Value)]) -
             *world.staff.iter_mut().find(|x| x.id == id).unwrap() = s;
         }
         Table::Stadiums => {
-            let s: Stadium = put(rec, &label)?;
+            let mut s: Stadium = put(rec, &label)?;
+            let current = world.stadium(id).ok_or("Unknown stadium")?;
+            if s.record.venue.stand_works != current.record.venue.stand_works
+                || (current.record.venue.stand_works.is_some() && (current.capacity != s.capacity || current.record.venue.bowl != s.record.venue.bowl))
+            {
+                return Err("Finish the funded stadium works before changing this layout.".into());
+            }
+            if let Some(mut b) = s.record.venue.bowl.take() {
+                if s.record.venue.ground_style != current.record.venue.ground_style {
+                    b.style = s.record.venue.ground_style;
+                    if b.style == GroundStyle::Automatic {
+                        b.style = s.bowl().style;
+                    }
+                }
+                b.validate(150_000)?;
+                if b.total() != s.capacity {
+                    return Err("The four stands must add up to stadium capacity.".into());
+                }
+                s.install(*b);
+            }
             if !(500..=150_000).contains(&s.capacity) {
                 return Err("capacity must be 500 to 150,000".into());
             }

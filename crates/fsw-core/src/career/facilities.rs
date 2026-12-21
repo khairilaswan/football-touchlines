@@ -35,6 +35,7 @@ use super::market::money;
 use super::{news, Career};
 
 pub mod estate;
+pub mod stands;
 
 const LOG_KEPT: usize = 60;
 crate::knobs! {
@@ -392,6 +393,8 @@ pub struct Facilities {
     /// Completed and funded works stay with the estate even after a job change.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub estates: BTreeMap<Id, estate::Estate>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub estate_history: BTreeMap<Id, Vec<estate::Snapshot>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estate_request: Option<estate::Request>,
     /// Facility state tracked for AI-controlled clubs across the world.
@@ -468,6 +471,7 @@ pub fn ensure_ai_club(world: &World, career: &mut Career, club: Id) {
 pub fn ensure(world: &World, career: &mut Career) {
     let club = career.club_id;
     if career.facilities.club_id == club && !career.facilities.items.is_empty() {
+        estate::snapshot(world, career);
         return;
     }
     if career.facilities.club_id != 0 && career.facilities.club_id != club && !career.facilities.items.is_empty() {
@@ -482,7 +486,9 @@ pub fn ensure(world: &World, career: &mut Career) {
         }
     };
     let estates = std::mem::take(&mut career.facilities.estates);
-    career.facilities = Facilities { estates, club_id: club, items, projects, training_ground, ai_clubs, ..Facilities::default() };
+    let estate_history = std::mem::take(&mut career.facilities.estate_history);
+    career.facilities = Facilities { estate_history, estates, club_id: club, items, projects, training_ground, ai_clubs, ..Facilities::default() };
+    estate::snapshot(world, career);
 }
 
 /// Switches the career's facility workspace to the newly joined club,
@@ -494,7 +500,8 @@ pub fn switch_club(world: &World, career: &mut Career) {
     }
     let ai_clubs = std::mem::take(&mut career.facilities.ai_clubs);
     let estates = std::mem::take(&mut career.facilities.estates);
-    career.facilities = Facilities { estates, ai_clubs, ..Facilities::default() };
+    let estate_history = std::mem::take(&mut career.facilities.estate_history);
+    career.facilities = Facilities { estate_history, estates, ai_clubs, ..Facilities::default() };
     ensure(world, career);
 }
 
@@ -701,6 +708,8 @@ pub fn training_factor(world: &World, career: &Career, club: Id) -> f64 {
 /// The day: finished works, board answers for missed meetings, weekly wear
 /// and running costs, situations nobody answered, and AI club facilities.
 pub fn daily(world: &mut World, career: &mut Career) {
+    estate::snapshot(world, career);
+    stands::daily(world, career);
     estate::daily(career);
     let today = career.date;
     if active_user_club(career).is_some() {
@@ -784,6 +793,9 @@ fn daily_ai(world: &mut World, career: &mut Career) {
 
     // 3. Monthly (1st): autonomous board upgrade approvals.
     if today.day == 1 {
+        if today.month == 7 {
+            estate::ai_development(world, career, user);
+        }
         monthly_ai_upgrades(world, career, user);
     }
 }
@@ -803,7 +815,7 @@ fn finish_ai_project(world: &mut World, career: &mut Career, club: Id, p: &Proje
             let stadium_id = world.club(club).map(|c| c.stadium_id);
             if let Some(s) = world.stadiums.iter_mut().find(|s| Some(s.id) == stadium_id) {
                 let change = (f64::from(s.capacity) * 0.15).round() as u32 / 10 * 10;
-                s.capacity = if p.to_level > before { s.capacity + change } else { s.capacity.saturating_sub(change).max(1_000) };
+                s.resize_bowl(if p.to_level > before { s.capacity + change } else { s.capacity.saturating_sub(change).max(1_000) });
                 new_capacity = Some(s.capacity);
             }
         }
@@ -892,7 +904,8 @@ fn weekly_ai(world: &mut World, career: &mut Career, user: Option<Id>) {
         let mut chosen: Option<(Kind, u8, i64)> = None;
         if let Some(ai) = career.facilities.ai_clubs.get(&club) {
             for &kind in &REPAIR_ORDER {
-                if ai.projects.iter().any(|p| p.kind == kind) {
+                if (kind == Kind::Stadium && stands::busy(world, club)) || estate::moving_for(career, club, kind) || ai.projects.iter().any(|p| p.kind == kind)
+                {
                     continue;
                 }
                 let Some(f) = ai.items.get(&kind) else { continue };
@@ -902,7 +915,11 @@ fn weekly_ai(world: &mut World, career: &mut Career, user: Option<Id>) {
                 let core = matches!(kind, Kind::Pitch | Kind::TrainingGround | Kind::TrainingEquipment | Kind::MedicalCentre | Kind::Stadium);
                 let cost = repair_cost_for(world, club, kind, f.level, f.condition);
                 let threshold = if !embargoed && balance >= cost * 3 {
-                    if core { 58.0 } else { 45.0 }
+                    if core {
+                        58.0
+                    } else {
+                        45.0
+                    }
                 } else if !embargoed && core && balance >= cost * 2 {
                     42.0
                 } else if embargoed && core && balance >= cost * 4 {
@@ -956,7 +973,9 @@ fn monthly_ai_upgrades(world: &mut World, career: &mut Career, user: Option<Id>)
         if career.facilities.ai_clubs.get(&club).is_some_and(|a| a.projects.iter().any(|p| p.action == Action::Upgrade)) {
             continue;
         }
-        let Some((cname, t, rep, balance, comp, owner_id)) = world.club(club).map(|c| (c.name.clone(), c.tier, c.reputation, c.finances.balance, c.competition_id, c.owner_id)) else {
+        let Some((cname, t, rep, balance, comp, owner_id)) =
+            world.club(club).map(|c| (c.name.clone(), c.tier, c.reputation, c.finances.balance, c.competition_id, c.owner_id))
+        else {
             continue;
         };
         let (owner_wealth, ambition) = world.owner(owner_id).map(|o| (o.wealth, o.personality.ambition)).unwrap_or((0, 45));
@@ -964,7 +983,8 @@ fn monthly_ai_upgrades(world: &mut World, career: &mut Career, user: Option<Id>)
         let mut picked: Option<(Kind, u8, i64, bool)> = None;
         if let Some(ai) = career.facilities.ai_clubs.get(&club) {
             for &kind in &UPGRADE_ORDER {
-                if ai.projects.iter().any(|p| p.kind == kind) {
+                if (kind == Kind::Stadium && stands::busy(world, club)) || estate::moving_for(career, club, kind) || ai.projects.iter().any(|p| p.kind == kind)
+                {
                     continue;
                 }
                 let now = ai.items.get(&kind).map(|f| f.level).unwrap_or(0);
@@ -1017,7 +1037,10 @@ fn monthly_ai_upgrades(world: &mut World, career: &mut Career, user: Option<Id>)
                 ai.projects.push(Project { kind, action: Action::Upgrade, to_level: next_level, cost, started: today, done });
             }
             let same_league = Some(comp) == user_comp;
-            if news_posted < 3 && matches!(kind, Kind::Stadium | Kind::TrainingGround | Kind::MedicalCentre) && (same_league || t == 1 || (t == 2 && kind == Kind::Stadium)) {
+            if news_posted < 3
+                && matches!(kind, Kind::Stadium | Kind::TrainingGround | Kind::MedicalCentre)
+                && (same_league || t == 1 || (t == 2 && kind == Kind::Stadium))
+            {
                 let (headline, body) = if kind == Kind::Stadium {
                     (
                         format!("{cname} approve stadium expansion"),
@@ -1057,7 +1080,7 @@ fn finish_project(world: &mut World, career: &mut Career, p: &Project) {
             let stadium_id = world.club(club).map(|c| c.stadium_id);
             if let Some(s) = world.stadiums.iter_mut().find(|s| Some(s.id) == stadium_id) {
                 let change = (f64::from(s.capacity) * 0.15).round() as u32 / 10 * 10;
-                s.capacity = if p.to_level > before { s.capacity + change } else { s.capacity.saturating_sub(change).max(1_000) };
+                s.resize_bowl(if p.to_level > before { s.capacity + change } else { s.capacity.saturating_sub(change).max(1_000) });
                 capacity_note = format!(" The ground now holds {} people.", s.capacity);
             }
         }
@@ -1112,15 +1135,33 @@ fn start_project(world: &mut World, career: &mut Career, kind: Kind, action: Act
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Change {
-    Masterplan { club: Id, revision: u32, layout: estate::Layout, expected: i64 },
+    StadiumDesign {
+        club: Id,
+        plan: stands::ChangeSet,
+        expected: i64,
+    },
+    Masterplan {
+        club: Id,
+        revision: u32,
+        layout: estate::Layout,
+        expected: i64,
+    },
     /// Do it now, or send it to the board when it is big works.
-    Act { facility: Kind, action: Action },
+    Act {
+        facility: Kind,
+        action: Action,
+    },
     /// Take a proposal back before the board sees it.
-    Withdraw { id: u32 },
+    Withdraw {
+        id: u32,
+    },
     /// Book a board meeting for the waiting proposals.
     BookMeeting,
     /// Answer a situation.
-    Answer { id: u32, answer: Answer },
+    Answer {
+        id: u32,
+        answer: Answer,
+    },
 }
 
 fn allowed(career: &Career, kind: Kind, action: Action) -> Result<(), String> {
@@ -1164,8 +1205,14 @@ pub fn on_the_spot(world: &World, career: &Career, kind: Kind, action: Action) -
 pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<String, String> {
     ensure(world, career);
     match change {
+        Change::StadiumDesign { club, plan, expected } => stands::submit(world, career, club, plan, expected),
         Change::Masterplan { club, revision, layout, expected } => estate::submit(world, career, club, revision, layout, expected),
         Change::Act { facility, action } => {
+            if facility == Kind::Stadium
+                && (stands::busy(world, career.club_id) || career.facilities.estate_request.as_ref().is_some_and(|p| p.stadium.is_some()))
+            {
+                return Err("Stadium design work is already pending.".into());
+            }
             allowed(career, facility, action)?;
             let cost = cost(world, career, facility, action);
             let verb = action.verb(facility, level(career, facility));
@@ -1290,7 +1337,9 @@ pub fn board_decides(world: &mut World, career: &mut Career, weight: f32) -> Str
         }
         let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
         let owner = world.club(club).and_then(|c| world.owner(c.owner_id));
-        let reason = if career.seat.owner {
+        let reason = if p.kind == Kind::Stadium && stands::busy(world, club) {
+            Some("there is work at the stadium")
+        } else if career.seat.owner {
             // The owner chairs the board; it signs off if the money is there.
             let wealth = owner.map(|o| o.wealth).unwrap_or(0);
             (p.cost > 0 && balance + wealth < p.cost).then_some("neither the club nor you have the money")
@@ -1870,7 +1919,7 @@ pub fn view(world: &World, career: &Career) -> FacilitiesView {
         .chain(career.facilities.estate_request.iter().map(|p| ProposalRow {
             id: p.id,
             kind: None,
-            label: "Club Estate Masterplan".into(),
+            label: if p.stadium.is_some() { "Stadium design" } else { "Club Estate Masterplan" }.into(),
             cost: p.cost,
             proposed: p.proposed,
             meeting: meeting_text(career, p.meeting),
@@ -1955,23 +2004,10 @@ pub fn view(world: &World, career: &Career) -> FacilitiesView {
     }
     let mut satellite_options: Vec<SatelliteOption> = Vec::new();
     for n in &world.nations {
-        let city = world
-            .cities
-            .iter()
-            .filter(|c| c.nation == n.code)
-            .max_by_key(|c| c.population_k)
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| n.name.clone());
+        let city = world.cities.iter().filter(|c| c.nation == n.code).max_by_key(|c| c.population_k).map(|c| c.name.clone()).unwrap_or_else(|| n.name.clone());
         let yr = n.record.youth_rating.max(40);
         let (build_cost, upkeep_weekly) = satellite_cost(world, club, yr);
-        satellite_options.push(SatelliteOption {
-            nation: n.code.clone(),
-            nation_name: n.name.clone(),
-            city,
-            youth_rating: yr,
-            build_cost,
-            upkeep_weekly,
-        });
+        satellite_options.push(SatelliteOption { nation: n.code.clone(), nation_name: n.name.clone(), city, youth_rating: yr, build_cost, upkeep_weekly });
     }
     satellite_options.sort_by(|a, b| b.youth_rating.cmp(&a.youth_rating).then(a.nation_name.cmp(&b.nation_name)));
     let sat_upkeep: i64 = career.facilities.satellites.iter().map(|s| s.upkeep_weekly).sum();
@@ -2145,11 +2181,7 @@ pub fn club_info(world: &World, career: &Career, pack: &Pack) -> Option<ClubInfo
         fan_base: c.fan_base,
         colours: c.colours.clone(),
         stadium,
-        training_ground: if tg.is_empty() {
-            format!("{} training ground", c.town)
-        } else {
-            tg.to_string()
-        },
+        training_ground: if tg.is_empty() { format!("{} training ground", c.town) } else { tg.to_string() },
         people,
         rivals: c.rival_ids.iter().filter_map(|id| world.club(*id).map(|r| (r.id, r.name.clone()))).collect(),
         attendance: Attendance {
