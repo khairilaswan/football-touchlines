@@ -34,6 +34,8 @@ use super::agenda::{self, Kind as DiaryKind, Place};
 use super::market::money;
 use super::{news, Career};
 
+pub mod estate;
+
 const LOG_KEPT: usize = 60;
 crate::knobs! {
     KNOBS in "facilities", group "club", section "Facility problems";
@@ -387,6 +389,11 @@ pub struct Facilities {
     pub last_roll: Option<Date>,
     #[serde(default)]
     pub log: Vec<(Date, String)>,
+    /// Completed and funded works stay with the estate even after a job change.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub estates: BTreeMap<Id, estate::Estate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estate_request: Option<estate::Request>,
     /// Facility state tracked for AI-controlled clubs across the world.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ai_clubs: BTreeMap<Id, AiClubFacilities>,
@@ -474,7 +481,8 @@ pub fn ensure(world: &World, career: &mut Career) {
             (items, Vec::new(), tg)
         }
     };
-    career.facilities = Facilities { club_id: club, items, projects, training_ground, ai_clubs, ..Facilities::default() };
+    let estates = std::mem::take(&mut career.facilities.estates);
+    career.facilities = Facilities { estates, club_id: club, items, projects, training_ground, ai_clubs, ..Facilities::default() };
 }
 
 /// Switches the career's facility workspace to the newly joined club,
@@ -485,7 +493,8 @@ pub fn switch_club(world: &World, career: &mut Career) {
         archive_current_to_ai(career);
     }
     let ai_clubs = std::mem::take(&mut career.facilities.ai_clubs);
-    career.facilities = Facilities { ai_clubs, ..Facilities::default() };
+    let estates = std::mem::take(&mut career.facilities.estates);
+    career.facilities = Facilities { estates, ai_clubs, ..Facilities::default() };
     ensure(world, career);
 }
 
@@ -692,6 +701,7 @@ pub fn training_factor(world: &World, career: &Career, club: Id) -> f64 {
 /// The day: finished works, board answers for missed meetings, weekly wear
 /// and running costs, situations nobody answered, and AI club facilities.
 pub fn daily(world: &mut World, career: &mut Career) {
+    estate::daily(career);
     let today = career.date;
     if active_user_club(career).is_some() {
         ensure(world, career);
@@ -704,6 +714,11 @@ pub fn daily(world: &mut World, career: &mut Career) {
         let planned: Vec<u32> =
             career.agenda.entries.iter().filter(|e| e.kind == DiaryKind::BoardMeeting && e.status == agenda::Status::Planned).map(|e| e.id).collect();
         for p in career.facilities.proposals.iter_mut() {
+            if p.meeting.is_some_and(|m| !planned.contains(&m)) {
+                p.meeting = None;
+            }
+        }
+        if let Some(p) = &mut career.facilities.estate_request {
             if p.meeting.is_some_and(|m| !planned.contains(&m)) {
                 p.meeting = None;
             }
@@ -1097,6 +1112,7 @@ fn start_project(world: &mut World, career: &mut Career, kind: Kind, action: Act
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Change {
+    Masterplan { club: Id, revision: u32, layout: estate::Layout, expected: i64 },
     /// Do it now, or send it to the board when it is big works.
     Act { facility: Kind, action: Action },
     /// Take a proposal back before the board sees it.
@@ -1113,6 +1129,9 @@ fn allowed(career: &Career, kind: Kind, action: Action) -> Result<(), String> {
     }
     if !career.seat.at_club() || career.seat.person.is_some() {
         return Err("Only the owner, director or manager deals with the club's facilities.".into());
+    }
+    if estate::moving(career, kind) {
+        return Err("This facility is being relocated.".into());
     }
     let now = level(career, kind);
     if career.facilities.projects.iter().any(|p| p.kind == kind) {
@@ -1145,6 +1164,7 @@ pub fn on_the_spot(world: &World, career: &Career, kind: Kind, action: Action) -
 pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<String, String> {
     ensure(world, career);
     match change {
+        Change::Masterplan { club, revision, layout, expected } => estate::submit(world, career, club, revision, layout, expected),
         Change::Act { facility, action } => {
             allowed(career, facility, action)?;
             let cost = cost(world, career, facility, action);
@@ -1192,6 +1212,10 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
             }
         }
         Change::Withdraw { id } => {
+            if career.facilities.estate_request.as_ref().is_some_and(|p| p.id == id) {
+                career.facilities.estate_request = None;
+                return Ok("Masterplan withdrawn.".into());
+            }
             let before = career.facilities.proposals.len();
             career.facilities.proposals.retain(|p| p.id != id);
             if career.facilities.proposals.len() == before {
@@ -1200,7 +1224,7 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
             Ok("Taken off the board's agenda.".into())
         }
         Change::BookMeeting => {
-            if career.facilities.proposals.is_empty() {
+            if !has_proposals(career) {
                 return Err("Nothing is waiting for the board.".into());
             }
             match attach_meeting(world, career) {
@@ -1241,6 +1265,9 @@ fn attach_meeting(world: &World, career: &mut Career) -> Option<String> {
             p.meeting = Some(id);
         }
     }
+    if let Some(p) = &mut career.facilities.estate_request {
+        p.meeting.get_or_insert(id);
+    }
     Some(format!("{} ({})", talk::day_text(date), slot.title().to_lowercase()))
 }
 
@@ -1249,7 +1276,7 @@ fn attach_meeting(world: &World, career: &mut Career) -> Option<String> {
 pub fn board_decides(world: &mut World, career: &mut Career, weight: f32) -> String {
     ensure(world, career);
     let proposals = std::mem::take(&mut career.facilities.proposals);
-    if proposals.is_empty() {
+    if proposals.is_empty() && career.facilities.estate_request.is_none() {
         return "There were no facility plans to put to the board.".into();
     }
     let club = career.club_id;
@@ -1295,13 +1322,16 @@ pub fn board_decides(world: &mut World, career: &mut Career, weight: f32) -> Str
             }
         }
     }
+    if let Some(result) = estate::decide(world, career, weight) {
+        lines.push(result);
+    }
     let text = format!("Facility plans. {}", lines.join(" "));
     career.message("Board", "Board decisions on facilities", lines.join("\n"));
     text
 }
 
 pub fn has_proposals(career: &Career) -> bool {
-    !career.facilities.proposals.is_empty()
+    !career.facilities.proposals.is_empty() || career.facilities.estate_request.is_some()
 }
 
 // ---------------------------------------------------------------- situations
@@ -1591,7 +1621,7 @@ pub struct FacilityRow {
 #[derive(Debug, Clone, Serialize)]
 pub struct ProposalRow {
     pub id: u32,
-    pub kind: Kind,
+    pub kind: Option<Kind>,
     pub label: String,
     pub cost: i64,
     pub proposed: Date,
@@ -1620,6 +1650,7 @@ pub struct SatelliteOption {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FacilitiesView {
+    pub estate: estate::View,
     pub club: String,
     pub seat: &'static str,
     pub can_act: bool,
@@ -1830,12 +1861,20 @@ pub fn view(world: &World, career: &Career) -> FacilitiesView {
         .iter()
         .map(|p| ProposalRow {
             id: p.id,
-            kind: p.kind,
+            kind: Some(p.kind),
             label: p.action.verb(p.kind, level(career, p.kind)),
             cost: p.cost,
             proposed: p.proposed,
             meeting: meeting_text(career, p.meeting),
         })
+        .chain(career.facilities.estate_request.iter().map(|p| ProposalRow {
+            id: p.id,
+            kind: None,
+            label: "Club Estate Masterplan".into(),
+            cost: p.cost,
+            proposed: p.proposed,
+            meeting: meeting_text(career, p.meeting),
+        }))
         .collect();
     let situations = career
         .facilities
@@ -1937,6 +1976,7 @@ pub fn view(world: &World, career: &Career) -> FacilitiesView {
     satellite_options.sort_by(|a, b| b.youth_rating.cmp(&a.youth_rating).then(a.nation_name.cmp(&b.nation_name)));
     let sat_upkeep: i64 = career.facilities.satellites.iter().map(|s| s.upkeep_weekly).sum();
     FacilitiesView {
+        estate: estate::view(world, career),
         club: world.club(club).map(|c| c.name.clone()).unwrap_or_default(),
         seat,
         can_act,
