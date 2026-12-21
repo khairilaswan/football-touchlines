@@ -40,6 +40,7 @@ impl Engine {
             let pressure = self.pressure(i, 3.5).min(1.);
             let mut best = 0.;
             let mut outlet = None;
+            let mut outlet_slot = None;
             let mut beyond = [None; 2];
             let here = self.threat(team, self.pos(i));
             let mut best_threat = here;
@@ -101,7 +102,15 @@ impl Engine {
                 let value = (space - 1.6) / (1. + d * 0.06);
                 if value > best {
                     outlet = Some((m.player.id, (m.x, m.y)));
+                    outlet_slot = Some(j);
                     best = value;
+                }
+            }
+            // Sparse looks are presentation data only. No decision, contact
+            // or extra RNG draw belongs in the recording path.
+            if self.record {
+                if let Some(target) = marker.map(|s| s.slot).or(outlet_slot).or_else(|| beyond[0].map(|s| s.slot)) {
+                    self.scans.push([self.step / FRAME_EVERY, i as u32, target as u32]);
                 }
             }
             self.agents[i].scan =

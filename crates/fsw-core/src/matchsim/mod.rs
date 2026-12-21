@@ -502,6 +502,9 @@ pub struct Replay {
     pub condition: Vec<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<presentation::Move>,
+    /// Shoulder checks as [frame, observer slot, observed slot].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scans: Vec<[u32; 3]>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]

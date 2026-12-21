@@ -19,10 +19,20 @@ pub(super) enum Duty {
 }
 
 impl Engine {
+    pub(super) fn clear_reception(&mut self) {
+        self.received_at = f32::NEG_INFINITY;
+        self.received_back = false;
+        self.received_sideways = false;
+        self.received_by_full_back = false;
+        self.received_weak = false;
+        self.received_slow = false;
+    }
+
     pub(super) fn set_possession(&mut self, team: usize) {
         if self.possession_team == team && self.ball != Ball::Dead {
             return;
         }
+        self.clear_reception();
         self.possession_team = team;
         self.press_picture = None;
         self.runner = [None; 2];

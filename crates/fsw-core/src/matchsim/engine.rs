@@ -833,6 +833,16 @@ crate::knobs! {
     /// Seconds a covering defender can look ahead along a visible run.
     /// The pass flight and his anticipation limit the projection too.
     COVER_FORECAST: f32 = 0.6;
+    /// Speed in m/s below which a ground delivery arrives within running
+    /// pace, giving a nearby defender time to close the receiver.
+    PRESS_SLOW_BALL: f32 = 5.0;
+    /// Metres over which the carrier has an immediate short outlet.
+    PRESS_OUTLET: f32 = 14.0;
+    /// Half-width in metres a defender can screen across a short pass.
+    PRESS_SCREEN: f32 = 1.5;
+    /// Fraction of the goalward axis a receiver faces back along before
+    /// a presser can close on the blind side.
+    PRESS_TURNED: f32 = 0.5;
     /// Minimum separation in metres between a new support spot and
     /// another team-mate already offering a pass in the same space.
     OFFER_SPACE: f32 = 4.0;
@@ -1329,6 +1339,7 @@ struct Engine {
     motion: Vec<u8>,
     condition: Vec<u8>,
     moves: Vec<Move>,
+    scans: Vec<[u32; 3]>,
     periods: Vec<PeriodMark>,
     step: u32,
     subs_used: [u8; 2],
@@ -1408,6 +1419,8 @@ struct Engine {
     /// When the ball carrier received the ball, and whether the pass went backwards.
     received_at: f32,
     received_back: bool,
+    received_weak: bool,
+    received_slow: bool,
     /// The last pass went square across the pitch.
     received_sideways: bool,
     /// The last pass went to a full-back.
@@ -1653,6 +1666,7 @@ impl Engine {
             motion: Vec::new(),
             condition: Vec::new(),
             moves: Vec::new(),
+            scans: Vec::new(),
             periods: Vec::new(),
             step: 0,
             subs_used: [0; 2],
@@ -1694,6 +1708,8 @@ impl Engine {
             runner: [None; 2],
             received_at: -100.0,
             received_back: false,
+            received_weak: false,
+            received_slow: false,
             received_sideways: false,
             received_by_full_back: false,
             plan_active: [Vec::new(), Vec::new()],
@@ -6021,6 +6037,7 @@ impl Engine {
                 motion: std::mem::take(&mut self.motion),
                 condition: std::mem::take(&mut self.condition),
                 moves: std::mem::take(&mut self.moves),
+                scans: std::mem::take(&mut self.scans),
                 slot_players,
             })
         } else {
@@ -6572,6 +6589,8 @@ pub struct LiveChunk {
     pub condition: Vec<u8>,
     #[serde(default)]
     pub moves: Vec<Move>,
+    #[serde(default)]
+    pub scans: Vec<[u32; 3]>,
     /// Index of the first new frame.
     pub first_frame: u32,
     pub events: Vec<MatchEvent>,
@@ -6757,8 +6776,10 @@ impl LiveMatch {
         let start = self.e.moves.partition_point(|m| m.frame < first_frame);
         let end = self.e.moves.partition_point(|m| m.frame < self.e.ball_state.len() as u32);
         let moves = self.e.moves[start..end].to_vec();
+        let from_scan = self.e.scans.partition_point(|s| s[0] < first_frame);
+        let scans = self.e.scans[from_scan..].to_vec();
         LiveChunk {
-            frames, fine, ball_state, motion, condition, moves, first_frame, events, notes, periods,
+            frames, fine, ball_state, motion, condition, moves, scans, first_frame, events, notes, periods,
             snapshot: self.snapshot(), at_break, incident, finished: self.finished, shapes,
         }
     }
@@ -7528,6 +7549,7 @@ mod tests {
             let mut frames = Vec::new();
             let mut fine = Vec::new();
             let mut states = Vec::new();
+            let mut scans = Vec::new();
             let mut motion = Vec::new();
             let mut condition = Vec::new();
             let mut moves = Vec::new();
@@ -7544,6 +7566,7 @@ mod tests {
                 condition.extend(chunk.condition);
                 assert_eq!(condition.len(), presentation::condition_bytes(states.len()));
                 moves.extend(chunk.moves);
+                scans.extend(chunk.scans);
                 frames.extend(chunk.frames);
                 breaks += usize::from(chunk.at_break);
             }
@@ -7569,6 +7592,8 @@ mod tests {
             assert!(condition.chunks_exact(2).any(|c| c[0] < 99 && c[1] < 90));
             assert!(moves.iter().filter(|m| m.left.is_some() || m.kind == MoveKind::KeeperTouch).all(|m| m.contact.is_some()));
             assert_eq!(replay.moves, moves);
+            assert!(!scans.is_empty());
+            assert_eq!(replay.scans, scans);
             assert!(states.iter().all(|s| match s & 3 {
                 0 => (1..=22).contains(&(s >> 3)) && ((s >> 3) - 1) / 11 == ((s >> 2) & 1),
                 _ => s >> 3 == 0,

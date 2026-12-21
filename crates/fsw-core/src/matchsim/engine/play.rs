@@ -1005,6 +1005,9 @@ impl Engine {
 
     /// `i` has the ball under control.
     pub(super) fn give_ball(&mut self, i: usize) {
+        // Recoveries (including same-side loose balls) are new contacts.
+        // Only a completed delivery below can give this carrier pass cues.
+        self.clear_reception();
         self.receive(i);
         if self.ball != Ball::Held(i) {
             self.mark_move(i, MoveKind::Control, None);
@@ -1032,6 +1035,10 @@ impl Engine {
         };
         let prev_poss = self.possession_team;
         self.settle_kick(Some(i));
+        if self.received_at == self.clock {
+            self.received_weak = self.receiving_on_weaker_side(i);
+            self.received_slow = self.kick.air == 0 && self.bvx.hypot(self.bvy) < PRESS_SLOW_BALL();
+        }
         self.settle_shot(ShotEnd::Off);
         if prev_poss != team {
             count(9);
@@ -5433,6 +5440,34 @@ impl Engine {
         (spot.0 + (pt.0 - spot.0) * m, spot.1 + (pt.1 - spot.1) * m)
     }
 
+    fn isolated_on_ball(&self, c: usize) -> bool {
+        let team = self.agents[c].team;
+        let cp = self.pos(c);
+        let line = self.offside_line(team).max(self.to_frac(team, cp.0));
+        !self.agents.iter().enumerate().any(|(j, a)| {
+            if j == c || !a.on_pitch || a.team != team || a.busy > 0. || self.to_frac(team, a.x) > line {
+                return false;
+            }
+            let p = self.pos(j);
+            dist(cp, p) <= PRESS_OUTLET() && !self.agents.iter().any(|o| {
+                if !o.on_pitch || o.team == team || o.beaten_timer > 0. || o.busy > 0. {
+                    return false;
+                }
+                let (gap, along) = segment_distance((o.x, o.y), cp, p);
+                along > 0. && gap < PRESS_SCREEN()
+            })
+        })
+    }
+
+    // Read the receiving foot and pace only during the first turn.
+    // A player can show his back while standing completely still.
+    fn vulnerable_reception(&self, c: usize) -> bool {
+        let a = &self.agents[c];
+        let direction = (self.attack_goal_x(a.team) - a.x).signum();
+        self.clock - self.received_at < TURN_TIME()
+            && (self.received_weak || self.received_slow || direction * a.hx < -PRESS_TURNED())
+    }
+
     fn press_cover(&self, i: usize, c: usize, cover_gap: f32, lanes: &[(usize, usize)]) -> (f32, f32) {
         // The cover: goal-side of the carrier, a few metres behind
         // the presser and on the inside, ready if he is beaten.
@@ -5812,6 +5847,15 @@ impl Engine {
                         _ => {}
                     }
                 }
+                // One shared opportunity, even when multiple cues coincide.
+                // Respect the line of engagement, regroup orders, marking
+                // assignments and press range. Don't summon a distant man.
+                let regroup = self.instr(def).on_loss == OnLoss::Regroup && self.just_lost(def);
+                if count > 0 && !regroup && !self.carry.hands && by_dist.first().is_some_and(|&i| dist(self.pos(i), cp) < PRESS_OUTLET())
+                    && (self.vulnerable_reception(c) || self.isolated_on_ball(c))
+                {
+                    count += 1;
+                }
                 let fresh = self.clock - self.received_at;
                 if adv.trigger_back_pass && self.received_back && fresh < 2.5 {
                     count += 1;
@@ -5898,7 +5942,7 @@ impl Engine {
                 for &d in &pressers[2..] {
                     let dp = self.pos(d);
                     let lane = |o: usize| {
-                        let op = self.pos(o);
+                        let op = self.read_cover_run(d, o, cp);
                         (cp.0 + (op.0 - cp.0) * 0.6, cp.1 + (op.1 - cp.1) * 0.6)
                     };
                     let pick = options
@@ -6044,7 +6088,8 @@ impl Engine {
             if let (Some(&(_, o)), Some(c)) = (lanes.iter().find(|l| l.0 == i), carrier) {
                 // Screening a pass: in the lane between the carrier and his
                 // option, a step goal-side, ready to step onto the receiver.
-                let (cp, op) = (self.pos(c), self.pos(o));
+                let cp = self.pos(c);
+                let op = self.read_cover_run(i, o, cp);
                 let own = self.goal_centre(1 - team);
                 let mid = (cp.0 + (op.0 - cp.0) * 0.6, cp.1 + (op.1 - cp.1) * 0.6);
                 let d = dist(mid, own).max(0.1);
@@ -6936,6 +6981,57 @@ mod contact_tests {
         assert_eq!(screened, (56., 34.));
         e.agents[7].x = 50.;
         assert_eq!(e.press_cover(20, 9, 6., &[]), screened);
+    }
+
+    #[test]
+    fn possession_and_recoveries_cannot_inherit_a_press_trigger() {
+        let mut e = setup();
+        e.clock = 25.;
+        e.possession_team = 0;
+        e.ball = Ball::Free;
+        e.kick.team = 0;
+        e.kick.kicker = 7;
+        e.kick.kind = KickKind::Pass;
+        e.kick.from = (47., 20.);
+        e.kick.to = Some(9);
+        e.kick.target = (35., 20.);
+        e.kick.at = 24.;
+        e.kick.air = 0;
+        e.kick.settled = false;
+        e.agents[9].player.left_foot = 30;
+        e.agents[9].player.right_foot = 85;
+        e.bvy = 3.;
+        e.give_ball(9);
+        assert!(e.received_back && e.received_weak && e.received_slow);
+        assert!(e.vulnerable_reception(9));
+        e.received_weak = false;
+        assert!(e.vulnerable_reception(9));
+        e.received_slow = false;
+        assert!(!e.vulnerable_reception(9));
+        e.agents[9].hx = -1.;
+        assert!(e.vulnerable_reception(9));
+        e.clock += 0.4;
+        e.give_ball(20);
+        assert!(!e.received_back && !e.vulnerable_reception(20));
+        e.received_sideways = true;
+        e.received_at = e.clock;
+        e.give_ball(21);
+        assert!(!e.received_sideways && !e.received_at.is_finite());
+    }
+
+    #[test]
+    fn isolation_depends_on_an_available_lane() {
+        let mut e = setup();
+        for i in 0..22 {
+            if i != 9 { (e.agents[i].x, e.agents[i].y) = (90., 40.); }
+        }
+        assert!(e.isolated_on_ball(9));
+        (e.agents[7].x, e.agents[7].y) = (35., 30.);
+        assert!(!e.isolated_on_ball(9));
+        (e.agents[20].x, e.agents[20].y) = (35., 25.);
+        assert!(e.isolated_on_ball(9));
+        e.agents[20].beaten_timer = 0.5;
+        assert!(!e.isolated_on_ball(9));
     }
 
     #[test]
