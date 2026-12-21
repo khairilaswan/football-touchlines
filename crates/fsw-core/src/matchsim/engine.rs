@@ -2801,9 +2801,9 @@ impl Engine {
             let rec_press_now = self.pressure_at(team, target, 2.5);
             let control = (0.75 + 0.25 * self.attr(m, |a| a.first_touch)) * (1.0 - 0.4 * rec_press_now.min(1.5)).max(0.3);
             let his_shot = if self.agents[m].slot.position == GK { 0.0 } else { self.chance_at(team, target, rec_press_now) * control };
-            // With room he carries it on into open grass before he is met:
-            // the pass is worth where he will have it then.
-            let (drift, free_time) = self.receive_drift(team, target, arrival);
+            // With room an outfield receiver carries it on into open grass
+            // before he is met: the pass is worth where he will have it then.
+            let (drift, free_time) = if self.agents[m].slot.position == GK { (0.0, 0.0) } else { self.receive_drift(team, target, arrival) };
             let fwd = if team == 0 { 1.0 } else { -1.0 };
             let carried = ((target.0 + fwd * drift).clamp(1.0, self.length() - 1.0), target.1);
             let gain = self.threat(team, carried).max(his_shot) + KEEP_VALUE;
@@ -2816,10 +2816,13 @@ impl Engine {
             };
             let long = d > 30.0;
             let progress = self.to_frac(team, target.0) - frac;
+            // Short-passing preferences scale down direct balls; they must not
+            // inflate short or backward passes above 1.0 over holding, carrying
+            // or shooting in the same goal-probability currency.
             let style = if long || progress > 0.15 {
                 (0.85 + 0.35 * directness) * b.risk * build_long * free
             } else {
-                (1.08 - 0.25 * directness) * b.short * build_short
+                ((1.08 - 0.25 * directness) * b.short * build_short).min(1.0)
             };
             let loss = self.threat(1 - team, target) * 1.1 + POSS_WORTH() * own_worth;
             let rec_press = self.pressure_at(team, target, 3.6).min(1.5);
@@ -3076,9 +3079,10 @@ impl Engine {
                     }
                 }
             }
-            if in_front == 0 {
-                beat = 0.95;
-            }
+            // Preserve chasing-defender odds when nobody is set in front, and
+            // cap an uncontested carry into empty grass at the same 0.99 floor
+            // as an uncontested short pass.
+            beat = beat.min(0.99);
             // Running with the ball while a man snaps at the heels is a risk too.
             let beat = {
                 let real = beat * (1.0 - 0.6 * closing);
@@ -8614,5 +8618,61 @@ mod tests {
         let snap2 = m.snapshot();
         let lp2 = snap2.players.iter().find(|p| p.id == p_id).unwrap();
         assert_eq!(lp2.instructions.effort, -1);
+    }
+
+    #[test]
+    fn unpressed_short_passing_defender_advances_instead_of_recycling() {
+        let mut s0 = with_bench(1);
+        s0.instructions.directness = 20;
+        s0.instructions.mentality = 50;
+        let mut e = Engine::new(s0, with_bench(2), conditions(17), false);
+        e.dead_ball = false;
+        e.throw = false;
+        e.restart = None;
+        e.guard = None;
+        e.possession_team = 0;
+        e.clock = 60.0;
+        e.held_at = 59.5;
+        // Clear opponents deep into their own half so the defender has open grass.
+        for a in &mut e.agents[11..22] {
+            (a.x, a.y) = (68.0, 34.0);
+            (a.vx, a.vy) = (0.0, 0.0);
+            a.beaten_timer = 0.0;
+        }
+        // Place only the keeper and one back-line partner nearby; park others far away.
+        for a in &mut e.agents[..11] {
+            (a.x, a.y) = (80.0, 62.0);
+            (a.vx, a.vy) = (0.0, 0.0);
+        }
+        (e.agents[0].x, e.agents[0].y) = (4.0, 34.0); // GK behind
+        (e.agents[1].x, e.agents[1].y) = (22.0, 12.0); // LB carrier
+        (e.agents[2].x, e.agents[2].y) = (18.0, 18.0); // CB partner slightly behind
+        e.agents[1].behaviour.short = 1.2;
+        e.agents[1].behaviour.dribble = 1.0;
+        e.ball = Ball::Held(1);
+        (e.bx, e.by) = (22.0, 12.0);
+        e.dribble_target = None;
+        // Over multiple seeds, an unpressed defender with 20+ m of open grass
+        // should step or carry forward rather than pass backwards to his CB or GK.
+        let mut back_passes = 0;
+        let mut carries = 0;
+        for seed in 1..=20u64 {
+            e.cond.seed = seed;
+            e.rng = Rng::new(seed);
+            e.ball = Ball::Held(1);
+            (e.bx, e.by) = (22.0, 12.0);
+            e.dribble_target = None;
+            e.decide(1);
+            match e.ball {
+                Ball::Free => back_passes += 1,
+                Ball::Held(1) => {
+                    if e.dribble_target.is_some_and(|(tx, _)| tx > 28.0) {
+                        carries += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(carries > back_passes, "expected open-grass carries ({carries}) to beat short back-passes ({back_passes})");
     }
 }

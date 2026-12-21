@@ -193,6 +193,7 @@ bug back.
 | First-time pass priced in `decide()` (`first_time_look`) | `play.rs`, `decide()` | Dice first-time passes (PR #50) |
 | Dropping pivot floor (`drop_floor`) | `engine.rs` | Midfielders standing on their own keeper |
 | Presser screens the return lane, back line slides (`BUILD_SLIDE`), far full-back level with the ball, `POSS_FLOOR`, xT slope in `threat()` | `plan_moves`, `shape_target`, `threat` | CB-FB ping-pong of 13 spells a match, back four on their own goal line (PR #53) |
+| Cap short-pass `style` at `1.0`, exclude `GK` from `receive_drift()`, and use `beat.min(0.99)` instead of overwriting `beat = 0.95` when `in_front == 0` | `decide()` | Unpressed own-third CB-FB recycling (`261 → 78` low-progress exchanges) and erased chasing-defender carry odds |
 
 #### Decision review for orders 5–8
 
