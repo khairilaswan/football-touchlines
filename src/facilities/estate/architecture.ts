@@ -1,6 +1,6 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { Blocks, texture } from "../../screens/career/live/three/surfaces";
+import { Blocks, texture, randomStream } from "../../screens/career/live/three/surfaces";
 import type { Plan, Plot } from "./plan";
 
 export const steel = 0x435461,
@@ -125,6 +125,17 @@ export function building(s: Structure, p: Plot, plan: Plan) {
       b(end * w * 0.29, 1.1, d * 0.5 + 1, 2.25, 1.9, 0.43, colour);
     }
   }
+  // Repair removes the damp patches and rust streaks as condition rises.
+  const worn = Math.max(0, 65 - p.row.condition) / 65;
+  const weather = randomStream(p.row.built + name.length);
+  for (let n = 0; n < Math.floor(worn * 34); n++) {
+    const x = (weather() - 0.5) * w * 0.91;
+    const streak = 0.1 + weather() * 0.56;
+    b(x, height - 0.59 - streak * 0.5, d * 0.5 + 0.03, 0.08 + weather() * 0.15, streak, 0.025, 0x866749);
+    b(x, 0.83, d * 0.5 + 0.03, 0.12 + weather() * 0.8, 0.12 + weather() * 0.24, 0.036, 0x60613c);
+    if (!guest && kind !== "locker_room")
+      b(x, height + 0.245, (weather() - 0.5) * d * 0.8, 0.14 + weather() * 0.7, 0.02, 0.3 + weather() * 1.3, 0x777160);
+  }
   // Offset entrance, timber fins and cantilevered canopy.
   const entry = shop ? 0 : -w * 0.17;
   b(entry * 0.5, 0.077, d * 0.5 + 2.1, Math.abs(entry) + 5, 0.19, 4.5, trim);
@@ -163,6 +174,8 @@ function coach(s: Structure, p: Plot, plan: Plan) {
     l = 6 + p.row.level * 1.55,
     h = 2.1 + p.row.level * 0.31;
   b(0, 0.05, 0, p.width, 0.12, p.depth, asphalt);
+  for (let i = 0; i < Math.floor((60 - p.row.condition) / 6); i++)
+    b(-7 + i * 0.54, 0.122, 4 + Math.sin(i) * 0.38, 1, 0.02, 0.071, 0x333539, i % 2 ? 0.61 : -0.61);
   for (const z of [-2, 2]) b(0, 0.13, z, 18, 0.035, 0.12, pale);
   function shell(length: number, height: number, depth: number, y: number, colour: T.ColorRepresentation) {
     const body = new T.Mesh(
@@ -254,15 +267,4 @@ export function asset(s: Structure, p: Plot, plan: Plan) {
   } else if (p.row.kind === "team_bus") coach(s, p, plan);
   else if (p.row.kind === "training_equipment") drills(s, p);
   else building(s, p, plan);
-}
-
-export function siteWorks(s: Structure, p: Plot) {
-  if (!p.row.work) return;
-  const z = p.depth / 2 - 0.35;
-  for (let i = -4; i <= 4; i++) s.box(i * 2, 1.06, z, 1.96, 2, 0.16, i % 2 ? 0xf2b640 : steel);
-  s.sign(p.row.work.action, 0, 1.4, z + 0.12, 6, 0.92, "#293643");
-  for (const x of [-10, 10]) {
-    s.box(x, 1.85, z, 0.14, 3.7, 0.14, steel);
-    s.box(x, 3.75, z, 0.38, 0.45, 0.38, 0xff8c0e);
-  }
 }

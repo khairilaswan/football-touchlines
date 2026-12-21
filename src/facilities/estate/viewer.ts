@@ -2,7 +2,9 @@ import * as T from "three";
 import { motionReduced } from "../../ui/prefs";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { presets, pixelRatio, type Quality } from "../../screens/career/live/three/quality";
-import { asset, siteWorks, Structure } from "./architecture";
+import { infrastructure, workSite } from "./works";
+import type { Rect } from "./layout";
+import { asset, Structure } from "./architecture";
 import { field, stadium } from "./grounds";
 import { landscape } from "./landscape";
 import type { Plan, Plot } from "./plan";
@@ -26,6 +28,7 @@ function build(scene: T.Scene, plan: Plan, quality: Quality) {
   }
   scene.add(sun, new T.HemisphereLight(0xe6f2ff, 0x9f997a, 1.5));
   landscape(scene, plan, budget.detail);
+  infrastructure(scene, plan);
   const targets = new Map<T.Object3D, Plot>();
   const pins = new Map<FacilityKind, T.Vector3>();
   for (const p of plan.lots) {
@@ -36,7 +39,8 @@ function build(scene: T.Scene, plan: Plan, quality: Quality) {
     else if (kind === "pitch" || kind === "training_ground") field(s, p, plan, Math.min(2048, budget.turf));
     else if (kind === "stadium") stadium(s, p, plan);
     else asset(s, p, plan);
-    siteWorks(s, p);
+    workSite(s, p);
+    s.root.rotation.y = (p.turn * Math.PI) / 2;
     s.finish(scene);
     s.root.traverse((o) => {
       if (o instanceof T.Mesh) targets.set(o, p);
@@ -52,7 +56,7 @@ function release(scene: T.Scene) {
   const gpu = new Set<{ dispose: () => void }>();
   scene.traverse((o) => {
     if (o instanceof T.Light) gpu.add(o);
-    if (!(o instanceof T.Mesh)) return;
+    if (!(o instanceof T.Mesh || o instanceof T.Line)) return;
     if (o instanceof T.InstancedMesh) gpu.add(o);
     gpu.add(o.geometry);
     for (const material of [o.material].flat()) {
@@ -73,6 +77,7 @@ export function mountEstate(
   quality: Quality,
   select: (k: FacilityKind) => void,
   lost: () => void,
+  editor?: (x: number, z: number, apply: boolean) => { box: Rect; invalid: boolean } | undefined,
 ) {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(40, 1, 0.6, 1500);
@@ -106,15 +111,33 @@ export function mountEstate(
     if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
   try {
-    const { targets, pins } = build(scene, plan, quality);
+    let { targets, pins } = build(scene, plan, quality);
+    function overlay() {
+      if (!editor) return;
+      const grid = new T.GridHelper(660, 132, 0x8dccdd, 0xb3daf3);
+      grid.position.y = 0.31;
+      grid.material.transparent = true;
+      grid.material.opacity = 0.25;
+      scene.add(grid);
+      const ghost = new T.Mesh(
+        new T.BoxGeometry(),
+        new T.MeshBasicMaterial({ transparent: true, opacity: 0.62, depthTest: false, depthWrite: false }),
+      );
+      ghost.renderOrder = 9;
+      ghost.visible = false;
+      scene.add(ghost);
+      return ghost;
+    }
+    let ghost = overlay();
     const buttons = Array.from(markers.querySelectorAll<HTMLElement>("[data-plot]"));
-    const selectable = Array.from(targets.keys());
+    let selectable = Array.from(targets.keys());
     const ray = new T.Raycaster();
     let width = 0,
       height = 0,
       active: Plot | undefined;
     const pos = new T.Vector3();
     function mark() {
+      if (editor) return;
       for (const button of buttons) {
         const pin = pins.get(button.dataset.plot as FacilityKind)!;
         pos.copy(pin).project(camera);
@@ -151,12 +174,12 @@ export function mountEstate(
       const kind = plot?.row.kind;
       const pitch = kind === "pitch",
         stadium = kind === "stadium";
-      const spanX = plot?.width ?? 432,
+      const spanX = plot?.width ?? plan.frame.width,
         spanZ = plot?.depth ?? 258;
       const angle = pitch ? 1.35 : !plot?.row.level || kind === "training_ground" ? 0.95 : stadium ? 0.78 : 0.48;
-      const yaw = pitch ? 0 : plot?.row.level ? 0.38 : 0.21 * plan.side;
+      const yaw = pitch ? 0 : plot?.row.level ? 0.38 + (plot.turn * Math.PI) / 2 : 0.18 * plan.side;
       const centre = new T.Vector3(
-        plot?.x ?? 0,
+        plot?.x ?? plan.frame.x,
         kind === "team_bus" ? 1.8 : plot?.row.level && !pitch ? Math.min(5, plot.row.level) : 0,
         plot?.z ?? 12,
       );
@@ -189,6 +212,40 @@ export function mountEstate(
     }
     const opts = { signal: events.signal };
     let down: PointerEvent | null = null;
+    const point = new T.Vector3(),
+      plane = new T.Plane(new T.Vector3(0, 1, 0), 0);
+    function place(e: PointerEvent, apply: boolean) {
+      if (!ghost || !editor) return;
+      const bounds = canvas.getBoundingClientRect();
+      ray.setFromCamera(new T.Vector2(((e.clientX - bounds.left) * 2) / width - 1, 1 - ((e.clientY - bounds.top) * 2) / height), camera);
+      const hit = ray.ray.intersectPlane(plane, point);
+      const placement = hit ? editor(hit.x, hit.z, apply) : undefined;
+      ghost.visible = !!placement;
+      if (placement) {
+        const { box, invalid } = placement;
+        ghost.material.color.setHex(invalid ? 0xf96245 : 0x73fcaa);
+        ghost.position.set(box.x, 0.5, box.z);
+        ghost.scale.set(box.width, 0.16, box.depth);
+      }
+      request();
+    }
+    if (editor) {
+      canvas.addEventListener(
+        "pointermove",
+        (e) => {
+          if (!e.buttons) place(e, false);
+        },
+        opts,
+      );
+      canvas.addEventListener(
+        "pointerleave",
+        () => {
+          if (ghost) ghost.visible = false;
+          request();
+        },
+        opts,
+      );
+    }
     canvas.addEventListener(
       "pointerdown",
       (e) => {
@@ -201,6 +258,10 @@ export function mountEstate(
       "pointerup",
       (e) => {
         if (down?.pointerId !== e.pointerId || Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 5) return;
+        if (editor) {
+          place(e, true);
+          return;
+        }
         const bounds = canvas.getBoundingClientRect();
         ray.setFromCamera(new T.Vector2(((e.clientX - bounds.left) * 2) / width - 1, 1 - ((e.clientY - bounds.top) * 2) / height), camera);
         const hit = ray.intersectObjects(selectable, false)[0];
@@ -229,7 +290,25 @@ export function mountEstate(
       camera.position.copy(controls.target).add(offset);
       controls.update();
     }
-    return { dispose, focus, move };
+    // A committed edit changes site geometry, not the orbit or WebGL context.
+    function update(next: Plan) {
+      if (plan === next || disposed) return;
+      const reframe = next.site !== plan.site || next.frame.width !== plan.frame.width;
+      plan = next;
+      release(scene);
+      try {
+        ({ targets, pins } = build(scene, plan, quality));
+        selectable = Array.from(targets.keys());
+        ghost = overlay();
+        renderer.shadowMap.needsUpdate = true;
+        if (reframe) focus(undefined, false);
+        request();
+      } catch {
+        dispose();
+        lost();
+      }
+    }
+    return { dispose, focus, move, update };
   } catch (error) {
     dispose();
     throw error;

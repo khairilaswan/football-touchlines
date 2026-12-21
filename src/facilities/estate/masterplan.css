@@ -1,0 +1,37 @@
+.modal.mp-window { padding: 18px 20px; gap: 12px; }
+.mp-tools, .mp-total, .mp-status { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.mp-tools .muted, .mp-total strong, .mp-status button:last-child { margin-left:auto; }
+.mp-tools select, .estate-bar select, .mp-sidebar select, .mp-sidebar input { min-width:0; max-width:100%; font-size:13px; padding:7px; }
+.mp-grid { display:grid; grid-template-columns:minmax(0,1fr) 270px; height:clamp(390px,calc(100dvh - 235px),840px); gap:14px; }
+.mp-drawing { display:grid; grid-template-rows:minmax(0,1fr) auto; min-width:0; border-radius:10px; overflow:hidden; background:#10282e; }
+.mp-surface { position:relative; min-height:0; display:grid; place-items:center; }
+.mp-paper svg { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+.mp-paper .estate-plan > g { cursor:crosshair; }
+.mp-hint { display:grid; gap:3px; padding:10px 14px; color:#fafdfc; font-size:12px; background:#102128; }
+.mp-hint .muted { color:#b6cacc; }
+.mp-hint .negative { color:#ffb8a9; }
+.mp-sidebar { display:flex; flex-direction:column; gap:12px; padding:0 8px 8px 0; overflow-y:auto; }
+.mp-sidebar > * { flex-shrink:0; }
+.mp-sidebar :is(p,label,.secondary) { font-size:12px; }
+.mp-sidebar p { color:var(--muted); line-height:1.5; }
+.mp-sidebar p.negative { color: var(--negative); }
+.mp-sidebar label,.mp-job,.mp-sidebar .mp-purchase { display:grid; gap:5px; min-width:0; }
+.mp-sidebar .mp-purchase { text-align:left; padding:10px; }
+.mp-purchase small { color:var(--accent); }
+.mp-pair { display:grid; gap:7px; grid-template-columns:1fr 1fr; }
+.mp-sidebar input { width:100%; accent-color:var(--accent); }
+.mp-sidebar .estate-switch button { flex:1; }
+.mp-total, .mp-status, .mp-job { padding:12px; background:var(--surface-2); font-size:12px; border-radius:8px; }
+.mp-total strong { font-size:15px; }
+.mp-total b { margin-left:4px; }
+.mp-surface .mp-reset { position:absolute; right:12px; bottom:10px; background:#11232de3; color:white; font-size:12px; }
+.estate-wide { display:flex; flex-direction:column; }
+.estate-wide .estate-body { flex:1; }
+.estate progress { width:100%; accent-color:var(--accent); }
+.estate .mp-status progress { width:105px; }
+@media(max-width:790px) {
+ .mp-grid { grid-template-columns:1fr; height:auto; }
+ .mp-surface { height:310px; }
+ .mp-sidebar { overflow:visible; }
+ .mp-tools .muted { display:none; }
+}

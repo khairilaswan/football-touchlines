@@ -1,7 +1,9 @@
 import type { ClubInfo, FacilitiesView, FacilityKind, FacilityRow } from "../types";
 
-// Version the generated footprints, not the career. This projection owns no
-// simulation state. Levels, repairs and construction must never move a plot.
+import { frame, itemRect, movable, parcels, progress, poseEqual, sameItem, type Layout, type Site } from "./layout";
+
+// Physical width/depth are local to the model. Rotate the footprint once
+// when projecting it into map coordinates or checking site clearance.
 export interface Plot {
   row: FacilityRow;
   x: number;
@@ -9,6 +11,8 @@ export interface Plot {
   width: number;
   depth: number;
   issues: number;
+  turn: number;
+  works?: { label: string; progress: number; done: string };
 }
 export type Identity = Pick<ClubInfo, "id" | "kit" | "town" | "tier">;
 export type Plan = ReturnType<typeof estatePlan>;
@@ -19,8 +23,14 @@ function seedFor(key: string) {
   return hash >>> 0;
 }
 
-export function estatePlan(view: FacilitiesView, info: Identity | null) {
-  const seed = seedFor("estate-v1/" + (info?.id ?? view.club));
+export function estatePlan(
+  view: FacilitiesView,
+  info: Identity | null,
+  site: Site = "home",
+  layout: Layout | undefined = view.estate?.state.layout,
+) {
+  const e = view.estate;
+  const seed = seedFor("estate-v1/" + (e?.club_id ?? info?.id ?? view.club));
   const side = seed & 1 ? 1 : -1;
   const front = seed & 2 ? 1 : -1;
   const wings = seed & 4 ? 1 : -1;
@@ -43,12 +53,42 @@ export function estatePlan(view: FacilitiesView, info: Identity | null) {
     guest_house: [159, 83, 57, 32],
     team_bus: [91, 83, 30, 17],
   };
-  const lots: Plot[] = view.facilities.map((row) => {
+  const works = e?.state.works;
+  const lots: Plot[] = [];
+  for (const row of view.facilities) {
+    const key = row.kind;
+    const pose = movable(key) ? layout?.placements[key] : undefined;
+    if ((pose?.site ?? "home") !== site) continue;
+    const original = movable(key) ? e?.rules.lots[key] : undefined;
+    const moving = works && movable(key) && !poseEqual(works.layout.placements[key], e.state.layout.placements[key]);
+    const job = row.work ?? (moving ? works : null);
     const [x, z, w, d] = plots[row.kind];
-    return { row, x: x * side, z, width: w, depth: d, issues: view.situations.filter((s) => s.kind === row.kind).length };
-  });
+    lots.push({
+      row,
+      x: pose?.x ?? x * side,
+      z: pose?.z ?? z,
+      turn: pose?.turn ?? 0,
+      width: original?.width ?? w,
+      depth: original?.depth ?? d,
+      issues: view.situations.filter((s) => s.kind === key).length,
+      works: job ? { progress: progress(e?.today, job), label: row.work?.action ?? "Relocation", done: job.done } : undefined,
+    });
+  }
+  const items = layout?.items.filter((a) => a.pose.site === site) ?? [];
   return {
-    version: 1,
+    version: 2,
+    site,
+    reserved: site === "home" ? (e?.rules.reserved ?? []) : [],
+    frame: frame(site, layout?.land ?? []),
+    land: layout?.land ?? [],
+    parcels: e && layout ? parcels(e, layout, site) : [],
+    improvements: e
+      ? items.map((item) => ({
+          item,
+          rect: itemRect(e.rules, item),
+          work: works && !e.state.layout.items.some((a) => sameItem(a, item)) ? progress(e.today, works) : undefined,
+        }))
+      : [],
     seed,
     side,
     lots,

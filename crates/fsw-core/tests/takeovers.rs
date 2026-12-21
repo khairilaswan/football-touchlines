@@ -71,6 +71,7 @@ fn bidder_archetypes_produce_distinct_owners_finances_and_shareholders() {
         }
         let tb_before = world.club(club).unwrap().finances.transfer_budget;
         let wb_before = world.club(club).unwrap().finances.wage_budget_weekly;
+        let decision_date = c.date;
         let out = clubhouse::complete_takeover_for_club(
             &mut world,
             &mut c,
@@ -78,7 +79,7 @@ fn bidder_archetypes_produce_distinct_owners_finances_and_shareholders() {
             "an overseas investment fund",
             OwnerKind::Investor,
             BidStyle::Tycoon,
-            c.date,
+            decision_date,
             false,
         )
         .expect("takeover completes");
@@ -112,6 +113,7 @@ fn bidder_archetypes_produce_distinct_owners_finances_and_shareholders() {
         let club = c.club_id;
         let loans_before = world.club(club).unwrap().finances.loans.len();
         let sent_before = world.club(club).unwrap().record.supporters.culture.sentiment;
+        let decision_date = c.date;
         let out = clubhouse::complete_takeover_for_club(
             &mut world,
             &mut c,
@@ -119,7 +121,7 @@ fn bidder_archetypes_produce_distinct_owners_finances_and_shareholders() {
             "a private equity group",
             OwnerKind::Investor,
             BidStyle::Leveraged,
-            c.date,
+            decision_date,
             false,
         )
         .expect("leveraged takeover completes");
@@ -140,6 +142,7 @@ fn bidder_archetypes_produce_distinct_owners_finances_and_shareholders() {
         let old_id = world.club(club).unwrap().owner_id;
         world.owners.iter_mut().find(|o| o.id == old_id).unwrap().wealth = 1_500_000_000;
         let sent_before = world.club(club).unwrap().record.supporters.culture.sentiment;
+        let decision_date = c.date;
         let out = clubhouse::complete_takeover_for_club(
             &mut world,
             &mut c,
@@ -147,7 +150,7 @@ fn bidder_archetypes_produce_distinct_owners_finances_and_shareholders() {
             "a supporters' trust",
             OwnerKind::FanTrust,
             BidStyle::FanTrust,
-            c.date,
+            decision_date,
             false,
         )
         .expect("fan trust takeover completes");
@@ -236,6 +239,7 @@ fn demanding_takeover_triggers_probation_pass_and_fail_flows() {
         let opp = world.clubs.iter().find(|x| x.id != club).unwrap().id;
         c.clubs.get_mut(&club).unwrap().board_confidence = 78.0;
 
+        let decision_date = c.date;
         let out = clubhouse::complete_takeover_for_club(
             &mut world,
             &mut c,
@@ -243,7 +247,7 @@ fn demanding_takeover_triggers_probation_pass_and_fail_flows() {
             "an overseas investment fund",
             OwnerKind::Investor,
             BidStyle::Tycoon,
-            c.date,
+            decision_date,
             true,
         )
         .unwrap();
@@ -271,6 +275,7 @@ fn demanding_takeover_triggers_probation_pass_and_fail_flows() {
         let opp = world.clubs.iter().find(|x| x.id != club).unwrap().id;
         c.clubs.get_mut(&club).unwrap().board_confidence = 50.0;
 
+        let decision_date = c.date;
         clubhouse::complete_takeover_for_club(
             &mut world,
             &mut c,
@@ -278,7 +283,7 @@ fn demanding_takeover_triggers_probation_pass_and_fail_flows() {
             "a private equity group",
             OwnerKind::Investor,
             BidStyle::Leveraged,
-            c.date,
+            decision_date,
             true,
         )
         .unwrap();
