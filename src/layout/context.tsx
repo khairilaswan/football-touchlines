@@ -28,6 +28,9 @@ export interface CareerModuleContextValue {
   onWatchSaved: (m: { played: PlayedMatch; info: SavedMatchInfo }) => void;
   onWatchLast?: (played: PlayedMatch) => void;
   onReadKickfeed: () => void;
+  pendingInboxKey?: string | null;
+  onOpenInboxItem?: (key: string) => void;
+  onConsumeInboxKey?: () => void;
 }
 
 const Ctx = createContext<CareerModuleContextValue | null>(null);

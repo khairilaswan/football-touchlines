@@ -51,7 +51,7 @@ pub fn on_result(world: &World, career: &mut Career, idx: usize, outcome: &Match
             d = d.about(w);
         }
         career.talk.add(today, d);
-        if career.seat.manager {
+        if career.seat.manager && f.kind != crate::career::FixtureKind::Friendly {
             career.talk.press_due = Some(f.id);
             crate::career::agenda::ensure_post_match_press(world, career, f.id, f.ko() + 125);
         }

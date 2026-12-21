@@ -17,32 +17,36 @@ const FORMATIONS: [&str; 9] = ["4-4-2", "4-3-3", "4-2-3-1", "4-1-4-1", "3-5-2", 
 const ATTACKING_FORMATIONS: [&str; 4] = ["4-3-3", "3-4-3", "4-2-3-1", "4-3-1-2"];
 const DEFENSIVE_FORMATIONS: [&str; 4] = ["5-3-2", "4-1-4-1", "4-4-1-1", "4-4-2"];
 
-/// The main language of a nation, by its code.
+/// The main language of a nation, by its code or common name.
 pub fn native_language(code: &str) -> &'static str {
-    match code {
-        "ENG" | "IRL" | "SCO" | "WAL" | "NIR" | "JAM" | "NGA" | "GHA" => "English",
-        "FRA" | "SEN" | "CIV" | "CMR" | "MLI" => "French",
-        "BEL" => "Dutch",
-        "ESP" | "ARG" | "COL" | "MEX" | "URU" => "Spanish",
-        "GER" | "AUT" | "SUI" => "German",
-        "ITA" => "Italian",
-        "POR" | "BRA" | "ANG" | "CPV" => "Portuguese",
-        "NED" => "Dutch",
-        "POL" => "Polish",
-        "NOR" => "Norwegian",
-        "DEN" => "Danish",
-        "SWE" => "Swedish",
-        "CRO" => "Croatian",
-        "SRB" | "MNE" => "Serbian",
-        "CZE" => "Czech",
-        "SVK" => "Slovak",
-        "GRE" | "CYP" => "Greek",
-        "HUN" => "Hungarian",
-        "ROU" => "Romanian",
-        "UKR" => "Ukrainian",
-        "BIH" => "Bosnian",
-        "TUR" => "Turkish",
-        "MAR" | "ALG" | "TUN" => "Arabic",
+    match code.trim().to_ascii_uppercase().as_str() {
+        "ENG" | "ENGLAND" | "IRL" | "IRELAND" | "SCO" | "SCOTLAND" | "WAL" | "WALES" | "NIR" | "NORTHERN IRELAND"
+        | "GBR" | "UK" | "UNITED KINGDOM" | "USA" | "UNITED STATES" | "CAN" | "CANADA" | "AUS" | "AUSTRALIA"
+        | "NZL" | "NEW ZEALAND" | "RSA" | "SOUTH AFRICA" | "JAM" | "JAMAICA" | "NGA" | "NIGERIA" | "GHA" | "GHANA" => "English",
+        "FRA" | "FRANCE" | "SEN" | "SENEGAL" | "CIV" | "IVORY COAST" | "CMR" | "CAMEROON" | "MLI" | "MALI" => "French",
+        "BEL" | "BELGIUM" | "NED" | "NETHERLANDS" | "HOLLAND" => "Dutch",
+        "ESP" | "SPAIN" | "ARG" | "ARGENTINA" | "COL" | "COLOMBIA" | "MEX" | "MEXICO" | "URU" | "URUGUAY"
+        | "CHI" | "CHILE" | "ECU" | "ECUADOR" | "PER" | "PERU" | "PAR" | "PARAGUAY" | "VEN" | "VENEZUELA" => "Spanish",
+        "GER" | "DEU" | "GERMANY" | "AUT" | "AUSTRIA" | "SUI" | "SWITZERLAND" => "German",
+        "ITA" | "ITALY" => "Italian",
+        "POR" | "PORTUGAL" | "BRA" | "BRAZIL" | "ANG" | "ANGOLA" | "CPV" | "CAPE VERDE" => "Portuguese",
+        "POL" | "POLAND" => "Polish",
+        "NOR" | "NORWAY" => "Norwegian",
+        "DEN" | "DENMARK" => "Danish",
+        "SWE" | "SWEDEN" => "Swedish",
+        "CRO" | "CROATIA" => "Croatian",
+        "SRB" | "SERBIA" | "MNE" | "MONTENEGRO" => "Serbian",
+        "CZE" | "CZECHIA" | "CZECH REPUBLIC" => "Czech",
+        "SVK" | "SLOVAKIA" => "Slovak",
+        "GRE" | "GREECE" | "CYP" | "CYPRUS" => "Greek",
+        "HUN" | "HUNGARY" => "Hungarian",
+        "ROU" | "ROMANIA" => "Romanian",
+        "UKR" | "UKRAINE" => "Ukrainian",
+        "BIH" | "BOSNIA" => "Bosnian",
+        "TUR" | "TURKEY" => "Turkish",
+        "MAR" | "MOROCCO" | "ALG" | "ALGERIA" | "TUN" | "TUNISIA" | "EGY" | "EGYPT" => "Arabic",
+        "JPN" | "JAPAN" => "Japanese",
+        "KOR" | "SOUTH KOREA" | "KOREA" => "Korean",
         _ => "English",
     }
 }
@@ -272,7 +276,9 @@ fn fill_player(p: &mut Player, rng: &mut Rng, tier: Option<u8>, works_in: Option
             let c = f64::from(p.ability - 57) * f64::from(age - 18) * 0.5 * rng.uniform(0.2, 1.2);
             p.caps = c.round().min(160.0) as u16;
         }
-        let abroad = works_in.is_some_and(|w| w != p.person.nationality);
+    }
+    if p.languages.is_empty() {
+        let abroad = works_in.is_some_and(|w| !w.eq_ignore_ascii_case(&p.person.nationality));
         let years = if abroad { rng.uniform(0.0, f64::from(age.saturating_sub(18)).min(8.0)) } else { 0.0 };
         p.languages = languages(rng, &p.person.nationality, works_in, years);
     }

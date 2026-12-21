@@ -630,6 +630,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       : "ft12",
   );
   const [previewInbox, setPreviewInbox] = useState<InboxView>(() => createPreviewInboxView());
+  const [previewInboxKey, setPreviewInboxKey] = useState<string | null>("m101");
   const handlePreviewInboxChange = useCallback((c: InboxChange) => {
     setPreviewInbox((prev) => applyPreviewInboxChange(prev, c));
   }, []);
@@ -2115,7 +2116,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     previewView={previewInbox}
                     onPreviewChange={handlePreviewInboxChange}
                     onPreviewInlineAction={handlePreviewInboxInlineAction}
-                    initialSelectedKey="m101"
+                    initialSelectedKey={previewInboxKey}
                   />
                 </div>
               ) : (
@@ -2150,6 +2151,12 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                       }
                     }}
                     onChange={() => {}}
+                    onOpenInboxItem={(key) => {
+                      setPreviewInboxKey(key);
+                      setTab("inbox");
+                      setPreviewMode("inbox");
+                      setToast(null);
+                    }}
                     previewData={livePreviewBundle}
                     onPreviewInlineAction={handlePreviewInboxInlineAction}
                   />

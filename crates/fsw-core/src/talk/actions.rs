@@ -246,43 +246,47 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
         }
     }
     if let Kind::Staff { staff } = conv.kind {
-        let who = Who::Staff(staff);
-        let raise_block = (!career.seat.owner && !career.seat.director)
-            .then(|| "The owner or director decides staff pay rises.".to_string())
-            .or_else(|| if remote { remote_block() } else { None })
-            .or_else(|| has_open(career, who, "An improved contract").then(|| "You already promised a pay rise.".to_string()));
-        out.push(def(
-            Action::PromiseStaffRaise,
-            "Offer a pay rise",
-            "Promise improved terms and a contract renewal (boosts trust and loyalty).",
-            None,
-            raise_block,
-        ));
-        let scout = world.staff.iter().find(|s| s.id == staff).is_some_and(|s| s.role == crate::model::StaffRole::Scout);
-        for m in conv.mentions.iter().rev().take(4) {
-            match m.kind {
-                MentionKind::Player if world.player(m.id).is_some_and(|p| p.club_id != Some(career.club_id)) => {
-                    if !career.market.shortlist.contains(&m.id) {
-                        out.push(def(
-                            Action::ShortlistPlayer { player: m.id },
-                            format!("Shortlist {}", m.label),
-                            "Add this target to your transfer shortlist.",
-                            None,
-                            seat_block.clone(),
-                        ));
+        let staff_obj = world.staff.iter().find(|s| s.id == staff);
+        let own_staff = staff_obj.is_some_and(|s| s.club_id == Some(career.club_id));
+        if own_staff {
+            let who = Who::Staff(staff);
+            let raise_block = (!career.seat.owner && !career.seat.director)
+                .then(|| "The owner or director decides staff pay rises.".to_string())
+                .or_else(|| if remote { remote_block() } else { None })
+                .or_else(|| has_open(career, who, "An improved contract").then(|| "You already promised a pay rise.".to_string()));
+            out.push(def(
+                Action::PromiseStaffRaise,
+                "Offer a pay rise",
+                "Promise improved terms and a contract renewal (boosts trust and loyalty).",
+                None,
+                raise_block,
+            ));
+            let scout = staff_obj.is_some_and(|s| s.role == crate::model::StaffRole::Scout);
+            for m in conv.mentions.iter().rev().take(4) {
+                match m.kind {
+                    MentionKind::Player if world.player(m.id).is_some_and(|p| p.club_id != Some(career.club_id)) => {
+                        if !career.market.shortlist.contains(&m.id) {
+                            out.push(def(
+                                Action::ShortlistPlayer { player: m.id },
+                                format!("Shortlist {}", m.label),
+                                "Add this target to your transfer shortlist.",
+                                None,
+                                seat_block.clone(),
+                            ));
+                        }
+                        if scout {
+                            out.push(def(Action::ScoutPlayer { player: m.id }, format!("Scout {}", m.label), "A report on this player.", None, seat_block.clone()));
+                        }
                     }
-                    if scout {
-                        out.push(def(Action::ScoutPlayer { player: m.id }, format!("Scout {}", m.label), "A report on this player.", None, seat_block.clone()));
-                    }
+                    MentionKind::Club if scout && m.id != career.club_id => out.push(def(
+                        Action::ScoutClub { club: m.id },
+                        format!("Watch {} for two months", m.label),
+                        "Reports on their squad.",
+                        None,
+                        seat_block.clone(),
+                    )),
+                    _ => {}
                 }
-                MentionKind::Club if scout && m.id != career.club_id => out.push(def(
-                    Action::ScoutClub { club: m.id },
-                    format!("Watch {} for two months", m.label),
-                    "Reports on their squad.",
-                    None,
-                    seat_block.clone(),
-                )),
-                _ => {}
             }
         }
     }

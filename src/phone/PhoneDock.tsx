@@ -157,6 +157,8 @@ export default function PhoneDock({
           method: "phone",
           subject: incoming.subject,
           urgent: incoming.urgent,
+          initiated_by_them: true,
+          incoming_reason: incoming.reason,
         });
       }
     } catch {

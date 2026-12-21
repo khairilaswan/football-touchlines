@@ -85,6 +85,8 @@ export interface Opening {
   method: Method;
   subject: Subject;
   urgent: boolean;
+  initiated_by_them?: boolean;
+  incoming_reason?: string | null;
 }
 
 export interface ActionDone {

@@ -71,6 +71,7 @@ export default function InboxPanel({
   onPreviewChange,
   onPreviewInlineAction,
   initialSelectedKey,
+  onConsumeInitialKey,
 }: {
   refresh: number;
   onChange: () => void;
@@ -83,6 +84,7 @@ export default function InboxPanel({
   onPreviewChange?: (c: InboxChange) => void;
   onPreviewInlineAction?: (action: EmailInlineAction, item: InboxItem) => string | Promise<string>;
   initialSelectedKey?: string | null;
+  onConsumeInitialKey?: () => void;
 }) {
   const [liveView, setLiveView] = useState<InboxView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -133,15 +135,44 @@ export default function InboxPanel({
 
   const current = shown.find((i) => i.key === open) ?? null;
 
+  const appliedInitialKey = useRef<string | null>(null);
+
+  // When navigated here with a specific message key (e.g. PortalV4 "Open in Inbox"),
+  // make sure the active filter/search doesn't hide it, select it, and clear the one-shot key.
+  useEffect(() => {
+    if (!initialSelectedKey) {
+      appliedInitialKey.current = null;
+      return;
+    }
+    if (!view || appliedInitialKey.current === initialSelectedKey) return;
+    const target = view.items.find((i) => i.key === initialSelectedKey);
+    if (!target) return;
+    appliedInitialKey.current = initialSelectedKey;
+    if (!matches(target, filter, category, q, seen)) {
+      setFilter(target.archived ? "archived" : "all");
+      setCategory("");
+      setQuery("");
+    }
+    setOpen(target.key);
+    setSeen((prev) => (prev.has(target.key) ? prev : new Set(prev).add(target.key)));
+    onConsumeInitialKey?.();
+  }, [initialSelectedKey, view, filter, category, q, seen, onConsumeInitialKey]);
+
   // Auto-open the first visible item on initial load when nothing is selected yet,
   // or clear if the open message disappears from the current filter.
   useEffect(() => {
+    if (!view) return;
+    const waitingForTarget =
+      Boolean(initialSelectedKey) &&
+      open === initialSelectedKey &&
+      view.items.some((i) => i.key === initialSelectedKey);
+    if (waitingForTarget) return;
     if (open !== null && !shown.some((i) => i.key === open)) {
       setOpen(shown[0]?.key ?? null);
     } else if (open === null && shown.length > 0 && initialSelectedKey) {
       setOpen(shown.find((i) => i.key === initialSelectedKey)?.key ?? shown[0].key);
     }
-  }, [shown, open, initialSelectedKey]);
+  }, [shown, open, initialSelectedKey, view]);
 
   useEffect(() => {
     setActionFeedback(null);

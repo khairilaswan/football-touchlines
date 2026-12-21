@@ -2119,13 +2119,13 @@ fn make_routine(key: &str, kind: Kind, cadence: Cadence, slot: Slot, on: bool, a
 
 /// Complete default routine schedule for the Manager seat (press, staff, squad, board, training).
 fn manager_default_routines() -> Vec<Routine> {
-    let mut press_pre = make_routine("press_pre_match", Kind::PressConference, Cadence::PreMatch, Slot::Afternoon, true, true, Some(Topic::FacePress));
+    let mut press_pre = make_routine("press_pre_match", Kind::PressConference, Cadence::PreMatch, Slot::Afternoon, true, false, Some(Topic::FacePress));
     press_pre.attendance = Attendance::Always;
 
     let mut press_tunnel = make_routine("press_tunnel", Kind::MediaSpot, Cadence::MatchDay, Slot::Afternoon, true, true, Some(Topic::TunnelWord));
     press_tunnel.attendance = Attendance::BigGames;
 
-    let mut press_milestones = make_routine("press_milestones", Kind::PressConference, Cadence::Milestones, Slot::Morning, true, true, Some(Topic::FacePress));
+    let mut press_milestones = make_routine("press_milestones", Kind::PressConference, Cadence::Milestones, Slot::Morning, true, false, Some(Topic::FacePress));
     press_milestones.attendance = Attendance::Always;
 
     let mut staff_weekly = make_routine("staff_weekly", Kind::ClubMeeting, Cadence::Weekly { weekday: 1 }, Slot::Morning, true, true, Some(Topic::TrainingReview));
@@ -2367,6 +2367,10 @@ fn routine_dates_for(world: &World, career: &Career, r: &Routine, from: Date, to
         }
         Cadence::PreMatch => {
             for f in career.season.fixtures.iter().filter(|f| (f.home == user || f.away == user) && f.result.is_none()) {
+                // Pre-season / non-competitive friendlies do not require a pre-match press conference.
+                if r.kind == Kind::PressConference && f.kind == super::FixtureKind::Friendly {
+                    continue;
+                }
                 let d = f.date.add_days(-1);
                 if d >= from && d <= to {
                     // For continental / overnight away games, pre-match press happens at the away ground.
@@ -2584,6 +2588,57 @@ fn fill_routines(world: &World, career: &mut Career) {
     }
     let today = career.date;
     let to = today.add_days(ROUTINE_DAYS());
+    // Self-heal existing saves: drop planned friendly press conferences and fix
+    // legacy press_pre_match/press_milestones routines saved with `auto: true`.
+    let friendly_fids: Vec<u32> = career
+        .season
+        .fixtures
+        .iter()
+        .filter(|f| f.kind == super::FixtureKind::Friendly)
+        .map(|f| f.id)
+        .collect();
+    career.agenda.entries.retain(|e| {
+        !(e.kind == Kind::PressConference
+            && e.status == Status::Planned
+            && e.date >= today
+            && e.fixture.is_some_and(|fid| friendly_fids.contains(&fid)))
+    });
+    for r in &mut career.agenda.routines {
+        if r.kind == Kind::PressConference && r.attendance != Attendance::Delegate {
+            r.auto = false;
+        }
+    }
+    let press_att_by_key: std::collections::BTreeMap<String, Attendance> = career
+        .agenda
+        .routines
+        .iter()
+        .filter(|r| r.kind == Kind::PressConference)
+        .map(|r| (r.key.clone(), r.attendance))
+        .collect();
+    let crisis_now = crisis(world, career).is_some();
+    for i in 0..career.agenda.entries.len() {
+        let e = &career.agenda.entries[i];
+        if e.kind == Kind::PressConference && e.routine && e.status == Status::Planned && e.date >= today && e.auto {
+            let att = e
+                .routine_key
+                .as_deref()
+                .and_then(|k| press_att_by_key.get(k).copied())
+                .unwrap_or(Attendance::Always);
+            let should_attend = match att {
+                Attendance::Always => true,
+                Attendance::BigGames => {
+                    crisis_now
+                        || e.fixture
+                            .and_then(|fid| career.season.fixtures.iter().find(|f| f.id == fid))
+                            .is_some_and(|f| is_big_fixture(world, career, f))
+                }
+                Attendance::Delegate => false,
+            };
+            if should_attend {
+                career.agenda.entries[i].auto = false;
+            }
+        }
+    }
     let routines = career.agenda.routines.clone();
     // Book matchday-relative and milestone routines before weekly fallbacks so WeeklyIfQuiet sees them.
     let mut ordered: Vec<&Routine> = routines.iter().filter(|r| r.on).collect();
@@ -2648,16 +2703,21 @@ fn fill_routines(world: &World, career: &mut Career) {
             if r.kind.meeting() && invitees.is_empty() && r.kind != Kind::BoardMeeting {
                 continue;
             }
-            // Attendance rule controls whether routine auto-delegates on non-big matches.
+            // Attendance rule controls whether press/media routines auto-delegate.
+            let uses_attendance = r.kind == Kind::PressConference || r.key == "press_tunnel";
             let auto_cover = match r.attendance {
                 Attendance::Delegate => true,
                 Attendance::BigGames => {
                     let big = fixture_id
                         .and_then(|fid| career.season.fixtures.iter().find(|f| f.id == fid))
                         .is_some_and(|f| is_big_fixture(world, career, f));
-                    if big || crisis(world, career).is_some() { r.auto } else { true }
+                    if big || crisis(world, career).is_some() {
+                        if uses_attendance { false } else { r.auto }
+                    } else {
+                        true
+                    }
                 }
-                Attendance::Always => r.auto,
+                Attendance::Always => if uses_attendance { false } else { r.auto },
             };
             let id = push(career, date, slot, r.kind, invitees, false, true, auto_cover);
             let tunnel_minute = if r.kind == Kind::MediaSpot && r.cadence == Cadence::MatchDay {
@@ -3268,6 +3328,17 @@ pub fn trip_home_choice(world: &World, career: &mut Career, choice: &str) -> Res
 /// Honours the manager's Press Attendance routine policy (Always / BigGames / Delegate).
 pub(crate) fn ensure_post_match_press(world: &World, career: &mut Career, fixture_id: u32, start_min: u16) {
     if !active(career) || !career.seat.manager || super::duties::delegated(career, super::duties::Duty::PressConferences) {
+        return;
+    }
+    // Pre-season / non-competitive friendlies do not require a post-match press conference.
+    if career
+        .season
+        .fixtures
+        .iter()
+        .find(|f| f.id == fixture_id)
+        .is_some_and(|f| f.kind == super::FixtureKind::Friendly)
+    {
+        career.talk.press_due = None;
         return;
     }
     let press_policy = career
@@ -7137,7 +7208,7 @@ mod tests {
         start_training(&mut career);
         go(&world, &mut career, Place::TrainingGround).unwrap();
         let ids = squad_ids(&world, &career);
-        let open = |m| Opening { method: m, subject: Subject::General, urgent: true };
+        let open = |m| Opening { method: m, subject: Subject::General, urgent: true, ..Default::default() };
         let t0 = now(&career).minute;
         let a = chat::start_with(&world, &mut career, Talk::Player { player: ids[0] }, open(Method::FaceToFace)).unwrap();
         assert_eq!(now(&career).minute, t0 + CHAT_HALF());
@@ -7353,5 +7424,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn friendly_post_match_press_is_skipped() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 91);
+        let opp = world.clubs.iter().find(|c| c.id != career.club_id).unwrap().id;
+        let fid = 99123;
+        career.season.fixtures.push(super::Fixture {
+            id: fid,
+            competition_id: career.competition_id,
+            kind: FixtureKind::Friendly,
+            round: 1,
+            round_name: "Pre-season friendly".into(),
+            date: career.date,
+            home: career.club_id,
+            away: opp,
+            neutral: false,
+            knockout: false,
+            result: None,
+            leg: 0,
+            venue: None,
+            kickoff: 15 * 60,
+        });
+        career.talk.press_due = Some(fid);
+        ensure_post_match_press(&world, &mut career, fid, 17 * 60);
+        assert!(career.talk.press_due.is_none());
+        assert!(!career.agenda.entries.iter().any(|e| e.kind == Kind::PressConference && e.fixture == Some(fid)));
     }
 }

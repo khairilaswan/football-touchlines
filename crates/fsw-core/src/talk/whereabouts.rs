@@ -1274,7 +1274,7 @@ mod tests {
             &w,
             &mut c,
             Kind::Staff { staff },
-            Opening { method: Method::Phone, subject: Subject::General, urgent: false },
+            Opening { method: Method::Phone, subject: Subject::General, urgent: false, ..Default::default() },
         )
         .unwrap();
         let ai = NpcReply {

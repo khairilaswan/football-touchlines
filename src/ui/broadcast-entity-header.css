@@ -1204,6 +1204,20 @@
   z-index: 25;
 }
 
+.modal.profile.v3-profile-modal > .modal-controls .modal-ctrl,
+.modal.profile.v4-entity-modal > .modal-controls .modal-ctrl {
+  background: rgba(15, 23, 42, 0.66);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #f8fafc;
+}
+
+.modal.profile.v3-profile-modal > .modal-controls .modal-ctrl:hover,
+.modal.profile.v4-entity-modal > .modal-controls .modal-ctrl:hover {
+  background: rgba(15, 23, 42, 0.88);
+  border-color: rgba(255, 255, 255, 0.55);
+  color: #ffffff;
+}
+
 .beh-card.is-modal-bleed {
   margin: 0 -22px 0;
   border-radius: 0;

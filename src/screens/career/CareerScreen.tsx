@@ -187,6 +187,7 @@ export default function CareerScreen({
   const [scoutClub, setScoutClub] = useState<number | null>(null);
   const [clubStamp, setClubStamp] = useState(0);
   const [saved, setSaved] = useState(false);
+  const [pendingInboxKey, setPendingInboxKey] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [artOpen, setArtOpen] = useState(false);
   // The studio, for the club unless something asked for a person or a picture.
@@ -1125,6 +1126,12 @@ export default function CareerScreen({
     onReadKickfeed: () => {
       void api.careerHeader().then(setHeader);
     },
+    pendingInboxKey,
+    onOpenInboxItem: (key: string) => {
+      setPendingInboxKey(key);
+      setTab("inbox");
+    },
+    onConsumeInboxKey: () => setPendingInboxKey(null),
   };
 
   const isCustomPage = tab.startsWith("custom:");

@@ -433,7 +433,7 @@ pub struct LogEntry {
 }
 
 /// How a talk starts.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Opening {
     #[serde(default)]
     pub method: Method,
@@ -442,6 +442,12 @@ pub struct Opening {
     /// Force the talk: they cannot refuse, but they judge whether it was urgent.
     #[serde(default)]
     pub urgent: bool,
+    /// True when the other person called or approached us (e.g. answering an incoming call).
+    #[serde(default)]
+    pub initiated_by_them: bool,
+    /// Why they called or approached us, carried from the incoming call when available.
+    #[serde(default)]
+    pub incoming_reason: Option<String>,
 }
 
 impl Opening {
@@ -452,7 +458,7 @@ impl Opening {
             Kind::Press { .. } => (Method::Media, Subject::Performance),
             _ => (Method::FaceToFace, Subject::General),
         };
-        Opening { method, subject, urgent: false }
+        Opening { method, subject, urgent: false, initiated_by_them: false, incoming_reason: None }
     }
 }
 
@@ -690,11 +696,22 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
             }
             out
         }
-        Kind::Staff { .. } => vec![
-            SuggestedReply { tone: "calm".into(), text: "Give me an honest assessment of where we can improve before the next match.".into() },
-            SuggestedReply { tone: "encouraging".into(), text: "Great work on the training ground lately — keep raising the standard.".into() },
-            SuggestedReply { tone: "assertive".into(), text: "I want sharper preparation and clearer reports heading into this week.".into() },
-        ],
+        Kind::Staff { staff } => {
+            let own = world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id));
+            if own {
+                vec![
+                    SuggestedReply { tone: "calm".into(), text: "Give me an honest assessment of where we can improve before the next match.".into() },
+                    SuggestedReply { tone: "encouraging".into(), text: "Great work on the training ground lately — keep raising the standard.".into() },
+                    SuggestedReply { tone: "assertive".into(), text: "I want sharper preparation and clearer reports heading into this week.".into() },
+                ]
+            } else {
+                vec![
+                    SuggestedReply { tone: "warm".into(), text: "Good to catch up — how are preparations going at your end?".into() },
+                    SuggestedReply { tone: "encouraging".into(), text: "I've admired the work you're doing with your squad lately.".into() },
+                    SuggestedReply { tone: "calm".into(), text: "Always good to trade notes away from the touchline — best of luck for the season.".into() },
+                ]
+            }
+        }
         Kind::Agent { .. } => vec![
             SuggestedReply { tone: "calm".into(), text: "Let's be realistic about wages and find a structure that works for both sides.".into() },
             SuggestedReply { tone: "encouraging".into(), text: "Your client will be a central part of our project here — that's worth a lot.".into() },
@@ -708,11 +725,22 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
                 SuggestedReply { tone: "assertive".into(), text: format!("Your current asking price for {pname} is above market value — meet us halfway or we move on.") },
             ]
         }
-        Kind::Owner { .. } => vec![
-            SuggestedReply { tone: "calm".into(), text: "We're building steadily on the pitch and keeping the finances healthy.".into() },
-            SuggestedReply { tone: "assertive".into(), text: "If we want to compete at the top, we need extra backing in the next window.".into() },
-            SuggestedReply { tone: "encouraging".into(), text: "The dressing room is right behind the plan — stick with us and results will follow.".into() },
-        ],
+        Kind::Owner { owner } => {
+            let own = world.club(career.club_id).map(|c| c.owner_id) == Some(owner);
+            if own {
+                vec![
+                    SuggestedReply { tone: "calm".into(), text: "We're building steadily on the pitch and keeping the finances healthy.".into() },
+                    SuggestedReply { tone: "assertive".into(), text: "If we want to compete at the top, we need extra backing in the next window.".into() },
+                    SuggestedReply { tone: "encouraging".into(), text: "The dressing room is right behind the plan — stick with us and results will follow.".into() },
+                ]
+            } else {
+                vec![
+                    SuggestedReply { tone: "warm".into(), text: "Pleasure to meet you — appreciate the hospitality.".into() },
+                    SuggestedReply { tone: "calm".into(), text: "You've got an ambitious project going here — how are you feeling about the season ahead?".into() },
+                    SuggestedReply { tone: "encouraging".into(), text: "Always good to speak with people running the game at the top level.".into() },
+                ]
+            }
+        }
         Kind::Press { .. } => {
             use super::press::Angle;
             let occ = conv.presser.as_ref().map(|p| p.occasion.to_lowercase()).unwrap_or_default();
@@ -919,11 +947,17 @@ pub fn view(world: &World, career: &Career, conv: &Conversation) -> Conversation
         },
         _ => None,
     };
+    let npc_langs = super::npc_languages(world, conv.with);
     let language_course = career
         .talk
         .language_courses
         .iter()
-        .find(|c| c.who == conv.with)
+        .find(|c| {
+            c.who == conv.with && {
+                let target = super::canonical_language(&c.language);
+                !npc_langs.iter().any(|(l, lvl)| l.eq_ignore_ascii_case(&target) && *lvl >= 80)
+            }
+        })
         .map(|c| format!("Studying {} ({})", c.language, if c.club_paid { "club-funded" } else { "self-funded" }));
     let suggested_replies = build_suggestions(world, career, conv);
     let briefing = build_briefing(world, career, conv);
@@ -1101,18 +1135,13 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
             Who::Guardian(player)
         }
         Kind::Staff { staff } => {
-            let s = world.staff.iter().find(|s| s.id == staff).ok_or("unknown staff member")?;
-            if s.club_id != Some(user) {
-                return Err("You can only call in your own staff.".into());
-            }
+            let _s = world.staff.iter().find(|s| s.id == staff).ok_or("unknown staff member")?;
             Who::Staff(staff)
         }
         Kind::Owner { owner } => {
-            if career.seat.owner {
+            let _o = world.owner(owner).ok_or("unknown owner")?;
+            if career.seat.owner && world.club(user).map(|c| c.owner_id) == Some(owner) {
                 return Err("You are the owner.".into());
-            }
-            if world.club(user).map(|c| c.owner_id) != Some(owner) {
-                return Err("That is not your club's owner.".into());
             }
             Who::Owner(owner)
         }
@@ -1208,8 +1237,8 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         conv.log.push(LogEntry { kind: LogKind::Warning, text: note });
     }
 
-    // Will they talk at all?
-    if checks && !matches!(kind, Kind::Press { .. } | Kind::Team) {
+    // Will they talk at all? (If they called us, they obviously want to speak.)
+    if checks && !opening.initiated_by_them && !matches!(kind, Kind::Press { .. } | Kind::Team) {
         let w = comms::willing(world, career, with, method, opening.subject, opening.urgent);
         if !w.yes {
             conv.open = false;
@@ -1236,10 +1265,25 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         }
     }
     let mut request_reason: Option<String> = None;
+    let mut answered_request = false;
     if let Some(r) = comms::answer_requests(career, with) {
         conv.request = Some(r.id);
+        answered_request = true;
         request_reason = Some(r.reason.trim_start_matches("Came to your office: ").trim().to_string());
         conv.log.push(LogEntry { kind: LogKind::Info, text: format!("Answering their request: {}", r.reason) });
+    } else if opening.initiated_by_them {
+        answered_request = true;
+        let reason = opening
+            .incoming_reason
+            .as_deref()
+            .map(|s| s.trim_start_matches("Came to your office: ").trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(ref r) = reason {
+            conv.log.push(LogEntry { kind: LogKind::Info, text: format!("Answered their call: {r}") });
+        } else {
+            conv.log.push(LogEntry { kind: LogKind::Info, text: "Answered their incoming call.".into() });
+        }
+        request_reason = reason;
     } else if opening.urgent && checks {
         if let Some(note) = comms::judge_urgency(world, career, with, opening.subject) {
             let real = note.contains("agreed");
@@ -1313,15 +1357,44 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         }
     }
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("conv-{id}-open")));
-    let opening_line = if let Some(reason) = request_reason.filter(|s| !s.is_empty()) {
+    let opening_line = if method == Method::Phone && opening.initiated_by_them {
+        // They dialed us and we picked up: never say "Hello? You wanted to see me?" or "Thanks for seeing me".
+        let own_staff = matches!(kind, Kind::Staff { staff } if world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)));
+        match (kind, request_reason.filter(|s| !s.is_empty())) {
+            (Kind::Player { .. }, Some(reason)) => format!("Boss, thanks for picking up. {reason}"),
+            (Kind::Player { .. }, None) => "Boss, thanks for picking up — I needed a quick word with you.".into(),
+            (Kind::Staff { .. }, Some(reason)) if own_staff => format!("Boss, glad I caught you. {reason}"),
+            (Kind::Staff { .. }, None) if own_staff => "Boss, glad I caught you — there's something I wanted to run by you.".into(),
+            (Kind::Staff { .. }, Some(reason)) => format!("Thanks for taking my call. {reason}"),
+            (Kind::Staff { .. }, None) => "Thanks for taking my call — I wanted a quick word.".into(),
+            (Kind::Owner { .. }, Some(reason)) => format!("Glad I caught you. {reason}"),
+            (Kind::Owner { .. }, None) => "Glad I caught you — I wanted to have a word.".into(),
+            (Kind::Agent { .. }, Some(reason)) => format!("Thanks for picking up. {reason}"),
+            (Kind::Agent { .. }, None) => "Thanks for picking up — there's something we need to discuss.".into(),
+            (Kind::ClubRep { .. }, Some(reason)) => format!("Thanks for taking the call. {reason}"),
+            (Kind::ClubRep { .. }, None) => "Thanks for taking my call — I wanted to talk business.".into(),
+            (_, Some(reason)) => reason,
+            (_, None) => "Thanks for picking up — I wanted a quick word.".into(),
+        }
+    } else if let Some(reason) = request_reason.filter(|s| !s.is_empty()) {
         // Context-aware opener: jump straight into why they asked for a word (C1.13).
-        match kind {
-            Kind::Player { .. } => format!("Thanks for seeing me, boss. {reason}"),
-            Kind::Staff { .. } => format!("Thanks for making time. {reason}"),
-            Kind::Owner { .. } => format!("Come in. {reason}"),
-            Kind::Agent { .. } => format!("Glad we could speak. {reason}"),
-            Kind::ClubRep { .. } => format!("Thanks for taking the call. {reason}"),
-            _ => reason,
+        if method == Method::Phone {
+            match kind {
+                Kind::Player { .. } => format!("Hello? Boss, thanks for calling back. {reason}"),
+                Kind::Staff { .. } => format!("Hello? Thanks for getting back to me. {reason}"),
+                Kind::Owner { .. } => format!("Hello? Good to speak. {reason}"),
+                Kind::Agent { .. } | Kind::ClubRep { .. } => format!("Hello? Thanks for getting back to me. {reason}"),
+                _ => format!("Hello? {reason}"),
+            }
+        } else {
+            match kind {
+                Kind::Player { .. } => format!("Thanks for seeing me, boss. {reason}"),
+                Kind::Staff { .. } => format!("Thanks for making time. {reason}"),
+                Kind::Owner { .. } => format!("Come in. {reason}"),
+                Kind::Agent { .. } => format!("Glad we could speak. {reason}"),
+                Kind::ClubRep { .. } => format!("Thanks for taking the call. {reason}"),
+                _ => reason,
+            }
         }
     } else {
         match kind {
@@ -1352,12 +1425,34 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                 }
             }
             Kind::Staff { staff } => {
-                let matchday_pre = super::today_fixture(career).is_some_and(|f| f.result.is_none())
-                    && world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id));
-                let key = if matchday_pre { "staff_open_matchday" } else { "staff_open" };
-                fill(pick(key, &mut rng), world, career, &conv, "", "")
+                let s_opt = world.staff.iter().find(|s| s.id == staff);
+                let own = s_opt.is_some_and(|s| s.club_id == Some(career.club_id));
+                if own {
+                    let matchday_pre = super::today_fixture(career).is_some_and(|f| f.result.is_none());
+                    let key = if matchday_pre { "staff_open_matchday" } else { "staff_open" };
+                    fill(pick(key, &mut rng), world, career, &conv, "", "")
+                } else {
+                    let cname = s_opt.and_then(|s| s.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("my club");
+                    if method == Method::Phone {
+                        format!("Speaking. Good to hear from you — what's on your mind?")
+                    } else {
+                        format!("Good to see you. Always nice to catch a word before things get busy with {cname} — how are you getting on?")
+                    }
+                }
             }
-            Kind::Owner { .. } => fill(pick("owner_open", &mut rng), world, career, &conv, "", ""),
+            Kind::Owner { owner } => {
+                let own = world.club(career.club_id).map(|c| c.owner_id) == Some(owner);
+                if own {
+                    fill(pick("owner_open", &mut rng), world, career, &conv, "", "")
+                } else {
+                    let cname = world.clubs.iter().find(|c| c.owner_id == owner).map(|c| c.name.as_str()).unwrap_or("our club");
+                    if method == Method::Phone {
+                        format!("Speaking. Good to hear from you — what can I do for you?")
+                    } else {
+                        format!("Good to meet you. Pleasure to have a quick word representing {cname} — what brings you over?")
+                    }
+                }
+            }
             Kind::Team => fill(pick("team_open", &mut rng), world, career, &conv, "", ""),
             Kind::Guardian { player } => {
                 let pname = world.player(player).map(|p| p.person.first_name.clone()).unwrap_or_else(|| "my son".into());
@@ -1372,7 +1467,11 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
             }
         }
     };
-    let opening_line = if method == Method::Phone && !matches!(kind, Kind::Press { .. }) { format!("Hello? {opening_line}") } else { opening_line };
+    let opening_line = if method == Method::Phone && !opening.initiated_by_them && !answered_request && !matches!(kind, Kind::Press { .. }) {
+        format!("Hello? {opening_line}")
+    } else {
+        opening_line
+    };
     let note = conv.log.iter().find(|l| l.kind == LogKind::Warning).map(|l| l.text.clone());
     let opener_speaker = conv.room.as_ref().map(|_| conv.with_name.clone());
     let opener_tone = if kind == Kind::Team { Some("room".into()) } else { None };
@@ -1967,6 +2066,20 @@ fn resolve(world: &World, career: &Career, conv: &Conversation, a: Approach) -> 
         }
         Kind::Staff { staff } => {
             let Some(s) = world.staff.iter().find(|x| x.id == staff) else { return o };
+            if s.club_id != Some(career.club_id) {
+                match a {
+                    Approach::Praise => {
+                        o.trust = 2;
+                        o.respect = 1;
+                    }
+                    Approach::Criticise => {
+                        o.trust = -3;
+                        o.respect = -1;
+                    }
+                    _ => {}
+                }
+                return o;
+            }
             let player = conv.mentions.iter().rev().find(|m| m.kind == mentions::MentionKind::Player);
             let club = conv.mentions.iter().rev().find(|m| m.kind == mentions::MentionKind::Club);
             match a {
@@ -2038,7 +2151,21 @@ fn resolve(world: &World, career: &Career, conv: &Conversation, a: Approach) -> 
                 _ => {}
             }
         }
-        Kind::Owner { .. } => {
+        Kind::Owner { owner } => {
+            if world.club(career.club_id).map(|c| c.owner_id) != Some(owner) {
+                match a {
+                    Approach::Praise | Approach::Flatter => {
+                        o.trust = 2;
+                        o.respect = 1;
+                    }
+                    Approach::Criticise => {
+                        o.trust = -3;
+                        o.respect = -1;
+                    }
+                    _ => {}
+                }
+                return o;
+            }
             let conf = career.clubs.get(&career.club_id).map(|c| c.board_confidence).unwrap_or(50.0);
             match a {
                 Approach::Confident => {
@@ -2601,6 +2728,59 @@ fn outcome_hint(o: &Outcome) -> String {
 /// taken as the reply, unless it looks like a broken JSON answer (then
 /// `None`, and the game's own reply is used). The model's thinking never
 /// counts, even when it was cut off before its closing tag.
+/// Strips non-JSON key-value formatting leaks some local models emit, e.g.
+/// `Sebastián: "I'm your right-hand man." tone: warm pace: slow changes:`.
+fn parse_loose_reply(s: &str) -> Option<NpcReply> {
+    let lower = s.to_ascii_lowercase();
+    let markers = [" tone:", " pace:", " changes:", " intent:", " aside:", " question:", "\ntone:", "\npace:", "\nchanges:"];
+    let cut = markers.iter().filter_map(|m| lower.find(m)).min();
+    let (head, tail) = match cut {
+        Some(idx) => (&s[..idx], Some(&s[idx..])),
+        None => (s, None),
+    };
+    let mut tone: Option<String> = None;
+    let mut pace: Option<String> = None;
+    if let Some(meta) = tail {
+        let mlow = meta.to_ascii_lowercase();
+        let extract_word = |key: &str| -> Option<String> {
+            let pos = mlow.find(key)? + key.len();
+            let rest = meta[pos..].trim_start();
+            let word: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphabetic() || *c == '_' || *c == '-')
+                .collect();
+            (!word.is_empty()).then(|| word.to_ascii_lowercase())
+        };
+        tone = extract_word("tone:");
+        pace = extract_word("pace:");
+    }
+    let mut speech = head.trim();
+    // Strip leading `reply:` or `SpeakerName: "..."` wrapper when present.
+    if let Some(colon) = speech.find(':') {
+        let prefix = speech[..colon].trim();
+        let after = speech[colon + 1..].trim();
+        let is_reply_key = prefix.eq_ignore_ascii_case("reply");
+        let is_speaker_label = !prefix.is_empty()
+            && prefix.len() <= 32
+            && !prefix.contains('.')
+            && !prefix.contains('!')
+            && !prefix.contains('?')
+            && prefix.split_whitespace().count() <= 3
+            && (after.starts_with('"') || after.starts_with('\u{201c}') || cut.is_some());
+        if (is_reply_key || is_speaker_label) && !after.is_empty() {
+            speech = after;
+        }
+    }
+    let speech = speech
+        .trim()
+        .trim_matches(|c| matches!(c, '"' | '\u{201c}' | '\u{201d}'))
+        .trim();
+    if speech.is_empty() {
+        return None;
+    }
+    Some(NpcReply { reply: speech.to_string(), tone, pace, ..NpcReply::default() })
+}
+
 pub fn parse_reply(raw: &str) -> Option<NpcReply> {
     use super::model_text::{find_json, looks_like_json_answer, strip_thinking};
     let s = strip_thinking(raw);
@@ -2608,8 +2788,10 @@ pub fn parse_reply(raw: &str) -> Option<NpcReply> {
     if let Some(r) = find_json::<NpcReply>(s, |r| !r.reply.trim().is_empty()) {
         return Some(r);
     }
-    let plain = s.trim_matches('"').trim();
-    (!plain.is_empty() && !looks_like_json_answer(plain)).then(|| NpcReply { reply: plain.to_string(), ..NpcReply::default() })
+    if looks_like_json_answer(s) {
+        return None;
+    }
+    parse_loose_reply(s)
 }
 
 /// Applies a turn: the rules' outcome, any valid model intent, and the reply.
@@ -2737,8 +2919,9 @@ pub fn apply_led_with_context(
         if let Some(v) = verdict {
             v_resolved = v.resolved.clone();
             explicit_imprint = v.coaching_imprint.clone();
-            let training_ok = v.training_adjust.is_some() && matches!(conv.kind, Kind::Staff { .. }) && training_adjust_authorised(&conv, &said);
-            if v.promise.is_some() || v.grant_leave.is_some() || training_ok || v.extra_training.is_some() || v.coaching_imprint.is_some() || v.action.is_some() || v.contract_interest {
+            let own_staff = matches!(conv.kind, Kind::Staff { staff } if world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)));
+            let training_ok = v.training_adjust.is_some() && own_staff && training_adjust_authorised(&conv, &said);
+            if v.promise.is_some() || v.grant_leave.is_some() || training_ok || v.extra_training.is_some() || v.coaching_imprint.is_some() || (v.action.is_some() && own_staff) || v.contract_interest {
                 made_promise_or_action = true;
             }
             if let Some(draft) = v.show_screen.as_ref() {
@@ -3771,6 +3954,12 @@ fn apply_natural_directives(
     // 3. Language class / course
     if low.contains("language class") || low.contains("language course") || low.contains("take lessons") || low.contains("learn english") || low.contains("learn the language") {
         let club_lang = crate::attrs::native_language(world.club_nation(career.club_id)).to_string();
+        let already_fluent = super::npc_languages(world, who)
+            .iter()
+            .any(|(l, lvl)| l.eq_ignore_ascii_case(&club_lang) && *lvl >= 80);
+        if already_fluent {
+            return Some(format!("Already fluent in {club_lang}."));
+        }
         if !career.talk.language_courses.iter().any(|c| c.who == who && c.language.eq_ignore_ascii_case(&club_lang)) {
             career.talk.language_courses.push(super::LanguageCourse {
                 who,
@@ -4068,7 +4257,8 @@ fn apply_verdict(
     // Guard against small-model hallucinations: only mutate training when the
     // manager actually requested a training change or approved one the staff proposed.
     if let Some(adj) = v.training_adjust.as_deref() {
-        if matches!(conv.kind, Kind::Staff { .. }) && training_adjust_authorised(conv, said) {
+        let own_staff = matches!(conv.kind, Kind::Staff { staff } if world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)));
+        if own_staff && training_adjust_authorised(conv, said) {
             let mut summary_msg = String::new();
             match adj {
                 "recovery" | "light_technical" => {
@@ -4139,8 +4329,10 @@ fn apply_verdict(
             }
             _ => false,
         };
+        let own_staff = matches!(conv.kind, Kind::Staff { staff } if world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)));
         let msg = match conv.kind {
-            Kind::Staff { .. } => format!("{} is open to a pay rise — use 'Offer a pay rise' to formalise it.", conv.with_name),
+            Kind::Staff { .. } if own_staff => format!("{} is open to a pay rise — use 'Offer a pay rise' to formalise it.", conv.with_name),
+            Kind::Staff { .. } => format!("{} hinted they could be open to an approach if your club comes calling.", conv.with_name),
             _ if external_no_deal => format!("{} indicates interest in a move — submit a transfer bid to his club to open formal talks.", conv.with_name),
             _ => format!("{} is open to improved terms — open Contract Talks to put a formal offer on the table.", conv.with_name),
         };
@@ -4395,38 +4587,40 @@ fn apply_verdict(
             notes.push(summon_in_conv(world, career, i, who, dest));
         }
     }
-    // Things staff are asked to do.
+    // Things staff are asked to do (own club staff only).
     if let (Some(act), Kind::Staff { staff }) = (v.action.as_deref(), conv.kind) {
-        let player = conv.mentions.iter().rev().find(|m| m.kind == mentions::MentionKind::Player);
-        let club = conv.mentions.iter().rev().find(|m| m.kind == mentions::MentionKind::Club);
-        let scout = world.staff.iter().find(|x| x.id == staff).is_some_and(|s| s.role == crate::model::StaffRole::Scout) && career.seat.trades();
-        match act {
-            "scout" if scout => {
-                if let Some(m) = player.filter(|m| world.player(m.id).is_some_and(|p| p.club_id != Some(career.club_id))) {
-                    o.scout_player = Some(m.id);
-                    o.subject = m.label.clone();
-                } else if let Some(m) = club.filter(|m| m.id != career.club_id) {
-                    o.scout_club = Some(m.id);
-                    o.subject = m.label.clone();
-                }
-            }
-            "second_look" => {
-                if let Some(m) = player.filter(|m| career.scouting.opinions.iter().any(|x| x.player == m.id && x.scout == Some(staff))) {
-                    o.second_look = Some(m.id);
-                    o.subject = m.label.clone();
-                }
-            }
-            "shortlist" if career.seat.trades() => {
-                if let Some(m) = player.filter(|m| world.player(m.id).is_some_and(|p| p.club_id != Some(career.club_id))) {
-                    if !career.market.shortlist.contains(&m.id) {
-                        career.market.shortlist.push(m.id);
-                        let msg = format!("Added {} to the transfer shortlist.", m.label);
-                        notes.push(msg.clone());
-                        career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: msg });
+        if world.staff.iter().any(|x| x.id == staff && x.club_id == Some(career.club_id)) {
+            let player = conv.mentions.iter().rev().find(|m| m.kind == mentions::MentionKind::Player);
+            let club = conv.mentions.iter().rev().find(|m| m.kind == mentions::MentionKind::Club);
+            let scout = world.staff.iter().find(|x| x.id == staff).is_some_and(|s| s.role == crate::model::StaffRole::Scout) && career.seat.trades();
+            match act {
+                "scout" if scout => {
+                    if let Some(m) = player.filter(|m| world.player(m.id).is_some_and(|p| p.club_id != Some(career.club_id))) {
+                        o.scout_player = Some(m.id);
+                        o.subject = m.label.clone();
+                    } else if let Some(m) = club.filter(|m| m.id != career.club_id) {
+                        o.scout_club = Some(m.id);
+                        o.subject = m.label.clone();
                     }
                 }
+                "second_look" => {
+                    if let Some(m) = player.filter(|m| career.scouting.opinions.iter().any(|x| x.player == m.id && x.scout == Some(staff))) {
+                        o.second_look = Some(m.id);
+                        o.subject = m.label.clone();
+                    }
+                }
+                "shortlist" if career.seat.trades() => {
+                    if let Some(m) = player.filter(|m| world.player(m.id).is_some_and(|p| p.club_id != Some(career.club_id))) {
+                        if !career.market.shortlist.contains(&m.id) {
+                            career.market.shortlist.push(m.id);
+                            let msg = format!("Added {} to the transfer shortlist.", m.label);
+                            notes.push(msg.clone());
+                            career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: msg });
+                        }
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
     // Extra training agreed during a player chat or team meeting.

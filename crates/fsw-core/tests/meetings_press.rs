@@ -131,7 +131,7 @@ fn patience_running_out_is_not_an_instant_walkout() {
 fn a_phone_call_ends_politely_without_body_language() {
     let (_, world, mut c) = setup(43);
     let staff = world.club_staff(c.club_id).next().unwrap().id;
-    let o = chat::Opening { method: fsw_core::talk::comms::Method::Phone, subject: Default::default(), urgent: false };
+    let o = chat::Opening { method: fsw_core::talk::comms::Method::Phone, subject: Default::default(), urgent: false, ..Default::default() };
     let id = chat::start_with(&world, &mut c, Kind::Staff { staff }, o).unwrap();
     let mut n = 0;
     while conv(&c, id).open && n < 40 {

@@ -295,7 +295,7 @@ pub fn persona(world: &World, career: &Career, who: Who) -> String {
 }
 
 /// About 50 tokens: who, where and why.
-fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
+fn scene(world: &World, career: &Career, conv: &Conversation, brief_focus: super::role_brief::BriefFocus) -> String {
     let date = super::date_with_weekday(career.date);
     let clock = crate::career::agenda::clock(super::whereabouts::current_minute(career));
     let user_club = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");
@@ -315,7 +315,12 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
         Kind::Press { fixture } => {
             let about = fixture.and_then(|f| career.fixture(f)).map(|f| {
                 let opp = if f.home == career.club_id { f.away } else { f.home };
-                format!(" after the game against {}", world.club(opp).map(|c| c.name.as_str()).unwrap_or("them"))
+                let opp_name = world.club(opp).map(|c| c.name.as_str()).unwrap_or("them");
+                if f.result.is_some() {
+                    format!(" after the game against {opp_name}")
+                } else {
+                    format!(" ahead of the game against {opp_name}")
+                }
             });
             let mut s = format!("Scene: a press conference on {date} at {clock}{}. You ask the manager questions for your story.", about.unwrap_or_default());
             if let Some(m) = super::relative_match_line(world, career) {
@@ -443,22 +448,70 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
                 format!("Scene: {} on {date} ({clock}) where {user_club} are sounding you out about your son {pname} (currently at {their_club}).{fit_note} You care deeply about his first-team pathway, academy coaching, education, and staying settled.", setting(conv, "an informal family call"))
             }
         }
-        Kind::Staff { .. } => {
+        Kind::Staff { staff } => {
+            let s_opt = world.staff.iter().find(|s| s.id == staff);
+            let own = s_opt.is_some_and(|s| s.club_id == Some(career.club_id));
+            if !own {
+                let their_club = s_opt.and_then(|s| s.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("another club");
+                let role_lbl = s_opt.map(|s| s.role.title()).unwrap_or("staff member");
+                let mut s = format!(
+                    "Scene: {} on {date} ({clock}) with the manager of {user_club}. You are {role_lbl} at {their_club} (an opposing/external club — NOT on {user_club}'s staff). Keep it collegial and realistic; never reveal {their_club}'s private tactics or transfer secrets.",
+                    setting(conv, "a football-world chat")
+                );
+                let playing_them_today = s_opt
+                    .and_then(|st| st.club_id)
+                    .is_some_and(|cid| super::today_fixture(career).is_some_and(|f| f.home == cid || f.away == cid));
+                append_now(&mut s, conv.with, playing_them_today);
+                return s;
+            }
+            let is_recruitment_or_board = s_opt.is_some_and(|s| {
+                use crate::model::StaffRole::*;
+                matches!(
+                    s.role,
+                    DirectorOfFootball
+                        | TechnicalDirector
+                        | LoanManager
+                        | Scout
+                        | ChiefScout
+                        | RecruitmentAnalyst
+                        | ViceChairman
+                        | ChiefExecutive
+                        | FinanceDirector
+                        | CommercialDirector
+                        | NonExecutiveDirector
+                )
+            });
+            let include_match = if is_recruitment_or_board {
+                brief_focus.match_talk
+            } else {
+                brief_focus.match_talk || brief_focus.tactics || brief_focus.medical || super::today_fixture(career).is_some()
+            };
             let mut s = format!("Scene: {} with a colleague on {date}{}.", setting(conv, "a work chat"), about(conv));
-            append_now(&mut s, conv.with, true);
+            append_now(&mut s, conv.with, include_match);
             if conv.method == super::comms::Method::Phone {
                 s.push_str(" If the manager asks you to come to their office or training ground and you are not away scouting, agree and set changes.summon to \"office\" or \"training_ground\".");
             }
             s
         }
-        Kind::Owner { .. } => {
+        Kind::Owner { owner } => {
+            let own = world.club(career.club_id).map(|c| c.owner_id) == Some(owner);
+            if !own {
+                let their_club = world.clubs.iter().find(|c| c.owner_id == owner).map(|c| c.name.as_str()).unwrap_or("another club");
+                let mut s = format!(
+                    "Scene: {} on {date} ({clock}) with the manager of {user_club}. You are the owner of {their_club} (a rival/external club — NOT {user_club}'s owner). Be courteous, guarded about club business, and speak from {their_club}'s perspective.",
+                    setting(conv, "a directors' box chat")
+                );
+                append_now(&mut s, conv.with, false);
+                return s;
+            }
             let face = if conv.place == super::comms::Place::Office {
                 "a meeting in the owner's office"
             } else {
                 "a face-to-face chat"
             };
+            let include_match = brief_focus.match_talk || super::today_fixture(career).is_some();
             let mut s = format!("Scene: {} with the club owner on {date}{}.", setting(conv, face), about(conv));
-            append_now(&mut s, conv.with, true);
+            append_now(&mut s, conv.with, include_match);
             s
         }
         Kind::Team => {
@@ -553,7 +606,15 @@ fn club_lines(world: &World, career: &Career, who: Who, focus: super::role_brief
     let Some(club) = world.club(club_id) else { return Vec::new() };
     let mut out = Vec::new();
     let ground = world.stadium(club.stadium_id).map(|s| format!(" They play at {} (capacity {}).", s.name, s.capacity)).unwrap_or_default();
-    out.push(format!("- Club: {}, founded {} in {}.{ground}", club.name, club.founded, club.town));
+    let owner_part = world
+        .owner(club.owner_id)
+        .map(|o| format!(" Club owner: {}.", o.person.full_name()))
+        .unwrap_or_default();
+    let captain_part = super::chat::captain(world, career)
+        .and_then(|pid| world.player(pid))
+        .map(|p| format!(" Club captain: {}.", p.person.full_name()))
+        .unwrap_or_default();
+    out.push(format!("- Club: {}, founded {} in {}.{ground}{owner_part}{captain_part}", club.name, club.founded, club.town));
     if focus.tactics || focus.recruitment || focus.morale || focus.match_talk {
         let mut squad: Vec<(u8, String)> =
             world.squad(club_id).filter(|p| p.loan.is_none()).filter(|p| who != Who::Player(p.id)).map(|p| (p.ability, p.person.full_name())).collect();
@@ -630,17 +691,32 @@ fn focus(world: &World, career: &Career, conv: &Conversation) -> (Vec<Who>, Vec<
             }
             (vec![Who::Player(player), Who::User], clubs, vec![Topic::Academy, Topic::Transfer, Topic::Morale, Topic::Promise])
         }
-        Kind::Staff { .. } | Kind::Team => {
+        Kind::Staff { staff } => {
             let mut people: Vec<Who> = conv.mentions.iter().filter_map(|m| m.who()).collect();
             people.push(Who::User);
-            let topics = if matches!(conv.kind, Kind::Staff { .. }) {
-                super::role_brief::build_focused(world, career, conv.with, super::role_brief::BriefFocus::casual()).topics
-            } else {
-                vec![Topic::Result, Topic::Injury, Topic::Morale, Topic::Scouting, Topic::Transfer]
-            };
-            (people, vec![user_club], topics)
+            let mut clubs = vec![user_club];
+            if let Some(their) = world.staff.iter().find(|s| s.id == staff).and_then(|s| s.club_id) {
+                if their != user_club {
+                    clubs.push(their);
+                }
+            }
+            let topics = super::role_brief::build_focused(world, career, conv.with, super::role_brief::BriefFocus::casual()).topics;
+            (people, clubs, topics)
         }
-        Kind::Owner { .. } => (vec![Who::User], vec![user_club], vec![Topic::Board, Topic::Finance, Topic::Result, Topic::Table]),
+        Kind::Team => {
+            let mut people: Vec<Who> = conv.mentions.iter().filter_map(|m| m.who()).collect();
+            people.push(Who::User);
+            (people, vec![user_club], vec![Topic::Result, Topic::Injury, Topic::Morale, Topic::Scouting, Topic::Transfer])
+        }
+        Kind::Owner { owner } => {
+            let mut clubs = vec![user_club];
+            if let Some(their) = world.clubs.iter().find(|c| c.owner_id == owner).map(|c| c.id) {
+                if their != user_club {
+                    clubs.push(their);
+                }
+            }
+            (vec![Who::User], clubs, vec![Topic::Board, Topic::Finance, Topic::Result, Topic::Table])
+        }
     }
 }
 
@@ -817,6 +893,9 @@ pub(crate) fn situation_focused(world: &World, career: &Career, who: Who, focus:
         }
         Who::Staff(sid) => {
             let staff_opt = world.staff.iter().find(|s| s.id == sid);
+            if !staff_opt.is_some_and(|s| s.club_id == Some(career.club_id)) {
+                return out.join(" ");
+            }
             let handles_pitch_or_fitness = staff_opt.is_some_and(|s| {
                 use crate::model::StaffRole::*;
                 matches!(
@@ -1058,7 +1137,7 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
         Vec::new()
     };
     let brief = super::role_brief::build_focused(world, career, who, brief_focus);
-    let scene = scene(world, career, conv);
+    let scene = scene(world, career, conv, brief_focus);
     let scene_has_match = scene.contains("MATCHDAY TODAY") || scene.contains("MATCH ALREADY PLAYED TODAY") || scene.contains("NEXT MATCH (");
     let fixture_slot = format!("next-fixture-{}", career.club_id);
     // Role-specific facts go first so tight token budgets never trim them behind generic club lines.

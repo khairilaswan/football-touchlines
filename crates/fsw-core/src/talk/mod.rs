@@ -337,7 +337,7 @@ pub fn relative_match_line(world: &World, career: &Career) -> Option<String> {
             format!("AWAY at {venue} ({opp}'s ground)")
         };
         let friendly_note = if f.kind == crate::career::FixtureKind::Friendly {
-            " NON-COMPETITIVE FRIENDLY (pre-season/fitness run-out — never call it an away leg, cup tie, or high-stakes fixture, and never claim players need to be recalled for it)."
+            " NON-COMPETITIVE FRIENDLY (pre-season/fitness run-out — never call it an away leg, cup tie, or high-stakes fixture, never claim players need to be recalled for it, and never frame transfer signings around it)."
         } else {
             ""
         };
@@ -367,7 +367,7 @@ pub fn relative_match_line(world: &World, career: &Career) -> Option<String> {
         format!("AWAY at {venue}")
     };
     let friendly_note = if f.kind == crate::career::FixtureKind::Friendly {
-        " NON-COMPETITIVE FRIENDLY (fitness & rotation run-out — never call it an away leg, cup tie, or high-stakes fixture, and never claim players need to be recalled for it)."
+        " NON-COMPETITIVE FRIENDLY (fitness & rotation run-out — never call it an away leg, cup tie, or high-stakes fixture, never claim players need to be recalled for it, and never frame transfer signings around it)."
     } else {
         ""
     };
@@ -506,29 +506,72 @@ pub fn manager_languages(world: &World, career: &Career) -> Vec<String> {
     out
 }
 
-fn npc_languages(world: &World, who: Who) -> Vec<(String, u8)> {
+/// Normalizes common ISO codes and language name variants to the canonical
+/// language names used across the game (e.g. `"en"`/`"ENG"` -> `"English"`).
+pub(crate) fn canonical_language(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "en" | "eng" | "gb" | "gbr" | "english" => "English".into(),
+        "es" | "esp" | "spa" | "spanish" | "espanol" | "español" => "Spanish".into(),
+        "fr" | "fra" | "fre" | "french" | "francais" | "français" => "French".into(),
+        "de" | "deu" | "ger" | "german" | "deutsch" => "German".into(),
+        "it" | "ita" | "italian" | "italiano" => "Italian".into(),
+        "pt" | "por" | "portuguese" | "portugues" | "português" => "Portuguese".into(),
+        "nl" | "nld" | "dut" | "ned" | "dutch" | "flemish" => "Dutch".into(),
+        "pl" | "pol" | "polish" => "Polish".into(),
+        "tr" | "tur" | "turkish" => "Turkish".into(),
+        "ar" | "ara" | "arabic" => "Arabic".into(),
+        "hr" | "hrv" | "cro" | "croatian" => "Croatian".into(),
+        "sr" | "srp" | "srb" | "serbian" => "Serbian".into(),
+        "sv" | "swe" | "swedish" => "Swedish".into(),
+        "no" | "nor" | "norwegian" => "Norwegian".into(),
+        "da" | "dan" | "den" | "danish" => "Danish".into(),
+        "cs" | "ces" | "cze" | "czech" => "Czech".into(),
+        "sk" | "slk" | "svk" | "slovak" => "Slovak".into(),
+        "el" | "ell" | "gre" | "greek" => "Greek".into(),
+        "hu" | "hun" | "hungarian" => "Hungarian".into(),
+        "ro" | "ron" | "rou" | "romanian" => "Romanian".into(),
+        "ukr" | "ukrainian" => "Ukrainian".into(),
+        "bs" | "bos" | "bih" | "bosnian" => "Bosnian".into(),
+        "ja" | "jpn" | "japanese" => "Japanese".into(),
+        "ko" | "kor" | "korean" => "Korean".into(),
+        _ => trimmed.to_string(),
+    }
+}
+
+fn merge_languages(nationality: &str, stored: &[crate::model::Language]) -> Vec<(String, u8)> {
+    let mut out: Vec<(String, u8)> = Vec::new();
+    let mut upsert = |raw: &str, level: u8| {
+        let name = canonical_language(raw);
+        if name.is_empty() {
+            return;
+        }
+        if let Some((_, cur)) = out.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            *cur = (*cur).max(level);
+        } else {
+            out.push((name, level));
+        }
+    };
+    // A person always speaks their native language fluently, even if `stored` was
+    // incomplete or seeded with an erroneous low-level entry by an older save.
+    upsert(crate::attrs::native_language(nationality), 100);
+    for l in stored {
+        upsert(&l.name, l.level);
+    }
+    out
+}
+
+pub(crate) fn npc_languages(world: &World, who: Who) -> Vec<(String, u8)> {
     match who {
         Who::Player(id) => world
             .player(id)
-            .map(|p| {
-                if p.languages.is_empty() {
-                    vec![(crate::attrs::native_language(&p.person.nationality).to_string(), 100)]
-                } else {
-                    p.languages.iter().map(|l| (l.name.clone(), l.level)).collect()
-                }
-            })
+            .map(|p| merge_languages(&p.person.nationality, &p.languages))
             .unwrap_or_default(),
         Who::Staff(id) => world
             .staff
             .iter()
             .find(|s| s.id == id)
-            .map(|s| {
-                if s.profile.languages.is_empty() {
-                    vec![(crate::attrs::native_language(&s.person.nationality).to_string(), 100)]
-                } else {
-                    s.profile.languages.iter().map(|l| (l.name.clone(), l.level)).collect()
-                }
-            })
+            .map(|s| merge_languages(&s.person.nationality, &s.profile.languages))
             .unwrap_or_default(),
         _ => vec![("English".into(), 100)],
     }
@@ -595,12 +638,16 @@ pub fn start_language_course(world: &mut World, career: &mut Career, who: Who, l
         return Err("Only players and staff can be enrolled in language classes.".into());
     }
     let club_lang = crate::attrs::native_language(world.club_nation(career.club_id)).to_string();
-    let lang = language.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or(club_lang);
+    let lang = language
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(canonical_language)
+        .unwrap_or(club_lang);
     let already_fluent = npc_languages(world, who).iter().any(|(n, f)| n.eq_ignore_ascii_case(&lang) && *f >= 75);
     if already_fluent {
         return Err(format!("{} already speaks {lang} fluently.", name(world, career, who)));
     }
-    if career.talk.language_courses.iter().any(|c| c.who == who && c.language.eq_ignore_ascii_case(&lang)) {
+    if career.talk.language_courses.iter().any(|c| c.who == who && canonical_language(&c.language).eq_ignore_ascii_case(&lang)) {
         return Err(format!("{} is already taking {lang} classes.", name(world, career, who)));
     }
     let weekly_cost = if club_paid { 600 } else { 0 };
@@ -650,13 +697,53 @@ pub fn start_language_course(world: &mut World, career: &mut Career, who: Who, l
 pub fn language_courses_weekly(world: &mut World, career: &mut Career) {
     let club = career.club_id;
     let club_lang = crate::attrs::native_language(world.club_nation(club)).to_string();
+    // Self-heal: remove any bogus active courses where the person already speaks
+    // the language fluently (e.g. native speakers enrolled by older saves) and
+    // restore their stored fluency to 100.
+    career.talk.language_courses.retain(|c| {
+        let lang = canonical_language(&c.language);
+        let native_fluent = match c.who {
+            Who::Player(id) => world.players.iter_mut().find(|p| p.id == id).is_some_and(|p| {
+                let nat = crate::attrs::native_language(&p.person.nationality);
+                if nat.eq_ignore_ascii_case(&lang) {
+                    if let Some(l) = p.languages.iter_mut().find(|l| canonical_language(&l.name).eq_ignore_ascii_case(&lang)) {
+                        l.name = lang.clone();
+                        l.level = 100;
+                    } else {
+                        p.languages.push(crate::model::Language { name: lang.clone(), level: 100 });
+                    }
+                    true
+                } else {
+                    false
+                }
+            }),
+            Who::Staff(id) => world.staff.iter_mut().find(|s| s.id == id).is_some_and(|s| {
+                let nat = crate::attrs::native_language(&s.person.nationality);
+                if nat.eq_ignore_ascii_case(&lang) {
+                    if let Some(l) = s.profile.languages.iter_mut().find(|l| canonical_language(&l.name).eq_ignore_ascii_case(&lang)) {
+                        l.name = lang.clone();
+                        l.level = 100;
+                    } else {
+                        s.profile.languages.push(crate::model::Language { name: lang.clone(), level: 100 });
+                    }
+                    true
+                } else {
+                    false
+                }
+            }),
+            _ => true,
+        };
+        !native_fluent
+    });
+
     // Self-initiated enrollment for professional players at the user's club who don't speak the local language.
     let candidates: Vec<(Who, String)> = world
         .squad(club)
         .filter(|p| {
+            let who = Who::Player(p.id);
             p.hidden.personality.professionalism >= 58
-                && !p.languages.iter().any(|l| l.name.eq_ignore_ascii_case(&club_lang) && l.level >= 65)
-                && !career.talk.language_courses.iter().any(|c| c.who == Who::Player(p.id) && c.language.eq_ignore_ascii_case(&club_lang))
+                && !npc_languages(world, who).iter().any(|(l, lvl)| l.eq_ignore_ascii_case(&club_lang) && *lvl >= 65)
+                && !career.talk.language_courses.iter().any(|c| c.who == who && canonical_language(&c.language).eq_ignore_ascii_case(&club_lang))
         })
         .map(|p| (Who::Player(p.id), p.person.full_name()))
         .collect();

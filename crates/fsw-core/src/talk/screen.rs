@@ -1163,7 +1163,7 @@ mod tests {
             &w,
             &mut c,
             Kind::Agent { player: a.id },
-            chat::Opening { method: Method::Phone, subject: super::super::comms::Subject::Contract, urgent: false },
+            chat::Opening { method: Method::Phone, subject: super::super::comms::Subject::Contract, urgent: false, ..Default::default() },
         )
         .unwrap();
         let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap();

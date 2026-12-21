@@ -78,7 +78,7 @@ fn auto_tone_resolution_and_delta_micro_reasons() {
     let (world, mut c) = setup(103);
     let pid = world.squad(c.club_id).find(|p| p.squad == SquadRole::Senior).unwrap().id;
     c.talk.shift_mood(pid, -35);
-    let id = chat::start_with(&world, &mut c, Kind::Player { player: pid }, Opening { method: Method::FaceToFace, subject: Subject::Performance, urgent: false }).unwrap();
+    let id = chat::start_with(&world, &mut c, Kind::Player { player: pid }, Opening { method: Method::FaceToFace, subject: Subject::Performance, urgent: false, ..Default::default() }).unwrap();
     let v0 = chat::view(&world, &c, c.talk.conversations.iter().find(|x| x.id == id).unwrap());
     assert_eq!(v0.conv.resolution, Resolution::Open);
 
@@ -104,7 +104,7 @@ fn standing_card_priorities_and_bring_into_room() {
     let staff_id = world.staff.iter().find(|s| s.club_id == Some(c.club_id)).unwrap().id;
     relations::adjust(&mut c, Who::Player(pid), Who::User, 25, 20, 0);
 
-    let id = chat::start_with(&world, &mut c, Kind::Player { player: pid }, Opening { method: Method::FaceToFace, subject: Subject::Contract, urgent: false }).unwrap();
+    let id = chat::start_with(&world, &mut c, Kind::Player { player: pid }, Opening { method: Method::FaceToFace, subject: Subject::Contract, urgent: false, ..Default::default() }).unwrap();
     let v0 = chat::view(&world, &c, c.talk.conversations.iter().find(|x| x.id == id).unwrap());
     assert!(v0.standing.is_some());
     assert!(!v0.priorities.is_empty(), "contract player talk should expose priorities");

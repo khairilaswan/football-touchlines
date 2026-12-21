@@ -438,8 +438,9 @@ fn boundary_text(domain: &str, deflect_hint: &str, cross_lens_example: &str, wil
     };
     format!(
         "Role discipline: Stay inside your primary remit ({domain}). Do NOT volunteer advice outside your lane unless asked. \
+         You may always answer basic factual club questions you know directly (such as who the club owner, captain, or stadium is) plainly without deflecting. \
          If another club issue connects to your job, frame it strictly through your own lens ({cross_lens_example}). \
-         If asked about something outside your remit, politely note it isn't your department and point to {deflect_hint}. {override_rule}"
+         If asked for policy decisions or specialist advice outside your remit, politely note it isn't your department and point to {deflect_hint}. {override_rule}"
     )
 }
 
@@ -1217,9 +1218,10 @@ fn build_staff_brief(
         StaffRole::Scout | StaffRole::ChiefScout | StaffRole::RecruitmentAnalyst => {
             let mut facts = Vec::new();
             if focus.recruitment || focus.finances {
+                facts.push("- Recruitment horizon: judge transfer targets for full-season squad depth, quality, and long-term fit — NEVER frame signings around a single pre-season friendly.".into());
                 facts.extend(market::recruitment_briefing(world, career, user_club_id));
                 facts.extend(squad_profile_gaps_for_recruitment(world, career));
-                if facts.is_empty() {
+                if facts.len() <= 1 {
                     facts.push("- No active shortlist entries yet — ask the manager which positions or profiles to scout.".into());
                 }
             } else {
@@ -1259,6 +1261,7 @@ fn build_staff_brief(
             } else {
                 facts.push(format!("- Transfer window status: currently {window_lbl}."));
                 if focus.recruitment || focus.finances {
+                    facts.push("- Recruitment horizon: frame transfer targets around full-season depth, squad balance, and long-term ambitions — NEVER around a single pre-season friendly.".into());
                     facts.extend(market::recruitment_briefing(world, career, user_club_id));
                 }
                 if focus.contracts {

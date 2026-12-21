@@ -227,11 +227,15 @@ select { font: inherit; color: var(--text); background: var(--surface); border: 
 .modal > .close:hover { background: var(--surface-2); border-color: var(--negative); color: var(--negative); }
 .modal.profile > .modal-controls { top: 12px; right: 14px; }
 .modal.profile > .modal-controls .modal-ctrl {
-  background: rgba(0, 0, 0, 0.28);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: var(--club-text, #fff);
+  background: rgba(15, 23, 42, 0.62);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #f8fafc;
 }
-.modal.profile > .modal-controls .modal-ctrl:hover { background: rgba(0, 0, 0, 0.48); border-color: rgba(255, 255, 255, 0.45); color: #fff; }
+.modal.profile > .modal-controls .modal-ctrl:hover {
+  background: rgba(15, 23, 42, 0.86);
+  border-color: rgba(255, 255, 255, 0.55);
+  color: #fff;
+}
 .modal > header, .modal > .page-head { padding-right: 84px; }
 .seat-list { display: grid; gap: 8px; }
 .seat { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; cursor: pointer; }

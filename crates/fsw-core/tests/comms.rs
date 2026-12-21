@@ -84,11 +84,11 @@ fn place_and_method_change_how_well_a_talk_lands() {
     assert_eq!(phone.grade, "poor");
     // Away from the club, no face-to-face talk.
     agenda::go(&world, &mut c, agenda::Place::Home).unwrap();
-    let err = chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::FaceToFace, subject: Subject::General, urgent: false });
+    let err = chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::FaceToFace, subject: Subject::General, urgent: false, ..Default::default() });
     assert!(err.is_err());
     // The phone still works.
     let id =
-        chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::Phone, subject: Subject::Celebration, urgent: true }).unwrap();
+        chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::Phone, subject: Subject::Celebration, urgent: true, ..Default::default() }).unwrap();
     let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap();
     assert!(conv.open);
     assert!(conv.turns[0].text.starts_with("Hello?"));
@@ -103,7 +103,7 @@ fn people_refuse_and_a_false_urgent_costs_trust() {
     let mut refused = None;
     for _ in 0..12 {
         let id =
-            chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::Phone, subject: Subject::General, urgent: false }).unwrap();
+            chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::Phone, subject: Subject::General, urgent: false, ..Default::default() }).unwrap();
         let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap().clone();
         if conv.refused.is_some() {
             refused = Some(conv);
@@ -115,7 +115,7 @@ fn people_refuse_and_a_false_urgent_costs_trust() {
     assert!(!refused.open);
     // Insisting works, but a general chat was not urgent.
     let before = relations::get(&world, &c, who, Who::User).trust;
-    let id = chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::Phone, subject: Subject::General, urgent: true }).unwrap();
+    let id = chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::Phone, subject: Subject::General, urgent: true, ..Default::default() }).unwrap();
     let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap();
     assert!(conv.open && conv.refused.is_none());
     assert!(conv.log.iter().any(|l| l.text.contains("did not think that was urgent")));
@@ -127,7 +127,7 @@ fn npcs_end_long_conversations() {
     let (_, world, mut c) = start(9);
     let p = senior(&world, &c);
     agenda::go(&world, &mut c, agenda::Place::TrainingGround).unwrap();
-    let id = chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::Phone, subject: Subject::Tactics, urgent: true }).unwrap();
+    let id = chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::Phone, subject: Subject::Tactics, urgent: true, ..Default::default() }).unwrap();
     let max = c.talk.conversations.iter().find(|x| x.id == id).unwrap().patience_max;
     let mut ended = false;
     for _ in 0..20 {
@@ -254,7 +254,7 @@ fn leave_takes_a_player_out_of_the_side_and_promises_are_tracked() {
     let p = senior(&world, &c);
     agenda::go(&world, &mut c, agenda::Place::TrainingGround).unwrap();
     let id =
-        chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::FaceToFace, subject: Subject::Leave, urgent: true }).unwrap();
+        chat::start_with(&world, &mut c, Kind::Player { player: p }, Opening { method: Method::FaceToFace, subject: Subject::Leave, urgent: true, ..Default::default() }).unwrap();
     let done = actions::perform(&world, &mut c, id, Action::GrantLeave { days: 5 }).unwrap();
     assert!(done.conversation.conv.log.iter().any(|l| l.text.starts_with("Time off")));
     assert!(comms::on_leave(&c, p));

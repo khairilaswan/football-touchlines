@@ -74,6 +74,7 @@ export default function PortalV4({
   refresh,
   onTab,
   onChange,
+  onOpenInboxItem,
   previewData,
   onPreviewInlineAction,
 }: {
@@ -82,6 +83,7 @@ export default function PortalV4({
   onTab: (t: Tab) => void;
   onChange: () => void;
   onResume?: (c: { id: number; kind: TalkKind }) => void;
+  onOpenInboxItem?: (key: string) => void;
   previewData?: PortalV4PreviewBundle;
   onPreviewInlineAction?: (action: EmailInlineAction, item: InboxItem) => string | Promise<string>;
 }) {
@@ -555,7 +557,14 @@ export default function PortalV4({
                       <button
                         type="button"
                         className="secondary small"
-                        onClick={() => onTab("inbox")}
+                        onClick={() => {
+                          const openItem = onOpenInboxItem ?? careerCtx?.onOpenInboxItem;
+                          if (openItem && activeMsg) {
+                            openItem(activeMsg.key);
+                          } else {
+                            onTab("inbox");
+                          }
+                        }}
                       >
                         Open in Inbox
                       </button>

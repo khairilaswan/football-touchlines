@@ -641,9 +641,11 @@ pub fn willing(world: &World, career: &Career, who: Who, method: Method, subject
                 score += 15;
             }
         }
-        Who::Owner(_) => {
-            let conf = career.clubs.get(&career.club_id).map(|c| c.board_confidence).unwrap_or(50.0);
-            score += ((conf - 50.0) / 2.0) as i32;
+        Who::Owner(oid) => {
+            if world.club(career.club_id).map(|c| c.owner_id) == Some(oid) {
+                let conf = career.clubs.get(&career.club_id).map(|c| c.board_confidence).unwrap_or(50.0);
+                score += ((conf - 50.0) / 2.0) as i32;
+            }
         }
         _ => {}
     }
@@ -944,6 +946,14 @@ pub fn daily(world: &World, career: &mut Career) {
         let r = r.clone();
         relations::adjust(career, r.from, Who::User, -4, -1, 0);
         super::initiative::ignored(world, career, &r);
+    }
+    // Clear any stale ringing call from a previous day if they no longer have an open request.
+    if let Some(inc) = career.talk.phone.incoming_call.as_ref() {
+        let who = inc.who;
+        let has_open_req = career.talk.comms.requests.iter().any(|r| r.from == who && r.answered.is_none());
+        if !has_open_req && inc.date < today {
+            career.talk.phone.incoming_call = None;
+        }
     }
 
     // Leave ends.
