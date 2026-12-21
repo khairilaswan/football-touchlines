@@ -1,6 +1,6 @@
 import { ResourceMonitor, useMatchResources } from "./ResourceMonitor";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import type { LiveStart, MatchEvent, PlayedMatch } from "../../../types";
+import type { LiveStart, MatchEvent, PlayedMatch, Shout } from "../../../types";
 import type { MatchActors, MatchFrame, Pitch } from "./matchFrame";
 import type { createStadium } from "./three/stadium";
 import type { ViewOptions } from "./three/overlays";
@@ -13,8 +13,25 @@ import {
 } from "./three/cameras";
 import { presets, savedQuality, type Quality } from "./three/quality";
 import type { FocusedInteractable, WorldInteractable } from "./three/managerInteract";
+import {
+  createTrespassTracker,
+  stepTrespassTracker,
+  type ManagerZoneStatus,
+} from "./three/touchlinePresence";
 import { ManagerInteractPanel, ManagerReticle, type ManagerInteractionBridge } from "./ManagerInteractPanel";
 import "./match-view.css";
+
+const MANAGER_QUICK_SHOUTS: {
+  key: "Digit1" | "Digit2" | "Digit3" | "Digit4";
+  num: string;
+  shout: "encourage" | "demand_more" | "calm_down" | "focus";
+  label: string;
+}[] = [
+  { key: "Digit1", num: "1", shout: "encourage", label: "Encourage" },
+  { key: "Digit2", num: "2", shout: "demand_more", label: "Demand" },
+  { key: "Digit3", num: "3", shout: "calm_down", label: "Calm" },
+  { key: "Digit4", num: "4", shout: "focus", label: "Focus" },
+];
 
 type Mode = "flat" | CameraMode;
 const ALL_3D_MODES = CAMERA_MODES.map((m) => m.id);
@@ -26,6 +43,26 @@ function isTypingTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
+
+let cachedSoftwareGl: boolean | null = null;
+function isSoftwareRenderer(): boolean {
+  if (cachedSoftwareGl !== null) return cachedSoftwareGl;
+  try {
+    const probe = document.createElement("canvas").getContext("webgl2");
+    if (!probe) {
+      cachedSoftwareGl = true;
+      return true;
+    }
+    const ext = probe.getExtension("WEBGL_debug_renderer_info");
+    const gpu = String(probe.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER));
+    probe.getExtension("WEBGL_lose_context")?.loseContext();
+    cachedSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    return cachedSoftwareGl;
+  } catch {
+    cachedSoftwareGl = false;
+    return false;
+  }
 }
 
 /** The existing canvas stays mounted as a transparent HUD, or takes back
@@ -45,19 +82,29 @@ export function useMatchView(
   const [failed, setFailed] = useState(false);
   const [pointerLocked, setPointerLocked] = useState(false);
   const [autoLook, setAutoLook] = useState(false);
+  const [binoculars, setBinoculars] = useState(false);
+  const [returnToManager, setReturnToManager] = useState(false);
   const [povTargetLabel, setPovTargetLabel] = useState<string>("Auto · Carrier");
   const [focusedNpc, setFocusedNpc] = useState<FocusedInteractable | null>(null);
   const [activeNpc, setActiveNpc] = useState<WorldInteractable | null>(null);
+  const [managerZone, setManagerZone] = useState<ManagerZoneStatus | null>(null);
+  const [ballDistance, setBallDistance] = useState<number>(0);
+  const [shoutToast, setShoutToast] = useState<{ title: string; text: string } | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<Awaited<ReturnType<typeof createStadium>> | null>(null);
   const controlRef = useRef(createCameraControlInput());
   const keysRef = useRef(new Set<string>());
   const lastDrawMsRef = useRef(0);
   const bottleAnimUntilRef = useRef(0);
+  const toastTimerRef = useRef<number>(0);
+  const trespassRef = useRef(createTrespassTracker());
+  const lastSyncMsRef = useRef(performance.now());
   const activeNpcRef = useRef<WorldInteractable | null>(null);
   activeNpcRef.current = activeNpc;
   const focusedNpcRef = useRef<FocusedInteractable | null>(null);
   focusedNpcRef.current = focusedNpc;
+  const interactionRef = useRef<ManagerInteractionBridge | undefined>(managerInteraction);
+  interactionRef.current = managerInteraction;
   const hasInteractionRef = useRef(false);
   hasInteractionRef.current = Boolean(managerInteraction && !managerInteraction.disabled);
   const enabled = mode !== "flat" && !!pitch;
@@ -119,14 +166,55 @@ export function useMatchView(
     ctrl.lookDeltaY = 0;
     ctrl.zoomDelta = 0;
     ctrl.isLooking = false;
+    ctrl.binoculars = false;
+    setBinoculars(false);
     if (mode !== "managerPov") {
       setActiveNpc(null);
       setFocusedNpc(null);
+      setManagerZone(null);
+    } else {
+      setReturnToManager(false);
     }
     if (document.pointerLockElement && interactiveKind !== "manager" && interactiveKind !== "drone") {
       document.exitPointerLock?.();
     }
   }, [mode, interactiveKind]);
+
+  const showToast = useCallback((title: string, text: string, ms = 3800) => {
+    window.clearTimeout(toastTimerRef.current);
+    setShoutToast({ title, text });
+    toastTimerRef.current = window.setTimeout(() => setShoutToast(null), ms);
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(toastTimerRef.current), []);
+
+  const triggerQuickShout = useCallback(
+    async (shout: "encourage" | "demand_more" | "calm_down" | "focus", label: string) => {
+      const bridge = interactionRef.current;
+      if (!bridge || bridge.disabled) return;
+      const ctrl = controlRef.current;
+      ctrl.gestureKind = shout;
+      ctrl.gestureToken = (ctrl.gestureToken ?? 0) + 1;
+      bottleAnimUntilRef.current = Math.max(bottleAnimUntilRef.current, performance.now() + (isSoftwareRenderer() ? 250 : 750));
+      redraw.current();
+      try {
+        const reply = bridge.teamShout ? await bridge.teamShout(shout as Shout) : null;
+        showToast(`Touchline · ${label}`, reply ?? "Your voice carries across the pitch.");
+      } catch (err) {
+        showToast(`Touchline · ${label}`, String(err));
+      }
+    },
+    [redraw, showToast],
+  );
+
+  const toggleBinoculars = useCallback(() => {
+    const ctrl = controlRef.current;
+    const next = !ctrl.binoculars;
+    ctrl.binoculars = next;
+    setBinoculars(next);
+    bottleAnimUntilRef.current = Math.max(bottleAnimUntilRef.current, performance.now() + (isSoftwareRenderer() ? 250 : 600));
+    redraw.current();
+  }, [redraw]);
 
   // Global C hotkey to cycle 3D cameras + interactive WASD/mouse controls
   useEffect(() => {
@@ -153,18 +241,7 @@ export function useMatchView(
 
     let pendingRedraw = 0;
     let pendingRedrawTimer = 0;
-    const isSoftwareGl = (() => {
-      try {
-        const probe = document.createElement("canvas").getContext("webgl2");
-        if (!probe) return true;
-        const ext = probe.getExtension("WEBGL_debug_renderer_info");
-        const gpu = String(probe.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER));
-        probe.getExtension("WEBGL_lose_context")?.loseContext();
-        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-      } catch {
-        return false;
-      }
-    })();
+    const isSoftwareGl = isSoftwareRenderer();
     const minInterval = isSoftwareGl ? 120 : 14;
 
     const scheduleRedraw = () => {
@@ -222,6 +299,8 @@ export function useMatchView(
           keys.clear();
           syncAxes();
           ctrl.suppressReticle = true;
+          ctrl.binoculars = false;
+          setBinoculars(false);
           if (document.pointerLockElement) document.exitPointerLock?.();
           setActiveNpc(candidate);
           e.preventDefault();
@@ -264,6 +343,19 @@ export function useMatchView(
           setAutoLook(ctrl.autoTrackBall);
           scheduleRedraw();
           return;
+        }
+        if (interactiveKind === "manager" && e.code === "KeyB" && !e.ctrlKey && !e.repeat) {
+          toggleBinoculars();
+          e.preventDefault();
+          return;
+        }
+        if (interactiveKind === "manager" && !e.ctrlKey && !e.repeat) {
+          const quick = MANAGER_QUICK_SHOUTS.find((q) => q.key === e.code);
+          if (quick && hasInteractionRef.current) {
+            void triggerQuickShout(quick.shout, quick.label);
+            e.preventDefault();
+            return;
+          }
         }
       }
 
@@ -331,10 +423,22 @@ export function useMatchView(
       if (!dragging) return;
       dragging = false;
       ctrl.isLooking = Boolean(stageEl && document.pointerLockElement === stageEl);
-      if (dragDist > 4) suppressNextClick = true;
+      if (dragDist > 4) {
+        suppressNextClick = true;
+        // Clear suppression on next macrotask so a drag without a subsequent canvas click
+        // never swallows a later button click inside the Manager interaction panel or HUD.
+        window.setTimeout(() => {
+          suppressNextClick = false;
+        }, 0);
+      }
     };
 
     const onClickCapture = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && t.closest(".mgr-panel, .match-cam-hud, .mgr-zone-banner, .mgr-interact-prompt")) {
+        suppressNextClick = false;
+        return;
+      }
       if (suppressNextClick || (stageEl && document.pointerLockElement === stageEl)) {
         suppressNextClick = false;
         e.stopPropagation();
@@ -410,7 +514,7 @@ export function useMatchView(
       stageEl?.removeEventListener("click", onClickCapture, true);
       stageEl?.removeEventListener("wheel", onWheel);
     };
-  }, [enabled, interactiveKind, mode, redraw, expanded, engine]);
+  }, [enabled, interactiveKind, mode, redraw, expanded, engine, toggleBinoculars, triggerQuickShout]);
 
   const requestLock = useCallback(() => {
     const stageEl = host.current?.parentElement;
@@ -469,25 +573,74 @@ export function useMatchView(
     return () => window.clearInterval(id);
   }, [mode, engine]);
 
-  // Lightly poll Manager POV targeted NPC without 60Hz React state churn
+  // Lightly poll Manager POV targeted NPC, technical area zone, and trespass warnings without 60Hz React state churn
   useEffect(() => {
     if (mode !== "managerPov" || !engine || !managerInteraction) {
       setFocusedNpc(null);
+      setManagerZone(null);
       return;
     }
     let lastSig = "";
+    let lastZoneSig = "";
+    let lastBallDist = -1;
+    trespassRef.current = createTrespassTracker();
+    lastSyncMsRef.current = performance.now();
     const sync = () => {
+      const nowMs = performance.now();
+      const dtSec = Math.max(0.01, Math.min(0.25, (nowMs - lastSyncMsRef.current) / 1000));
+      lastSyncMsRef.current = nowMs;
+
       const next = engine.metrics.interactTarget;
       const sig = next ? `${next.target.id}:${Math.round(next.distance)}:${next.target.warming ? 1 : 0}` : "";
       if (sig !== lastSig) {
         lastSig = sig;
         setFocusedNpc(next ? { ...next, target: { ...next.target } } : null);
       }
+
+      const zStatus = engine.metrics.managerZone;
+      const zSig = zStatus ? `${zStatus.zone}:${zStatus.label}` : "";
+      if (zSig !== lastZoneSig) {
+        lastZoneSig = zSig;
+        setManagerZone(zStatus ? { ...zStatus } : null);
+      }
+
+      const roundedDist = Math.round(engine.metrics.ballDistance ?? 0);
+      if (roundedDist !== lastBallDist) {
+        lastBallDist = roundedDist;
+        setBallDistance(roundedDist);
+      }
+
+      if (zStatus && !activeNpcRef.current) {
+        const ev = stepTrespassTracker(trespassRef.current, zStatus.zone, dtSec, nowMs / 1000);
+        if (ev.callout) {
+          showToast("Fourth Official", ev.callout, 4500);
+        }
+        if (ev.shouldEscalateOfficial) {
+          const bridge = interactionRef.current;
+          const view = bridge?.touch;
+          const canEscalate =
+            bridge &&
+            !bridge.disabled &&
+            view &&
+            !view.banned &&
+            view.sent_off === null &&
+            (view.ready_in ?? 0) <= 0;
+          if (canEscalate) {
+            void bridge
+              .confront("fourth_official", "protest", "Strayed into the opposing manager's technical area!")
+              .then((res) => {
+                const line = res.scene[0]?.text ?? res.landed[0];
+                if (line) showToast("Fourth Official", line, 5000);
+              })
+              .catch(() => {});
+          }
+        }
+      }
     };
     sync();
     const id = window.setInterval(sync, 120);
     return () => window.clearInterval(id);
-  }, [mode, engine, managerInteraction]);
+  }, [mode, engine, managerInteraction, showToast]);
 
   const engageNpc = useCallback((target: WorldInteractable) => {
     keysRef.current.clear();
@@ -497,6 +650,8 @@ export function useMatchView(
     ctrl.up = 0;
     ctrl.sprint = false;
     ctrl.suppressReticle = true;
+    ctrl.binoculars = false;
+    setBinoculars(false);
     if (document.pointerLockElement) document.exitPointerLock?.();
     setActiveNpc(target);
   }, []);
@@ -530,6 +685,7 @@ export function useMatchView(
         value={mode}
         onChange={(e) => {
           setFailed(false);
+          setReturnToManager(false);
           setMode(e.target.value as Mode);
         }}
       >
@@ -582,33 +738,85 @@ export function useMatchView(
     </>
   );
 
-  const handleSwitchCamera = useCallback((next: "dugoutSeat" | "coOp" | "broadcast" | "managerPov") => {
+  const handleSwitchCamera = useCallback((next: "dugoutSeat" | "coOp" | "broadcast" | "director" | "managerPov") => {
     setActiveNpc(null);
+    setReturnToManager(next !== "managerPov");
     setMode(next);
   }, []);
 
   const handleKickBottle = useCallback(() => {
     const ctrl = controlRef.current;
     ctrl.bottleKickToken = (ctrl.bottleKickToken ?? 0) + 1;
-    // Keep physical arc animated when paused (shorter window on low-concurrency/software environments)
-    const isSoftware = typeof navigator !== "undefined" && (navigator.hardwareConcurrency || 4) <= 4;
-    bottleAnimUntilRef.current = performance.now() + (isSoftware ? 1600 : 4500);
+    // Keep physical arc animated when paused (shorter window on software WebGL)
+    bottleAnimUntilRef.current = performance.now() + (isSoftwareRenderer() ? 1400 : 4500);
     redraw.current();
   }, [redraw]);
 
+  const zonePillClass =
+    managerZone?.zone === "rival_zone"
+      ? "is-danger"
+      : managerZone?.zone === "straying"
+        ? "is-warn"
+        : managerZone?.zone === "touchline_edge"
+          ? "is-edge"
+          : "is-ok";
+
+  const showReturnHud = returnToManager && mode !== "managerPov";
   const camHud =
-    enabled && stadium && (interactiveKind || mode === "dugoutSeat") ? (
+    enabled && stadium && (interactiveKind || mode === "dugoutSeat" || showReturnHud) ? (
       <div className="match-cam-hud" role="region" aria-label="Interactive camera controls">
         <span className="match-cam-hud-label">
           {interactiveKind === "player" ? `Player POV · ${povTargetLabel}` : descriptor?.label.replace(/^3D · /, "")}
         </span>
+        {interactiveKind === "manager" && managerZone && (
+          <span className={`mgr-zone-pill ${zonePillClass}`} role="status">
+            {managerZone.label}
+          </span>
+        )}
         <span className="match-cam-hud-hint">
-          {mode === "dugoutSeat" ? "Seated in the technical area" : descriptor?.hint}
+          {mode === "dugoutSeat"
+            ? "Seated in the technical area"
+            : showReturnHud
+              ? "Viewing dugout feed"
+              : descriptor?.hint}
         </span>
         <div className="match-cam-hud-actions">
-          {mode === "dugoutSeat" && (
-            <button type="button" className="match-cam-btn is-active" onClick={() => setMode("managerPov")}>
-              Stand up (Manager POV)
+          {(mode === "dugoutSeat" || showReturnHud) && (
+            <button
+              type="button"
+              className="match-cam-btn is-active"
+              onClick={() => {
+                setReturnToManager(false);
+                setMode("managerPov");
+              }}
+            >
+              {mode === "dugoutSeat" ? "Stand up (Manager POV)" : "Return to Manager POV"}
+            </button>
+          )}
+          {interactiveKind === "manager" && managerInteraction && !managerInteraction.disabled && (
+            <span className="mgr-quick-shouts" role="group" aria-label="Quick touchline shouts">
+              {MANAGER_QUICK_SHOUTS.map((q) => (
+                <button
+                  key={q.shout}
+                  type="button"
+                  className="match-cam-btn"
+                  title={`Quick touchline shout (${q.num}): ${q.label}`}
+                  onClick={() => void triggerQuickShout(q.shout, q.label)}
+                >
+                  {q.num} {q.label}
+                </button>
+              ))}
+            </span>
+          )}
+          {interactiveKind === "manager" && (
+            <button
+              type="button"
+              className={`match-cam-btn${binoculars ? " is-active" : ""}`}
+              onClick={toggleBinoculars}
+              aria-pressed={binoculars}
+              title="Toggle touchline binoculars zoom (B)"
+            >
+              Binoculars
             </button>
           )}
           {(interactiveKind === "manager" || interactiveKind === "drone") && (
@@ -647,12 +855,31 @@ export function useMatchView(
 
   const layer = enabled ? (
     <>
+      {mode === "managerPov" && stadium && managerZone && managerZone.warning && !activeNpc && (
+        <div
+          className={`mgr-zone-banner${managerZone.zone === "rival_zone" ? " is-danger" : ""}`}
+          role="alert"
+        >
+          <span>{managerZone.warning}</span>
+          <button type="button" className="match-cam-btn is-active" onClick={resetRig}>
+            Return to Box (R)
+          </button>
+        </div>
+      )}
+      {mode === "managerPov" && shoutToast && !activeNpc && (
+        <div className="mgr-shout-toast" role="status" aria-live="polite">
+          <strong>{shoutToast.title}:</strong> {shoutToast.text}
+        </div>
+      )}
       {camHud}
       {mode === "managerPov" && stadium && managerInteraction && (
         <ManagerReticle
           focused={focusedNpc}
           activeOpen={activeNpc !== null}
           disabled={managerInteraction.disabled}
+          telemetry={managerInteraction.telemetry}
+          binoculars={binoculars}
+          ballDistance={ballDistance}
           onEngage={engageNpc}
         />
       )}

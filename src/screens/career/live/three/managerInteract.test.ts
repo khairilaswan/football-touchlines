@@ -267,8 +267,8 @@ test("Phase 2 dugout props are symmetrically placed, registered, and targetable"
   const { f, actors, teams, people, touchlineNpcs } = makeFixture(L, W);
   const items = buildMatchInteractables(f, actors, teams, 0, people, touchlineNpcs);
   const kinds = new Set(items.map((i) => i.kind));
-  for (const kind of ["tactics_board", "dugout_tablet", "manager_seat", "water_crate", "physio_bag"] as const) {
-    assert.ok(kinds.has(kind), `expected Phase 2 prop kind ${kind}`);
+  for (const kind of ["tactics_board", "dugout_tablet", "manager_seat", "water_crate", "physio_bag", "tv_camera"] as const) {
+    assert.ok(kinds.has(kind), `expected dugout prop kind ${kind}`);
   }
 
   // Aiming directly at the Tactics Board locks onto it cleanly

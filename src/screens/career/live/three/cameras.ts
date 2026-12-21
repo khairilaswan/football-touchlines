@@ -2,6 +2,12 @@ import * as T from "three";
 import type { MatchActors, MatchFrame } from "../matchFrame";
 import type { Pulse } from "./atmosphere";
 import { coachPosition } from "./touchline";
+import {
+  createManagerGestureState,
+  stepManagerGesture,
+  triggerManagerGesture,
+  type ManagerGestureState,
+} from "./touchlinePresence";
 
 const clamp = T.MathUtils.clamp;
 
@@ -71,7 +77,7 @@ export const CAMERA_MODES: CameraDescriptor[] = [
     label: "3D · Manager POV",
     group: "pov",
     interactive: "manager",
-    hint: "WASD move · Drag/Lock look · E interact · Wheel zoom · F track · R reset",
+    hint: "WASD move · Drag/Lock look · E interact · B zoom · 1-4 shouts · R reset",
   },
   { id: "dugoutSeat", label: "3D · Dugout seat", group: "pov" },
   {
@@ -135,6 +141,9 @@ export interface CameraControlInput {
   isLooking: boolean;
   suppressReticle?: boolean;
   bottleKickToken?: number;
+  binoculars?: boolean;
+  gestureToken?: number;
+  gestureKind?: "encourage" | "demand_more" | "calm_down" | "focus";
 }
 
 export function createCameraControlInput(): CameraControlInput {
@@ -151,6 +160,8 @@ export function createCameraControlInput(): CameraControlInput {
     playerSlotOffset: null,
     isLooking: false,
     bottleKickToken: 0,
+    binoculars: false,
+    gestureToken: 0,
   };
 }
 
@@ -163,9 +174,12 @@ export interface ManagerRigState {
   yaw: number;
   pitch: number;
   fov: number;
+  baseFov: number;
   bobPhase: number;
   lastResetToken: number;
+  lastGestureToken: number;
   manualLookActive: boolean;
+  gesture: ManagerGestureState;
 }
 
 export function createManagerRigState(): ManagerRigState {
@@ -178,9 +192,12 @@ export function createManagerRigState(): ManagerRigState {
     yaw: Math.PI,
     pitch: -0.04,
     fov: 54,
+    baseFov: 54,
     bobPhase: 0,
     lastResetToken: 0,
+    lastGestureToken: 0,
     manualLookActive: false,
+    gesture: createManagerGestureState(),
   };
 }
 
@@ -216,12 +233,19 @@ export function stepManagerRig(
     state.yaw = Math.atan2(dx, -dz);
     state.pitch = -0.04;
     state.fov = 54;
+    state.baseFov = 54;
     state.bobPhase = 0;
     state.lastResetToken = input.resetToken;
     state.manualLookActive = false;
   }
 
   const stepDt = clamp(dt > 0 ? dt : 0.016, 0.001, 0.12);
+
+  if (input.gestureToken && input.gestureToken !== state.lastGestureToken && input.gestureKind) {
+    state.lastGestureToken = input.gestureToken;
+    triggerManagerGesture(state.gesture, input.gestureKind);
+  }
+  stepManagerGesture(state.gesture, stepDt);
 
   if (Math.abs(input.lookDeltaX) > 1e-6 || Math.abs(input.lookDeltaY) > 1e-6) {
     state.manualLookActive = true;
@@ -230,9 +254,13 @@ export function stepManagerRig(
     state.pitch = clamp(state.pitch - input.lookDeltaY * sensitivity, -0.78, 0.82);
   }
 
-  if (Math.abs(input.zoomDelta) > 1e-6) {
-    state.fov = clamp(state.fov + input.zoomDelta * 0.035, 22, 74);
+  if (Math.abs(input.zoomDelta) > 1e-6 && !input.binoculars) {
+    state.baseFov = clamp(state.baseFov + input.zoomDelta * 0.035, 22, 74);
   }
+
+  const desiredFov = (input.binoculars ? 20 : state.baseFov) + state.gesture.fovOffset;
+  const fovAlpha = 1 - Math.exp(-stepDt * 12);
+  state.fov = clamp(state.fov + (desiredFov - state.fov) * fovAlpha, 18, 76);
 
   // Optional auto-track ball while walking (enabled via F key or before manual mouse look).
   if (input.autoTrackBall || !state.manualLookActive) {

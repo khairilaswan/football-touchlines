@@ -20,6 +20,7 @@ export type { CameraMode } from "./director";
 import { matchPulse } from "./atmosphere";
 import { touchline } from "./touchline";
 import { buildMatchInteractables, findFocusedInteractable, type FocusedInteractable } from "./managerInteract";
+import { evaluateManagerZone, type ManagerZoneStatus } from "./touchlinePresence";
 import { ballResponse } from "../impacts";
 import * as T from "three";
 import { broadcastLens } from "./lens";
@@ -159,7 +160,15 @@ function cameraOperator(camera: T.PerspectiveCamera) {
       const userSide = opts.side === 1 ? 1 : 0;
       stepManagerRig(managerState, ctrl, L, W, userSide, bm, bz, bym, realDt);
       camera.position.set(managerState.x, managerState.y, managerState.z);
-      aimFromYawPitch(managerState.x, managerState.y, managerState.z, managerState.yaw, managerState.pitch, _aim, 24);
+      aimFromYawPitch(
+        managerState.x,
+        managerState.y,
+        managerState.z,
+        managerState.yaw,
+        managerState.pitch + managerState.gesture.pitchOffset,
+        _aim,
+        24,
+      );
       camera.lookAt(_aim);
       explicitFov = managerState.fov;
       focusDist = Math.hypot(bm - managerState.x, bym - managerState.z);
@@ -685,6 +694,8 @@ export async function createStadium(
       angle: "broadcast" as Angle,
       povPlayer: "",
       interactTarget: null as FocusedInteractable | null,
+      managerZone: null as ManagerZoneStatus | null,
+      ballDistance: 0,
     };
     renderer.info.autoReset = false;
     function draw(
@@ -794,12 +805,25 @@ export async function createStadium(
         ball.scale.setScalar(radius / 0.119 / Math.sqrt(1 - squash));
         ball.scale[axis] *= (1 - squash) ** 1.5;
         ball.position.set(f.bm, radius + f.bz, f.bym);
+        const userSideNow = opts.side === 1 ? 1 : 0;
+        const managerZoneNow =
+          angle === "managerPov" && !special && op?.managerPos
+            ? evaluateManagerZone(op.managerPos.x, op.managerPos.z, L, W, userSideNow)
+            : null;
         const kickTok = cameraControl?.bottleKickToken ?? 0;
         if (kickTok !== lastBottleKickToken) {
           lastBottleKickToken = kickTok;
-          staff.kickBottle(opts.side === 1 ? 1 : 0);
+          staff.kickBottle(userSideNow);
         }
-        staff.step(f, pulse, opts.warming, realDt);
+        staff.step(
+          f,
+          pulse,
+          opts.warming,
+          realDt,
+          op?.managerPos && managerZoneNow
+            ? { x: op.managerPos.x, z: op.managerPos.z, side: userSideNow, zone: managerZoneNow.zone }
+            : undefined,
+        );
         // Hide self-occluding meshes in first-person POV angles (manager, player, referee)
         for (let ci = 0; ci < staff.coaches.length; ci++) {
           if (staff.coaches[ci]) staff.coaches[ci].visible = op?.hidden.hideCoachSide !== ci;
@@ -823,17 +847,23 @@ export async function createStadium(
         metrics.povPlayer = povId != null ? (people.get(povId)?.name ?? "") : "";
         let focused: FocusedInteractable | null = null;
         if (angle === "managerPov" && !special) {
-          const userSide = opts.side === 1 ? 1 : 0;
-          const interactables = buildMatchInteractables(f, actors, [home, away], userSide, people, staff.npcs);
+          const interactables = buildMatchInteractables(f, actors, [home, away], userSideNow, people, staff.npcs);
           focused = findFocusedInteractable(camera, interactables);
         }
         metrics.interactTarget = focused;
+        metrics.managerZone = managerZoneNow;
+        metrics.ballDistance = op?.managerPos ? Math.hypot(f.bm - op.managerPos.x, f.bym - op.managerPos.z) : 0;
         canvas.dataset.camera = mode;
         canvas.dataset.angle = angle;
         if (op?.managerPos) {
           canvas.dataset.manager = `${op.managerPos.x.toFixed(1)},${op.managerPos.z.toFixed(1)},${op.managerPos.yaw.toFixed(2)}`;
         } else {
           delete canvas.dataset.manager;
+        }
+        if (managerZoneNow) {
+          canvas.dataset.zone = managerZoneNow.zone;
+        } else {
+          delete canvas.dataset.zone;
         }
         if (focused) {
           canvas.dataset.interact = focused.target.id;

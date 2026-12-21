@@ -35,7 +35,7 @@ export interface PropViewCallbacks {
   openDialogTab?: (tab: "tactics" | "talk" | "subs" | "shape" | "plan" | "analysis") => void;
   openHeatmap?: (team: number) => void;
   openSubs?: () => void;
-  onSwitchCamera?: (mode: "dugoutSeat" | "coOp" | "broadcast" | "managerPov") => void;
+  onSwitchCamera?: (mode: "dugoutSeat" | "coOp" | "broadcast" | "director" | "managerPov") => void;
   onKickBottle?: () => void;
   onAskPhysio?: () => Promise<string | null>;
   onConfrontKick?: () => Promise<void>;
@@ -502,6 +502,100 @@ export function ManagerPropViews({
               Open Substitutions…
             </button>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  // 6. Phase 3 Pitchside Broadcast TV Camera Rig
+  if (target.kind === "tv_camera") {
+    return (
+      <div className="mgr-actions">
+        <div className="mgr-prop-banner">
+          <span>
+            <strong>LIVE BROADCAST RIG</strong>
+          </span>
+          <span className="mgr-muted">
+            {tel ? `${tel.homeName} ${tel.score[0]} – ${tel.score[1]} ${tel.awayName}` : "Pitchside OB Feed"}
+          </span>
+        </div>
+        <div className="mgr-section-label">Live Camera Feeds</div>
+        <div className="mgr-chip-row">
+          {cb.onSwitchCamera && (
+            <>
+              <button
+                type="button"
+                className="match-cam-btn is-active"
+                onClick={() => {
+                  cb.onSwitchCamera?.("director");
+                  onClose();
+                }}
+              >
+                Watch Dynamic TV Feed
+              </button>
+              <button
+                type="button"
+                className="match-cam-btn"
+                onClick={() => {
+                  cb.onSwitchCamera?.("broadcast");
+                  onClose();
+                }}
+              >
+                Main Broadcast
+              </button>
+              <button
+                type="button"
+                className="match-cam-btn"
+                onClick={() => {
+                  cb.onSwitchCamera?.("coOp");
+                  onClose();
+                }}
+              >
+                Co-Op Tactical
+              </button>
+            </>
+          )}
+        </div>
+        <div className="mgr-section-label">Touchline Presence</div>
+        <div className="mgr-chip-row">
+          <button
+            type="button"
+            className="match-cam-btn"
+            disabled={working || cb.disabled}
+            onClick={() => {
+              if (cb.teamShout) {
+                void runAction(
+                  "Pumped fist toward the pitchside camera",
+                  "Broadcast",
+                  () => cb.teamShout!("encourage"),
+                  "Live on air",
+                );
+              } else {
+                onAppendLog(
+                  "Pumped fist toward the pitchside camera",
+                  "Broadcast",
+                  "The red tally light glows as the director lingers on your reaction.",
+                  "Live on air",
+                );
+              }
+            }}
+          >
+            Play to the cameras
+          </button>
+          <button
+            type="button"
+            className="match-cam-btn"
+            disabled={working}
+            onClick={() =>
+              onAppendLog(
+                "Waved the TV camera away from the technical area",
+                "Camera Operator",
+                "Fair enough, boss — pulling the lens back toward midfield.",
+              )
+            }
+          >
+            Wave camera away
+          </button>
         </div>
       </div>
     );

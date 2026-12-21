@@ -1,5 +1,6 @@
 import * as T from "three";
 import { texture } from "./surfaces";
+import { technicalAreaBounds, type ManagerZone } from "./touchlinePresence";
 
 const { PI } = Math;
 
@@ -16,6 +17,7 @@ export interface TeamDugoutProps {
   managerSeat: Vec3Pos;
   waterCrate: Vec3Pos;
   physioBag: Vec3Pos;
+  tvCamera: Vec3Pos;
 }
 
 export interface BottleKickState {
@@ -52,6 +54,8 @@ export function dugoutPropPositions(L: number, W: number, team: number): TeamDug
     managerSeat: { x: cx + inward * 3.35, y: 1.05, z: W + 4.3 },
     dugoutTablet: { x: cx + inward * 3.65, y: 1.28, z: W + 3.15 },
     waterCrate: { x: cx + inward * 2.45, y: 0.34, z: W + 2.85 },
+    // Pitchside broadcast TV camera tripod positioned on the touchline apron between halfway and the dugout
+    tvCamera: { x: L * 0.5 + (safeTeam === 1 ? 1 : -1) * 2.6, y: 1.46, z: W + 2.15 },
   };
 }
 
@@ -269,6 +273,7 @@ function makeMedicalCrossTexture() {
 export interface DugoutPropsController {
   byTeam: [TeamDugoutProps, TeamDugoutProps];
   kickBottle: (team: number) => void;
+  setZoneHighlight: (team: number, zone: ManagerZone | null) => void;
   step: (dt: number) => void;
 }
 
@@ -295,11 +300,19 @@ export function createDugoutProps(
   const medFaceMat = new T.MeshLambertMaterial({ map: medTex });
   const medBodyMat = new T.MeshLambertMaterial({ color: 0xeff4f9 });
   const redHandleMat = new T.MeshLambertMaterial({ color: 0xb91c1c });
+  const tallyLightMat = new T.MeshBasicMaterial({ color: 0xef4444, toneMapped: false });
+  const lensGlassMat = new T.MeshLambertMaterial({ color: 0x1d4ed8 });
 
   const bottleKicks: {
     state: BottleKickState;
     mesh: T.Group;
   }[] = [];
+
+  const boundaryLoops: {
+    line: T.LineLoop;
+    mat: T.LineBasicMaterial;
+  }[] = [];
+  const tvRigHeads: { head: T.Group; baseYaw: number }[] = [];
 
   for (let team = 0; team < 2; team++) {
     const pos = byTeam[team];
@@ -454,7 +467,64 @@ export function createDugoutProps(
     medBox.position.set(pos.physioBag.x, 0, pos.physioBag.z);
     medBox.rotation.y = inward * 0.22;
     scene.add(medBox);
+
+    // 6. Phase 3 Pitchside Broadcast TV Camera Rig (7-part tripod + camera + red tally light)
+    const tvRig = new T.Group();
+    const tvLegGeo = new T.CylinderGeometry(0.018, 0.015, 1.44, 6);
+    const tvLegs: [number, number, number, number][] = [
+      [-0.24, 0.14, 0.14, -0.1],
+      [0.24, 0.14, -0.14, -0.1],
+      [0, -0.26, 0, 0.18],
+    ];
+    for (const [lx, lz, rz, rx] of tvLegs) {
+      const leg = new T.Mesh(tvLegGeo, metalMat);
+      leg.position.set(lx, 0.7, lz);
+      leg.rotation.set(rx, 0, rz);
+      tvRig.add(leg);
+    }
+    const tvHead = new T.Group();
+    const camBody = new T.Mesh(new T.BoxGeometry(0.24, 0.22, 0.42), darkPlasticMat);
+    const camLens = new T.Mesh(new T.CylinderGeometry(0.075, 0.068, 0.26, 10).rotateX(PI / 2), metalMat);
+    camLens.position.set(0, 0.01, 0.3);
+    const camHood = new T.Mesh(new T.BoxGeometry(0.21, 0.17, 0.11), darkPlasticMat);
+    camHood.position.set(0, 0.01, 0.44);
+    const camGlass = new T.Mesh(new T.CylinderGeometry(0.06, 0.06, 0.02, 10).rotateX(PI / 2), lensGlassMat);
+    camGlass.position.set(0, 0.01, 0.43);
+    const tallyLight = new T.Mesh(new T.BoxGeometry(0.08, 0.036, 0.04), tallyLightMat);
+    tallyLight.position.set(0, 0.135, 0.16);
+    const viewfinder = new T.Mesh(new T.BoxGeometry(0.16, 0.1, 0.06), metalMat);
+    viewfinder.position.set(0, 0.13, -0.2);
+    tvHead.add(camBody, camLens, camHood, camGlass, tallyLight, viewfinder);
+    tvHead.position.set(0, 1.44, 0);
+    const baseYaw = Math.atan2(mgrX - pos.tvCamera.x, mgrZ - pos.tvCamera.z);
+    tvHead.rotation.y = baseYaw;
+    tvRig.add(tvHead);
+    tvRig.position.set(pos.tvCamera.x, 0, pos.tvCamera.z);
+    scene.add(tvRig);
+    tvRigHeads.push({ head: tvHead, baseYaw });
+
+    // 7. Phase 3 Technical Area Perimeter Highlight (subtle glowing line on turf when straying)
+    const bounds = technicalAreaBounds(L, W, team);
+    const ringPts = [
+      new T.Vector3(bounds.minX, 0.032, bounds.minZ),
+      new T.Vector3(bounds.maxX, 0.032, bounds.minZ),
+      new T.Vector3(bounds.maxX, 0.032, bounds.maxZ),
+      new T.Vector3(bounds.minX, 0.032, bounds.maxZ),
+    ];
+    const ringGeo = new T.BufferGeometry().setFromPoints(ringPts);
+    const ringMat = new T.LineBasicMaterial({
+      color: 0xbcff47,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const ringLine = new T.LineLoop(ringGeo, ringMat);
+    ringLine.visible = false;
+    scene.add(ringLine);
+    boundaryLoops.push({ line: ringLine, mat: ringMat });
   }
+
+  let pulsePhase = 0;
 
   return {
     byTeam,
@@ -462,12 +532,41 @@ export function createDugoutProps(
       const idx = team === 1 ? 1 : 0;
       launchBottleKick(bottleKicks[idx].state, idx);
     },
+    setZoneHighlight(team: number, zone: ManagerZone | null) {
+      const activeIdx = team === 1 ? 1 : 0;
+      for (let i = 0; i < boundaryLoops.length; i++) {
+        const entry = boundaryLoops[i];
+        if (!zone || i !== activeIdx || zone === "technical_area") {
+          entry.line.visible = false;
+          entry.mat.opacity = 0;
+          continue;
+        }
+        entry.line.visible = true;
+        if (zone === "rival_zone") {
+          entry.mat.color.setHex(0xef4444);
+          entry.mat.opacity = 0.92;
+        } else if (zone === "straying") {
+          entry.mat.color.setHex(0xf59e0b);
+          entry.mat.opacity = 0.84;
+        } else {
+          // touchline_edge
+          entry.mat.color.setHex(0xbcff47);
+          entry.mat.opacity = 0.55;
+        }
+      }
+    },
     step(dt: number) {
+      pulsePhase += Math.max(0.001, Math.min(0.08, dt));
       for (const bk of bottleKicks) {
         if (!bk.state.active) continue;
         stepBottleKick(bk.state, dt);
         bk.mesh.position.set(bk.state.x, bk.state.y, bk.state.z);
         bk.mesh.rotation.set(bk.state.rotX, 0, bk.state.rotZ);
+      }
+      // Subtle panning scan on pitchside TV camera rigs
+      for (let i = 0; i < tvRigHeads.length; i++) {
+        const rig = tvRigHeads[i];
+        rig.head.rotation.y = rig.baseYaw + Math.sin(pulsePhase * 0.45 + i * 1.7) * 0.22;
       }
     },
   };

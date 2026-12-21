@@ -22,7 +22,8 @@ export type InteractableKind =
   | "dugout_tablet"
   | "manager_seat"
   | "water_crate"
-  | "physio_bag";
+  | "physio_bag"
+  | "tv_camera";
 
 export interface WorldInteractable {
   id: string;
@@ -315,6 +316,17 @@ export function buildMatchInteractables(
       maxDist: 14,
       maxAngle: 0.28,
     },
+    {
+      id: "prop:tv_camera",
+      kind: "tv_camera",
+      label: "Touchline TV Camera",
+      role: "Broadcast Feed & Cameras",
+      x: props.tvCamera.x,
+      y: props.tvCamera.y,
+      z: props.tvCamera.z,
+      maxDist: 18,
+      maxAngle: 0.26,
+    },
   );
 
   return out;
@@ -367,7 +379,8 @@ export function findFocusedInteractable(
       item.kind === "dugout_tablet" ||
       item.kind === "manager_seat" ||
       item.kind === "water_crate" ||
-      item.kind === "physio_bag";
+      item.kind === "physio_bag" ||
+      item.kind === "tv_camera";
     const kindBias =
       item.kind === "our_fans" || item.kind === "their_fans"
         ? 0.35

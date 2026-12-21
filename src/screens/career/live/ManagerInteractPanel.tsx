@@ -82,17 +82,43 @@ export function ManagerReticle({
   focused,
   activeOpen,
   disabled,
+  telemetry,
+  binoculars,
+  ballDistance,
   onEngage,
 }: {
   focused: FocusedInteractable | null;
   activeOpen: boolean;
   disabled?: boolean;
+  telemetry?: LiveMatchTelemetry;
+  binoculars?: boolean;
+  ballDistance?: number;
   onEngage: (target: WorldInteractable) => void;
 }) {
   if (activeOpen) return null;
+  const scannedPlayer =
+    focused && focused.target.kind === "pitch_player" && focused.target.playerId != null
+      ? telemetry?.squadFitness.find((p) => p.id === focused.target.playerId) ?? null
+      : null;
+
   return (
     <div className="mgr-reticle-layer" aria-live="polite">
-      <div className={`mgr-reticle${focused ? " is-targeted" : ""}`} aria-hidden="true" />
+      {binoculars && (
+        <div className="mgr-binoculars-overlay" aria-label="Touchline binoculars zoom active">
+          <div className="mgr-bino-ring" aria-hidden="true" />
+          <div className="mgr-bino-hud">
+            <span>2.7× OPTICS</span>
+            <span>BALL {Math.round(ballDistance ?? 0)}m</span>
+            {focused && (
+              <span className="mgr-bino-lock">
+                {focused.target.label} · {Math.round(focused.distance)}m
+              </span>
+            )}
+            <span className="mgr-bino-hint">Press B to lower</span>
+          </div>
+        </div>
+      )}
+      <div className={`mgr-reticle${focused ? " is-targeted" : ""}${binoculars ? " is-bino" : ""}`} aria-hidden="true" />
       {focused && (
         <button
           type="button"
@@ -106,6 +132,13 @@ export function ManagerReticle({
           <span className="mgr-prompt-meta">
             {focused.target.role} · {Math.round(focused.distance)}m
           </span>
+          {scannedPlayer && (
+            <span className="mgr-prompt-scan">
+              Cond {Math.round(scannedPlayer.fitness * 100)}% · Eng {Math.round(scannedPlayer.energy * 100)}%
+              {scannedPlayer.injured && <span className="mgr-badge-knock">KNOCK</span>}
+              {scannedPlayer.yellow > 0 && <span className="mgr-badge-yc">YC</span>}
+            </span>
+          )}
         </button>
       )}
     </div>
@@ -122,7 +155,7 @@ export function ManagerInteractPanel({
   target: WorldInteractable;
   bridge: ManagerInteractionBridge;
   onClose: () => void;
-  onSwitchCamera?: (mode: "dugoutSeat" | "coOp" | "broadcast" | "managerPov") => void;
+  onSwitchCamera?: (mode: "dugoutSeat" | "coOp" | "broadcast" | "director" | "managerPov") => void;
   onKickBottle?: () => void;
 }) {
   const [bench, setBench] = useState<BenchPerson[]>([]);
@@ -141,7 +174,8 @@ export function ManagerInteractPanel({
     target.kind === "dugout_tablet" ||
     target.kind === "manager_seat" ||
     target.kind === "water_crate" ||
-    target.kind === "physio_bag";
+    target.kind === "physio_bag" ||
+    target.kind === "tv_camera";
   const isBenchTarget = target.kind === "sub" || target.kind === "staff" || target.kind === "physio_bag";
   const isConfrontTarget = target.confrontTarget != null;
   const isPitchPlayer = target.kind === "pitch_player" && target.playerId != null;

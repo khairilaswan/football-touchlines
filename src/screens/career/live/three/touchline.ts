@@ -9,9 +9,17 @@ import { playerSurface } from "./playerSurface";
 import { athleteSurface, type Outfit } from "./athleteSurface";
 import type { AthleteArt } from "./athleteModel";
 import { followPath } from "./procession";
-import { Blocks, texture } from "./surfaces";
+import { Blocks } from "./surfaces";
 import type { TouchlineNpcSnapshot } from "./managerInteract";
 import { createDugoutProps } from "./dugoutProps";
+import { computeNpcLookYaw, type ManagerZone } from "./touchlinePresence";
+
+export interface ManagerTouchlineContext {
+  x: number;
+  z: number;
+  side: number;
+  zone: ManagerZone;
+}
 
 const { PI, sin, cos } = Math;
 export function coachPosition(L: number, W: number, team: number, time: number) {
@@ -37,7 +45,7 @@ export function touchline(
   modelled?: AthleteArt,
   outfits?: Outfit[],
 ) {
-  const updates: ((f: MatchFrame, pulse: Pulse, time: number, warming?: number[]) => void)[] = [];
+  const updates: ((f: MatchFrame, pulse: Pulse, time: number, warming?: number[], mgr?: ManagerTouchlineContext) => void)[] = [];
   const dark = "#162234",
     trim = "#e3ecf4";
   const models: T.SkinnedMesh[] = [];
@@ -140,17 +148,34 @@ export function touchline(
   // Fourth Official at halfway between both dugouts, holding an illuminated sub board
   const fourth = person("#111827", "#facc15", undefined, true);
   const fourthPos = fourthOfficialPosition(L, W);
-  const ledTex = texture(128, 64, (g) => {
-    g.fillStyle = "#09111c";
-    g.fillRect(0, 0, 128, 64);
-    g.fillStyle = "#ef4444";
-    g.font = "900 34px monospace";
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.fillText("08", 34, 34);
-    g.fillStyle = "#4ade80";
-    g.fillText("14", 94, 34);
-  });
+  const subNumById = new Map<number, number>();
+  for (const t of teams) {
+    for (const p of t.bench) subNumById.set(p.id, p.number);
+    for (const p of t.starters) subNumById.set(p.id, p.number);
+  }
+  const ledCanvas = document.createElement("canvas");
+  ledCanvas.width = 128;
+  ledCanvas.height = 64;
+  const ledCtx = ledCanvas.getContext("2d");
+  const ledTex = new T.CanvasTexture(ledCanvas);
+  ledTex.colorSpace = T.SRGBColorSpace;
+  let lastLedKey = "";
+  const paintLedBoard = (offLabel: string, onLabel: string) => {
+    const key = `${offLabel}:${onLabel}`;
+    if (key === lastLedKey || !ledCtx) return;
+    lastLedKey = key;
+    ledCtx.fillStyle = "#09111c";
+    ledCtx.fillRect(0, 0, 128, 64);
+    ledCtx.fillStyle = "#ef4444";
+    ledCtx.font = "900 34px monospace";
+    ledCtx.textAlign = "center";
+    ledCtx.textBaseline = "middle";
+    ledCtx.fillText(offLabel, 34, 34);
+    ledCtx.fillStyle = "#4ade80";
+    ledCtx.fillText(onLabel, 94, 34);
+    ledTex.needsUpdate = true;
+  };
+  paintLedBoard("08", "14");
   const subBoard = new T.Group();
   const boardFrame = new T.Mesh(new T.BoxGeometry(0.56, 0.3, 0.045), new T.MeshLambertMaterial({ color: 0x161c26 }));
   const boardFace = new T.Mesh(
@@ -167,12 +192,21 @@ export function touchline(
   subBoard.add(boardFrame, boardFace, boardBack);
   subBoard.position.set(fourthPos.x, 1.18, fourthPos.z - 0.34);
   scene.add(subBoard);
-  updates.push((f, p, t, warming) => {
+  updates.push((f, p, t, warming, mgr) => {
     const sway = 0.16 * sin(0.45 * t);
     const fx = fourthPos.x + sway;
     const fz = fourthPos.z;
     const activeSub = (warming?.length ?? 0) > 0;
-    fourth.pose(fx, fz, PI, t, 0, activeSub ? 0.32 : 0.05 * p.energy, Math.atan2(fx - f.bm, fz - f.bym), activeSub ? 0.72 : 0.38);
+    if (activeSub && warming) {
+      const num = subNumById.get(warming[0]);
+      if (num != null) paintLedBoard("--", String(num).padStart(2, "0"));
+    } else {
+      paintLedBoard("08", "14");
+    }
+    const watchMgr = Boolean(mgr && (mgr.zone === "straying" || mgr.zone === "rival_zone"));
+    const lookYaw = computeNpcLookYaw(fx, fz, f.bm, f.bym, mgr, 9.5, watchMgr);
+    const liftAmt = activeSub ? 0.32 : watchMgr ? 0.22 : 0.05 * p.energy;
+    fourth.pose(fx, fz, PI, t, 0, liftAmt, lookYaw, activeSub ? 0.72 : 0.38);
     subBoard.position.set(fx, activeSub ? 1.56 : 1.14, fz - 0.34);
     subBoard.rotation.y = Math.atan2(f.bm - fx, f.bym - fz) * 0.2;
     npcs.fourthOfficial.x = fx;
@@ -198,11 +232,12 @@ export function touchline(
     scene.add(clipBoard);
     const asstEntry = { team: i, x: asstBase.x, y: 1.55, z: asstBase.z };
     npcs.assistants.push(asstEntry);
-    updates.push((f, p, t) => {
+    updates.push((f, p, t, _warming, mgr) => {
       const ax = asstBase.x + 0.22 * sin(0.4 * t + i * 2);
       const az = asstBase.z;
       const reacts = p.reaction === i ? p.energy * 0.6 : 0.06 * p.energy;
-      asst.pose(ax, az, PI, t, 0, reacts, Math.atan2(ax - f.bm, az - f.bym), 0.52);
+      const lookYaw = computeNpcLookYaw(ax, az, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 7.5);
+      asst.pose(ax, az, PI, t, 0, reacts, lookYaw, 0.52);
       clipBoard.position.set(ax + (i ? -0.18 : 0.18), 1.14, az - 0.3);
       asstEntry.x = ax;
       asstEntry.y = 1.55;
@@ -225,7 +260,7 @@ export function touchline(
         warming: false,
       };
       subRecords.push(rec);
-      updates.push((f, p, t, warming) => {
+      updates.push((f, p, t, warming, mgr) => {
         const called = warming?.indexOf(player.id) ?? -1;
         sub.mesh.visible = !f.slots.includes(player.id) && !p.used.has(player.id);
         if (!sub.mesh.visible) return;
@@ -258,6 +293,7 @@ export function touchline(
           const stand = p.reaction === i ? T.MathUtils.smoothstep(p.energy, 0.1 + 0.38 * enthusiasm, 0.82 + 0.19 * enthusiasm) : 0;
           const x = L / 2 + (i ? 1 : -1) * 9.5 + 0.637 * (index - Math.floor(Math.min(15, team.bench.length) / 2));
           const sz = W + 4.34 - stand * 0.44;
+          const lookYaw = computeNpcLookYaw(x, W + 4, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 5.5);
           sub.pose(
             x,
             sz,
@@ -265,7 +301,7 @@ export function touchline(
             t,
             1 - stand,
             stand * (0.45 + 0.53 * enthusiasm),
-            Math.atan2(x - f.bm, W + 4 - f.bym),
+            lookYaw,
           );
           rec.x = x;
           rec.y = 1.18 + stand * 0.35;
@@ -325,8 +361,9 @@ export function touchline(
     }
     gear.build(scene, true);
   }
-  const step = (f: MatchFrame, pulse: Pulse, warming?: number[], realDt = 0.016) => {
-    for (const update of updates) update(f, pulse, f.viewFrame / f.fps, warming);
+  const step = (f: MatchFrame, pulse: Pulse, warming?: number[], realDt = 0.016, mgr?: ManagerTouchlineContext) => {
+    for (const update of updates) update(f, pulse, f.viewFrame / f.fps, warming, mgr);
+    props.setZoneHighlight(mgr?.side ?? 0, mgr ? mgr.zone : null);
     props.step(realDt);
     npcs.subs.length = 0;
     for (const rec of subRecords) {
