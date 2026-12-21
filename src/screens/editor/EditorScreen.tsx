@@ -878,11 +878,46 @@ function RecordForm({
           </section>
         )}
 
+        {(table === "stadiums" || table === "clubs") && !inCareer && (
+          <section className="card">
+            <h3>Club Estate</h3>
+            {table === "clubs" ? (
+              <label className="field">
+                Starting layout
+                <select
+                  value={val("estate_layout", "automatic")}
+                  onChange={(e) => setEdits({ ...edits, estate_layout: e.target.value })}
+                >
+                  <option value="automatic">Procedural grounds</option>
+                  <option value="compact">Single site</option>
+                  <option value="training">Separate training centre</option>
+                  <option value="academy">Separate academy</option>
+                  <option value="campus">All three sites</option>
+                </select>
+                <small>Choose the starting plots for a new career. Existing funded work stays with its club.</small>
+              </label>
+            ) : (
+              <label className="field">
+                Stadium architecture
+                <select
+                  value={val("ground_style", "automatic")}
+                  onChange={(e) => setEdits({ ...edits, ground_style: e.target.value })}
+                >
+                  <option value="automatic">From age and capacity</option>
+                  <option value="heritage">Heritage brick</option>
+                  <option value="contemporary">Contemporary concrete</option>
+                  <option value="arena">Steel arena</option>
+                </select>
+                <small>Stand names, roofs, seat colours and capacities follow the venue record.</small>
+              </label>
+            )}
+          </section>
+        )}
         {groups.map(([head, list]) => (
           <section key={head || "main"}>
             {head && <h3>{label(head)}</h3>}
             <div className="form-grid">
-              {list.map(([path, value]) => (
+              {list.filter(([path]) => path !== "ground_style" && path !== "estate_layout").map(([path, value]) => (
                 <label key={path} className="field">
                   <span>{label(path.split(".").pop()!)}</span>
                   <input

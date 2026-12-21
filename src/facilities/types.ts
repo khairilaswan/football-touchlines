@@ -134,6 +134,7 @@ export interface FacilitiesView {
 }
 
 export type FacilitiesChange =
+  | { kind: "stadium_design"; club:number; plan:import("./estate/stadium").StandPlan; expected:number }
   | { kind: "masterplan"; club:number; revision:number; layout:Layout; expected:number }
   | { kind: "act"; facility: FacilityKind; action: FacilityAction }
   | { kind: "withdraw"; id: number }
