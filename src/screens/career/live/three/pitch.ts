@@ -7,7 +7,7 @@ import type { Budget } from "./quality";
 import { Blocks, randomStream, texture } from "./surfaces";
 import type { MatchFrame } from "../matchFrame";
 
-function grass(L: number, W: number, weather: string, condition: number, bakeShade: boolean, width: number, surface?: string) {
+export function grass(L: number, W: number, weather: string, condition: number, bakeShade: boolean, width: number, surface?: string) {
   const random = randomStream(203);
   const scale = width / (L + 16),
     height = Math.round((W + 16) * scale);
