@@ -8,8 +8,9 @@ import { facilitiesApi } from "./api";
 import type { ActionOption, FacilitiesChange, FacilitiesView, FacilityKind, FacilityRow, SituationAnswer, SituationRow } from "./types";
 import { NationLink } from "../intl/NationLink";
 import "./facilities.css";
+import EstateView from "./estate/EstateView";
 
-type Section = "all" | "legacy" | "situations" | "board" | "log";
+type Section = "estate" | "all" | "legacy" | "situations" | "board" | "log";
 
 const CATEGORIES = {
   matchday: { label: "Matchday", icon: "fixtures" },
@@ -282,7 +283,7 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
 
   return (
     <div className="fac-panel">
-      <header className="fac-head">
+      <header className="fac-head" style={section === "estate" ? { display: "none" } : undefined}>
         <div className="fac-heading">
           <div className="fac-heading-icon"><Icon name="facilities" size={23} /></div>
           <div>
@@ -326,12 +327,22 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
         onChange={setSection}
         tabs={[
           ["all", "All facilities", v.facilities.length, "Level, condition and what you can do with each one"],
+          ["estate", "Club Estate", undefined, "Explore the stadium and training facilities in 3D"],
           ["legacy", "Statues & academies", ((v.statues?.length ?? 0) + (v.satellites?.length ?? 0)) || undefined, "Build club statues and overseas satellite youth academies"],
           ["situations", "Problems", v.situations.length > 0 ? v.situations.length : undefined, "Problems people reported when you visited"],
           ["board", "Board requests", v.proposals.length > 0 ? v.proposals.length : undefined, "Big works go to the next board meeting"],
           ["log", "Work log"],
         ]}
       />
+
+      {section === "estate" && (
+        <EstateView
+          key={v.club}
+          view={v}
+          problems={() => setSection("situations")}
+          card={(facility) => <FacilityCard facility={facility} busy={busy} onAction={(a) => setConfirm({ f: facility, a })} />}
+        />
+      )}
 
       {section === "legacy" && (
         <div className="fac-list">
