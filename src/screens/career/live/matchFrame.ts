@@ -130,6 +130,26 @@ export function sampleMatch(
   const moves = movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame + 0.4 * fps, fps).filter(
     (m) => m.frame >= (entered.get(m.slot) ?? 0) && m.frame < (leaving.get(m.slot) ?? total),
   );
+  // Find recent observations in the ordered replay without scanning
+  // the entire match at render frequency. Substitutes start fresh.
+  const looks = new Map<number, { target: number; age: number }>();
+  const scans = track?.scans;
+  if (scans) {
+    let low = 0, high = scans.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (scans[mid][0] <= viewFrame) low = mid + 1;
+      else high = mid;
+    }
+    for (let j = low - 1; j >= 0; j--) {
+      const [at, slot, target] = scans[j];
+      const age = (viewFrame - at) / fps;
+      if (age > 0.55) break;
+      if (at < (entered.get(slot) ?? 0) || at < (entered.get(target) ?? 0) || looks.has(slot)) continue;
+      if (track?.ball_state && ((track.ball_state[at] >> 2) & 1) !== possession.team) continue;
+      looks.set(slot, { target, age });
+    }
+  }
   const carrierIdx = possession.carrierIdx;
   const prev = Math.max(0, f0 - 2);
   const coords = Array.from({ length: 22 }, (_, i) => {
@@ -181,6 +201,8 @@ export function sampleMatch(
     carrierIdx,
     possession,
     tracked,
+    looks,
+    recordedScans: !!scans,
     moves,
   };
 }

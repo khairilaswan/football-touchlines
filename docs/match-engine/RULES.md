@@ -174,6 +174,8 @@ bug back.
 | Reach check at the moment of the touch, chasing your own touch | `control.rs` | 294 loose dribble touches a match (PR #37) |
 | Aim ordinary close touches along the current stride and cushion a reachable ball when stationary. Keep deliberate sole drags, rolls, shielding and open-field knock-ons distinct. | `control.rs` | Reversing the ball every time a short look-up waypoint passed behind a braking carrier |
 | At a close touch, let the ball rest or coast if its natural roll over the next stride brings it within boot adjustment range. Recheck reach on the next substep. Keep the initial control, genuine stops and changes of direction. | `control.rs` | Repeated kick events over a still ball and unnecessary corrections to an already accurate roll |
+| Guard a stationary ball already protected by the body. Touch again when it is exposed on the defender's side, needs stopping or the carrier moves away. | `control.rs` | Stationary shielding and feint contacts repeating each recovery cycle |
+| Clear pass cues on a new recovery or change of possession. Within the existing press, let the nearby unit recognise an isolated carrier or a receiver turned back, taking a slow ground ball or using the weaker foot. Screeners project visible runs when choosing and occupying lanes. | `give_ball`, `set_possession`, `plan_moves`, `read_cover_run` | A side triggering its own press with a pass from the previous possession, or screening a runner's old position |
 | Trigger a poor-touch press on an observed heavy touch. Hand off an unavailable presser's job. The covering player screens a free forward lane without sacrificing goal-side depth or chasing a lane already assigned to a teammate. | `plan_moves`, `press_cover`, `read_lane` | Pressing a player on reputation and leaving a beaten defender responsible for pressure |
 | Reserve third-man and marked high runs, keep the weak-side outlet wide, and give short support distinct passing lanes within role constraints. | `plan_support`, `support_duties`, `can_show` | Calling the runner short, or letting a single presser screen both short options |
 | Weigh up to two observed onward passes against carrying or shooting, including the receiver's technique, time to turn, pressure, offside and the second turnover risk. | `scan_pitch`, `link_value`, `decide` | Missing a useful lay-off because the first receiver has little space to advance |
@@ -258,7 +260,7 @@ cargo run --release -p fsw-core --example lab -- 150 4 7
 cargo run --release -p fsw-core --example perf
 ```
 
-To inspect behaviour from the same matches, see [Replay audit](REPLAY_AUDIT.md). The optional export leaves all 32 gates unchanged.
+To inspect behaviour from the same matches, see [Replay audit](REPLAY_AUDIT.md). The optional export leaves all 32 gates unchanged. Live chunks and replays include a sparse shoulder-check track when recorded. The viewer can follow the observed player without changing the engine's decisions.
 
 ### 5.2 Sample sizes and noise
 

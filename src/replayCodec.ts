@@ -98,9 +98,10 @@ export class MatchBuffer {
   ball_state: Uint8Array = new Uint8Array();
   condition: Uint8Array = new Uint8Array();
   moves: MatchMove[] = [];
+  scans?: [number, number, number][];
   constructor(readonly stride: number) {}
 
-  push(chunk: Pick<LiveChunk, "fine" | "first_frame" | "frames" | "ball_state" | "motion" | "condition" | "moves">) {
+  push(chunk: Pick<LiveChunk, "fine" | "first_frame" | "frames" | "ball_state" | "motion" | "condition" | "moves" | "scans">) {
     const count = chunk.frames.length / this.stride;
     const first = chunk.first_frame;
     if (first !== this.frames.length / this.stride || !Number.isInteger(count)) throw new Error("Live frames arrived out of order");
@@ -119,6 +120,10 @@ export class MatchBuffer {
     if (chunk.condition) this.condition = append(this.condition, chunk.condition);
     if (chunk.motion) this.motion = append(this.motion, chunk.motion);
     if (chunk.ball_state) this.ball_state = append(this.ball_state, chunk.ball_state);
+    if (chunk.scans) {
+      const scans = (this.scans ??= []);
+      for (const look of chunk.scans) scans.push(look);
+    }
     for (const m of chunk.moves ?? []) this.moves.push(m);
   }
 }

@@ -20,6 +20,13 @@ function counters() {
     facingAway: 0,
     groundControls: 0,
     preparing: 0,
+    fastControls: 0,
+    fastFacingAway: 0,
+    firstTimeStrikes: 0,
+    preparingFirstTime: 0,
+    observedLooks: 0,
+    stillShields: 0,
+    stillFeints: 0,
     outfieldSamples: 0,
     pressed: 0,
     covered: 0,
@@ -61,6 +68,7 @@ export function audit(t: Replay) {
     throw Error("Expected a full 10 Hz match with motion, contacts and 30 Hz tracking");
   const m = counters();
   m.matches = 1;
+  m.observedLooks = t.scans?.length ?? 0;
   const holder = (k: number) => ((b[k] & 3) === 0 ? (b[k] >> 3) - 1 : -1);
   const x = (k: number, i: number) => f[k * w + 3 + i * 2] / 10;
   const y = (k: number, i: number) => f[k * w + 4 + i * 2] / 10;
@@ -127,6 +135,20 @@ export function audit(t: Replay) {
   let pair: MatchMove[] = [];
   for (const event of moves) {
     const { slot: i, frame: k, kind } = event;
+    if (
+      ["pass", "cross", "shot", "clear"].includes(kind) &&
+      i % 11 &&
+      k >= 3 &&
+      (b[k - 1] & 3) === 1 &&
+      event.contact &&
+      event.contact[2] <= 140
+    ) {
+      const frame = sample(moveFrame(event, fps) - 2);
+      if (frame.coords[i]) {
+        m.firstTimeStrikes++;
+        if (anticipation(frame, i) > 0) m.preparingFirstTime++;
+      }
+    }
     if (kind === "pass") {
       if (
         i % 11 &&
@@ -163,7 +185,14 @@ export function audit(t: Replay) {
         const frame = sample(when);
         if (frame.coords[i]) {
           m.groundControls++;
-          if (anticipation(frame, i) > 0) m.preparing++;
+          const receive = anticipation(frame, i);
+          if (receive > 0) m.preparing++;
+          const p = frame.coords[i]!;
+          if (p.speed > 3) {
+            m.fastControls++;
+            const yaw = bodyFacing(frame, i, receive);
+            if ((frame.bm - p.xm) * Math.sin(yaw) + (frame.bym - p.ym) * Math.cos(yaw) < 0) m.fastFacingAway++;
+          }
         }
       }
     } else if (["clear", "cross", "header", "shot", "throw", "keeper_touch", "tackle", "touch"].includes(kind)) pair = [];
@@ -181,8 +210,11 @@ export function audit(t: Replay) {
     if (kind !== "carry") continue;
     m.carryEvents++;
     const j = Math.round(2 + moveFrame(event, fps) * 3) * w;
-    if (j >= w && j + w < fine.length && [0, 1].every((a) => fine[j + a] === fine[j + a - w] && fine[j + a] === fine[j + a + w]))
+    if (j >= w && j + w < fine.length && [0, 1].every((a) => fine[j + a] === fine[j + a - w] && fine[j + a] === fine[j + a + w])) {
       m.stillContacts++;
+      if (event.control === "shield") m.stillShields++;
+      if (event.control === "feint") m.stillFeints++;
+    }
   }
 
   let start = 0,

@@ -1267,6 +1267,8 @@ export interface MatchTrack {
   motion?: Uint8Array;
   condition?: Uint8Array;
   moves?: MatchMove[];
+  /** Sparse engine observations [frame, player slot, target slot]. */
+  scans?: [number, number, number][];
 }
 
 export interface Replay extends MatchTrack {

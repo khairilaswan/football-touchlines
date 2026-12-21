@@ -75,3 +75,19 @@ test("a player in the passing lane closes an otherwise open option", () => {
   delete t.motion;
   assert.throws(() => audit(t), /motion/);
 });
+
+test("fast receptions and first-time kicks have separate preparation measures", () => {
+  const t = scene(30);
+  t.scans = [[2, 6, 12]];
+  t.ball_state!.fill(1);
+  for (let k = 0; k < 30; k++) t.motion![66 * k + 19] = 60;
+  t.moves!.push(
+    { frame: 10, slot: 6, kind: "control", contact: [4000, 3400, 0] },
+    { frame: 20, slot: 6, kind: "pass", contact: [4000, 3400, 0] },
+  );
+  const a = audit(t);
+  assert.equal(a.fastControls, 1);
+  assert.equal(a.firstTimeStrikes, 1);
+  assert.equal(a.preparingFirstTime, 1);
+  assert.equal(a.observedLooks, 1);
+});

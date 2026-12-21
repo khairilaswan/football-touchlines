@@ -1,3 +1,4 @@
+import { MatchBuffer } from "../../../../replayCodec";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { anticipation, attention, bodyFacing } from "./awareness";
@@ -105,4 +106,61 @@ test("a half-turn keeps the chosen shoulder when the travel angle straddles pi",
   p.angle = -0.01;
   const b = bodyFacing(f, 12, 0, a);
   assert.ok(Math.abs(delta(a, b)) < 0.03);
+});
+
+test("a fast receiver opens a shoulder without reversing his run on controls or first-time strikes", () => {
+  for (const kind of ["control", "pass", "shot", "cross"] as const) {
+    const f = scene(8);
+    const p = f.coords[6]!;
+    p.speed = p.vx = 6;
+    f.bym = p.ym;
+    f.moves[0].kind = kind;
+    const { yaw, receive } = stridePlan(f, 6, -1)!;
+    const look = attention(f, 6, yaw, profile, receive);
+    assert.ok(receive > 0.99);
+    assert.ok(Math.sin(yaw) > 0.75 && Math.sin(yaw) < 0.9);
+    assert.ok(Math.sin(yaw + look.head + look.chest) < 0, "the pass is in the forward visual field");
+  }
+});
+
+test("a fast live receiver can prepare without a future move", () => {
+  const f = scene(8);
+  f.total = 9;
+  f.moves = [];
+  const p = f.coords[6]!;
+  p.vx = p.speed = 6;
+  f.bm = 47.5;
+  f.bym = p.ym;
+  assert.equal(anticipation(f, 6), 0, "ball cannot catch the player");
+  f.bm = 48.7;
+  assert.ok(anticipation(f, 6) > 0);
+});
+
+test("a recorded shoulder check uses the target and time on the replay", () => {
+  const f = scene(3);
+  f.recordedScans = true;
+  const yaw = -Math.PI / 2;
+  assert.equal(attention(f, 6, yaw, profile, 0).head, 0);
+  f.looks.set(6, { target: 12, age: 0.2 });
+  assert.ok(attention(f, 6, yaw, profile, 0).head > 0.8);
+  assert.equal(attention(f, 6, yaw, profile, 1).head, 0);
+  f.looks.set(6, { target: 12, age: 0.55 });
+  assert.equal(attention(f, 6, yaw, profile, 0).head, 0);
+});
+
+test("shoulder checks survive chunk boundaries and disappear after a turnover", () => {
+  const stream = new MatchBuffer(47);
+  for (const first of [0, 4]) {
+    stream.push({
+      first_frame: first,
+      frames: new Int16Array(47 * 4),
+      ball_state: new Uint8Array(first ? [1, 1, 5, 5] : [1, 1, 1, 1]),
+      scans: first ? [[7, 12, 6]] : [[3, 6, 12]],
+    });
+  }
+  const at = (frame: number) => sampleMatch(pitch, stream.frames, [], [], frame, stream)!;
+  assert.equal(at(2).looks.size, 0);
+  assert.deepEqual(at(5).looks.get(6), { target: 12, age: 0.2 });
+  assert.equal(at(6).looks.size, 0);
+  assert.equal(at(7).looks.get(12)?.target, 6);
 });
