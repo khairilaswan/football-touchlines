@@ -75,3 +75,50 @@ test("a player in the passing lane closes an otherwise open option", () => {
   delete t.motion;
   assert.throws(() => audit(t), /motion/);
 });
+
+test("fast receptions and first-time kicks have separate preparation measures", () => {
+  const t = scene(30);
+  t.scans = [[2, 6, 12]];
+  t.ball_state!.fill(1);
+  for (let k = 0; k < 30; k++) t.motion![66 * k + 19] = 60;
+  t.moves!.push(
+    { frame: 10, slot: 6, kind: "control", contact: [4000, 3400, 0] },
+    { frame: 20, slot: 6, kind: "pass", contact: [4000, 3400, 0] },
+  );
+  const a = audit(t);
+  assert.equal(a.fastControls, 1);
+  assert.equal(a.firstTimeStrikes, 1);
+  assert.equal(a.preparingFirstTime, 1);
+  assert.equal(a.observedLooks, 1);
+});
+
+test("an incoming pass starts the new pair even when receivers control before returning it", () => {
+  for (const control of [true, false]) {
+    const t = scene(110);
+    t.ball_state!.fill(1);
+    for (const [n, slot] of [6, 7, 8, 7, 8, 7, 8].entries()) {
+      const frame = 9 + n * 13;
+      if (control) {
+        t.moves!.push({ kind: "control", slot, frame: frame - 4 });
+        t.ball_state!.fill((slot + 1) << 3, frame - 4, frame);
+      }
+      t.moves!.push({ kind: "pass", slot, frame });
+    }
+    assert.equal(audit(t).alternatingSix, 1);
+    t.ball_state![40] = 2;
+    assert.equal(audit(t).alternatingSix, 0);
+  }
+});
+
+test("a teammate recovering a heavy touch owns the next turnover", () => {
+  const t = scene(36);
+  t.moves!.push({ frame: 5, slot: 6, kind: "control", control: "heavy" });
+  t.ball_state!.fill(1, 8);
+  t.ball_state!.fill((13 << 3) | 4, 23);
+  assert.equal(audit(t).lostAfterHeavy, 1);
+  t.moves!.push({ frame: 15, slot: 7, kind: "pass" });
+  assert.equal(audit(t).lostAfterHeavy, 0);
+  t.moves!.pop();
+  t.ball_state!.fill(8 << 3, 12, 15);
+  assert.equal(audit(t).lostAfterHeavy, 0);
+});

@@ -1,19 +1,24 @@
 import type { MatchFrame } from "../matchFrame";
-import { moveFrame } from "../tracking";
+import { isStrike, moveFrame } from "../tracking";
 import { ease } from "./motion";
 
 const { atan2, sin, cos, PI, abs, hypot, min, max } = Math;
 const wrap = (a: number) => atan2(sin(a), cos(a));
 const limit = (a: number, range: number) => min(range, max(-range, a));
 
-// Pose cues only. The replay contains the incoming touch and heading but
-// doesn't include the engine's personal scan history or tactical choices.
+// A first-time strike can be the reception itself. At the live edge,
+// use only the observed flight until the contact becomes available.
 export function anticipation(f: MatchFrame, i: number) {
   if (f.possession.phase !== "free" || f.bz > 1.4) return 0;
   for (const m of f.moves) {
-    if (m.slot !== i || m.kind !== "control") continue;
+    if (m.slot !== i || (m.kind !== "control" && !isStrike(m))) continue;
+    if (m.contact && m.contact[2] > 140) continue;
     const until = (moveFrame(m, f.fps) - f.viewFrame) / f.fps;
     if (until >= 0 && until <= 0.4) return ease((0.4 - until) / 0.23);
+  }
+  const p = f.coords[i];
+  if (p && f.total - 1 < f.viewFrame + 0.4 * f.fps && !f.moves.some((m) => m.frame >= f.f0 && m.slot === i)) {
+    return incomingCheck(f, i, f.bm - p.xm, f.bym - p.ym, true);
   }
   return 0;
 }
@@ -54,13 +59,17 @@ export function bodyFacing(f: MatchFrame, i: number, receive: number, previousYa
     const last = wrap(previousYaw - travel);
     if (abs(last) > 0.3 && last * turn < 0) turn -= Math.sign(turn) * 2 * PI;
   }
-  return travel + turn * follow * ease(distance / 0.8);
+  // Run through the pass. Give the hips a small share of the turn
+  // at speed, leaving the rest to the chest and neck. Keep the feet
+  // driving downfield even when a pass is coming from directly behind.
+  const openStride = limit(turn, 0.63) * receive;
+  return travel + (turn * follow + openStride * (1 - follow)) * ease(distance / 0.8);
 }
 
 // An approaching ground pass gives time for a last check. Measure the
 // closing speed and miss distance from the samples already on screen.
 // This also works at the end of a live buffer, before a contact exists.
-function incomingCheck(f: MatchFrame, i: number, dx: number, dz: number) {
+function incomingCheck(f: MatchFrame, i: number, dx: number, dz: number, receiving = false) {
   if (f.possession.phase !== "free" || f.f0 < 1 || f.bz > 1.4) return 0;
   const p = f.coords[i]!;
   const dt = (1 + f.viewFrame - f.f0) / f.fps;
@@ -69,8 +78,9 @@ function incomingCheck(f: MatchFrame, i: number, dx: number, dz: number) {
   const speed2 = vx * vx + vz * vz;
   if (speed2 < 9 || speed2 > 1600) return 0;
   const arrival = -(dx * vx + dz * vz) / speed2;
-  if (arrival < 0.34 || arrival > 1.05) return 0;
   const miss = hypot(dx + vx * arrival, dz + vz * arrival);
+  if (receiving) return arrival < 0 ? 0 : ease((1.2 - miss) / 0.6) * ease((0.4 - arrival) / 0.23);
+  if (arrival < 0.34 || arrival > 1.05) return 0;
   return ease((2.7 - miss) / 2) * ease((arrival - 0.34) / 0.23) * ease((1.05 - arrival) / 0.28);
 }
 
@@ -89,9 +99,17 @@ export function attention(f: MatchFrame, i: number, yaw: number, profile: Profil
   const defending = f.possession.team !== null && f.possession.team !== p.team;
   const check = (f.viewFrame / f.fps + profile.offset) / (2.25 - 0.48 * profile.awareness);
   const phase = check - Math.floor(check);
-  const glance = ease(phase / 0.11) * ease((0.32 - phase) / 0.14);
+  // Only the team in possession records reads. Retain the geometric
+  // fallback for defenders and recordings predating the scan track.
+  const seen = f.looks.get(i);
+  const recorded = f.recordedScans && !defending;
+  const glance = recorded
+    ? seen
+      ? ease(seen.age / 0.15) * ease((0.55 - seen.age) / 0.22)
+      : 0
+    : ease(phase / 0.11) * ease((0.32 - phase) / 0.14);
   const available = carrying ? 1 - ease((p.speed - 2) / 4) : ease((distance - 2) / 4);
-  const scan = max(glance * available, incomingCheck(f, i, dx, dz)) * (1 - receive);
+  const scan = (recorded ? glance : max(glance * available, incomingCheck(f, i, dx, dz))) * (1 - receive);
   // A runner can't hold his head at the end of its range to see behind.
   // Look ahead between checks, then turn shoulders and head together.
   const behind = ease((abs(ball) - 1.45) / 1.2);
@@ -108,10 +126,10 @@ export function attention(f: MatchFrame, i: number, yaw: number, profile: Profil
       const d = x * x + z * z;
       const opponent = q.team !== p.team;
       if (opponent) pressure = max(pressure, ease((16 - d) / 14));
-      if (!scan || d < 0.25 || d > 625 || (defending && !opponent)) continue;
+      if (!scan || (recorded && j !== seen?.target) || d < 0.25 || d > 625 || (defending && !opponent)) continue;
       const angle = wrap(atan2(x, z) - yaw);
       const visible = 1 - ease((abs(angle) - 1.8) / 1.1);
-      const score = (visible * min(abs(wrap(angle - focus)), 1.6) * (opponent && d < 25 ? 2 : 1)) / (1 + d * 0.018);
+      const score = recorded ? 1 : (visible * min(abs(wrap(angle - focus)), 1.6) * (opponent && d < 25 ? 2 : 1)) / (1 + d * 0.018);
       if (score > best) {
         best = score;
         look = focus + (limit(angle, 1.46) - focus) * scan;

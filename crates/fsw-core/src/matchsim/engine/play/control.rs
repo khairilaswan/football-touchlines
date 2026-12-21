@@ -25,6 +25,11 @@ impl Engine {
         self.carry = Carry { first: true, incoming, left, wait: self.flight_ms.map_or(0., |ms| DT - ms as f32 * 0.001), ..Default::default() };
     }
 
+    pub(super) fn receiving_on_weaker_side(&self, i: usize) -> bool {
+        let p = &self.agents[i].player;
+        if self.carry.left { p.left_foot < p.right_foot } else { p.right_foot < p.left_foot }
+    }
+
     pub(super) fn carry_exposure(&self, i: usize) -> f32 {
         if self.carry.first {
             return 0.;
@@ -243,6 +248,25 @@ impl Engine {
         // Keep the established forward touch at running pace. Use the
         // close-footwork solve below walking/jogging pace or when the
         // old target would send the ball back against his stride.
+        // A planted carrier can guard the ball with his body. Move it
+        // only if it is exposed on the defender's side, still rolling,
+        // or outside the space he controls. A real turn or sole drag
+        // remains a deliberate move even with little forward speed.
+        if stationary && matches!(control, Shield | Feint) {
+            let lateral = (self.by - a.y) * ux - (self.bx - a.x) * uy;
+            let exposed = control == Shield && lateral * foot < -FOOT_ROOM();
+            if !exposed && self.body().stopped() && dist(self.pos(i), self.ball_pos()) < CONTROL_REACH() {
+                self.carry.control = Some(if control == Shield { Shield } else { Close });
+                return;
+            }
+        }
+        if matches!(control, Shield | Feint) {
+            let dt = DT / MOVEMENT_STEPS as f32;
+            if self.rolls_to_foot(dx, dy, (period / dt).ceil() as usize, dt) {
+                self.carry.control = Some(control);
+                return;
+            }
+        }
         if control == Close && (moving < 1. || dx * a.vx + dy * a.vy < 0.) {
             // A short "look up" waypoint can already be behind his hips
             // while he is still braking. It isn't a request for a drag.
@@ -378,6 +402,29 @@ mod tests {
         e.boot_touch(9, 0.);
         assert_eq!(e.carry.control, Some(Control::Close));
         assert!(e.bvx > 0. && e.bvy < 0.);
+    }
+
+    #[test]
+    fn guard_a_settled_ball_without_repeating_contacts() {
+        for (x, y) in [(35., 21.), (37., 20.)] {
+            let mut e = carrier();
+            (e.agents[12].x, e.agents[12].y) = (x, y);
+            let a = &mut e.agents[9];
+            (a.tx, a.vx, a.tspeed) = (35., 0., 0.);
+            (e.bx, e.by) = (35.14, 19.76);
+            let first = e.ball_pos();
+            for _ in 0..90 {
+                e.roll_control(9, DT / 3., 0.);
+                assert_eq!(e.ball_pos(), first);
+            }
+            assert!(e.moves.is_empty());
+            // Opponent switches to the exposed side. A new touch protects it.
+            e.agents[12].x = 35.;
+            e.agents[12].y = 19.;
+            e.roll_control(9, DT / 3., 0.);
+            assert!(e.bvy > 0.);
+            assert_eq!(e.moves.len(), 1);
+        }
     }
 
     #[test]

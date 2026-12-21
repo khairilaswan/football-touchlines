@@ -163,7 +163,11 @@ export function carryPhase(f: MatchFrame, slot: number, phase: number, rate: num
 // Give a resting ball a quiet guard. Repeated zero-speed possession
 // samples aren't new tricks. Keep a genuine first reception expressive.
 export function touchIntensity(m: MatchMove, speed: number) {
-  if (m.kind !== "carry" || (m.control !== "close" && m.control !== "shield")) return 1;
+  if (m.kind !== "carry") return 1;
+  // Older replays can contain repeated stationary feints. Preserve
+  // moving body feints, real touches, and the first control.
+  if (m.control === "feint" && m.speed === 0) return ease(speed / 1.55);
+  if (m.control !== "close" && m.control !== "shield") return 1;
   // A rolling ball can be faster than a nearly stationary carrier.
   // Only a meaningful redirection calls for a full swing at a standstill.
   return ease(Math.max(speed, (m.speed ?? 0) - 1) / 1.55);

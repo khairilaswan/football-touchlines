@@ -118,6 +118,8 @@ test("cadence steers the correct leg into contact without reversing or skipping 
 test("stationary possession stays quiet, real receptions and straight knock-ons retain their own motion", () => {
   const rest = { ...tap, speed: 0 };
   assert.equal(touchIntensity(rest, 0), 0);
+  assert.equal(touchIntensity({ ...rest, control: "feint" }, 0), 0);
+  assert.equal(touchIntensity({ ...rest, control: "feint" }, 3), 1);
   assert.equal(touchIntensity({ ...rest, kind: "control", control: "cushion" }, 0), 1);
   assert.equal(clipFor(sample([]), { ...tap, control: "sprint" }, 7), "knockOn");
   assert.equal(carryPhase(sample([]), 8, 0.25, 2, 1 / 60), 0.25);

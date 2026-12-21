@@ -833,6 +833,16 @@ crate::knobs! {
     /// Seconds a covering defender can look ahead along a visible run.
     /// The pass flight and his anticipation limit the projection too.
     COVER_FORECAST: f32 = 0.6;
+    /// Speed in m/s below which a ground delivery arrives within running
+    /// pace, giving a nearby defender time to close the receiver.
+    PRESS_SLOW_BALL: f32 = 5.0;
+    /// Metres over which the carrier has an immediate short outlet.
+    PRESS_OUTLET: f32 = 14.0;
+    /// Half-width in metres a defender can screen across a short pass.
+    PRESS_SCREEN: f32 = 1.5;
+    /// Fraction of the goalward axis a receiver faces back along before
+    /// a presser can close on the blind side.
+    PRESS_TURNED: f32 = 0.5;
     /// Minimum separation in metres between a new support spot and
     /// another team-mate already offering a pass in the same space.
     OFFER_SPACE: f32 = 4.0;
@@ -847,8 +857,8 @@ crate::knobs! {
     /// middle by which the centre-backs and holding midfielders slide
     /// across with it, on top of the whole side's shift.
     BUILD_SLIDE: f32 = 0.18;
-    /// Metres a second the ball covers on its way to a team-mate, for how
-    /// long he will have once it reaches him.
+    /// Estimated horizontal speed in m/s for a lofted delivery. Ground
+    /// passes use the rolling model and the team's tempo instead.
     PASS_PACE: f32 = 15.0;
     /// Seconds a receiver takes to bring the ball under control.
     RECEIVE_CONTROL: f32 = 0.6;
@@ -1329,6 +1339,7 @@ struct Engine {
     motion: Vec<u8>,
     condition: Vec<u8>,
     moves: Vec<Move>,
+    scans: Vec<[u32; 3]>,
     periods: Vec<PeriodMark>,
     step: u32,
     subs_used: [u8; 2],
@@ -1408,6 +1419,8 @@ struct Engine {
     /// When the ball carrier received the ball, and whether the pass went backwards.
     received_at: f32,
     received_back: bool,
+    received_weak: bool,
+    received_slow: bool,
     /// The last pass went square across the pitch.
     received_sideways: bool,
     /// The last pass went to a full-back.
@@ -1653,6 +1666,7 @@ impl Engine {
             motion: Vec::new(),
             condition: Vec::new(),
             moves: Vec::new(),
+            scans: Vec::new(),
             periods: Vec::new(),
             step: 0,
             subs_used: [0; 2],
@@ -1694,6 +1708,8 @@ impl Engine {
             runner: [None; 2],
             received_at: -100.0,
             received_back: false,
+            received_weak: false,
+            received_slow: false,
             received_sideways: false,
             received_by_full_back: false,
             plan_active: [Vec::new(), Vec::new()],
@@ -1748,7 +1764,7 @@ impl Engine {
     /// opponent getting there. Holding on is valued the same way, from the
     /// grass ahead of the carrier (`HOLD_DRIFT`). Also return the
     /// time after control available to turn and find another pass.
-    fn receive_drift(&self, team: usize, at: (f32, f32), d: f32) -> (f32, f32) {
+    fn receive_drift(&self, team: usize, at: (f32, f32), arrival: f32) -> (f32, f32) {
         let fwd = if team == 0 { 1.0 } else { -1.0 };
         let ahead = (at.0 + fwd * 16.0, at.1);
         let mut room = 16.0f32;
@@ -1763,7 +1779,7 @@ impl Engine {
                 first = first.min(self.reach_time(o, at, 1.0));
             }
         }
-        let free = (first - d / PASS_PACE() - RECEIVE_CONTROL()).max(0.0);
+        let free = (first - arrival - RECEIVE_CONTROL()).max(0.0);
         ((room - 4.0).min(CARRY_PACE() * free).min(RECEIVE_DRIFT()).max(0.0), free)
     }
 
@@ -2741,7 +2757,6 @@ impl Engine {
         let carrier_yf = self.y_frac(team, p.1);
         let mates = self.on_pitch(team);
         let mut pass_options: Vec<(f32, usize)> = Vec::new();
-        let mid_y = self.width() / 2.0;
         // Weighing a ball first time, each pass is looked at twice: played
         // off the arriving ball now (round 0), and played once he has it
         // under control, with the men closing in meanwhile (round 1). The
@@ -2758,6 +2773,9 @@ impl Engine {
             if d > max_range || d < 4.0 {
                 continue;
             }
+            // Waiting for a first touch costs the receiver time too.
+            let delay = if round == 1 { fl.map_or(0., |f| f.wait) } else { 0. };
+            let arrival = delay + self.pass_time(team, p, target);
             // The chance it arrives, as he reads it.
             let ps = {
                 let real = match (fl, &later) {
@@ -2769,7 +2787,11 @@ impl Engine {
                     _ => self.pass_success(c, m, target).0,
                 };
                 let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
-                let seen = misread(&mut rng, real, 3 + 3 * round, m);
+                // The last scan changes his estimate of the odds, never
+                // the worth of the position after the ball arrives.
+                let odds = self.read_pass(c, m, target, vision, decisions, arrival);
+                let predicted = real * odds / (1. - real + real * odds);
+                let seen = misread(&mut rng, predicted, 3 + 3 * round, m);
                 self.rng = rng;
                 seen
             };
@@ -2781,13 +2803,13 @@ impl Engine {
             let his_shot = if self.agents[m].slot.position == GK { 0.0 } else { self.chance_at(team, target, rec_press_now) * control };
             // With room he carries it on into open grass before he is met:
             // the pass is worth where he will have it then.
-            let (drift, free_time) = self.receive_drift(team, target, d);
+            let (drift, free_time) = self.receive_drift(team, target, arrival);
             let fwd = if team == 0 { 1.0 } else { -1.0 };
             let carried = ((target.0 + fwd * drift).clamp(1.0, self.length() - 1.0), target.1);
             let gain = self.threat(team, carried).max(his_shot) + KEEP_VALUE;
             // Can a team-mate see a better continuation than carrying or
             // shooting? The first ball can still go sideways or backwards.
-            let gain = if !dead && !throw && !is_gk && fl.is_none() {
+            let gain = if !dead && !throw && !is_gk {
                 self.link_value(c, m, target, free_time, gain)
             } else {
                 gain
@@ -2800,38 +2822,17 @@ impl Engine {
                 (1.08 - 0.25 * directness) * b.short * build_short
             };
             let loss = self.threat(1 - team, target) * 1.1 + POSS_WORTH() * own_worth;
-            let backward = if progress < -0.05 { 0.88 } else { 1.0 };
-            let rec_press = self.pressure(m, 3.6).min(1.5);
+            let rec_press = self.pressure_at(team, target, 3.6).min(1.5);
             // Deep in his own half the next pass counts too: a team-mate
             // who gets it with a man on him may lose it before he can play
             // it on, and then the ball is loose near his own goal.
             let own_third = frac < 0.33 && self.to_frac(team, target.0) < 0.33;
             let kept = if own_third { ps * (1.0 - NEXT_PASS_LOSS() * rec_press) } else { ps };
-            let mut u = (kept * gain - (1.0 - kept) * loss) * style * backward;
+            // Direction and third-man runs already change the reception
+            // spot, lane, next action and loss cost. A square ball across
+            // goal faces the same defender race as any other delivery.
+            let mut u = (kept * gain - (1.0 - kept) * loss) * style;
             if u > 0.0 {
-                // Football IQ: avoid hospital passes across your own box, and
-                // reward clean progressive outlets when building from the
-                // back. A marked receiver is already counted: in the chance
-                // the pass arrives, in what he can do with it once he has
-                // controlled it with men closing in, and, in his own third,
-                // in `kept`.
-
-                let target_frac = self.to_frac(team, target.0);
-                // Penalize dangerous square balls across your own penalty area when opponents lurk nearby.
-                if frac < 0.25 && target_frac < 0.22 && (target.1 - p.1).abs() > 9.0 && (p.1 - mid_y) * (target.1 - mid_y) <= 0.0 {
-                    let mid_pt = ((p.0 + target.0) * 0.5, (p.1 + target.1) * 0.5);
-                    let lurk = self.on_pitch(1 - team).into_iter().any(|o| dist(self.pos(o), mid_pt) < 8.5);
-                    if lurk {
-                        u *= 0.42;
-                    }
-                }
-                // Encourage moving the ball forward cleanly out of the back instead of sterile back-pass ping-pong.
-                if frac < 0.38 && progress > 0.06 && rec_press < 0.45 && ps > 0.72 {
-                    u *= 1.16;
-                } else if frac < 0.35 && closing < 0.35 && progress < -0.02 && !is_gk {
-                    u *= 0.84;
-                }
-
                 // How much he favours the sure ball beyond its worth comes
                 // from the side's mentality, the score and his nerve.
                 u *= ps.powf(caution);
@@ -2871,9 +2872,6 @@ impl Engine {
                 if long && self.beh(m).hold_up {
                     u *= 1.1;
                 }
-                if self.just_won(team) && instr.on_win == OnWin::Counter && progress > 0.1 {
-                    u *= 1.2;
-                }
                 // Switches of play across the pitch.
                 let across = (yf - carrier_yf).abs();
                 if across > 0.45 && d > 25.0 {
@@ -2907,10 +2905,6 @@ impl Engine {
                 // Balls in behind for runners.
                 if progress > 0.1 && tf > self.offside_line(team) - 0.05 {
                     u *= b.through;
-                }
-                // The third man arriving.
-                if self.runner[team].is_some_and(|(r, until)| r == m && self.clock < until) {
-                    u *= 1.3;
                 }
                 // Pull-backs from the byline to the edge of the box.
                 let d_target_goal = dist(target, goal);
@@ -2948,7 +2942,7 @@ impl Engine {
                 u *= 1.0 + imprint_pass.clamp(-0.25, 0.35);
             }
             if u > 0.0 {
-                u *= self.read_pass(c, m, target, vision, decisions) * self.pds_behavior(c).pass_mult;
+                u *= self.pds_behavior(c).pass_mult;
             }
             if round == 1 {
                 wait_best = wait_best.max(u);
@@ -3102,8 +3096,7 @@ impl Engine {
                 } else if clear_ahead >= 9.5 && frac > 0.3 {
                     // Acres of open space ahead: encourage attacking carriers to drive into it.
                     let space_boost = 1.0 + 0.28 * ((clear_ahead - 8.5) / 7.5).clamp(0.0, 1.0);
-                    let counter_boost = if self.just_won(team) { 1.12 } else { 1.0 };
-                    u *= space_boost * counter_boost;
+                    u *= space_boost;
                 }
                 match instr.dribbling {
                     Amount::More => u *= 1.25,
@@ -3341,12 +3334,16 @@ impl Engine {
     /// opposition shows him onto it and someone is close enough to do it.
     /// A dead ball he sets for his good foot.
     pub(super) fn weak_share(&self, c: usize) -> f32 {
+        self.weak_share_at(c, self.pos(c))
+    }
+
+    fn weak_share_at(&self, c: usize, at: (f32, f32)) -> f32 {
         if self.dead_ball {
             return 0.0;
         }
-        let mut w = WEAK_BASE() + WEAK_PRESSED() * self.pressure(c, 3.0).min(1.0);
+        let mut w = WEAK_BASE() + WEAK_PRESSED() * self.pressure_at(self.agents[c].team, at, 3.0).min(1.0);
         if let Some(o) = self.opp_order(c) {
-            if o.show != ShowFoot::Default && self.pressure(c, 5.0) >= 0.2 {
+            if o.show != ShowFoot::Default && self.pressure_at(self.agents[c].team, at, 5.0) >= 0.2 {
                 let pl = &self.agents[c].player;
                 let left_weak = pl.foot(true) < pl.foot(false);
                 let onto_weak = match o.show {
@@ -3370,13 +3367,17 @@ impl Engine {
     /// The spread a player expects on his next kick from his feet: what he
     /// weighs when he decides.
     pub(super) fn foot_cost(&self, c: usize) -> f32 {
+        self.foot_cost_at(c, self.pos(c))
+    }
+
+    fn foot_cost_at(&self, c: usize, at: (f32, f32)) -> f32 {
         let pl = &self.agents[c].player;
         if pl.left_foot == 0 && pl.right_foot == 0 {
             // Feet unknown (an old save): a typical player.
             return 1.0;
         }
         let (l, r) = (pl.foot(true), pl.foot(false));
-        let w = self.weak_share(c);
+        let w = self.weak_share_at(c, at);
         (1.0 - w) * Self::foot_error(l.max(r)) + w * Self::foot_error(l.min(r))
     }
 
@@ -3487,7 +3488,7 @@ impl Engine {
     fn pass_miss_from(&self, c: usize, from: (f32, f32), d: f32, lofted: bool) -> f32 {
         let passing = self.attr(c, |a| if self.agents[c].slot.position == GK { a.kicking } else { a.passing });
         let pressure = self.pressure_at(self.agents[c].team, from, 2.5);
-        let foot = self.foot_cost(c);
+        let foot = self.foot_cost_at(c, from);
         if lofted {
             (d / 60.0).powf(1.6) * (1.1 - 0.8 * passing) * foot + 0.05 * pressure
         } else {
@@ -3509,12 +3510,7 @@ impl Engine {
         let mut worst: (f32, Option<usize>) = (0.0, None);
         // A ground pass is cut out by anyone who can get to its line before
         // the ball does; a lofted one only where it comes down.
-        let lane_blocked = d > 14.0
-            && self.on_pitch(1 - team).into_iter().any(|o| {
-                let (lane, t) = segment_distance(self.pos(o), from, target);
-                lane < 1.1 && t > 0.1 && t < 0.8
-            });
-        let lofted = long || d > 28.0 || lane_blocked || self.throw;
+        let lofted = self.pass_lofted(team, from, target);
         let miss = self.pass_miss_from(c, from, d, lofted) + self.weather_pass_penalty(long);
         let mut keep = 1.0 - miss.clamp(0.01, 0.8);
         // A ball into space has to be weighted for the runner to reach it.
@@ -6021,6 +6017,7 @@ impl Engine {
                 motion: std::mem::take(&mut self.motion),
                 condition: std::mem::take(&mut self.condition),
                 moves: std::mem::take(&mut self.moves),
+                scans: std::mem::take(&mut self.scans),
                 slot_players,
             })
         } else {
@@ -6572,6 +6569,8 @@ pub struct LiveChunk {
     pub condition: Vec<u8>,
     #[serde(default)]
     pub moves: Vec<Move>,
+    #[serde(default)]
+    pub scans: Vec<[u32; 3]>,
     /// Index of the first new frame.
     pub first_frame: u32,
     pub events: Vec<MatchEvent>,
@@ -6757,8 +6756,10 @@ impl LiveMatch {
         let start = self.e.moves.partition_point(|m| m.frame < first_frame);
         let end = self.e.moves.partition_point(|m| m.frame < self.e.ball_state.len() as u32);
         let moves = self.e.moves[start..end].to_vec();
+        let from_scan = self.e.scans.partition_point(|s| s[0] < first_frame);
+        let scans = self.e.scans[from_scan..].to_vec();
         LiveChunk {
-            frames, fine, ball_state, motion, condition, moves, first_frame, events, notes, periods,
+            frames, fine, ball_state, motion, condition, moves, scans, first_frame, events, notes, periods,
             snapshot: self.snapshot(), at_break, incident, finished: self.finished, shapes,
         }
     }
@@ -7528,6 +7529,7 @@ mod tests {
             let mut frames = Vec::new();
             let mut fine = Vec::new();
             let mut states = Vec::new();
+            let mut scans = Vec::new();
             let mut motion = Vec::new();
             let mut condition = Vec::new();
             let mut moves = Vec::new();
@@ -7544,6 +7546,7 @@ mod tests {
                 condition.extend(chunk.condition);
                 assert_eq!(condition.len(), presentation::condition_bytes(states.len()));
                 moves.extend(chunk.moves);
+                scans.extend(chunk.scans);
                 frames.extend(chunk.frames);
                 breaks += usize::from(chunk.at_break);
             }
@@ -7569,6 +7572,8 @@ mod tests {
             assert!(condition.chunks_exact(2).any(|c| c[0] < 99 && c[1] < 90));
             assert!(moves.iter().filter(|m| m.left.is_some() || m.kind == MoveKind::KeeperTouch).all(|m| m.contact.is_some()));
             assert_eq!(replay.moves, moves);
+            assert!(!scans.is_empty());
+            assert_eq!(replay.scans, scans);
             assert!(states.iter().all(|s| match s & 3 {
                 0 => (1..=22).contains(&(s >> 3)) && ((s >> 3) - 1) / 11 == ((s >> 2) & 1),
                 _ => s >> 3 == 0,
