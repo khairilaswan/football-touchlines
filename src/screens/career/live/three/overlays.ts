@@ -64,6 +64,7 @@ export function drawOverlays(
   options: ViewOptions,
   people: Map<Id, MatchPlayer>,
   colours: string[],
+  excludeSlot?: number | null,
 ) {
   const { width, height, names, side, offside, offsideView, tactics, focus } = options;
   const { coords, slots, W, L, bm, bym, carrierIdx, at, fx, fy, f0, fps } = f;
@@ -190,7 +191,7 @@ export function drawOverlays(
   const labels: { x: number; y: number }[] = [];
   for (let index = -1; index < 22; index++) {
     const i = index === -1 ? carrierIdx : index;
-    if (i < 0 || (index >= 0 && i === carrierIdx)) continue;
+    if (i < 0 || (index >= 0 && i === carrierIdx) || (excludeSlot != null && i === excludeSlot)) continue;
     const p = coords[i];
     if (!p) continue;
     const [x, y] = project(p.xm, p.ym, 0.95);

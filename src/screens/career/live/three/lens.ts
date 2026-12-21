@@ -328,6 +328,10 @@ export function broadcastLens(
         previous = undefined;
         pixel.set(1 / width, 1 / height);
       }
+      if (shared.clip.value.x !== camera.near || shared.clip.value.y !== camera.far) {
+        shared.clip.value.set(camera.near, camera.far);
+        previous = undefined;
+      }
       uniforms.focus.value = focus;
       uniforms.aperture.value = (apertureFor(mode) * height) / 720;
       const temporal = history.length > 0;

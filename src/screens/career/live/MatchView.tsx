@@ -101,6 +101,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     ctrl.lookDeltaX = 0;
     ctrl.lookDeltaY = 0;
     ctrl.zoomDelta = 0;
+    ctrl.isLooking = false;
     if (document.pointerLockElement && interactiveKind !== "manager" && interactiveKind !== "drone") {
       document.exitPointerLock?.();
     }
@@ -138,6 +139,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.altKey) return;
       if (isTypingTarget(e.target)) return;
+      if (document.querySelector(".modal-backdrop")) return;
 
       // Cycle cameras with C
       if (e.code === "KeyC" && !e.ctrlKey && !e.repeat) {
@@ -167,7 +169,10 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
         ) {
           keys.add(e.code);
           syncAxes();
-          if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
+          if (e.code === "Space" || e.code.startsWith("Arrow")) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
           scheduleRedraw();
           return;
         }
@@ -211,6 +216,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
       keys.clear();
       syncAxes();
       dragging = false;
+      ctrl.isLooking = false;
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -218,6 +224,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
       const t = e.target as HTMLElement | null;
       if (t && t.closest("button, select, input, a, .match-cam-hud, .replay-badge")) return;
       dragging = true;
+      ctrl.isLooking = true;
       lastX = e.clientX;
       lastY = e.clientY;
       dragDist = 0;
@@ -245,11 +252,12 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     const onPointerUp = () => {
       if (!dragging) return;
       dragging = false;
+      ctrl.isLooking = Boolean(stageEl && document.pointerLockElement === stageEl);
       if (dragDist > 4) suppressNextClick = true;
     };
 
     const onClickCapture = (e: MouseEvent) => {
-      if (suppressNextClick) {
+      if (suppressNextClick || (stageEl && document.pointerLockElement === stageEl)) {
         suppressNextClick = false;
         e.stopPropagation();
         e.preventDefault();
@@ -266,7 +274,9 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     };
 
     const onPointerLockChange = () => {
-      setPointerLocked(Boolean(stageEl && document.pointerLockElement === stageEl));
+      const locked = Boolean(stageEl && document.pointerLockElement === stageEl);
+      setPointerLocked(locked);
+      ctrl.isLooking = locked || dragging;
     };
 
     // Keep interactive movement & helicopter orbit responsive even when the match is paused,
@@ -307,7 +317,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
       rafId = requestAnimationFrame(tick);
     }
 
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
     window.addEventListener("pointermove", onPointerMove);
@@ -320,7 +330,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     return () => {
       cancelAnimationFrame(rafId);
       window.clearTimeout(timerId);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("pointermove", onPointerMove);
@@ -330,15 +340,22 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
       stageEl?.removeEventListener("click", onClickCapture, true);
       stageEl?.removeEventListener("wheel", onWheel);
     };
-  }, [enabled, interactiveKind, mode, redraw]);
+  }, [enabled, interactiveKind, mode, redraw, expanded, engine]);
 
   const requestLock = useCallback(() => {
     const stageEl = host.current?.parentElement;
     if (!stageEl) return;
-    if (document.pointerLockElement === stageEl) {
-      document.exitPointerLock?.();
-    } else {
-      stageEl.requestPointerLock?.();
+    try {
+      if (document.pointerLockElement === stageEl) {
+        document.exitPointerLock?.();
+      } else {
+        const res = stageEl.requestPointerLock?.() as unknown;
+        if (res && typeof (res as Promise<unknown>).catch === "function") {
+          (res as Promise<unknown>).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore environments where Pointer Lock is disallowed
     }
   }, []);
 

@@ -132,6 +132,7 @@ export interface CameraControlInput {
   resetToken: number;
   autoTrackBall: boolean;
   playerSlotOffset: number | null;
+  isLooking: boolean;
 }
 
 export function createCameraControlInput(): CameraControlInput {
@@ -146,6 +147,7 @@ export function createCameraControlInput(): CameraControlInput {
     resetToken: 0,
     autoTrackBall: false,
     playerSlotOffset: null,
+    isLooking: false,
   };
 }
 
@@ -257,8 +259,8 @@ export function stepManagerRig(
     const vx = (sinY * f + cosY * r) * speed;
     const vz = (-cosY * f + sinY * r) * speed;
     state.x = clamp(state.x + vx * stepDt, 2.5, L - 2.5);
-    // Stay on the sideline apron between touchline (W + 0.35) and front of dugout/stands (W + 6.4)
-    state.z = clamp(state.z + vz * stepDt, W + 0.35, W + 6.4);
+    // Stay on the touchline apron clear of dugout shelters (W + 3.64) and perimeter boards (W + 5.45)
+    state.z = clamp(state.z + vz * stepDt, W + 0.45, W + 3.55);
     state.bobPhase += stepDt * (input.sprint ? 11.5 : 8.2);
   } else {
     state.bobPhase += stepDt * 1.4;
@@ -419,9 +421,11 @@ export function selectDynamicLiveAngle(
     return commit(state, nearEnd < 24 ? "goalNet" : "dugout", time);
   }
 
-  // Keep current open-play cut for at least 3.6 seconds unless returning from a special angle
+  // Release set-piece angles immediately once play clears out of the attacking/defending third
+  const staleSetPieceAngle = (state.angle === "cornerJib" || state.angle === "goalNet") && actors.setPiece == null && nearEnd > 28;
+  // Keep current open-play cut for at least 3.6 seconds unless returning from a special or cleared set-piece angle
   const minHold = state.angle === "broadcast" ? 4.2 : 3.6;
-  if (held < minHold && state.angle !== "dugout" && state.angle !== "crowd" && state.angle !== "portrait") {
+  if (!staleSetPieceAngle && held < minHold && state.angle !== "dugout" && state.angle !== "crowd" && state.angle !== "portrait") {
     return state.angle;
   }
 

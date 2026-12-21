@@ -107,7 +107,7 @@ test("Manager POV responds to WASD, Shift, mouse look, scroll zoom, auto-track, 
   }
   assert.ok(Math.abs(state.x - startX) > 1.5, "manager walks along sideline");
   assert.ok(state.x >= 2.5 && state.x <= L - 2.5);
-  assert.ok(state.z >= W + 0.35 && state.z <= W + 6.4);
+  assert.ok(state.z >= W + 0.45 && state.z <= W + 3.55);
 
   // Reset snaps manager back to technical area
   ctrl.right = 0;
@@ -179,6 +179,19 @@ test("Dynamic TV live director cuts on set pieces, breakaways, and respects hold
   assert.equal(
     selectDynamicLiveAngle(state, baseFrame, pulse, { setPiece: "corner", recentCardEv: undefined }, 2, true),
     "cornerJib",
+  );
+
+  // When corner is cleared into midfield right away, cornerJib releases immediately without waiting 3.6s
+  assert.equal(
+    selectDynamicLiveAngle(
+      state,
+      { ...baseFrame, bm: 52.5, viewFrame: 105 },
+      pulse,
+      { setPiece: null, recentCardEv: undefined },
+      6,
+      true,
+    ),
+    "broadcast",
   );
 
   // Penalty cuts to goalNet

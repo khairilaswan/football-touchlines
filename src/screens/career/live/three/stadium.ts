@@ -182,8 +182,8 @@ function cameraOperator(camera: T.PerspectiveCamera) {
       if (Math.abs(ctrl.lookDeltaX) > 1e-6 || Math.abs(ctrl.lookDeltaY) > 1e-6) {
         playerPovState.glanceYaw = clamp(playerPovState.glanceYaw + ctrl.lookDeltaX * 0.0038, -1.35, 1.35);
         playerPovState.glancePitch = clamp(playerPovState.glancePitch - ctrl.lookDeltaY * 0.0032, -0.55, 0.55);
-      } else {
-        // Gently ease glance pitch back toward level when not dragging
+      } else if (!ctrl.isLooking) {
+        // Gently ease glance back toward forward only after user releases mouse drag
         playerPovState.glanceYaw *= Math.exp(-realDt * 1.4);
         playerPovState.glancePitch += (-0.05 - playerPovState.glancePitch) * (1 - Math.exp(-realDt * 1.8));
       }
@@ -283,8 +283,9 @@ function cameraOperator(camera: T.PerspectiveCamera) {
       focusDist = distance;
     } else if (mode === "fanPov") {
       const sway = Math.sin(wallTime * 1.9) * 0.06;
-      const seatX = -15.2;
-      const seatY = 5.4 + Math.sin(wallTime * 3.1) * 0.04;
+      // Row 5 of lower end terrace: inside even the smallest 7-row grounds and well above front railing
+      const seatX = -13.0;
+      const seatY = 4.55 + Math.sin(wallTime * 3.1) * 0.04;
       const seatZ = W * 0.36 + sway;
       camera.position.set(seatX, seatY, seatZ);
       camera.lookAt(x, Math.max(0.8, y), z);
@@ -365,10 +366,11 @@ function cameraOperator(camera: T.PerspectiveCamera) {
       vertical = 2 * Math.atan(span / (2 * distance * clamp(aspect, 1.16, 2.12)));
       focusDist = distance;
     } else if (mode === "coOp") {
-      camera.position.set(x * 0.46 + L * 0.27, 29.5, Math.min(W + 28, z * 0.28 + W + 19));
+      // Stay cleanly in front of the near-stand roof lip (W + 10) across every stadium capacity
+      camera.position.set(x * 0.46 + L * 0.27, 26, Math.min(W + 9.5, z * 0.25 + W + 8.5));
       camera.lookAt(x * 0.76 + L * 0.12, 0.7, z * 0.65 + W * 0.175);
       const distance = camera.position.distanceTo(target);
-      vertical = 2 * Math.atan(62 / (2 * distance * clamp(aspect, 1.16, 2.12)));
+      vertical = 2 * Math.atan(60 / (2 * distance * clamp(aspect, 1.16, 2.12)));
       focusDist = distance;
     } else if (mode === "reverseBroadcast") {
       camera.position.set(x * 0.63 + L * 0.185, 15.2, Math.max(-7, z - 39));
@@ -566,7 +568,7 @@ export async function createStadium(
   const attendance = "fixture" in match ? match.fixture?.result : match;
   const weather = String(match.weather).toLowerCase();
   const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(36, 1, 0.15, 365);
+    camera = new T.PerspectiveCamera(36, 1, 0.15, 420);
   const renderer = new T.WebGLRenderer({ antialias: false, powerPreference: quality === "low" ? "low-power" : "high-performance" });
   const canvas = renderer.domElement;
   canvas.dataset.quality = quality;
@@ -819,7 +821,7 @@ export async function createStadium(
           delete canvas.dataset.manager;
         }
         if (special) ctx.clearRect(0, 0, width, height);
-        const hits = special ? [] : drawOverlays(ctx, camera, f, actors, opts, people, colours);
+        const hits = special ? [] : drawOverlays(ctx, camera, f, actors, opts, people, colours, op?.hidden.hidePlayerSlot);
         if (mode === "director") drawBroadcast(ctx, f, pulse, opts, [home, away], people, colours, match.stadium, angle);
         return hits;
       } catch (error) {
