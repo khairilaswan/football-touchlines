@@ -9,16 +9,16 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number) {
   const rng = randomStream(plan.seed),
     side = plan.side;
   const map = texture(512, 512, (g) => {
-    g.fillStyle = "#74894f";
+    g.fillStyle = "#6f8d56";
     g.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 45000; i++) {
       const size = i < 500 ? 28 : 2;
-      g.fillStyle = rng() < 0.5 ? "#3745211d" : "#d1bd6b20";
+      g.fillStyle = rng() < 0.5 ? "#37452114" : "#d1bd6b12";
       g.fillRect(rng() * 512, rng() * 512, size, size);
     }
   });
   map.wrapS = map.wrapT = T.RepeatWrapping;
-  map.repeat.set(18, 18);
+  map.repeat.set(47, 47);
   const land = new T.PlaneGeometry(1800, 1800, 100, 100);
   land.rotateX(-Math.PI / 2);
   const v = land.attributes.position;
@@ -40,29 +40,33 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number) {
   function tree(x: number, z: number, r = 2.2 + rng() * 2.6) {
     const t = 2.3 + r * 0.98;
     trunks.box(x, t * 0.44, z, 0.42, t * 0.88, 0.42, 0x584736);
-    const c = new T.Color().setHSL(0.192 + rng() * 0.085, 0.29 + rng() * 0.19, 0.19 + rng() * 0.14);
+    const c = new T.Color().setHSL(0.2 + rng() * 0.08, 0.36 + rng() * 0.2, 0.12 + rng() * 0.11);
     leaves.push({ x, y: t, z, r, c });
-    for (let i = 0; i < (detail ? 4 : 0); i++) {
+    for (let i = 0; i < 4; i++) {
       const a = rng() * Math.PI * 2;
-      leaves.push({
-        x: x + Math.cos(a) * r * 0.61,
-        z: z + Math.sin(a) * r * 0.61,
-        y: t + (rng() - 0.42) * r,
-        r: r * 0.62,
-        c: c.clone().multiplyScalar(0.85 + rng() * 0.45),
-      });
+      const y = t + (rng() - 0.42) * r,
+        light = 0.85 + rng() * 0.45;
+      if (detail)
+        leaves.push({
+          x: x + Math.cos(a) * r * 0.61,
+          z: z + Math.sin(a) * r * 0.61,
+          y,
+          r: r * 0.62,
+          c: c.clone().multiplyScalar(light),
+        });
     }
   }
   // Kerbs, a central boulevard and a perimeter road with lane markings.
   for (const x of [-210, 0, 210]) {
-    b(x, -0.06, 0, 13, 0.17, 630, trim);
-    b(x, 0.01, 0, 9, 0.08, 630, asphalt);
-    for (let z = -310; z < 312; z += 8) b(x, 0.057, z, 0.16, 0.02, 3, pale);
+    b(x, -0.06, 0, 13, 0.17, 560, trim);
+    b(x, 0.01, 0, 9, 0.08, 560, asphalt);
+    for (let z = -276; z < 276; z += 8) b(x, 0.057, z, 0.16, 0.02, 3, pale);
   }
+  for (const z of [-280, 280]) b(0, 0.016, z, 429, 0.08, 9, asphalt);
   for (const z of [-111, 115]) {
-    b(0, 0.03, z, 700, 0.09, 13, trim);
-    b(0, 0.068, z, 700, 0.076, 9, asphalt);
-    for (let x = -345; x < 345; x += 8) b(x, 0.112, z, 3, 0.02, 0.14, pale);
+    b(0, 0.03, z, 567, 0.09, 13, trim);
+    b(0, 0.068, z, 567, 0.076, 9, asphalt);
+    for (let x = -279; x < 279; x += 8) b(x, 0.112, z, 3, 0.02, 0.14, pale);
     for (let i = -4; i <= 4; i++) b(i, 0.113, z + 3, 0.47, 0.025, 2.4, pale);
   }
   b(-side * 103, 0.013, 36, 190, 0.072, 132, 0xbab8ad);
@@ -111,10 +115,24 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number) {
       if (Math.abs(z - 53) > 6) tree(e * 9, z, 2.5);
     }
   }
+  // Paths and verge planting between the training lawns and pavilions.
+  for (const z of [-6, 43]) {
+    for (let i = 18; i < 189; i += 6) {
+      if (plan.lots.some((p) => Math.abs(p.x - side * i) < 4 && p.x * side > 0)) continue;
+      b(side * i, 0.49, z, 5.85, 1.04, 1.35, 0x465f37);
+    }
+  }
+  for (const z of [-200, -167, -129, 129, 166, 201]) {
+    b(0, 0.01, z, 415, 0.07, 6.5, asphalt);
+  }
+  for (const x of [-280, 280]) {
+    b(x, 0.015, 0, 7, 0.08, 225, asphalt);
+    for (let i = -100; i <= 100; i += 14) tree(x - 12, i);
+  }
   // Houses show the scale of the ground and break up the horizon.
   for (const end of [-1, 1]) {
     for (let row = 0; row < 3; row++) {
-      for (let i = -16; i <= 16; i++) {
+      for (let i = -13; i <= 13; i++) {
         if (Math.abs(i) < 1) continue;
         const x = i * 15,
           z = end * (146 + row * 35);
@@ -125,6 +143,9 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number) {
         const wall = rng() < 0.5 ? 0xbc9179 : 0xcfbca0;
         const roof = rng() < 0.5 ? 0x665953 : 0x58606a;
         b(x, 3.5, z, 13, 7, 10, wall);
+        b(x, 0.4, z + end * 7, 14.9, 0.8, 0.55, 0x476040);
+        b(x, 1.26, z - end * 5, 1.35, 2.52, 0.25, steel);
+        for (const j of [-1, 1]) b(x + j * 3.7, 1.6, z - end * 5, 2.66, 1.71, 0.28, glass);
         for (const k of [-1, 1]) {
           b(x, 8.19, z + 2.65 * k, 13.65, 0.32, 6.02, roof, 0, 0, 0.46 * k);
           for (let n = -2; n <= 2; n++) b(x + n * 2.5, 4.92, z + 5 * k, 1.25, 1.67, 0.12, glass);
@@ -137,10 +158,32 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number) {
   }
   town.finish(scene);
   trunks.finish(scene);
-  const canopy = new T.InstancedMesh(new T.DodecahedronGeometry(1, detail > 1 ? 1 : 0), new T.MeshLambertMaterial(), leaves.length);
+  // A shared irregular crown with a broken silhouette and dappled leaf clusters.
+  const crown = new T.IcosahedronGeometry(1, detail > 0 ? 1 : 0);
+  const vertices = crown.attributes.position;
+  for (let i = 0; i < vertices.count; i++) {
+    const x = vertices.getX(i),
+      y = vertices.getY(i),
+      z = vertices.getZ(i);
+    const r = 1 + 0.13 * Math.sin(x * 7 + z * 17 + y * 33);
+    vertices.setXYZ(i, x * r, y * r, z * r);
+  }
+  const foliage = texture(256, 256, (g) => {
+    g.fillStyle = "#a6a6a6";
+    g.fillRect(0, 0, 256, 256);
+    for (let n = 0; n < 2500; n++) {
+      g.fillStyle = rng() > 0.48 ? "#ffffff88" : "#41414188";
+      g.beginPath();
+      g.arc(rng() * 256, rng() * 256, 1 + rng() * 5, 0, Math.PI * 2);
+      g.fill();
+    }
+  });
+  foliage.wrapS = foliage.wrapT = T.RepeatWrapping;
+  foliage.repeat.set(2, 1);
+  const canopy = new T.InstancedMesh(crown, new T.MeshLambertMaterial({ map: foliage }), leaves.length);
   leaves.forEach(({ x, y, z, r, c }, i) => {
     canopy.setMatrixAt(i, new T.Matrix4().makeScale(r, r * 1.15, r * 0.95).setPosition(x, y, z));
-    canopy.setColorAt(i, c);
+    canopy.setColorAt(i, c.clone().multiplyScalar(2.35));
   });
   canopy.castShadow = canopy.receiveShadow = true;
   scene.add(canopy);

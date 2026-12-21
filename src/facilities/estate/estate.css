@@ -1,0 +1,63 @@
+.estate { display: grid; gap: 12px; min-width: 0; }
+.estate-wide { position: fixed; inset: 0; z-index: 950; background: var(--bg); padding: 18px; overflow: auto; grid-template-rows: auto 1fr auto; }
+.estate-bar, .estate-foot, .estate-nav, .estate-switch, .estate-rail-head, .estate-tools { display: flex; align-items: center; gap: 6px; }
+.estate-bar { flex-wrap: wrap; }
+.estate-title { margin-right: auto; }
+.estate-title h2 { font-size: 23px; margin: 0; letter-spacing: -.03em; }
+.estate-wide.estate-fallback { grid-template-rows: auto auto 1fr auto; }
+.estate-body { display: grid; grid-template-columns: minmax(0,1fr) 260px; height: clamp(490px, calc(100dvh - 252px), 850px); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.estate-wide .estate-body { height: auto; min-height: 480px; }
+.estate-rail { min-height: 0; overflow-y: auto; padding: 10px; border-left: 1px solid var(--border); }
+.estate-rail-head { justify-content: space-between; margin: 6px 9px 10px; font-size: 14px; }
+.estate-rail-head span, .estate-foot, .estate-row small { font-size: 11px; color: var(--muted); font-weight: 500; }
+.estate-foot { justify-content: space-between; flex-wrap: wrap; }
+.estate button:is(.estate-row,.estate-pin,.estate-expand), .estate-switch button,.estate-nav button,.estate-tools button {
+  color: inherit; background: transparent; border: 1px solid transparent; box-shadow: none; font-size: 12px; min-height: 0; line-height: 1.35; padding: 7px 10px; border-radius: 6px; text-transform: none;
+}
+.estate .estate-row { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; }
+.estate-row small { margin-left: auto; white-space: nowrap; }
+.estate-switch { background: var(--surface-2); border-radius: 8px; padding: 3px; }
+.estate .estate-expand, .estate-switch button[aria-pressed="true"] { color: var(--text); background: var(--surface); border: 1px solid var(--border); }
+.estate .estate-row:hover, .estate-nav button:hover, .estate .estate-expand:hover { background: var(--surface-2); color: var(--accent); }
+.estate-dot { display:inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: 50%; font-size: 10px; font-weight: 750; font-variant-numeric: tabular-nums; background: var(--surface-2); color: var(--text); }
+.estate .estate-dot.alert { background: #b8392e; color: white; }
+.estate .estate-dot.work { background: #ffbf4a; color: #221e11; }
+.estate .estate-dot.pending { background: #5572bb; color: white; }
+.estate .estate-dot.empty { color: #eee; background: #59696e; border: 1px dashed #ddd; }
+.estate-stage { position: relative; display: grid; place-items: center; overflow: hidden; background: #112f34; container-type: size; }
+.estate-paper { position: relative; width: min(100cqw, 170cqh); aspect-ratio: 442 / 260; }
+.estate-plan { width: 100%; display: block; }
+.estate-plan > g { cursor: pointer; }
+.estate-plan > g:hover rect { fill: #627e79; }
+.estate-orbit, .estate-surface, .estate-markers { position: absolute; inset: 0; overflow: hidden; }
+.estate-orbit canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.estate-orbit canvas:active { cursor: grabbing; }
+.estate-markers { pointer-events: none; }
+.estate-markers.estate-hide, .estate-pin[hidden] { display: none; }
+.estate .estate-markers .estate-pin { pointer-events: auto; position: absolute; transform: translate(-50%,-50%); padding: 0; border: none; border-radius: 50%; box-shadow: 0 2px 7px #00141e77; }
+.estate-pin .estate-dot { width: 26px; height: 26px; background: #0c202be8; color: white; border: 1.5px solid #ffffffd9; }
+.estate-pin.chosen .estate-dot, .estate-pin:hover .estate-dot { background: #dcff64; color: #14201f; }
+.estate-pin:is(:hover,:focus-visible,.chosen) { z-index: 2; }
+.estate-caption { position: absolute; bottom: 115%; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 11px; border-radius: 5px; background: #0c202bf5; color: #fff; padding: 4px 8px; display: none; }
+.estate-pin:is(:hover,:focus-visible,.chosen) .estate-caption { display: block; }
+.estate-tools { position: absolute; bottom: 13px; left: 50%; transform: translateX(-50%); background: #0c202bf2; box-shadow: 0 4px 16px #11273442; padding: 5px; border-radius: 10px; color: #fff; gap: 2px; }
+.estate-tools button { font-size: 18px; padding: 0; min-width: 32px; height: 32px; display: flex; justify-content: center; align-items: center; }
+.estate-tools button:last-child { font-size: 12px; padding-inline: 8px; gap: 4px; }
+.estate-tools button[aria-pressed=true] { color: #dcff64; }
+.estate-tools button:hover { background: #ffffff25; }
+.estate-nav button:first-child { margin-right: auto; color: var(--accent); }
+.estate-nav button:not(:first-child) { font-size: 19px; }
+.estate-detail { display: grid; gap: 10px; }
+.estate-detail p { margin: 0; overflow-wrap: anywhere; }
+.estate-detail > p { padding: 0 8px; font-size: 12px; }
+.estate-detail .fac-metrics { grid-template-columns: 1fr; }
+.estate-detail .fac-asset { padding: 10px 10px 0; }
+.estate-detail .fac-asset-details { margin-inline: -10px; }
+@media(max-width: 1040px) {
+ .estate-body { grid-template-columns: minmax(0,1fr) 224px; }
+ .estate .estate-rail .estate-row { padding-inline: 3px; gap: 5px; }
+}
+@media(max-width: 780px) {
+ .estate-body,.estate-wide .estate-body { grid-template-columns: 1fr; grid-template-rows: minmax(345px,55vh) auto; height: auto; overflow: visible; }
+ .estate-rail { max-height: 350px; }
+}
