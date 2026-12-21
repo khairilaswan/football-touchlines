@@ -48,6 +48,12 @@ export interface Timed {
   done: string;
 }
 export interface Estate {
+  bowl?: import("./stadium").BowlView;
+  limit:number;
+  unit:number;
+  available:number;
+  matchday:boolean;
+  history:import("./stadium").Snapshot[];
   club_id: number;
   today: string;
   rules: {
@@ -62,7 +68,7 @@ export interface Estate {
     limit: number;
   };
   state: { layout: Layout; revision: number; works: ({ layout: Layout; cost: number } & Timed) | null };
-  request: { layout: Layout; cost: number; id: number; proposed: string; meeting: number | null } | null;
+  request: { stadium?: import("./stadium").StandPlan; layout: Layout; cost: number; id: number; proposed: string; meeting: number | null } | null;
 }
 export type Tool = { kind: "move"; facility: Facility } | { kind: "place"; feature: Feature; length: number };
 export function poseEqual(a: Pose, b: Pose) {

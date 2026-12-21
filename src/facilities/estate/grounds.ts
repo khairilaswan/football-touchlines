@@ -1,6 +1,8 @@
 import * as T from "three";
 import { grass } from "../../screens/career/live/three/pitch";
 import { Structure, weathered, pale, trim, steel, glass } from "./architecture";
+import { buildStands } from "../../screens/career/live/three/stands";
+import type { Budget } from "../../screens/career/live/three/quality";
 import type { Plan, Plot } from "./plan";
 
 export function field(s: Structure, p: Plot, plan: Plan, resolution: number) {
@@ -42,7 +44,7 @@ export function field(s: Structure, p: Plot, plan: Plan, resolution: number) {
       b(e * 12, 1, w / 2 + 3, 9, 1, 1.3, plan.primary);
       if (p.row.level >= 2) b(e * 12, 2.5, w / 2 + 3, 9, 0.16, 2.1, pale);
       if (p.row.level >= 3) for (const k of [-1, 1]) mast(s, e * 56, k * 37, 14 + p.row.level);
-    } else {
+    } else if (!plan.bowl) {
       // Perimeter hoardings stay clear of the goals.
       b(0, 0.85, e * (w / 2 + 5), l + 6, 1.2, 0.2, plan.primary);
       b(e * (l / 2 + 5), 0.85, 0, 0.2, 1.2, w + 6, plan.primary);
@@ -57,92 +59,124 @@ function mast(s: Structure, x: number, z: number, h: number) {
   for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) b(x + i, h + j * 0.85, z, 0.87, 0.65, 0.53, 0xfdfae4);
 }
 
-export function stadium(s: Structure, p: Plot, plan: Plan) {
+export function stadium(s: Structure, p: Plot, plan: Plan, budget: Budget) {
   const { length: l, width: w, ground: g } = plan,
     b = s.box;
-  const capacity = g?.capacity ?? p.row.level * 4500,
-    large = capacity >= 18000;
-  const depth = Math.min(24, 6 + Math.sqrt(Math.max(0, capacity)) * 0.082);
-  const h = depth * 0.67 + 2 + p.row.level * 0.53;
-  const roofDepth = depth * Math.min(1.08, (g?.covered_pct ?? 65) / 86);
-  const seat = weathered(plan.primary, p),
-    roof = weathered(0xd5d9db, p);
-  const radius = 8,
-    rows = Math.floor(depth / 1.15);
-  b(0, 0.065, 0, Math.min(189, l + 2 * (depth + 10)), 0.15, Math.min(153, w + 2 * (depth + 10)), 0x94958e);
+  if (plan.bowl) {
+    const stands = new T.Scene();
+    const home = {
+      name: plan.club,
+      club_id: plan.seed,
+      short_name: plan.club.slice(0, 3),
+      kit_primary: plan.primary,
+      kit_secondary: plan.secondary,
+    };
+    buildStands(
+      stands,
+      {
+        home,
+        away: { ...home, name: "Visitors", short_name: "AWY", kit_primary: plan.secondary },
+        stadium: g?.name ?? plan.club,
+        attendance: 0,
+        away_attendance: 0,
+        visuals: { capacity: g?.capacity ?? 0, covered_pct: g?.covered_pct ?? 0, bowl: plan.bowl },
+      },
+      l,
+      w,
+      false,
+      null,
+      budget,
+    );
+    const root = new T.Group();
+    root.position.set(-l / 2, 0.2, -w / 2);
+    root.add(...stands.children.slice());
+    s.root.add(root);
+    b(0, 0.07, 0, Math.min(l + 64, 189), 0.15, Math.min(w + 64, 153), 0x94958e);
+  } else {
+    const capacity = g?.capacity ?? p.row.level * 4500,
+      large = capacity >= 18000;
+    const depth = Math.min(24, 6 + Math.sqrt(Math.max(0, capacity)) * 0.082);
+    const h = depth * 0.67 + 2 + p.row.level * 0.53;
+    const roofDepth = depth * Math.min(1.08, (g?.covered_pct ?? 65) / 86);
+    const seat = weathered(plan.primary, p),
+      roof = weathered(0xd5d9db, p);
+    const radius = 8,
+      rows = Math.floor(depth / 1.15);
+    b(0, 0.065, 0, Math.min(189, l + 2 * (depth + 10)), 0.15, Math.min(153, w + 2 * (depth + 10)), 0x94958e);
 
-  // Local Z always points out of the bowl. Each corner panel widens
-  // towards the back of the tier, leaving an uninterrupted seating rake.
-  function bay(x: number, z: number, yaw: number, span: number, arc: boolean, i: number) {
-    const X = Math.sin(yaw),
-      Z = Math.cos(yaw);
-    const size = (out: number) => (arc ? span * (1 + out / radius) : span);
-    const part = (out: number, y: number, width: number, height: number, d: number, c: T.ColorRepresentation, offset = 0, tilt = 0) =>
-      b(x + X * out + Z * offset, y, z + Z * out - X * offset, width, height, d, c, yaw, 0, tilt);
-    for (let r = 0; r < rows; r++) {
-      const out = ((r + 0.5) * depth) / rows,
-        y = 1 + r * 0.57;
-      part(out, y / 2, size(out) + 0.03, y, depth / rows + 0.03, r % 7 === 6 ? plan.secondary : seat);
-      if (!arc) part(out, y + 0.04, 0.88, 0.1, depth / rows + 0.02, trim, span * 0.44);
-    }
-    part(depth, h * 0.45, size(depth), h * 0.9, 0.74, steel);
-    part(depth + 0.41, h * 0.7, size(depth), h * 0.22, 0.17, glass);
-    part(depth + 0.5, h * 0.52, size(depth), 0.61, 0.24, seat);
-    part(depth + 0.41, 1.85, size(depth) * 0.54, 3.7, 0.21, 0x202c37);
-    for (const offset of [-0.46, 0, 0.46]) {
-      part(depth + 0.64, h * 0.46, 0.32, h * 0.92, 0.51, pale, size(depth) * offset);
-    }
-    if (roofDepth > 0) {
-      const inner = depth - roofDepth;
-      const panels = arc ? 10 : 1;
-      for (let k = 0; k < panels; k++) {
-        const d = roofDepth / panels,
-          out = inner + d * (k + 0.5);
-        part(out, h + (depth - out) * 0.07, size(out + d / 2) + 0.04, 0.45, d + 0.04, roof, 0, 0.07);
+    // Local Z always points out of the bowl. Each corner panel widens
+    // towards the back of the tier, leaving an uninterrupted seating rake.
+    function bay(x: number, z: number, yaw: number, span: number, arc: boolean, i: number) {
+      const X = Math.sin(yaw),
+        Z = Math.cos(yaw);
+      const size = (out: number) => (arc ? span * (1 + out / radius) : span);
+      const part = (out: number, y: number, width: number, height: number, d: number, c: T.ColorRepresentation, offset = 0, tilt = 0) =>
+        b(x + X * out + Z * offset, y, z + Z * out - X * offset, width, height, d, c, yaw, 0, tilt);
+      for (let r = 0; r < rows; r++) {
+        const out = ((r + 0.5) * depth) / rows,
+          y = 1 + r * 0.57;
+        part(out, y / 2, size(out) + 0.03, y, depth / rows + 0.03, r % 7 === 6 ? plan.secondary : seat);
+        if (!arc) part(out, y + 0.04, 0.88, 0.1, depth / rows + 0.02, trim, span * 0.44);
       }
-      part(inner, h + roofDepth * 0.07, size(inner), 0.91, 0.4, seat);
-      if (!arc) {
-        part(depth - roofDepth / 2, h + 0.5 + roofDepth * 0.035, 0.23, 0.56, roofDepth + 0.4, trim, span * 0.47, 0.07);
+      part(depth, h * 0.45, size(depth), h * 0.9, 0.74, steel);
+      part(depth + 0.41, h * 0.7, size(depth), h * 0.22, 0.17, glass);
+      part(depth + 0.5, h * 0.52, size(depth), 0.61, 0.24, seat);
+      part(depth + 0.41, 1.85, size(depth) * 0.54, 3.7, 0.21, 0x202c37);
+      for (const offset of [-0.46, 0, 0.46]) {
+        part(depth + 0.64, h * 0.46, 0.32, h * 0.92, 0.51, pale, size(depth) * offset);
+      }
+      if (roofDepth > 0) {
+        const inner = depth - roofDepth;
+        const panels = arc ? 10 : 1;
+        for (let k = 0; k < panels; k++) {
+          const d = roofDepth / panels,
+            out = inner + d * (k + 0.5);
+          part(out, h + (depth - out) * 0.07, size(out + d / 2) + 0.04, 0.45, d + 0.04, roof, 0, 0.07);
+        }
+        part(inner, h + roofDepth * 0.07, size(inner), 0.91, 0.4, seat);
+        if (!arc) {
+          part(depth - roofDepth / 2, h + 0.5 + roofDepth * 0.035, 0.23, 0.56, roofDepth + 0.4, trim, span * 0.47, 0.07);
+          if (large) {
+            part(depth, h + 1, 0.26, 4, 0.34, steel, span * 0.47);
+            part(
+              depth - roofDepth * 0.5,
+              h + 1.96 + roofDepth * 0.035,
+              0.14,
+              0.17,
+              roofDepth + 0.45,
+              steel,
+              span * 0.47,
+              -Math.atan(2.2 / roofDepth),
+            );
+          }
+          if (i % 3 === 1)
+            part(depth - roofDepth * 0.81, h + 0.28 + roofDepth * 0.057, span * 0.82, 0.08, roofDepth * 0.26, 0x93a8b2, 0, 0.07);
+        }
+      }
+    }
+    for (const e of [-1, 1]) {
+      const n = Math.round(l / 9),
+        m = Math.round(w / 9);
+      for (let i = 0; i < n; i++) bay(((i + 0.5) / n - 0.5) * l, e * (w / 2 + radius), e === 1 ? 0 : Math.PI, l / n, false, i);
+      for (let i = 0; i < m; i++) bay(e * (l / 2 + radius), ((i + 0.5) / m - 0.5) * w, (e * Math.PI) / 2, w / m, false, i);
+      for (const k of [-1, 1]) {
         if (large) {
-          part(depth, h + 1, 0.26, 4, 0.34, steel, span * 0.47);
-          part(
-            depth - roofDepth * 0.5,
-            h + 1.96 + roofDepth * 0.035,
-            0.14,
-            0.17,
-            roofDepth + 0.45,
-            steel,
-            span * 0.47,
-            -Math.atan(2.2 / roofDepth),
-          );
+          const segments = 7,
+            step = (Math.PI * 0.5) / segments;
+          for (let i = 0; i < segments; i++) {
+            const a = (e === 1 ? 0 : Math.PI) + k * (i + 0.5) * step;
+            const x = (k * e * l) / 2 + Math.sin(a) * radius,
+              z = (e * w) / 2 + Math.cos(a) * radius;
+            bay(x, z, a, 2 * radius * Math.tan(step / 2), true, i);
+          }
         }
-        if (i % 3 === 1)
-          part(depth - roofDepth * 0.81, h + 0.28 + roofDepth * 0.057, span * 0.82, 0.08, roofDepth * 0.26, 0x93a8b2, 0, 0.07);
+        mast(s, e * (l / 2 + depth * 0.72 + 7), k * (w / 2 + depth * 0.72 + 7), h + 8);
       }
+      const z = e * (w / 2 + depth + 9.1);
+      b(0, h * 0.68, z, 40, 3.55, 0.6, plan.primary);
+      s.sign(g?.name || plan.club, 0, h * 0.68, z + 0.34 * e, 38, 3.4, plan.primary, e === 1 ? 0 : Math.PI);
+      b(0, h * 0.43, z + e * 1.7, 41, 0.32, 5, pale);
     }
-  }
-  for (const e of [-1, 1]) {
-    const n = Math.round(l / 9),
-      m = Math.round(w / 9);
-    for (let i = 0; i < n; i++) bay(((i + 0.5) / n - 0.5) * l, e * (w / 2 + radius), e === 1 ? 0 : Math.PI, l / n, false, i);
-    for (let i = 0; i < m; i++) bay(e * (l / 2 + radius), ((i + 0.5) / m - 0.5) * w, (e * Math.PI) / 2, w / m, false, i);
-    for (const k of [-1, 1]) {
-      if (large) {
-        const segments = 7,
-          step = (Math.PI * 0.5) / segments;
-        for (let i = 0; i < segments; i++) {
-          const a = (e === 1 ? 0 : Math.PI) + k * (i + 0.5) * step;
-          const x = (k * e * l) / 2 + Math.sin(a) * radius,
-            z = (e * w) / 2 + Math.cos(a) * radius;
-          bay(x, z, a, 2 * radius * Math.tan(step / 2), true, i);
-        }
-      }
-      mast(s, e * (l / 2 + depth * 0.72 + 7), k * (w / 2 + depth * 0.72 + 7), h + 8);
-    }
-    const z = e * (w / 2 + depth + 9.1);
-    b(0, h * 0.68, z, 40, 3.55, 0.6, plan.primary);
-    s.sign(g?.name || plan.club, 0, h * 0.68, z + 0.34 * e, 38, 3.4, plan.primary, e === 1 ? 0 : Math.PI);
-    b(0, h * 0.43, z + e * 1.7, 41, 0.32, 5, pale);
   }
   // Bronze tributes in the forecourt, one per honouree (six maximum).
   plan.statues.forEach((statue, i) => {

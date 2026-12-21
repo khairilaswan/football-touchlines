@@ -104,6 +104,8 @@ export interface Club {
 }
 
 export interface Stadium {
+  id?: number;
+  stand_works?: import("./facilities/estate/stadium").StandWorks | null;
   name: string;
   capacity: number;
   pitch_length_m: number;
@@ -1359,6 +1361,7 @@ export interface MatchLook {
 
 /** Optional on matches recorded before the 3D viewer. */
 export interface MatchVisuals {
+  bowl?: import("./facilities/estate/stadium").BowlView;
   capacity: number;
   covered_pct: number;
   surface: "grass" | "hybrid" | "artificial";

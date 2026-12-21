@@ -1,0 +1,21 @@
+.studio .mp-tools { gap:6px }
+.studio .mp-tools button,.studio .mp-tools select,.studio .mp-sidebar button {font-size:12px;padding:7px 11px}
+.studio .mp-tools select { border-radius:7px; }
+.studio .mp-tools input[type=range] { flex:1; max-width:620px }
+.studio .mp-sidebar { padding:12px; background:color-mix(in srgb,var(--panel,#101827) 84%,transparent);border-radius:10px;gap:10px; }
+.studio .mp-sidebar .studio-check { display:flex; align-items:center; gap:9px; cursor:pointer }
+.studio .mp-sidebar input[type=color] { width:100%;padding:2px;height:29px }
+.studio .mp-sidebar input[type=checkbox] { width:16px; height:16px }
+.studio .studio-line { display:flex;justify-content:space-between;font-size:13px }
+.studio .studio-overlay { position:absolute; display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap; bottom:12px; right:12px; }
+.studio .studio-overlay button { font-size:11px;background:#101b29e6;color:#fafafa; padding:6px 10px; border:1px solid #ffffff55; border-radius:6px }
+.studio .studio-overlay button:hover { background:#213d50 }
+.studio canvas:focus-visible { outline:3px solid #b9e848; outline-offset:-3px }
+.studio .mp-grid { grid-template-columns:minmax(0,1fr) 275px; }
+.studio .mp-total {flex-wrap:wrap}
+.studio .mp-total .negative {max-width:390px;font-size:12px}
+.studio .mp-sidebar :is(h3,h4,p) {margin:0}
+.studio .mp-hint {min-height:38px}
+.estate .estate-bar {flex-wrap:wrap}
+.estate .estate-bar>button {font-size:12px;padding:7px 11px}
+@media(max-width:840px) { .studio .mp-grid {grid-template-columns:1fr} .studio .mp-sidebar {min-height:230px} }

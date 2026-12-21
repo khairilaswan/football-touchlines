@@ -584,6 +584,12 @@ pub struct NamingRights {
 /// Venue detail. Flattened into `StadiumRecord`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct VenueDetail {
+    #[serde(default)]
+    pub ground_style: super::GroundStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bowl: Option<Box<super::Bowl>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand_works: Option<Box<super::StandWorks>>,
     /// Capacity in use (part may be closed); 0 means all of it.
     #[serde(default)]
     pub used_capacity: u32,

@@ -319,6 +319,8 @@ pub struct BankLoan {
 /// Club details beyond the original record. Flattened into `Club`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ClubRecord {
+    #[serde(default)]
+    pub estate_layout: super::EstateLayout,
     /// Ids in outside databases, by source, for matching a newer pack.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub source_ids: std::collections::BTreeMap<String, String>,

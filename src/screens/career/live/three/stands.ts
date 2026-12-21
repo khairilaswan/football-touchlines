@@ -5,7 +5,29 @@ import { hybridCrowd, seats, type Seats } from "./supporters";
 import type { Budget } from "./quality";
 import type { LiveStart, PlayedMatch } from "../../../../types";
 
-type Venue = Pick<PlayedMatch, "home" | "away" | "stadium" | "visuals"> & Pick<LiveStart, "attendance" | "away_attendance">;
+type Team = Pick<PlayedMatch["home"], "club_id" | "name" | "short_name" | "kit_primary" | "kit_secondary">;
+type Venue = {
+  home: Team;
+  away: Team;
+  stadium: string;
+  visuals?: Pick<NonNullable<PlayedMatch["visuals"]>, "bowl" | "covered_pct" | "capacity">;
+} & Pick<LiveStart, "attendance" | "away_attendance">;
+import type { Stand } from "../../../../facilities/estate/stadium";
+
+/** Fit stacked decks inside the protected stadium plot. Each level
+ * cantilevers over the back of the lower rake at higher capacities. */
+export function decks(side: Stand, metres: number) {
+  const perTier = side.capacity / side.tiers;
+  const density = perTier / ((metres + 18) * 1.6);
+  // Compress the largest seating banks without increasing the plot depth.
+  const rows = Math.min(23, Math.max(4, Math.round(density <= 11 ? density : 11 + Math.sqrt(density - 11) * 1.44)));
+  return Array.from({ length: side.tiers }, (_, i) => ({
+    rows,
+    depth: i * Math.min(3, (20 - rows * 0.8) / Math.max(1, side.tiers - 1)),
+    base: 1.2 + i * (rows * 0.48 + 3.6),
+    rise: i ? 0.48 : 0.365,
+  }));
+}
 
 function sign(text: string, bg: string, fg: string, led = false) {
   return texture(1024, 96, (g) => {
@@ -29,7 +51,16 @@ function sign(text: string, bg: string, fg: string, led = false) {
 
 /** Straight bays and radial corner bays meet at the same tangent. Distances
  * are measured from the front row, so terraces widen towards the roof. */
-export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, night: boolean, image: T.Texture, budget: Budget, fans?: T.Texture) {
+export function buildStands(
+  scene: T.Scene,
+  venue: Venue,
+  L: number,
+  W: number,
+  night: boolean,
+  image: T.Texture | null,
+  budget: Budget,
+  fans?: T.Texture,
+) {
   const { home, away, stadium, attendance, away_attendance } = venue;
   const random = randomStream(home.club_id + 29);
   const structure = new Blocks(),
@@ -40,7 +71,16 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
     canopies = new Blocks(),
     steel = new Blocks();
   const fine: T.InstancedMesh[] = [];
-  const quality = budget.detail;
+  const quality = image ? budget.detail : Math.min(1, budget.detail);
+  const bowl = venue.visuals?.bowl,
+    design = bowl?.design;
+  const palette =
+    design?.style === "heritage"
+      ? [0x894a39, 0x4e3830, 0x757c80]
+      : design?.style === "arena"
+        ? [0x43556a, 0x98aabb, 0xd0dbe4]
+        : [0xb5babc, 0x515c65, 0x738394];
+  const names = design?.sides.map((a) => sign(a.name, a.colour, contrast(a.colour)));
   const seatPaint = new T.Color();
   const screen = texture(768, 256, () => {});
   let lastDisplay = "";
@@ -82,12 +122,15 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
     sign(home.short_name, "#f3f5ee", "#111b30"),
     sign(away.short_name, away.kit_primary, contrast(away.kit_primary)),
   ];
-  const ads = [
-    sign("TOUCHLINES", "#182455", "#c2fc51", true),
-    sign("FOOTBALL SIMWORLD", "#f2f9ff", "#1b2e60", true),
-    sign("MATCHDAY", "#6932bf", "#fcf7ff", true),
-    sign(home.short_name, "#003940", "#f6ffff", true),
-  ];
+  const ads =
+    design && !design.digital
+      ? [ribbons[0], ribbons[1], ribbons[2], ribbons[0]]
+      : [
+          sign("TOUCHLINES", "#182455", "#c2fc51", true),
+          sign("FOOTBALL SIMWORLD", "#f2f9ff", "#1b2e60", true),
+          sign("MATCHDAY", "#6932bf", "#fcf7ff", true),
+          sign(home.short_name, "#003940", "#f6ffff", true),
+        ];
   const lamp = texture(512, 64, (g) => {
     g.fillStyle = "#475567";
     g.fillRect(0, 0, 512, 64);
@@ -105,7 +148,7 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
   const approxSeats = (2 * (L + W - 16) + 2 * Math.PI * (radius + (lower + upper) * 0.4)) * (lower + upper) * 1.48;
   const occupancy = attendance == null ? 0.92 : Math.min(1, attendance / Math.max(1, capacity ?? approxSeats));
   const awayShare = away_attendance != null && attendance ? away_attendance / attendance : 0.11;
-  const bays: { x: number; z: number; yaw: number; width: number; curve: boolean }[] = [];
+  const bays: { x: number; z: number; yaw: number; width: number; curve: boolean; side: number; index: number }[] = [];
   for (let i = 0; i < 4; i++) {
     const yaw = (i * Math.PI) / 2,
       c = Math.cos(yaw),
@@ -116,14 +159,29 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
       z = W / 2 + c * (W / 2 - 4);
     for (let j = 0; j < count; j++) {
       const t = length * ((j + 0.5) / count - 0.5);
-      bays.push({ x: x + c * t, z: z - s * t, yaw, width: length / count, curve: false });
+      bays.push({ x: x + c * t, z: z - s * t, yaw, width: length / count, curve: false, side: i, index: j });
     }
-    for (let j = 0; j < 5; j++)
-      bays.push({ x: x + (c * length) / 2, z: z - (s * length) / 2, yaw: yaw + ((j + 0.5) * Math.PI) / 10, width: 0, curve: true });
+    if (!design || design.corners[i])
+      for (let j = 0; j < 5; j++)
+        bays.push({
+          x: x + (c * length) / 2,
+          z: z - (s * length) / 2,
+          yaw: yaw + ((j + 0.5) * Math.PI) / 10,
+          width: 0,
+          curve: true,
+          side: i,
+          index: j,
+        });
   }
   const flags: { cloth: T.Mesh<T.PlaneGeometry>; team: number }[] = [];
   const awayStart = bays.findIndex((b) => b.yaw === Math.PI / 2);
-  bays.forEach(({ x, z, yaw, width, curve }, i) => {
+  bays.forEach(({ x, z, yaw, width, curve, side, index }, i) => {
+    const stand = design?.sides[side];
+    const closed = bowl?.closed[side] && index % 2 === 0;
+    const centre = !curve && index === Math.floor(Math.ceil(((side % 2 ? W : L) - 8) / 12) / 2);
+    const last = Math.ceil(((side % 2 ? W : L) - 8) / 12) - 1;
+    const endWall =
+      design && !curve ? (index === 0 && !design.corners[(side + 3) % 4] ? -1 : index === last && !design.corners[side] ? 1 : 0) : 0;
     const c = Math.cos(yaw),
       s = Math.sin(yaw);
     const pos = (u: number, y: number, d: number): [number, number, number] => [
@@ -149,7 +207,7 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
       fittings = new Blocks();
     sections.push(fans);
     const visitors = (i - awayStart + bays.length) % bays.length < Math.round(bays.length * awayShare);
-    if (!curve && occupancy > 0.08 && quality > 0 && (i % 3 === 0 || (i === awayStart && visitors))) {
+    if (image && !closed && !curve && occupancy > 0.08 && quality > 0 && (i % 3 === 0 || (i === awayStart && visitors))) {
       const team = visitors ? away : home;
       block(-1, 2.49, -1.14, 0.032, 2.24, 0.032, "#cdd5d8");
       const fabric = new T.PlaneGeometry(1.86, 1.11, 12, 4).translate(0.93, 0, 0);
@@ -174,19 +232,30 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
     let roofY = 0,
       back = 0;
     const seatColour = seatPaint
-      .set(visitors ? away.kit_primary : homeColour)
+      .set(stand?.colour ?? (visitors ? away.kit_primary : homeColour))
       .multiplyScalar(0.56)
       .getHex();
-    for (let tier = 0; tier < (upper ? 2 : 1); tier++) {
-      const rows = tier ? upper : lower;
-      const rise = tier ? 0.49 : 0.365;
-      const base = tier ? lower * 0.365 + 5 : 1.2;
-      const depth = tier ? lower * 0.8 + 1 : 0;
+    const levels = stand
+      ? decks(stand, side % 2 ? W : L)
+      : [
+          { rows: lower, rise: 0.365, base: 1.2, depth: 0 },
+          ...(upper ? [{ rows: upper, rise: 0.49, base: lower * 0.365 + 5, depth: lower * 0.8 + 1 }] : []),
+        ];
+    for (const [tier, { rows, rise, base, depth }] of levels.entries()) {
       for (let row = 0; row < rows; row++) {
         const d = depth + row * 0.8;
         const y = base + row * rise;
         const w = span(d);
         block(0, y - 0.24, d, w + 0.17, 0.48, 0.81, row % 2 ? "#19202c" : "#1c2531");
+        if (endWall) {
+          // Taper the gable with the rake. Carry each tier into the frame
+          // below it without filling the open sightlines of the lower deck.
+          const edge = endWall * (width / 2 + 0.09);
+          const bottom = tier ? base - 1.25 : 0;
+          block(edge, (y + bottom) / 2, d, 0.21, y - bottom + 0.17, 0.83, palette[0]);
+          block(edge, y + 0.27, d, 0.27, 0.41, 0.83, palette[1]);
+          if (row % 5 === 0) block(edge + endWall * 0.18, y * 0.5, d, 0.27, y, 0.26, palette[1]);
+        }
         const aisle = !curve || i % 2 === 0;
         const tunnel = aisle && row >= 4 && row <= 9;
         if (aisle) {
@@ -207,6 +276,11 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
         const start = aisle ? (tunnel ? 4 : 1.48) : 0.14;
         // A single bank per row keeps the seat colour between fans at distance.
         if (w > start + 0.14) block((start - 0.14) / 2, y + 0.34, d + 0.16, w - start - 0.14, 0.39, 0.11, seatColour);
+        if (closed) {
+          if (row % 3 === 0) block(0, y + 0.72, d, span(d), 0.14, 0.22, 0xee9c19);
+          continue;
+        }
+        if (!image) continue;
         for (let u = -w / 2 + start + 0.26; u < w / 2 - 0.18; u += 0.56) {
           const matrix = new T.Matrix4().makeRotationY(yaw + Math.PI);
           matrix.scale(new T.Vector3(0.565 + random() * 0.075, 0.97 + random() * 0.17, 1));
@@ -232,11 +306,17 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
       const high = base + rows * rise;
       roofY = high + 5;
       block(0, high + 1.8, back, span(back) + 0.25, 5, 0.6, "#151f2b");
-      if (!tier && upper) {
+      if (tier + 1 < levels.length) {
         block(0, high + 1.2, back - 0.43, span(back), 2.36, 0.25, "#32404f");
         for (let k = 0; k < 5; k++) block((k / 5 - 0.4) * span(back), high + 1.1, back - 0.6, 0.16, 2.3, 0.15, "#101929");
         block(0, high + 2.7, back - 0.32, span(back), 1.6, 2.5, "#111c29");
-        boards.add(ribbons[visitors ? 3 : i % 3], span(back - 1.6), 1.32, ...pos(0, high + 2.75, back - 1.6), yaw + Math.PI);
+        boards.add(
+          names?.[side] ?? ribbons[visitors ? 3 : i % 3],
+          span(back - 1.6),
+          1.32,
+          ...pos(0, high + 2.75, back - 1.6),
+          yaw + Math.PI,
+        );
         block(0, high + 3.54, back - 1.56, span(back - 1.56), 0.08, 0.12, "#d1dae3");
       }
     }
@@ -245,54 +325,108 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
       trim.computeBoundingSphere();
       fine.push(trim);
     }
+    if (stand) {
+      const w = span(back);
+      block(0, roofY / 2 - 0.65, back + 0.48, w + 0.12, roofY - 1.3, 0.72, palette[0]);
+      block(0, roofY - 1.1, back + 0.91, w + 0.1, 1.9, 0.27, palette[1]);
+      block(0, 1.7, back + 0.92, w * 0.66, 3.4, 0.26, 0x1d2b3a);
+      block(0, 3.57, back + 1.21, w * 0.78, 0.23, 1.23, stand.colour);
+      for (const f of [-0.44, -0.22, 0, 0.22, 0.44]) block(w * f, roofY * 0.49, back + 1.08, 0.24, roofY * 0.94, 0.31, palette[1]);
+      // Recessed concourse windows and sill bands break up tall elevations.
+      for (let y = 6.5; y < roofY - 4.7; y += 4.6) {
+        block(0, y, back + 0.96, w, 1.76, 0.16, design?.style === "arena" ? 0x7a9eac : 0x384c58);
+        block(0, y - 0.97, back + 1, w, 0.16, 0.48, 0xb8b5a9);
+      }
+      for (const f of [-0.25, 0, 0.25]) {
+        block(w * f, 1.62, back + 1.14, 0.085, 3.24, 0.13, 0xa7b0b7);
+        block(w * f + 0.4, 2.9, back + 1.15, 0.63, 0.14, 0.06, 0x78dfbe);
+      }
+      if (centre) boards.add(ribbons[1], width * 1.95, 2, ...pos(0, roofY - 1.9, back + 1.36), yaw);
+      if (stand.hospitality) {
+        block(0, roofY - 3, back + 1.08, w, 2.46, 0.42, 0x30495b);
+        block(0, roofY - 3, back - 0.44, w, 2.36, 0.24, 0x203847);
+        for (let j = -2; j <= 2; j++) block((w * j) / 5, roofY - 3, back - 0.59, 0.11, 2.32, 0.12, 0x92b8cc);
+        block(0, roofY - 4.26, back - 0.88, w, 0.17, 1.64, 0xe9dcc0);
+      }
+      if (centre) {
+        boards.add(names![side], width * 1.6, 1.6, ...pos(0, 5.04, back + 1.52), yaw);
+        boards.add(names![side], width * 0.98, 0.93, ...pos(0, 0.67, -1.03), yaw + Math.PI);
+      }
+      if (closed) {
+        for (const e of [-1, 1]) block(e * span(0) * 0.4, roofY * 0.45, -1.05, 0.17, roofY * 0.9, 0.23, 0xafb4b5);
+        for (let y = 2; y < roofY - 1; y += 2.5) {
+          block(0, y, -1.16, span(0), 0.17, 0.43, 0x6d767d);
+          block(0, y + 1, -1.19, span(0) * 0.83, 0.17, 0.15, 0xb8bfc1, Math.atan2(2, span(0) * 0.8));
+        }
+        for (let k = -4; k <= 4; k++) block((k * span(0)) / 9, 1.2, -1.45, span(0) / 9, 2.4, 0.18, k % 2 ? 0x303744 : 0xffac26);
+      }
+    }
     // A video board hangs clear of the seating in the central end bays.
-    if (!curve && Math.abs(Math.sin(yaw)) > 0.99 && Math.abs(z - W / 2) < width * 0.51 && z <= W / 2 + 0.01) {
+    if (
+      (design?.screens ?? 2) >= (side === 1 ? 1 : 2) &&
+      !curve &&
+      Math.abs(Math.sin(yaw)) > 0.99 &&
+      Math.abs(z - W / 2) < width * 0.51 &&
+      z <= W / 2 + 0.01
+    ) {
       block(0, roofY - 2.52, back - 0.7, 9.84, 3.43, 0.38, "#080f17");
       boards.add(screen, 9.6, 3.2, ...pos(0, roofY - 2.52, back - 0.92), yaw + Math.PI);
     }
     // Roof sheets, lighting gantry and triangular steel bracing.
-    const roofFraction = (venue.visuals?.covered_pct ?? 100) / 100;
-    const lip = back - (back - (upper ? 5 : 1)) * roofFraction;
-    const run = back + 2 - lip;
-    // Taper the corner canopies so the inner edges follow the radius.
-    const slices = curve ? 4 : 1;
-    for (let k = 0; k < slices; k++) {
-      const d = lip + ((k + 0.5) * run) / slices;
-      canopies.add(...pos(0, roofY, d), span(d + run / (2 * slices)) + 0.18, 0.26, run / slices + 0.05, "#435068", yaw);
-    }
-    block(0, roofY - 2.75, back, 0.31, 5.5, 0.35, "#637486");
-    block(0, roofY - 0.56, lip, span(lip) + 0.13, 1.25, 0.37, "#152132");
-    block(0, roofY + 0.15, lip, span(lip) + 0.13, 0.18, 0.43, "#98a9b7");
-    block(0, roofY - 1.29, lip, span(lip) + 0.13, 0.14, 0.41, "#758395");
-    const struts = [0, 4, 8, 12][quality];
-    for (let k = 0; k < struts; k++) {
-      const stride = run / struts,
-        depth = lip + (k + 0.5) * stride;
-      block(0, roofY - 1.12, depth, 0.16, 0.14, Math.hypot(stride, 2), "#81909e", 0, (k % 2 ? 1 : -1) * Math.atan2(2, stride));
-      block(0, roofY - 2.12, depth, 0.18, 0.17, stride + 0.04, "#8a98a6");
-      block(0, roofY - 0.2, depth, span(depth) + 0.1, 0.16, 0.21, "#657386");
-    }
-    if (quality >= 1) {
-      // Warren truss along the lip and exposed upper-level catwalk.
-      const girder = span(lip) / 6;
-      for (let k = 0; k < 6; k++)
-        steel.add(
-          ...pos((k - 2.5) * girder, roofY - 1.76, lip),
-          Math.hypot(girder, 0.91),
-          0.081,
-          0.088,
-          0x919fad,
-          yaw,
-          (k % 2 ? 1 : -1) * Math.atan2(0.91, girder),
-        );
-      steel.add(...pos(0, roofY - 2.18, lip), span(lip), 0.105, 0.12, 0x718196, yaw);
-      if (quality >= 2) {
-        steel.add(...pos(0, roofY - 2.23, lip + 0.33), span(lip), 0.09, 0.79, 0x384552, yaw);
-        for (const fraction of [-0.42, -0.21, 0, 0.21, 0.42])
-          steel.add(...pos(fraction * span(lip), roofY - 1.73, lip - 0.08), 0.04, 1.04, 0.04, 0xb2bdcb, yaw);
+    const roofFraction = (stand?.cover ?? venue.visuals?.covered_pct ?? 100) / 100;
+    if (roofFraction > 0) {
+      const lip = back - (back - (levels.length > 1 ? 3 : 1)) * roofFraction;
+      const run = back + 2 - lip;
+      // Taper the corner canopies so the inner edges follow the radius.
+      if (stand) {
+        for (let j = -2; j <= 2; j++) block(j * span(lip) * 0.19, roofY + 0.17, lip + run / 2, 0.09, 0.11, run, palette[1]);
       }
-    }
-    boards.add(lamp, span(lip) * 0.78, 0.8, ...pos(0, roofY - 0.55, lip - 0.21), yaw + Math.PI);
+      const slices = curve ? 4 : 1;
+      for (let k = 0; k < slices; k++) {
+        const d = lip + ((k + 0.5) * run) / slices;
+        canopies.add(
+          ...pos(0, roofY, d),
+          span(d + run / (2 * slices)) + 0.18,
+          0.26,
+          run / slices + 0.05,
+          design ? palette[2] : "#435068",
+          yaw,
+        );
+      }
+      block(0, roofY - 2.75, back, 0.31, 5.5, 0.35, "#637486");
+      block(0, roofY - 0.56, lip, span(lip) + 0.13, 1.25, 0.37, "#152132");
+      block(0, roofY + 0.15, lip, span(lip) + 0.13, 0.18, 0.43, "#98a9b7");
+      block(0, roofY - 1.29, lip, span(lip) + 0.13, 0.14, 0.41, "#758395");
+      const struts = [0, 4, 8, 12][quality];
+      for (let k = 0; k < struts; k++) {
+        const stride = run / struts,
+          depth = lip + (k + 0.5) * stride;
+        block(0, roofY - 1.12, depth, 0.16, 0.14, Math.hypot(stride, 2), "#81909e", 0, (k % 2 ? 1 : -1) * Math.atan2(2, stride));
+        block(0, roofY - 2.12, depth, 0.18, 0.17, stride + 0.04, "#8a98a6");
+        block(0, roofY - 0.2, depth, span(depth) + 0.1, 0.16, 0.21, "#657386");
+      }
+      if (quality >= 1) {
+        // Warren truss along the lip and exposed upper-level catwalk.
+        const girder = span(lip) / 6;
+        for (let k = 0; k < 6; k++)
+          steel.add(
+            ...pos((k - 2.5) * girder, roofY - 1.76, lip),
+            Math.hypot(girder, 0.91),
+            0.081,
+            0.088,
+            0x919fad,
+            yaw,
+            (k % 2 ? 1 : -1) * Math.atan2(0.91, girder),
+          );
+        steel.add(...pos(0, roofY - 2.18, lip), span(lip), 0.105, 0.12, 0x718196, yaw);
+        if (quality >= 2) {
+          steel.add(...pos(0, roofY - 2.23, lip + 0.33), span(lip), 0.09, 0.79, 0x384552, yaw);
+          for (const fraction of [-0.42, -0.21, 0, 0.21, 0.42])
+            steel.add(...pos(fraction * span(lip), roofY - 1.73, lip - 0.08), 0.04, 1.04, 0.04, 0xb2bdcb, yaw);
+        }
+      }
+      if (!design || !design.towers) boards.add(lamp, span(lip) * 0.78, 0.8, ...pos(0, roofY - 0.55, lip - 0.21), yaw + Math.PI);
+    } else if (design && !design.towers) boards.add(lamp, span(back) * 0.75, 0.9, ...pos(0, roofY - 0.36, back), yaw + Math.PI);
     if (!curve || span(-3.55) > 2) {
       const board = -3.55;
       block(0, 0.48, board, span(board), 0.99, 0.24, "#15171e");
@@ -301,35 +435,46 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
   });
   // Open grounds use freestanding corner towers. Larger bowls carry
   // additional lamps above the roof on lattice columns.
-  for (const x of [-6, L + 6])
-    for (const z of [-6, W + 6]) {
-      const y = 12 + lower * 0.365 + upper * 0.49;
-      const yaw = Math.atan2(L / 2 - x, W / 2 - z);
-      steel.add(x, y / 2, z, 0.35, y, 0.35, 0x4a546b, yaw);
-      if (quality > 0) {
-        for (const side of [-1, 1])
-          steel.add(x + side * Math.cos(yaw) * 0.68, y / 2, z - side * Math.sin(yaw) * 0.68, 0.12, y, 0.12, 0x8191a7, yaw);
-        for (let j = 0; j < y / 2 - 1; j++) steel.add(x, 2 * j + 1, z, 2.42, 0.09, 0.1, 0x8191a7, yaw, (j % 2 ? 1 : -1) * 0.97);
+  if (!design || design.towers)
+    for (const x of [-6, L + 6])
+      for (const z of [-6, W + 6]) {
+        const y = 12 + lower * 0.365 + upper * 0.49;
+        const yaw = Math.atan2(L / 2 - x, W / 2 - z);
+        steel.add(x, y / 2, z, 0.35, y, 0.35, 0x4a546b, yaw);
+        if (quality > 0) {
+          for (const side of [-1, 1])
+            steel.add(x + side * Math.cos(yaw) * 0.68, y / 2, z - side * Math.sin(yaw) * 0.68, 0.12, y, 0.12, 0x8191a7, yaw);
+          for (let j = 0; j < y / 2 - 1; j++) steel.add(x, 2 * j + 1, z, 2.42, 0.09, 0.1, 0x8191a7, yaw, (j % 2 ? 1 : -1) * 0.97);
+        }
+        steel.add(x, y, z, 6.2, 3.03, 0.39, 0x151f2b, yaw);
+        for (let j = -1; j <= 1; j++) boards.add(lamp, 6, 0.89, x + Math.sin(yaw) * 0.21, y + j * 0.96, z + Math.cos(yaw) * 0.21, yaw);
       }
-      steel.add(x, y, z, 6.2, 3.03, 0.39, 0x151f2b, yaw);
-      for (let j = -1; j <= 1; j++) boards.add(lamp, 6, 0.89, x + Math.sin(yaw) * 0.21, y + j * 0.96, z + Math.cos(yaw) * 0.21, yaw);
-    }
-  // Sideline shelters with bucket seats.
-  for (const x of [L / 2 - 9.5, L / 2 + 9.5]) {
-    details.add(x, 1.04, W + 5.12, 10, 2.08, 0.14, "#233244");
-    details.add(x, 2.12, W + 4.42, 10, 0.12, 1.56, "#ced6d8");
-    for (const edge of [-4.94, 4.94]) details.add(x + edge, 1.06, W + 4.42, 0.1, 2.09, 1.52, "#384859");
-    for (let j = -7; j <= 7; j++) {
-      details.add(x + j * 0.637, 0.48, W + 4.43, 0.55, 0.15, 0.54, "#122746");
-      details.add(x + j * 0.637, 0.88, W + 4.69, 0.55, 0.85, 0.15, "#243e62");
-    }
+  if (design?.tunnel) {
+    for (const e of [-1, 1]) details.add(L / 2 + 2 * e, 1.39, W + 6.68, 0.14, 2.78, 3.1, homeColour);
+    details.add(L / 2, 2.8, W + 6.68, 4.2, 0.19, 3.1, homeColour);
+    details.add(L / 2, 1.4, W + 8, 4.1, 2.8, 0.18, 0x121a21);
   }
+  // Sideline shelters with bucket seats.
+  if (!design || design.dugouts)
+    for (const x of [L / 2 - 9.5, L / 2 + 9.5]) {
+      details.add(x, 1.04, W + 5.12, 10, 2.08, 0.14, "#233244");
+      details.add(x, 2.12, W + 4.42, 10, 0.12, 1.56, "#ced6d8");
+      for (const edge of [-4.94, 4.94]) details.add(x + edge, 1.06, W + 4.42, 0.1, 2.09, 1.52, "#384859");
+      for (let j = -7; j <= 7; j++) {
+        details.add(x + j * 0.637, 0.48, W + 4.43, 0.55, 0.15, 0.54, "#122746");
+        details.add(x + j * 0.637, 0.88, W + 4.69, 0.55, 0.85, 0.15, "#243e62");
+      }
+    }
   details.build(scene, true);
   structure.build(scene, true);
   boards.build(scene);
-  const roof = canopies.build(scene, true)!;
-  roof.castShadow = !night && quality >= 2;
+  const roof = canopies.build(scene, true);
+  if (roof) roof.castShadow = !night && budget.shadow > 0;
   steel.build(scene, true);
+  if (!image) {
+    scoreboard(0, "0–0");
+    return () => 0;
+  }
   const animate = hybridCrowd(scene, distant, sections, image, home.kit_primary, away.kit_primary, budget, fans);
   return (
     time: number,

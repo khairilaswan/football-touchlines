@@ -202,7 +202,7 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
     } else if fixture.kind == super::FixtureKind::Friendly {
         ("normal".to_string(), Some("Relaxed pre-season friendly atmosphere".to_string()))
     } else {
-        let cap = world.club(fixture.home).and_then(|c| world.stadium(c.stadium_id)).map(|s| s.capacity).unwrap_or(10_000).max(1);
+        let cap = world.club(fixture.home).and_then(|c| world.stadium(c.stadium_id)).map(|s| s.available()).unwrap_or(10_000).max(1);
         let fill = prep.attendance as f32 / cap as f32;
         let home_is_us = fixture.home == career.club_id;
         let fan_mood = if home_is_us { career.kickfeed.fan_mood } else { 0 };

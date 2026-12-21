@@ -61,7 +61,8 @@ export function estatePlan(
     if ((pose?.site ?? "home") !== site) continue;
     const original = movable(key) ? e?.rules.lots[key] : undefined;
     const moving = works && movable(key) && !poseEqual(works.layout.placements[key], e.state.layout.placements[key]);
-    const job = row.work ?? (moving ? works : null);
+    const standWork=key==="stadium"?ground?.stand_works:null;
+    const job = row.work ?? standWork ?? (moving ? works : null);
     const [x, z, w, d] = plots[row.kind];
     lots.push({
       row,
@@ -71,12 +72,13 @@ export function estatePlan(
       width: original?.width ?? w,
       depth: original?.depth ?? d,
       issues: view.situations.filter((s) => s.kind === key).length,
-      works: job ? { progress: progress(e?.today, job), label: row.work?.action ?? "Relocation", done: job.done } : undefined,
+      works: job ? { progress: progress(e?.today, job), label: row.work?.action ?? (standWork?"Stadium works":"Relocation"), done: job.done } : undefined,
     });
   }
   const items = layout?.items.filter((a) => a.pose.site === site) ?? [];
   return {
     version: 2,
+    bowl:e?.bowl, matchday:e?.matchday??false,
     site,
     reserved: site === "home" ? (e?.rules.reserved ?? []) : [],
     frame: frame(site, layout?.land ?? []),

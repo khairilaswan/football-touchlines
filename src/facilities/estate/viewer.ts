@@ -1,4 +1,7 @@
 import * as T from "three";
+import { activity, tourControls } from "./tour";
+import type { CameraMode, Sky } from "./cameras";
+import { skyMap } from "../../screens/career/live/three/lighting";
 import { motionReduced } from "../../ui/prefs";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { presets, pixelRatio, type Quality } from "../../screens/career/live/three/quality";
@@ -29,19 +32,22 @@ function build(scene: T.Scene, plan: Plan, quality: Quality) {
   scene.add(sun, new T.HemisphereLight(0xe6f2ff, 0x9f997a, 1.5));
   landscape(scene, plan, budget.detail);
   infrastructure(scene, plan);
+  activity(scene, plan, budget.detail);
   const targets = new Map<T.Object3D, Plot>();
   const pins = new Map<FacilityKind, T.Vector3>();
-  for (const p of plan.lots) {
+  let ground: T.Group | undefined;
+  function place(p: Plot, plan: Plan) {
     const s = new Structure(),
       kind = p.row.kind;
     s.root.position.set(p.x, 0, p.z);
     if (!p.row.level) asset(s, p, plan);
     else if (kind === "pitch" || kind === "training_ground") field(s, p, plan, Math.min(2048, budget.turf));
-    else if (kind === "stadium") stadium(s, p, plan);
+    else if (kind === "stadium") stadium(s, p, plan, budget);
     else asset(s, p, plan);
     workSite(s, p);
     s.root.rotation.y = (p.turn * Math.PI) / 2;
     s.finish(scene);
+    if (kind === "stadium") ground = s.root;
     s.root.traverse((o) => {
       if (o instanceof T.Mesh) targets.set(o, p);
     });
@@ -49,11 +55,25 @@ function build(scene: T.Scene, plan: Plan, quality: Quality) {
     const height = kind === "training_ground" || kind === "pitch" ? 0 : bounds.max.y;
     pins.set(kind, new T.Vector3(p.x, height + 2, p.z + (kind === "stadium" ? plan.width / 2 + 14 : 0)));
   }
-  return { targets, pins };
+  for (const p of plan.lots) place(p, plan);
+  // Reuse terrain, pitch maps, buildings and their GPU uploads during
+  // stadium edits. Only the stand group and its picking targets change.
+  function replaceStadium(next: Plan) {
+    const p = next.lots.find((a) => a.row.kind === "stadium");
+    if (!p || !ground) return;
+    ground.traverse((o) => {
+      targets.delete(o);
+    });
+    ground.removeFromParent();
+    release(ground);
+    place(p, next);
+  }
+  return { targets, pins, replaceStadium };
 }
 
-function release(scene: T.Scene) {
+function release(scene: T.Object3D) {
   const gpu = new Set<{ dispose: () => void }>();
+  if (scene instanceof T.Scene && scene.background instanceof T.Texture) scene.background.dispose();
   scene.traverse((o) => {
     if (o instanceof T.Light) gpu.add(o);
     if (!(o instanceof T.Mesh || o instanceof T.Line)) return;
@@ -96,12 +116,20 @@ export function mountEstate(
   controls.zoomSpeed = 1.18;
   controls.maxTargetRadius = 240;
   const events = new AbortController();
+  let room: T.Scene | undefined,
+    roomToken = 0;
+  function leaveRoom() {
+    roomToken++;
+    if (room) release(room);
+    room = undefined;
+  }
   let frame = 0,
     disposed = false,
     observer: ResizeObserver | undefined;
   function dispose() {
     if (disposed) return;
     disposed = true;
+    leaveRoom();
     cancelAnimationFrame(frame);
     observer?.disconnect();
     events.abort();
@@ -111,7 +139,7 @@ export function mountEstate(
     if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
   try {
-    let { targets, pins } = build(scene, plan, quality);
+    let { targets, pins, replaceStadium } = build(scene, plan, quality);
     function overlay() {
       if (!editor) return;
       const grid = new T.GridHelper(660, 132, 0x8dccdd, 0xb3daf3);
@@ -147,14 +175,72 @@ export function mountEstate(
       }
     }
     const offset = new T.Vector3();
+    const walk = tourControls(canvas, camera, events.signal, request);
+    const angle = (mode: CameraMode, plot?: Plot) => {
+      stop();
+      leaveRoom();
+      if (mode === "Inside") {
+        const token = roomToken;
+        import("./dressingRoom")
+          .then(({ dressingRoom }) => {
+            if (disposed || token !== roomToken) return;
+            room = dressingRoom(plan);
+            controls.enabled = false;
+            walk.enter("Inside", plan);
+          })
+          .catch(() => {
+            if (token === roomToken) {
+              dispose();
+              lost();
+            }
+          });
+        return;
+      }
+      controls.enabled = mode === "Orbit";
+      walk.enter(mode, plan, plot);
+      if (controls.enabled) focus(plot, false);
+    };
+    let lighting: Sky | undefined;
+    function sky(mode: Sky) {
+      if (lighting === mode && scene.background instanceof T.Texture) return;
+      lighting = mode;
+      const dusk = mode === "Dusk",
+        cloud = mode === "Overcast";
+      const colour = dusk ? 0x454463 : cloud ? 0xbac6ca : 0xdce8ed;
+      if (scene.background instanceof T.Texture) scene.background.dispose();
+      scene.background = skyMap(dusk, cloud, new T.Vector3(-230, dusk ? 74 : 220, 162).normalize());
+      scene.fog = new T.Fog(colour, cloud ? 100 : 555, cloud ? 690 : 1150);
+      for (const o of scene.children) {
+        if (o instanceof T.DirectionalLight) {
+          o.position.set(-230, dusk ? 74 : 220, 162);
+          o.color.setHex(dusk ? 0xff9e5a : cloud ? 0xeaf3ff : 0xffedd3);
+          o.intensity = dusk ? 1.64 : cloud ? 0.79 : 2.45;
+        }
+        if (o instanceof T.HemisphereLight) o.intensity = dusk ? 0.86 : cloud ? 1.92 : 1.5;
+      }
+      renderer.shadowMap.needsUpdate = true;
+      request();
+    }
+    function capture() {
+      renderer.render(room ?? scene, camera);
+      canvas.toBlob((blob) => {
+        if (!blob || disposed) return;
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = "Club-Estate-" + plan.site + ".png";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      });
+    }
     let flight: ((now: number) => boolean) | null = null;
     function render(now: number) {
       if (disposed) return;
       try {
         if (flight && !flight(now)) flight = null;
-        renderer.render(scene, camera);
+        const moving = walk.tick(plan, now);
+        renderer.render(room ?? scene, camera);
         mark();
-        frame = flight ? requestAnimationFrame(render) : 0;
+        frame = moving || flight ? requestAnimationFrame(render) : 0;
       } catch {
         dispose();
         lost();
@@ -208,7 +294,8 @@ export function mountEstate(
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(pixelRatio(q, w, h, window.devicePixelRatio, renderer.capabilities.maxTextureSize));
       renderer.setSize(w, h, false);
-      focus(active, false);
+      if (!walk.active()) focus(active, false);
+      else request();
     }
     const opts = { signal: events.signal };
     let down: PointerEvent | null = null;
@@ -257,6 +344,7 @@ export function mountEstate(
     canvas.addEventListener(
       "pointerup",
       (e) => {
+        if (walk.active()) return;
         if (down?.pointerId !== e.pointerId || Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 5) return;
         if (editor) {
           place(e, true);
@@ -294,21 +382,34 @@ export function mountEstate(
     function update(next: Plan) {
       if (plan === next || disposed) return;
       const reframe = next.site !== plan.site || next.frame.width !== plan.frame.width;
+      const standsOnly = plan.lots === next.lots;
       plan = next;
-      release(scene);
       try {
-        ({ targets, pins } = build(scene, plan, quality));
+        if (standsOnly) replaceStadium(next);
+        else {
+          release(scene);
+          ({ targets, pins, replaceStadium } = build(scene, plan, quality));
+          ghost = overlay();
+        }
         selectable = Array.from(targets.keys());
-        ghost = overlay();
         renderer.shadowMap.needsUpdate = true;
-        if (reframe) focus(undefined, false);
+        if (reframe && !walk.active()) focus(undefined, false);
         request();
       } catch {
         dispose();
         lost();
       }
     }
-    return { dispose, focus, move, update };
+    return {
+      dispose,
+      focus,
+      move,
+      update,
+      angle,
+      sky,
+      capture,
+      stats: () => ({ calls: renderer.info.render.calls, ...renderer.info.memory }),
+    };
   } catch (error) {
     dispose();
     throw error;

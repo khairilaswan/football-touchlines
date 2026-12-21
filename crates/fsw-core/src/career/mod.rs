@@ -467,6 +467,8 @@ pub struct SeasonRecord {
 /// the simulation and the frame stream, including for older recordings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MatchVisuals {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bowl: Option<crate::model::BowlView>,
     pub capacity: u32,
     pub covered_pct: u8,
     pub surface: crate::model::Surface,
@@ -483,7 +485,8 @@ impl Prepared {
             .filter_map(|p| world.player(p.id).map(|player| (p.id, player.appearance.clone())))
             .collect();
         MatchVisuals {
-            capacity: venue.map_or(90_000, |v| v.capacity),
+            bowl: venue.map(crate::model::Stadium::bowl_view),
+            capacity: venue.map_or(90_000, |v| v.available()),
             covered_pct: venue.map_or(100, |v| v.covered_pct),
             surface: venue.map_or(crate::model::Surface::Grass, |v| v.surface),
             kickoff: fixture.ko(),
@@ -1682,7 +1685,7 @@ fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -
         (NEUTRAL_PITCH.0, NEUTRAL_PITCH.1, neutral_venue(world, &fixture), 90_000)
     } else {
         let s = stadium.unwrap();
-        (f32::from(s.pitch_length_m), f32::from(s.pitch_width_m), s.name.clone(), s.capacity)
+        (f32::from(s.pitch_length_m), f32::from(s.pitch_width_m), s.name.clone(), s.available())
     };
     let official = referee.and_then(|id| world.referees.iter().find(|r| r.id == id));
     let strictness = official.map(|r| r.strictness).unwrap_or(50);
