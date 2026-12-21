@@ -40,6 +40,7 @@ export interface PropViewCallbacks {
   onAskPhysio?: () => Promise<string | null>;
   onConfrontKick?: () => Promise<void>;
   confrontReady?: boolean;
+  benchLoading?: boolean;
   physioPerson?: BenchPerson | null;
 }
 
@@ -382,6 +383,8 @@ export function ManagerPropViews({
                 setLocalBusy(true);
                 try {
                   await cb.onConfrontKick?.();
+                } catch (err) {
+                  onAppendLog("Kicked the water bottle toward the touchline!", null, String(err));
                 } finally {
                   setLocalBusy(false);
                 }
@@ -473,7 +476,11 @@ export function ManagerPropViews({
         )}
 
         <div className="mgr-chip-row">
-          {cb.onAskPhysio && (
+          {cb.benchLoading ? (
+            <button type="button" className="match-cam-btn" disabled>
+              Checking physio…
+            </button>
+          ) : cb.onAskPhysio ? (
             <button
               type="button"
               className="match-cam-btn"
@@ -488,7 +495,7 @@ export function ManagerPropViews({
             >
               Ask Head Physio
             </button>
-          )}
+          ) : null}
           {cb.openSubs && (
             <button
               type="button"

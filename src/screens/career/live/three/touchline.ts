@@ -175,7 +175,7 @@ export function touchline(
     ledCtx.fillText(onLabel, 94, 34);
     ledTex.needsUpdate = true;
   };
-  paintLedBoard("08", "14");
+  paintLedBoard("--", "--");
   const subBoard = new T.Group();
   const boardFrame = new T.Mesh(new T.BoxGeometry(0.56, 0.3, 0.045), new T.MeshLambertMaterial({ color: 0x161c26 }));
   const boardFace = new T.Mesh(
@@ -201,7 +201,7 @@ export function touchline(
       const num = subNumById.get(warming[0]);
       if (num != null) paintLedBoard("--", String(num).padStart(2, "0"));
     } else {
-      paintLedBoard("08", "14");
+      paintLedBoard("--", "--");
     }
     const watchMgr = Boolean(mgr && (mgr.zone === "straying" || mgr.zone === "rival_zone"));
     const lookYaw = computeNpcLookYaw(fx, fz, f.bm, f.bym, mgr, 9.5, watchMgr);
@@ -217,10 +217,12 @@ export function touchline(
   teams.forEach((team, i) => {
     const coach = person(dark, colours[i], undefined, true, i);
     coaches[i] = coach.mesh;
-    updates.push((f, p, t) => {
+    updates.push((f, p, t, _warming, mgr) => {
       const { x, z } = coachPosition(L, W, i, t);
       const reacts = p.reaction === i ? p.energy : 0.09 * p.energy;
-      coach.pose(x, z, PI, t, 0, reacts, Math.atan2(x - f.bm, z - f.bym), 0.23 + 0.22 * sin(t * 0.64));
+      const isRivalTrespass = Boolean(mgr && mgr.side !== i && mgr.zone === "rival_zone");
+      const lookYaw = computeNpcLookYaw(x, z, f.bm, f.bym, mgr && mgr.side !== i ? mgr : null, 8.5, isRivalTrespass);
+      coach.pose(x, z, PI, t, 0, isRivalTrespass ? Math.max(reacts, 0.25) : reacts, lookYaw, 0.23 + 0.22 * sin(t * 0.64));
     });
 
     // Assistant Manager beside the technical area with a tactics clipboard

@@ -270,6 +270,7 @@ export function useMatchView(
       if (e.code === "Escape" && activeNpcRef.current) {
         setActiveNpc(null);
         e.preventDefault();
+        e.stopImmediatePropagation();
         return;
       }
       if (isTypingTarget(e.target)) return;
@@ -335,6 +336,10 @@ export function useMatchView(
         }
         if (e.code === "KeyR" && !e.repeat) {
           ctrl.resetToken++;
+          if (ctrl.binoculars) {
+            ctrl.binoculars = false;
+            setBinoculars(false);
+          }
           scheduleRedraw();
           return;
         }
@@ -536,6 +541,10 @@ export function useMatchView(
   const resetRig = useCallback(() => {
     const ctrl = controlRef.current;
     ctrl.resetToken++;
+    if (ctrl.binoculars) {
+      ctrl.binoculars = false;
+      setBinoculars(false);
+    }
     if (interactiveKind === "player") {
       ctrl.playerSlotOffset = null;
       setPovTargetLabel("Auto · Carrier");
@@ -618,13 +627,19 @@ export function useMatchView(
         if (ev.shouldEscalateOfficial) {
           const bridge = interactionRef.current;
           const view = bridge?.touch;
+          const cd = view?.cooldown_mins ?? 3;
+          const liveRemaining =
+            view && view.last_minute != null && cd > 0
+              ? Math.max(0, view.last_minute + cd - bridge!.nowMinute)
+              : (view?.ready_in ?? 0);
           const canEscalate =
             bridge &&
             !bridge.disabled &&
             view &&
             !view.banned &&
             view.sent_off === null &&
-            (view.ready_in ?? 0) <= 0;
+            !view.blocked &&
+            liveRemaining <= 0;
           if (canEscalate) {
             void bridge
               .confront("fourth_official", "protest", "Strayed into the opposing manager's technical area!")
@@ -855,7 +870,7 @@ export function useMatchView(
 
   const layer = enabled ? (
     <>
-      {mode === "managerPov" && stadium && managerZone && managerZone.warning && !activeNpc && (
+      {mode === "managerPov" && stadium && managerZone && managerZone.warning && !activeNpc && !managerInteraction?.disabled && (
         <div
           className={`mgr-zone-banner${managerZone.zone === "rival_zone" ? " is-danger" : ""}`}
           role="alert"

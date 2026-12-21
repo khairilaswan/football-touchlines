@@ -299,4 +299,23 @@ test("Phase 2 dugout props are symmetrically placed, registered, and targetable"
   assert.equal(bk.active, false);
   assert.equal(bk.x, bk.originX);
   assert.equal(bk.y, bk.originY);
+
+  // Away-side parity: fan roles flip accurately, props mirror, and away bottle kicks inward (-X)
+  const awayItems = buildMatchInteractables(f, actors, teams, 1, people, touchlineNpcs);
+  assert.equal(awayItems.find((i) => i.kind === "our_fans")?.role, "Travelling Support");
+  assert.equal(awayItems.find((i) => i.kind === "their_fans")?.role, "Home Support");
+  assert.equal(items.find((i) => i.kind === "our_fans")?.role, "Home Support");
+  assert.equal(items.find((i) => i.kind === "their_fans")?.role, "Away Support");
+
+  cam.position.set(L * 0.5 + 9.5, 1.72, W + 2.47);
+  cam.lookAt(awayProps.tvCamera.x, awayProps.tvCamera.y, awayProps.tvCamera.z);
+  cam.updateMatrixWorld(true);
+  const awayTvHit = findFocusedInteractable(cam, awayItems);
+  assert.ok(awayTvHit, "away manager should lock onto their pitchside TV camera");
+  assert.equal(awayTvHit.target.kind, "tv_camera");
+
+  const awayBk = createBottleKickState({ x: awayProps.waterCrate.x, y: 0.06, z: awayProps.waterCrate.z });
+  launchBottleKick(awayBk, 1);
+  stepBottleKick(awayBk, 0.08);
+  assert.ok(awayBk.x < awayProps.waterCrate.x, "away bottle kick travels inward toward halfway");
 });

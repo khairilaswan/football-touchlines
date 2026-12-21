@@ -118,12 +118,11 @@ export function ManagerReticle({
           </div>
         </div>
       )}
-      <div className={`mgr-reticle${focused ? " is-targeted" : ""}${binoculars ? " is-bino" : ""}`} aria-hidden="true" />
-      {focused && (
+      <div className={`mgr-reticle${focused && !disabled ? " is-targeted" : ""}${binoculars ? " is-bino" : ""}`} aria-hidden="true" />
+      {focused && !disabled && (
         <button
           type="button"
           className="mgr-interact-prompt"
-          disabled={disabled}
           onClick={() => onEngage(focused.target)}
           aria-label={`Interact with ${focused.target.label}`}
         >
@@ -705,6 +704,7 @@ export function ManagerInteractPanel({
             onSwitchCamera,
             onKickBottle,
             confrontReady: Boolean(confrontView && !confrontBlocked),
+            benchLoading: !benchLoaded,
             physioPerson: staffPeople.find((s) => /physio|doctor|medical/i.test(s.role)) ?? staffPeople[0] ?? null,
             onAskPhysio:
               staffPeople.length > 0

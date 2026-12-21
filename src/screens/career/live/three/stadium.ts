@@ -19,6 +19,7 @@ import { drawBroadcast } from "./television";
 export type { CameraMode } from "./director";
 import { matchPulse } from "./atmosphere";
 import { touchline } from "./touchline";
+import { dugoutPropPositions } from "./dugoutProps";
 import { buildMatchInteractables, findFocusedInteractable, type FocusedInteractable } from "./managerInteract";
 import { evaluateManagerZone, type ManagerZoneStatus } from "./touchlinePresence";
 import { ballResponse } from "../impacts";
@@ -282,10 +283,8 @@ function cameraOperator(camera: T.PerspectiveCamera) {
       focusDist = d;
     } else if (mode === "dugoutSeat") {
       const userSide = opts.side === 1 ? 1 : 0;
-      const shelterX = L / 2 + (userSide ? 1 : -1) * 9.5;
-      const seatX = shelterX + (userSide ? -1.8 : 1.8);
-      const seatZ = W + 3.82;
-      camera.position.set(seatX, 1.32, seatZ);
+      const seat = dugoutPropPositions(L, W, userSide).managerSeat;
+      camera.position.set(seat.x, 1.36, seat.z - 0.14);
       camera.lookAt(x, Math.max(0.85, y), z);
       const distance = camera.position.distanceTo(target);
       const span = clamp(16 + distance * 0.28, 18, 42);

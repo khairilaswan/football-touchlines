@@ -266,8 +266,8 @@ export default function Match3DPreview() {
       applyPreset: async (preset) => `Shape shifted to ${preset.replace(/_/g, " ")} across the pitch.`,
       revertTactics: async () => "Back to your kickoff tactical instructions.",
       telemetry: {
-        homeName: "NBU",
-        awayName: "SPA",
+        homeName: match.home.short_name,
+        awayName: match.away.short_name,
         side: 0,
         score: [1, 0],
         formation: ["4-3-3", "4-2-3-1"],
