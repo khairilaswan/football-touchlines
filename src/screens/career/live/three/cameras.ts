@@ -71,7 +71,7 @@ export const CAMERA_MODES: CameraDescriptor[] = [
     label: "3D · Manager POV",
     group: "pov",
     interactive: "manager",
-    hint: "WASD move · Drag/Lock look · Wheel zoom · F track · R reset",
+    hint: "WASD move · Drag/Lock look · E interact · Wheel zoom · F track · R reset",
   },
   { id: "dugoutSeat", label: "3D · Dugout seat", group: "pov" },
   {
@@ -133,6 +133,7 @@ export interface CameraControlInput {
   autoTrackBall: boolean;
   playerSlotOffset: number | null;
   isLooking: boolean;
+  suppressReticle?: boolean;
 }
 
 export function createCameraControlInput(): CameraControlInput {

@@ -9,11 +9,18 @@ import { playerSurface } from "./playerSurface";
 import { athleteSurface, type Outfit } from "./athleteSurface";
 import type { AthleteArt } from "./athleteModel";
 import { followPath } from "./procession";
-import { Blocks } from "./surfaces";
+import { Blocks, texture } from "./surfaces";
+import type { TouchlineNpcSnapshot } from "./managerInteract";
 
 const { PI, sin, cos } = Math;
 export function coachPosition(L: number, W: number, team: number, time: number) {
   return { x: L / 2 + (team ? 1 : -1) * 9.5 + 0.59 * sin(0.65 * time + team), z: W + 2.47 };
+}
+export function fourthOfficialPosition(L: number, W: number) {
+  return { x: L * 0.5, z: W + 2.85 };
+}
+export function assistantPosition(L: number, W: number, team: number) {
+  return { x: L * 0.5 + (team === 1 ? 1 : -1) * 12.6, z: W + 2.95 };
 }
 export function touchline(
   scene: T.Scene,
@@ -34,6 +41,12 @@ export function touchline(
     trim = "#e3ecf4";
   const models: T.SkinnedMesh[] = [];
   const coaches: T.SkinnedMesh[] = [];
+  const npcs: TouchlineNpcSnapshot = {
+    subs: [],
+    ballBoys: [],
+    fourthOfficial: { x: L * 0.5, y: 1.55, z: W + 3.15 },
+    assistants: [],
+  };
   // The code-built body is the fallback when the MakeHuman athlete did not load.
   const tracksuit = modelled ? undefined : athleteGeometry(budget.detail > 0 ? 1 : 2, true);
   const crew = modelled || !budget.detail ? tracksuit : athleteGeometry(3, true);
@@ -108,6 +121,62 @@ export function touchline(
     }
     return { mesh, pose, profile, animate };
   }
+  const subRecords: {
+    team: number;
+    playerId: number;
+    name: string;
+    number: number;
+    position: string;
+    mesh: T.SkinnedMesh;
+    x: number;
+    y: number;
+    z: number;
+    warming: boolean;
+  }[] = [];
+
+  // Fourth Official at halfway between both dugouts, holding an illuminated sub board
+  const fourth = person("#111827", "#facc15", undefined, true);
+  const fourthPos = fourthOfficialPosition(L, W);
+  const ledTex = texture(128, 64, (g) => {
+    g.fillStyle = "#09111c";
+    g.fillRect(0, 0, 128, 64);
+    g.fillStyle = "#ef4444";
+    g.font = "900 34px monospace";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText("08", 34, 34);
+    g.fillStyle = "#4ade80";
+    g.fillText("14", 94, 34);
+  });
+  const subBoard = new T.Group();
+  const boardFrame = new T.Mesh(new T.BoxGeometry(0.56, 0.3, 0.045), new T.MeshLambertMaterial({ color: 0x161c26 }));
+  const boardFace = new T.Mesh(
+    new T.PlaneGeometry(0.48, 0.22),
+    new T.MeshBasicMaterial({ map: ledTex, toneMapped: false }),
+  );
+  boardFace.position.z = 0.025;
+  const boardBack = new T.Mesh(
+    new T.PlaneGeometry(0.48, 0.22),
+    new T.MeshBasicMaterial({ map: ledTex, toneMapped: false }),
+  );
+  boardBack.rotation.y = PI;
+  boardBack.position.z = -0.025;
+  subBoard.add(boardFrame, boardFace, boardBack);
+  subBoard.position.set(fourthPos.x, 1.18, fourthPos.z - 0.34);
+  scene.add(subBoard);
+  updates.push((f, p, t, warming) => {
+    const sway = 0.16 * sin(0.45 * t);
+    const fx = fourthPos.x + sway;
+    const fz = fourthPos.z;
+    const activeSub = (warming?.length ?? 0) > 0;
+    fourth.pose(fx, fz, PI, t, 0, activeSub ? 0.32 : 0.05 * p.energy, Math.atan2(fx - f.bm, fz - f.bym), activeSub ? 0.72 : 0.38);
+    subBoard.position.set(fx, activeSub ? 1.56 : 1.14, fz - 0.34);
+    subBoard.rotation.y = Math.atan2(f.bm - fx, f.bym - fz) * 0.2;
+    npcs.fourthOfficial.x = fx;
+    npcs.fourthOfficial.y = 1.56;
+    npcs.fourthOfficial.z = fz;
+  });
+
   teams.forEach((team, i) => {
     const coach = person(dark, colours[i], undefined, true, i);
     coaches[i] = coach.mesh;
@@ -116,9 +185,43 @@ export function touchline(
       const reacts = p.reaction === i ? p.energy : 0.09 * p.energy;
       coach.pose(x, z, PI, t, 0, reacts, Math.atan2(x - f.bm, z - f.bym), 0.23 + 0.22 * sin(t * 0.64));
     });
+
+    // Assistant Manager beside the technical area with a tactics clipboard
+    const asst = person("#223247", colours[i], undefined, true, i);
+    const asstBase = assistantPosition(L, W, i);
+    const clipBoard = new T.Mesh(new T.BoxGeometry(0.24, 0.31, 0.024), new T.MeshLambertMaterial({ color: 0xe6edf5 }));
+    clipBoard.position.set(asstBase.x + (i ? -0.18 : 0.18), 1.12, asstBase.z - 0.3);
+    clipBoard.rotation.set(-0.55, 0, 0);
+    scene.add(clipBoard);
+    const asstEntry = { team: i, x: asstBase.x, y: 1.55, z: asstBase.z };
+    npcs.assistants.push(asstEntry);
+    updates.push((f, p, t) => {
+      const ax = asstBase.x + 0.22 * sin(0.4 * t + i * 2);
+      const az = asstBase.z;
+      const reacts = p.reaction === i ? p.energy * 0.6 : 0.06 * p.energy;
+      asst.pose(ax, az, PI, t, 0, reacts, Math.atan2(ax - f.bm, az - f.bym), 0.52);
+      clipBoard.position.set(ax + (i ? -0.18 : 0.18), 1.14, az - 0.3);
+      asstEntry.x = ax;
+      asstEntry.y = 1.55;
+      asstEntry.z = az;
+    });
+
     // Never infer a future substitution from a saved replay.
     team.bench.slice(0, 15).forEach((player, index) => {
       const sub = person(colours[i], outfits?.[i]?.trim ?? team.kit_secondary, player, false, i);
+      const rec = {
+        team: i,
+        playerId: player.id,
+        name: player.name,
+        number: player.number,
+        position: player.natural_position,
+        mesh: sub.mesh,
+        x: L / 2 + (i ? 1 : -1) * 9.5,
+        y: 1.25,
+        z: W + 4.34,
+        warming: false,
+      };
+      subRecords.push(rec);
       updates.push((f, p, t, warming) => {
         const called = warming?.indexOf(player.id) ?? -1;
         sub.mesh.visible = !f.slots.includes(player.id) && !p.used.has(player.id);
@@ -130,34 +233,56 @@ export function touchline(
           // changes direction at the ends without running the legs backwards.
           const laps = Math.floor(phase / PI + 0.5);
           const distance = 6 * (2 * laps + (laps % 2 ? -1 : 1) * sin(phase));
+          const sx = L / 2 + dir * (L * 0.31 + 6 * sin(phase));
+          const sz = W + 2.68 + (called % 3) * 0.4;
           followPath(
             sub.mesh,
             sub.profile,
-            L / 2 + dir * (L * 0.31 + 6 * sin(phase)),
-            W + 2.68 + (called % 3) * 0.4,
+            sx,
+            sz,
             ((dir * PI) / 2) * Math.tanh(cos(phase) * 5),
             distance,
             2.64 * Math.abs(cos(phase)),
             true,
           );
           sub.animate(t, sub.profile.offset, Math.abs(cos(phase)), 0, 0, false, false, 0);
+          rec.x = sx;
+          rec.y = 1.5;
+          rec.z = sz;
+          rec.warming = true;
         } else {
           const enthusiasm = 0.5 + 0.5 * sin(player.id * 3.81);
           const stand = p.reaction === i ? T.MathUtils.smoothstep(p.energy, 0.1 + 0.38 * enthusiasm, 0.82 + 0.19 * enthusiasm) : 0;
           const x = L / 2 + (i ? 1 : -1) * 9.5 + 0.637 * (index - Math.floor(Math.min(15, team.bench.length) / 2));
+          const sz = W + 4.34 - stand * 0.44;
           sub.pose(
             x,
-            W + 4.34 - stand * 0.44,
+            sz,
             PI,
             t,
             1 - stand,
             stand * (0.45 + 0.53 * enthusiasm),
             Math.atan2(x - f.bm, W + 4 - f.bym),
           );
+          rec.x = x;
+          rec.y = 1.18 + stand * 0.35;
+          rec.z = sz;
+          rec.warming = false;
         }
       });
     });
   });
+
+  // Near-side ball attendants positioned along the touchline apron outside the dugout shelters
+  for (const bx of [L * 0.24, L * 0.76]) {
+    const bz = W + 4.25;
+    const nearBallBoy = person("#15949c", trim);
+    const spareBall = new T.Mesh(new T.SphereGeometry(0.112, 12, 8), new T.MeshLambertMaterial({ color: 0xfafaf2 }));
+    spareBall.position.set(bx + 0.38, 0.112, bz - 0.25);
+    scene.add(spareBall);
+    npcs.ballBoys.push({ x: bx, y: 1.25, z: bz });
+    updates.push((f, _, t) => nearBallBoy.pose(bx, bz, PI, t, 1, 0, Math.atan2(bx - f.bm, bz - f.bym)));
+  }
   if (budget.detail) {
     const gear = new Blocks();
     for (const x of [L * 0.16, L * 0.84]) {
@@ -199,6 +324,21 @@ export function touchline(
   }
   const step = (f: MatchFrame, pulse: Pulse, warming?: number[]) => {
     for (const update of updates) update(f, pulse, f.viewFrame / f.fps, warming);
+    npcs.subs.length = 0;
+    for (const rec of subRecords) {
+      if (!rec.mesh.visible) continue;
+      npcs.subs.push({
+        team: rec.team,
+        playerId: rec.playerId,
+        name: rec.name,
+        number: rec.number,
+        position: rec.position,
+        x: rec.x,
+        y: rec.y,
+        z: rec.z,
+        warming: rec.warming,
+      });
+    }
   };
-  return { models, coaches, step };
+  return { models, coaches, npcs, step };
 }

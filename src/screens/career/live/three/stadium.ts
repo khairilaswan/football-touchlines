@@ -19,6 +19,7 @@ import { drawBroadcast } from "./television";
 export type { CameraMode } from "./director";
 import { matchPulse } from "./atmosphere";
 import { touchline } from "./touchline";
+import { buildMatchInteractables, findFocusedInteractable, type FocusedInteractable } from "./managerInteract";
 import { ballResponse } from "../impacts";
 import * as T from "three";
 import { broadcastLens } from "./lens";
@@ -682,6 +683,7 @@ export async function createStadium(
       resolution: 1,
       angle: "broadcast" as Angle,
       povPlayer: "",
+      interactTarget: null as FocusedInteractable | null,
     };
     renderer.info.autoReset = false;
     function draw(
@@ -813,6 +815,13 @@ export async function createStadium(
         metrics.angle = angle;
         const povId = op && op.povSlot >= 0 ? f.slots[op.povSlot] : undefined;
         metrics.povPlayer = povId != null ? (people.get(povId)?.name ?? "") : "";
+        let focused: FocusedInteractable | null = null;
+        if (angle === "managerPov" && !special) {
+          const userSide = opts.side === 1 ? 1 : 0;
+          const interactables = buildMatchInteractables(f, actors, [home, away], userSide, people, staff.npcs);
+          focused = findFocusedInteractable(camera, interactables);
+        }
+        metrics.interactTarget = focused;
         canvas.dataset.camera = mode;
         canvas.dataset.angle = angle;
         if (op?.managerPos) {
@@ -820,8 +829,40 @@ export async function createStadium(
         } else {
           delete canvas.dataset.manager;
         }
+        if (focused) {
+          canvas.dataset.interact = focused.target.id;
+        } else {
+          delete canvas.dataset.interact;
+        }
         if (special) ctx.clearRect(0, 0, width, height);
         const hits = special ? [] : drawOverlays(ctx, camera, f, actors, opts, people, colours, op?.hidden.hidePlayerSlot);
+        if (focused && !cameraControl?.suppressReticle) {
+          const tx = focused.screenX * width;
+          const ty = focused.screenY * height;
+          const r = clamp(26 - focused.distance * 0.25, 13, 24);
+          const arm = 7;
+          ctx.save();
+          ctx.strokeStyle = "#bcff47";
+          ctx.lineWidth = 2;
+          ctx.shadowColor = "rgba(0,0,0,0.65)";
+          ctx.shadowBlur = 4;
+          ctx.beginPath();
+          // Four crisp corner brackets framing the targeted NPC
+          ctx.moveTo(tx - r, ty - r + arm);
+          ctx.lineTo(tx - r, ty - r);
+          ctx.lineTo(tx - r + arm, ty - r);
+          ctx.moveTo(tx + r - arm, ty - r);
+          ctx.lineTo(tx + r, ty - r);
+          ctx.lineTo(tx + r, ty - r + arm);
+          ctx.moveTo(tx - r, ty + r - arm);
+          ctx.lineTo(tx - r, ty + r);
+          ctx.lineTo(tx - r + arm, ty + r);
+          ctx.moveTo(tx + r - arm, ty + r);
+          ctx.lineTo(tx + r, ty + r);
+          ctx.lineTo(tx + r, ty + r - arm);
+          ctx.stroke();
+          ctx.restore();
+        }
         if (mode === "director") drawBroadcast(ctx, f, pulse, opts, [home, away], people, colours, match.stadium, angle);
         return hits;
       } catch (error) {

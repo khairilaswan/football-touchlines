@@ -1,8 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { LiveStart, MatchEvent, MatchPlayer, TeamSheet } from "../../../types";
+import type {
+  BenchPerson,
+  ConfrontTarget,
+  ConfrontView,
+  Id,
+  LiveStart,
+  MatchEvent,
+  MatchPlayer,
+  Sanction,
+  TeamSheet,
+} from "../../../types";
 import { sampleMatch, stageMatch } from "./matchFrame";
 import { createOfficialsState } from "./pitchDraw";
 import { useMatchView } from "./MatchView";
+import type { ManagerInteractionBridge } from "./ManagerInteractPanel";
 
 function makePlayer(id: number, num: number, name: string, pos: MatchPlayer["natural_position"]): MatchPlayer {
   return {
@@ -22,7 +33,7 @@ function makeSheet(clubId: number, name: string, shortName: string, primary: str
     "GK", "RB", "CB", "CB", "LB", "DM", "CM", "CM", "RW", "ST", "LW",
   ];
   const starters = positions.map((pos, idx) => makePlayer(baseId + idx, idx + 1, `${shortName} Player ${idx + 1}`, pos));
-  const bench = Array.from({ length: 7 }, (_, i) => makePlayer(baseId + 20 + i, 12 + i, `${shortName} Sub ${i + 1}`, "CM"));
+  const bench = Array.from({ length: 7 }, (_, i) => makePlayer(baseId + 20 + i, 12 + i, `${shortName} Sub ${i + 1}`, i === 0 ? "GK" : i % 2 ? "ST" : "CM"));
   return {
     club_id: clubId,
     name,
@@ -72,6 +83,38 @@ function buildSyntheticData(L: number, W: number, totalFrames: number, fl: numbe
   return data;
 }
 
+function makePreviewConfrontView(): ConfrontView {
+  const offers = [
+    { id: "calm_word", label: "Have a quiet word", blurb: "Make your point calmly.", risk: "calm" },
+    { id: "protest", label: "Protest the call", blurb: "Voice frustration at the decision.", risk: "edgy" },
+    { id: "fume", label: "Fume on the line", blurb: "Gestures and sharp words.", risk: "heated" },
+    { id: "say", label: "Say in own words", blurb: "Speak freely on the touchline.", risk: "" },
+  ];
+  return {
+    targets: [
+      { target: "fourth_official", label: "Fourth Official", who: "Fourth Official", approaches: offers },
+      { target: "referee", label: "Referee", who: "Match Referee", approaches: offers },
+      { target: "linesman", label: "Linesman", who: "Assistant Referee", approaches: offers },
+      { target: "their_manager", label: "Marco Rossi", who: "Marco Rossi (EPA)", approaches: offers },
+      { target: "their_bench", label: "EPA Bench", who: "Eastport Athletic Bench", approaches: offers },
+      { target: "our_fans", label: "Home Fans", who: "Northbridge Support", approaches: offers.slice(0, 2) },
+      { target: "their_fans", label: "Away Fans", who: "Eastport Support", approaches: offers.slice(1) },
+      { target: "ball_boys", label: "Ball Boys", who: "Touchline Ball Attendants", approaches: offers.slice(0, 2) },
+    ],
+    warnings: 0,
+    warnings_to_yellow: 2,
+    yellow: false,
+    sent_off: null,
+    banned: false,
+    bans_left: 0,
+    ready_in: 0,
+    cooldown_mins: 0,
+    last_minute: null,
+    blocked: null,
+    log: [],
+  };
+}
+
 export default function Match3DPreview() {
   const L = 105;
   const W = 68;
@@ -115,19 +158,124 @@ export default function Match3DPreview() {
   }, []);
 
   const [playing, setPlaying] = useState(true);
+  const [warmingIds, setWarmingIds] = useState<Id[]>([]);
+  const [delegated, setDelegated] = useState(false);
+  const [touchView, setTouchView] = useState<ConfrontView>(() => makePreviewConfrontView());
+  const benchPeopleRef = useRef<BenchPerson[]>([
+    { who: { kind: "staff", id: 901 }, name: "Liam Gallagher", role: "Assistant Manager", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
+    { who: { kind: "staff", id: 902 }, name: "Dr. Samira Patel", role: "Head Physio", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
+    ...match.home.bench.map((p) => ({
+      who: { kind: "player" as const, id: p.id },
+      name: p.name,
+      role: p.natural_position,
+      position: p.natural_position,
+      number: p.number,
+      condition: 0.94,
+      warming: null,
+      ready: false,
+      briefed: false,
+      mood: "focused",
+    })),
+  ]);
+
+  const warmingRef = useRef<Id[]>(warmingIds);
+  warmingRef.current = warmingIds;
+
+  const managerInteraction = useMemo<ManagerInteractionBridge>(
+    () => ({
+      disabled: false,
+      nowMinute: 24,
+      touch: touchView,
+      delegated,
+      loadBench: async () => benchPeopleRef.current.map((p) => ({ ...p })),
+      benchTalk: async (who, text, _shout, askAs) => {
+        if (who.kind === "player") {
+          benchPeopleRef.current = benchPeopleRef.current.map((bp) => {
+            if (bp.who.kind !== "player" || bp.who.id !== who.id) return bp;
+            if (askAs === "warm_up") return { ...bp, warming: 1 };
+            if (askAs === "sit_down") return { ...bp, warming: null, ready: false };
+            if (askAs === "brief") return { ...bp, briefed: true };
+            return bp;
+          });
+          if (askAs === "warm_up") {
+            setWarmingIds((prev) => (prev.includes(who.id) ? prev : [...prev, who.id]));
+          } else if (askAs === "sit_down") {
+            setWarmingIds((prev) => prev.filter((id) => id !== who.id));
+          }
+          const reply =
+            askAs === "warm_up"
+              ? "On it, boss — getting loose on the touchline now."
+              : askAs === "sit_down"
+                ? "Got it, heading back to the dugout."
+                : askAs === "brief"
+                  ? "Loud and clear, boss. I'll make an impact."
+                  : "Legs feel good — ready whenever you need me.";
+          const landed = askAs === "warm_up" ? "Warming up" : askAs === "sit_down" ? "Back on bench" : askAs === "brief" ? "Briefed" : "";
+          return { reply, landed, bench: benchPeopleRef.current.map((p) => ({ ...p })) };
+        }
+        return {
+          reply: text.toLowerCase().includes("shape")
+            ? "Our midfield three is compact, boss, though their right winger has space."
+            : "Good tempo so far—watch our full-backs on the counter.",
+          landed: "Advice given",
+          bench: benchPeopleRef.current.map((p) => ({ ...p })),
+        };
+      },
+      confront: async (target: ConfrontTarget, approach: string, text: string) => {
+        const nextSanction: Sanction =
+          approach === "fume"
+            ? touchView.warnings + 1 >= touchView.warnings_to_yellow
+              ? "yellow"
+              : "warning"
+            : "none";
+        const speaker = touchView.targets.find((t) => t.target === target)?.who ?? target;
+        const replyLine =
+          target === "fourth_official"
+            ? nextSanction === "none"
+              ? "I've noted it, manager—keep it inside your technical area."
+              : "Watch your tone, boss. One more word and the referee comes over."
+            : target === "our_fans"
+              ? "The home stand erupts, singing louder behind the dugout!"
+              : "Message received on the touchline.";
+        const scene = [{ speaker, text: replyLine }];
+        const nextView: ConfrontView = {
+          ...touchView,
+          warnings: touchView.warnings + (nextSanction === "warning" ? 1 : 0),
+          yellow: touchView.yellow || nextSanction === "yellow",
+          log: [
+            ...touchView.log,
+            {
+              minute: 24,
+              target,
+              approach,
+              label: approach,
+              said: text || approach,
+              scene,
+              heat: approach === "fume" ? 3 : 1,
+              sanction: nextSanction,
+              charge: null,
+            },
+          ],
+        };
+        setTouchView(nextView);
+        return { view: nextView, scene, landed: [nextSanction !== "none" ? `Official issued a ${nextSanction}` : "Point made"] };
+      },
+      playerTalk: async (_playerId, shout) => `Nods from the pitch (${shout.replace("_", " ")}).`,
+      playerOrder: async (_playerId, order) => `Acknowledged: ${order.kind.replace(/_/g, " ")}.`,
+      toggleDelegate: async (on) => {
+        setDelegated(on);
+        return on ? "Leave the touchline to me, boss." : "Back in your hands, boss.";
+      },
+    }),
+    [touchView, delegated],
+  );
+
   const frameRef = useRef(80);
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const officialsRef = useRef(createOfficialsState(L, W));
   const drawRef = useRef<() => void>(() => {});
-  const { stadium, selector, layer } = useMatchView(match, match, drawRef, true);
-
-  // Default to Dynamic TV on first load when previewing 3D cameras
-  useEffect(() => {
-    if (!localStorage.getItem("fsw.match.view")) {
-      localStorage.setItem("fsw.match.view", "director");
-    }
-  }, []);
+  const { stadium, selector, layer } = useMatchView(match, match, drawRef, true, managerInteraction);
 
   useEffect(() => {
     const draw = () => {
@@ -147,6 +295,7 @@ export default function Match3DPreview() {
           height,
           names: "auto",
           side: 0,
+          warming: warmingRef.current,
         });
       } else {
         c.width = width;
@@ -157,7 +306,7 @@ export default function Match3DPreview() {
     };
     drawRef.current = draw;
     draw();
-  }, [stadium, match, data, periods, events]);
+  }, [stadium, match, data, periods, events, warmingIds]);
 
   useEffect(() => {
     if (!playing) return;

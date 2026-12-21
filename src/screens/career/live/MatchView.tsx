@@ -12,6 +12,8 @@ import {
   type CameraMode,
 } from "./three/cameras";
 import { presets, savedQuality, type Quality } from "./three/quality";
+import type { FocusedInteractable, WorldInteractable } from "./three/managerInteract";
+import { ManagerInteractPanel, ManagerReticle, type ManagerInteractionBridge } from "./ManagerInteractPanel";
 import "./match-view.css";
 
 type Mode = "flat" | CameraMode;
@@ -28,7 +30,13 @@ function isTypingTarget(target: EventTarget | null) {
 
 /** The existing canvas stays mounted as a transparent HUD, or takes back
  * the whole picture if WebGL is unavailable. Only the match owns the clock. */
-export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null, redraw: MutableRefObject<() => void>, expanded = false) {
+export function useMatchView(
+  match: LiveStart | PlayedMatch,
+  pitch: Pitch | null,
+  redraw: MutableRefObject<() => void>,
+  expanded = false,
+  managerInteraction?: ManagerInteractionBridge,
+) {
   const [mode, setMode] = useState<Mode>(() => {
     const saved = localStorage.getItem(preference);
     return saved && VALID_MODES.has(saved) ? (saved as Mode) : "flat";
@@ -38,11 +46,19 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
   const [pointerLocked, setPointerLocked] = useState(false);
   const [autoLook, setAutoLook] = useState(false);
   const [povTargetLabel, setPovTargetLabel] = useState<string>("Auto · Carrier");
+  const [focusedNpc, setFocusedNpc] = useState<FocusedInteractable | null>(null);
+  const [activeNpc, setActiveNpc] = useState<WorldInteractable | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<Awaited<ReturnType<typeof createStadium>> | null>(null);
   const controlRef = useRef(createCameraControlInput());
   const keysRef = useRef(new Set<string>());
   const lastDrawMsRef = useRef(0);
+  const activeNpcRef = useRef<WorldInteractable | null>(null);
+  activeNpcRef.current = activeNpc;
+  const focusedNpcRef = useRef<FocusedInteractable | null>(null);
+  focusedNpcRef.current = focusedNpc;
+  const hasInteractionRef = useRef(false);
+  hasInteractionRef.current = Boolean(managerInteraction && !managerInteraction.disabled);
   const enabled = mode !== "flat" && !!pitch;
   const live = !("outcome" in match);
   const { ready, plan, pressure } = useMatchResources(live ? "live" : enabled ? "replay" : null);
@@ -102,6 +118,10 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     ctrl.lookDeltaY = 0;
     ctrl.zoomDelta = 0;
     ctrl.isLooking = false;
+    if (mode !== "managerPov") {
+      setActiveNpc(null);
+      setFocusedNpc(null);
+    }
     if (document.pointerLockElement && interactiveKind !== "manager" && interactiveKind !== "drone") {
       document.exitPointerLock?.();
     }
@@ -130,19 +150,55 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
       ctrl.sprint = keys.has("ShiftLeft") || keys.has("ShiftRight");
     };
 
+    let pendingRedraw = 0;
+    let pendingRedrawTimer = 0;
+    const isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement("canvas").getContext("webgl2");
+        if (!probe) return true;
+        const ext = probe.getExtension("WEBGL_debug_renderer_info");
+        const gpu = String(probe.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER));
+        probe.getExtension("WEBGL_lose_context")?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+    const minInterval = isSoftwareGl ? 120 : 14;
+
     const scheduleRedraw = () => {
-      if (performance.now() - lastDrawMsRef.current >= 14) {
-        redraw.current();
+      if (pendingRedraw || pendingRedrawTimer) return;
+      const elapsed = performance.now() - lastDrawMsRef.current;
+      if (elapsed >= minInterval) {
+        pendingRedraw = requestAnimationFrame(() => {
+          pendingRedraw = 0;
+          redraw.current();
+        });
+      } else {
+        pendingRedrawTimer = window.setTimeout(() => {
+          pendingRedrawTimer = 0;
+          if (!pendingRedraw) {
+            pendingRedraw = requestAnimationFrame(() => {
+              pendingRedraw = 0;
+              redraw.current();
+            });
+          }
+        }, Math.max(8, minInterval - elapsed));
       }
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.altKey) return;
+      if (e.code === "Escape" && activeNpcRef.current) {
+        setActiveNpc(null);
+        e.preventDefault();
+        return;
+      }
       if (isTypingTarget(e.target)) return;
       if (document.querySelector(".modal-backdrop")) return;
 
-      // Cycle cameras with C
-      if (e.code === "KeyC" && !e.ctrlKey && !e.repeat) {
+      // Cycle cameras with C (disabled while an interaction drawer is open)
+      if (e.code === "KeyC" && !e.ctrlKey && !e.repeat && !activeNpcRef.current) {
         setMode((prev) => {
           if (prev === "flat") return "director";
           const idx = ALL_3D_MODES.indexOf(prev);
@@ -152,6 +208,25 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
       }
 
       if (!interactiveKind) return;
+
+      // Manager POV: press E to interact with the targeted NPC
+      if (interactiveKind === "manager" && e.code === "KeyE" && !e.ctrlKey && !e.repeat) {
+        if (activeNpcRef.current) {
+          setActiveNpc(null);
+          return;
+        }
+        const candidate = focusedNpcRef.current?.target ?? engine?.metrics.interactTarget?.target ?? null;
+        if (candidate && hasInteractionRef.current) {
+          keys.clear();
+          syncAxes();
+          if (document.pointerLockElement) document.exitPointerLock?.();
+          setActiveNpc(candidate);
+          e.preventDefault();
+          return;
+        }
+      }
+
+      if (activeNpcRef.current) return;
 
       if (interactiveKind === "manager" || interactiveKind === "drone") {
         if (
@@ -222,7 +297,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     const onPointerDown = (e: PointerEvent) => {
       if (!interactiveKind || e.button !== 0) return;
       const t = e.target as HTMLElement | null;
-      if (t && t.closest("button, select, input, a, .match-cam-hud, .replay-badge")) return;
+      if (t && t.closest("button, select, input, a, .match-cam-hud, .mgr-panel, .mgr-interact-prompt, .replay-badge")) return;
       dragging = true;
       ctrl.isLooking = true;
       lastX = e.clientX;
@@ -267,7 +342,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     const onWheel = (e: WheelEvent) => {
       if (interactiveKind !== "manager" && interactiveKind !== "drone") return;
       const t = e.target as HTMLElement | null;
-      if (t && t.closest(".match-cam-hud")) return;
+      if (t && t.closest(".match-cam-hud, .mgr-panel")) return;
       e.preventDefault();
       ctrl.zoomDelta += e.deltaY;
       scheduleRedraw();
@@ -280,20 +355,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     };
 
     // Keep interactive movement & helicopter orbit responsive even when the match is paused,
-    // without starving software WebGL renderers.
-    const isSoftwareGl = (() => {
-      try {
-        const probe = document.createElement("canvas").getContext("webgl2");
-        if (!probe) return true;
-        const ext = probe.getExtension("WEBGL_debug_renderer_info");
-        const gpu = String(probe.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER));
-        probe.getExtension("WEBGL_lose_context")?.loseContext();
-        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-      } catch {
-        return false;
-      }
-    })();
-    const minInterval = isSoftwareGl ? 110 : 16;
+    // without starving software WebGL renderers or blocking idle compositing.
     let timerId = 0;
 
     const needsTick = () =>
@@ -306,15 +368,17 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
         redraw.current();
       }
       if (isSoftwareGl) {
-        timerId = window.setTimeout(() => {
-          rafId = requestAnimationFrame(tick);
-        }, minInterval);
+        timerId = window.setTimeout(tick, minInterval);
       } else {
         rafId = requestAnimationFrame(tick);
       }
     };
     if (interactiveKind === "manager" || interactiveKind === "drone" || mode === "helicopter") {
-      rafId = requestAnimationFrame(tick);
+      if (isSoftwareGl) {
+        timerId = window.setTimeout(tick, minInterval);
+      } else {
+        rafId = requestAnimationFrame(tick);
+      }
     }
 
     window.addEventListener("keydown", onKeyDown, true);
@@ -329,6 +393,8 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
 
     return () => {
       cancelAnimationFrame(rafId);
+      cancelAnimationFrame(pendingRedraw);
+      window.clearTimeout(pendingRedrawTimer);
       window.clearTimeout(timerId);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp);
@@ -398,6 +464,42 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     }, 300);
     return () => window.clearInterval(id);
   }, [mode, engine]);
+
+  // Lightly poll Manager POV targeted NPC without 60Hz React state churn
+  useEffect(() => {
+    if (mode !== "managerPov" || !engine || !managerInteraction) {
+      setFocusedNpc(null);
+      return;
+    }
+    let lastSig = "";
+    const sync = () => {
+      const next = engine.metrics.interactTarget;
+      const sig = next ? `${next.target.id}:${Math.round(next.distance)}:${next.target.warming ? 1 : 0}` : "";
+      if (sig !== lastSig) {
+        lastSig = sig;
+        setFocusedNpc(next ? { ...next, target: { ...next.target } } : null);
+      }
+    };
+    sync();
+    const id = window.setInterval(sync, 120);
+    return () => window.clearInterval(id);
+  }, [mode, engine, managerInteraction]);
+
+  const engageNpc = useCallback((target: WorldInteractable) => {
+    keysRef.current.clear();
+    const ctrl = controlRef.current;
+    ctrl.forward = 0;
+    ctrl.right = 0;
+    ctrl.up = 0;
+    ctrl.sprint = false;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    setActiveNpc(target);
+  }, []);
+
+  useEffect(() => {
+    controlRef.current.suppressReticle = Boolean(activeNpc);
+    if (mode === "managerPov" && engine) redraw.current();
+  }, [activeNpc, mode, engine, redraw]);
 
   const stadium = useMemo(() => {
     if (!enabled || !engine) return null;
@@ -518,6 +620,17 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
   const layer = enabled ? (
     <>
       {camHud}
+      {mode === "managerPov" && stadium && managerInteraction && (
+        <ManagerReticle
+          focused={focusedNpc}
+          activeOpen={activeNpc !== null}
+          disabled={managerInteraction.disabled}
+          onEngage={engageNpc}
+        />
+      )}
+      {mode === "managerPov" && stadium && managerInteraction && activeNpc && (
+        <ManagerInteractPanel target={activeNpc} bridge={managerInteraction} onClose={() => setActiveNpc(null)} />
+      )}
       <div aria-hidden="true" className="match-stadium" ref={host} />
     </>
   ) : null;

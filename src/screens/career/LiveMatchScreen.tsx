@@ -3,6 +3,8 @@ import { presentMatch, commentarySamples, clock } from "./live/presentation";
 import { possessionAt } from "./live/tracking";
 import { tacticalFrame, type BlockView } from "./live/matchFrame";
 import { useMatchView } from "./live/MatchView";
+import type { ManagerInteractionBridge } from "./live/ManagerInteractPanel";
+import { answers, sayLines } from "../../voice/say";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ConditionsStrip from "../../components/ConditionsStrip";
 import { api } from "../../api";
@@ -631,7 +633,46 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   // rate; the rest of the screen (clock, score, banners) catches up about ten
   // times a second, and at once whenever something happens.
   const drawRef = useRef<() => void>(() => {});
-  const { layer, selector, stadium } = useMatchView(start, !showPreMatchCard ? start : null, drawRef);
+  const commandRef = useRef<(cmd: MatchCommand) => Promise<string | null>>(async () => null);
+  commandRef.current = command;
+  const nowMinute = Math.floor(frame / Math.max(1, fps) / 60);
+  const interactionDisabled = !start.controls || (engineDone && frame >= frameCount - 1.01) || preMatch;
+  const delegatedNow = Boolean(latest.delegated?.[side]);
+  const managerInteraction = useMemo<ManagerInteractionBridge | undefined>(() => {
+    if (!start.controls) return undefined;
+    return {
+      disabled: interactionDisabled,
+      nowMinute,
+      touch,
+      delegated: delegatedNow,
+      loadBench: () => api.benchView(),
+      benchTalk: async (who, text, shout, askAs, history) => {
+        const r = await api.benchTalk(who, text, shout, askAs, history);
+        snaps.current.push({ ...r.snapshot, frame: Math.max(r.snapshot.frame, frameRef.current) });
+        setLatest(r.snapshot);
+        sayLines("bench", [{ who, text: r.said.text }], "stadium");
+        return { reply: r.said.text, landed: r.line, bench: r.bench, note: r.ai_note };
+      },
+      confront: async (target, approach, text) => {
+        const r = await api.matchConfront(target, approach, text);
+        setTouch(r.view);
+        snaps.current.push({ ...r.snapshot, frame: Math.max(r.snapshot.frame, frameRef.current) });
+        setLatest(r.snapshot);
+        setReaction(r.landed[0] ?? "");
+        const clash = r.view.log[r.view.log.length - 1];
+        if (clash) {
+          sayLines("touchline", [{ who: { kind: "user" }, text: clash.said, tone: "annoyed", short: true }, ...answers(clash.scene, 3)], "stadium");
+        }
+        return { view: r.view, scene: clash?.scene ?? [], landed: r.landed, note: r.ai_note };
+      },
+      playerTalk: (playerId, shout) => commandRef.current({ type: "talk", player: playerId, shout }),
+      playerOrder: (playerId, order) => commandRef.current({ type: "order", player: playerId, order }),
+      openFullOrder: (playerId) => setOrdering(playerId),
+      openSubs: () => setDialog({ tab: "subs", notice: null, preselectOff: null, resume: false }),
+      toggleDelegate: (on) => commandRef.current({ type: "delegate", on }),
+    };
+  }, [start.controls, interactionDisabled, nowMinute, touch, delegatedNow]);
+  const { layer, selector, stadium } = useMatchView(start, !showPreMatchCard ? start : null, drawRef, false, managerInteraction);
   // Single synthetic centre-spot frame so 3D stadium pan/walkout/huddle can render
   // before `matchStep` buffers frame 1.
   const preMatchTrack = useMemo<MatchTrack>(() => {
