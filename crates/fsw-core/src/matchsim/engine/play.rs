@@ -3075,7 +3075,8 @@ impl Engine {
         // Where he will be when it gets there. One standing or jogging pulls
         // up as it is played and takes it to feet; the faster he is going,
         // the more of his run the ball has to be played into.
-        let t = self.pass_time(team, self.ball_pos(), (a.x, a.y)).min(2.5);
+        let to_gk = a.slot.position == GK;
+        let t = self.pass_time(team, self.ball_pos(), (a.x, a.y), to_gk).min(2.5);
         let s = a.vx.hypot(a.vy);
         let on = ((s - 2.0) / 3.0).clamp(0.0, 1.0);
         let keep = stride + (flat_out - stride) * on;
@@ -3114,7 +3115,8 @@ impl Engine {
     /// run once he has read it.
     pub(super) fn race_margin(&self, m: usize, from: (f32, f32), pt: (f32, f32)) -> f32 {
         let team = self.agents[m].team;
-        let t_ball = self.pass_time(team, from, pt);
+        let to_gk = self.agents[m].slot.position == GK;
+        let t_ball = self.pass_time(team, from, pt, to_gk);
         let t_m = self.reach_time(m, pt, 0.7).max(t_ball);
         let mut t_o = f32::INFINITY;
         for o in self.on_pitch(1 - team) {
@@ -3128,20 +3130,21 @@ impl Engine {
     }
 
     // Execution, interception and the receiving player's time budget
-    // must agree on which passes travel on the ground. A long pass
-    // back to the keeper stays down unless it has to clear a man.
-    pub(super) fn pass_lofted(&self, team: usize, from: (f32, f32), target: (f32, f32)) -> bool {
+    // must agree on which passes travel on the ground. Only a long pass
+    // back to the keeper stays down unless it has to clear a man; other
+    // deliveries beyond 28 m are lofted like any long ball.
+    pub(super) fn pass_lofted(&self, team: usize, from: (f32, f32), target: (f32, f32), to_gk: bool) -> bool {
         let d = dist(from, target);
-        let back = (from.0 - target.0) * (if team == 0 { 1. } else { -1. }) > 0.5 * d;
-        self.throw || (d > 28. && !back) || (d > 14. && self.on_pitch(1 - team).into_iter().any(|o| {
+        let back_to_gk = to_gk && (from.0 - target.0) * (if team == 0 { 1. } else { -1. }) > 0.5 * d;
+        self.throw || (d > 28. && !back_to_gk) || (d > 14. && self.on_pitch(1 - team).into_iter().any(|o| {
             let (lane, t) = segment_distance(self.pos(o), from, target);
             lane < 1.1 && t > 0.1 && t < 0.8
         }))
     }
 
-    pub(super) fn pass_time(&self, team: usize, from: (f32, f32), target: (f32, f32)) -> f32 {
+    pub(super) fn pass_time(&self, team: usize, from: (f32, f32), target: (f32, f32), to_gk: bool) -> f32 {
         let d = dist(from, target);
-        if self.pass_lofted(team, from, target) { d / PASS_PACE().max(f32::EPSILON) } else { self.ground_time(team, d) }
+        if self.pass_lofted(team, from, target, to_gk) { d / PASS_PACE().max(f32::EPSILON) } else { self.ground_time(team, d) }
     }
 
     /// Roughly how long a pass along the ground of `d` metres from `team`
@@ -3359,7 +3362,7 @@ impl Engine {
         if drill < 1.0 && self.to_frac(team, from.0) < 0.35 {
             sigma *= 1.0 + 0.6 * (1.0 - drill);
         }
-        let lofted = self.pass_lofted(team, from, target);
+        let lofted = self.pass_lofted(team, from, target, self.agents[m].slot.position == GK);
         let base_ang = (target.1 - from.1).atan2(target.0 - from.0);
         // The error is his: he can't see it coming and steer it back in,
         // so a ball to a man on the touchline that drifts wide goes out.
@@ -7094,15 +7097,16 @@ mod contact_tests {
         let target = (50., 20.);
         let from = (35., 20.);
         (e.agents[12].x, e.agents[12].y) = (50., 30.);
-        let t = e.pass_time(0, from, target);
+        let t = e.pass_time(0, from, target, false);
         assert_eq!(t, e.ground_time(0, 15.));
         assert!(t > 15. / PASS_PACE());
         assert_eq!(e.receive_drift(0, target, t).1, 0.);
-        assert!(!e.pass_lofted(0, (70., 20.), from));
-        assert!(e.pass_lofted(0, from, (70., 20.)));
+        assert!(!e.pass_lofted(0, (70., 20.), from, true));
+        assert!(e.pass_lofted(0, (70., 20.), from, false));
+        assert!(e.pass_lofted(0, from, (70., 20.), false));
         (e.agents[12].x, e.agents[12].y) = (42., 20.);
-        assert!(e.pass_lofted(0, from, target));
-        assert_eq!(e.pass_time(0, from, target), 15. / PASS_PACE());
+        assert!(e.pass_lofted(0, from, target, false));
+        assert_eq!(e.pass_time(0, from, target, false), 15. / PASS_PACE());
     }
 
     #[test]

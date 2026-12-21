@@ -2773,9 +2773,10 @@ impl Engine {
             if d > max_range || d < 4.0 {
                 continue;
             }
+            let to_gk = self.agents[m].slot.position == GK;
             // Waiting for a first touch costs the receiver time too.
             let delay = if round == 1 { fl.map_or(0., |f| f.wait) } else { 0. };
-            let arrival = delay + self.pass_time(team, p, target);
+            let arrival = delay + self.pass_time(team, p, target, to_gk);
             // The chance it arrives, as he reads it.
             let ps = {
                 let real = match (fl, &later) {
@@ -2800,10 +2801,10 @@ impl Engine {
             // or carry the move on from that spot.
             let rec_press_now = self.pressure_at(team, target, 2.5);
             let control = (0.75 + 0.25 * self.attr(m, |a| a.first_touch)) * (1.0 - 0.4 * rec_press_now.min(1.5)).max(0.3);
-            let his_shot = if self.agents[m].slot.position == GK { 0.0 } else { self.chance_at(team, target, rec_press_now) * control };
+            let his_shot = if to_gk { 0.0 } else { self.chance_at(team, target, rec_press_now) * control };
             // With room an outfield receiver carries it on into open grass
             // before he is met: the pass is worth where he will have it then.
-            let (drift, free_time) = if self.agents[m].slot.position == GK { (0.0, 0.0) } else { self.receive_drift(team, target, arrival) };
+            let (drift, free_time) = if to_gk { (0.0, 0.0) } else { self.receive_drift(team, target, arrival) };
             let fwd = if team == 0 { 1.0 } else { -1.0 };
             let carried = ((target.0 + fwd * drift).clamp(1.0, self.length() - 1.0), target.1);
             let gain = self.threat(team, carried).max(his_shot) + KEEP_VALUE;
@@ -2816,10 +2817,12 @@ impl Engine {
             };
             let long = d > 30.0;
             let progress = self.to_frac(team, target.0) - frac;
-            // Short-passing preferences scale down direct balls; they must not
-            // inflate short or backward passes above 1.0 over holding, carrying
-            // or shooting in the same goal-probability currency.
-            let style = if long || progress > 0.15 {
+            let back = (p.0 - target.0) * fwd > 0.5 * d;
+            // Directness and risk-taking apply to progressive or switching long
+            // balls, not 30+ m backward retreats. Short-passing preferences scale
+            // down direct balls; they must not inflate passes above 1.0 over
+            // holding, carrying or shooting in the same goal-probability currency.
+            let style = if (long && !back) || progress > 0.15 {
                 (0.85 + 0.35 * directness) * b.risk * build_long * free
             } else {
                 ((1.08 - 0.25 * directness) * b.short * build_short).min(1.0)
@@ -2872,7 +2875,7 @@ impl Engine {
                         u *= 0.5;
                     }
                 }
-                if long && self.beh(m).hold_up {
+                if long && !back && self.beh(m).hold_up {
                     u *= 1.1;
                 }
                 // Switches of play across the pitch.
@@ -3514,7 +3517,7 @@ impl Engine {
         let mut worst: (f32, Option<usize>) = (0.0, None);
         // A ground pass is cut out by anyone who can get to its line before
         // the ball does; a lofted one only where it comes down.
-        let lofted = self.pass_lofted(team, from, target);
+        let lofted = self.pass_lofted(team, from, target, self.agents[m].slot.position == GK);
         let miss = self.pass_miss_from(c, from, d, lofted) + self.weather_pass_penalty(long);
         let mut keep = 1.0 - miss.clamp(0.01, 0.8);
         // A ball into space has to be weighted for the runner to reach it.
@@ -7774,31 +7777,38 @@ mod tests {
     fn scorers_celebrate_and_team_mates_join_them() {
         let mut seen = 0;
         for seed in [3, 7, 11, 19] {
+            if seen >= 3 {
+                break;
+            }
             let mut e = Engine::new(sheet(1), sheet(2), conditions(seed), false);
+            e.mark_period();
             let mut goals = 0;
-            while e.period <= 2 && seen < 3 {
+            while seen < 3 {
                 e.tick();
-                if e.goals[0] + e.goals[1] == goals {
-                    continue;
+                if e.goals[0] + e.goals[1] > goals {
+                    goals = e.goals[0] + e.goals[1];
+                    if let Some(c) = e.celebration {
+                        let start = e.pos(c.scorer);
+                        let near: Vec<usize> = e.on_pitch(c.team).into_iter().filter(|&i| i != c.scorer && e.agents[i].slot.position != GK && dist(e.pos(i), start) < 25.0).collect();
+                        // Measured to where he is going: a team-mate who has just
+                        // emptied his legs on a run into the box jogs over and can
+                        // trail a scorer still sprinting off to the corner flag.
+                        let gap_before: f32 = near.iter().map(|&i| dist(e.pos(i), c.spot)).sum();
+                        for _ in 0..(6 * HZ) {
+                            e.tick();
+                        }
+                        // He has covered most of the way to his spot (a long run off
+                        // to the corner flag takes more than six seconds).
+                        let left = dist(e.pos(c.scorer), c.spot);
+                        assert!(left < 2.5 || left < 0.25 * dist(start, c.spot), "the scorer runs off to his spot: {:?} -> {:?}, at {:?}", start, c.spot, e.pos(c.scorer));
+                        let gap_after: f32 = near.iter().map(|&i| dist(e.pos(i), c.spot)).sum();
+                        assert!(near.is_empty() || gap_after < gap_before, "team-mates go to him");
+                        seen += 1;
+                    }
                 }
-                goals = e.goals[0] + e.goals[1];
-                let Some(c) = e.celebration else { continue };
-                let start = e.pos(c.scorer);
-                let near: Vec<usize> = e.on_pitch(c.team).into_iter().filter(|&i| i != c.scorer && e.agents[i].slot.position != GK && dist(e.pos(i), start) < 25.0).collect();
-                // Measured to where he is going: a team-mate who has just
-                // emptied his legs on a run into the box jogs over and can
-                // trail a scorer still sprinting off to the corner flag.
-                let gap_before: f32 = near.iter().map(|&i| dist(e.pos(i), c.spot)).sum();
-                for _ in 0..(6 * HZ) {
-                    e.tick();
+                if e.time_up() && !e.end_period() {
+                    break;
                 }
-                // He has covered most of the way to his spot (a long run off
-                // to the corner flag takes more than six seconds).
-                let left = dist(e.pos(c.scorer), c.spot);
-                assert!(left < 2.5 || left < 0.25 * dist(start, c.spot), "the scorer runs off to his spot: {:?} -> {:?}, at {:?}", start, c.spot, e.pos(c.scorer));
-                let gap_after: f32 = near.iter().map(|&i| dist(e.pos(i), c.spot)).sum();
-                assert!(near.is_empty() || gap_after < gap_before, "team-mates go to him");
-                seen += 1;
             }
         }
         assert!(seen > 0, "some goal was celebrated");
@@ -8674,5 +8684,50 @@ mod tests {
             }
         }
         assert!(carries > back_passes, "expected open-grass carries ({carries}) to beat short back-passes ({back_passes})");
+    }
+
+    #[test]
+    fn attacking_third_carrier_does_not_abort_with_long_back_pass() {
+        let mut s0 = with_bench(1);
+        s0.instructions.directness = 85;
+        s0.instructions.mentality = 55;
+        let mut e = Engine::new(s0, with_bench(2), conditions(23), false);
+        e.dead_ball = false;
+        e.throw = false;
+        e.restart = None;
+        e.guard = None;
+        e.possession_team = 0;
+        e.clock = 120.0;
+        e.held_at = 119.4;
+        for a in &mut e.agents[..11] {
+            (a.x, a.y) = (30.0, 62.0);
+            (a.vx, a.vy) = (0.0, 0.0);
+        }
+        for a in &mut e.agents[11..22] {
+            (a.x, a.y) = (98.0, 62.0);
+            (a.vx, a.vy) = (0.0, 0.0);
+            a.beaten_timer = 0.0;
+        }
+        (e.agents[0].x, e.agents[0].y) = (8.0, 34.0);
+        (e.agents[1].x, e.agents[1].y) = (56.0, 12.0); // LB 36 m behind
+        (e.agents[6].x, e.agents[6].y) = (80.0, 20.0); // CM short support
+        (e.agents[8].x, e.agents[8].y) = (91.0, 10.0); // LW wide in final third
+        (e.agents[10].x, e.agents[10].y) = (94.0, 32.0); // ST in box
+        (e.agents[11].x, e.agents[11].y) = (103.0, 34.0); // opp GK
+        (e.agents[12].x, e.agents[12].y) = (92.8, 11.5); // pressing FB ~2.3 m away
+        e.agents[8].behaviour.risk = 1.3;
+        let mut long_back = 0;
+        for seed in 1..=20u64 {
+            e.cond.seed = seed;
+            e.rng = Rng::new(seed);
+            e.ball = Ball::Held(8);
+            (e.bx, e.by) = (91.0, 10.0);
+            e.dribble_target = None;
+            e.decide(8);
+            if e.kick.to == Some(1) && e.ball == Ball::Free {
+                long_back += 1;
+            }
+        }
+        assert!(long_back <= 2, "expected final-third winger not to abort with 35 m back-passes (got {long_back}/20)");
     }
 }
