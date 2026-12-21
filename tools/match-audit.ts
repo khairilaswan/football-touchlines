@@ -133,6 +133,7 @@ export function audit(t: Replay) {
   // Require uninterrupted team possession, distinct passers and no
   // intervening third player. Count one spell when it reaches six passes.
   let pair: MatchMove[] = [];
+  let controlledBy: number | undefined;
   for (const event of moves) {
     const { slot: i, frame: k, kind } = event;
     if (
@@ -160,6 +161,8 @@ export function audit(t: Replay) {
         m.backwardPasses++;
         if (lanes(k - 1, i).forward) m.backwardWithForwardOption++;
       }
+      if (controlledBy !== undefined && controlledBy !== i) pair = [];
+      controlledBy = undefined;
       const prev = pair.at(-1);
       if (prev) {
         if (team(prev.slot) !== team(i) || prev.slot === i) pair = [];
@@ -177,7 +180,11 @@ export function audit(t: Replay) {
         if (direction(i) * (x(k, i) - x(pair[0].frame, pair[0].slot)) < 5) m.littleProgress++;
       }
     } else if (kind === "control") {
-      if (pair.length >= 2 && pair.at(-2)!.slot !== i) pair = [];
+      // In A → B → C → B the B → C pass starts the new exchange.
+      // Keep that pass when C controls it, just as for a first-time return.
+      if (controlledBy !== undefined && controlledBy !== i) pair = [];
+      controlledBy = i;
+      if (pair.length >= 2 && pair.at(-2)!.slot !== i) pair = pair.slice(-1);
       const when = moveFrame(event, fps) - 2;
       // Include short flight times. Conditioning on an already free
       // ball here would exclude precisely the rushed receptions.
@@ -200,11 +207,15 @@ export function audit(t: Replay) {
       m.heavy++;
       for (let q = k; q <= until(k); q++) {
         if ((b[q] & 3) === 2) break;
-        if (holder(q) >= 0 && team(holder(q)) !== team(i)) {
-          m.lostAfterHeavy++;
+        // A teammate collecting or playing the loose ball ends this
+        // player's exposure, even if that teammate then loses it.
+        const owner = holder(q);
+        if (owner >= 0 && owner !== i) {
+          if (team(owner) !== team(i)) m.lostAfterHeavy++;
           break;
         }
-        if (strikes.get(q)?.slot === i) break;
+        const strike = strikes.get(q);
+        if (strike && team(strike.slot) === team(i)) break;
       }
     }
     if (kind !== "carry") continue;

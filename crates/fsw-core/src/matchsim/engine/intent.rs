@@ -121,6 +121,68 @@ impl Engine {
             .collect()
     }
 
+    // One player offers the next angle beyond the short pair. A marked
+    // forward can take his marker away from the ball-to-goal corridor.
+    // After a break the same space can be attacked by an unmarked runner.
+    // Project a destination, never the marker's response or the next kick.
+    pub(super) fn channel_run(&self, c: usize, breaking: bool) -> Option<(usize, (f32, f32))> {
+        let team = self.agents[c].team;
+        let cp = self.pos(c);
+        let goal = self.goal_centre(team);
+        let go = breaking && self.instr(team).on_win != OnWin::HoldShape;
+        if !go && self.support.is_empty() {
+            return None;
+        }
+        let line = self.offside_line(team).max(self.to_frac(team, self.bx));
+        let dir = if team == 0 { 1. } else { -1. };
+        let step = OFFER_SPACE();
+        let mut best: Option<(f32, usize, (f32, f32))> = None;
+        for i in self.on_pitch(team) {
+            let a = &self.agents[i];
+            let p = self.pos(i);
+            if i == c || a.busy > 0. || !matches!(a.slot.position, ST | LW | RW | AM | CM)
+                || self.beh(i).hold_up || self.covering_attack(i) || self.beh(i).weak_side
+                || self.runner[team].is_some_and(|(r, until)| r == i && self.clock < until)
+                || self.support.iter().any(|&(m, _)| m == i) || dist(p, cp) > SUPPORT_RANGE()
+                || (p.0 - cp.0) * dir < 0. || self.to_frac(team, p.0) > line
+            {
+                continue;
+            }
+            let marked = self.pressure(i, HOLD_ROOM()) > 0.;
+            let corridor = segment_distance(p, cp, goal).0;
+            if (!go && !marked) || (marked && corridor > step) {
+                continue;
+            }
+            let forward = ((line - self.to_frac(team, p.0)) * self.length()).min(step);
+            if !marked && forward < step {
+                continue;
+            }
+            // Stay on the same shoulder as the lane opens. A runner
+            // already clear of the carrier's corridor can go straight.
+            let side = if p.1 < cp.1 { -1. } else { 1. };
+            let offsets = if !marked && corridor >= step { [0., side] } else { [side, -side] };
+            for offset in offsets {
+                let spot = (p.0 + dir * forward, p.1 + offset * step);
+                if !(step..=self.width() - step).contains(&spot.1) || !(0.0..=self.length()).contains(&spot.0)
+                    || !self.can_show(c, i, spot, Duty::Link) || self.pressure_at(team, spot, HOLD_ROOM()) > 0.
+                {
+                    continue;
+                }
+                let width = segment_distance(spot, cp, goal).0;
+                if marked && width <= corridor {
+                    continue;
+                }
+                // Prefer a clear path out of the carrier's lane for a
+                // decoy, or an open passing angle on the break.
+                let score = if marked { width / self.width() } else { self.pass_success(c, i, spot).0 };
+                if best.is_none_or(|(v, _, _)| score > v) {
+                    best = Some((score, i, spot));
+                }
+            }
+        }
+        best.map(|(_, i, spot)| (i, spot))
+    }
+
     pub(super) fn can_show(&self, c: usize, i: usize, s: (f32, f32), duty: Duty) -> bool {
         let a = &self.agents[i];
         let team = a.team;
@@ -255,6 +317,31 @@ mod tests {
         e.ball = Ball::Dead;
         e.set_possession(0);
         assert!(e.runner[0].is_none());
+    }
+
+    #[test]
+    fn a_marked_forward_pulls_wide_without_stealing_the_link_or_cover() {
+        let mut e = setup();
+        e.sheets[0].instructions.advanced.rest_defence = 0;
+        e.agents[9].slot.position = ST;
+        e.agents[9].behaviour.stay_back = false;
+        e.agents[9].behaviour.hold_up = false;
+        e.agents[9].behaviour.weak_side = false;
+        e.agents[9].behaviour.zone = None;
+        e.support.push((7, (70., 25.)));
+        assert!(e.channel_run(6, false).is_none());
+        (e.agents[17].x, e.agents[17].y) = (85., 34.);
+        let (r, spot) = e.channel_run(6, false).unwrap();
+        assert_eq!(r, 9);
+        assert!(spot.0 > 84. && (spot.1 - 34.).abs() >= OFFER_SPACE());
+        e.agents[9].behaviour.stay_back = true;
+        assert!(e.channel_run(6, true).is_none());
+        e.agents[9].behaviour.stay_back = false;
+        e.agents[17].y = 5.;
+        e.sheets[0].instructions.on_win = OnWin::HoldShape;
+        assert!(e.channel_run(6, true).is_none());
+        e.sheets[0].instructions.on_win = OnWin::Counter;
+        assert_eq!(e.channel_run(6, true).unwrap().0, 9);
     }
 
     #[test]

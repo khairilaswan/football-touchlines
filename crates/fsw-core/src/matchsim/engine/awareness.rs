@@ -57,7 +57,9 @@ impl Engine {
                 let d = dx.hypot(dy);
                 let sight = Sight { slot: j, id: m.player.id, at: (m.x, m.y) };
                 if m.team != team {
-                    if d < nearest && dx * a.hx + dy * a.hy < 0. {
+                    // A beaten defender cannot challenge until he recovers
+                    // and must not hide an active blind-side marker.
+                    if m.beaten_timer <= 0. && d < nearest && dx * a.hx + dy * a.hy < 0. {
                         nearest = d;
                         marker = Some(sight);
                     }
@@ -153,7 +155,7 @@ impl Engine {
     }
 
     // A more secure first touch can be taken on the half-turn.
-    fn turn_to_play(&self, i: usize, facing: f32) -> f32 {
+    pub(super) fn turn_to_play(&self, i: usize, facing: f32) -> f32 {
         let control = (self.attr(i, |a| a.first_touch) + self.attr_or(i, |a| a.technique, |a| a.first_touch)) / 2.;
         let angle = facing.clamp(-1., 1.).acos() / std::f32::consts::PI;
         TURN_TIME() * angle * (1. + TYPICAL_READ - control.clamp(0., 1.))
@@ -214,7 +216,7 @@ impl Engine {
 
     // Weigh the last shoulder check against what can still be seen. A
     // remembered option fades with both elapsed time and displacement.
-    pub(super) fn read_pass(&self, c: usize, m: usize, p: (f32, f32), vision: f32, decisions: f32) -> f32 {
+    pub(super) fn read_pass(&self, c: usize, m: usize, p: (f32, f32), vision: f32, decisions: f32, arrival: f32) -> f32 {
         if self.guard == Some(c) {
             return 1.;
         }
@@ -232,7 +234,7 @@ impl Engine {
             .map_or(0., |(_, prev)| recent * (1. - dist(prev, self.pos(m)) / SCAN_SHIFT().max(f32::EPSILON)).max(0.));
         let urgency = scan.pressure * recent;
         let unseen = blind * (1. - memory) * (1. - 0.8 * vision) * (0.12 + 0.22 * urgency);
-        let time = (d / 15.).clamp(0.22, 1.35);
+        let time = arrival.clamp(0.22, 1.35);
         let mut closing = 0_f32;
         let mut opening = 0_f32;
         for o in &self.agents {
@@ -295,7 +297,7 @@ mod tests {
         e.agents[17].x = 30.;
         e.agents[17].y = 35.;
         e.agents[17].vy = -5.;
-        let value = |e: &Engine| e.read_pass(6, 7, (30., 30.), 0.8, 0.8);
+        let value = |e: &Engine| e.read_pass(6, 7, (30., 30.), 0.8, 0.8, e.ground_time(0, 12.));
         let closing = value(&e);
         e.agents[17].vy = 5.;
         let clear = value(&e);
@@ -317,6 +319,21 @@ mod tests {
         }
         (e.agents[6].x, e.agents[6].y) = (46., 34.);
         e
+    }
+
+    #[test]
+    fn beaten_opponent_does_not_displace_the_live_marker() {
+        let mut e = picture();
+        (e.agents[12].x, e.agents[12].y) = (44., 34.);
+        (e.agents[13].x, e.agents[13].y) = (42., 34.);
+        e.agents[12].beaten_timer = 0.9;
+        e.scan_pitch();
+        assert_eq!(e.recalls_marker(6, 12), 0.);
+        assert_eq!(e.recalls_marker(6, 13), 1.);
+        e.agents[12].beaten_timer = 0.;
+        e.clock += 3.;
+        e.scan_pitch();
+        assert_eq!(e.recalls_marker(6, 12), 1.);
     }
 
     #[test]

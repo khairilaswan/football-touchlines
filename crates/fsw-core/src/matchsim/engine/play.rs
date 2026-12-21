@@ -3075,8 +3075,7 @@ impl Engine {
         // Where he will be when it gets there. One standing or jogging pulls
         // up as it is played and takes it to feet; the faster he is going,
         // the more of his run the ball has to be played into.
-        let d = dist(self.ball_pos(), (a.x, a.y));
-        let t = if d > 28.0 { d / 15.0 } else { self.ground_time(team, d) }.min(2.5);
+        let t = self.pass_time(team, self.ball_pos(), (a.x, a.y)).min(2.5);
         let s = a.vx.hypot(a.vy);
         let on = ((s - 2.0) / 3.0).clamp(0.0, 1.0);
         let keep = stride + (flat_out - stride) * on;
@@ -3115,8 +3114,7 @@ impl Engine {
     /// run once he has read it.
     pub(super) fn race_margin(&self, m: usize, from: (f32, f32), pt: (f32, f32)) -> f32 {
         let team = self.agents[m].team;
-        let d = dist(from, pt);
-        let t_ball = if d > 28.0 { d / 15.0 } else { self.ground_time(team, d) };
+        let t_ball = self.pass_time(team, from, pt);
         let t_m = self.reach_time(m, pt, 0.7).max(t_ball);
         let mut t_o = f32::INFINITY;
         for o in self.on_pitch(1 - team) {
@@ -3127,6 +3125,23 @@ impl Engine {
             t_o = t_o.min(self.reach_time(o, pt, 0.9) + react);
         }
         t_o - t_m
+    }
+
+    // Execution, interception and the receiving player's time budget
+    // must agree on which passes travel on the ground. A long pass
+    // back to the keeper stays down unless it has to clear a man.
+    pub(super) fn pass_lofted(&self, team: usize, from: (f32, f32), target: (f32, f32)) -> bool {
+        let d = dist(from, target);
+        let back = (from.0 - target.0) * (if team == 0 { 1. } else { -1. }) > 0.5 * d;
+        self.throw || (d > 28. && !back) || (d > 14. && self.on_pitch(1 - team).into_iter().any(|o| {
+            let (lane, t) = segment_distance(self.pos(o), from, target);
+            lane < 1.1 && t > 0.1 && t < 0.8
+        }))
+    }
+
+    pub(super) fn pass_time(&self, team: usize, from: (f32, f32), target: (f32, f32)) -> f32 {
+        let d = dist(from, target);
+        if self.pass_lofted(team, from, target) { d / PASS_PACE().max(f32::EPSILON) } else { self.ground_time(team, d) }
     }
 
     /// Roughly how long a pass along the ground of `d` metres from `team`
@@ -3344,16 +3359,7 @@ impl Engine {
         if drill < 1.0 && self.to_frac(team, from.0) < 0.35 {
             sigma *= 1.0 + 0.6 * (1.0 - drill);
         }
-        let blocked = d > 14.0
-            && self.on_pitch(1 - team).into_iter().any(|o| {
-                let (lane, t) = segment_distance(self.pos(o), from, target);
-                lane < 1.1 && t > 0.1 && t < 0.8
-            });
-        // A ball back towards his own goal goes along the ground, however
-        // far, unless there is a man to get it over.
-        let dir = if team == 0 { 1.0 } else { -1.0 };
-        let back = (from.0 - target.0) * dir > 0.5 * d;
-        let lofted = ((long || d > 28.0) && !back) || blocked || self.throw;
+        let lofted = self.pass_lofted(team, from, target);
         let base_ang = (target.1 - from.1).atan2(target.0 - from.0);
         // The error is his: he can't see it coming and steer it back in,
         // so a ball to a man on the touchline that drifts wide goes out.
@@ -5419,9 +5425,9 @@ impl Engine {
                     continue;
                 }
             }
-            // Only the covering player shadows a visible moving outlet.
-            // The presser still attacks the ball and the rest hold shape.
-            let op = if cover.is_some() { self.read_cover_run(i, o, cp) } else { op };
+            // The covering player and zonal screens both read visible
+            // runs. A defender still cannot leave his permitted lane.
+            let op = self.read_cover_run(i, o, cp);
             let (lane, t) = segment_distance(spot, cp, op);
             if !(0.25..=0.9).contains(&t) || lane > 7.0 {
                 continue;
@@ -5648,17 +5654,21 @@ impl Engine {
             self.support_for = None;
             return;
         }
-        if self.support_for == Some(c) && self.clock - self.support_at < SUPPORT_LOOK() {
+        let team = self.agents[c].team;
+        // Match the flag decision. A cutback behind the ball is legal
+        // even after the carrier has got beyond the last defender.
+        let offside = self.offside_line(team).max(self.to_frac(team, self.bx));
+        if self.support_for == Some(c) && self.clock - self.support_at < SUPPORT_LOOK()
+            && self.support.iter().all(|&(i, s)| self.agents[i].on_pitch && self.to_frac(team, s.0) <= offside)
+        {
             return;
         }
         self.support_for = Some(c);
         self.support_at = self.clock;
         self.support.clear();
-        let team = self.agents[c].team;
         let cp = self.pos(c);
         let (l, w) = (self.length(), self.width());
         let frac = self.to_frac(team, cp.0);
-        let offside = self.offside_line(team);
         let mut mates: Vec<(f32, usize)> = self
             .on_pitch(team)
             .into_iter()
@@ -5984,6 +5994,8 @@ impl Engine {
         }
         self.pressers = pressers.clone();
         self.plan_support(carrier, dead);
+        let channel = carrier.filter(|&c| self.guard != Some(c) && self.agents[c].slot.position != GK && self.restart.is_none())
+            .and_then(|c| self.channel_run(c, breakout || (self.just_won(attacking) && self.instr(attacking).on_win == OnWin::Counter)));
         let chase: Vec<(usize, (f32, f32), f32)> = if self.ball == Ball::Free { self.pick_chasers() } else { Vec::new() };
         self.chasers = chase.iter().map(|c| c.0).collect();
 
@@ -6344,6 +6356,9 @@ impl Engine {
                 if let Some(&(_, spot)) = self.support.iter().find(|x| x.0 == i) {
                     target = spot;
                     showing = true;
+                } else if let Some((_, spot)) = channel.filter(|&(r, _)| r == i) {
+                    target = spot;
+                    showing = true;
                 }
             }
             let urgency = dist(self.pos(i), target);
@@ -6452,7 +6467,7 @@ impl Engine {
                 || pressers.contains(&i)
                 || marks.iter().any(|m| m.0 == i)
                 || (!dead && self.agents[i].team != attacking && dist(self.pos(i), target) > 10.0)
-                || (!dead && self.agents[i].team == attacking && self.just_won(self.agents[i].team));
+                || (!dead && self.agents[i].team == attacking && (breakout || self.just_won(attacking)));
             if effort > 0 && urgent && !dead {
                 speed = (speed * 1.08).min(max);
             } else if effort < 0 && !dead && self.agents[i].burst < 0.06 {
@@ -6617,6 +6632,14 @@ impl Engine {
             let quick = self.move_attr(i, |a| a.acceleration);
             let agile = self.move_attr(i, |a| a.agility);
             let dive_phys = self.energy_phys_mult(i);
+            // On a slow receiving step he can pivot towards the chosen
+            // exit before his velocity defines the heading. Use the same
+            // half-turn speed that a teammate budgets for an onward ball.
+            let pivot = if self.ball == Ball::Held(i) && self.guard != Some(i) && !self.carry.hands {
+                Some(std::f32::consts::PI * dt / self.turn_to_play(i, -1.).max(dt))
+            } else {
+                None
+            };
             let a = &mut self.agents[i];
             if let Some(to) = a.dive {
                 if now > a.dive_until {
@@ -6701,6 +6724,13 @@ impl Engine {
             } else if s > 0.8 {
                 a.hx = a.vx / s;
                 a.hy = a.vy / s;
+            } else if let Some(limit) = pivot {
+                let (dx, dy) = (a.tx - a.x, a.ty - a.y);
+                if a.busy <= 0. && a.tspeed > 0. && dx.hypot(dy) > FOOT_ROOM() {
+                    let angle = (a.hx * dy - a.hy * dx).atan2(a.hx * dx + a.hy * dy);
+                    let (sin, cos) = angle.clamp(-limit, limit).sin_cos();
+                    (a.hx, a.hy) = (cos * a.hx - sin * a.hy, sin * a.hx + cos * a.hy);
+                }
             }
             a.run += s * dt;
         }
@@ -7032,6 +7062,47 @@ mod contact_tests {
         assert!(e.isolated_on_ball(9));
         e.agents[20].beaten_timer = 0.5;
         assert!(!e.isolated_on_ball(9));
+    }
+
+    #[test]
+    fn a_cutback_outlet_behind_the_ball_survives_a_high_defensive_line() {
+        let mut e = setup();
+        e.clock = 30.;
+        e.held_at = 25.;
+        e.guard = None;
+        e.possession_team = 0;
+        e.ball = Ball::Held(9);
+        (e.bx, e.by) = (94., 34.);
+        for a in &mut e.agents[..11] { (a.x, a.y) = (20., 20.); }
+        for a in &mut e.agents[11..22] { (a.x, a.y) = (65., 5.); }
+        (e.agents[11].x, e.agents[11].y) = (103., 34.);
+        (e.agents[9].x, e.agents[9].y) = (94., 34.);
+        (e.agents[7].x, e.agents[7].y) = (85., 34.);
+        e.plan_support(Some(9), false);
+        assert!(e.support.iter().any(|&(i, s)| i == 7 && s.0 > 65. && s.0 <= 94.));
+        e.bx = 80.;
+        e.agents[9].x = 80.;
+        e.plan_support(Some(9), false);
+        assert!(e.support.iter().all(|&(_, s)| s.0 <= 80.));
+    }
+
+    #[test]
+    fn arrival_budget_uses_the_actual_type_of_pass() {
+        let mut e = setup();
+        e.throw = false;
+        for a in &mut e.agents[11..22] { (a.x, a.y) = (90., 5.); }
+        let target = (50., 20.);
+        let from = (35., 20.);
+        (e.agents[12].x, e.agents[12].y) = (50., 30.);
+        let t = e.pass_time(0, from, target);
+        assert_eq!(t, e.ground_time(0, 15.));
+        assert!(t > 15. / PASS_PACE());
+        assert_eq!(e.receive_drift(0, target, t).1, 0.);
+        assert!(!e.pass_lofted(0, (70., 20.), from));
+        assert!(e.pass_lofted(0, from, (70., 20.)));
+        (e.agents[12].x, e.agents[12].y) = (42., 20.);
+        assert!(e.pass_lofted(0, from, target));
+        assert_eq!(e.pass_time(0, from, target), 15. / PASS_PACE());
     }
 
     #[test]
