@@ -1,6 +1,7 @@
 import type { Pulse } from "./atmosphere";
 import * as T from "three";
 import { Blocks, Panels, randomStream, texture } from "./surfaces";
+import { dugouts } from "./dugout";
 import { hybridCrowd, seats, type Seats } from "./supporters";
 import type { Budget } from "./quality";
 import type { LiveStart, PlayedMatch } from "../../../../types";
@@ -82,6 +83,9 @@ export function buildStands(
         : [0xb5babc, 0x515c65, 0x738394];
   const names = design?.sides.map((a) => sign(a.name, a.colour, contrast(a.colour)));
   const seatPaint = new T.Color();
+  // Seat arrangements stay stable when an animation or visual detail
+  // changes, and never use the simulation's random stream.
+  const seatNoise = randomStream(home.club_id + 1701);
   const screen = texture(768, 256, () => {});
   let lastDisplay = "";
   function scoreboard(minute: number, score: string) {
@@ -233,7 +237,7 @@ export function buildStands(
       back = 0;
     const seatColour = seatPaint
       .set(stand?.colour ?? (visitors ? away.kit_primary : homeColour))
-      .multiplyScalar(0.56)
+      .multiplyScalar(0.77)
       .getHex();
     const levels = stand
       ? decks(stand, side % 2 ? W : L)
@@ -274,31 +278,46 @@ export function buildStands(
           }
         }
         const start = aisle ? (tunnel ? 4 : 1.48) : 0.14;
-        // A single bank per row keeps the seat colour between fans at distance.
-        if (w > start + 0.14) block((start - 0.14) / 2, y + 0.34, d + 0.16, w - start - 0.14, 0.39, 0.11, seatColour);
+        // A bank at distance, individual moulded backs and hinges in the
+        // front rows. Empty places must still read as seats from pitch level.
+        const close = tier === 0 && row < budget.rows;
+        if (w > start + 0.14)
+          block((start - 0.14) / 2, y + 0.34, d + 0.22, w - start - 0.14, close && quality >= 2 ? 0.24 : 0.39, 0.085, seatColour);
         if (closed) {
           if (row % 3 === 0) block(0, y + 0.72, d, span(d), 0.14, 0.22, 0xee9c19);
           continue;
         }
         if (!image) continue;
+        let previousFan = -1;
         for (let u = -w / 2 + start + 0.26; u < w / 2 - 0.18; u += 0.56) {
           const matrix = new T.Matrix4().makeRotationY(yaw + Math.PI);
           matrix.scale(new T.Vector3(0.565 + random() * 0.075, 0.97 + random() * 0.17, 1));
           matrix.setPosition(...pos(u + (random() - 0.5) * 0.09, y + 0.35 + random() * 0.15, d + (random() - 0.5) * 0.13));
 
           const empty = random() > occupancy;
-          const shade = (0.4 + random() * 0.6) * (1 - (0.5 * row) / rows) * (night ? 0.8 : 1);
-          const close = tier === 0 && row < budget.rows;
+          const underRoof = (stand?.cover ?? venue.visuals?.covered_pct ?? 100) / 100;
+          const shelter = underRoof * T.MathUtils.smoothstep(row / rows, 0.04, 0.97);
+          const shade = (0.68 + random() * 0.43) * (1 - shelter * 0.49) * (night ? 0.71 : 1);
           if (empty) {
             if (close && quality === 1) block(u, y + 0.6, d + 0.12, 0.46, 0.48, 0.08, seatColour);
           } else {
             const group = close ? fans : distant;
             group.matrices.push(matrix);
-            group.data.push(Math.floor(random() * 24), visitors ? 1 : 0, random(), shade);
+            let fan = Math.floor(random() * 24);
+            if (fan % 12 === previousFan) fan = (fan + 1 + Math.floor(seatNoise() * 10)) % 24;
+            previousFan = fan % 12;
+            group.data.push(fan, visitors ? 1 : 0, random(), shade);
           }
           if (close) {
             fittings.add(...pos(u, y + 0.39, d), 0.46, 0.075, 0.36, empty ? seatColour : 0x222636, yaw);
-            if (quality >= 2) fittings.add(...pos(u, y + 0.6, d + 0.19), 0.46, 0.46, 0.075, seatColour, yaw, 0, 0.085);
+            if (quality >= 2) {
+              const enamel = seatPaint.set(seatColour).multiplyScalar(0.82 + seatNoise() * 0.34).getHex();
+              fittings.add(...pos(u, y + 0.58, d + 0.19), 0.48, 0.43, 0.076, enamel, yaw, 0, 0.12);
+              if (empty) {
+                fittings.add(...pos(u, y + 0.81, d + 0.211), 0.43, 0.048, 0.081, enamel, yaw);
+                fittings.add(...pos(u, y + 0.24, d + 0.125), 0.09, 0.45, 0.11, 0x434c55, yaw);
+              }
+            }
           }
         }
       }
@@ -322,6 +341,7 @@ export function buildStands(
     }
     const trim = fittings.build(scene, true);
     if (trim) {
+      trim.receiveShadow = quality >= 2;
       trim.computeBoundingSphere();
       fine.push(trim);
     }
@@ -454,20 +474,11 @@ export function buildStands(
     details.add(L / 2, 2.8, W + 6.68, 4.2, 0.19, 3.1, homeColour);
     details.add(L / 2, 1.4, W + 8, 4.1, 2.8, 0.18, 0x121a21);
   }
-  // Sideline shelters with bucket seats.
-  if (!design || design.dugouts)
-    for (const x of [L / 2 - 9.5, L / 2 + 9.5]) {
-      details.add(x, 1.04, W + 5.12, 10, 2.08, 0.14, "#233244");
-      details.add(x, 2.12, W + 4.42, 10, 0.12, 1.56, "#ced6d8");
-      for (const edge of [-4.94, 4.94]) details.add(x + edge, 1.06, W + 4.42, 0.1, 2.09, 1.52, "#384859");
-      for (let j = -7; j <= 7; j++) {
-        details.add(x + j * 0.637, 0.48, W + 4.43, 0.55, 0.15, 0.54, "#122746");
-        details.add(x + j * 0.637, 0.88, W + 4.69, 0.55, 0.85, 0.15, "#243e62");
-      }
-    }
+  if (image || !design || design.dugouts) dugouts(scene, L, W, [home, away], quality, !design || design.dugouts);
   details.build(scene, true);
-  structure.build(scene, true);
-  boards.build(scene);
+  const terraces = structure.build(scene, true);
+  if (terraces) terraces.receiveShadow = quality >= 1;
+  boards.build(scene, night && quality > 0 ? lamp : undefined);
   const roof = canopies.build(scene, true);
   if (roof) roof.castShadow = !night && budget.shadow > 0;
   steel.build(scene, true);

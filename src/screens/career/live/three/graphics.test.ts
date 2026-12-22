@@ -40,6 +40,9 @@ test("close-up through economical meshes share morph order and valid skinning", 
 test("match cameras keep deep focus and every preset and weather gets a grade", () => {
   // A blurred crowd reads as a model stadium; only close shots of people blur.
   for (const mode of ["broadcast", "touchline", "follow", "end", "goalLine", "aerial", "crowd"] as const) assert.equal(apertureFor(mode), 0);
+  assert.equal(apertureFor("managerPov"), 0);
+  assert.equal(apertureFor("managerPov", 12), 0);
+  assert.ok(apertureFor("managerPov", 1.8) > apertureFor("managerPov", 3.5));
   assert.ok(apertureFor("portrait") > 0 && apertureFor("dugout") > 0);
   assert.deepEqual(
     (Object.keys(presets) as (keyof typeof presets)[]).map((q) => occlusionSamples(presets[q])),

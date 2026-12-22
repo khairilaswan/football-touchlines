@@ -1,4 +1,6 @@
 import * as T from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { reservedSeat } from "./dugout";
 import { texture } from "./surfaces";
 import { technicalAreaBounds, type ManagerZone } from "./touchlinePresence";
 
@@ -51,8 +53,8 @@ export function dugoutPropPositions(L: number, W: number, team: number): TeamDug
     team: safeTeam,
     tacticsBoard: { x: cx + outward * 1.95, y: 1.32, z: W + 3.45 },
     physioBag: { x: cx + outward * 4.05, y: 0.42, z: W + 3.55 },
-    managerSeat: { x: cx + inward * 3.35, y: 1.05, z: W + 4.3 },
-    dugoutTablet: { x: cx + inward * 3.65, y: 1.28, z: W + 3.15 },
+    managerSeat: { x: cx + inward * reservedSeat, y: 1.05, z: W + 4.3 },
+    dugoutTablet: { x: cx + inward * 4.45, y: 0.92, z: W + 3.15 },
     waterCrate: { x: cx + inward * 2.45, y: 0.34, z: W + 2.85 },
     // Pitchside broadcast TV camera tripod positioned on the touchline apron between halfway and the dugout
     tvCamera: { x: L * 0.5 + (safeTeam === 1 ? 1 : -1) * 2.6, y: 1.46, z: W + 2.15 },
@@ -145,7 +147,8 @@ export function stepBottleKick(state: BottleKickState, dt: number): BottleKickSt
 }
 
 function makeTacticsTexture(teamColour: string) {
-  return texture(192, 128, (g) => {
+  return texture(768, 512, (g) => {
+    g.scale(4, 4);
     // Magnetic pitch surface
     g.fillStyle = "#14532d";
     g.fillRect(0, 0, 192, 128);
@@ -193,19 +196,28 @@ function makeTacticsTexture(teamColour: string) {
       [134, 100],
     ];
     for (const [mx, my] of magnets) {
+      g.fillStyle = "#00000073";
+      g.beginPath();
+      g.arc(mx + 0.8, my + 1.5, 5.7, 0, PI * 2);
+      g.fill();
       g.fillStyle = teamColour;
       g.beginPath();
       g.arc(mx, my, 5.2, 0, PI * 2);
       g.fill();
       g.strokeStyle = "#ffffff";
-      g.lineWidth = 1.4;
+      g.lineWidth = 1.1;
       g.stroke();
+      g.fillStyle = "#ffffff4d";
+      g.beginPath();
+      g.arc(mx - 1.7, my - 2, 1.6, 0, PI * 2);
+      g.fill();
     }
   });
 }
 
 function makeAnalystMonitorTexture(teamColour: string) {
-  return texture(192, 128, (g) => {
+  return texture(576, 384, (g) => {
+    g.scale(3, 3);
     g.fillStyle = "#081220";
     g.fillRect(0, 0, 192, 128);
     // Header strip
@@ -293,15 +305,15 @@ export function createDugoutProps(
     dugoutPropPositions(L, W, 1),
   ];
 
-  const metalMat = new T.MeshLambertMaterial({ color: 0x334155 });
-  const darkPlasticMat = new T.MeshLambertMaterial({ color: 0x111a28 });
+  const metalMat = new T.MeshStandardMaterial({ color: 0x586576, metalness: 0.64, roughness: 0.34 });
+  const darkPlasticMat = new T.MeshStandardMaterial({ color: 0x19202a, roughness: 0.49 });
   const capMat = new T.MeshLambertMaterial({ color: 0xf1f5f9 });
   const medTex = makeMedicalCrossTexture();
   const medFaceMat = new T.MeshLambertMaterial({ map: medTex });
   const medBodyMat = new T.MeshLambertMaterial({ color: 0xeff4f9 });
   const redHandleMat = new T.MeshLambertMaterial({ color: 0xb91c1c });
   const tallyLightMat = new T.MeshBasicMaterial({ color: 0xef4444, toneMapped: false });
-  const lensGlassMat = new T.MeshLambertMaterial({ color: 0x1d4ed8 });
+  const lensGlassMat = new T.MeshStandardMaterial({ color: 0x142e46, metalness: 0.68, roughness: 0.085 });
 
   const bottleKicks: {
     state: BottleKickState;
@@ -325,7 +337,7 @@ export function createDugoutProps(
     // 1. Magnetic Tactics Easel (angled tripod facing directly toward the manager)
     const easel = new T.Group();
     const boardTex = makeTacticsTexture(colours[team]);
-    const boardFrame = new T.Mesh(new T.BoxGeometry(0.92, 0.64, 0.045), darkPlasticMat);
+    const boardFrame = new T.Mesh(new RoundedBoxGeometry(0.92, 0.64, 0.045, 2, 0.022), metalMat);
     const boardFace = new T.Mesh(
       new T.PlaneGeometry(0.84, 0.56),
       new T.MeshBasicMaterial({ map: boardTex, toneMapped: false }),
@@ -363,9 +375,9 @@ export function createDugoutProps(
     const tabletStand = new T.Group();
     const basePlate = new T.Mesh(new T.CylinderGeometry(0.24, 0.27, 0.04, 12), darkPlasticMat);
     basePlate.position.y = 0.02;
-    const pole = new T.Mesh(new T.CylinderGeometry(0.028, 0.032, 1.16, 8), metalMat);
-    pole.position.y = 0.6;
-    const monitorBezel = new T.Mesh(new T.BoxGeometry(0.68, 0.44, 0.04), darkPlasticMat);
+    const pole = new T.Mesh(new T.CylinderGeometry(0.028, 0.032, 0.82, 12), metalMat);
+    pole.position.y = 0.43;
+    const monitorBezel = new T.Mesh(new RoundedBoxGeometry(0.68, 0.44, 0.04, 2, 0.018), darkPlasticMat);
     const monitorScreen = new T.Mesh(
       new T.PlaneGeometry(0.62, 0.38),
       new T.MeshBasicMaterial({ map: makeAnalystMonitorTexture(colours[team]), toneMapped: false }),
@@ -373,35 +385,18 @@ export function createDugoutProps(
     monitorScreen.position.z = 0.023;
     const screenHead = new T.Group();
     screenHead.add(monitorBezel, monitorScreen);
-    screenHead.position.set(0, 1.24, 0.02);
-    screenHead.rotation.x = -0.24;
+    screenHead.position.set(0, pos.dugoutTablet.y, 0.02);
+    screenHead.rotation.x = -0.46;
     tabletStand.add(basePlate, pole, screenHead);
     tabletStand.position.set(pos.dugoutTablet.x, 0, pos.dugoutTablet.z);
     tabletStand.rotation.y = Math.atan2(mgrX - pos.dugoutTablet.x, mgrZ - pos.dugoutTablet.z);
     scene.add(tabletStand);
 
-    // 3. Manager's Reserved Padded Bucket Seat
-    const seat = new T.Group();
-    const cushion = new T.Mesh(new T.BoxGeometry(0.62, 0.14, 0.56), darkPlasticMat);
-    cushion.position.set(0, 0.48, 0);
-    const backrest = new T.Mesh(new T.BoxGeometry(0.58, 0.78, 0.12), darkPlasticMat);
-    backrest.position.set(0, 0.88, 0.24);
-    backrest.rotation.x = 0.1;
-    const leftBolster = new T.Mesh(new T.BoxGeometry(0.08, 0.72, 0.16), teamMat);
-    leftBolster.position.set(-0.29, 0.86, 0.2);
-    const rightBolster = new T.Mesh(new T.BoxGeometry(0.08, 0.72, 0.16), teamMat);
-    rightBolster.position.set(0.29, 0.86, 0.2);
-    const crestBand = new T.Mesh(new T.BoxGeometry(0.38, 0.1, 0.03), teamMat);
-    crestBand.position.set(0, 1.15, 0.17);
-    const pedestal = new T.Mesh(new T.CylinderGeometry(0.06, 0.14, 0.44, 8), metalMat);
-    pedestal.position.set(0, 0.22, 0);
-    seat.add(cushion, backrest, leftBolster, rightBolster, crestBand, pedestal);
-    seat.position.set(pos.managerSeat.x, 0, pos.managerSeat.z);
-    scene.add(seat);
+    // The reserved seat is part of the instanced seating row in dugout.ts.
 
     // 4. Water Bottle Crate + 6 Sports Bottles (1st bottle is physically kickable!)
     const crate = new T.Group();
-    const crateBox = new T.Mesh(new T.BoxGeometry(0.46, 0.2, 0.3), darkPlasticMat);
+    const crateBox = new T.Mesh(new RoundedBoxGeometry(0.46, 0.2, 0.3, 1, 0.02), darkPlasticMat);
     crateBox.position.y = 0.1;
     const crateHandle = new T.Mesh(new T.BoxGeometry(0.46, 0.04, 0.04), metalMat);
     crateHandle.position.y = 0.34;
@@ -453,9 +448,9 @@ export function createDugoutProps(
 
     // 5. Medical / Physio Cooler Box with Red Cross emblem
     const medBox = new T.Group();
-    const cooler = new T.Mesh(new T.BoxGeometry(0.62, 0.42, 0.4), medBodyMat);
+    const cooler = new T.Mesh(new RoundedBoxGeometry(0.62, 0.42, 0.4, 2, 0.033), medBodyMat);
     cooler.position.y = 0.21;
-    const lid = new T.Mesh(new T.BoxGeometry(0.65, 0.07, 0.43), redHandleMat);
+    const lid = new T.Mesh(new RoundedBoxGeometry(0.65, 0.07, 0.43, 2, 0.023), redHandleMat);
     lid.position.y = 0.43;
     const frontCross = new T.Mesh(new T.PlaneGeometry(0.26, 0.26), medFaceMat);
     frontCross.position.set(0, 0.22, -0.203);
@@ -468,7 +463,7 @@ export function createDugoutProps(
     medBox.rotation.y = inward * 0.22;
     scene.add(medBox);
 
-    // 6. Phase 3 Pitchside Broadcast TV Camera Rig (7-part tripod + camera + red tally light)
+    // Pitchside TV camera with a flared lens hood and focus rings.
     const tvRig = new T.Group();
     const tvLegGeo = new T.CylinderGeometry(0.018, 0.015, 1.44, 6);
     const tvLegs: [number, number, number, number][] = [
@@ -483,13 +478,21 @@ export function createDugoutProps(
       tvRig.add(leg);
     }
     const tvHead = new T.Group();
-    const camBody = new T.Mesh(new T.BoxGeometry(0.24, 0.22, 0.42), darkPlasticMat);
-    const camLens = new T.Mesh(new T.CylinderGeometry(0.075, 0.068, 0.26, 10).rotateX(PI / 2), metalMat);
+    const camBody = new T.Mesh(new RoundedBoxGeometry(0.24, 0.22, 0.42, 2, 0.022), darkPlasticMat);
+    const camLens = new T.Mesh(new T.CylinderGeometry(0.075, 0.068, 0.26, 24).rotateX(PI / 2), metalMat);
     camLens.position.set(0, 0.01, 0.3);
-    const camHood = new T.Mesh(new T.BoxGeometry(0.21, 0.17, 0.11), darkPlasticMat);
-    camHood.position.set(0, 0.01, 0.44);
-    const camGlass = new T.Mesh(new T.CylinderGeometry(0.06, 0.06, 0.02, 10).rotateX(PI / 2), lensGlassMat);
-    camGlass.position.set(0, 0.01, 0.43);
+    const camHood = new T.Mesh(
+      new T.CylinderGeometry(0.104, 0.074, 0.1, 24, 1, true).rotateX(PI / 2),
+      new T.MeshStandardMaterial({ color: 0x171b21, roughness: 0.55, side: T.DoubleSide }),
+    );
+    camHood.position.set(0, 0.01, 0.47);
+    const camGlass = new T.Mesh(new T.SphereGeometry(0.071, 24, 12), lensGlassMat);
+    camGlass.scale.z = 0.23;
+    camGlass.position.set(0, 0.01, 0.429);
+    const rings = new T.InstancedMesh(new T.TorusGeometry(0.075, 0.006, 6, 24), darkPlasticMat, 7);
+    const ring = new T.Matrix4();
+    for (let i = 0; i < rings.count; i++) rings.setMatrixAt(i, ring.makeTranslation(0, 0.01, 0.263 + i * 0.018));
+    tvHead.add(rings);
     const tallyLight = new T.Mesh(new T.BoxGeometry(0.08, 0.036, 0.04), tallyLightMat);
     tallyLight.position.set(0, 0.135, 0.16);
     const viewfinder = new T.Mesh(new T.BoxGeometry(0.16, 0.1, 0.06), metalMat);
@@ -500,6 +503,15 @@ export function createDugoutProps(
     tvHead.rotation.y = baseYaw;
     tvRig.add(tvHead);
     tvRig.position.set(pos.tvCamera.x, 0, pos.tvCamera.z);
+    for (const group of [tvRig, easel, medBox, tabletStand, crate]) {
+      group.traverse((part) => {
+        if (part instanceof T.Mesh) {
+          part.receiveShadow = true;
+          // Skip the fasteners, handles and tripod legs in the shadow pass.
+          part.castShadow = part === camBody || part === monitorBezel || part === boardFrame || part === cooler || part === crateBox;
+        }
+      });
+    }
     scene.add(tvRig);
     tvRigHeads.push({ head: tvHead, baseYaw });
 

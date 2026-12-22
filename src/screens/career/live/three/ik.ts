@@ -104,7 +104,7 @@ const upperQ = new T.Quaternion(),
   palmQ = new T.Quaternion();
 // Two-link solver in clavicle space. The pole keeps the elbow beneath
 // and outside the wrist. Stop at full extension instead of stretching.
-export function reachHand(arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Vector3, side: number, blend: number) {
+export function reachHand(arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Vector3, side: number, blend: number, wristTarget = false) {
   const parent = arm.parent!;
   parent.worldToLocal(local.copy(point)).sub(arm.position);
   const length = local.length();
@@ -113,7 +113,7 @@ export function reachHand(arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Ve
   // Bone offsets, so a rig with other arm lengths (the MakeHuman body) reaches true.
   const upper = elbow.position.length() * arm.scale.y,
     lower = wrist.position.length() * arm.scale.y;
-  const distance = clamp(length - 0.17, Math.abs(upper - lower) + 0.004, upper + lower - 0.001);
+  const distance = clamp(length - (wristTarget ? 0 : 0.17), Math.abs(upper - lower) + 0.004, upper + lower - 0.001);
   const along = (upper ** 2 - lower ** 2 + distance ** 2) / (2 * distance);
   pole.set(side * 0.58, -1, -0.4);
   pole.addScaledVector(axis, -pole.dot(axis));
@@ -125,7 +125,10 @@ export function reachHand(arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Ve
   fore.copy(axis).multiplyScalar(distance).sub(mid).normalize();
   upperQ.setFromUnitVectors(down, mid.normalize());
   lowerQ.setFromUnitVectors(down, fore);
-  palmQ.setFromUnitVectors(down, axis).premultiply(legQ.copy(lowerQ).invert());
+  // When targeting the wrist itself keep the hand in line with the
+  // forearm. The caller can then roll the palm onto a thigh or a prop.
+  if (wristTarget) palmQ.identity();
+  else palmQ.setFromUnitVectors(down, axis).premultiply(legQ.copy(lowerQ).invert());
   lowerQ.premultiply(legQ.copy(upperQ).invert());
   arm.quaternion.slerp(upperQ, blend);
   elbow.quaternion.slerp(lowerQ, blend);

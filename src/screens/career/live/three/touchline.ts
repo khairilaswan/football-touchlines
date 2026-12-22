@@ -1,16 +1,19 @@
 import * as T from "three";
 import type { MatchPlayer, MatchVisuals, TeamSheet } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
-import type { Budget } from "./quality";
+import { playerLevel, type Budget } from "./quality";
 import type { Pulse } from "./atmosphere";
 import { fitRig, identity } from "./identity";
 import { athleteGeometry, skeleton, uniform } from "./athlete";
 import { playerSurface } from "./playerSurface";
 import { athleteSurface, type Outfit } from "./athleteSurface";
 import type { AthleteArt } from "./athleteModel";
+import { reachHand, shrug } from "./ik";
+import { benchPose, holdBoard } from "./touchlinePose";
 import { followPath } from "./procession";
 import { Blocks } from "./surfaces";
 import type { TouchlineNpcSnapshot } from "./managerInteract";
+import { substituteSeat } from "./dugout";
 import { createDugoutProps } from "./dugoutProps";
 import { computeNpcLookYaw, type ManagerZone } from "./touchlinePresence";
 
@@ -50,6 +53,29 @@ export function touchline(
     trim = "#e3ecf4";
   const models: T.SkinnedMesh[] = [];
   const coaches: T.SkinnedMesh[] = [];
+  const actors: { mesh: T.SkinnedMesh; style: number; level: number; scale: number }[] = [];
+  const view = new T.Matrix4();
+  const sight = new T.Frustum();
+  function detail(camera: T.PerspectiveCamera, height: number) {
+    if (!modelled) return;
+    sight.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const focal = height * 0.91 * camera.projectionMatrix.elements[5];
+    for (const actor of actors) {
+      const { mesh, style, scale } = actor;
+      const bounds = mesh.boundingSphere!;
+      const distance = camera.position.distanceTo(bounds.center);
+      const visible = mesh.visible && sight.intersectsSphere(bounds);
+      // A head may fill the view even if play is at the opposite end.
+      const size = (focal * scale) / Math.max(1, distance);
+      const distant = size < (actor.level === 3 ? 28 : 23);
+      const level = visible && !distant ? Math.max(0, playerLevel(size, budget.detail, actor.level)) : 3;
+      if (actor.level !== level) {
+        mesh.geometry = modelled.geometry(level, style);
+        actor.level = level;
+      }
+      mesh.castShadow = budget.detail >= 2 && distance < 13 && mesh.visible;
+    }
+  }
   const props = createDugoutProps(scene, L, W, [colours[0] ?? "#2563eb", colours[1] ?? "#dc2626"]);
   const npcs: TouchlineNpcSnapshot = {
     subs: [],
@@ -82,8 +108,7 @@ export function touchline(
     if (modelled) {
       const surface = athleteSurface(modelled, budget, wet);
       const style = surface.dress(player, profile, outfit);
-      const level = coach ? (budget.detail > 0 ? 1 : 2) : 3;
-      return { surface, geometry: modelled.geometry(level, style), rig: skeleton(modelled.meta.config) };
+      return { surface, geometry: modelled.geometry(3, style), rig: skeleton(modelled.meta.config), style };
     }
     const atlas = uniform(coach ? budget.atlas : 192);
     atlas.dress(player, faces, profile, outfit.shirt, outfit.trim, dark, false);
@@ -91,11 +116,12 @@ export function touchline(
       surface: playerSurface(atlas.map, budget, false, wet, !player),
       geometry: coach ? tracksuit! : player ? geometry(3) : crew!,
       rig: skeleton(),
+      style: -1,
     };
   }
   function person(shirt: string, edge: string, player?: MatchPlayer, coach = false, team?: number) {
     const profile = identity(player?.id ?? seed--, player, player && looks?.[player.id], modelled?.meta);
-    const { surface, geometry: shape, rig } = body(profile, player, coach, clothes(shirt, edge, player, team));
+    const { surface, geometry: shape, rig, style } = body(profile, player, coach, clothes(shirt, edge, player, team));
     const { material, animate } = surface;
     const mesh = new T.SkinnedMesh(shape, material);
     const b = rig.bones;
@@ -107,27 +133,41 @@ export function touchline(
     mesh.receiveShadow = budget.detail > 0;
     scene.add(mesh);
     models.push(mesh);
-    function pose(x: number, z: number, yaw: number, t: number, seat: number, lift: number, look = 0, hold = 0) {
-      const y = T.MathUtils.lerp(0.979 * profile.scale, 0.627, seat);
+    if (modelled) actors.push({ mesh, style, level: 3, scale: profile.scale });
+    function pose(x: number, z: number, yaw: number, t: number, seat: number, lift: number, look = 0, hold = 0, lookUp = 0) {
+      const y = T.MathUtils.lerp((profile.hips - 0.004) * profile.scale, 0.52 + 0.092 * profile.scale, seat);
       root.position.set(x, y, z);
       mesh.boundingSphere!.center.copy(root.position);
-      root.rotation.y = yaw;
-      spine.rotation.set(0.035 + 0.1 * seat, 0.055 * sin(t + profile.offset), 0);
-      head.rotation.set(-0.05 + 0.055 * sin(t * 1.2 + profile.offset), T.MathUtils.clamp(look, -0.89, 0.89), 0);
+      root.rotation.set(0, yaw, 0, "YXZ");
+      const phase = profile.offset;
+      const breath = sin(1.63 * t + phase);
+      const lean = 0.035 + seat * (0.17 + 0.15 * sin(phase * 2.7) + 0.045 * sin(t * 0.52 + phase));
+      spine.rotation.set(lean + 0.012 * breath, 0.037 * sin(t + phase), 0.027 * sin(phase) * seat);
+      // Counter the forward lean. Seated players glance up at a nearby
+      // manager and periodically check play, instead of all staring at once.
+      const attention = 0.22 * seat * sin(phase * 5.23 + 0.54 * t);
+      const pitch = -lean + 0.026 * breath - seat * (0.05 + lookUp + 0.042 * sin(phase + t * 0.74));
+      head.rotation.set(pitch, T.MathUtils.clamp(look + attention, -0.89, 0.89), 0.03 * sin(t * 0.54 + phase), "XYZ");
       for (const i of [3, 9]) {
         const side = i === 3 ? -1 : 1;
-        b[i].rotation.set(-1.48 * seat, 0, 0.047 * side);
+        const clavicle = b[i === 3 ? 18 : 19];
+        clavicle.rotation.set(0, 0, 0);
+        const cheer = player ? lift * (1 + side * 0.18 * sin(phase + 3.1 * t)) : 0;
+        b[i].rotation.set(-1.48 * seat, 0, 0.047 * side, "ZXY");
         b[i + 5].rotation.set(0, 0, 0);
         b[side === 1 ? 21 : 20].rotation.x = 0;
-        b[i + 1].rotation.x = 1.44 * seat;
+        b[i + 1].rotation.set(1.44 * seat, 0, 0);
         b[i + 2].rotation.set(0, 0, 0);
         b[i + 3].rotation.set(
-          -0.28 * seat - 0.93 * hold - (player ? 1.86 * lift : 0),
+          -0.28 * seat - 0.93 * hold - 2.04 * cheer,
           0.17 * side,
-          side * (0.14 + lift * (player ? 0.041 : 2.41 + 0.17 * sin(t * 6 + profile.offset))),
+          side * (0.12 + lift * (player ? 0.42 : 2.41 + 0.17 * sin(t * 6 + phase))),
+          "ZXY",
         );
-        b[i + 4].rotation.x = -0.25 - 0.65 * seat - 0.89 * hold - (player ? 0.92 * lift : 0);
+        b[i + 4].rotation.set(-0.25 - 0.65 * seat - 0.89 * hold - 0.82 * cheer, 0, -side * cheer * 0.36);
+        if (cheer > 0) shrug(clavicle, b[i + 3], side);
       }
+      if (player && seat > 0) benchPose(b, profile, seat, t);
       animate(t, profile.offset, 0, 0, 0, lift > 0.5, false, 0);
     }
     return { mesh, pose, profile, animate };
@@ -206,9 +246,12 @@ export function touchline(
     const watchMgr = Boolean(mgr && (mgr.zone === "straying" || mgr.zone === "rival_zone"));
     const lookYaw = computeNpcLookYaw(fx, fz, f.bm, f.bym, mgr, 9.5, watchMgr);
     const liftAmt = activeSub ? 0.32 : watchMgr ? 0.22 : 0.05 * p.energy;
-    fourth.pose(fx, fz, PI, t, 0, liftAmt, lookYaw, activeSub ? 0.72 : 0.38);
-    subBoard.position.set(fx, activeSub ? 1.56 : 1.14, fz - 0.34);
-    subBoard.rotation.y = Math.atan2(f.bm - fx, f.bym - fz) * 0.2;
+    fourth.pose(fx, fz, PI, t, 0, liftAmt, lookYaw, activeSub ? 0.72 : 0.06);
+    subBoard.visible = activeSub;
+    if (activeSub) {
+      subBoard.position.set(fx, 1.48, fz - 0.36);
+      holdBoard(fourth.mesh.skeleton.bones, subBoard);
+    }
     npcs.fourthOfficial.x = fx;
     npcs.fourthOfficial.y = 1.56;
     npcs.fourthOfficial.z = fz;
@@ -232,6 +275,7 @@ export function touchline(
     clipBoard.position.set(asstBase.x + (i ? -0.18 : 0.18), 1.12, asstBase.z - 0.3);
     clipBoard.rotation.set(-0.55, 0, 0);
     scene.add(clipBoard);
+    const grip = new T.Vector3();
     const asstEntry = { team: i, x: asstBase.x, y: 1.55, z: asstBase.z };
     npcs.assistants.push(asstEntry);
     updates.push((f, p, t, _warming, mgr) => {
@@ -241,6 +285,11 @@ export function touchline(
       const lookYaw = computeNpcLookYaw(ax, az, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 7.5);
       asst.pose(ax, az, PI, t, 0, reacts, lookYaw, 0.52);
       clipBoard.position.set(ax + (i ? -0.18 : 0.18), 1.14, az - 0.3);
+      const hand = i ? 12 : 6;
+      const bones = asst.mesh.skeleton.bones;
+      grip.set(i ? -0.12 : 0.12, -0.11, 0.025);
+      clipBoard.localToWorld(grip);
+      reachHand(bones[hand], bones[hand + 1], bones[hand + 2], grip, i ? 1 : -1, 1, true);
       asstEntry.x = ax;
       asstEntry.y = 1.55;
       asstEntry.z = az;
@@ -293,9 +342,14 @@ export function touchline(
         } else {
           const enthusiasm = 0.5 + 0.5 * sin(player.id * 3.81);
           const stand = p.reaction === i ? T.MathUtils.smoothstep(p.energy, 0.1 + 0.38 * enthusiasm, 0.82 + 0.19 * enthusiasm) : 0;
-          const x = L / 2 + (i ? 1 : -1) * 9.5 + 0.637 * (index - Math.floor(Math.min(15, team.bench.length) / 2));
+          const x = L / 2 + (i ? 1 : -1) * 9.5 + substituteSeat(i, index, Math.min(15, team.bench.length));
           const sz = W + 4.34 - stand * 0.44;
-          const lookYaw = computeNpcLookYaw(x, W + 4, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 5.5);
+          const watch = Math.atan2(x - f.bm, sz - f.bym);
+          const glance = computeNpcLookYaw(x, sz, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 4.3);
+          const interest = T.MathUtils.smoothstep(sin(t * 0.73 + sub.profile.offset * 3.73), -0.42, 0.47);
+          const lookYaw = T.MathUtils.lerp(watch, glance, interest);
+          const distance = mgr && mgr.side === i ? Math.hypot(x - mgr.x, sz - mgr.z) : Infinity;
+          const lookUp = interest * (1 - T.MathUtils.smoothstep(distance, 2, 4.3)) * Math.atan2(0.4, Math.max(distance, 1));
           sub.pose(
             x,
             sz,
@@ -304,6 +358,8 @@ export function touchline(
             1 - stand,
             stand * (0.45 + 0.53 * enthusiasm),
             lookYaw,
+            0,
+            lookUp,
           );
           rec.x = x;
           rec.y = 1.18 + stand * 0.35;
@@ -383,5 +439,5 @@ export function touchline(
       });
     }
   };
-  return { models, coaches, npcs, step, kickBottle: props.kickBottle };
+  return { models, coaches, npcs, step, detail, kickBottle: props.kickBottle };
 }

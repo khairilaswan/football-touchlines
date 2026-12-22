@@ -216,7 +216,9 @@ function frontRow(chant: Chants, sheet: T.Texture) {
           "#include <begin_vertex>",
           `#include <begin_vertex>
       // The photo cards behind draw people a little larger than life; match them.
-      transformed.xy*=1.18;
+      transformed.xy*=1.14;
+      transformed.y+=.017*sin(clock*1.14+phase)*uv.y;
+      transformed.x+=.044*sin(clock*.74+phase)*uv.y;
       transformed.x+=.02*wave*(1.-standing);
       transformed.y+=.012*wave-100.*mood.z+standing*(.26+step(3.5,pose)*-.03+(1.-step(3.5,pose))*.07*abs(sin(clock*6.+phase)));`,
         );
@@ -230,8 +232,8 @@ function frontRow(chant: Chants, sheet: T.Texture) {
       float peak=max(fabric.r,fabric.b);
       float club=smoothstep(.012,.05,min(fabric.r,fabric.b)-2.*fabric.g)*(1.-smoothstep(.18,.4,abs(fabric.r-fabric.b)/max(peak,.01)));
       vec3 colour=mix(home,away,fan.x);
-      diffuseColor.rgb=mix(fabric,colour*(peak*1.55+.01),club);
-      diffuseColor.rgb*=vec3(.94,.97,1.05)*(.35+.65*fan.y)*(.4+.6*smoothstep(.02,.3,fan.z));
+      diffuseColor.rgb=mix(fabric,mix(colour,vec3(.065,.078,.105),.14)*(peak*1.55+.01),club);
+      diffuseColor.rgb*=vec3(.96,.98,1.04)*fan.y*(.36+.64*smoothstep(.04,.49,fan.z));
       diffuseColor.a*=smoothstep(.0,.1,fan.z);`,
       );
   };
@@ -290,9 +292,10 @@ export function hybridCrowd(
         `
       #include <map_fragment>
       vec3 fabric=diffuseColor.rgb;
-      float red=smoothstep(.02,.1,fabric.r-3.2*fabric.g)*smoothstep(.01,.06,fabric.r-fabric.b);
+      float red=smoothstep(.02,.1,fabric.r-2.25*fabric.g)*smoothstep(.01,.06,fabric.r-fabric.b);
+      red*=1.-smoothstep(.64,.79,fan.z);
       vec3 colour=mix(home,away,fan.x);
-      diffuseColor.rgb=mix(fabric,colour*(fabric.r*1.45+.012),red);
+      diffuseColor.rgb=mix(fabric,mix(colour,vec3(.054,.067,.095),.16)*(fabric.r*1.53+.012),red);
       diffuseColor.rgb*=vec3(.92,.97,1.1)*fan.y*(.24+.76*smoothstep(.08,.72,fan.z));
       diffuseColor.a*=smoothstep(.0,.16,fan.z);`,
       );
