@@ -138,6 +138,21 @@ crate::knobs! {
     TEN_YARDS: f32 = 9.15;
 }
 
+/// The longest ball in the air, in metres, whose way a passer can picture;
+/// longer ones are read as this.
+const LOFT_MAX: usize = 80;
+
+/// The angle (radians) a ball of `d` metres is clipped up at.
+fn loft_elevation(d: f32) -> f32 {
+    if d > 42.0 {
+        0.6
+    } else if d > 28.0 {
+        0.45
+    } else {
+        0.4
+    }
+}
+
 impl Engine {
     // ----- small helpers ------------------------------------------------------
 
@@ -3129,6 +3144,90 @@ impl Engine {
         t_o - t_m
     }
 
+    /// What becomes of a ball in the air from `from` to `target` for `m`, as
+    /// the passer reads it (`miss`: his own error with it). It is a matter
+    /// of time: who can meet the ball first on its way down, or after it has
+    /// bounced and run on, and how long the receiver has with it before a
+    /// defender, the keeper or the line. A man met by a defender under a
+    /// dropping ball rarely comes away with it.
+    pub(super) fn air_ball(&self, m: usize, from: (f32, f32), target: (f32, f32), miss: f32) -> AirBall {
+        let team = self.agents[m].team;
+        let d = dist(from, target).max(0.1);
+        let path = &self.lofts[(d.round() as usize).min(LOFT_MAX)];
+        let (ux, uy) = ((target.0 - from.0) / d, (target.1 - from.1) / d);
+        let (l, w) = (self.length(), self.width());
+        let at = |q: &physics::PathPoint| (from.0 + ux * q.x, from.1 + uy * q.x);
+        let out = path.iter().find(|q| {
+            let (x, y) = at(q);
+            !(0.0..=l).contains(&x) || !(0.0..=w).contains(&y)
+        });
+        let out = out.map_or(f32::INFINITY, |q| q.t);
+        // When `i` first gets to it, looking no further than `until`. A man
+        // who never does chases it to where it was last in play.
+        let meet = |i: usize, lag: f32, until: f32| {
+            let high = self.head_reach(i);
+            let (a, legs) = (&self.agents[i], self.legs(i));
+            // Nobody is there sooner than flat out all the way, so only the
+            // spots that leaves open are worth working out in full.
+            let flat = legs.0.max(a.vx.hypot(a.vy)) * 1.001;
+            let need = |to| self.reach_time_on(i, legs, to, 0.7) + lag;
+            let mut last = None;
+            for q in path.iter().take_while(|q| q.t < out && q.t <= until).filter(|q| q.z <= high) {
+                let to = at(q);
+                let far = 0.7 + flat * (q.t - lag).max(0.0) + 0.01;
+                let (dx, dy) = (to.0 - a.x, to.1 - a.y);
+                if dx * dx + dy * dy <= far * far && need(to) <= q.t {
+                    return q.t;
+                }
+                last = Some(to);
+            }
+            last.map_or(f32::INFINITY, need)
+        };
+        let mine = meet(m, 0.2, f32::INFINITY);
+        if !mine.is_finite() {
+            return AirBall { clean: 0.0, second: 0.0, rival: None };
+        }
+        // Someone further behind him than this is no danger.
+        let far = mine + 2.0;
+        let (mut man, mut keeper, mut rival) = (f32::INFINITY, f32::INFINITY, None);
+        for o in self.on_pitch(1 - team) {
+            let t = meet(o, (0.2 + 0.4 * (1.0 - self.anticipation(o))).max(0.06), far);
+            if self.agents[o].slot.position == GK {
+                keeper = keeper.min(t);
+            } else if t < man {
+                (man, rival) = (t, Some(o));
+            }
+        }
+        // Another man, or the line, spoils it most when he is there with him,
+        // and less the longer he has with it first.
+        let spoils = |share: f32, other: f32, time: f32| 1.0 - share * (-(other - mine).max(0.0) / time.max(0.01)).exp();
+        let clean = AIR_CLEAN()
+            * (1.0 - 0.3 * miss.clamp(0.0, 0.8))
+            * spoils(AIR_DUEL(), man, AIR_DUEL_TIME())
+            * spoils(AIR_KEEPER(), keeper, AIR_KEEPER_TIME())
+            * spoils(AIR_OUT(), out, AIR_OUT_TIME());
+        let second = SECOND_BALL() * spoils(1.0, out, SECOND_OUT_TIME()) * spoils(SECOND_KEEPER(), keeper, SECOND_KEEPER_TIME());
+        AirBall { clean: clamp01(clean), second, rival }
+    }
+
+    /// Works out how balls in the air of every length travel on this pitch,
+    /// once for the match.
+    pub(super) fn plan_lofts(&mut self) {
+        let friction = self.friction();
+        self.lofts = (0..=LOFT_MAX)
+            .map(|d| {
+                let d = (d as f32).max(4.0);
+                let elev = loft_elevation(d);
+                let v = physics::loft_speed(d, elev);
+                let ball = BallBody { z: 0.05, vx: v * elev.cos(), vz: v * elev.sin(), ..BallBody::default() };
+                // On its way up it is over everybody's head.
+                let path = ball.path(friction, 6.0, 0.1);
+                let top = path.windows(2).position(|q| q[1].z < q[0].z).unwrap_or(0);
+                path[top..].to_vec()
+            })
+            .collect();
+    }
+
     // Execution, interception and the receiving player's time budget
     // must agree on which passes travel on the ground. Only a long pass
     // back to the keeper stays down unless it has to clear a man; other
@@ -3384,15 +3483,7 @@ impl Engine {
         };
         let ang = base_ang + err;
         let vel = if lofted {
-            let elev: f32 = if self.throw {
-                0.42
-            } else if d > 42.0 {
-                0.6
-            } else if d > 28.0 {
-                0.45
-            } else {
-                0.4
-            };
+            let elev = if self.throw { 0.42 } else { loft_elevation(d) };
             let dd = d * (1.0 + self.rng.normal(0.0, f64::from((0.04 + 0.1 * (1.0 - skill)).max(0.01))) as f32);
             let v = physics::loft_speed(dd.max(4.0), elev);
             (v * elev.cos() * ang.cos(), v * elev.cos() * ang.sin(), v * elev.sin())
@@ -3984,7 +4075,8 @@ impl Engine {
         if m < 0.15 {
             return None;
         }
-        let step = SETTLE_STEP() * (m / 1.0).min(1.0);
+        // Taken on the run, the touch goes on in his stride.
+        let step = (SETTLE_STEP() * m.min(1.0)).max(a.vx.hypot(a.vy) * SETTLE_STRIDE());
         Some(((p.0 + ux / m * step).clamp(1.0, self.length() - 1.0), (p.1 + uy / m * step).clamp(1.0, self.width() - 1.0)))
     }
 
@@ -4078,6 +4170,11 @@ impl Engine {
         let open_fac = (0.82 + 0.11 * (0.5 * drib + 0.5 * pace)).clamp(close_fac, 0.94);
         let openness = if undecided { 0.0 } else { ((space_ahead - 5.0) / 8.0).clamp(0.0, 1.0) };
         let mut speed = self.max_speed(c) * (close_fac + (open_fac - close_fac) * openness);
+        if undecided {
+            // He does not speed up before he has chosen to run on with it,
+            // nor pull up to think: he keeps the pace he took it at.
+            speed = speed.max(self.agents[c].vx.hypot(self.agents[c].vy).min(self.max_speed(c)));
+        }
         // A defender standing in the way slows the carrier to a shuffle.
         // Only a man in front of him, in the way he is going, does that: one
         // running at his shoulder is a race, not a wall.
@@ -4888,6 +4985,18 @@ impl Engine {
     /// momentum round before he can run at it: a man running the wrong way
     /// has to stop first, and one already running that way is there sooner.
     pub(super) fn reach_time(&self, i: usize, to: (f32, f32), reach: f32) -> f32 {
+        self.reach_time_on(i, self.legs(i), to, reach)
+    }
+
+    /// What `reach_time` needs to know of how `i` moves, for a caller who
+    /// asks it about many spots: his full speed, his agility and how fast
+    /// he can change his speed.
+    fn legs(&self, i: usize) -> (f32, f32, f32) {
+        let agile = self.move_attr(i, |x| x.agility);
+        (self.max_speed(i).max(0.5) * 0.93, agile, 2.6 + 3.2 * self.move_attr(i, |x| x.acceleration) + agile)
+    }
+
+    fn reach_time_on(&self, i: usize, (vmax, agile, mut acc): (f32, f32, f32), to: (f32, f32), reach: f32) -> f32 {
         let a = &self.agents[i];
         let (dx, dy) = (to.0 - a.x, to.1 - a.y);
         let full = (dx * dx + dy * dy).sqrt();
@@ -4896,9 +5005,6 @@ impl Engine {
             return 0.0;
         }
         let (ux, uy) = (dx / full, dy / full);
-        let vmax = self.max_speed(i).max(0.5) * 0.93;
-        let agile = self.move_attr(i, |x| x.agility);
-        let mut acc = 2.6 + 3.2 * self.move_attr(i, |x| x.acceleration) + agile;
         let along = a.vx * ux + a.vy * uy;
         let cur = a.vx.hypot(a.vy);
         if cur > 1.8 {
@@ -7107,6 +7213,78 @@ mod contact_tests {
         (e.agents[12].x, e.agents[12].y) = (42., 20.);
         assert!(e.pass_lofted(0, from, target, false));
         assert_eq!(e.pass_time(0, from, target, false), 15. / PASS_PACE());
+    }
+
+    #[test]
+    fn a_ball_in_the_air_is_read_by_who_gets_there_and_when() {
+        let mut e = setup();
+        for a in &mut e.agents[..22] {
+            (a.x, a.y, a.vx, a.vy) = (5., 5., 0., 0.);
+        }
+        let (from, target) = ((35., 34.), (70., 34.));
+        (e.agents[7].x, e.agents[7].y) = target;
+        let free = e.air_ball(7, from, target, 0.2);
+        assert!(free.clean > 0.45, "{free:?}");
+        // A defender under it with him: rarely clean, but often still theirs.
+        (e.agents[14].x, e.agents[14].y) = (71., 34.);
+        let marked = e.air_ball(7, from, target, 0.2);
+        assert!(marked.clean < 0.4 * free.clean, "{marked:?}");
+        assert_eq!(marked.rival, Some(14));
+        assert!(marked.second > 0.35 && marked.second < 0.5, "{marked:?}");
+        // A keeper who gets there with him takes some of both.
+        (e.agents[14].x, e.agents[14].y) = (5., 5.);
+        let k = e.keeper(1).unwrap();
+        (e.agents[k].x, e.agents[k].y) = (72., 34.);
+        let swept = e.air_ball(7, from, target, 0.2);
+        assert!(swept.clean < 0.6 * free.clean && swept.second < marked.second, "{swept:?}");
+        // One that runs straight out is hardly worth a second ball.
+        (e.agents[k].x, e.agents[k].y) = (5., 5.);
+        (e.agents[7].x, e.agents[7].y) = (70., 66.);
+        let wide = e.air_ball(7, (70., 31.), (70., 66.), 0.2);
+        assert!(wide.clean < free.clean && wide.second < 0.6 * marked.second, "{wide:?}");
+    }
+
+    #[test]
+    fn a_passer_sees_that_his_runner_is_offside() {
+        let mut e = setup();
+        for a in &mut e.agents[11..22] {
+            a.x = 70.;
+        }
+        let line = e.offside_line(0);
+        let mut at = |x: f32| {
+            e.agents[7].x = x;
+            e.onside_read(7, line)
+        };
+        assert!(at(68.) > 0.95);
+        assert!((at(70.) - 0.5).abs() < 0.01);
+        assert!(at(72.) < 0.05);
+    }
+
+    #[test]
+    fn a_runner_takes_the_ball_in_his_stride_before_he_has_chosen() {
+        let mut e = setup();
+        for a in &mut e.agents[11..22] {
+            (a.x, a.y) = (10., 5.);
+        }
+        e.agents[9].vx = 6.;
+        let on = e.settle_spot(9).unwrap();
+        assert!(on.0 - 35. > 5., "{on:?}");
+        e.guard = None;
+        e.possession_team = 0;
+        e.ball = Ball::Held(9);
+        e.clock = 30.;
+        e.held_at = 30.;
+        e.decision_timer = 1.;
+        e.dribble_target = None;
+        e.settle_to = Some(on);
+        e.carrier_step(9);
+        assert!(e.dribble_target.is_none());
+        assert!(e.agents[9].tspeed >= 5.9, "{}", e.agents[9].tspeed);
+        // Going slowly he does not speed up before he has chosen.
+        e.agents[9].vx = 1.;
+        assert!(e.settle_spot(9).unwrap().0 - 35. < 2.);
+        e.carrier_step(9);
+        assert!(e.agents[9].tspeed < 5.9, "{}", e.agents[9].tspeed);
     }
 
     #[test]
