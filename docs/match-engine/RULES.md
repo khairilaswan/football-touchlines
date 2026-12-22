@@ -162,7 +162,9 @@ bug back.
 
 | Mechanism | Where | What it fixed |
 |---|---|---|
-| Undecided carrier uses close-control pace; knock-and-run only after `decide()` | `carrier_step` | 1.75× real shots (PR #34) |
+| Undecided carrier does not speed up: knock-and-run only after `decide()`. One who takes the ball on the run keeps the pace he had and his first touch goes on in his stride (`SETTLE_STRIDE`) | `carrier_step`, `settle_spot` | 1.75× real shots (PR #34); then runners braking from a sprint to look up when clean through |
+| A ball in the air is read by who can meet it and when, bounce and run-on included: receiver, defenders, keeper, line (`AIR_*`). If he does not take it cleanly it is a loose second ball, priced for whichever side wins it (`SECOND_*`). `LONG_BALL` and `LOFT_READ` now only read throw-ins | `air_ball`, `pass_success_from`, `decide()` | Every lofted ball read at about the same odds, so the hopeless ones in behind looked good: 38 through balls a match |
+| A passer sees whether his man is offside (`OFFSIDE_READ`) | `onside_read`, `decide()` | Balls to offside runners priced as if they counted |
 | Carry risk is a race against each defender who can reach the run | `decide()` carry option | Carries into the final third at 3.4× real (PR #28) |
 | `arrival()` hurry: look time depends on when the nearest man arrives | `play.rs` | Hard pressure clamp, holds (PR #41) |
 | One tackle commit per duel (`engage`, `COMMIT_BAR` and modifiers) | `challenges()` | Hovering defenders, foul spam (PR #41) |
@@ -320,6 +322,14 @@ Misses: passes 1198 (band 800-1000), crosses 20.8 (25-45), offsides 5.56
 (top 5.5), high turnovers 21.0 (top 20), set-piece goals 15.9% (18-35),
 distance 12.0 km (top 11.8), running above 14.4 km/h 3.28 km, above 19.8
 km/h 1414 m, sprinting 533 m.
+
+After honest reads for balls in the air and offside runners, and first
+touches in stride (22 Dec, 576 matches): 21 of 32 gates (main 7240f4e: 23).
+Goals 2.31 and shots 20.6 are now under band, because balls in behind that
+rarely came off are no longer played: through balls 38 to 22 a match, lost
+forward balls into the final 30% 45 to 23. Offsides 3.11, crosses 25.1 and
+set-piece goals 19.3% came into band. Don't buy the goals back by raising
+the `AIR_*` or `SECOND_*` reads: they match what happens on the pitch.
 
 Open problems, and the direction agreed for each:
 

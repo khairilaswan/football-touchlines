@@ -552,6 +552,10 @@ crate::knobs! {
     /// first choice: into the space away from the men near him, carried on
     /// the way he was going. He does not run on with it until he chooses to.
     SETTLE_STEP: f32 = 1.5;
+    /// Seconds of his own running a man who takes the ball on the move
+    /// carries his first touch on for while he makes that choice: he takes
+    /// it in his stride and does not stop to look up.
+    SETTLE_STRIDE: f32 = 1.0;
     /// Calibration: how far a poor cross lands from where it was aimed, in metres.
     CROSS_SPREAD: f32 = 7.5;
     /// Share of kicks a player makes with his weaker foot with nobody near.
@@ -579,7 +583,8 @@ crate::knobs! {
     /// time is expected to cut it out.
     INTERCEPT_GROUND: f32 = 1.0;
     /// Calibration: how much a player trusts a long ball to stick, before the
-    /// defenders around the target are counted.
+    /// defenders around the target are counted. Only throw-ins still use
+    /// this and LOFT_READ: `air_ball` reads every other ball in the air.
     LONG_BALL: f32 = 0.75;
     /// Calibration: how much a player trusts a shorter ball he has to clip
     /// over a man, before the defenders around the target are counted.
@@ -905,6 +910,42 @@ crate::knobs! {
     /// How surely a passer reads that a ball into space will be lost when a
     /// defender wins the race to it.
     RACE_READ: f32 = 0.9;
+    /// How often a team-mate with all the time in the world takes a ball in
+    /// the air under control, as a passer knows it. This and the AIR_ and
+    /// SECOND_ numbers below are what became of 22,500 lofted passes in the
+    /// engine, many of them picked at random: measure them again when aerial
+    /// play or first touches change.
+    AIR_CLEAN: f32 = 0.57;
+    /// The share of those he loses when a defender meets the ball with him:
+    /// a header or a stretch, not a ball at his feet.
+    AIR_DUEL: f32 = 0.81;
+    /// Seconds of start on the defender that cut that share to a third.
+    AIR_DUEL_TIME: f32 = 0.74;
+    /// The share he loses when the keeper is out to meet it with him.
+    AIR_KEEPER: f32 = 0.71;
+    /// Seconds of start on the keeper that cut that share to a third.
+    AIR_KEEPER_TIME: f32 = 4.2;
+    /// The share he loses when the ball runs out of play as he gets there.
+    AIR_OUT: f32 = 0.3;
+    /// Seconds before it runs out that cut that share to a third.
+    AIR_OUT_TIME: f32 = 3.7;
+    /// How often a ball in the air that he does not take cleanly still ends
+    /// with the side that played it, when it stays in play: a loose ball is
+    /// anybody's.
+    SECOND_BALL: f32 = 0.46;
+    /// Seconds before it runs out of play that leave a side about two
+    /// thirds of that chance: one near the line goes out for them.
+    SECOND_OUT_TIME: f32 = 2.0;
+    /// Share of that chance gone when their keeper is there with the
+    /// receiver, and the seconds behind him that ease it to a third.
+    SECOND_KEEPER: f32 = 0.4;
+    SECOND_KEEPER_TIME: f32 = 0.4;
+    /// Nearest to goal, in metres, that the side that played it picks such
+    /// a second ball up: one that drops closer is headed clear first.
+    SECOND_DROP: f32 = 35.0;
+    /// How closely a passer sees whether a team-mate is offside, in metres:
+    /// a man this far beyond the line looks offside three times in four.
+    OFFSIDE_READ: f32 = 0.4;
     /// What having the ball is worth when it is lost, as a share of what the
     /// side has in it where it is now (its threat there, and the worth of
     /// keeping it). A risky pass or run that loses it costs that, as well as
@@ -1225,6 +1266,26 @@ enum Ball {
     Dead,
 }
 
+/// What a passer reads in a ball in the air (`air_ball`): the chance the
+/// receiver takes it cleanly, the chance the side wins it as a second ball
+/// when he does not, and the defender likeliest to stop him.
+#[derive(Clone, Copy, Debug)]
+struct AirBall {
+    clean: f32,
+    second: f32,
+    rival: Option<usize>,
+}
+
+/// What a passer reads in a pass (`pass_read`): the chance the receiver has
+/// it, the likeliest interceptor and, for a ball in the air, the chance the
+/// side wins it as a second ball when he does not.
+#[derive(Clone, Copy, Debug)]
+struct PassRead {
+    odds: f32,
+    rival: Option<usize>,
+    second: Option<f32>,
+}
+
 /// A ball arriving at a player's feet from a team-mate, as he weighs
 /// playing it on first time (`first_time_look`): the chance his touch would
 /// not kill it, the chance a touch that is not clean gets away from him, and
@@ -1324,6 +1385,9 @@ struct Engine {
     /// Where the carrier's first touch takes the ball while he still makes
     /// his first choice.
     settle_to: Option<(f32, f32)>,
+    /// How a ball in the air travels when it is meant to come down a whole
+    /// number of metres away (the index), as `pass` strikes it.
+    lofts: Vec<Vec<physics::PathPoint>>,
     possession_time: [f32; 2],
     clock: f32,
     period: u8,
@@ -1645,6 +1709,7 @@ impl Engine {
             decision_timer: 0.0,
             dribble_target: None,
             settle_to: None,
+            lofts: Vec::new(),
             possession_time: [0.0; 2],
             clock: 0.0,
             period: 1,
@@ -1737,6 +1802,7 @@ impl Engine {
             e.start_instr[t] = e.sheets[t].instructions.clone();
         }
         e.refresh_phases();
+        e.plan_lofts();
         e.stoppage = e.rng.range_i64(1, 4) as f32 * 60.0;
         e.kickoff(0);
         e.push_event(2, EventKind::Kickoff);
@@ -2757,6 +2823,8 @@ impl Engine {
         let carrier_yf = self.y_frac(team, p.1);
         let mates = self.on_pitch(team);
         let mut pass_options: Vec<(f32, usize)> = Vec::new();
+        // The line for a ball played now, or none where nobody can be offside.
+        let line = if throw || self.no_offside { None } else { Some(self.offside_line(team).max(frac)) };
         // Weighing a ball first time, each pass is looked at twice: played
         // off the arriving ball now (round 0), and played once he has it
         // under control, with the men closing in meanwhile (round 1). The
@@ -2777,16 +2845,25 @@ impl Engine {
             // Waiting for a first touch costs the receiver time too.
             let delay = if round == 1 { fl.map_or(0., |f| f.wait) } else { 0. };
             let arrival = delay + self.pass_time(team, p, target, to_gk);
-            // The chance it arrives, as he reads it.
+            // A ball to a man who is offside is a free kick to them.
+            let onside = line.map_or(1.0, |at| self.onside_read(m, at));
+            // The chance it arrives, as he reads it. A ball in the air also
+            // has a chance of being won back if it does not.
+            let mut second = None;
+            let mut now = || {
+                let read = self.pass_read(c, p, m, target);
+                second = read.second;
+                read.odds
+            };
             let ps = {
                 let real = match (fl, &later) {
                     // Controlled first, the pass waits on the touch too.
                     (Some(f), Some(odds)) if round == 1 => odds[m] * (1.0 - (f.miss * f.loose).min(1.0)),
                     // Off the arriving ball it goes astray as often as his
                     // touch would fail to kill it.
-                    (Some(f), _) => self.pass_success(c, m, target).0 * (1.0 - f.miss),
-                    _ => self.pass_success(c, m, target).0,
-                };
+                    (Some(f), _) => now() * (1.0 - f.miss),
+                    _ => now(),
+                } * onside;
                 let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
                 // The last scan changes his estimate of the odds, never
                 // the worth of the position after the ball arrives.
@@ -2837,7 +2914,20 @@ impl Engine {
             // Direction and third-man runs already change the reception
             // spot, lane, next action and loss cost. A square ball across
             // goal faces the same defender race as any other delivery.
-            let mut u = (kept * gain - (1.0 - kept) * loss) * style;
+            // A ball in the air he does not take cleanly is loose, and either
+            // side picks it up: theirs where it dropped, his own no nearer
+            // to goal than defenders head it clear.
+            if round == 1 && !throw && self.pass_lofted(team, p, target, to_gk) {
+                second = Some(self.air_ball(m, p, target, 0.0).second);
+            }
+            let stray = if let Some(second) = second.map(|s| s * onside) {
+                let goal = self.goal_centre(team);
+                let out = dist(target, goal).max(SECOND_DROP());
+                second * (self.threat(team, (goal.0 - fwd * out, goal.1)) + KEEP_VALUE) - (1.0 - second) * loss
+            } else {
+                -loss
+            };
+            let mut u = (kept * gain + (1.0 - kept) * stray) * style;
             if u > 0.0 {
                 // How much he favours the sure ball beyond its worth comes
                 // from the side's mentality, the score and his nerve.
@@ -3317,6 +3407,13 @@ impl Engine {
         }
     }
 
+    /// The chance `m` is onside for a ball played now, as the passer sees it.
+    /// `line` is what `offside_line` gives, or the ball if it is further on.
+    fn onside_read(&self, m: usize, line: f32) -> f32 {
+        let over = (self.to_frac(self.agents[m].team, self.agents[m].x) - line) * self.length();
+        1.0 / (1.0 + (over / OFFSIDE_READ().max(0.01) * 3f32.ln()).exp())
+    }
+
     /// The offside line for an attacking team, as a fraction of the pitch in
     /// its own direction of play: the second-last opponent, at least halfway.
     fn offside_line(&self, team: usize) -> f32 {
@@ -3503,7 +3600,9 @@ impl Engine {
         }
     }
 
-    /// Chance a pass reaches the receiver, and the likeliest interceptor.
+    /// Chance a pass reaches the receiver and he has it, and the likeliest
+    /// interceptor. A ball in the air that he only gets a head or a toe to
+    /// is a loose ball: `decide` prices it as one (`SECOND_BALL`).
     fn pass_success(&self, c: usize, m: usize, target: (f32, f32)) -> (f32, Option<usize>) {
         self.pass_success_from(c, self.pos(c), m, target)
     }
@@ -3511,6 +3610,12 @@ impl Engine {
     // For a possible second pass, judge the whole lane from the point
     // of reception. The receiver may still be moving into that space.
     fn pass_success_from(&self, c: usize, from: (f32, f32), m: usize, target: (f32, f32)) -> (f32, Option<usize>) {
+        let read = self.pass_read(c, from, m, target);
+        (read.odds, read.rival)
+    }
+
+    /// `pass_success_from`, with the chance of the second ball.
+    fn pass_read(&self, c: usize, from: (f32, f32), m: usize, target: (f32, f32)) -> PassRead {
         let team = self.agents[c].team;
         let d = dist(from, target);
         let long = d > 30.0;
@@ -3519,6 +3624,10 @@ impl Engine {
         // the ball does; a lofted one only where it comes down.
         let lofted = self.pass_lofted(team, from, target, self.agents[m].slot.position == GK);
         let miss = self.pass_miss_from(c, from, d, lofted) + self.weather_pass_penalty(long);
+        if lofted && !self.throw {
+            let air = self.air_ball(m, from, target, miss);
+            return PassRead { odds: air.clean, rival: air.rival, second: Some(air.second) };
+        }
         let mut keep = 1.0 - miss.clamp(0.01, 0.8);
         // A ball into space has to be weighted for the runner to reach it.
         if self.instr(team).reception == Reception::Space {
@@ -3592,7 +3701,7 @@ impl Engine {
                 }
             }
         }
-        (clamp01(keep), worst.1)
+        PassRead { odds: clamp01(keep), rival: worst.1, second: None }
     }
 
     /// Analysis of a pass, and a third-man run when the team plays them.
