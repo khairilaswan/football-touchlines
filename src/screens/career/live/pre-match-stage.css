@@ -37,7 +37,7 @@
   pointer-events: none;
   background:
     radial-gradient(circle at 18% 18%, color-mix(in srgb, var(--pmd-home-color, #38bdf8) 14%, transparent), transparent 44%),
-    radial-gradient(circle at 82% 20%, color-mix(in srgb, var(--pmd-away-color, #f43f5e) 14%, transparent), transparent 44%),
+    radial-gradient(circle at 82% 20%, color-mix(in srgb, var(--pmd-away-color, var(--cv-f43f5e, #f43f5e)) 14%, transparent), transparent 44%),
     radial-gradient(circle at 50% 100%, var(--v4-beam-3, rgba(212, 255, 0, 0.08)), transparent 46%);
 }
 
@@ -100,8 +100,8 @@
 }
 
 .pmd-step.is-done {
-  color: var(--positive, #34d399);
-  border-color: color-mix(in srgb, var(--positive, #34d399) 42%, transparent);
+  color: var(--positive, var(--cv-34d399, #34d399));
+  border-color: color-mix(in srgb, var(--positive, var(--cv-34d399, #34d399)) 42%, transparent);
 }
 
 .pmd-step-num {
@@ -168,7 +168,7 @@
     90deg,
     color-mix(in srgb, var(--pmd-home-color, #38bdf8) 12%, var(--v4-glass, rgba(14, 21, 36, 0.78))) 0%,
     var(--v4-glass, rgba(14, 21, 36, 0.78)) 50%,
-    color-mix(in srgb, var(--pmd-away-color, #f43f5e) 12%, var(--v4-glass, rgba(14, 21, 36, 0.78))) 100%
+    color-mix(in srgb, var(--pmd-away-color, var(--cv-f43f5e, #f43f5e)) 12%, var(--v4-glass, rgba(14, 21, 36, 0.78))) 100%
   );
   border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
@@ -321,8 +321,8 @@
 }
 
 .pmd-changes-list li.is-in {
-  color: var(--positive, #34d399);
-  border-left: 2px solid var(--positive, #34d399);
+  color: var(--positive, var(--cv-34d399, #34d399));
+  border-left: 2px solid var(--positive, var(--cv-34d399, #34d399));
 }
 
 .pmd-changes-list li.is-out {
@@ -583,7 +583,7 @@
 }
 
 .pmd-form-dot.is-w {
-  background: #34d399;
+  background: var(--cv-34d399, #34d399);
 }
 
 .pmd-form-dot.is-d {
@@ -745,7 +745,7 @@
 
 .pmd-mpill.is-motivated {
   background: rgba(52, 211, 153, 0.16);
-  color: #34d399;
+  color: var(--cv-34d399, #34d399);
   border-color: rgba(52, 211, 153, 0.4);
 }
 
@@ -1229,7 +1229,7 @@
 }
 
 .pmb-form-pill.is-w {
-  background: #34d399;
+  background: var(--cv-34d399, #34d399);
 }
 
 .pmb-form-pill.is-d {

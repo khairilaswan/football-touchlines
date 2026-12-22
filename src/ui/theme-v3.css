@@ -160,10 +160,10 @@
   --border-strong: rgba(255, 255, 255, 0.16);
   --accent: #e51982;
   --accent-text: #ffffff;
-  --negative: #f43f5e;
-  --positive: #22c55e;
+  --negative: var(--cv-f43f5e, #f43f5e);
+  --positive: var(--cv-22c55e, #22c55e);
   --bar-low: #f59e0b;
-  --bar-mid: #22c55e;
+  --bar-mid: var(--cv-22c55e, #22c55e);
   --bar-high: #38bdf8;
   --side-bg: #100f1b;
   --side-bg-2: #191829;
@@ -203,19 +203,19 @@
   --text: #eef6f5;
   --muted: #8ea7a5;
   --border: rgba(255, 255, 255, 0.09);
-  --accent: #10b981;
+  --accent: var(--cv-10b981, #10b981);
   --accent-text: #03150e;
   --panel-head: #142020;
-  --v3-cta: #10b981;
+  --v3-cta: var(--cv-10b981, #10b981);
   --v3-cta-hover: #22c58e;
   --v3-cta-text: #03150e;
   --v3-violet: #0ea5e9;
   --v3-violet-soft: rgba(14, 165, 233, 0.22);
-  --v3-title-accent: #34d399;
-  --v3-budget-color: #34d399;
+  --v3-title-accent: var(--cv-34d399, #34d399);
+  --v3-budget-color: var(--cv-34d399, #34d399);
   --v3-glow: rgba(16, 185, 129, 0.15);
   --v3-glow-2: rgba(14, 165, 233, 0.10);
-  --v3-tile-border-active: #10b981;
+  --v3-tile-border-active: var(--cv-10b981, #10b981);
   --v3-tile-bg-active: linear-gradient(180deg, rgba(16, 185, 129, 0.16) 0%, rgba(17, 26, 26, 0.96) 100%);
   --v2-accent-2: #38bdf8;
   --v2-glow: rgba(16, 185, 129, 0.24);
@@ -262,8 +262,8 @@
   --accent: #f59e0b;
   --accent-text: #160e02;
   --panel-head: #201b22;
-  --v3-cta: #e11d48;
-  --v3-cta-hover: #f43f5e;
+  --v3-cta: var(--cv-e11d48, #e11d48);
+  --v3-cta-hover: var(--cv-f43f5e, #f43f5e);
   --v3-cta-text: #ffffff;
   --v3-violet: #d97706;
   --v3-violet-soft: rgba(217, 119, 6, 0.24);
@@ -733,7 +733,7 @@
 }
 
 .v3-icon-btn.is-saved {
-  color: #4ade80;
+  color: var(--cv-4ade80, #4ade80);
 }
 
 .v3-date-box {
@@ -806,7 +806,7 @@
 }
 
 .v3-when.today {
-  color: #4ade80;
+  color: var(--cv-4ade80, #4ade80);
 }
 
 .v3-season-tag {
@@ -1459,7 +1459,7 @@
 
 .v3-loc-slot .where-status-dot.is-tone-ongoing,
 .v3-loc-slot .where-status-dot.is-tone-critical {
-  background: #ef4444;
+  background: var(--cv-ef4444, #ef4444);
   box-shadow: 0 0 8px rgba(239, 68, 68, 0.78);
   animation: event-pulse 1.4s ease-in-out infinite;
 }
@@ -2012,7 +2012,7 @@
   display: grid;
   place-items: center;
   background:
-    radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--club, #10b981) 42%, transparent), transparent 72%),
+    radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--club, var(--cv-10b981, #10b981)) 42%, transparent), transparent 72%),
     linear-gradient(135deg, #0b241d 0%, #141932 55%, #231130 100%);
 }
 
@@ -2180,9 +2180,9 @@
   flex: none;
 }
 
-.v3-res-dot.res-W { background: #22c55e; box-shadow: 0 0 6px rgba(34, 197, 94, 0.55); }
+.v3-res-dot.res-W { background: var(--cv-22c55e, #22c55e); box-shadow: 0 0 6px rgba(34, 197, 94, 0.55); }
 .v3-res-dot.res-D { background: #f59e0b; }
-.v3-res-dot.res-L { background: #ef4444; }
+.v3-res-dot.res-L { background: var(--cv-ef4444, #ef4444); }
 
 .v3-next-row td {
   background: rgba(229, 25, 130, 0.1) !important;
@@ -2215,7 +2215,7 @@
 }
 
 .v3-league-table tr.v3-zone-promotion td.v3-pos-cell {
-  box-shadow: inset 3px 0 0 #22c55e;
+  box-shadow: inset 3px 0 0 var(--cv-22c55e, #22c55e);
 }
 
 .v3-league-table tr.v3-zone-playoff td.v3-pos-cell {
@@ -2223,7 +2223,7 @@
 }
 
 .v3-league-table tr.v3-zone-relegation td.v3-pos-cell {
-  box-shadow: inset 3px 0 0 #ef4444;
+  box-shadow: inset 3px 0 0 var(--cv-ef4444, #ef4444);
 }
 
 .v3-league-table tr.v3-me-row td {
@@ -2260,7 +2260,7 @@
 
 .v3-zone-legend .lz-champions { background: #3b82f6; }
 .v3-zone-legend .lz-playoff { background: #f59e0b; }
-.v3-zone-legend .lz-relegation { background: #ef4444; }
+.v3-zone-legend .lz-relegation { background: var(--cv-ef4444, #ef4444); }
 
 /* Player Stats Leaders */
 .v3-leaders-list {
@@ -2397,9 +2397,9 @@
   color: var(--muted);
 }
 
-.v3-fdot.fd-W { background: #16a34a; color: #ffffff; }
+.v3-fdot.fd-W { background: var(--cv-16a34a, #16a34a); color: #ffffff; }
 .v3-fdot.fd-D { background: #ca8a04; color: #ffffff; }
-.v3-fdot.fd-L { background: #dc2626; color: #ffffff; }
+.v3-fdot.fd-L { background: var(--cv-dc2626, #dc2626); color: #ffffff; }
 
 /* Data Hub Radar */
 .v3-datahub-body {
@@ -2427,7 +2427,7 @@
 
 .v3-radar-fill {
   fill: rgba(34, 197, 94, 0.42);
-  stroke: #22c55e;
+  stroke: var(--cv-22c55e, #22c55e);
   stroke-width: 1.8;
 }
 
@@ -2445,7 +2445,7 @@
   width: fit-content;
 }
 
-.v3-status-pill.tone-good { background: #15803d; color: #ffffff; }
+.v3-status-pill.tone-good { background: var(--cv-15803d, #15803d); color: #ffffff; }
 .v3-status-pill.tone-mid { background: #1d4ed8; color: #ffffff; }
 .v3-status-pill.tone-warn { background: #b45309; color: #ffffff; }
 
@@ -2542,7 +2542,7 @@
   font-weight: 900;
 }
 
-.v3-tslot.tone-att { background: #22c55e; }
+.v3-tslot.tone-att { background: var(--cv-22c55e, #22c55e); }
 .v3-tslot.tone-def { background: #3b82f6; }
 .v3-tslot.tone-tac { background: #a855f7; }
 .v3-tslot.tone-phy { background: #f59e0b; }
@@ -2676,7 +2676,7 @@
 }
 
 .v3-status-ok {
-  color: #4ade80;
+  color: var(--cv-4ade80, #4ade80);
 }
 
 .v3-cc-body {
@@ -2795,7 +2795,7 @@
 .v3-rating-pill {
   padding: 2px 7px;
   border-radius: 999px;
-  background: #16a34a;
+  background: var(--cv-16a34a, #16a34a);
   color: #ffffff;
   font-size: 11px;
   font-weight: 800;
@@ -2919,7 +2919,7 @@
 }
 
 [data-ui-version="v3"] .shape-board.v3-emerald-pitch .chem-link.good {
-  stroke: #d9f99d;
+  stroke: var(--cv-d9f99d, #d9f99d);
   stroke-width: 2.6;
   filter: drop-shadow(0 0 4px rgba(190, 242, 100, 0.65));
 }
@@ -2995,7 +2995,7 @@
 .v3-role-band.band-RW,
 .v3-role-band.band-AM { background: #7e22ce; }
 .v3-role-band.band-CM,
-.v3-role-band.band-DM { background: #15803d; }
+.v3-role-band.band-DM { background: var(--cv-15803d, #15803d); }
 .v3-role-band.band-LB,
 .v3-role-band.band-CB,
 .v3-role-band.band-RB { background: #0f766e; }

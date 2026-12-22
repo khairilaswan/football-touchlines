@@ -147,7 +147,7 @@ fn builtins() -> Vec<Preset> {
         format: 1,
         name: name.into(),
         description: description.into(),
-        author: "Football Simworld".into(),
+        author: "Football Universe".into(),
         tags: tags.iter().map(|t| t.to_string()).collect(),
         saved: String::new(),
         set: TuningSet { values: values.iter().map(|(k, v)| (k.to_string(), *v)).collect::<BTreeMap<_, _>>() },

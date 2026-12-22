@@ -1,6 +1,6 @@
 [package]
 name = "fsw-desktop"
-description = "Football Simworld desktop app"
+description = "Football Universe desktop app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

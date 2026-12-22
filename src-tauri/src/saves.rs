@@ -286,6 +286,7 @@ pub(crate) fn tick(app: &tauri::AppHandle, force: bool) -> Result<(), String> {
         }
         if let Err(e) = &out {
             eprintln!("autosave failed: {e}");
+            crate::diagnostics::log("error", &format!("autosave failed: {e}"));
         }
         out
     };

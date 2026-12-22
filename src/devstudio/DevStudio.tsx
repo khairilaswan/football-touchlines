@@ -115,7 +115,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
             <StudioIcon name="studio" size={22} />
             <div>
               <h1>Developer Studio</h1>
-              <p className="muted small">Every number and UI layout Football Simworld plays by.</p>
+              <p className="muted small">Every number and UI layout Football Universe plays by.</p>
             </div>
           </div>
           {onBack && (
