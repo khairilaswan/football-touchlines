@@ -17,6 +17,7 @@ export default function PhoneDock({
   onExpandKickfeed,
   onExpandNews,
   onChanged,
+  onOpenChange,
 }: {
   refresh: number;
   disabled?: boolean;
@@ -25,6 +26,7 @@ export default function PhoneDock({
   onExpandKickfeed: () => void;
   onExpandNews: () => void;
   onChanged: () => void;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [app, setApp] = useState<PhoneApp>("kickchat");
@@ -36,6 +38,10 @@ export default function PhoneDock({
   const [preselectedVia, setPreselectedVia] = useState<Who | null>(null);
 
   const activeCalls = useOpenChats().filter((c) => c.method === "phone");
+
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
 
   const load = useCallback(async () => {
     try {

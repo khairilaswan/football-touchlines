@@ -88,6 +88,12 @@ function ConditionRing({ condition }: { condition: number }) {
 
 export interface TacticsV4ScreenProps extends TacticsV3ScreenProps {
   nextFixtureLabel?: string | null;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoLabel?: string | null;
+  redoLabel?: string | null;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 /**
@@ -121,6 +127,12 @@ export default function TacticsV4Screen({
   onDeleteSaved,
   onOpenAnalysis,
   nextFixtureLabel,
+  canUndo = false,
+  canRedo = false,
+  undoLabel = null,
+  redoLabel = null,
+  onUndo,
+  onRedo,
 }: TacticsV4ScreenProps) {
   const { tactic } = view;
   const [activePhase, setActivePhase] = useState<V4Phase>("ip");
@@ -159,6 +171,34 @@ export default function TacticsV4Screen({
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!editable || (!onUndo && !onRedo)) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+        return;
+      }
+      if (document.querySelector(".modal-backdrop")) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) {
+        if (canUndo && !disabled && onUndo) {
+          e.preventDefault();
+          onUndo();
+        }
+      } else if ((key === "z" && e.shiftKey) || (key === "y" && !e.shiftKey)) {
+        if (canRedo && !disabled && onRedo) {
+          e.preventDefault();
+          onRedo();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editable, disabled, canUndo, canRedo, onUndo, onRedo]);
 
   const showCue = (msg: string) => {
     setActionCue(msg);
@@ -790,6 +830,51 @@ export default function TacticsV4Screen({
               >
                 Save
               </button>
+            )}
+
+            {editable && (onUndo || onRedo) && (
+              <div className="v4t-history-group" role="group" aria-label="Tactics edit history">
+                <button
+                  type="button"
+                  className="v4t-history-btn"
+                  data-testid="v4t-undo-btn"
+                  disabled={disabled || !canUndo}
+                  onClick={() => {
+                    if (!canUndo || !onUndo) return;
+                    const label = undoLabel;
+                    onUndo();
+                    showCue(label ? `Undid: ${label}` : "Undid last change");
+                  }}
+                  aria-label={undoLabel ? `Undo: ${undoLabel}` : "Undo"}
+                  title={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : "Nothing to undo (Ctrl+Z)"}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M9 14L4 9l5-5" />
+                    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+                  </svg>
+                  <span>Undo</span>
+                </button>
+                <button
+                  type="button"
+                  className="v4t-history-btn"
+                  data-testid="v4t-redo-btn"
+                  disabled={disabled || !canRedo}
+                  onClick={() => {
+                    if (!canRedo || !onRedo) return;
+                    const label = redoLabel;
+                    onRedo();
+                    showCue(label ? `Redid: ${label}` : "Redid change");
+                  }}
+                  aria-label={redoLabel ? `Redo: ${redoLabel}` : "Redo"}
+                  title={redoLabel ? `Redo: ${redoLabel} (Ctrl+Shift+Z)` : "Nothing to redo (Ctrl+Shift+Z)"}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M15 14l5-5-5-5" />
+                    <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+                  </svg>
+                  <span>Redo</span>
+                </button>
+              </div>
             )}
           </div>
         </div>
