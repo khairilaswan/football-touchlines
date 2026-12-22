@@ -1,0 +1,431 @@
+import * as T from "three";
+import type { EstateBudget } from "./budget";
+import { layers, mapped, surfaces, type Layer, type Mapped, type Surface } from "./layers";
+
+// One shader for every solid surface of the estate. Colour comes from the box
+// or vertex, and the maps only vary it, so club colours work on any material.
+// Positions are in metres: a brick keeps its size on any wall.
+
+const vertexHead = `
+attribute vec2 finish;
+varying vec4 vPlace;
+varying vec4 vCoat;
+flat varying vec4 vFinish;
+#ifdef BOX
+  uniform vec4 coatLayers[LAYERS];
+  flat varying vec3 vAlong;
+#endif
+`;
+// Boxes get their mapping here: the world position measured along the axes of
+// the face. Neighbours that line up share one pattern and need no offsets.
+const vertexBody = `
+#ifdef BOX
+  mat4 place = modelMatrix*instanceMatrix;
+  vec3 size = vec3(length(place[0].xyz),length(place[1].xyz),length(place[2].xyz));
+  mat3 axes = mat3(place[0].xyz/size.x,place[1].xyz/size.y,place[2].xyz/size.z);
+  bool lid = abs(normal.y)>.5;
+  vec3 across = lid ? vec3(1.,0.,0.) : vec3(normal.z,0.,-normal.x);
+  vec3 upward = lid ? vec3(0.,0.,-normal.y) : vec3(0.,1.,0.);
+  vec2 span = vec2(dot(abs(across),size),dot(abs(upward),size));
+  vec2 spot = vec2(dot(position,across),dot(position,upward));
+  vec3 along = axes*across, rise = axes*upward;
+  vec4 layer = coatLayers[int(finish.x+.5)];
+  vPlace = vec4((place*vec4(position,1.)).xyz, axes[1].y>.9 ? (.5-position.y)*size.y : 99.);
+  if(layer.w>1.5 && abs((axes*normal).y)>.999){
+    // Neighbouring slabs share one world grid, whatever way their plot faces.
+    along = vec3(1.,0.,0.);
+    rise = vec3(0.,0.,-1.);
+  } else if(rise.y<-.01){
+    // Tiles overlap and stains run down the slope.
+    along = -along;
+    rise = -rise;
+  }
+  if(layer.w>.5 && layer.w<1.5 && span.x>span.y){
+    vec3 turn = along;
+    along = rise;
+    rise = -turn;
+  }
+  vFinish = vec4(finish,span);
+  vCoat = vec4(dot(vPlace.xyz,along),dot(vPlace.xyz,rise),(spot+.5)*span);
+  vAlong = mat3(viewMatrix)*along;
+#else
+  vec4 place = vec4(transformed,1.);
+  #ifdef USE_INSTANCING
+    place = instanceMatrix*place;
+  #endif
+  vPlace = vec4((modelMatrix*place).xyz,99.);
+  vFinish = vec4(finish,0.,0.);
+  vCoat = vec4(uv,0.,0.);
+#endif
+`;
+
+const fragmentHead = `
+uniform highp sampler2DArray coatColour;
+uniform highp sampler2DArray coatRelief;
+uniform vec4 coatLayers[LAYERS];
+uniform vec4 coatAverage[LAYERS];
+uniform vec2 coatRepeat[LAYERS];
+uniform vec2 coatRooms;
+varying vec4 vPlace;
+varying vec4 vCoat;
+flat varying vec4 vFinish;
+#ifdef BOX
+  flat varying vec3 vAlong;
+#endif
+float speck(vec2 p){
+  vec3 q = fract(p.xyx*.1031);
+  q += dot(q,q.yzx+33.33);
+  return fract((q.x+q.y)*q.z);
+}
+float haze(vec2 p){
+  vec2 i = floor(p), f = fract(p);
+  f *= f*(3.-2.*f);
+  return mix(mix(speck(i),speck(i+vec2(1.,0.)),f.x),mix(speck(i+vec2(0.,1.)),speck(i+1.),f.x),f.y);
+}
+float cloud(vec2 p){
+  return haze(p)*.5+haze(p.yx*2.3+5.)*.3+haze(p*5.7+9.)*.2;
+}
+#ifdef ROOMS
+// Interior mapping: follow the view ray into a box behind the pane. ray.z
+// points inwards. Lamps and daylight come from coatRooms.
+vec3 lookInside(vec2 spot, vec2 span, vec3 ray, vec2 building, float pixel){
+  vec2 count = max(vec2(1.),floor(span/vec2(3.7,3.4)+.5)), cell = span/count, id = floor(spot/cell);
+  vec2 p = spot-id*cell;
+  float luck = speck(id*7.+building), other = speck(id*3.+building.yx+11.);
+  float lamp = coatRooms.x*(luck>.3 ? 1. : .06);
+  // The floor lies below the sill and the ceiling just above the head.
+  float sill = count.y>1.5 ? .02 : min(.8,cell.y*.4), depth = 4.2+other*2.6;
+  vec3 top = vec3(cell.x,cell.y+(count.y>1.5 ? -.3 : .3),depth);
+  vec3 start = vec3(p,0.);
+  ray += vec3(equal(ray,vec3(0.)))*1e-4;
+  vec3 far = (mix(vec3(0.,-sill,0.),top,step(0.,ray))-start)/ray;
+  float t = min(min(far.x,far.y),far.z);
+  vec3 hit = start+ray*t;
+  float above = hit.y+sill;
+  vec3 wall = mix(vec3(.62,.58,.5),vec3(.5,.55,.57),other), seen;
+  float glow = 0.;
+  if(t==far.z){
+    seen = wall;
+    float door = step(abs(hit.x-cell.x*(.2+.6*luck)),.46)*step(above,2.05);
+    seen = mix(seen,vec3(.24,.15,.09),door);
+    float board = step(abs(hit.x-cell.x*(.75-.5*luck)),.62)*step(abs(above-1.55),.42)*(1.-door);
+    seen = mix(seen,mix(vec3(.75),vec3(.12,.2,.28),step(.5,other)),board);
+  } else if(t==far.x){
+    seen = wall*.82;
+  } else if(ray.y>0.){
+    // Panels in an office, one round lamp in a home.
+    vec2 grid = abs(fract(vec2(hit.x/cell.x*2.,hit.z/1.9))-.5);
+    float panel = span.y<1.8 ? step(length(hit.xz-vec2(cell.x*.5,1.8)),.24) : step(grid.x,.24)*step(grid.y,.13);
+    seen = vec3(.7);
+    glow = panel*5.;
+  } else seen = mix(vec3(.16,.17,.19),vec3(.25,.2,.15),step(.6,luck));
+  // Desks, chairs and screens stand part of the way back.
+  float row = 1.1+other*1.3, back = row/ray.z;
+  vec2 cut = vec2(start.x+ray.x*back,start.y+ray.y*back+sill);
+  float seat = floor(cut.x/.62), tall = speck(vec2(seat,luck*91.));
+  if(back<t && cut.y<(tall>.62 ? 1.18 : tall>.2 ? .76 : .5) && abs(fract(cut.x/.62)-.5)<(tall>.62 ? .32 : .5)){
+    hit.z = row;
+    glow = 0.;
+    seen = tall>.62 ? vec3(.05,.055,.06) : vec3(.3,.21,.13)*(.7+tall);
+  }
+  float day = coatRooms.y*exp(-hit.z*.42);
+  vec3 light = seen*(lamp*vec3(1.,.93,.8)*(1.-.35*abs(hit.z/depth-.5))+day*vec3(.85,.95,1.))+glow*lamp;
+  // Fade the furniture out before it is smaller than a pixel.
+  light = mix(light,vec3(.4,.38,.34)*(lamp*.8+coatRooms.y*.35),smoothstep(.12,.5,pixel));
+  float blind = fract(luck*13.7)>.62 ? cell.y*(.25+.65*fract(luck*31.)) : 0.;
+  float slat = mix(.72+.28*sin(p.y*126.),.72,smoothstep(.006,.02,pixel));
+  light = mix(light,vec3(.72,.7,.64)*slat*(coatRooms.y*.9+lamp*.5),step(cell.y-p.y,blind));
+  return light*mix(1.,.1,step(1.5,count.y)*step(cell.y-.32,p.y));
+}
+#endif
+`;
+const fragmentColour = `
+int coat = int(vFinish.x+.5);
+bool glazed = coat==LAYERS-1;
+float wear = vFinish.y;
+vec4 entry = coatLayers[coat];
+vec2 st = vCoat.xy*entry.x, stx = dFdx(st), sty = dFdy(st);
+// Metres in one pixel across the line of sight, and how far the maps have shrunk.
+float grain = min(length(dFdx(vCoat.xy)),length(dFdy(vCoat.xy))), blur = smoothstep(.12,.5,grain*entry.x);
+float upright = 1.-smoothstep(.3,.8,abs(dot(normalize(vNormal),mat3(viewMatrix)[1])));
+// From the air only the average is left. The last mipmaps would show the grid.
+vec4 skin = coatAverage[coat], relief = vec4(.5,.5,glazed ? 1. : .85,.5);
+if(!glazed && blur<1.){
+  vec4 farSkin = skin, farRelief = relief;
+  #ifdef BLEND
+    // Change over between shifted copies along the contours of a slow noise.
+    // The shifts are whole bricks or flags, so the joints stay in line.
+    float zone = haze(st*.45+float(coat)*17.)*7., turn = floor(zone);
+    vec2 repeat = coatRepeat[coat];
+    vec2 one = floor(vec2(speck(vec2(turn,3.)),speck(vec2(turn,5.)))*repeat)/repeat;
+    vec2 two = floor(vec2(speck(vec2(turn+1.,3.)),speck(vec2(turn+1.,5.)))*repeat)/repeat;
+    vec4 a = textureGrad(coatColour,vec3(st+one,coat),stx,sty), b = textureGrad(coatColour,vec3(st+two,coat),stx,sty);
+    float over = smoothstep(.3,.7,fract(zone)-dot(a.rgb-b.rgb,vec3(.4)));
+    skin = mix(a,b,over);
+    relief = mix(textureGrad(coatRelief,vec3(st+one,coat),stx,sty),textureGrad(coatRelief,vec3(st+two,coat),stx,sty),over);
+  #else
+    skin = textureGrad(coatColour,vec3(st,coat),stx,sty);
+    relief = textureGrad(coatRelief,vec3(st,coat),stx,sty);
+  #endif
+  skin = mix(skin,farSkin,blur);
+  relief = mix(relief,farRelief,blur);
+}
+// Slow drift over metres, off the axes of the walls and roads.
+vec2 field = mat2(.79,.61,-.61,.79)*vCoat.xy;
+float drift = (cloud(field*.17)-.5)*.8*(1.-smoothstep(.4,1.6,grain))+(haze(field*.063+9.)-.5)*.45;
+if(entry.w>1.5) drift += (haze(field.yx*.017)-.5)*.7;
+diffuseColor.rgb *= skin.rgb/coatAverage[coat].rgb*(1.+drift*(entry.w>1.5 ? .3 : .16));
+float coatRough = skin.a+drift*.1, coatMetal = 0.;
+#ifdef USE_ENVMAP
+  coatMetal = entry.z;
+#endif
+
+// Weather: splashed dirt near the ground, stains below the top edge, rust on
+// metal and bare patches in grass.
+float grime = 0.;
+if(wear>0.){
+  float patchy = cloud(field*1.7), hollow = 1.-relief.a;
+  float splash = upright*smoothstep(1.1,0.,vPlace.y+(patchy-.5)*1.8);
+  float runs = upright*smoothstep(.5,.95,haze(vec2(vCoat.x*7.,vPlace.y*.3))*.55+haze(vec2(vCoat.x*19.,vPlace.y*.5))*.45)*exp(-max(0.,vPlace.w)*.6);
+  grime = clamp(wear*(splash+runs*1.7+smoothstep(.45,.8,patchy)*.55+hollow*.35),0.,.85);
+  if(glazed) grime *= .3;
+  diffuseColor.rgb *= mix(vec3(1.),vec3(.36,.31,.23),grime);
+  coatRough = mix(coatRough,glazed ? .3 : .95,grime);
+  if(entry.w>2.5) diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.17,.16,.065)*(.7+hollow*.6),wear*smoothstep(.2,.8,cloud(field*.35)+(patchy-.5)*.5));
+  if(entry.z>.1){
+    // Rust gathers in some places, first along the edges.
+    float flakes = cloud(field.yx*4.3)+(cloud(field*.5+30.)-.5)*1.1+runs*.12+.1*exp(-max(0.,vPlace.w)*5.), from = .94-wear*.46;
+    // From the air the flakes are smaller than a pixel and melt into a stain.
+    float rust = smoothstep(from,from+.16+grain*2.,flakes);
+    diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.15,.055,.02),vec3(.06,.028,.016),patchy),rust*.9);
+    coatRough = mix(coatRough,.92,rust);
+    coatMetal *= 1.-max(rust,grime);
+  }
+}
+diffuseColor.rgb = min(diffuseColor.rgb,vec3(.92));
+`;
+const fragmentNormal = `
+vec2 slope = (relief.rg*2.-1.)*entry.y;
+#ifdef BOX
+  vec3 along = normalize(vAlong-normal*dot(vAlong,normal)), rise = cross(normal,along);
+#else
+  vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition), ax = cross(py,normal), ay = cross(normal,px);
+  vec2 ux = dFdx(vCoat.xy), uy = dFdy(vCoat.xy);
+  vec3 along = ax*ux.x+ay*uy.x, rise = ax*ux.y+ay*uy.y;
+  float unit = inversesqrt(max(max(dot(along,along),dot(rise,rise)),1e-20));
+  along *= unit;
+  rise *= unit;
+#endif
+normal = normalize(along*slope.x+rise*slope.y+normal*sqrt(max(.04,1.-dot(slope,slope))));
+`;
+const fragmentGlass = `
+if(glazed){
+  vec3 eye = normalize(vViewPosition);
+  float mirror = .14+.86*pow(1.-saturate(dot(normal,eye)),5.);
+  vec3 tint = diffuseColor.rgb, inside = vec3(0.);
+  diffuseColor.rgb *= .6;
+  #ifdef ROOMS
+    if(upright>.5 && min(vFinish.z,vFinish.w)>1.2){
+      vec3 ray = vec3(-dot(eye,along),-dot(eye,rise),dot(eye,normal));
+      vec2 rim = min(vCoat.zw,vFinish.zw-vCoat.zw);
+      float pixel = max(length(fwidth(vCoat.zw)),1e-4);
+      inside = lookInside(vCoat.zw,vFinish.zw,ray,floor((vCoat.xy-vCoat.zw)*1.371+.213),pixel)*mix(vec3(.8),tint/max(.02,max(tint.r,max(tint.g,tint.b))),.3);
+      inside *= smoothstep(.02,.02+max(pixel,.01),min(rim.x,rim.y));
+      diffuseColor.rgb = vec3(.012);
+    }
+  #endif
+  #if !defined(USE_ENVMAP) && NUM_HEMI_LIGHTS>0
+    // Without a sky map the pane still mirrors the sky over a darker horizon.
+    float height = dot(reflect(-eye,normal),mat3(viewMatrix)[1]);
+    inside += mix(hemisphereLights[0].groundColor*.1,hemisphereLights[0].skyColor*.45,smoothstep(-.05,.3,height))*mirror;
+  #endif
+  totalEmissiveRadiance += inside*(1.-mirror)*(1.-grime);
+}
+`;
+
+// x: maps per metre, y: relief, z: metalness, w: 1 grain, 2 ground, 3 turf.
+const layerInfo = surfaces.map((name) => {
+  const { metres, relief, metalness, lie }: Layer = layers[name];
+  return new T.Vector4(1 / metres, relief, metalness, lie ? ["grain", "ground", "turf"].indexOf(lie) + 1 : 0);
+});
+const averages = surfaces.map((name) => new T.Vector4(...layers[name].albedo, layers[name].roughness));
+const repeats = surfaces.map((name) => new T.Vector2(...layers[name].repeat));
+
+function arrayTexture(data: Uint8Array, size: number, srgb: boolean, anisotropy: number) {
+  const map = new T.DataArrayTexture(data, size, size, mapped.length);
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.magFilter = T.LinearFilter;
+  map.minFilter = T.LinearMipmapLinearFilter;
+  map.generateMipmaps = true;
+  map.anisotropy = anisotropy;
+  if (srgb) map.colorSpace = T.SRGBColorSpace;
+  map.needsUpdate = true;
+  return map;
+}
+
+// The painted pixels outlive a viewer. Reopening the estate only uploads them.
+type Pixels = { colour: Uint8Array; relief: Uint8Array };
+const painted = new Map<number, Promise<Pixels>>();
+async function paint(size: number): Promise<Pixels> {
+  const layer = size * size * 4,
+    colour = new Uint8Array(layer * mapped.length),
+    relief = new Uint8Array(layer * mapped.length);
+  const queue = mapped.map((surface, index) => ({ surface, index }));
+  const crew: Worker[] = [];
+  try {
+    for (let i = Math.min(4, Math.max(1, navigator.hardwareConcurrency - 1)); i > 0; i--)
+      crew.push(new Worker(new URL("./generator.worker.ts", import.meta.url), { type: "module" }));
+    const ask = (worker: Worker, surface: Mapped) =>
+      new Promise<Pixels>((resolve, reject) => {
+        worker.onmessage = (e: MessageEvent<Pixels>) => resolve(e.data);
+        worker.onerror = () => reject(new Error("Surface maps unavailable"));
+        worker.postMessage({ surface, size });
+      });
+    await Promise.all(
+      crew.map(async (worker) => {
+        for (let job = queue.shift(); job; job = queue.shift()) {
+          const maps = await ask(worker, job.surface);
+          colour.set(maps.colour, layer * job.index);
+          relief.set(maps.relief, layer * job.index);
+        }
+      }),
+    );
+  } finally {
+    crew.forEach((worker) => worker.terminate());
+  }
+  return { colour, relief };
+}
+
+/** The two texture arrays for one renderer. Bundled map files belong here, with the painted maps behind them. */
+async function loadMaps({ maps: size, anisotropy }: EstateBudget) {
+  if (!painted.has(size)) painted.set(size, paint(size));
+  try {
+    const { colour, relief } = await painted.get(size)!;
+    return { colour: arrayTexture(colour, size, true, anisotropy), relief: arrayTexture(relief, size, false, anisotropy) };
+  } catch (error) {
+    painted.delete(size);
+    throw error;
+  }
+}
+
+/** One texel per layer: the shader then shows exactly the colour that the box asks for. */
+function plainMaps() {
+  const srgb = new T.Color();
+  const colour = mapped.flatMap((name) => {
+    const [r, g, b] = srgb
+      .setRGB(...layers[name].albedo)
+      .convertLinearToSRGB()
+      .toArray();
+    return [r * 255, g * 255, b * 255, layers[name].roughness * 255].map(Math.round);
+  });
+  return {
+    colour: arrayTexture(Uint8Array.from(colour), 1, true, 1),
+    relief: arrayTexture(Uint8Array.from(mapped.flatMap(() => [128, 128, 255, 128])), 1, false, 1),
+  };
+}
+
+export type Palette = ReturnType<typeof palette>;
+
+/** The estate's materials, shared by every mesh of one viewer. They live until the viewer closes, so a scene must not dispose them. */
+export function palette(budget: EstateBudget, changed: () => void) {
+  let maps = plainMaps(),
+    disposed = false;
+  const uniforms = {
+    coatColour: { value: maps.colour },
+    coatRelief: { value: maps.relief },
+    coatLayers: { value: layerInfo },
+    coatAverage: { value: averages },
+    coatRepeat: { value: repeats },
+    /** Strength of the lamps and of the daylight in the rooms behind windows. */
+    coatRooms: { value: new T.Vector2(0.15, 0.13) },
+  };
+  function material(box: boolean) {
+    const m = new T.MeshStandardMaterial({ vertexColors: !box });
+    const defines = {
+      STANDARD: "",
+      LAYERS: surfaces.length,
+      ...(box && { BOX: "" }),
+      ...(budget.blend && { BLEND: "" }),
+      ...(budget.rooms && { ROOMS: "" }),
+    };
+    Object.assign(m, { defines });
+    m.userData.shared = true;
+    m.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms);
+      shader.vertexShader =
+        vertexHead + shader.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\n" + vertexBody);
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\n" + fragmentHead)
+        .replace("#include <color_fragment>", "#include <color_fragment>\n" + fragmentColour)
+        .replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp(coatRough,.04,1.);")
+        .replace("#include <metalnessmap_fragment>", "float metalnessFactor = coatMetal;")
+        .replace("#include <normal_fragment_maps>", fragmentNormal)
+        .replace("#include <emissivemap_fragment>", fragmentGlass)
+        .replace(
+          "#include <lights_physical_fragment>",
+          "#include <lights_physical_fragment>\nif(glazed) material.specularColor = vec3(.14);",
+        )
+        .replace(
+          "#include <aomap_fragment>",
+          `reflectedLight.directDiffuse *= mix(1.,relief.b,.45);
+          reflectedLight.indirectDiffuse *= relief.b;
+          reflectedLight.indirectSpecular *= computeSpecularOcclusion(saturate(dot(geometryNormal,geometryViewDir)),relief.b,material.roughness);`,
+        );
+    };
+    return m;
+  }
+  const box = material(true),
+    solid = material(false);
+  function swap(next: typeof maps) {
+    maps.colour.dispose();
+    maps.relief.dispose();
+    maps = next;
+    uniforms.coatColour.value = maps.colour;
+    uniforms.coatRelief.value = maps.relief;
+  }
+  if (budget.maps)
+    loadMaps(budget).then(
+      (next) => {
+        if (disposed) return;
+        swap(next);
+        changed();
+      },
+      (error) => console.warn("Using plain estate surfaces", error),
+    );
+  return {
+    /** Instanced boxes of a `Structure`. */
+    box,
+    /** Any other geometry that went through `coat`. */
+    solid,
+    rooms: uniforms.coatRooms.value,
+    dispose() {
+      disposed = true;
+      box.dispose();
+      solid.dispose();
+      maps.colour.dispose();
+      maps.relief.dispose();
+    },
+  };
+}
+
+/** Prepare a mesh for `palette.solid`. Its `uv` must be in metres, with `v` up the wall or along the grain. */
+export function coat(geometry: T.BufferGeometry, surface: Surface, colour: T.ColorRepresentation, wear = 0) {
+  const count = geometry.attributes.position.count,
+    tone = new T.Color(colour).toArray(),
+    finish = [surfaces.indexOf(surface), wear];
+  geometry.setAttribute(
+    "color",
+    new T.BufferAttribute(
+      Float32Array.from({ length: count * 3 }, (_, i) => tone[i % 3]),
+      3,
+    ),
+  );
+  geometry.setAttribute(
+    "finish",
+    new T.BufferAttribute(
+      Float32Array.from({ length: count * 2 }, (_, i) => finish[i % 2]),
+      2,
+    ),
+  );
+  return geometry;
+}

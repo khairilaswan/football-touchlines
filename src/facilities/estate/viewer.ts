@@ -5,9 +5,11 @@ import { skyMap } from "../../screens/career/live/three/lighting";
 import { motionReduced } from "../../ui/prefs";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { presets, pixelRatio, type Quality } from "../../screens/career/live/three/quality";
+import { budgets } from "./budget";
+import { palette, type Palette } from "./materials";
 import { infrastructure, workSite } from "./works";
 import type { Rect } from "./layout";
-import { asset, Structure } from "./architecture";
+import { asset, Structure, wearOf } from "./architecture";
 import { field, stadium } from "./grounds";
 import { landscape } from "./landscape";
 import type { Plan, Plot } from "./plan";
@@ -15,7 +17,12 @@ import type { FacilityKind } from "../types";
 
 export type Viewer = ReturnType<typeof mountEstate>;
 
-function build(scene: T.Scene, plan: Plan, quality: Quality) {
+// The sky map gives part of the soft light where it is in use.
+const fill = (scene: T.Scene) => (scene.environment ? 0.6 : 1);
+const skyOf = (dusk: boolean, cloud: boolean) =>
+  skyMap(dusk, cloud, new T.Vector3(-230, dusk ? 74 : 220, 162).normalize(), dusk ? 0x23272e : 0x7c7c6b);
+
+function build(scene: T.Scene, plan: Plan, quality: Quality, surfaces: Palette) {
   const budget = presets[quality];
   scene.background = new T.Color(0xdce8ed);
   scene.fog = new T.Fog(0xdbe5e4, 555, 1150);
@@ -29,15 +36,15 @@ function build(scene: T.Scene, plan: Plan, quality: Quality) {
     sun.shadow.bias = -0.00028;
     sun.shadow.normalBias = 0.13;
   }
-  scene.add(sun, new T.HemisphereLight(0xe6f2ff, 0x9f997a, 1.5));
-  landscape(scene, plan, budget.detail);
-  infrastructure(scene, plan);
-  activity(scene, plan, budget.detail);
+  scene.add(sun, new T.HemisphereLight(0xe6f2ff, 0x9f997a, 1.5 * fill(scene)));
+  landscape(scene, plan, budget.detail, surfaces);
+  infrastructure(scene, plan, surfaces);
+  activity(scene, plan, budget.detail, surfaces);
   const targets = new Map<T.Object3D, Plot>();
   const pins = new Map<FacilityKind, T.Vector3>();
   let ground: T.Group | undefined;
   function place(p: Plot, plan: Plan) {
-    const s = new Structure(),
+    const s = new Structure(surfaces, wearOf(p)),
       kind = p.row.kind;
     s.root.position.set(p.x, 0, p.z);
     if (!p.row.level) asset(s, p, plan);
@@ -73,14 +80,16 @@ function build(scene: T.Scene, plan: Plan, quality: Quality) {
 
 function release(scene: T.Object3D) {
   const gpu = new Set<{ dispose: () => void }>();
-  if (scene instanceof T.Scene && scene.background instanceof T.Texture) scene.background.dispose();
+  if (scene instanceof T.Scene && scene.background instanceof T.Texture && scene.background !== scene.environment)
+    scene.background.dispose();
   scene.traverse((o) => {
     if (o instanceof T.Light) gpu.add(o);
     if (!(o instanceof T.Mesh || o instanceof T.Line)) return;
     if (o instanceof T.InstancedMesh) gpu.add(o);
     gpu.add(o.geometry);
-    for (const material of [o.material].flat()) {
-      if (material.map) gpu.add(material.map);
+    for (const material of [o.material].flat() as T.Material[]) {
+      if (material.userData.shared) continue;
+      for (const slot of Object.values(material)) if (slot instanceof T.Texture) gpu.add(slot);
       gpu.add(material);
     }
   });
@@ -135,11 +144,18 @@ export function mountEstate(
     events.abort();
     controls.dispose();
     release(scene);
+    scene.environment?.dispose();
     renderer.dispose();
     if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
   try {
-    let { targets, pins, replaceStadium } = build(scene, plan, quality);
+    if (budgets[quality].reflections && renderer.extensions.has("EXT_color_buffer_float")) {
+      scene.environment = skyOf(false, false);
+      scene.environmentIntensity = 0.4;
+    }
+    const surfaces = palette(budgets[quality], request);
+    events.signal.addEventListener("abort", surfaces.dispose);
+    let { targets, pins, replaceStadium } = build(scene, plan, quality, surfaces);
     function overlay() {
       if (!editor) return;
       const grid = new T.GridHelper(660, 132, 0x8dccdd, 0xb3daf3);
@@ -184,7 +200,7 @@ export function mountEstate(
         import("./dressingRoom")
           .then(({ dressingRoom }) => {
             if (disposed || token !== roomToken) return;
-            room = dressingRoom(plan);
+            room = dressingRoom(plan, surfaces);
             controls.enabled = false;
             walk.enter("Inside", plan);
           })
@@ -207,8 +223,13 @@ export function mountEstate(
       const dusk = mode === "Dusk",
         cloud = mode === "Overcast";
       const colour = dusk ? 0x454463 : cloud ? 0xbac6ca : 0xdce8ed;
-      if (scene.background instanceof T.Texture) scene.background.dispose();
-      scene.background = skyMap(dusk, cloud, new T.Vector3(-230, dusk ? 74 : 220, 162).normalize());
+      if (scene.background instanceof T.Texture && scene.background !== scene.environment) scene.background.dispose();
+      scene.background = skyOf(dusk, cloud);
+      if (scene.environment) {
+        scene.environment.dispose();
+        scene.environment = scene.background;
+      }
+      surfaces.rooms.set(dusk ? 0.42 : 0.15, dusk ? 0.03 : 0.13);
       scene.fog = new T.Fog(colour, cloud ? 100 : 555, cloud ? 690 : 1150);
       for (const o of scene.children) {
         if (o instanceof T.DirectionalLight) {
@@ -216,7 +237,7 @@ export function mountEstate(
           o.color.setHex(dusk ? 0xff9e5a : cloud ? 0xeaf3ff : 0xffedd3);
           o.intensity = dusk ? 1.64 : cloud ? 0.79 : 2.45;
         }
-        if (o instanceof T.HemisphereLight) o.intensity = dusk ? 0.86 : cloud ? 1.92 : 1.5;
+        if (o instanceof T.HemisphereLight) o.intensity = dusk ? 0.86 : (cloud ? 1.92 : 1.5) * fill(scene);
       }
       renderer.shadowMap.needsUpdate = true;
       request();
@@ -388,7 +409,7 @@ export function mountEstate(
         if (standsOnly) replaceStadium(next);
         else {
           release(scene);
-          ({ targets, pins, replaceStadium } = build(scene, plan, quality));
+          ({ targets, pins, replaceStadium } = build(scene, plan, quality, surfaces));
           ghost = overlay();
         }
         selectable = Array.from(targets.keys());

@@ -19,15 +19,16 @@ function cloudField() {
 // Linear radiance for the roughness-filtered environment. A bright strip of sky
 // and four banks of lamps give wet turf, painted steel and the ball a common
 // horizon. Generate once per venue, without reading back a live cube camera.
-export function skyMap(night: boolean, cloudy: boolean, sun: T.Vector3) {
+// `ground` replaces the bowl and the turf below the horizon for a view in the open.
+export function skyMap(night: boolean, cloudy: boolean, sun: T.Vector3, ground?: T.ColorRepresentation) {
   const w = 512,
     h = 256;
   const noise = cloudField();
   const pixels = new Uint16Array(w * h * 4);
   const horizon = new T.Color(night ? 0x44547c : cloudy ? 0xdce1ea : 0xd7ebff);
   const zenith = new T.Color(night ? 0x070e22 : cloudy ? 0x8899ac : 0x4189d0);
-  const bowl = new T.Color(night ? 0x121927 : 0x435165);
-  const grass = new T.Color(night ? 0x1b3424 : 0x406137);
+  const bowl = new T.Color(ground ?? (night ? 0x121927 : 0x435165));
+  const grass = new T.Color(ground ?? (night ? 0x1b3424 : 0x406137));
   const mist = new T.Color(night ? 0x465577 : cloudy ? 0xe7edf6 : 0xfff8ed);
   const color = new T.Color(),
     ray = new T.Vector3();

@@ -1,4 +1,5 @@
 import * as T from "three";
+import type { Palette } from "./materials";
 import type { Plan, Plot } from "./plan";
 import { motionReduced } from "../../ui/prefs";
 import { Structure, steel } from "./architecture";
@@ -156,10 +157,10 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
 
 // Small groups at the turnstiles and warm-up drills. All figures share
 // one instanced batch and have no connection to a match simulation.
-export function activity(scene: T.Scene, plan: Plan, detail: number) {
+export function activity(scene: T.Scene, plan: Plan, detail: number, palette: Palette) {
   const random = randomStream(plan.seed),
-    s = new Structure(),
-    b = s.box;
+    s = new Structure(palette),
+    { box: b, use } = s;
   const ground = plan.lots.find((p) => p.row.kind === "stadium");
   const training = plan.lots.find((p) => p.row.kind === "training_ground" && p.row.level);
   const count = plan.matchday ? 36 + detail * 26 : 4 + detail * 2;
@@ -167,8 +168,10 @@ export function activity(scene: T.Scene, plan: Plan, detail: number) {
     const skin = [0xb48262, 0x7e4e36, 0xe2b28b, 0x623924][i % 4];
     const colour = kit ? plan.primary : [plan.primary, steel, 0x293648, 0x7c8892][i % 4];
     const y = kit ? 0.23 : 0;
+    use("paint");
     b(x, y + 1.57, z, 0.22, 0.27, 0.22, skin);
     b(x, y + 1.73, z, 0.24, 0.08, 0.24, 0x30241e);
+    use("fabric");
     b(x, y + 1.12, z, 0.42, 0.63, 0.25, colour);
     for (const e of [-1, 1]) {
       b(x + 0.111 * e, y + 0.45, z + 0.06 * e, 0.17, 0.84, 0.18, 0x233449);
@@ -179,8 +182,11 @@ export function activity(scene: T.Scene, plan: Plan, detail: number) {
   if (training && !plan.matchday)
     for (let i = 0; i < 10; i++) person(training.x + random() * 36 - 18, training.z + random() * 27 - 13, i, true);
   if (ground && plan.matchday) {
+    use("paint");
     b(0, 1.55, -67, 2.6, 2.92, 11, plan.primary);
+    use("glass");
     b(0, 2.14, -67, 2.68, 1.12, 10.6, 0x25364b);
+    use("paint");
     b(0, 3.09, -67, 2.68, 0.16, 11, 0xd6dadb);
   }
   s.finish(scene);
