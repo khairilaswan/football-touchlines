@@ -79,17 +79,18 @@ export default function ContinueSplitButton({
     <div className={`v3-continue-split${variant === "classic" ? " is-classic" : ""}${open ? " is-open" : ""}`} ref={wrapRef}>
       <button
         type="button"
-        className={variant === "classic" ? "primary-action v3-continue-main-classic" : "v3-continue-btn is-split-main"}
+        className={`${variant === "classic" ? "primary-action v3-continue-main-classic" : "v3-continue-btn is-split-main"}${busy !== null ? " is-busy" : ""}`}
         onClick={() => triggerAdvance(plan.mode)}
         disabled={disabled || busy !== null}
         data-tip={plan.tooltip}
         aria-label={busy ?? `${plan.label}${plan.badge ? ` ${plan.badge}` : ""}`}
       >
         <span className="v3-continue-copy">
+          {busy !== null && <span className="v3-continue-spinner" aria-hidden="true" />}
           <span className="v3-continue-label">{busy ?? plan.label}</span>
           {!busy && plan.badge && <span className="v3-continue-badge">{plan.badge}</span>}
         </span>
-        {!busy && <span className="v3-continue-chev" aria-hidden="true">»</span>}
+        <span className="v3-continue-chev" aria-hidden="true">»</span>
       </button>
 
       {canClubAgenda && (

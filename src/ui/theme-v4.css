@@ -517,6 +517,10 @@
   pointer-events: none;
 }
 
+[data-ui-version="v4"] .v3-continue-btn.is-busy::after {
+  display: none;
+}
+
 [data-ui-version="v4"] .v3-continue-caret-btn {
   background: linear-gradient(135deg, var(--v4-accent-2) 0%, var(--v4-accent-1) 100%);
   color: var(--accent-text);

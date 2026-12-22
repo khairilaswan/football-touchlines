@@ -1245,6 +1245,7 @@ export default function CareerScreen({
             onResetCompPage={() => setCompPage(null)}
             onProceed={proceed}
             agendaView={agendaView}
+            onAgendaViewUpdate={setAgendaView}
             continuePrefs={continuePrefs}
             onContinuePrefsChange={updateContinuePrefs}
             onWaitMinutes={waitMinutes}
@@ -1366,6 +1367,8 @@ export default function CareerScreen({
                 onOngoing={setOngoing}
                 onGoToMatch={proceed}
                 onNotify={setStepNote}
+                externalView={agendaView}
+                onViewUpdate={setAgendaView}
               />
             )}
           </div>

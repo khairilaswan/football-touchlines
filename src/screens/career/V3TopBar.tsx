@@ -55,6 +55,7 @@ interface V3TopBarProps {
   onResetCompPage: () => void;
   onProceed: (mode?: ContinueMode) => void;
   agendaView?: AgendaView | null;
+  onAgendaViewUpdate?: (view: AgendaView) => void;
   continuePrefs?: ContinuePrefs;
   onContinuePrefsChange?: (next: ContinuePrefs) => void;
   onWaitMinutes?: (minutes: number) => void;
@@ -96,6 +97,7 @@ export default function V3TopBar({
   onResetCompPage,
   onProceed,
   agendaView = null,
+  onAgendaViewUpdate,
   continuePrefs = DEFAULT_CONTINUE_PREFS,
   onContinuePrefsChange = () => {},
   onWaitMinutes,
@@ -784,7 +786,7 @@ export default function V3TopBar({
               <strong className="v3-date-main">{niceDate(header.date)}</strong>
               {next && nextOpp && nextDays !== null ? (
                 <MatchLink fixture={next.id} played={false} className="v3-date-sub">
-                  <span>{nextOpp}</span>
+                  <span className="v3-date-opp">{nextOpp}</span>
                   <span className={`v3-when ${nextDays <= 0 ? "today" : ""}`}>{whenWord(nextDays)}</span>
                 </MatchLink>
               ) : (
@@ -917,6 +919,9 @@ export default function V3TopBar({
                 onOngoing={onOngoing}
                 onGoToMatch={() => onProceed("matchday")}
                 onNotify={onNotify}
+                externalView={agendaView}
+                onViewUpdate={onAgendaViewUpdate}
+                compact
               />
             </div>
           )}

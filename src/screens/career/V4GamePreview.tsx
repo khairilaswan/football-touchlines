@@ -1612,6 +1612,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                       }}
                       onGoToMatch={() => handlePreviewContinue("matchday")}
                       onNotify={setToast}
+                      compact
                       previewView={locationPreview.view}
                       onPreviewAction={(act) =>
                         setLocationPreview((prev) => {

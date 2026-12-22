@@ -6,6 +6,7 @@ import { DAY_END_MINUTE, evaluateActivityRisk, evaluateMoveRisk, getEventPillSta
 import { partitionPlaces, publishLocationNotice } from "./locationHelpers";
 import { reportVipArrivals } from "./vipAlerts";
 import { computeWaitOptions } from "./continueLogic";
+import { computeCompactLocationPill } from "./locationPillLogic";
 import { useMoveGuard } from "./MoveGuard";
 import VisitDialog from "./VisitDialog";
 import "./agenda.css";
@@ -28,6 +29,9 @@ export default function LocationBar({
   onOngoing,
   onGoToMatch,
   onNotify,
+  externalView,
+  onViewUpdate,
+  compact = false,
   previewView,
   onPreviewAction,
 }: {
@@ -40,11 +44,18 @@ export default function LocationBar({
   onGoToMatch?: () => void;
   /** Surface travel/wait messages and matchday warnings to the career toast. */
   onNotify?: (message: string) => void;
+  /** Shared live AgendaView from parent (avoids duplicate fetch and keeps Tier 1 & Tier 2 in lockstep). */
+  externalView?: AgendaView | null;
+  /** Notify parent immediately when travel/wait/attend returns a fresh AgendaView. */
+  onViewUpdate?: (view: AgendaView) => void;
+  /** Option 1 V3/V4 topbar mode: single fixed-width 248px pill with inline urgent status, no popping event-pill. */
+  compact?: boolean;
   /** Optional browser-preview view so V4GamePreview renders the real dropdown. */
   previewView?: AgendaView;
   onPreviewAction?: (action: LocationBarPreviewAction) => void;
 }) {
   const isPreview = !!previewView;
+  const hasExternalView = externalView !== undefined;
   const [liveView, setLiveView] = useState<AgendaView | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -52,10 +63,10 @@ export default function LocationBar({
   const wrapRef = useRef<HTMLDivElement>(null);
   const moveGuard = useMoveGuard();
 
-  const view = previewView ?? liveView;
+  const view = previewView ?? (hasExternalView ? externalView : liveView);
 
   useEffect(() => {
-    if (isPreview) return;
+    if (isPreview || hasExternalView) return;
     agendaApi
       .view()
       .then((v) => {
@@ -63,7 +74,7 @@ export default function LocationBar({
         reportVipArrivals(v.vip_arrivals);
       })
       .catch(() => setLiveView(null));
-  }, [refresh, isPreview]);
+  }, [refresh, isPreview, hasExternalView]);
 
   useEffect(() => {
     if (!open) return;
@@ -102,6 +113,7 @@ export default function LocationBar({
     try {
       const res = await task();
       setLiveView(res.view);
+      onViewUpdate?.(res.view);
       reportVipArrivals(res.view.vip_arrivals);
       if (res.message) {
         if (openLocationAfter) publishLocationNotice(res.message, res.view);
@@ -227,71 +239,146 @@ export default function LocationBar({
     );
   };
 
-  return (
-    <div className="where" ref={wrapRef}>
-      <div className={`where-strip ${hasEvent ? "has-event" : ""}`}>
-        <button
-          type="button"
-          className={`where-button${open ? " is-open" : ""}`}
-          onClick={() => setOpen((prev) => !prev)}
-          aria-expanded={open}
-          aria-haspopup="menu"
-          data-tip="Quick travel, wait here (+10m / +30m / +1h), or open the full Location view."
-          aria-label={`Location menu: ${PLACE_TITLE[n.place]}, ${view.town}, ${view.clock}`}
-        >
-          <svg className="where-pin" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" />
-            <circle cx="12" cy="9" r="2.5" />
-          </svg>
-          <span className="where-place">{PLACE_TITLE[n.place]}</span>
-          <span className={`where-town ${away ? "away-town" : ""}`}>{view.town}</span>
-          <span className="where-clock">{view.clock}</span>
-          {n.day_over && <span className="where-over">end of day</span>}
-          <span className="where-caret" aria-hidden="true">▾</span>
-        </button>
+  const compactPill = compact ? computeCompactLocationPill(view, matchPill) : null;
 
-        {view.ongoing ? (
+  return (
+    <div className={`where${compact ? " is-compact" : ""}`} ref={wrapRef}>
+      <div className={`where-strip${compact ? " is-compact" : ""}${!compact && hasEvent ? " has-event" : ""}`}>
+        {compact && compactPill ? (
           <button
             type="button"
-            className="event-pill ongoing"
-            onClick={() => onOngoing?.(view.ongoing!)}
-            data-tip="A meeting is under way. Click to rejoin, hand over or skip."
+            className={`where-button is-compact is-tone-${compactPill.tone}${open ? " is-open" : ""}`}
+            onClick={() => setOpen((prev) => !prev)}
+            aria-expanded={open}
+            aria-haspopup="menu"
+            data-tip={compactPill.tooltip}
+            aria-label={`Location menu: ${compactPill.primaryText}, ${view.clock}`}
           >
-            <i className="event-dot" aria-hidden />
-            <span className="event-kicker">NOW</span>
-            <strong>{view.ongoing.title}</strong>
-            <span className="event-time">until {view.ongoing.ends}</span>
-          </button>
-        ) : matchPill ? (
-          <button
-            type="button"
-            className={`event-pill match-pill is-${matchPill.severity}`}
-            onClick={() => (matchPill.actionDirectToMatch && onGoToMatch ? onGoToMatch() : onOpen())}
-            data-tip={matchPill.tooltip}
-          >
-            {matchPill.severity !== "normal" && <i className={`event-dot is-${matchPill.severity}`} aria-hidden />}
-            <span className="event-kicker">{matchPill.kicker}</span>
-            <strong>{matchPill.label}</strong>
-            <span className="event-time">{matchPill.timeLabel}</span>
+            <span className="where-compact-left">
+              {compactPill.showStatusDot ? (
+                <i className={`where-status-dot is-tone-${compactPill.tone}`} aria-hidden="true" />
+              ) : (
+                <svg className="where-pin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" />
+                  <circle cx="12" cy="9" r="2.5" />
+                </svg>
+              )}
+              <span className={`where-compact-text${away && compactPill.tone === "normal" ? " away-town" : ""}`}>
+                {compactPill.primaryText}
+              </span>
+            </span>
+            <span className="where-compact-right">
+              <span className="where-clock">{view.clock}</span>
+              <span className="where-caret" aria-hidden="true">▾</span>
+            </span>
           </button>
         ) : (
-          view.coming_up && (
+          <>
             <button
               type="button"
-              className="event-pill"
-              onClick={onOpen}
-              data-tip="The next scheduled event today. Click to open Location."
+              className={`where-button${open ? " is-open" : ""}`}
+              onClick={() => setOpen((prev) => !prev)}
+              aria-expanded={open}
+              aria-haspopup="menu"
+              data-tip="Quick travel, wait here (+10m / +30m / +1h), or open the full Location view."
+              aria-label={`Location menu: ${PLACE_TITLE[n.place]}, ${view.town}, ${view.clock}`}
             >
-              <span className="event-kicker">NEXT</span>
-              <strong>{view.coming_up[1]}</strong>
-              <span className="event-time">{view.coming_up[0]}</span>
+              <svg className="where-pin" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" />
+                <circle cx="12" cy="9" r="2.5" />
+              </svg>
+              <span className="where-place">{PLACE_TITLE[n.place]}</span>
+              <span className={`where-town ${away ? "away-town" : ""}`}>{view.town}</span>
+              <span className="where-clock">{view.clock}</span>
+              {n.day_over && <span className="where-over">end of day</span>}
+              <span className="where-caret" aria-hidden="true">▾</span>
             </button>
-          )
+
+            {view.ongoing ? (
+              <button
+                type="button"
+                className="event-pill ongoing"
+                onClick={() => onOngoing?.(view.ongoing!)}
+                data-tip="A meeting is under way. Click to rejoin, hand over or skip."
+              >
+                <i className="event-dot" aria-hidden />
+                <span className="event-kicker">NOW</span>
+                <strong>{view.ongoing.title}</strong>
+                <span className="event-time">until {view.ongoing.ends}</span>
+              </button>
+            ) : matchPill ? (
+              <button
+                type="button"
+                className={`event-pill match-pill is-${matchPill.severity}`}
+                onClick={() => (matchPill.actionDirectToMatch && onGoToMatch ? onGoToMatch() : onOpen())}
+                data-tip={matchPill.tooltip}
+              >
+                {matchPill.severity !== "normal" && <i className={`event-dot is-${matchPill.severity}`} aria-hidden />}
+                <span className="event-kicker">{matchPill.kicker}</span>
+                <strong>{matchPill.label}</strong>
+                <span className="event-time">{matchPill.timeLabel}</span>
+              </button>
+            ) : (
+              view.coming_up && (
+                <button
+                  type="button"
+                  className="event-pill"
+                  onClick={onOpen}
+                  data-tip="The next scheduled event today. Click to open Location."
+                >
+                  <span className="event-kicker">NEXT</span>
+                  <strong>{view.coming_up[1]}</strong>
+                  <span className="event-time">{view.coming_up[0]}</span>
+                </button>
+              )
+            )}
+          </>
         )}
       </div>
 
       {open && (
         <div className="where-menu campus-menu" role="menu" aria-label="Quick location and wait menu">
+          {compact && view.ongoing && (
+            <div className="where-match-alert is-late" role="status">
+              <div>
+                <strong>NOW · {view.ongoing.title}</strong>
+                <div className="small muted">Under way until {view.ongoing.ends}</div>
+              </div>
+              {onOngoing && (
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => {
+                    setOpen(false);
+                    onOngoing(view.ongoing!);
+                  }}
+                >
+                  Rejoin
+                </button>
+              )}
+            </div>
+          )}
+
+          {compact && !view.ongoing && matchPill && (
+            <div className={`where-match-alert is-${matchPill.severity}`} role="status">
+              <div>
+                <strong>{matchPill.kicker} · {matchPill.label}</strong>
+                <div className="small muted">{matchPill.summary}</div>
+              </div>
+              <button
+                type="button"
+                className="small"
+                onClick={() => {
+                  setOpen(false);
+                  if (matchPill.actionDirectToMatch && onGoToMatch) onGoToMatch();
+                  else onOpen();
+                }}
+              >
+                {matchPill.actionLabel ?? "Open"}
+              </button>
+            </div>
+          )}
+
           <div className="campus-intro">
             <div className="campus-intro-row">
               <div>
@@ -309,6 +396,11 @@ export default function LocationBar({
                 </button>
               )}
             </div>
+            {compact && compactPill?.nextUpLabel && (
+              <p className="small muted" style={{ margin: "2px 0 0" }}>
+                Next up: <strong>{compactPill.nextUpLabel}</strong>
+              </p>
+            )}
             {waitCtx.hint && <p className="small muted">{waitCtx.hint}</p>}
           </div>
 

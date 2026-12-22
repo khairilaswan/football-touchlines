@@ -740,11 +740,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 196px;
+  flex: none;
   padding: 4px 10px;
   border-radius: 7px;
   background: rgba(8, 8, 16, 0.56);
   border: 1px solid rgba(255, 255, 255, 0.14);
   min-height: 36px;
+  box-sizing: border-box;
 }
 
 .v3-date-meta {
@@ -752,6 +755,9 @@
   flex-direction: column;
   line-height: 1.15;
   text-align: right;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
 }
 
 .v3-date-main {
@@ -761,6 +767,7 @@
   text-transform: uppercase;
   color: #ffffff;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .v3-date-sub {
@@ -768,6 +775,8 @@
   align-items: center;
   justify-content: flex-end;
   gap: 5px;
+  width: 100%;
+  min-width: 0;
   font-size: 11px;
   color: rgba(255, 255, 255, 0.78);
   text-decoration: none;
@@ -775,6 +784,14 @@
   border: none;
   padding: 0;
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.v3-date-opp {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .v3-date-sub:hover {
@@ -784,6 +801,8 @@
 .v3-when {
   font-weight: 700;
   color: #f0abfc;
+  flex: none;
+  white-space: nowrap;
 }
 
 .v3-when.today {
@@ -798,16 +817,18 @@
   font-size: 10.5px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
+  flex: none;
 }
 
 .v3-continue-btn {
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  min-width: 138px;
+  gap: 10px;
+  min-width: 176px;
   height: 38px;
-  padding: 0 15px;
+  padding: 0 12px;
+  box-sizing: border-box;
   border-radius: 7px;
   background: linear-gradient(180deg, var(--v3-cta-hover) 0%, var(--v3-cta) 100%);
   border: 1px solid color-mix(in srgb, var(--v3-cta) 70%, #ffffff 30%);
@@ -833,6 +854,32 @@
   font-size: 18px;
   line-height: 1;
   font-weight: 700;
+  flex: none;
+  transition: opacity 0.12s ease;
+}
+
+.v3-continue-btn.is-busy {
+  opacity: 0.9;
+}
+
+.v3-continue-btn.is-busy .v3-continue-chev {
+  opacity: 0.32;
+}
+
+.v3-continue-spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 26%, transparent);
+  border-top-color: currentColor;
+  flex: none;
+  animation: v3-continue-spin 0.72s linear infinite;
+}
+
+@keyframes v3-continue-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* ==================== SPLIT-BUTTON CONTINUE (OPTION A + B) ==================== */
@@ -846,13 +893,20 @@
 .v3-continue-btn.is-split-main {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
-  padding: 0 12px 0 13px;
-  gap: 10px;
-  min-width: 132px;
+  padding: 0 11px 0 12px;
+  gap: 8px;
+  width: 176px;
+  min-width: 176px;
+  max-width: 176px;
+  flex: none;
+  box-sizing: border-box;
 }
 
 .v3-continue-btn.is-split-main:only-child {
   border-radius: 7px;
+  width: 204px;
+  min-width: 204px;
+  max-width: 204px;
 }
 
 .v3-continue-copy {
@@ -860,9 +914,12 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .v3-continue-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -877,6 +934,7 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  flex: none;
 }
 
 .v3-continue-caret-btn {
@@ -885,6 +943,8 @@
   justify-content: center;
   width: 28px;
   height: 38px;
+  flex: none;
+  box-sizing: border-box;
   padding: 0;
   border-radius: 0 7px 7px 0;
   background: linear-gradient(180deg, var(--v3-cta-hover) 0%, var(--v3-cta) 100%);
@@ -1195,7 +1255,10 @@
 .v3-bookmarks {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
+  min-width: 132px;
+  flex: none;
 }
 
 .v3-bm-icon {
@@ -1281,11 +1344,124 @@
   color: #ffffff;
 }
 
+.v3-loc-slot {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.v3-loc-slot .where {
+  margin-left: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
 .v3-loc-slot .where-strip {
-  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
   background: #181726;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 7px;
+  box-sizing: border-box;
+}
+
+.v3-loc-slot .where-strip.is-compact {
+  width: 248px;
+  height: 28px;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+}
+
+.v3-loc-slot .where-button.is-compact {
+  width: 248px;
+  min-width: 248px;
+  max-width: 248px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: #181a2c;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(241, 245, 249, 0.94);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  box-sizing: border-box;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.v3-loc-slot .where-button.is-compact:hover,
+.v3-loc-slot .where-button.is-compact.is-open {
+  border-color: color-mix(in srgb, var(--accent, #60a5fa) 62%, rgba(255, 255, 255, 0.24));
+  background: #20233a;
+}
+
+.v3-loc-slot .where-button.is-compact.is-tone-urgent {
+  border-color: rgba(245, 158, 11, 0.62);
+  background: rgba(245, 158, 11, 0.13);
+}
+
+.v3-loc-slot .where-button.is-compact.is-tone-ongoing,
+.v3-loc-slot .where-button.is-compact.is-tone-critical {
+  border-color: rgba(239, 68, 68, 0.68);
+  background: rgba(239, 68, 68, 0.15);
+}
+
+.v3-loc-slot .where-compact-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.v3-loc-slot .where-compact-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v3-loc-slot .where-compact-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.v3-loc-slot .where-button.is-compact .where-pin {
+  color: var(--accent, #60a5fa);
+  flex: none;
+}
+
+.v3-loc-slot .where-button.is-compact .where-clock {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  flex: none;
+}
+
+.v3-loc-slot .where-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.72);
+}
+
+.v3-loc-slot .where-status-dot.is-tone-ongoing,
+.v3-loc-slot .where-status-dot.is-tone-critical {
+  background: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.78);
+  animation: event-pulse 1.4s ease-in-out infinite;
 }
 
 /* Screen-level tabs portal slot inside V3 content */
@@ -3248,4 +3424,9 @@
 [data-motion="reduce"] .v3-rail-card {
   transition: none !important;
   transform: none !important;
+}
+
+[data-motion="reduce"] .v3-continue-spinner,
+[data-motion="reduce"] .v3-loc-slot .where-status-dot {
+  animation: none !important;
 }
