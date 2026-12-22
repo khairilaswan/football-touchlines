@@ -33,12 +33,35 @@ export class Panels {
     );
     this.groups.set(map, matrices);
   }
-  build(scene: T.Scene) {
+  build(scene: T.Scene, floodlights?: T.Texture) {
     const quad = new T.PlaneGeometry();
     for (const [map, instances] of this.groups) {
-      const mesh = new T.InstancedMesh(quad, new T.MeshBasicMaterial({ map }), instances.length);
+      const lamp = map === floodlights;
+      const material = new T.MeshBasicMaterial({ map, fog: !lamp });
+      if (lamp) material.color.setRGB(2.4, 2.65, 3.1);
+      const mesh = new T.InstancedMesh(quad, material, instances.length);
       instances.forEach((m, i) => mesh.setMatrixAt(i, m));
       scene.add(mesh);
+      if (lamp) {
+        // A single additive batch for light scattering around the lamps.
+        const halo = texture(128, 64, (g) => {
+          g.scale(2, 1);
+          const falloff = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+          falloff.addColorStop(0, "#d4eaff99");
+          falloff.addColorStop(0.29, "#a3cdff42");
+          falloff.addColorStop(0.65, "#81afff10");
+          falloff.addColorStop(1, "#84afff00");
+          g.fillStyle = falloff;
+          g.fillRect(0, 0, 64, 64);
+        });
+        const glow = new T.MeshBasicMaterial({
+          map: halo, transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false,
+        });
+        const haze = new T.InstancedMesh(quad, glow, instances.length);
+        const expand = new T.Matrix4().makeScale(1.96, 6.8, 1).setPosition(0, 0, 0.09);
+        instances.forEach((m, i) => haze.setMatrixAt(i, m.clone().multiply(expand)));
+        scene.add(haze);
+      }
     }
   }
 }

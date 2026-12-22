@@ -264,12 +264,12 @@ function cameraOperator(camera: T.PerspectiveCamera) {
       let rx = o.refX,
         rz = o.refY,
         ry = 1.5;
-      if (refMesh && refMesh.skeleton.bones[1]) {
+      if (refMesh && refMesh.skeleton.bones[2]) {
         refMesh.skeleton.bones[0].updateMatrixWorld(true);
-        _headPos.setFromMatrixPosition(refMesh.skeleton.bones[1].matrixWorld);
+        _headPos.setFromMatrixPosition(refMesh.skeleton.bones[2].matrixWorld);
         rx = _headPos.x;
         rz = _headPos.z;
-        ry = Math.max(1.38, _headPos.y + 0.22);
+        ry = Math.max(1.38, _headPos.y + 0.08);
       } else {
         refBob += stepDt * 7.5;
         ry = 1.48 + Math.sin(refBob) * 0.03;
@@ -283,6 +283,7 @@ function cameraOperator(camera: T.PerspectiveCamera) {
       focusDist = d;
     } else if (mode === "dugoutSeat") {
       const userSide = opts.side === 1 ? 1 : 0;
+      hidden.hideCoachSide = userSide;
       const seat = dugoutPropPositions(L, W, userSide).managerSeat;
       camera.position.set(seat.x, 1.36, seat.z - 0.14);
       camera.lookAt(x, Math.max(0.85, y), z);
@@ -450,7 +451,7 @@ function precipitation(scene: T.Scene, L: number, W: number, weather: string, de
   scene.add(
     snow
       ? new T.Points(geo, new T.PointsMaterial({ color: 0xeaf6ff, transparent: true, opacity: 0.8, size: 0.095, depthWrite: false }))
-      : new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0xdcedff, transparent: true, opacity: 0.28, depthWrite: false })),
+      : new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0xdcedff, transparent: true, opacity: 0.19, depthWrite: false })),
   );
   return (time: number) => {
     for (let i = 0; i < points.length; i += 3) {
@@ -460,7 +461,7 @@ function precipitation(scene: T.Scene, L: number, W: number, weather: string, de
       if (snow) position.setXYZ(i / 3, x + 0.25 * Math.sin(time * 2 + z), y, z);
       else {
         position.setXYZ((2 * i) / 3, x, y, z);
-        position.setXYZ((2 * i) / 3 + 1, x - 0.051, y + 0.255, z);
+        position.setXYZ((2 * i) / 3 + 1, x - 0.035, y + 0.175, z);
       }
     }
     position.needsUpdate = true;
@@ -499,7 +500,7 @@ function contactShadows(
   };
   // Without a shadow map the painted shadows carry all of the grounding.
   const shadows = layer(blob("#000e09d8", "#0012066a", 0.42), mapped ? 0.78 : 1, 26 + sideline.length);
-  const contacts = layer(blob("#000a06f2", "#000e0880", 0.36), mapped ? 0.9 : 1, boots.length);
+  const contacts = layer(blob("#000a06f2", "#000e0880", 0.36), mapped ? 0.9 : 1, boots.length + sideline.length * 2);
   // Long soft shadows towards the low side of the sun on Low, in daylight.
   const cast = !mapped && !sun.night ? layer(blob("#00100895", "#0012064a", 0.5), 1, 25) : null;
   const m = new T.Matrix4(),
@@ -522,11 +523,24 @@ function contactShadows(
       at.set(x - (d.x / Math.hypot(d.x, d.z)) * reach * 0.5, 0.017, z - (d.z / Math.hypot(d.x, d.z)) * reach * 0.5);
       cast.setMatrixAt(cast.count++, m.compose(at, q, stretch.set(0.62, 1, reach + 0.5)));
     };
-    for (const m of sideline)
-      if (m.visible) {
-        const c = m.boundingSphere!.center;
-        add(c.x, c.z, 0.93);
+    function plantShadow(boot: T.Bone) {
+      boot.localToWorld(foot.set(0, -0.078, 0.06));
+      const lift = clamp(foot.y / 0.16, 0, 1);
+      if (lift >= 1) return;
+      boot.localToWorld(at.set(0, -0.078, 0.2));
+      const r = 0.36 * (1 - 0.55 * lift);
+      q.setFromAxisAngle(up, Math.atan2(at.x - foot.x, at.z - foot.z));
+      contacts.setMatrixAt(contacts.count++, m.compose(foot.setY(0.019), q, stretch.set(r * 0.72, 1, r * 1.3)));
+    }
+    for (const person of sideline) {
+      if (!person.visible) continue;
+      const c = person.boundingSphere!.center;
+      add(c.x, c.z, 0.93);
+      if (person.castShadow) {
+        plantShadow(person.skeleton.bones[5]);
+        plantShadow(person.skeleton.bones[11]);
       }
+    }
     f.coords.forEach((p, i) => {
       if (!p) return;
       add(centres[i].x, centres[i].z, mapped ? 1.05 : 1.2);
@@ -535,17 +549,7 @@ function contactShadows(
     // Tight, height-weighted occlusion follows each planted boot.
     boots.forEach((boot, j) => {
       if (j < 44 ? !f.coords[j >> 1] : intro) return;
-      foot.set(0, -0.078, 0.06);
-      boot.localToWorld(foot);
-      const lift = clamp(foot.y / 0.16, 0, 1);
-      if (lift < 1) {
-        // Stretch the footprint along the boot.
-        at.set(0, -0.078, 0.2);
-        boot.localToWorld(at);
-        const r = 0.36 * (1 - 0.55 * lift);
-        q.setFromAxisAngle(up, Math.atan2(at.x - foot.x, at.z - foot.z));
-        contacts.setMatrixAt(contacts.count++, m.compose(foot.setY(0.019), q, stretch.set(r * 0.72, 1, r * 1.3)));
-      }
+      plantShadow(boot);
     });
     if (!intro) {
       const o = actors.officials;
@@ -661,6 +665,7 @@ export async function createStadium(
     );
     const heat = heatLayer(scene, L, W);
     const follow = cameraOperator(camera);
+    const foreground = new T.Vector3();
     const dynamicDirector = createDynamicDirectorState();
     const shadow = contactShadows(scene, players.boots, players.centres, staff.models, sun, !!budget.shadow);
     const ball = new T.Group();
@@ -758,7 +763,6 @@ export async function createStadium(
           lastRatio = ratio;
         }
         ctx.setTransform(hudRatio, 0, 0, hudRatio, 0, 0);
-        sun(time, f.bm, f.bym);
         players.step(f, actors, events, dt);
         if (angle === "stadium_pan") {
           players.models.forEach((m) => {
@@ -831,12 +835,25 @@ export async function createStadium(
           players.models[op.hidden.hidePlayerSlot].visible = false;
         }
         metrics.nearFans = crowd(time, pulse.reaction, pulse.age, camera, canvas.height, minute + extra, pulse.score.join(" – "), pulse);
-        pitchFx(f, CLOSE_GRASS_ANGLES.has(angle), players.boots);
+        staff.detail(camera, canvas.height);
+        const close = CLOSE_GRASS_ANGLES.has(angle);
+        // Put the fine shadow map and the patch of individual blades in
+        // front of low cameras, even when the ball is on the other wing.
+        if (close && camera.position.y < 5) {
+          camera.getWorldDirection(foreground).multiplyScalar(3.5).add(camera.position);
+        } else foreground.set(f.bm, 0, f.bym);
+        sun(time, foreground.x, foreground.z);
+        pitchFx(f, close, players.boots, foreground);
         shadow(f, actors, intro);
         heat(special ? null : opts.heat, f.flip);
         weatherFx(time);
+        let focused: FocusedInteractable | null = null;
+        if (angle === "managerPov" && !special) {
+          const interactables = buildMatchInteractables(f, actors, [home, away], userSideNow, people, staff.npcs);
+          focused = findFocusedInteractable(camera, interactables);
+        }
         renderer.info.reset();
-        lens.render(scene, angle, focusDistance, cut ? -1 : dt);
+        lens.render(scene, angle, focusDistance, cut ? -1 : dt, focused?.distance);
         metrics.draws = renderer.info.render.calls;
         metrics.triangles = renderer.info.render.triangles;
         metrics.textureCount = renderer.info.memory.textures;
@@ -844,11 +861,6 @@ export async function createStadium(
         metrics.angle = angle;
         const povId = op && op.povSlot >= 0 ? f.slots[op.povSlot] : undefined;
         metrics.povPlayer = povId != null ? (people.get(povId)?.name ?? "") : "";
-        let focused: FocusedInteractable | null = null;
-        if (angle === "managerPov" && !special) {
-          const interactables = buildMatchInteractables(f, actors, [home, away], userSideNow, people, staff.npcs);
-          focused = findFocusedInteractable(camera, interactables);
-        }
         metrics.interactTarget = focused;
         metrics.managerZone = managerZoneNow;
         metrics.ballDistance = op?.managerPos ? Math.hypot(f.bm - op.managerPos.x, f.bym - op.managerPos.z) : 0;

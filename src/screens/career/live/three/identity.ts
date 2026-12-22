@@ -105,7 +105,9 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook, mod
   const lean = (run === "low" ? 0.14 : run === "upright" ? -0.13 : run === "gliding" ? -0.05 : 0) + 0.04 * axis(stats?.acceleration);
   const boot = ["#161a20", "#cbcfd3", "#ec592f", "#dbe460", "#1c6c89", "#18181a"][Math.floor(random() * 6)];
   return {
-    a,
+    // The hair mesh picker reads the resolved style too. Legacy sheets
+    // and staff have no DNA and would otherwise share the same crop.
+    a: a.hair_style ? a : { ...a, hair_style: style },
     power,
     control,
     tackle,

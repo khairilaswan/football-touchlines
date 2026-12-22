@@ -5,6 +5,8 @@ import * as T from "three";
 import { hairCut, parseAthlete, PART, type AthleteMeta } from "./athleteModel";
 import { skeleton } from "./athlete";
 import { fitRig, identity } from "./identity";
+import { reservedSeat, substituteSeat } from "./dugout";
+import { benchPose, holdBoard } from "./touchlinePose";
 import { teamOutfits } from "./players";
 import type { TeamSheet } from "../../../../types";
 
@@ -24,6 +26,11 @@ test("the MakeHuman athlete parses into levels that share one vertex buffer", ()
     assert.equal(bald.morphAttributes.position.length, 9);
     const index = styled.getIndex()!.array;
     assert.ok(index.length < previous, "each level is lighter");
+    for (const feature of [PART.eyes, PART.brows]) {
+      const both = new Set<number>();
+      for (const i of index) if (part[i] === feature) both.add(Math.sign(styled.attributes.position.getX(i)));
+      assert.ok(both.has(-1) && both.has(1), "both eyes and brows survive at level " + level);
+    }
     previous = index.length;
     for (const i of index) {
       assert.ok(i < meta.count);
@@ -57,6 +64,50 @@ test("the MakeHuman rig keeps the gait's leg lengths and fits every identity", (
   assert.ok(mesh.morphTargetInfluences!.every(Number.isFinite));
   assert.ok(mesh.morphTargetInfluences![mesh.morphTargetDictionary!.mass] > 0);
   assert.equal(rig.bones[2].scale.x, 1, "a real head needs no shrinking");
+});
+
+test("the bench fits all substitutes and keeps both managers' seats free", () => {
+  for (const team of [0, 1]) {
+    for (let n = 1; n <= 15; n++) {
+      const row = Array.from({ length: n }, (_, i) => substituteSeat(team, i, n));
+      row.push(team ? -reservedSeat : reservedSeat);
+      row.sort((a, b) => a - b);
+      assert.ok(row.every((x, i) => Math.abs(x) < 4.65 && (!i || x - row[i - 1] > 0.6)));
+    }
+  }
+});
+
+test("seated players plant their boots and keep their wrists inside their own seat", () => {
+  const { geometry } = parseAthlete(meta, bin);
+  for (const [height_cm, leg_length, arm_length] of [[161, 25, 20], [182, 50, 50], [201, 90, 79]]) {
+    const profile = identity(37, undefined, { height_cm, leg_length, arm_length } as never, meta);
+    const rig = skeleton(meta.config);
+    const mesh = new T.SkinnedMesh(geometry(0, 1), new T.MeshBasicMaterial());
+    const b = rig.bones;
+    mesh.add(b[0]);
+    mesh.bind(rig);
+    fitRig(mesh, profile, false, true);
+    b[0].position.set(43, 0.52 + 0.092 * profile.scale, 72.34);
+    b[0].rotation.y = Math.PI;
+    b[1].rotation.x = 0.21;
+    benchPose(b, profile, 1, 4.2);
+    for (const i of [3, 9]) {
+      const boot = b[i + 2].localToWorld(new T.Vector3(0, -0.079, 0.06));
+      const hand = b[i + 5].getWorldPosition(new T.Vector3());
+      assert.ok(Math.abs(boot.y) < 0.015, "boot at " + boot.y);
+      assert.ok(Math.abs(hand.x - 43) < 0.29 && (i === 3 ? hand.x > 43 : hand.x < 43));
+      assert.ok(hand.y > 0.5 && hand.y < 0.99 && hand.z < 72.25);
+    }
+    b[0].position.y = profile.hips * profile.scale;
+    b[1].rotation.x = 0.035;
+    const board = new T.Group();
+    board.position.set(43, 1.48, 71.98);
+    holdBoard(b, board);
+    for (const i of [8, 14]) {
+      const grip = board.localToWorld(new T.Vector3(i === 8 ? 0.29 : -0.29, -0.07, 0.054));
+      assert.ok(b[i].getWorldPosition(new T.Vector3()).distanceTo(grip) < 0.045);
+    }
+  }
 });
 
 test("hair styles map onto the modelled styles", () => {

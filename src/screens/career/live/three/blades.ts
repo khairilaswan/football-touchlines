@@ -9,8 +9,8 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
   const random = randomStream(813);
   const roots = new Float32Array(4 * count);
   for (let k = 0; k < roots.length; k += 4) {
-    roots[k] = random() * 16;
-    roots[k + 1] = random() * 16;
+    roots[k] = random() * 11;
+    roots[k + 1] = random() * 11;
     roots[k + 2] = random() * Math.PI * 2;
     roots[k + 3] = random();
   }
@@ -19,16 +19,21 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
   geo.setAttribute("rootData", new T.InstancedBufferAttribute(roots, 4));
   geo.setAttribute(
     "position",
-    new T.Float32BufferAttribute([-0.009, 0, 0, 0.009, 0, 0, 0.004, 1, 0.013, 0, 0, -0.008, 0, 0, 0.008, -0.018, 0.84, 0.004], 3),
+    new T.Float32BufferAttribute([
+      -0.005, 0, 0, 0.005, 0, 0, 0.004, 1, 0.012,
+      0, 0, -0.005, 0, 0, 0.005, -0.014, 0.84, 0.004,
+      0.003, 0, -0.004, 0.01, 0, 0.003, 0.019, 0.94, -0.013,
+      -0.009, 0, 0.003, -0.003, 0, -0.003, -0.011, 0.72, -0.014,
+    ], 3),
   );
   geo.setAttribute(
     "normal",
     new T.Float32BufferAttribute(
-      Array.from({ length: 18 }, (_, i) => +(i % 3 === 1)),
+      Array.from({ length: 36 }, (_, i) => +(i % 3 === 1)),
       3,
     ),
   );
-  geo.setAttribute("uv", new T.Float32BufferAttribute(new Float32Array(12), 2));
+  geo.setAttribute("uv", new T.Float32BufferAttribute(new Float32Array(24), 2));
   const focus = new T.Vector2(),
     clock = { value: 0 };
   // Share colour, roughness and reflection response with the surface below.
@@ -45,10 +50,13 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
       s.vertexShader.replace(
         "#include <begin_vertex>",
         `
-      vec2 rel=mod(rootData.xy-patchCentre+8.,16.)-8.;
+      vec2 rel=mod(rootData.xy-patchCentre+5.5,11.)-5.5;
       vec2 base=patchCentre+rel;
       float t=rootData.z;
-      float weight=1.-smoothstep(5.,7.9,length(rel));
+      float weight=1.-smoothstep(3.1,5.45,length(rel));
+      // No blades through the rubber backing of either shelter.
+      vec2 bench=vec2(abs(abs(base.x-pitchSpan.x*.5+8.)-9.5),abs(base.y-pitchSpan.y+11.64));
+      if(bench.x<5.01 && bench.y<.80)weight=0.;
       float bend=sin(base.x*1.23+base.y*.85+elapsed)*position.y;
       vec2 offset=mat2(cos(t),sin(t),-sin(t),cos(t))*position.xz;
       offset.x+=bend*.012;
@@ -58,9 +66,10 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
         offset+=diff*tread*.24*position.y;
         weight*=1.-.89*tread;
       }
-      vec3 transformed=vec3(base.x+offset.x,position.y*(.021+rootData.w*.021)*weight,base.y+offset.y);
+      vec3 transformed=vec3(base.x+offset.x,position.y*(.016+rootData.w*.017)*weight,base.y+offset.y);
+      if(weight<=0.)transformed.y=-.04;
       vMapUv=(vec2(base.x,pitchSpan.y-base.y)+vec2(8.,-8.))/pitchSpan;
-      bladeShade=.82+position.y*.31+rootData.w*.15;
+      bladeShade=.63+position.y*.59+rootData.w*.12;
     `,
       );
     // Both sides of a cut blade receive the same upward turf lighting.
@@ -88,7 +97,7 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
       if (point.y < 0.06) feet[n++].set(point.x, point.z);
     }
     while (n < feet.length) feet[n++].set(-100, -100);
-    focus.set(T.MathUtils.clamp(x, 0, L), T.MathUtils.clamp(z, 0, W));
+    focus.set(T.MathUtils.clamp(x, -4, L + 4), T.MathUtils.clamp(z, -4, W + 4));
     clock.value = time * (wind ? 5 : 2.3);
   };
 }

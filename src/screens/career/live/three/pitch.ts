@@ -22,8 +22,8 @@ export function grass(L: number, W: number, weather: string, condition: number, 
           : weather === "hot"
             ? "#608a3a"
             : surface === "hybrid"
-              ? "#437f42"
-              : "#51803d";
+              ? "#34733d"
+              : "#417333";
     g.fillStyle = ground;
     g.fillRect(0, 0, width, height);
     g.save();
@@ -33,7 +33,7 @@ export function grass(L: number, W: number, weather: string, condition: number, 
     // tracks and the mow lines visible at shallow viewing angles.
     for (let i = 0; i < 18; i++) {
       const x = (i * L) / 18;
-      g.fillStyle = i % 2 ? "#b9d37b1f" : "#082d2416";
+      g.fillStyle = i % 2 ? "#aac67119" : "#082d2415";
       g.fillRect(x, -0.5, L / 18, W + 1);
       g.fillStyle = "#e7f4ad12";
       g.fillRect(x, -0.5, 0.07, W + 1);
@@ -218,8 +218,8 @@ export function buildPitch(
   const material = new T.MeshStandardMaterial({
     map: paint,
     metalness: 0,
-    roughness: wet ? 0.42 : surface === "artificial" ? 0.66 : 0.85,
-    envMapIntensity: wet ? 1.35 : 0.65,
+    roughness: wet ? 0.52 : surface === "artificial" ? 0.66 : 0.85,
+    envMapIntensity: wet ? 0.87 : 0.65,
   });
   const turf = new T.Mesh(new T.PlaneGeometry(L + 16, W + 16), material);
   blades.wrapS = blades.wrapT = T.MirroredRepeatWrapping;
@@ -244,9 +244,19 @@ export function buildPitch(
       vec2 bladeUV=ground*.246;
       vec3 micro = texture2D(blades,bladeUV).rgb;
       vec3 worn = texture2D(blades,mat2(.06,.034,-.034,.06)*ground).rgb;
-      float detail = 1.+(micro.g-.49)*1.18 + (worn.g-.49)*.47;
+      float detail = 1.+(micro.g-.49)*1.08 + (worn.g-.49)*.54;
+      // Break up repetition in the first few metres. Fade the finest
+      // fibres before minification turns them into moving noise.
+      float closeTurf=1.-smoothstep(3.,12.,length(vViewPosition));
+      float nap=0.;
+      if(closeTurf>0.){
+        vec2 nearUv=mat2(.69,-.41,.41,.69)*ground;
+        nap=(texture2D(blades,nearUv).g-.49)*closeTurf;
+        detail+=nap*.52;
+      }
       float fibre = 1.-smoothstep(.15,.46,diffuseColor.r);
-      diffuseColor.rgb *= mix(.96,clamp(detail,.44,1.76),fibre);
+      diffuseColor.rgb *= mix(.94+nap*.46,clamp(detail,.44,1.76),fibre);
+      diffuseColor.rgb *= 1.+fibre*vec3(.24,.07,-.12)*nap;
       diffuseColor.rgb += (micro-vec3(.25,.49,.025))*.042*fibre;
       float tracks = texture2D(trafficMap,vMapUv).r*scuff*clamp(1.+(micro.r-.25)*4.,.1,1.5);
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.118,.069,.032),tracks*fibre);
@@ -257,7 +267,7 @@ export function buildPitch(
           `
       #include <roughnessmap_fragment>
       float pool = smoothstep(.49,.58,worn.g)*pitchWet;
-      roughnessFactor = clamp(roughnessFactor+fibre*(.48-micro.g)*.48-pool*.20,.21,1.);`,
+      roughnessFactor = clamp(roughnessFactor+fibre*(.48-micro.g)*.42-pool*.14,.32,1.);`,
         )
         .replace(
           "#include <normal_fragment_maps>",
@@ -266,8 +276,14 @@ export function buildPitch(
       // Blade slopes follow the cut and relax under standing water.
       vec2 slope = vec2(texture2D(blades,bladeUV+vec2(.002,0.)).g,texture2D(blades,bladeUV+vec2(0.,.002)).g)-micro.gg;
       float cut=sign(sin(56.54867*(ground.x-8.)/(turfSize.x-16.)));
-      vec3 grain = vec3(-slope.x*.52+cut*.041,0.,slope.y*.52);
+      vec3 grain = vec3(-slope.x*.59+cut*.038,0.,slope.y*.59+nap*.17);
       normal=normalize(normal+mat3(viewMatrix)*grain*fibre*(1.-pool*.77));`,
+        )
+        .replace(
+          "#include <lights_physical_fragment>",
+          `#include <lights_physical_fragment>
+          // A wet lawn breaks up highlights even under a floodlight.
+          material.specularColor*=mix(.65,.34,pitchWet)+pool*.16;`,
         );
   };
   const tuft = grassBlades(scene, material, L, W, snow ? 0 : budget.blades, weather === "wind");
@@ -291,12 +307,12 @@ export function buildPitch(
       scene.add(cloth);
       flags.push(cloth);
     }
-  return (f: MatchFrame, close: boolean, boots: T.Bone[]) => {
+  return (f: MatchFrame, close: boolean, boots: T.Bone[], focus?: T.Vector3) => {
     goals.forEach((animate, i) => animate(f, i));
     const time = f.viewFrame / f.fps;
     traffic.advance(f);
     spray(f, boots);
-    tuft(f.bm, f.bym, time, close, boots, f.coords);
+    tuft(focus?.x ?? f.bm, focus?.z ?? f.bym, time, close, boots, f.coords);
     flags.forEach((flag, i) => {
       const p = flag.geometry.attributes.position;
       flag.rotation.y = 0.45 + Math.sin(time * 2 + i) * 0.25;

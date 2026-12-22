@@ -77,6 +77,18 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     }
     return { body, hair };
   });
+  // The far export drops the eyeballs and brows completely, exposing pink
+  // inner lids. Keep the small reduced eye set even on Low and at distance.
+  const far = levels[levels.length - 1].body;
+  if (!far.some((i) => part[i] === PART.eyes)) {
+    for (let l = levels.length - 2; l >= 0; l--) {
+      const features = levels[l].body.filter((i) => part[i] === PART.eyes || part[i] === PART.brows);
+      if (features.length) {
+        far.push(...features);
+        break;
+      }
+    }
+  }
   const geometries = new Map<number, T.BufferGeometry>();
   let bounds: T.Sphere | undefined;
   function geometry(level: number, hair: number) {

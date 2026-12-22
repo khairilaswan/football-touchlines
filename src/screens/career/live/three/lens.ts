@@ -6,7 +6,11 @@ import type { Angle } from "./director";
  * cameras use deep focus like a real outside broadcast: a sharp crowd reads
  * as a full-size stadium, a blurred one as a model. Only the close shots
  * (celebration portraits and the dugout) keep a shallow lens. */
-export function apertureFor(mode: Angle) {
+export function apertureFor(mode: Angle, targetDistance?: number) {
+  // Keep play and tactical overlays sharp. Only separate the background
+  // while looking directly at a nearby person or prop in the technical area.
+  if (mode === "managerPov" && targetDistance !== undefined)
+    return 3.7 * (1 - T.MathUtils.smoothstep(targetDistance, 2.4, 4.5));
   if (mode === "portrait" || mode === "dugout") return 6.7;
   if (mode === "dugoutSeat") return 3.4;
   return 0;
@@ -20,7 +24,7 @@ export function gradeFor(night: boolean, weather: string) {
   if (night) return { exposure: 1.04, saturation: 0.97, lift: [0.0, 0.004, 0.014], gain: [0.985, 1.0, 1.035] };
   if (wet) return { exposure: 1.06, saturation: 0.86, lift: [0.004, 0.007, 0.013], gain: [0.975, 0.995, 1.03] };
   if (cloudy) return { exposure: 1.05, saturation: 0.91, lift: [0.003, 0.006, 0.012], gain: [0.99, 1.0, 1.02] };
-  return { exposure: 1.0, saturation: 1.03, lift: [0.0, 0.004, 0.012], gain: [1.025, 1.0, 0.965] };
+  return { exposure: 1.0, saturation: 0.96, lift: [0.001, 0.002, 0.004], gain: [1.015, 1.0, 0.985] };
 }
 
 /** Screen-space ambient occlusion taps per preset. Low draws without any
@@ -146,7 +150,7 @@ export function broadcastLens(
         float near=radius/(sqrt(vv)+.25*radius);
         sum+=max(0.,1.-vv/(radius*radius))*max(0.,cosine-.14)*near;
       }
-      float ao=clamp(1.-3.*sum/float(SAMPLES),0.,1.);
+      float ao=clamp(1.-2.45*sum/float(SAMPLES),.32,1.);
       float e=encodeLog(z);
       gl_FragColor=vec4(ao,floor(e*255.)/255.,fract(e*255.),1.);
     }`,
@@ -220,7 +224,9 @@ export function broadcastLens(
     // keeps kit colours and hues instead of clipping sunlit white shirts.
     vec3 neutralCurve(vec3 c){
       float x=min(c.r,min(c.g,c.b));
-      c-=x<.08?x-6.25*x*x:.04;
+      // A gentler toe keeps neutral shadow detail in hair and darker
+      // complexions. Retain colour ratios instead of subtracting grey.
+      c*=1.-.28*(1.-smoothstep(.0,.23,x));
       float peak=max(c.r,max(c.g,c.b));
       if(peak<.76)return c;
       float top=1.-.0576/(peak-.52);
@@ -318,7 +324,7 @@ export function broadcastLens(
     [-0.125, 0.375],
   ];
   return {
-    render(scene: T.Scene, mode: Angle, focus: number, dt: number) {
+    render(scene: T.Scene, mode: Angle, focus: number, dt: number, nearby?: number) {
       const { width, height } = renderer.domElement;
       if (target.width !== width || target.height !== height) {
         target.setSize(width, height);
@@ -332,8 +338,8 @@ export function broadcastLens(
         shared.clip.value.set(camera.near, camera.far);
         previous = undefined;
       }
-      uniforms.focus.value = focus;
-      uniforms.aperture.value = (apertureFor(mode) * height) / 720;
+      uniforms.focus.value = Math.max(0.1, nearby ?? focus);
+      uniforms.aperture.value = (apertureFor(mode, nearby) * height) / 720;
       const temporal = history.length > 0;
       const valid = temporal && previous === mode && dt > 0 && dt <= 0.14;
       projection.copy(camera.projectionMatrix);
