@@ -2076,6 +2076,8 @@ button.v4-kpi-card:hover {
    V4 LIVE MATCH 3D SCOREBUG & COMPETITIONS 3D TROPHY CARDS
    ===================================================================== */
 [data-ui-version="v4"] .live-top {
+  padding-top: 7px;
+  padding-bottom: 7px;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, transparent 44%),
     var(--v4-glass-strong);
@@ -2083,6 +2085,11 @@ button.v4-kpi-card:hover {
   -webkit-backdrop-filter: blur(20px) saturate(155%);
   border-bottom: 2px solid color-mix(in srgb, var(--v4-accent-1) 55%, rgba(255, 255, 255, 0.18));
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+}
+
+[data-ui-version="v4"] .live.expanded .live-top {
+  padding-top: 6px;
+  padding-bottom: 6px;
 }
 
 [data-ui-version="v4"] .live-top .team {
@@ -2094,14 +2101,18 @@ button.v4-kpi-card:hover {
 }
 
 [data-ui-version="v4"] .live-top .score-box {
-  padding: 6px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 20px 5px;
   border-radius: 10px;
   transform: skewX(-8deg);
   background: linear-gradient(180deg, rgba(16, 22, 38, 0.96) 0%, rgba(7, 10, 20, 0.98) 100%);
   border: 1.5px solid var(--v4-accent-1);
   box-shadow:
-    0 10px 26px rgba(0, 0, 0, 0.72),
-    0 0 22px -8px var(--v4-accent-1),
+    0 8px 22px rgba(0, 0, 0, 0.65),
+    0 0 18px -8px var(--v4-accent-1),
     inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
@@ -2111,7 +2122,8 @@ button.v4-kpi-card:hover {
 
 [data-ui-version="v4"] .live-top .score-big {
   font-family: "Barlow Condensed", sans-serif;
-  font-size: 30px;
+  font-size: 26px;
+  line-height: 1.05;
   font-weight: 800;
   color: #ffffff;
 }
@@ -2119,12 +2131,16 @@ button.v4-kpi-card:hover {
 [data-ui-version="v4"] .live-top .clock {
   color: var(--v4-accent-1);
   font-family: "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  line-height: 1.15;
   font-weight: 800;
 }
 
 [data-ui-version="v4"] .live-top .score-xg {
   color: var(--v4-accent-2);
   font-family: "JetBrains Mono", monospace;
+  font-size: 10.5px;
+  line-height: 1.15;
 }
 
 [data-ui-version="v4"] .v3-cc-banner.tone-league {

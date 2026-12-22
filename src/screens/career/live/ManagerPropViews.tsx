@@ -93,81 +93,81 @@ export function ManagerPropViews({
         {tel && (
           <div className="mgr-prop-banner">
             <span>
-              <strong>{side === 0 ? tel.homeName : tel.awayName}</strong> {tel.formation[side]}
+              <strong>{side === 0 ? tel.homeName : tel.awayName}</strong>
+              <span className="mgr-prop-formation">{tel.formation[side]}</span>
             </span>
             <span className="mgr-muted">
               vs {side === 0 ? tel.awayName : tel.homeName} {tel.formation[oppSide]}
             </span>
           </div>
         )}
-        <div className="mgr-section-label">Quick Tactical Shift</div>
-        <div className="mgr-chip-row">
-          {TACTIC_PRESETS.map(([preset, label, tip]) => (
-            <button
-              key={preset}
-              type="button"
-              className="match-cam-btn"
-              title={tip}
-              disabled={working || cb.disabled || !cb.applyPreset}
-              onClick={() =>
-                cb.applyPreset &&
-                void runAction(`Tactics: ${label}`, "Bench", () => cb.applyPreset!(preset), "Applied")
-              }
-            >
-              {label}
-            </button>
-          ))}
-          {cb.revertTactics && (
-            <button
-              type="button"
-              className="match-cam-btn"
-              title="Return to your starting tactical instructions"
-              disabled={working || cb.disabled}
-              onClick={() => void runAction("Revert to starting shape", "Bench", () => cb.revertTactics!())}
-            >
-              Revert to kickoff
-            </button>
-          )}
+        <div className="mgr-section">
+          <div className="mgr-section-label">Quick Tactical Shift</div>
+          <div className="mgr-action-grid">
+            {TACTIC_PRESETS.map(([preset, label, tip]) => (
+              <button
+                key={preset}
+                type="button"
+                className="mgr-btn"
+                title={tip}
+                disabled={working || cb.disabled || !cb.applyPreset}
+                onClick={() =>
+                  cb.applyPreset &&
+                  void runAction(`Tactics: ${label}`, "Bench", () => cb.applyPreset!(preset), "Applied")
+                }
+              >
+                {label}
+              </button>
+            ))}
+            {cb.revertTactics && (
+              <button
+                type="button"
+                className="mgr-btn"
+                title="Return to your starting tactical instructions"
+                disabled={working || cb.disabled}
+                onClick={() => void runAction("Revert to starting shape", "Bench", () => cb.revertTactics!())}
+              >
+                Revert to kickoff
+              </button>
+            )}
+          </div>
         </div>
         {cb.openDialogTab && (
-          <>
-            <div className="mgr-section-label">Open Full Board</div>
-            <div className="mgr-chip-row">
-              <button
-                type="button"
-                className="match-cam-btn is-active"
-                disabled={cb.disabled}
-                onClick={() => {
-                  cb.openDialogTab?.("tactics");
-                  onClose();
-                }}
-              >
-                Full Tactics…
-              </button>
-              <button
-                type="button"
-                className="match-cam-btn"
-                disabled={cb.disabled}
-                onClick={() => {
-                  cb.openDialogTab?.("shape");
-                  onClose();
-                }}
-              >
-                Formation &amp; Shape…
-              </button>
-              <button
-                type="button"
-                className="match-cam-btn"
-                disabled={cb.disabled}
-                onClick={() => {
-                  cb.openDialogTab?.("plan");
-                  onClose();
-                }}
-              >
-                Match Plan…
-              </button>
-            </div>
-          </>
+          <div className="mgr-panel-footer is-start">
+            <button
+              type="button"
+              className="mgr-btn is-primary"
+              disabled={cb.disabled}
+              onClick={() => {
+                cb.openDialogTab?.("tactics");
+                onClose();
+              }}
+            >
+              Full Tactics…
+            </button>
+            <button
+              type="button"
+              className="mgr-btn"
+              disabled={cb.disabled}
+              onClick={() => {
+                cb.openDialogTab?.("shape");
+                onClose();
+              }}
+            >
+              Formation…
+            </button>
+            <button
+              type="button"
+              className="mgr-btn"
+              disabled={cb.disabled}
+              onClick={() => {
+                cb.openDialogTab?.("plan");
+                onClose();
+              }}
+            >
+              Match Plan…
+            </button>
+          </div>
         )}
       </div>
     );
@@ -228,60 +228,64 @@ export function ManagerPropViews({
           <p className="mgr-muted">Live match feed is waiting for kickoff telemetry.</p>
         )}
 
-        <div className="mgr-section-label">Video &amp; Heatmaps</div>
-        <div className="mgr-chip-row">
-          {cb.openHeatmap && (
-            <>
-              <button
-                type="button"
-                className="match-cam-btn"
-                onClick={() => {
-                  cb.openHeatmap?.(side);
-                  onClose();
-                }}
-              >
-                Our Heatmap
-              </button>
-              <button
-                type="button"
-                className="match-cam-btn"
-                onClick={() => {
-                  cb.openHeatmap?.(oppSide);
-                  onClose();
-                }}
-              >
-                Opposition Heatmap
-              </button>
-            </>
-          )}
-          {cb.onSwitchCamera && (
-            <>
-              <button
-                type="button"
-                className="match-cam-btn"
-                onClick={() => {
-                  cb.onSwitchCamera?.("coOp");
-                  onClose();
-                }}
-              >
-                Co-Op Analyst Cam
-              </button>
-              <button
-                type="button"
-                className="match-cam-btn"
-                onClick={() => {
-                  cb.onSwitchCamera?.("broadcast");
-                  onClose();
-                }}
-              >
-                Broadcast Feed
-              </button>
-            </>
-          )}
-          {cb.openDialogTab && (
+        <div className="mgr-section">
+          <div className="mgr-section-label">Video &amp; Heatmaps</div>
+          <div className="mgr-action-grid">
+            {cb.openHeatmap && (
+              <>
+                <button
+                  type="button"
+                  className="mgr-btn"
+                  onClick={() => {
+                    cb.openHeatmap?.(side);
+                    onClose();
+                  }}
+                >
+                  Our Heatmap
+                </button>
+                <button
+                  type="button"
+                  className="mgr-btn"
+                  onClick={() => {
+                    cb.openHeatmap?.(oppSide);
+                    onClose();
+                  }}
+                >
+                  Opposition Heatmap
+                </button>
+              </>
+            )}
+            {cb.onSwitchCamera && (
+              <>
+                <button
+                  type="button"
+                  className="mgr-btn"
+                  onClick={() => {
+                    cb.onSwitchCamera?.("coOp");
+                    onClose();
+                  }}
+                >
+                  Co-Op Analyst Cam
+                </button>
+                <button
+                  type="button"
+                  className="mgr-btn"
+                  onClick={() => {
+                    cb.onSwitchCamera?.("broadcast");
+                    onClose();
+                  }}
+                >
+                  Broadcast Feed
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        {cb.openDialogTab && (
+          <div className="mgr-panel-footer">
             <button
               type="button"
-              className="match-cam-btn is-active"
+              className="mgr-btn is-primary"
               onClick={() => {
                 cb.openDialogTab?.("analysis");
                 onClose();
@@ -289,8 +293,8 @@ export function ManagerPropViews({
             >
               Full Analysis…
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -299,52 +303,56 @@ export function ManagerPropViews({
   if (target.kind === "manager_seat") {
     return (
       <div className="mgr-actions">
-        <div className="mgr-chip-row">
-          {cb.onSwitchCamera && (
-            <button
-              type="button"
-              className="match-cam-btn is-active"
-              onClick={() => {
-                cb.onSwitchCamera?.("dugoutSeat");
-                onClose();
-              }}
-            >
-              Sit in Dugout
-            </button>
-          )}
-          {cb.openDialogTab && (
-            <button
-              type="button"
-              className="match-cam-btn"
-              disabled={cb.disabled}
-              onClick={() => {
-                cb.openDialogTab?.("talk");
-                onClose();
-              }}
-            >
-              Team Talk…
-            </button>
-          )}
+        <div className="mgr-section">
+          <div className="mgr-section-label">Shout to the Whole Team</div>
+          <div className="mgr-action-grid">
+            {QUICK_SHOUTS.map(([key, label, tip]) => (
+              <button
+                key={key}
+                type="button"
+                className="mgr-btn"
+                title={tip}
+                disabled={working || cb.disabled || !cb.teamShout}
+                onClick={() =>
+                  cb.teamShout &&
+                  void runAction(`Team shout: ${label}`, "Pitch", () => cb.teamShout!(key))
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="mgr-section-label">Shout to the Whole Team</div>
-        <div className="mgr-chip-row">
-          {QUICK_SHOUTS.map(([key, label, tip]) => (
-            <button
-              key={key}
-              type="button"
-              className="match-cam-btn"
-              title={tip}
-              disabled={working || cb.disabled || !cb.teamShout}
-              onClick={() =>
-                cb.teamShout &&
-                void runAction(`Team shout: ${label}`, "Pitch", () => cb.teamShout!(key))
-              }
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {(cb.onSwitchCamera || cb.openDialogTab) && (
+          <div className="mgr-panel-footer">
+            {cb.openDialogTab && (
+              <button
+                type="button"
+                className="mgr-btn"
+                disabled={cb.disabled}
+                onClick={() => {
+                  cb.openDialogTab?.("talk");
+                  onClose();
+                }}
+              >
+                Team Talk…
+              </button>
+            )}
+            {cb.onSwitchCamera && (
+              <button
+                type="button"
+                className="mgr-btn is-primary"
+                onClick={() => {
+                  cb.onSwitchCamera?.("dugoutSeat");
+                  onClose();
+                }}
+              >
+                Sit in Dugout
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -356,10 +364,34 @@ export function ManagerPropViews({
       .slice(0, 3);
     return (
       <div className="mgr-actions">
+        {tiredThree.length > 0 && (
+          <div className="mgr-section">
+            <div className="mgr-section-label">Lowest Energy on Pitch</div>
+            <div className="mgr-fitness-list">
+              {tiredThree.map((p) => (
+                <div key={p.id} className="mgr-fitness-row">
+                  <span className="mgr-fitness-name">
+                    <span className="mgr-fitness-num">#{p.number}</span>
+                    <span className="mgr-fitness-player">{p.name}</span>
+                    <span className="mgr-fitness-pos">{p.position}</span>
+                  </span>
+                  <div className="mgr-fitness-bar" aria-label={`Energy ${Math.round(p.energy * 100)}%`}>
+                    <span
+                      style={{ width: `${Math.round(p.energy * 100)}%` }}
+                      className={p.energy < 0.45 ? "is-low" : p.energy < 0.7 ? "is-mid" : "is-ok"}
+                    />
+                  </div>
+                  <span className="mgr-fitness-pct">{Math.round(p.energy * 100)}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="mgr-chip-row">
           <button
             type="button"
-            className="match-cam-btn mgr-risk-heated"
+            className="mgr-btn mgr-risk-heated"
             disabled={working}
             onClick={() => {
               cb.onKickBottle?.();
@@ -376,7 +408,7 @@ export function ManagerPropViews({
           {cb.onConfrontKick && cb.confrontReady && (
             <button
               type="button"
-              className="match-cam-btn mgr-risk-reckless"
+              className="mgr-btn mgr-risk-reckless"
               disabled={working || cb.disabled}
               onClick={async () => {
                 cb.onKickBottle?.();
@@ -395,7 +427,7 @@ export function ManagerPropViews({
           )}
           <button
             type="button"
-            className="match-cam-btn"
+            className="mgr-btn"
             disabled={working || cb.disabled}
             onClick={() => {
               if (cb.teamShout) {
@@ -408,28 +440,6 @@ export function ManagerPropViews({
             Take a drink &amp; calm team
           </button>
         </div>
-
-        {tiredThree.length > 0 && (
-          <>
-            <div className="mgr-section-label">Lowest Energy on Pitch</div>
-            <div className="mgr-fitness-list">
-              {tiredThree.map((p) => (
-                <div key={p.id} className="mgr-fitness-row">
-                  <span className="mgr-fitness-name">
-                    #{p.number} {p.name} <small>({p.position})</small>
-                  </span>
-                  <div className="mgr-fitness-bar" aria-label={`Energy ${Math.round(p.energy * 100)}%`}>
-                    <span
-                      style={{ width: `${Math.round(p.energy * 100)}%` }}
-                      className={p.energy < 0.45 ? "is-low" : p.energy < 0.7 ? "is-mid" : "is-ok"}
-                    />
-                  </div>
-                  <span className="mgr-fitness-pct">{Math.round(p.energy * 100)}%</span>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
       </div>
     );
   }
@@ -444,9 +454,7 @@ export function ManagerPropViews({
       <div className="mgr-actions">
         {tel && (
           <div className="mgr-prop-banner">
-            <span>
-              <strong>Squad Condition</strong>
-            </span>
+            <strong>Squad Condition</strong>
             <span className="mgr-muted">
               Subs left: {subsLeft}/{tel.maxSubs}
             </span>
@@ -457,7 +465,9 @@ export function ManagerPropViews({
             {sorted.map((p) => (
               <div key={p.id} className="mgr-fitness-row">
                 <span className="mgr-fitness-name">
-                  #{p.number} {p.name}
+                  <span className="mgr-fitness-num">#{p.number}</span>
+                  <span className="mgr-fitness-player">{p.name}</span>
+                  <span className="mgr-fitness-pos">{p.position}</span>
                   {p.injured && <span className="mgr-badge-knock">KNOCK</span>}
                   {p.yellow > 0 && <span className="mgr-badge-yc">YC</span>}
                 </span>
@@ -475,15 +485,15 @@ export function ManagerPropViews({
           <p className="mgr-muted">All starters look sharp — no knocks reported.</p>
         )}
 
-        <div className="mgr-chip-row">
+        <div className="mgr-panel-footer">
           {cb.benchLoading ? (
-            <button type="button" className="match-cam-btn" disabled>
+            <button type="button" className="mgr-btn" disabled>
               Checking physio…
             </button>
           ) : cb.onAskPhysio ? (
             <button
               type="button"
-              className="match-cam-btn"
+              className="mgr-btn"
               disabled={working || cb.disabled}
               onClick={() =>
                 void runAction(
@@ -499,7 +509,7 @@ export function ManagerPropViews({
           {cb.openSubs && (
             <button
               type="button"
-              className="match-cam-btn is-active"
+              className="mgr-btn is-primary"
               disabled={cb.disabled}
               onClick={() => {
                 cb.openSubs?.();
@@ -519,90 +529,92 @@ export function ManagerPropViews({
     return (
       <div className="mgr-actions">
         <div className="mgr-prop-banner">
-          <span>
-            <strong>LIVE BROADCAST RIG</strong>
-          </span>
+          <strong>Live Broadcast Rig</strong>
           <span className="mgr-muted">
             {tel ? `${tel.homeName} ${tel.score[0]} – ${tel.score[1]} ${tel.awayName}` : "Pitchside OB Feed"}
           </span>
         </div>
-        <div className="mgr-section-label">Live Camera Feeds</div>
-        <div className="mgr-chip-row">
-          {cb.onSwitchCamera && (
-            <>
-              <button
-                type="button"
-                className="match-cam-btn is-active"
-                onClick={() => {
-                  cb.onSwitchCamera?.("director");
-                  onClose();
-                }}
-              >
-                Watch Dynamic TV Feed
-              </button>
-              <button
-                type="button"
-                className="match-cam-btn"
-                onClick={() => {
-                  cb.onSwitchCamera?.("broadcast");
-                  onClose();
-                }}
-              >
-                Main Broadcast
-              </button>
-              <button
-                type="button"
-                className="match-cam-btn"
-                onClick={() => {
-                  cb.onSwitchCamera?.("coOp");
-                  onClose();
-                }}
-              >
-                Co-Op Tactical
-              </button>
-            </>
-          )}
+        <div className="mgr-section">
+          <div className="mgr-section-label">Live Camera Feeds</div>
+          <div className="mgr-action-grid">
+            {cb.onSwitchCamera && (
+              <>
+                <button
+                  type="button"
+                  className="mgr-btn is-primary"
+                  onClick={() => {
+                    cb.onSwitchCamera?.("director");
+                    onClose();
+                  }}
+                >
+                  Dynamic TV Feed
+                </button>
+                <button
+                  type="button"
+                  className="mgr-btn"
+                  onClick={() => {
+                    cb.onSwitchCamera?.("broadcast");
+                    onClose();
+                  }}
+                >
+                  Main Broadcast
+                </button>
+                <button
+                  type="button"
+                  className="mgr-btn"
+                  onClick={() => {
+                    cb.onSwitchCamera?.("coOp");
+                    onClose();
+                  }}
+                >
+                  Co-Op Tactical
+                </button>
+              </>
+            )}
+          </div>
         </div>
-        <div className="mgr-section-label">Touchline Presence</div>
-        <div className="mgr-chip-row">
-          <button
-            type="button"
-            className="match-cam-btn"
-            disabled={working || cb.disabled}
-            onClick={() => {
-              if (cb.teamShout) {
-                void runAction(
-                  "Pumped fist toward the pitchside camera",
-                  "Broadcast",
-                  () => cb.teamShout!("encourage"),
-                  "Live on air",
-                );
-              } else {
+        <div className="mgr-section">
+          <div className="mgr-section-label">Touchline Presence</div>
+          <div className="mgr-chip-row">
+            <button
+              type="button"
+              className="mgr-btn"
+              disabled={working || cb.disabled}
+              onClick={() => {
+                if (cb.teamShout) {
+                  void runAction(
+                    "Pumped fist toward the pitchside camera",
+                    "Broadcast",
+                    () => cb.teamShout!("encourage"),
+                    "Live on air",
+                  );
+                } else {
+                  onAppendLog(
+                    "Pumped fist toward the pitchside camera",
+                    "Broadcast",
+                    "The red tally light glows as the director lingers on your reaction.",
+                    "Live on air",
+                  );
+                }
+              }}
+            >
+              Play to the cameras
+            </button>
+            <button
+              type="button"
+              className="mgr-btn"
+              disabled={working}
+              onClick={() =>
                 onAppendLog(
-                  "Pumped fist toward the pitchside camera",
-                  "Broadcast",
-                  "The red tally light glows as the director lingers on your reaction.",
-                  "Live on air",
-                );
+                  "Waved the TV camera away from the technical area",
+                  "Camera Operator",
+                  "Fair enough, boss — pulling the lens back toward midfield.",
+                )
               }
-            }}
-          >
-            Play to the cameras
-          </button>
-          <button
-            type="button"
-            className="match-cam-btn"
-            disabled={working}
-            onClick={() =>
-              onAppendLog(
-                "Waved the TV camera away from the technical area",
-                "Camera Operator",
-                "Fair enough, boss — pulling the lens back toward midfield.",
-              )
-            }
-          >
-            Wave camera away
-          </button>
+            >
+              Wave camera away
+            </button>
+          </div>
         </div>
       </div>
     );

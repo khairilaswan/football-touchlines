@@ -376,6 +376,7 @@ export function ManagerInteractPanel({
     <section
       className="mgr-panel"
       role="dialog"
+      data-testid="mgr-interact-panel"
       aria-label={`Touchline interaction: ${target.label}`}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
@@ -397,358 +398,366 @@ export function ManagerInteractPanel({
         </button>
       </header>
 
-      {/* Bench Staff switcher when multiple dugout coaches/physios exist */}
-      {target.kind === "staff" && staffPeople.length > 1 && (
-        <div className="mgr-chip-row" role="tablist" aria-label="Bench staff">
-          {staffPeople.map((sp, idx) => (
-            <button
-              key={`${sp.who.kind}:${"id" in sp.who ? sp.who.id : idx}`}
-              type="button"
-              role="tab"
-              aria-selected={idx === selectedStaffIdx}
-              className={`match-cam-btn${idx === selectedStaffIdx ? " is-active" : ""}`}
-              onClick={() => setSelectedStaffIdx(idx)}
-            >
-              {shortSpeakerName(sp.name, sp.role)} ({sp.role})
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Confront status bar */}
-      {isConfrontTarget && confrontView && (
-        <div className="mgr-status-row">
-          <TouchStatus view={confrontView} />
-          <AroundMeter view={confrontView} nowMinute={bridge.nowMinute} />
-        </div>
-      )}
-
-      {/* Exchange transcript */}
-      {log.length > 0 && (
-        <div className="mgr-log" aria-live="polite">
-          {log.slice(-6).map((entry, idx) => (
-            <div key={idx} className={`mgr-log-line ${entry.you ? "is-you" : "is-them"}`}>
-              <strong>{entry.you ? "You" : shortSpeakerName(entry.speaker, target.label)}:</strong>{" "}
-              <span>{entry.text}</span>
-              {entry.meta && <span className="mgr-log-meta"> · {entry.meta}</span>}
-            </div>
-          ))}
-          <div ref={logEndRef} />
-        </div>
-      )}
-
-      {/* Actions: Substitute */}
-      {target.kind === "sub" && (
-        <div className="mgr-actions">
-          <div className="mgr-chip-row">
-            {SUB_ASKS.map(([q, ask]) => {
-              const disabledBtn =
-                busy ||
-                bridge.disabled ||
-                !activeBenchWho ||
-                (ask === "warm_up" && warmingNow) ||
-                (ask === "sit_down" && !warmingNow);
-              return (
-                <button
-                  key={ask}
-                  type="button"
-                  className="match-cam-btn"
-                  disabled={disabledBtn}
-                  onClick={() => void sendBenchSay(q, ask)}
-                >
-                  {q}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              className={`match-cam-btn${showBrief ? " is-active" : ""}`}
-              disabled={busy || bridge.disabled || subBriefed || !activeBenchWho}
-              onClick={() => setShowBrief((v) => !v)}
-            >
-              {subBriefed ? "Briefed ✓" : "Brief before going on ▾"}
-            </button>
-            {bridge.openSubs && (
+      <div className="mgr-panel-body">
+        {/* Bench Staff switcher when multiple dugout coaches/physios exist */}
+        {target.kind === "staff" && staffPeople.length > 1 && (
+          <div className="mgr-chip-row" role="tablist" aria-label="Bench staff">
+            {staffPeople.map((sp, idx) => (
               <button
+                key={`${sp.who.kind}:${"id" in sp.who ? sp.who.id : idx}`}
                 type="button"
-                className="match-cam-btn"
-                disabled={bridge.disabled}
-                onClick={() => {
-                  bridge.openSubs?.(target.playerId);
-                  onClose();
-                }}
+                role="tab"
+                aria-selected={idx === selectedStaffIdx}
+                className={`mgr-btn${idx === selectedStaffIdx ? " is-active" : ""}`}
+                onClick={() => setSelectedStaffIdx(idx)}
               >
-                Bring on (Subs)
+                {shortSpeakerName(sp.name, sp.role)} ({sp.role})
               </button>
-            )}
+            ))}
           </div>
-          {showBrief && (
-            <div className="mgr-chip-row">
-              {BRIEF_PHRASES.map((p) => (
-                <button
-                  key={p.text}
-                  type="button"
-                  className="match-cam-btn"
-                  disabled={busy || bridge.disabled}
-                  onClick={() => void sendBenchSay(p.text, "brief", p.tone)}
-                >
-                  {p.text}
-                </button>
-              ))}
-            </div>
-          )}
-          <form
-            className="mgr-input-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendBenchSay(draft);
-            }}
-          >
-            <input
-              type="text"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={`Say something to ${shortSpeakerName(target.label, target.label)}…`}
-              disabled={busy || bridge.disabled || !activeBenchWho}
-              maxLength={240}
-              aria-label="Message to substitute"
-            />
-            <button type="submit" className="match-cam-btn is-active" disabled={busy || bridge.disabled || !draft.trim()}>
-              {busy ? "…" : "Say"}
-            </button>
-          </form>
-        </div>
-      )}
+        )}
 
-      {/* Actions: Assistant Manager / Staff */}
-      {target.kind === "staff" && (
-        <div className="mgr-actions">
-          {!benchLoaded ? (
-            <p className="mgr-muted">Checking dugout staff…</p>
-          ) : !activeStaff ? (
-            <p className="mgr-muted">No bench staff available to speak right now.</p>
-          ) : (
-            <>
-              <div className="mgr-chip-row">
-                {staffAsks(activeStaff.role).map((q) => (
+        {/* Confront status bar */}
+        {isConfrontTarget && confrontView && (
+          <div className="mgr-status-row">
+            <TouchStatus view={confrontView} />
+            <AroundMeter view={confrontView} nowMinute={bridge.nowMinute} />
+          </div>
+        )}
+
+        {/* Exchange transcript */}
+        {log.length > 0 && (
+          <div className="mgr-log" aria-live="polite">
+            {log.slice(-6).map((entry, idx) => (
+              <div key={idx} className={`mgr-log-line ${entry.you ? "is-you" : "is-them"}`}>
+                <strong>{entry.you ? "You" : shortSpeakerName(entry.speaker, target.label)}:</strong>{" "}
+                <span>{entry.text}</span>
+                {entry.meta && <span className="mgr-log-meta"> · {entry.meta}</span>}
+              </div>
+            ))}
+            <div ref={logEndRef} />
+          </div>
+        )}
+
+        {/* Actions: Substitute */}
+        {target.kind === "sub" && (
+          <div className="mgr-actions">
+            <div className="mgr-action-grid">
+              {SUB_ASKS.map(([q, ask]) => {
+                const disabledBtn =
+                  busy ||
+                  bridge.disabled ||
+                  !activeBenchWho ||
+                  (ask === "warm_up" && warmingNow) ||
+                  (ask === "sit_down" && !warmingNow);
+                return (
                   <button
-                    key={q}
+                    key={ask}
                     type="button"
-                    className="match-cam-btn"
-                    disabled={busy || bridge.disabled}
-                    onClick={() => void sendBenchSay(q, "advice")}
+                    className="mgr-btn"
+                    disabled={disabledBtn}
+                    onClick={() => void sendBenchSay(q, ask)}
                   >
                     {q}
                   </button>
-                ))}
-                {bridge.toggleDelegate && (
-                  <button
-                    type="button"
-                    className={`match-cam-btn${bridge.delegated ? " is-active" : ""}`}
-                    disabled={busy || bridge.disabled}
-                    onClick={() => void handleToggleDelegate()}
-                  >
-                    {bridge.delegated ? "Take back touchline" : "Delegate touchline"}
-                  </button>
-                )}
-              </div>
-              <form
-                className="mgr-input-row"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void sendBenchSay(draft, "advice");
-                }}
+                );
+              })}
+              <button
+                type="button"
+                className={`mgr-btn${showBrief ? " is-active" : ""}`}
+                disabled={busy || bridge.disabled || subBriefed || !activeBenchWho}
+                onClick={() => setShowBrief((v) => !v)}
               >
-                <input
-                  type="text"
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder="Ask your assistant anything…"
-                  disabled={busy || bridge.disabled}
-                  maxLength={240}
-                  aria-label="Question for bench staff"
-                />
-                <button type="submit" className="match-cam-btn is-active" disabled={busy || bridge.disabled || !draft.trim()}>
-                  {busy ? "…" : "Ask"}
+                {subBriefed ? "Briefed ✓" : "Brief before going on ▾"}
+              </button>
+              {bridge.openSubs && (
+                <button
+                  type="button"
+                  className="mgr-btn is-primary"
+                  disabled={bridge.disabled}
+                  onClick={() => {
+                    bridge.openSubs?.(target.playerId);
+                    onClose();
+                  }}
+                >
+                  Bring on (Subs)
                 </button>
-              </form>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Actions: Officials, Opposing Manager/Bench, Fans, Ball Boys */}
-      {isConfrontTarget && (
-        <div className="mgr-actions">
-          {confrontBlocked ? (
-            <p className="mgr-muted">{confrontBlocked}</p>
-          ) : !confrontOffer ? (
-            <p className="mgr-muted">Touchline confrontations are unavailable right now.</p>
-          ) : (
-            <>
+              )}
+            </div>
+            {showBrief && (
               <div className="mgr-chip-row">
-                {confrontOffer.approaches.map((ap) => (
+                {BRIEF_PHRASES.map((p) => (
                   <button
-                    key={ap.id}
+                    key={p.text}
                     type="button"
-                    className={`match-cam-btn${selectedApproach === ap.id ? " is-active" : ""}${ap.risk ? ` mgr-risk-${ap.risk}` : ""}`}
-                    title={ap.blurb}
+                    className="mgr-btn"
                     disabled={busy || bridge.disabled}
-                    onClick={() => setSelectedApproach(ap.id)}
+                    onClick={() => void sendBenchSay(p.text, "brief", p.tone)}
                   >
-                    {ap.label}
+                    {p.text}
                   </button>
                 ))}
               </div>
-              {activeApproach && (
+            )}
+            <form
+              className="mgr-input-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendBenchSay(draft);
+              }}
+            >
+              <input
+                type="text"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={`Say something to ${shortSpeakerName(target.label, target.label)}…`}
+                disabled={busy || bridge.disabled || !activeBenchWho}
+                maxLength={240}
+                aria-label="Message to substitute"
+              />
+              <button type="submit" className="mgr-btn is-primary" disabled={busy || bridge.disabled || !draft.trim()}>
+                {busy ? "…" : "Say"}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* Actions: Assistant Manager / Staff */}
+        {target.kind === "staff" && (
+          <div className="mgr-actions">
+            {!benchLoaded ? (
+              <p className="mgr-muted">Checking dugout staff…</p>
+            ) : !activeStaff ? (
+              <p className="mgr-muted">No bench staff available to speak right now.</p>
+            ) : (
+              <>
+                <div className="mgr-chip-row">
+                  {staffAsks(activeStaff.role).map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      className="mgr-btn"
+                      disabled={busy || bridge.disabled}
+                      onClick={() => void sendBenchSay(q, "advice")}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                  {bridge.toggleDelegate && (
+                    <button
+                      type="button"
+                      className={`mgr-btn${bridge.delegated ? " is-active" : ""}`}
+                      disabled={busy || bridge.disabled}
+                      onClick={() => void handleToggleDelegate()}
+                    >
+                      {bridge.delegated ? "Take back touchline" : "Delegate touchline"}
+                    </button>
+                  )}
+                </div>
                 <form
                   className="mgr-input-row"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void sendConfront(activeApproach.id, draft);
+                    void sendBenchSay(draft, "advice");
                   }}
                 >
                   <input
                     type="text"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
-                    placeholder={activeApproach.id === "say" ? "What do you say?" : "Optional words to add…"}
+                    placeholder="Ask your assistant anything…"
                     disabled={busy || bridge.disabled}
                     maxLength={240}
-                    aria-label="Touchline confrontation words"
+                    aria-label="Question for bench staff"
                   />
-                  <button
-                    type="submit"
-                    className="match-cam-btn is-active"
-                    disabled={busy || bridge.disabled || (activeApproach.id === "say" && !draft.trim())}
-                  >
-                    {busy ? "…" : "Go"}
+                  <button type="submit" className="mgr-btn is-primary" disabled={busy || bridge.disabled || !draft.trim()}>
+                    {busy ? "…" : "Ask"}
                   </button>
                 </form>
-              )}
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Actions: On-Pitch Player (1-on-1 Shout + Quick Orders + Full Order Dialog) */}
-      {isPitchPlayer && (
-        <div className="mgr-actions">
-          <div className="mgr-section-label">1-on-1 Shout</div>
-          <div className="mgr-chip-row">
-            {QUICK_SHOUTS.map(([key, label, tip]) => (
-              <button
-                key={key}
-                type="button"
-                className="match-cam-btn"
-                title={tip}
-                disabled={busy || bridge.disabled}
-                onClick={() => void sendPlayerTalk(key, label)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="mgr-section-label">Quick Tactical Order</div>
-          <div className="mgr-chip-row">
-            {QUICK_ORDERS.map(([kind, label]) => (
-              <button
-                key={kind}
-                type="button"
-                className="match-cam-btn"
-                disabled={busy || bridge.disabled}
-                onClick={() => void sendPlayerOrder({ kind }, label)}
-              >
-                {label}
-              </button>
-            ))}
-            {bridge.openFullOrder && (
-              <button
-                type="button"
-                className="match-cam-btn is-active"
-                disabled={bridge.disabled}
-                onClick={() => {
-                  bridge.openFullOrder?.(target.playerId!);
-                  onClose();
-                }}
-              >
-                All orders…
-              </button>
+              </>
             )}
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Actions: Phase 2 Physical Dugout Props */}
-      {isPropTarget && (
-        <ManagerPropViews
-          target={target}
-          busy={busy}
-          onClose={onClose}
-          onAppendLog={(youText, speaker, reply, meta) => {
-            setLog((prev) => [
-              ...prev,
-              { you: true, text: youText, meta },
-              ...(reply ? [{ you: false, speaker: speaker ?? target.label, text: reply }] : []),
-            ]);
-          }}
-          cb={{
-            disabled: bridge.disabled,
-            telemetry: bridge.telemetry,
-            applyPreset: bridge.applyPreset,
-            revertTactics: bridge.revertTactics,
-            teamShout: bridge.teamShout,
-            openDialogTab: bridge.openDialogTab,
-            openHeatmap: bridge.openHeatmap,
-            openSubs: bridge.openSubs,
-            onSwitchCamera,
-            onKickBottle,
-            confrontReady: Boolean(confrontView && !confrontBlocked),
-            benchLoading: !benchLoaded,
-            physioPerson: staffPeople.find((s) => /physio|doctor|medical/i.test(s.role)) ?? staffPeople[0] ?? null,
-            onAskPhysio:
-              staffPeople.length > 0
-                ? async () => {
-                    const physio =
-                      staffPeople.find((s) => /physio|doctor|medical/i.test(s.role)) ?? staffPeople[0];
-                    const res = await bridge.benchTalk(
-                      physio.who,
-                      "Who's carrying a knock or flagging out there?",
-                      null,
-                      "advice",
-                      [],
-                    );
-                    if (res.bench) setBench(res.bench);
-                    return res.reply;
-                  }
-                : undefined,
-            onConfrontKick: async () => {
-              const res = await bridge.confront(
-                "fourth_official",
-                "fume",
-                "Kicks a water bottle down the touchline in frustration!",
-              );
-              const latestClash = res.view.log[res.view.log.length - 1];
-              const sanction = latestClash ? SANCTION_TAG[latestClash.sanction] : null;
-              const lines: ExchangeLine[] = [
-                {
-                  you: true,
-                  text: "Kicked the water bottle and fumed at the fourth official!",
-                  meta: sanction ? `${sanction[0]}${res.landed[0] ? ` · ${res.landed[0]}` : ""}` : res.landed[0],
-                },
-                ...res.scene.map((s) => ({
-                  you: false,
-                  speaker: s.speaker ?? "Fourth Official",
-                  text: s.text,
-                })),
-              ];
-              setLog((prev) => [...prev, ...lines]);
-            },
-          }}
-        />
-      )}
+        {/* Actions: Officials, Opposing Manager/Bench, Fans, Ball Boys */}
+        {isConfrontTarget && (
+          <div className="mgr-actions">
+            {confrontBlocked ? (
+              <p className="mgr-muted">{confrontBlocked}</p>
+            ) : !confrontOffer ? (
+              <p className="mgr-muted">Touchline confrontations are unavailable right now.</p>
+            ) : (
+              <>
+                <div className="mgr-action-grid">
+                  {confrontOffer.approaches.map((ap) => (
+                    <button
+                      key={ap.id}
+                      type="button"
+                      className={`mgr-btn${selectedApproach === ap.id ? " is-active" : ""}${ap.risk ? ` mgr-risk-${ap.risk}` : ""}`}
+                      title={ap.blurb}
+                      disabled={busy || bridge.disabled}
+                      onClick={() => setSelectedApproach(ap.id)}
+                    >
+                      {ap.label}
+                    </button>
+                  ))}
+                </div>
+                {activeApproach && (
+                  <form
+                    className="mgr-input-row"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void sendConfront(activeApproach.id, draft);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      placeholder={activeApproach.id === "say" ? "What do you say?" : "Optional words to add…"}
+                      disabled={busy || bridge.disabled}
+                      maxLength={240}
+                      aria-label="Touchline confrontation words"
+                    />
+                    <button
+                      type="submit"
+                      className="mgr-btn is-primary"
+                      disabled={busy || bridge.disabled || (activeApproach.id === "say" && !draft.trim())}
+                    >
+                      {busy ? "…" : "Go"}
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
-      {statusNote && <p className="mgr-muted">{statusNote}</p>}
+        {/* Actions: On-Pitch Player (1-on-1 Shout + Quick Orders + Full Order Dialog) */}
+        {isPitchPlayer && (
+          <div className="mgr-actions">
+            <div className="mgr-section">
+              <div className="mgr-section-label">1-on-1 Shout</div>
+              <div className="mgr-chip-row">
+                {QUICK_SHOUTS.map(([key, label, tip]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="mgr-btn"
+                    title={tip}
+                    disabled={busy || bridge.disabled}
+                    onClick={() => void sendPlayerTalk(key, label)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="mgr-section">
+              <div className="mgr-section-label">Quick Tactical Order</div>
+              <div className="mgr-action-grid">
+                {QUICK_ORDERS.map(([kind, label]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    className="mgr-btn"
+                    disabled={busy || bridge.disabled}
+                    onClick={() => void sendPlayerOrder({ kind }, label)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {bridge.openFullOrder && (
+              <div className="mgr-panel-footer">
+                <button
+                  type="button"
+                  className="mgr-btn is-primary"
+                  disabled={bridge.disabled}
+                  onClick={() => {
+                    bridge.openFullOrder?.(target.playerId!);
+                    onClose();
+                  }}
+                >
+                  All orders…
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Actions: Phase 2 Physical Dugout Props */}
+        {isPropTarget && (
+          <ManagerPropViews
+            target={target}
+            busy={busy}
+            onClose={onClose}
+            onAppendLog={(youText, speaker, reply, meta) => {
+              setLog((prev) => [
+                ...prev,
+                { you: true, text: youText, meta },
+                ...(reply ? [{ you: false, speaker: speaker ?? target.label, text: reply }] : []),
+              ]);
+            }}
+            cb={{
+              disabled: bridge.disabled,
+              telemetry: bridge.telemetry,
+              applyPreset: bridge.applyPreset,
+              revertTactics: bridge.revertTactics,
+              teamShout: bridge.teamShout,
+              openDialogTab: bridge.openDialogTab,
+              openHeatmap: bridge.openHeatmap,
+              openSubs: bridge.openSubs,
+              onSwitchCamera,
+              onKickBottle,
+              confrontReady: Boolean(confrontView && !confrontBlocked),
+              benchLoading: !benchLoaded,
+              physioPerson: staffPeople.find((s) => /physio|doctor|medical/i.test(s.role)) ?? staffPeople[0] ?? null,
+              onAskPhysio:
+                staffPeople.length > 0
+                  ? async () => {
+                      const physio =
+                        staffPeople.find((s) => /physio|doctor|medical/i.test(s.role)) ?? staffPeople[0];
+                      const res = await bridge.benchTalk(
+                        physio.who,
+                        "Who's carrying a knock or flagging out there?",
+                        null,
+                        "advice",
+                        [],
+                      );
+                      if (res.bench) setBench(res.bench);
+                      return res.reply;
+                    }
+                  : undefined,
+              onConfrontKick: async () => {
+                const res = await bridge.confront(
+                  "fourth_official",
+                  "fume",
+                  "Kicks a water bottle down the touchline in frustration!",
+                );
+                const latestClash = res.view.log[res.view.log.length - 1];
+                const sanction = latestClash ? SANCTION_TAG[latestClash.sanction] : null;
+                const lines: ExchangeLine[] = [
+                  {
+                    you: true,
+                    text: "Kicked the water bottle and fumed at the fourth official!",
+                    meta: sanction ? `${sanction[0]}${res.landed[0] ? ` · ${res.landed[0]}` : ""}` : res.landed[0],
+                  },
+                  ...res.scene.map((s) => ({
+                    you: false,
+                    speaker: s.speaker ?? "Fourth Official",
+                    text: s.text,
+                  })),
+                ];
+                setLog((prev) => [...prev, ...lines]);
+              },
+            }}
+          />
+        )}
+
+        {statusNote && <p className="mgr-muted">{statusNote}</p>}
+      </div>
     </section>
   );
 }

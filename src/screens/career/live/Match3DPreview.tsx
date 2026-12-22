@@ -13,7 +13,8 @@ import type {
 import { sampleMatch, stageMatch } from "./matchFrame";
 import { createOfficialsState } from "./pitchDraw";
 import { useMatchView } from "./MatchView";
-import type { ManagerInteractionBridge } from "./ManagerInteractPanel";
+import { ManagerInteractPanel, type ManagerInteractionBridge } from "./ManagerInteractPanel";
+import type { WorldInteractable } from "./three/managerInteract";
 
 function makePlayer(id: number, num: number, name: string, pos: MatchPlayer["natural_position"]): MatchPlayer {
   return {
@@ -354,6 +355,51 @@ export default function Match3DPreview() {
     };
   }, [playing]);
 
+  const studioCardParam =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("mgr-card") : null;
+  const [studioCard, setStudioCard] = useState<string | null>(studioCardParam);
+  const studioTarget: WorldInteractable | null = useMemo(() => {
+    if (studioCard === "physio_bag") {
+      return {
+        id: "prop:physio_bag",
+        kind: "physio_bag",
+        label: "Medical Cooler",
+        role: "Squad Fitness & Physio",
+        x: 0,
+        y: 0,
+        z: 0,
+        maxDist: 6,
+      };
+    }
+    if (studioCard === "tactics_board") {
+      return {
+        id: "prop:tactics_board",
+        kind: "tactics_board",
+        label: "Tactics Board",
+        role: "Tactics & Shape",
+        x: 0,
+        y: 0,
+        z: 0,
+        maxDist: 6,
+      };
+    }
+    if (studioCard === "sub") {
+      return {
+        id: "sub:120",
+        kind: "sub",
+        label: "Roméo Lavia",
+        role: "Substitute",
+        playerId: 120,
+        warming: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        maxDist: 6,
+      };
+    }
+    return null;
+  }, [studioCard]);
+
   return (
     <div style={{ display: "grid", gridTemplateRows: "auto 1fr", height: "100vh", background: "#09121e", color: "#f1f5f9" }}>
       <header
@@ -378,8 +424,15 @@ export default function Match3DPreview() {
         </button>
       </header>
       <main style={{ position: "relative", minHeight: 0, overflow: "hidden" }}>
-        <div ref={wrapRef} style={{ position: "relative", width: "100%", height: "100%" }}>
+        <div ref={wrapRef} className="canvas-wrap" style={{ position: "relative", width: "100%", height: "100%" }}>
           {layer}
+          {studioTarget && (
+            <ManagerInteractPanel
+              target={studioTarget}
+              bridge={managerInteraction}
+              onClose={() => setStudioCard(null)}
+            />
+          )}
           <canvas ref={canvasRef} aria-label="3D Match camera preview" style={{ width: "100%", height: "100%", display: "block" }} />
         </div>
       </main>
