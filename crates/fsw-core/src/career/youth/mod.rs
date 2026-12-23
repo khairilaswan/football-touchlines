@@ -371,7 +371,7 @@ fn refresh_entrants(world: &mut World, season: &super::Season) {
             continue;
         }
         let tier = world.youth_competitions[i].squad_tier.clone();
-        world.youth_competitions[i].entrants = clubs.into_iter().filter(|c| !world.club(*c).is_some_and(|k| k.is_reserve_team())).map(|club_id| crate::model::YouthEntrant { club_id, squad_tier: tier.clone() }).collect();
+        world.youth_competitions[i].entrants = clubs.into_iter().filter(|c| !world.is_reserve_club(*c)).map(|club_id| crate::model::YouthEntrant { club_id, squad_tier: tier.clone() }).collect();
     }
 }
 

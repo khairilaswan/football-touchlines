@@ -827,7 +827,7 @@ fn tier_cushion(t: usize) -> i64 {
 /// driven by financial distress, owner fatigue, supporter unrest and prestige.
 pub fn monthly_takeover_chance(world: &World, career: &Career, club: Id) -> f64 {
     let Some(c) = world.club(club) else { return 0.0 };
-    if c.is_reserve_team() {
+    if world.is_reserve_club(club) {
         return 0.0;
     }
     let today = career.date;
@@ -1575,7 +1575,7 @@ fn tick_ai_takeovers(world: &mut World, career: &mut Career) {
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("ai-takeover-{today}")));
     let mut candidates: Vec<(Id, f64)> = Vec::new();
     for c in &world.clubs {
-        if Some(c.id) == active_user_club || c.is_reserve_team() {
+        if Some(c.id) == active_user_club || world.is_reserve_club(c.id) {
             continue;
         }
         if career.extra.clubhouse.ai_bids.iter().any(|b| b.club == c.id) {

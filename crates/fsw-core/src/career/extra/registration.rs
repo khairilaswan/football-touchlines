@@ -87,6 +87,12 @@ pub(crate) fn loan_exempt(world: &World, p: &Player, parent: Id) -> bool {
     world.age(&p.person) <= 21 || world.club(parent).is_some_and(|c| p.homegrown_at(c) == Homegrown::ClubTrained)
 }
 
+/// Internal assignments between a parent club and its own reserve / B-team do
+/// not count against FIFA's external loan caps.
+fn is_bteam_loan(world: &World, parent: Id, borrower: Id) -> bool {
+    world.is_reserve_club(borrower) && world.parent_club(borrower) == Some(parent)
+}
+
 /// Loans that count against a club's limits now: (in, out, in from clubs in
 /// the same nation).
 pub fn loans_counted(world: &World, club: Id) -> (usize, usize, usize) {
@@ -94,7 +100,7 @@ pub fn loans_counted(world: &World, club: Id) -> (usize, usize, usize) {
     let (mut inn, mut out, mut dom) = (0, 0, 0);
     for p in &world.players {
         let Some(l) = &p.loan else { continue };
-        if loan_exempt(world, p, l.parent_id) {
+        if p.club_id.is_some_and(|at| is_bteam_loan(world, l.parent_id, at)) || loan_exempt(world, p, l.parent_id) {
             continue;
         }
         if p.club_id == Some(club) {
@@ -112,7 +118,7 @@ pub fn loans_counted(world: &World, club: Id) -> (usize, usize, usize) {
 /// Whether `player` may go on loan from `parent` to `borrower` under both
 /// clubs' loan limits.
 pub fn loan_check(world: &World, player: &Player, parent: Id, borrower: Id) -> Result<(), String> {
-    if loan_exempt(world, player, parent) {
+    if is_bteam_loan(world, parent, borrower) || loan_exempt(world, player, parent) {
         return Ok(());
     }
     let name = |c: Id| world.club(c).map(|c| c.name.clone()).unwrap_or_default();
@@ -525,13 +531,18 @@ pub fn permit(world: &World, career: &Career, club: Id, player: &Player) -> Perm
         return if *ok { Permit::Granted("granted on appeal".into()) } else { Permit::Refused("refused, and the appeal failed".into()) };
     }
     let threshold = world.nations.iter().find(|n| n.code == nation).map(|n| n.record.profile.rules.permit_threshold).unwrap_or(60);
+    let intl_code = player.person.identity.international_nation.as_deref().unwrap_or(&player.person.nationality);
+    let player_nation_rep = world.nations.iter().find(|n| n.code == intl_code).map(|n| n.record.reputation).unwrap_or(0);
     let tier = world.club(club).map(|c| c.tier).unwrap_or(1);
-    // An established international, a well-known player, or one clearly
+    // An established international (fewer caps required for top-ranked nations
+    // meeting the nation's permit_threshold), a well-known player, or one clearly
     // good enough for the division.
     let bar = if tier <= 1 { 62 } else { 54 };
     if player.caps >= 10 {
         Permit::Granted(format!("{} caps", player.caps))
-    } else if player.reputation.world >= threshold.max(1) {
+    } else if player.caps >= 5 && player_nation_rep >= threshold.max(1) {
+        Permit::Granted(format!("{} caps for a top nation", player.caps))
+    } else if player.reputation.world >= 60 {
         Permit::Granted("an established name".into())
     } else if player.ability >= bar {
         Permit::Granted("good enough for the division".into())

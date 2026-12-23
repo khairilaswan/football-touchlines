@@ -206,7 +206,12 @@ pub fn status(world: &World, career: &Career, club: Id) -> Status {
 }
 
 pub fn embargo(career: &Career) -> Option<Date> {
-    career.extra.fairplay.embargo_until.filter(|d| *d >= career.date)
+    let own = career.extra.fairplay.embargo_until.filter(|d| *d >= career.date);
+    let club = career.extra.fairplay.embargoes.get(&career.club_id).copied().filter(|d| *d >= career.date);
+    match (own, club) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// Any club's embargo: the career club's, or one a club started under / earned via FFP.

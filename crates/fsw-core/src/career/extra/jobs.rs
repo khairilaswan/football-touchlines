@@ -206,7 +206,7 @@ pub fn seed_initial_vacancies(world: &mut World, career: &mut Career) {
     let mut candidates: Vec<(Id, Id, u8, u8)> = world
         .clubs
         .iter()
-        .filter(|c| c.id != career.club_id && !c.is_reserve_team())
+        .filter(|c| c.id != career.club_id && !world.is_reserve_club(c.id))
         .filter_map(|c| {
             let comp = world.competition(c.competition_id)?;
             if !comp.playable {
@@ -383,7 +383,7 @@ pub fn job_security_view(world: &World, career: &Career) -> JobSecurityView {
     let mut under_pressure = 0usize;
 
     for c in &world.clubs {
-        if c.is_reserve_team() {
+        if world.is_reserve_club(c.id) {
             continue;
         }
         let Some(comp) = world.competition(c.competition_id).filter(|k| k.playable) else {
@@ -673,6 +673,15 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     {
         career.extra.discipline.club_id = career.club_id;
     }
+    // Preserve the old club's active FFP embargo and strikes before switching clubs.
+    let old_club = career.club_id;
+    if let Some(until) = career.extra.fairplay.embargo_until.filter(|d| *d >= career.date) {
+        let entry = career.extra.fairplay.embargoes.entry(old_club).or_insert(until);
+        *entry = (*entry).max(until);
+    }
+    if career.extra.fairplay.strikes > 0 {
+        career.extra.fairplay.ai_strikes.insert(old_club, career.extra.fairplay.strikes);
+    }
     career.club_id = club;
     career.seat.manager = true;
     career.sacked = false;
@@ -698,6 +707,12 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
         c.open = false;
     }
     super::reset_club(career);
+    if let Some(until) = career.extra.fairplay.embargoes.get(&club).copied().filter(|d| *d >= career.date) {
+        career.extra.fairplay.embargo_until = Some(until);
+    }
+    if let Some(st) = career.extra.fairplay.ai_strikes.remove(&club) {
+        career.extra.fairplay.strikes = st;
+    }
     super::registration::take_over_club(world, career);
     if let Some(cs) = career.clubs.get_mut(&club) {
         cs.board_confidence = 60.0;

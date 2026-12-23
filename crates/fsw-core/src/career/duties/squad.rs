@@ -511,7 +511,7 @@ fn registration(world: &mut World, career: &mut Career) {
                 career.message(
                     &who,
                     &format!("Work permit: {name}"),
-                    format!("{name} would not get a work permit ({why}). We can appeal once we agree a deal."),
+                    format!("{name} would not get a work permit ({why}). You can appeal once a season on the Registration screen before making an offer."),
                 );
                 log(career, Duty::Registration, &who, format!("Warned you that {name} would need a work permit appeal."));
             }
