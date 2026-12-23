@@ -306,7 +306,7 @@ function Summary({ r, busy, act }: { r: DeepReport; busy: boolean; act: Act }) {
           <div className="sc-step">
             <div>
               <strong>Second look</strong>
-              <p className="muted small">Ask the scouts to watch him again before you decide.</p>
+              <p className="muted small">Send another scout who has not seen him recently. Takes a few days; abroad uses trip budget ({money(r.costs.trip)}).</p>
             </div>
             <button className="small secondary" disabled={busy} onClick={() => act(() => scoutApi.secondLook(p.id))}>
               Ask

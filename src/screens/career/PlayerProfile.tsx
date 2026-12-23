@@ -352,43 +352,46 @@ export default function PlayerProfile({
         </button>
       )}
       {!p.own && (
-        p.scout_ready ? (
-          <button
-            type="button"
-            className="secondary small"
-            disabled
-            data-tip={`A scout is currently watching this player. Full report due ${niceDate(p.scout_ready, false)}.`}
-          >
-            Scouting ({niceDate(p.scout_ready, false)})
-          </button>
-        ) : p.has_scout_report || p.knowledge >= 100 ? (
-          <button
-            type="button"
-            className="secondary small"
-            onClick={() => setReportOpen(true)}
-            data-tip="Open the full scouting report on this player"
-          >
-            Scout report
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="secondary small"
-            onClick={async () => {
-              try {
-                const due = await api.scoutPlayer(playerId);
-                setError(null);
-                setNotice(`Scouting started — report due ${niceDate(due, false)}`);
-                reload();
-              } catch (e) {
-                setError(String(e));
-              }
-            }}
-            data-tip="Send a scout to watch this player and reveal their attributes & potential"
-          >
-            Scout player
-          </button>
-        )
+        <>
+          {(p.has_scout_report || p.knowledge >= 100) && (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => setReportOpen(true)}
+              data-tip="Open the scouting report on this player"
+            >
+              Scout report
+            </button>
+          )}
+          {p.scout_ready ? (
+            <button
+              type="button"
+              className="secondary small"
+              disabled
+              data-tip={`A scout is currently watching this player. Report due ${niceDate(p.scout_ready, false)}.`}
+            >
+              Scouting ({niceDate(p.scout_ready, false)})
+            </button>
+          ) : p.knowledge < 100 ? (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={async () => {
+                try {
+                  const due = await api.scoutPlayer(playerId);
+                  setError(null);
+                  setNotice(`Scouting started — report due ${niceDate(due, false)}`);
+                  reload();
+                } catch (e) {
+                  setError(String(e));
+                }
+              }}
+              data-tip="Send a scout to watch this player and build knowledge of their attributes & potential"
+            >
+              {p.has_scout_report ? "Scout further" : "Scout player"}
+            </button>
+          ) : null}
+        </>
       )}
       {p.own && (
         <button
@@ -537,43 +540,46 @@ export default function PlayerProfile({
               </button>
             )}
             {!p.own && (
-              p.scout_ready ? (
-                <button
-                  type="button"
-                  className="secondary small"
-                  disabled
-                  data-tip={`A scout is currently watching this player. Full report due ${niceDate(p.scout_ready, false)}.`}
-                >
-                  Scouting ({niceDate(p.scout_ready, false)})
-                </button>
-              ) : p.has_scout_report || p.knowledge >= 100 ? (
-                <button
-                  type="button"
-                  className="secondary small"
-                  onClick={() => setReportOpen(true)}
-                  data-tip="Open the full scouting report on this player"
-                >
-                  Scout report
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="secondary small"
-                  onClick={async () => {
-                    try {
-                      const due = await api.scoutPlayer(playerId);
-                      setError(null);
-                      setNotice(`Scouting started — report due ${niceDate(due, false)}`);
-                      reload();
-                    } catch (e) {
-                      setError(String(e));
-                    }
-                  }}
-                  data-tip="Send a scout to watch this player and reveal their attributes & potential"
-                >
-                  Scout player
-                </button>
-              )
+              <>
+                {(p.has_scout_report || p.knowledge >= 100) && (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => setReportOpen(true)}
+                    data-tip="Open the scouting report on this player"
+                  >
+                    Scout report
+                  </button>
+                )}
+                {p.scout_ready ? (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    disabled
+                    data-tip={`A scout is currently watching this player. Report due ${niceDate(p.scout_ready, false)}.`}
+                  >
+                    Scouting ({niceDate(p.scout_ready, false)})
+                  </button>
+                ) : p.knowledge < 100 ? (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={async () => {
+                      try {
+                        const due = await api.scoutPlayer(playerId);
+                        setError(null);
+                        setNotice(`Scouting started — report due ${niceDate(due, false)}`);
+                        reload();
+                      } catch (e) {
+                        setError(String(e));
+                      }
+                    }}
+                    data-tip="Send a scout to watch this player and build knowledge of their attributes & potential"
+                  >
+                    {p.has_scout_report ? "Scout further" : "Scout player"}
+                  </button>
+                ) : null}
+              </>
             )}
             {p.own && (
               <button
@@ -771,43 +777,46 @@ export default function PlayerProfile({
               </button>
             )}
             {!p.own && (
-              p.scout_ready ? (
-                <button
-                  type="button"
-                  className="secondary small"
-                  disabled
-                  data-tip={`A scout is currently watching this player. Full report due ${niceDate(p.scout_ready, false)}.`}
-                >
-                  Scouting (due {niceDate(p.scout_ready, false)})
-                </button>
-              ) : p.has_scout_report || p.knowledge >= 100 ? (
-                <button
-                  type="button"
-                  className="secondary small"
-                  onClick={() => setReportOpen(true)}
-                  data-tip="Open the full scouting report on this player"
-                >
-                  Open scout report
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="secondary small"
-                  onClick={async () => {
-                    try {
-                      const due = await api.scoutPlayer(playerId);
-                      setError(null);
-                      setNotice(`Scouting started — report due ${niceDate(due, false)}`);
-                      reload();
-                    } catch (e) {
-                      setError(String(e));
-                    }
-                  }}
-                  data-tip="Send a scout to watch this player and reveal their attributes & potential"
-                >
-                  Scout player
-                </button>
-              )
+              <>
+                {(p.has_scout_report || p.knowledge >= 100) && (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => setReportOpen(true)}
+                    data-tip="Open the scouting report on this player"
+                  >
+                    Open scout report
+                  </button>
+                )}
+                {p.scout_ready ? (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    disabled
+                    data-tip={`A scout is currently watching this player. Report due ${niceDate(p.scout_ready, false)}.`}
+                  >
+                    Scouting (due {niceDate(p.scout_ready, false)})
+                  </button>
+                ) : p.knowledge < 100 ? (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={async () => {
+                      try {
+                        const due = await api.scoutPlayer(playerId);
+                        setError(null);
+                        setNotice(`Scouting started — report due ${niceDate(due, false)}`);
+                        reload();
+                      } catch (e) {
+                        setError(String(e));
+                      }
+                    }}
+                    data-tip="Send a scout to watch this player and build knowledge of their attributes & potential"
+                  >
+                    {p.has_scout_report ? "Scout further" : "Scout player"}
+                  </button>
+                ) : null}
+              </>
             )}
             {p.own && (
               <button

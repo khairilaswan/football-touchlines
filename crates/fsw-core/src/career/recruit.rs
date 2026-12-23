@@ -134,9 +134,6 @@ pub fn knowledge(world: &World, career: &Career, p: &Player) -> u8 {
     if p.club_id == Some(club) || p.loan.as_ref().is_some_and(|l| l.parent_id == club) {
         return 100;
     }
-    if career.market.scouting.iter().any(|r| r.player_id == p.id && r.ready <= career.date) {
-        return 100;
-    }
     let base = match (world.club(club), p.club_id.and_then(|c| world.club(c))) {
         (Some(mine), Some(theirs)) if mine.competition_id == theirs.competition_id => 25,
         (Some(mine), Some(theirs)) if mine.region == theirs.region => 15,
@@ -176,7 +173,6 @@ pub(crate) struct EstimateCtx<'a> {
     known_at: u8,
     pot_shows: u8,
     graded_at: u8,
-    ready_scouting: HashSet<Id>,
     shortlist: HashSet<Id>,
     reports_by_player: HashMap<Id, &'a Report>,
     club_base_knowledge: HashMap<Id, u8>,
@@ -202,13 +198,6 @@ impl<'a> EstimateCtx<'a> {
             let area = super::scouting::area_base_for_club(world, career, c);
             club_base_knowledge.insert(c.id, rel_base.max(area));
         }
-        let ready_scouting: HashSet<Id> = career
-            .market
-            .scouting
-            .iter()
-            .filter(|r| r.ready <= career.date)
-            .map(|r| r.player_id)
-            .collect();
         let shortlist: HashSet<Id> = career.market.shortlist.iter().copied().collect();
         let mut reports_by_player: HashMap<Id, &'a Report> = HashMap::with_capacity(career.recruit.reports.len());
         for r in &career.recruit.reports {
@@ -222,7 +211,6 @@ impl<'a> EstimateCtx<'a> {
             known_at: KNOWN(),
             pot_shows: POTENTIAL_SHOWS(),
             graded_at: GRADED(),
-            ready_scouting,
             shortlist,
             reports_by_player,
             club_base_knowledge,
@@ -235,9 +223,6 @@ impl<'a> EstimateCtx<'a> {
 
     pub(crate) fn knowledge(&self, career: &Career, p: &Player) -> u8 {
         if p.club_id == Some(self.club) || p.loan.as_ref().is_some_and(|l| l.parent_id == self.club) {
-            return 100;
-        }
-        if self.ready_scouting.contains(&p.id) {
             return 100;
         }
         let base = match p.club_id {
@@ -551,20 +536,41 @@ fn staff_of(world: &World, id: Id) -> Option<&Staff> {
 pub fn daily(world: &World, career: &mut Career) {
     let today = career.date;
     let club = career.club_id;
-    // Single-player reports asked for from the player screen (use <= today so skipped days never drop a report).
-    let ready: Vec<Id> = career
-        .market
-        .scouting
-        .iter()
-        .filter(|r| r.ready <= today && !career.scouting.opinions.iter().any(|o| o.player == r.player_id && o.date >= r.ready))
-        .map(|r| r.player_id)
-        .collect();
-    for id in ready {
-        let scout = world.club_staff(club).filter(|s| super::scouting::people::is_scout(s)).max_by_key(|s| (s.attributes.judging_ability, s.id));
-        learn(career, id, 100);
+    // Targeted single-player checks (from Player Profile, ReportDialog "Second look", or chat):
+    // grant incremental knowledge and remove finished entries so the queue stays bounded.
+    let mut ready = Vec::new();
+    career.market.scouting.retain(|r| {
+        if r.ready <= today {
+            ready.push((r.player_id, r.scout_id));
+            false
+        } else {
+            true
+        }
+    });
+    let (_, deeper) = career.scouting.philosophy.work();
+    for (id, assigned) in ready {
+        let Some(p) = world.player(id) else { continue };
+        let scout = assigned
+            .and_then(|sid| staff_of(world, sid).filter(|s| s.club_id == Some(club) && super::scouting::people::is_scout(s)))
+            .or_else(|| world.club_staff(club).filter(|s| super::scouting::people::is_scout(s)).max_by_key(|s| (s.attributes.judging_ability, s.id)));
+        let (judge, fam) = match scout {
+            Some(s) => (
+                s.attributes.judging_ability,
+                super::scouting::people::familiarity(world, career, s, &super::scouting::nation_of(world, p)),
+            ),
+            None => (45, 30.0),
+        };
+        let raw_gain = f64::from(24 + judge / 4) + f64::from(fam) * 0.12;
+        let gain = (raw_gain * deeper).round().clamp(20.0, 50.0) as u8;
+        // Start from at least current effective knowledge (including area base) so the check always moves the needle.
+        let cur = knowledge(world, career, p);
+        let next = cur.saturating_add(gain).min(100);
+        let entry = career.recruit.knowledge.entry(id).or_insert(0);
+        *entry = (*entry).max(next);
         put_report(career, id, scout.map(|s| (s.id, s.person.full_name())), None);
-        if let Some(p) = world.player(id) {
-            super::scouting::opinion::form(world, career, scout.map(|s| s.id), p, false, &[]);
+        super::scouting::opinion::form(world, career, scout.map(|s| s.id), p, false, &[]);
+        if let Some(s) = scout {
+            super::scouting::network::learn_area(world, career, s.id, &super::scouting::nation_of(world, p), p);
         }
     }
     // Scouts who left the club drop their assignments; finished ones end.
