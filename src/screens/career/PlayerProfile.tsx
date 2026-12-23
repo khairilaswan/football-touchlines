@@ -390,6 +390,25 @@ export default function PlayerProfile({
           </button>
         )
       )}
+      {!p.own && (
+        <button
+          type="button"
+          className={`secondary small${p.shortlisted ? " active" : ""}`}
+          onClick={async () => {
+            try {
+              await api.toggleShortlist(playerId);
+              setError(null);
+              setNotice(p.shortlisted ? "Removed from shortlist" : "Added to shortlist");
+              reload();
+            } catch (e) {
+              setError(String(e));
+            }
+          }}
+          data-tip={p.shortlisted ? "Remove this player from your recruitment shortlist" : "Add this player to your recruitment shortlist"}
+        >
+          {p.shortlisted ? "★ Shortlisted" : "☆ Shortlist"}
+        </button>
+      )}
       {p.own && (
         <button
           type="button"
@@ -574,6 +593,25 @@ export default function PlayerProfile({
                   Scout player
                 </button>
               )
+            )}
+            {!p.own && (
+              <button
+                type="button"
+                className={`secondary small${p.shortlisted ? " active" : ""}`}
+                onClick={async () => {
+                  try {
+                    await api.toggleShortlist(playerId);
+                    setError(null);
+                    setNotice(p.shortlisted ? "Removed from shortlist" : "Added to shortlist");
+                    reload();
+                  } catch (e) {
+                    setError(String(e));
+                  }
+                }}
+                data-tip={p.shortlisted ? "Remove this player from your recruitment shortlist" : "Add this player to your recruitment shortlist"}
+              >
+                {p.shortlisted ? "★ Shortlisted" : "☆ Shortlist"}
+              </button>
             )}
             {p.own && (
               <button
@@ -808,6 +846,25 @@ export default function PlayerProfile({
                   Scout player
                 </button>
               )
+            )}
+            {!p.own && (
+              <button
+                type="button"
+                className={`secondary small${p.shortlisted ? " active" : ""}`}
+                onClick={async () => {
+                  try {
+                    await api.toggleShortlist(playerId);
+                    setError(null);
+                    setNotice(p.shortlisted ? "Removed from shortlist" : "Added to shortlist");
+                    reload();
+                  } catch (e) {
+                    setError(String(e));
+                  }
+                }}
+                data-tip={p.shortlisted ? "Remove this player from your recruitment shortlist" : "Add this player to your recruitment shortlist"}
+              >
+                {p.shortlisted ? "★ Shortlisted" : "☆ Shortlist"}
+              </button>
             )}
             {p.own && (
               <button
