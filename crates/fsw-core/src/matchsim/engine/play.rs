@@ -397,6 +397,8 @@ impl Engine {
         self.guard = None;
         self.dead_ball = false;
         self.throw = false;
+        self.headed_kick = false;
+        self.restart_taker = None;
         self.claim = None;
         self.chasers.clear();
         self.dribble_target = None;
@@ -1090,6 +1092,8 @@ impl Engine {
         self.goal_kick = false;
         self.dead_ball = false;
         self.throw = false;
+        self.headed_kick = false;
+        self.restart_taker = None;
         self.no_offside = false;
         self.guard = None;
         self.claim = None;
@@ -1475,6 +1479,16 @@ impl Engine {
                 return true;
             }
             if off < half && z < GOAL_HEIGHT {
+                if self.kick.from_throw {
+                    // Law 15: a goal cannot be scored directly from a throw-in
+                    // (goal kick if into the opponent's goal, corner if into own goal).
+                    self.bx = if gx == 0.0 { -1.0 } else { l + 1.0 };
+                    self.by = y;
+                    self.bz = 0.0;
+                    let throw_team = self.kick.team;
+                    self.out_of_play(throw_team, (b.x, y));
+                    return true;
+                }
                 let goals = self.goals;
                 self.bx = gx;
                 self.by = y;
@@ -1830,7 +1844,7 @@ impl Engine {
             if !a.on_pitch || a.busy > 0.0 {
                 continue;
             }
-            if i == k.kicker && since < if k.kind == KickKind::Touch { 0.3 } else { 0.9 } {
+            if self.restart_taker == Some(i) || (i == k.kicker && since < if k.kind == KickKind::Touch { 0.3 } else { 0.9 }) {
                 continue;
             }
             // A keeper in his area deals with a shot with his hands (see
@@ -2210,6 +2224,8 @@ impl Engine {
                 air: 0,
                 line_x: self.length() / 2.0,
                 step: self.step,
+                from_throw: false,
+                headed: false,
             };
         } else {
             self.kick.kind = KickKind::Touch;
@@ -2219,10 +2235,14 @@ impl Engine {
             self.kick.held = 0;
             self.kick.to = None;
             self.kick.at = self.clock - 5.0;
+            self.kick.from_throw = false;
+            self.kick.headed = false;
         }
         self.guard = None;
         self.dead_ball = false;
         self.throw = false;
+        self.headed_kick = false;
+        self.restart_taker = None;
         self.claim = None;
         self.dribble_target = None;
         self.refresh_path();
@@ -2544,6 +2564,7 @@ impl Engine {
                         self.push_note(team, NoteKind::NearPostFlick { flicker: pid, target: mid });
                     }
                     self.an.player(pid, team as u8).passes += 1;
+                    self.headed_kick = true;
                     self.launch(w, (sp * ang.cos(), sp * ang.sin(), -1.0), KickKind::Pass, Some(m), mp);
                     return;
                 }
@@ -2574,6 +2595,7 @@ impl Engine {
                 ((bp.1 - own.1).atan2(bp.0 - own.0) + self.rng.normal(0.0, f64::from(sd)) as f32, 9.0 + 6.0 * heading)
             };
             let vz = self.rng.uniform(3.0, 6.0) as f32;
+            self.headed_kick = true;
             self.launch(w, (sp * ang.cos(), sp * ang.sin(), vz), KickKind::Clear, None, bp);
             return;
         }
@@ -2592,11 +2614,13 @@ impl Engine {
                 self.stats[team].passes += 1;
                 let pid = self.agents[w].player.id;
                 self.an.player(pid, team as u8).passes += 1;
+                self.headed_kick = true;
                 self.launch(w, (sp * ang.cos(), sp * ang.sin(), -1.5), KickKind::Pass, Some(m), mp);
             }
             None => {
                 let dir = if team == 0 { 0.0f32 } else { std::f32::consts::PI };
                 let ang = dir + self.rng.normal(0.0, 0.6) as f32;
+                self.headed_kick = true;
                 self.launch(w, (8.0 * ang.cos(), 8.0 * ang.sin(), 3.0), KickKind::Clear, None, bp);
             }
         }
@@ -2648,11 +2672,12 @@ impl Engine {
         if !self.in_box(team, self.pos(k)) || (self.agents[k].busy > 0.0 && !diving) {
             return false;
         }
-        // A back pass has to be played with the feet.
-        if kick.team == team && kick.kind == KickKind::Pass && kick.kicker != k {
+        // A deliberate foot pass or throw-in from a teammate has to be played
+        // with the feet (a headed pass may be handled).
+        if kick.team == team && kick.kicker != k && (kick.from_throw || (kick.kind == KickKind::Pass && !kick.headed)) {
             return false;
         }
-        if kick.kicker == k && self.clock - kick.at < 0.9 {
+        if self.restart_taker == Some(k) || (kick.kicker == k && self.clock - kick.at < 0.9) {
             return false;
         }
         let b = self.body();
@@ -2717,6 +2742,8 @@ impl Engine {
                 self.bvy = self.bvy * 0.6 + self.rng.normal(0.0, 3.0) as f32;
                 self.bvz = self.bvz * 0.6 + self.rng.uniform(0.0, 2.5) as f32;
                 self.last_touch = k;
+                self.restart_taker = None;
+                self.kick.from_throw = false;
                 self.glove(k, Save::Tip);
                 self.recover_keeper(k, floor);
                 self.refresh_path();
@@ -2998,9 +3025,13 @@ impl Engine {
                 }
             }
         }
+        let from_throw = self.throw;
+        let headed = std::mem::take(&mut self.headed_kick);
+        let from_dead = self.dead_ball;
         self.no_offside = false;
         self.throw = false;
         self.dead_ball = false;
+        self.restart_taker = if from_dead { Some(kicker) } else { None };
         self.guard = None;
         self.ball = Ball::Free;
         self.bvx = vel.0;
@@ -3033,7 +3064,7 @@ impl Engine {
                 (vel.0 * vel.0 + vel.1 * vel.1).sqrt()
             );
         }
-        self.kick = Kick { kind, kicker, team, from: (self.bx, self.by), at: self.clock, to, target, offside, tight, held, settled: false, air, line_x, step: self.step };
+        self.kick = Kick { kind, kicker, team, from: (self.bx, self.by), at: self.clock, to, target, offside, tight, held, settled: false, air, line_x, step: self.step, from_throw, headed };
         self.last_touch = kicker;
         self.dribble_target = None;
         self.agents[kicker].busy = 0.25;
@@ -3722,8 +3753,9 @@ impl Engine {
             }
         }
         let claim = self.claim;
+        let from_throw = self.throw;
         self.launch(c, vel, KickKind::Cross, None, to);
-        if !low && !self.throw {
+        if !low && !from_throw {
             let curve_skill = self.attr(c, |a| a.crossing);
             let dir_sign = if from.1 < self.width() / 2.0 { 1.0 } else { -1.0 };
             let mult = if self.instr(team).cross_style == CrossStyle::Whipped || self.set_piece.is_some() { 2.2 } else { 1.1 };
@@ -4718,6 +4750,7 @@ impl Engine {
         // cynical foul is a yellow wherever it is outside the box.
         let tactical_foul = !in_box && !advantage && !waved && !dogso && victim_progress > 0.45 && defenders_back <= 1;
         let mut waved = waved;
+        let mut simulation_booked = false;
         if advantage {
             self.push_note(team, NoteKind::Advantage { offender: oid, victim: vid });
         } else if waved {
@@ -4728,6 +4761,7 @@ impl Engine {
                 // A booking like any other: it counts in the team's stats,
                 // a second one sends him off.
                 self.book(victim);
+                simulation_booked = true;
             } else if diver && in_box && self.rng.chance(0.08) {
                 // Rare controversial dive that fools the referee into pointing to the spot!
                 waved = false;
@@ -4779,6 +4813,10 @@ impl Engine {
             card_chance *= (1.0 + swing * self.rng.uniform(-1.0, 1.0) as f32).max(0.0);
         }
         if waved {
+            if simulation_booked {
+                self.begin_restart(RestartKind::FreeKick, team, spot, None, 20.0);
+                self.place_for_restart();
+            }
             // Nothing given, nobody booked: play goes on.
             return;
         }
@@ -4849,14 +4887,14 @@ impl Engine {
         if advantage && self.agents[victim].on_pitch {
             return;
         }
-        if !self.agents[victim].on_pitch {
-            self.begin_restart(RestartKind::FreeKick, victim_team, spot, None, 25.0);
-            self.place_for_restart();
-            return;
-        }
         if in_box {
             self.pds_penalty_conceded(offender);
             self.penalty(victim_team);
+            return;
+        }
+        if !self.agents[victim].on_pitch {
+            self.begin_restart(RestartKind::FreeKick, victim_team, spot, None, 25.0);
+            self.place_for_restart();
             return;
         }
         let goal = self.goal_centre(victim_team);
@@ -5052,7 +5090,7 @@ impl Engine {
             if !a.on_pitch || a.busy > 0.4 {
                 continue;
             }
-            if i == k.kicker && since < 0.9 && k.kind != KickKind::Touch {
+            if self.restart_taker == Some(i) || (i == k.kicker && since < 0.9 && k.kind != KickKind::Touch) {
                 continue;
             }
             let gk = a.slot.position == GK;
@@ -7416,5 +7454,138 @@ mod contact_tests {
         }
         assert!(a.moves.iter().any(|m| m.kind == MoveKind::Carry));
         assert!(b.moves.is_empty());
+    }
+
+    #[test]
+    fn box_foul_with_injured_victim_leaving_pitch_still_awards_penalty() {
+        let mut awarded = false;
+        for seed in 1..=200u64 {
+            let mut e = Engine::new(with_bench(1), with_bench(2), conditions(seed), false);
+            e.restart = None;
+            e.subs_used[0] = MAX_SUBS();
+            // Place victim (home ST, index 10) inside away box and offender (away CB, index 12) nearby.
+            (e.agents[10].x, e.agents[10].y) = (96.0, 34.0);
+            (e.agents[12].x, e.agents[12].y) = (95.5, 34.0);
+            e.agents[10].player.injury_proneness = 100;
+            e.agents[10].fitness = 0.2;
+            e.agents[12].behaviour.reckless_player = Some(e.agents[10].player.id);
+            e.foul(12, 10);
+            if !e.agents[10].on_pitch {
+                assert_eq!(e.restart.as_ref().map(|r| r.kind), Some(RestartKind::Penalty), "box foul with victim off pitch must still award penalty");
+                awarded = true;
+                break;
+            }
+        }
+        assert!(awarded, "expected at least one seed to injure the victim out of subs");
+    }
+
+    #[test]
+    fn simulation_booking_restarts_with_defending_free_kick() {
+        let mut tested = false;
+        for seed in 1..=400u64 {
+            let mut cond = conditions(seed);
+            cond.referee = RefereeStyle { accuracy: 10, var: 0, consistency: 100, ..Default::default() };
+            let mut e = Engine::new(with_bench(1), with_bench(2), cond, false);
+            e.restart = None;
+            (e.agents[10].x, e.agents[10].y) = (96.0, 34.0);
+            (e.agents[12].x, e.agents[12].y) = (95.5, 34.0);
+            e.agents[10].player.discipline = 10;
+            e.agents[10].player.attributes.flair = 95;
+            e.give_ball(10);
+            e.foul(12, 10);
+            if e.agents[10].yellow > 0 {
+                let r = e.restart.as_ref().expect("simulation booking must award a free kick");
+                assert_eq!(r.kind, RestartKind::FreeKick);
+                assert_eq!(r.team, 1, "free kick after dive must go to defending team");
+                tested = true;
+                break;
+            }
+        }
+        assert!(tested, "expected at least one seed to trigger a simulation booking");
+    }
+
+    #[test]
+    fn direct_throw_in_into_goal_awards_goal_kick_or_corner() {
+        // Into opponent's goal -> goal kick, no goal.
+        let mut e = setup();
+        e.ball = Ball::Free;
+        e.throw = true;
+        e.bx = e.length() - 0.2;
+        e.by = e.width() * 0.5;
+        e.bz = 1.0;
+        e.launch(9, (12.0, 0.0, 0.0), KickKind::Cross, None, (e.length(), e.width() * 0.5));
+        assert!(e.kick.from_throw);
+        let prev = e.body();
+        e.bx = e.length() + 0.5;
+        assert!(e.crossed_line(prev));
+        assert_eq!(e.goals, [0, 0]);
+        assert_eq!(e.restart.as_ref().map(|r| (r.kind, r.team)), Some((RestartKind::GoalKick, 1)));
+
+        // Into own goal -> corner kick for opponent, no own goal.
+        let mut e2 = setup();
+        e2.ball = Ball::Free;
+        e2.throw = true;
+        e2.bx = 0.2;
+        e2.by = e2.width() * 0.5;
+        e2.bz = 1.0;
+        e2.launch(9, (-12.0, 0.0, 0.0), KickKind::Pass, None, (0.0, e2.width() * 0.5));
+        let prev2 = e2.body();
+        e2.bx = -0.5;
+        assert!(e2.crossed_line(prev2));
+        assert_eq!(e2.goals, [0, 0]);
+        assert_eq!(e2.restart.as_ref().map(|r| (r.kind, r.team)), Some((RestartKind::Corner, 1)));
+    }
+
+    #[test]
+    fn back_pass_allows_headed_pass_and_blocks_throw_in() {
+        let mut e = setup();
+        let k = e.keeper(0).unwrap();
+        (e.agents[k].x, e.agents[k].y) = (6.0, e.width() * 0.5);
+        e.agents[k].busy = 0.0;
+        e.agents[k].dive = None;
+
+        // Teammate throw-in (even as KickKind::Cross / LongThrow) cannot be handled.
+        e.ball = Ball::Free;
+        e.throw = true;
+        (e.bx, e.by, e.bz) = (6.2, e.width() * 0.5, 0.8);
+        e.launch(9, (-4.0, 0.0, 0.0), KickKind::Cross, None, (6.0, e.width() * 0.5));
+        assert!(!e.keeper_contact(k), "keeper must not handle a teammate throw-in");
+
+        // Teammate headed pass MAY be handled.
+        e.ball = Ball::Free;
+        e.headed_kick = true;
+        (e.bx, e.by, e.bz) = (6.2, e.width() * 0.5, 0.8);
+        e.launch(9, (-4.0, 0.0, 0.0), KickKind::Pass, Some(k), (6.0, e.width() * 0.5));
+        assert!(e.keeper_contact(k), "keeper must be allowed to handle a teammate headed pass");
+    }
+
+    #[test]
+    fn penalty_taker_cannot_double_touch_woodwork_rebound() {
+        let mut e = setup();
+        let taker = 10;
+        let gx = e.length();
+        let mid = e.width() * 0.5;
+        // Move everyone else far away so only the taker is near the ball.
+        for (idx, a) in e.agents.iter_mut().enumerate() {
+            if idx != taker {
+                (a.x, a.y) = (10.0, 10.0);
+            }
+        }
+        (e.agents[taker].x, e.agents[taker].y) = (gx - 5.0, mid);
+        e.dead_ball = true;
+        (e.bx, e.by, e.bz) = (gx - 11.0, mid, 0.5);
+        e.launch(taker, (20.0, 0.0, 0.0), KickKind::Shot, None, (gx, mid + GOAL_WIDTH * 0.5));
+        assert_eq!(e.restart_taker, Some(taker));
+        // Simulate hitting the post in crossed_line: restart_taker must persist.
+        let prev = BallBody::at(gx - 0.2, mid + GOAL_WIDTH * 0.5, 1.0);
+        (e.bx, e.by, e.bz) = (gx + 0.1, mid + GOAL_WIDTH * 0.5, 1.0);
+        (e.bvx, e.bvy, e.bvz) = (15.0, 0.0, 0.0);
+        assert!(e.crossed_line(prev));
+        assert_eq!(e.restart_taker, Some(taker));
+        // Ball rolls right onto the taker after > 0.3 s: taker still cannot touch it.
+        e.clock += 1.0;
+        (e.bx, e.by, e.bz) = (gx - 5.0, mid, 0.2);
+        (e.bvx, e.bvy, e.bvz) = (-4.0, 0.0, 0.0);
+        assert!(!e.contacts(e.body(), DT / 3.0), "penalty taker must not double-touch own woodwork rebound");
     }
 }

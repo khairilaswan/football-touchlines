@@ -1176,6 +1176,10 @@ struct Kick {
     /// pitch, and the engine step, so a replay can draw the line.
     line_x: f32,
     step: u32,
+    /// Ball was put into play directly from a throw-in (not yet touched by another player).
+    from_throw: bool,
+    /// Ball was played with the head (legal for a teammate keeper to handle).
+    headed: bool,
 }
 
 /// A shot whose outcome is not yet known.
@@ -1361,6 +1365,11 @@ struct Engine {
     dead_ball: bool,
     /// The next kick is a throw.
     throw: bool,
+    /// The next kick is a header.
+    headed_kick: bool,
+    /// Taker of the current restart who may not touch the ball again until
+    /// another player has touched it (Laws 8, 13-17).
+    restart_taker: Option<usize>,
     /// The next kick cannot be offside (throw-in, goal kick, corner).
     no_offside: bool,
     /// A shot on its way.
@@ -1673,6 +1682,8 @@ impl Engine {
                 air: 0,
                 line_x: l / 2.0,
                 step: 0,
+                from_throw: false,
+                headed: false,
             },
             path: Vec::new(),
             path_at: 0.0,
@@ -1694,6 +1705,8 @@ impl Engine {
             guard: None,
             dead_ball: false,
             throw: false,
+            headed_kick: false,
+            restart_taker: None,
             no_offside: false,
             shot: None,
             claim: None,
@@ -2265,9 +2278,11 @@ impl Engine {
         }
     }
 
-    /// The period has run its time, and no shot is on its way.
+    /// The period has run its time, no shot is on its way, and no penalty is waiting to be taken.
     fn time_up(&self) -> bool {
-        self.period_clock >= self.period_length + self.stoppage && self.shot.is_none()
+        self.period_clock >= self.period_length + self.stoppage
+            && self.shot.is_none()
+            && !self.restart.as_ref().is_some_and(|r| r.kind == RestartKind::Penalty)
     }
 
     /// Ends the current period; returns false when the match is over.
@@ -3953,8 +3968,13 @@ impl Engine {
         self.kick.tight = 0;
         self.kick.held = 0;
         self.kick.to = None;
+        self.kick.from_throw = false;
+        self.kick.headed = false;
         self.guard = None;
         self.dead_ball = false;
+        self.throw = false;
+        self.headed_kick = false;
+        self.restart_taker = None;
         self.path = self.body().path(2.0, 1.0, 0.1);
         self.path_at = self.clock;
         self.plan_now = true;
@@ -6039,7 +6059,7 @@ impl Engine {
 
     fn penalty_shootout(&mut self) -> (u8, u8) {
         let mut score = [0u8; 2];
-        let takers: [Vec<usize>; 2] = [0, 1].map(|t| {
+        let mut takers: [Vec<usize>; 2] = [0, 1].map(|t| {
             let mut v = self.on_pitch(t).to_vec();
             v.sort_by(|&a, &b| {
                 (self.attr(b, |x| x.finishing) + self.attr(b, |x| x.composure)).total_cmp(&(self.attr(a, |x| x.finishing) + self.attr(a, |x| x.composure)))
@@ -6051,13 +6071,20 @@ impl Engine {
             first.extend(v);
             first
         });
+        // Law 10 (reduce to equate): if one team has fewer eligible players due to
+        // sendings-off or injuries, the larger team trims its list to match.
+        let eq = takers[0].len().min(takers[1].len());
+        if eq == 0 {
+            return (0, 0);
+        }
+        for list in &mut takers {
+            list.truncate(eq);
+        }
+        let mut taken = [0u8; 2];
         let mut round = 0;
-        loop {
+        'shootout: loop {
             for team in 0..2 {
                 let list = &takers[team];
-                if list.is_empty() {
-                    continue;
-                }
                 let k = list[round % list.len()];
                 // Technique, nerve and legs after 120 minutes all count.
                 let a = &self.agents[k];
@@ -6073,13 +6100,22 @@ impl Engine {
                 if self.rng.chance(f64::from(p - 0.12 * gk)) {
                     score[team] += 1;
                 }
+                taken[team] += 1;
+                if round < 5 {
+                    let rem0 = 5 - taken[0];
+                    let rem1 = 5 - taken[1];
+                    if score[0] > score[1] + rem1 || score[1] > score[0] + rem0 {
+                        break 'shootout;
+                    }
+                }
             }
             round += 1;
             if round >= 5 && score[0] != score[1] {
                 break;
             }
             if round >= 30 {
-                score[0] += 1;
+                let winner = usize::from(self.rng.chance(0.5));
+                score[winner] += 1;
                 break;
             }
         }
@@ -8838,5 +8874,42 @@ mod tests {
             }
         }
         assert!(long_back <= 2, "expected final-third winger not to abort with 35 m back-passes (got {long_back}/20)");
+    }
+
+    #[test]
+    fn penalty_shootout_stops_on_mathematical_elimination_and_reduces_to_equate() {
+        for seed in 1..=200u64 {
+            let mut e = Engine::new(with_bench(1), with_bench(2), conditions(seed), false);
+            // Send off 3 away players so reduce-to-equate must cap both sides to 8 takers.
+            for idx in [18, 19, 20] {
+                e.agents[idx].on_pitch = false;
+            }
+            let (h, a) = e.penalty_shootout();
+            assert_ne!(h, a, "shootout must produce a winner (seed {seed})");
+            // Within the first 5 rounds, impossible scores like 5-0, 5-1, 5-2, 4-0, 0-5, 1-5, 2-5, 0-4
+            // cannot occur once a side is mathematically eliminated.
+            if h <= 5 && a <= 5 {
+                let (hi, lo) = (h.max(a), h.min(a));
+                assert!(
+                    !(hi == 5 && lo <= 2) && !(hi == 4 && lo == 0),
+                    "impossible shootout score {h}-{a} on seed {seed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn time_up_waits_for_pending_penalty_restart() {
+        let mut e = Engine::new(with_bench(1), with_bench(2), conditions(7), false);
+        e.period_length = 45.0 * 60.0;
+        e.stoppage = 60.0;
+        e.period_clock = e.period_length + e.stoppage + 5.0;
+        e.shot = None;
+        e.restart = None;
+        assert!(e.time_up());
+        e.penalty(0);
+        assert_eq!(e.restart.as_ref().map(|r| r.kind), Some(RestartKind::Penalty));
+        e.period_clock = e.period_length + e.stoppage + 5.0;
+        assert!(!e.time_up(), "period must not end while an awarded penalty is waiting to be taken");
     }
 }
