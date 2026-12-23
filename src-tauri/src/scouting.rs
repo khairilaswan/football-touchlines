@@ -215,6 +215,11 @@ pub fn scouting_trust(state: State<AppState>, player_id: Id, scout_id: Id) -> Re
 }
 
 #[tauri::command(async)]
-pub fn scouting_decoy(state: State<AppState>, player_id: Id) -> Result<String, String> {
-    with_career(&state, |w, c, _| intel::decoy(w, c, player_id))
+pub fn scouting_decoy_candidates(state: State<AppState>, player_id: Id) -> Result<Vec<intel::DecoyCandidate>, String> {
+    with_career_read(&state, "scouting_decoy_candidates", |w, c, _| Ok(intel::decoy_candidates(w, c, player_id)))
+}
+
+#[tauri::command(async)]
+pub fn scouting_decoy(state: State<AppState>, player_id: Id, decoy_id: Option<Id>) -> Result<String, String> {
+    with_career(&state, |w, c, _| intel::decoy(w, c, player_id, decoy_id))
 }

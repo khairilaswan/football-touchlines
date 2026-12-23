@@ -9,7 +9,7 @@ import type { Id } from "../types";
 import type { ReportRow } from "../recruitment/types";
 import { scoutApi } from "./api";
 import ClipPlayer from "./ClipPlayer";
-import type { Clips, DeepReport, ScoutCard, SimilarMode } from "./types";
+import type { Clips, DecoyCandidate, DeepReport, ScoutCard, SimilarMode } from "./types";
 import { Meter, PlainTable, RecBadge, Stars, TagChips, confidenceTone } from "./ui";
 
 type Sub = "summary" | "scouts" | "character" | "medical" | "future" | "data" | "clips" | "similar";
@@ -156,9 +156,20 @@ function Summary({ r, busy, act }: { r: DeepReport; busy: boolean; act: Act }) {
   const p = r.player;
   const [scouts, setScouts] = useState<ScoutCard[]>([]);
   const [who, setWho] = useState<string>("me");
+  const [decoys, setDecoys] = useState<DecoyCandidate[]>([]);
+  const [decoyId, setDecoyId] = useState<string>("");
   useEffect(() => {
     scoutApi.scouts().then(setScouts).catch(() => undefined);
   }, []);
+  useEffect(() => {
+    scoutApi
+      .decoyCandidates(p.id)
+      .then((list) => {
+        setDecoys(list);
+        setDecoyId(list[0] ? String(list[0].id) : "");
+      })
+      .catch(() => setDecoys([]));
+  }, [p.id]);
   const watcher = () => {
     if (who === "me") return { who: "me" as const };
     const [kind, sid] = who.split(":");
@@ -315,11 +326,26 @@ function Summary({ r, busy, act }: { r: DeepReport; busy: boolean; act: Act }) {
           <div className="sc-step">
             <div>
               <strong>Plant a decoy story</strong>
-              <p className="muted small">Tell the press you want someone else, to keep his price down. It can backfire.</p>
+              <p className="muted small">Leak interest in another player to draw press and rivals away from {p.name}. Can backfire.</p>
             </div>
-            <button className="small secondary" disabled={busy} onClick={() => act(() => scoutApi.decoy(p.id))}>
-              Leak
-            </button>
+            <div className="row tight">
+              {decoys.length > 0 && (
+                <select value={decoyId} onChange={(e) => setDecoyId(e.target.value)} disabled={busy}>
+                  {decoys.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.club})
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                className="small secondary"
+                disabled={busy || decoys.length === 0}
+                onClick={() => act(() => scoutApi.decoy(p.id, decoyId ? Number(decoyId) : null))}
+              >
+                Leak
+              </button>
+            </div>
           </div>
           <p className="muted small">Scouting budget left: {money(r.costs.budget_left)}.</p>
         </section>
