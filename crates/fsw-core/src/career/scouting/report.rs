@@ -690,10 +690,14 @@ pub(crate) fn trial_block(world: &World, career: &Career, p: &Player) -> Option<
 }
 
 pub fn deep(world: &World, career: &Career, player_id: Id) -> Result<DeepReport, String> {
-    let base = recruit::full_report(world, career, player_id)?;
+    let mut base = recruit::full_report(world, career, player_id)?;
     let p = world.player(player_id).ok_or("unknown player")?;
     let flags = layer_flags(world, career, p);
     let head = opinion::headline(career, player_id).cloned();
+    if let Some(o) = &head {
+        base.row.current_stars = o.now;
+        base.row.potential_stars = o.later;
+    }
     let opinions: Vec<OpinionView> = opinion::of(career, player_id).into_iter().map(|o| opinion_view(career, o)).collect();
     let mut tags: Vec<&'static str> = Vec::new();
     for o in career.scouting.opinions.iter().filter(|o| o.player == player_id) {
@@ -855,11 +859,17 @@ pub fn compare(world: &World, career: &Career, ids: &[Id]) -> Result<Vec<Compare
                 .take(if keeper { 12 } else { 34 })
                 .collect();
             let lines: Vec<&super::super::StatLine> = career.season.stats.values().filter_map(|m| m.get(&id)).collect();
+            let head = opinion::headline(career, id);
+            let mut row = ctx.report_row(world, career, p);
+            if let Some(o) = head {
+                row.current_stars = o.now;
+                row.potential_stars = o.later;
+            }
             out.push(CompareRow {
-                row: ctx.report_row(world, career, p),
+                row,
                 own: p.club_id == Some(career.club_id),
                 attributes,
-                rec: opinion::headline(career, id).map(|o| o.rec.label()),
+                rec: head.map(|o| o.rec.label()),
                 wage: p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0),
                 minutes: lines.iter().map(|l| l.minutes).sum(),
                 apps: lines.iter().map(|l| l.apps).sum(),

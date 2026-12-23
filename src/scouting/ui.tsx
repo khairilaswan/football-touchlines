@@ -222,9 +222,15 @@ export function RowTable({
               <div className="muted small">{r.nation}</div>
             </td>
             <td>
-              <Stars half={r.current_stars} />
+              <Stars half={r.current_stars} tip={r.by ? `${r.by}'s view` : undefined} />
             </td>
-            <td>{r.player.potential ? <Stars half={r.potential_stars} /> : <span className="muted small">Unknown</span>}</td>
+            <td>
+              {r.by || r.player.potential ? (
+                <Stars half={r.potential_stars} tip={r.by ? `${r.by}'s view` : undefined} />
+              ) : (
+                <span className="muted small">Unknown</span>
+              )}
+            </td>
             <td>{r.confidence !== null ? <Meter value={r.confidence} tone={confidenceTone(r.confidence)} tip={`${r.confidence}% sure`} /> : <Meter value={r.knowledge} tip={`${r.knowledge}% known`} />}</td>
             <td className="num">{money(r.player.value)}</td>
             <td className="small">{r.player.contract_expires ? r.player.contract_expires.slice(0, 4) : "Free"}</td>

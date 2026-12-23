@@ -118,11 +118,21 @@ export default function ReportDialog({
         <div className="sc-report-facts">
           <div>
             <small>Now</small>
-            <Stars half={r.current_stars} tip="Current ability against your first eleven" />
+            <Stars
+              half={r.headline?.now ?? r.current_stars}
+              tip={r.headline ? `${r.headline.by}'s view of current ability against your first eleven` : "Current ability against your first eleven"}
+            />
           </div>
           <div>
             <small>Potential</small>
-            {p.potential ? <Stars half={r.potential_stars} tip="Potential against your first eleven" /> : <span className="muted">Unknown</span>}
+            {r.headline || p.potential ? (
+              <Stars
+                half={r.headline?.later ?? r.potential_stars}
+                tip={r.headline ? `${r.headline.by}'s view of potential against your first eleven` : "Potential against your first eleven"}
+              />
+            ) : (
+              <span className="muted">Unknown</span>
+            )}
           </div>
           <div>
             <small>Sure</small>
