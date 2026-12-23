@@ -682,6 +682,7 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     if career.extra.fairplay.strikes > 0 {
         career.extra.fairplay.ai_strikes.insert(old_club, career.extra.fairplay.strikes);
     }
+    crate::career::scouting::network::flush_spend(world, career);
     career.club_id = club;
     career.seat.manager = true;
     career.sacked = false;

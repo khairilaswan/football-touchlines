@@ -540,6 +540,7 @@ pub fn accept_offer(world: &mut World, career: &mut Career, id: Id, job: StaffJo
         release_clause: None,
         terms: Default::default(),
     });
+    super::super::scouting::network::flush_spend(world, career);
     career.club_id = o.club_id;
     career.recruit = Default::default();
     career.scouting = Default::default();

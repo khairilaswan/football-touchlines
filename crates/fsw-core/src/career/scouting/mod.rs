@@ -500,6 +500,9 @@ pub struct Scouting {
     /// Scouts held up on the road until this date.
     #[serde(default)]
     pub stuck: BTreeMap<Id, Date>,
+    /// Scouting spend already charged to `budget` from `&World` paths, awaiting club-balance debit.
+    #[serde(default)]
+    pub unsettled_spend: i64,
 }
 
 // --------------------------------------------------------------- helpers
@@ -592,7 +595,10 @@ pub fn daily(world: &mut World, career: &mut Career) {
     if !career.seat.at_club() || career.sacked {
         return;
     }
-    crate::par::profile::span("scouting ensure", || network::ensure(world, career));
+    crate::par::profile::span("scouting ensure", || {
+        network::ensure(world, career);
+        network::flush_spend(world, career);
+    });
     crate::par::profile::span("scouting work", || work::daily(world, career));
     crate::par::profile::span("scouting intel", || intel::daily(world, career));
 }

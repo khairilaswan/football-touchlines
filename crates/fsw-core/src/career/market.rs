@@ -217,6 +217,9 @@ pub struct Installment {
 pub struct ScoutReport {
     pub player_id: Id,
     pub ready: Date,
+    /// Scout assigned to this targeted check (None on legacy saves).
+    #[serde(default)]
+    pub scout_id: Option<Id>,
 }
 
 /// A club's recruitment philosophy, derived from its owner, tier and finances.
@@ -2708,23 +2711,12 @@ pub fn exercise_option(world: &mut World, career: &mut Career, player_id: Id) ->
     Ok(())
 }
 
-/// Starts a scout's report on a player.
+/// Starts a scout's targeted check on a player.
 pub fn scout(world: &World, career: &mut Career, player_id: Id) -> Result<Date, String> {
-    if career.sacked {
-        return Err("the career is over".into());
-    }
-    if !career.seat.at_club() {
-        return Err("you need to be at a club to scout players".into());
-    }
-    let club = career.club_id;
-    world.player(player_id).ok_or("unknown player")?;
     if let Some(r) = career.market.scouting.iter().find(|r| r.player_id == player_id && r.ready > career.date) {
         return Ok(r.ready);
     }
-    let scouts = world.club_staff(club).filter(|s| super::scouting::people::is_scout(s)).count() as i64;
-    let ready = career.date.add_days((10 - 3 * scouts).clamp(3, 10));
-    career.market.scouting.retain(|r| r.player_id != player_id);
-    career.market.scouting.push(ScoutReport { player_id, ready });
+    let (ready, _, _) = super::scouting::work::dispatch_targeted(world, career, player_id, false)?;
     Ok(ready)
 }
 

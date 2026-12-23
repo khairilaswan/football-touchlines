@@ -601,23 +601,113 @@ pub fn unignore(career: &mut Career, player: Id) {
     career.scouting.ignored.retain(|&x| x != player);
 }
 
-/// Another scout (one who has not seen him yet) takes a look this week.
-pub fn second_look(world: &World, career: &mut Career, player: Id) -> Result<String, String> {
+/// Maximum concurrent targeted player checks each available scout can juggle.
+const MAX_TARGETED_PER_SCOUT: usize = 3;
+/// Days before the same scout will take a fresh second look at the same player.
+const SECOND_LOOK_COOLDOWN_DAYS: i64 = 30;
+/// Days before the same scout will re-check a player via single-player scouting.
+const SCOUT_RECHECK_COOLDOWN_DAYS: i64 = 7;
+
+/// Schedules a timed, incremental targeted check on one player, enforcing scout
+/// availability, per-scout concurrency, per-(player, scout) cooldown, and
+/// abroad budget/travel rules.
+pub(crate) fn dispatch_targeted(world: &World, career: &mut Career, player: Id, require_fresh_scout: bool) -> Result<(crate::date::Date, String, i64), String> {
     super::can_act(career)?;
-    let p = world.player(player).ok_or("unknown player")?.clone();
-    let seen: Vec<Option<Id>> = opinion::of(career, player).iter().map(|o| o.scout).collect();
-    let nation = nation_of(world, &p);
-    let scout = world
-        .club_staff(career.club_id)
-        .filter(|s| people::is_scout(s))
-        .filter(|s| !career.scouting.stuck.contains_key(&s.id))
-        .max_by_key(|s| (!seen.contains(&Some(s.id)), people::familiarity(world, career, s, &nation) as i32 + i32::from(s.attributes.judging_ability), s.id))
-        .map(|s| (s.id, s.person.full_name()));
-    let Some((sid, sname)) = scout else { return Err("The club has no scouts free to take a look.".into()) };
-    recruit::learn(career, player, 20);
-    let o = opinion::form(world, career, Some(sid), &p, false, &[]);
-    recruit::put_report(career, player, Some((sid, sname.clone())), None);
-    Ok(format!("{sname} took another look: {} now, {} later. \"{}\"", stars_text(o.now), stars_text(o.later), o.note))
+    network::ensure(world, career);
+    let club = career.club_id;
+    let today = career.date;
+    let p = world.player(player).ok_or("unknown player")?;
+    if p.club_id == Some(club) || p.loan.as_ref().is_some_and(|l| l.parent_id == club) {
+        return Err("He already plays for you.".into());
+    }
+    if career.market.scouting.iter().any(|r| r.player_id == player && r.ready > today) {
+        return Err("A scout is already watching him. Wait for the report to come in.".into());
+    }
+    let available: Vec<&crate::model::Staff> = world
+        .club_staff(club)
+        .filter(|s| people::is_scout(s) && !career.scouting.stuck.contains_key(&s.id))
+        .collect();
+    if available.is_empty() {
+        return Err("The club has no scouts available to watch him.".into());
+    }
+    let pending = career.market.scouting.iter().filter(|r| r.ready > today).count();
+    let cap = available.len() * MAX_TARGETED_PER_SCOUT;
+    if pending >= cap {
+        return Err(format!("Your scouts already have {pending} player checks on the go (limit {cap}). Wait for one to finish."));
+    }
+    let cooldown = if require_fresh_scout { SECOND_LOOK_COOLDOWN_DAYS } else { SCOUT_RECHECK_COOLDOWN_DAYS };
+    let recently_seen = |sid: Id| -> bool {
+        career
+            .scouting
+            .opinions
+            .iter()
+            .any(|o| o.player == player && o.scout == Some(sid) && o.date.days_until(today) < cooldown)
+    };
+    let ever_seen = |sid: Id| -> bool { career.scouting.opinions.iter().any(|o| o.player == player && o.scout == Some(sid)) };
+    let scout_load = |sid: Id| -> usize {
+        career
+            .market
+            .scouting
+            .iter()
+            .filter(|r| r.ready > today && r.scout_id == Some(sid))
+            .count()
+    };
+    let nation = nation_of(world, p);
+    let home = super::home_nation(world, career);
+    let abroad = !nation.is_empty() && nation != home;
+    let pick = available
+        .iter()
+        .copied()
+        .filter(|s| scout_load(s.id) < MAX_TARGETED_PER_SCOUT)
+        .filter(|s| !recently_seen(s.id))
+        .max_by_key(|s| {
+            (
+                !ever_seen(s.id),
+                std::cmp::Reverse(scout_load(s.id)),
+                people::familiarity(world, career, s, &nation) as i32 + i32::from(s.attributes.judging_ability),
+                s.id,
+            )
+        });
+    let Some(scout) = pick else {
+        return Err(if require_fresh_scout {
+            "Every available scout has already looked at him recently. Wait a month or book a live match watch.".into()
+        } else {
+            "Your scouts have already looked at him recently or are at full load.".into()
+        });
+    };
+    let mut cost = 0;
+    if abroad {
+        if !network::abroad_allowed(career) {
+            return Err("The scouting budget for trips abroad has run out.".into());
+        }
+        cost = money::TRIP()[tier(world, career)];
+        network::afford(career, cost, "Scouting abroad")?;
+        network::spend_deferred(career, "Targeted scouting", cost);
+    }
+    let fam = people::familiarity(world, career, scout, &nation);
+    let days = if abroad {
+        (9 - i64::from(scout.personality.adaptability >= 65) - i64::from(fam >= 50.0)).clamp(5, 9)
+    } else {
+        (6 - i64::from(scout.attributes.judging_ability >= 65) - i64::from(fam >= 60.0)).clamp(3, 6)
+    };
+    let ready = today.add_days(days);
+    let sid = scout.id;
+    let sname = scout.person.full_name();
+    career.market.scouting.retain(|r| r.player_id != player);
+    career.market.scouting.push(super::market::ScoutReport {
+        player_id: player,
+        ready,
+        scout_id: Some(sid),
+    });
+    Ok((ready, sname, cost))
+}
+
+/// Another scout (one who has not seen him recently) is dispatched for a
+/// second look; the report arrives after a few days.
+pub fn second_look(world: &World, career: &mut Career, player: Id) -> Result<String, String> {
+    let (ready, sname, cost) = dispatch_targeted(world, career, player, true)?;
+    let cost_note = if cost > 0 { format!(" Travel cost {}.", super::market::money(cost)) } else { String::new() };
+    Ok(format!("{sname} is taking a second look — report due {}.{}", crate::talk::day_text(ready), cost_note))
 }
 
 pub fn stars_text(half: u8) -> String {
