@@ -895,10 +895,7 @@ fn scout_player(state: State<AppState>, player_id: Id) -> Result<String, String>
 
 #[tauri::command(async)]
 fn toggle_shortlist(state: State<AppState>, player_id: Id) -> Result<(), String> {
-    with_career(&state, |_, c, _| {
-        market::toggle_shortlist(c, player_id);
-        Ok(())
-    })
+    with_career(&state, |w, c, _| market::toggle_shortlist(w, c, player_id).map(|_| ()))
 }
 
 #[tauri::command(async)]
