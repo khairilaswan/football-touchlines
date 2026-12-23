@@ -576,6 +576,9 @@ pub fn daily(world: &World, career: &mut Career) {
         here && !over
     });
     for (scout, watched, here) in ended {
+        if !here {
+            super::scouting::on_scout_left(career, scout);
+        }
         let name = staff_of(world, scout).map(|s| s.person.full_name()).unwrap_or_default();
         let why = if here { "has finished the assignment" } else { "has left the club, so the assignment is closed" };
         career.message("Chief scout", "Assignment over", format!("{name} {why} after watching {watched} players."));
@@ -1351,9 +1354,16 @@ pub fn release_staff(world: &mut World, career: &mut Career, staff_id: Id) -> Re
         x.contract = None;
     }
     career.recruit.assignments.retain(|a| a.scout_id != staff_id);
+    super::scouting::on_scout_left(career, staff_id);
     let text = format!("{} has left the club. The settlement cost {}.", s.person.full_name(), market::money(pay));
     career.message("Club secretary", "Staff released", text.clone());
     Ok(text)
+}
+
+/// Removes references to retired or departed players from recruitment state.
+pub(crate) fn prune_players(career: &mut Career, live: &std::collections::BTreeSet<Id>) {
+    career.recruit.knowledge.retain(|id, _| live.contains(id));
+    career.recruit.reports.retain(|r| live.contains(&r.player_id));
 }
 
 fn label(role: StaffRole) -> String {

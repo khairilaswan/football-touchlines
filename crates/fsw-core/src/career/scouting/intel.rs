@@ -51,6 +51,7 @@ pub fn daily(world: &mut World, career: &mut Career) {
     let today = career.date;
     career.scouting.heat.retain(|_, (_, until)| *until >= today);
     career.scouting.decoys.retain(|(_, until)| *until >= today);
+    expire_open(world, career);
     if today.weekday() != 2 || !career.seat.trades() {
         return;
     }
@@ -67,6 +68,61 @@ pub fn daily(world: &mut World, career: &mut Career) {
     kickfeed_clues(world, career, &mut rng);
     stories(world, career, &mut rng);
     poach(world, career, &mut rng);
+}
+
+const POACH_EXPIRY_DAYS: i64 = 10;
+const AGENT_OFFER_EXPIRY_DAYS: i64 = 14;
+const TIP_EXPIRY_DAYS: i64 = 7;
+
+/// Closes unanswered time-limited intel items; unanswered poach offers let the scout walk.
+fn expire_open(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    let club = career.club_id;
+    let expired: Vec<(u32, IntelKind, Option<Id>, Option<Id>, String)> = career
+        .scouting
+        .intel
+        .iter()
+        .filter(|i| {
+            if !i.open {
+                return false;
+            }
+            let age = i.date.days_until(today);
+            match i.kind {
+                IntelKind::Poach => age >= POACH_EXPIRY_DAYS,
+                IntelKind::AgentOffer => age >= AGENT_OFFER_EXPIRY_DAYS,
+                IntelKind::Tip => age >= TIP_EXPIRY_DAYS,
+                _ => false,
+            }
+        })
+        .map(|i| (i.id, i.kind, i.from, i.club, i.from_name.clone()))
+        .collect();
+    for (id, kind, from, to_club, from_name) in expired {
+        let outcome = match kind {
+            IntelKind::Poach => {
+                let still_here = from.and_then(|sid| world.staff.iter().find(|s| s.id == sid)).is_some_and(|s| s.club_id == Some(club));
+                if let (true, Some(sid), Some(to)) = (still_here, from, to_club) {
+                    if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid) {
+                        s.club_id = Some(to);
+                    }
+                    career.recruit.assignments.retain(|a| a.scout_id != sid);
+                    super::on_scout_left(career, sid);
+                    let dest = world.club(to).map(|c| c.name.clone()).unwrap_or_default();
+                    let msg = format!("{from_name} heard nothing back on a counter-offer and left to join {dest}.");
+                    career.message("Club secretary", "Scout departed", msg.clone());
+                    msg
+                } else {
+                    format!("{from_name} is no longer at the club.")
+                }
+            }
+            IntelKind::AgentOffer => "The agent moved on after hearing nothing back.".into(),
+            IntelKind::Tip => "The tip went cold.".into(),
+            _ => continue,
+        };
+        if let Some(i) = career.scouting.intel.iter_mut().find(|i| i.id == id) {
+            i.open = false;
+            i.outcome = outcome;
+        }
+    }
 }
 
 /// Whether a player is near the squad's level (`lvl` from [`level`], worked
@@ -750,7 +806,7 @@ pub fn answer(world: &mut World, career: &mut Career, id: u32, yes: bool) -> Res
             let p = world.player(x.player.ok_or("no player")?).ok_or("unknown player")?.clone();
             recruit::learn(career, p.id, 30);
             let o = opinion::form(world, career, None, &p, false, &[Tag::Tip]);
-            recruit::put_report(career, p.id, Some((x.from.unwrap_or(0), x.from_name.clone())), None);
+            recruit::put_report(career, p.id, None, None);
             format!(
                 "You paid {} for the name: {} ({}, {}). Get a scout on him before you trust it: the early view is {} now, {} later.",
                 super::market::money(x.price),
@@ -764,6 +820,21 @@ pub fn answer(world: &mut World, career: &mut Career, id: u32, yes: bool) -> Res
         (IntelKind::Tip, false) => "You told him to take his tip elsewhere.".into(),
         (IntelKind::Poach, true) => {
             let sid = x.from.ok_or("no scout")?;
+            let current_wage = {
+                let s = world.staff.iter().find(|s| s.id == sid).ok_or("unknown scout")?;
+                if s.club_id != Some(career.club_id) {
+                    return Err("He no longer works for the club.".into());
+                }
+                s.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0)
+            };
+            let extra = x.price.saturating_sub(current_wage);
+            let room = super::market::wage_room(world, career.club_id);
+            if extra > room {
+                return Err(format!(
+                    "That raise would break the wage budget: only {} a week is free.",
+                    super::market::money(room.max(0))
+                ));
+            }
             if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid) {
                 if let Some(c) = s.contract.as_mut() {
                     c.wage_weekly = x.price;
@@ -774,10 +845,11 @@ pub fn answer(world: &mut World, career: &mut Career, id: u32, yes: bool) -> Res
         (IntelKind::Poach, false) => {
             let sid = x.from.ok_or("no scout")?;
             let to = x.club.ok_or("no club")?;
-            if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid) {
+            if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid && s.club_id == Some(career.club_id)) {
                 s.club_id = Some(to);
             }
             career.recruit.assignments.retain(|a| a.scout_id != sid);
+            super::on_scout_left(career, sid);
             format!("{} has left to join {}.", x.from_name, world.club(to).map(|c| c.name.clone()).unwrap_or_default())
         }
         _ => return Err("Nothing to answer.".into()),
