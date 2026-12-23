@@ -708,11 +708,22 @@ pub fn after_fixture(world: &World, career: &mut Career, fixture: &super::super:
     let played: Vec<Id> = outcome.players.iter().filter(|l| l.minutes > 0).map(|l| l.id).collect();
     for w in due {
         let Some(p) = world.player(w.player).cloned() else { continue };
+        let eff_watcher = match w.watcher {
+            Watcher::Scout { id } if !world.staff.iter().any(|s| s.id == id && s.club_id == Some(career.club_id)) => {
+                if let Some(x) = career.scouting.watches.iter_mut().find(|x| x.player == w.player && x.fixture == w.fixture && !x.done) {
+                    x.done = true;
+                    x.outcome = "The scout left the club before the match.".into();
+                }
+                continue;
+            }
+            Watcher::Together { id } if !world.staff.iter().any(|s| s.id == id && s.club_id == Some(career.club_id)) => Watcher::Me,
+            other => other,
+        };
         let line = outcome.players.iter().find(|l| l.id == w.player);
         let text = if !played.contains(&w.player) {
             "He did not play, so there was nothing to see.".to_string()
         } else {
-            let (gain, scout) = match w.watcher {
+            let (gain, scout) = match eff_watcher {
                 Watcher::Me => (deep::WATCH_ME(), None),
                 Watcher::Scout { id } => (deep::WATCH_SCOUT(), Some(id)),
                 Watcher::Together { id } => (deep::WATCH_SCOUT() + deep::WATCH_TOGETHER(), Some(id)),
@@ -725,7 +736,7 @@ pub fn after_fixture(world: &World, career: &mut Career, fixture: &super::super:
             };
             let by = world.staff.iter().find(|s| Some(s.id) == scout).map(|s| (s.id, s.person.full_name()));
             recruit::put_report(career, p.id, by, None);
-            if matches!(w.watcher, Watcher::Together { .. }) {
+            if matches!(eff_watcher, Watcher::Together { .. }) {
                 // Talking it through at the ground: his form and mood show.
                 crate::career::pds::reveal(career, p.id, "seen in person with your scout", false);
             }
@@ -736,12 +747,12 @@ pub fn after_fixture(world: &World, career: &mut Career, fixture: &super::super:
             x.done = true;
             x.outcome = text.clone();
         }
-        let from = match w.watcher {
+        let from = match eff_watcher {
             Watcher::Me => "Scouting diary".to_string(),
             Watcher::Scout { id } | Watcher::Together { id } => world.staff.iter().find(|s| s.id == id).map(|s| s.person.full_name()).unwrap_or_default(),
         };
         let extra =
-            if matches!(w.watcher, Watcher::Together { .. }) { " Talk to your scout from his profile or Contacts to go over what you both saw." } else { "" };
+            if matches!(eff_watcher, Watcher::Together { .. }) { " Talk to your scout from his profile or Contacts to go over what you both saw." } else { "" };
         career.message(&from, &format!("Report from the ground: {}", p.person.full_name()), format!("{text}{extra}"));
     }
     for (aid, scout) in match_jobs {
@@ -883,8 +894,17 @@ pub fn ask_references(world: &mut World, career: &mut Career, player: Id) -> Res
 
 fn references(world: &World, career: &mut Career) {
     let today = career.date;
-    let due: Vec<Id> = career.scouting.checks.iter().filter(|(_, c)| c.references == Some(today)).map(|(id, _)| *id).collect();
+    let due: Vec<Id> = career
+        .scouting
+        .checks
+        .iter()
+        .filter(|(_, c)| !c.references_done && c.references.is_some_and(|d| d <= today))
+        .map(|(id, _)| *id)
+        .collect();
     for id in due {
+        if let Some(c) = career.scouting.checks.get_mut(&id) {
+            c.references_done = true;
+        }
         let Some(p) = world.player(id) else { continue };
         recruit::learn(career, id, 10);
         crate::career::pds::reveal(career, id, "former coaches and teammates", true);
@@ -994,6 +1014,12 @@ fn schools(world: &mut World, career: &mut Career) {
     }
     let cost = network::school_price(world, career, level);
     network::spend(world, career, "Schools network", cost);
+    let year = career.season.year;
+    if career.scouting.schools.paid_year != year {
+        career.scouting.schools.paid_year = year;
+        career.scouting.schools.season_points = 0;
+    }
+    career.scouting.schools.season_points = career.scouting.schools.season_points.saturating_add(u16::from(level));
     let today = career.date;
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("schools-{today}")));
     if !rng.chance(0.2 * f64::from(level)) {
@@ -1027,18 +1053,34 @@ fn schools(world: &mut World, career: &mut Career) {
     career.message("Schools network", "A local find", line);
 }
 
-/// At intake: schools finds who are due take the places of new youngsters
-/// (keeping the find's name and position).
-pub(crate) fn intake_names(world: &mut World, career: &mut Career, year: i32, ids: &[Id]) {
+/// Positions of schools finds due at `year`'s intake, so `academy` rolls their
+/// attributes and ability for the right position from the start.
+pub(crate) fn due_school_positions(career: &Career, year: i32) -> Vec<Position> {
+    career
+        .scouting
+        .schools
+        .finds
+        .iter()
+        .filter(|f| f.joined.is_none() && f.ready_for <= year)
+        .map(|f| f.position)
+        .collect()
+}
+
+/// At intake: schools finds who are due take the places of new domestic
+/// youngsters (keeping the find's name and promise lift, with position already
+/// rolled cleanly before attributes were generated).
+pub(crate) fn intake_names(world: &mut World, career: &mut Career, year: i32, domestic_ids: &[Id], club_rep: u8) {
     let due: Vec<usize> = career.scouting.schools.finds.iter().enumerate().filter(|(_, f)| f.joined.is_none() && f.ready_for <= year).map(|(i, _)| i).collect();
-    for (slot, i) in due.into_iter().zip(ids.iter()) {
+    for (slot, i) in due.into_iter().zip(domestic_ids.iter()) {
         let f = career.scouting.schools.finds[slot].clone();
         if let Some(p) = world.players.iter_mut().find(|p| p.id == *i) {
             let mut parts = f.name.splitn(2, ' ');
             p.person.first_name = parts.next().unwrap_or_default().to_string();
             p.person.last_name = parts.next().unwrap_or_default().to_string();
-            p.position = f.position;
-            p.hidden.potential = p.hidden.potential.saturating_add(f.promise).min(99);
+            let raw_pot = f64::from(p.hidden.potential) + f64::from(f.promise);
+            p.hidden.potential = crate::worldgen::players::compress_potential(p.ability, raw_pot);
+            let age = p.person.birth_date.age_on(career.date);
+            p.value = crate::worldgen::market_value_with_rep(p, age, Some(club_rep));
         }
         career.scouting.schools.finds[slot].joined = Some(*i);
     }

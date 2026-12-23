@@ -3121,17 +3121,23 @@ pub fn rollover_start(world: &mut World, career: &mut Career) {
             || (d.stage == Stage::Done && d.kind == DealKind::Permanent && d.updated.days_until(today) <= 366)
     });
     let players: BTreeSet<Id> = world.players.iter().map(|p| p.id).collect();
-    career.market.listed.retain(|id| players.contains(id));
-    career.market.loan_listed.retain(|id| players.contains(id));
-    career.market.shortlist.retain(|id| players.contains(id));
-    career.market.sell_on.retain(|id, _| players.contains(id));
-    career.market.buy_back.retain(|id, _| players.contains(id));
-    career.market.scouting.retain(|r| players.contains(&r.player_id));
-    career.market.head_turned.retain(|id, (_, _, until)| players.contains(id) && *until >= today);
-    career.market.rival_signed.retain(|id, (_, until)| players.contains(id) && *until >= today);
+    prune_players(career, &players, today);
     career.market.ai_shortlists.clear();
     career.market.follow_ups.clear();
     career.market.pending_needs.clear();
+}
+
+/// Removes references to retired or departed players from market state.
+pub(crate) fn prune_players(career: &mut Career, live: &BTreeSet<Id>, today: Date) {
+    career.market.listed.retain(|id| live.contains(id));
+    career.market.loan_listed.retain(|id| live.contains(id));
+    career.market.shortlist.retain(|id| live.contains(id));
+    career.market.sell_on.retain(|id, _| live.contains(id));
+    career.market.buy_back.retain(|id, _| live.contains(id));
+    career.market.buy_back_until.retain(|id, _| live.contains(id));
+    career.market.scouting.retain(|r| live.contains(&r.player_id));
+    career.market.head_turned.retain(|id, (_, _, until)| live.contains(id) && *until >= today);
+    career.market.rival_signed.retain(|id, (_, until)| live.contains(id) && *until >= today);
 }
 
 /// After the close season (loans back, graduates up), AI clubs trim down to

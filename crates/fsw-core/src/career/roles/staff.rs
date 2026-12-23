@@ -541,6 +541,11 @@ pub fn accept_offer(world: &mut World, career: &mut Career, id: Id, job: StaffJo
         terms: Default::default(),
     });
     career.club_id = o.club_id;
+    career.recruit = Default::default();
+    career.scouting = Default::default();
+    career.market.shortlist.clear();
+    career.market.scouting.clear();
+    super::super::scouting::network::ensure(world, career);
     career.role.staff.plans.clear();
     career.role.staff.fragile.clear();
     career.role.staff.analysis = None;
