@@ -673,6 +673,7 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     {
         career.extra.discipline.club_id = career.club_id;
     }
+    crate::career::scouting::network::flush_spend(world, career);
     career.club_id = club;
     career.seat.manager = true;
     career.sacked = false;

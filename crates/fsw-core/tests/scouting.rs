@@ -206,8 +206,13 @@ fn club_switch_resets_scouting_and_market_scouting() {
         .find(|p| p.club_id.is_some_and(|x| x != club && recruit::knowledge(&world, &c, p) < 50))
         .unwrap()
         .id;
-    // Populate scouting & legacy market.scouting state at the old club.
-    c.market.scouting.push(fsw_core::career::market::ScoutReport { player_id: target, ready: c.date.add_days(-1) });
+    // Populate scouting & pending market.scouting state at the old club.
+    c.recruit.knowledge.insert(target, 100);
+    c.market.scouting.push(fsw_core::career::market::ScoutReport {
+        player_id: target,
+        ready: c.date.add_days(5),
+        scout_id: None,
+    });
     assert_eq!(recruit::knowledge(&world, &c, world.player(target).unwrap()), 100);
     network::set_philosophy(&mut c, Philosophy::Youth).unwrap();
     network::set_schools(&mut c, 2).unwrap();
@@ -554,4 +559,93 @@ fn focuses_require_scouts_and_monthly_schools_pause_when_budget_empty() {
     work::unignore(&mut c, target);
     assert!(c.scouting.ignored.contains(&target), "non-trading seat cannot unignore");
     assert!(scouting::opinion::trust(&mut c, target, 1).is_err(), "non-trading seat cannot trust");
+}
+
+#[test]
+fn targeted_scouting_and_second_look_are_timed_bounded_and_incremental() {
+    let (_, mut world, mut c, club) = setup();
+    network::ensure(&world, &mut c);
+    let own_player = world.squad(club).next().unwrap().id;
+    let targets: Vec<Id> = world
+        .players
+        .iter()
+        .filter(|p| p.club_id.is_some_and(|x| x != club) && recruit::knowledge(&world, &c, p) <= 25)
+        .take(20)
+        .map(|p| p.id)
+        .collect();
+    assert!(targets.len() >= 10);
+
+    // Own player rejected.
+    assert!(fsw_core::career::market::scout(&world, &mut c, own_player).is_err());
+
+    // Non-trading seat rejected.
+    c.seat.manager = false;
+    c.seat.director = false;
+    assert!(fsw_core::career::market::scout(&world, &mut c, targets[0]).is_err());
+    c.seat.manager = true;
+
+    // second_look is timed (no Day-1 instant knowledge jump) and cannot be spammed.
+    let k0 = recruit::knowledge(&world, &c, world.player(targets[0]).unwrap());
+    work::second_look(&world, &mut c, targets[0]).unwrap();
+    assert_eq!(recruit::knowledge(&world, &c, world.player(targets[0]).unwrap()), k0, "second_look must not grant instant knowledge");
+    assert!(work::second_look(&world, &mut c, targets[0]).is_err(), "cannot spam second_look while already pending");
+
+    // Advance past due date: knowledge rises incrementally (<100 from <=25), opinion filed, pending queue pruned.
+    let due = c.market.scouting.iter().find(|r| r.player_id == targets[0]).unwrap().ready;
+    c.date = due;
+    recruit::daily(&world, &mut c);
+    let k1 = recruit::knowledge(&world, &c, world.player(targets[0]).unwrap());
+    assert!(k1 > k0 && k1 < 100, "targeted check must gain incremental knowledge (got {k0} -> {k1})");
+    assert!(c.market.scouting.is_empty(), "completed targeted check must be pruned from market.scouting");
+
+    // Concurrency cap: 3 pending checks per available scout.
+    let scout_count = world.club_staff(club).filter(|s| scouting::people::is_scout(s)).count();
+    let cap = scout_count * 3;
+    let mut queued = 0;
+    for &pid in &targets[1..] {
+        if queued < cap {
+            fsw_core::career::market::scout(&world, &mut c, pid).unwrap();
+            queued += 1;
+        } else {
+            assert!(fsw_core::career::market::scout(&world, &mut c, pid).is_err(), "must enforce targeted scouting concurrency cap");
+            break;
+        }
+    }
+
+    // With 0 scouts, market::scout and second_look are rejected.
+    c.market.scouting.clear();
+    for s in world.staff.iter_mut().filter(|s| s.club_id == Some(club) && scouting::people::is_scout(s)) {
+        s.club_id = None;
+    }
+    assert!(fsw_core::career::market::scout(&world, &mut c, targets[1]).is_err());
+    assert!(work::second_look(&world, &mut c, targets[1]).is_err());
+}
+
+#[test]
+fn targeted_scouting_abroad_charges_travel_and_respects_budget_pause() {
+    let (_, mut world, mut c, club) = setup();
+    network::ensure(&world, &mut c);
+    let home = world.club(club).unwrap().nation.clone();
+    let foreign_nation = world.nations.iter().find(|n| n.code != home).unwrap().code.clone();
+
+    // Place a player at a foreign-nation club (or foreign free agent).
+    let target = world.players.iter().find(|p| p.club_id.is_some_and(|x| x != club)).unwrap().id;
+    let target_club = world.player(target).unwrap().club_id.unwrap();
+    world.clubs.iter_mut().find(|x| x.id == target_club).unwrap().nation = foreign_nation;
+
+    let left_before = network::left(&c);
+    let bal_before = world.club(club).unwrap().finances.balance;
+    fsw_core::career::market::scout(&world, &mut c, target).unwrap();
+    let spent = left_before - network::left(&c);
+    assert!(spent > 0, "abroad targeted check must immediately charge scouting budget");
+
+    // Next scouting::daily flushes deferred spend to club balance & ledger.
+    scouting::daily(&mut world, &mut c);
+    assert_eq!(world.club(club).unwrap().finances.balance, bal_before - spent);
+    assert_eq!(c.scouting.unsettled_spend, 0);
+
+    // Exhaust scouting budget: abroad targeted check must now be rejected.
+    let target2 = world.players.iter().find(|p| p.club_id == Some(target_club) && p.id != target).unwrap().id;
+    c.scouting.budget.spent = c.scouting.budget.total;
+    assert!(fsw_core::career::market::scout(&world, &mut c, target2).is_err(), "abroad targeted scout blocked when budget spent");
 }
