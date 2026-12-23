@@ -171,7 +171,7 @@ impl Duty {
             Duty::FacilityUpkeep => "Keep the facilities in repair",
             Duty::Community => "Run community and charity work",
             Duty::Media => "Run the club's media",
-            Duty::BoardReports => "Send monthly reports to the board",
+            Duty::BoardReports => "Monthly board report",
         }
     }
 
@@ -442,7 +442,9 @@ pub struct Guardrails {
     /// The buy-back price, in percent of the fee.
     pub buy_back_pct: u16,
     /// Least share of the wage a club borrowing one of our players pays.
-    pub loan_wage_pct: u8,
+    /// `None` lets staff choose automatically by player profile and club finances.
+    #[serde(default)]
+    pub loan_wage_pct: Option<u8>,
     /// Let clubs borrowing our players have an option to buy.
     pub loan_option: bool,
 }
@@ -460,7 +462,7 @@ impl Default for Guardrails {
             sell_on_pct: 15,
             buy_back_age: 21,
             buy_back_pct: 175,
-            loan_wage_pct: 50,
+            loan_wage_pct: None,
             loan_option: false,
         }
     }
@@ -1096,14 +1098,18 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
             limits.opts.retain(|k, _| specs.iter().any(|o| o.key == k));
             for o in &specs {
                 if let Some(v) = limits.opts.get_mut(o.key) {
-                    *v = (*v).clamp(o.min, o.max);
+                    if o.supports_auto && *v < 0 {
+                        *v = profile::AUTO;
+                    } else {
+                        *v = (*v).clamp(o.min, o.max);
+                    }
                 }
             }
             career.duties.assigned.get_mut(&duty).unwrap().limits = limits;
             matchday::sync_settings(world, career);
             Ok("Limits saved.".into())
         }
-        Change::Rules { rules } => {
+        Change::Rules { mut rules } => {
             if !(career.seat.trades()) {
                 return Err("the guardrails cover contracts, bids and scouting, which the manager or director runs".into());
             }
@@ -1116,6 +1122,7 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
             if rules.renew_max_rise > 200 || rules.bid_accept < 50 {
                 return Err("those limits are out of range".into());
             }
+            rules.loan_wage_pct = rules.loan_wage_pct.map(|p| p.min(100));
             career.duties.rules = rules;
             Ok("Guardrails saved.".into())
         }
@@ -1600,11 +1607,12 @@ fn bids(world: &mut World, career: &mut Career) {
                 continue;
             }
             let loan_listed = career.market.loan_listed.contains(&p.id);
-            let min_pct = if loan_listed { 50 } else { 75 };
+            let min_pct = squad::effective_loan_wage_pct(world, career, Some(&p), loan_listed, true);
+            let mode_note = if r.loan_wage_pct.is_none() { " auto" } else { "" };
             let (answer, why) = if pct >= min_pct {
-                (Answer::Accept, format!("they cover {pct}% of his wages (meeting our {min_pct}% threshold)"))
+                (Answer::Accept, format!("they cover {pct}% of his wages (meeting our {min_pct}%{mode_note} threshold)"))
             } else {
-                (Answer::Reject, format!("they only cover {pct}% of his wages (below our {min_pct}% threshold)"))
+                (Answer::Reject, format!("they only cover {pct}% of his wages (below our {min_pct}%{mode_note} threshold)"))
             };
             let verb = if answer == Answer::Accept { "Accept" } else { "Reject" };
             let title = format!("{verb} {buyer}'s {offer_desc} for {}", d.player_name);

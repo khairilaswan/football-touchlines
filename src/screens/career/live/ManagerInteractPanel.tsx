@@ -215,6 +215,28 @@ export function ManagerInteractPanel({
   }, [log.length]);
 
   const staffPeople = bench.filter((p) => p.who.kind === "staff");
+
+  // Match the clicked 3D staff human (by staffId or station) once bench data loads
+  useEffect(() => {
+    if (target.kind !== "staff" || staffPeople.length === 0) return;
+    let idx = -1;
+    if (target.staffId != null) {
+      idx = staffPeople.findIndex((sp) => sp.who.kind === "staff" && sp.who.id === target.staffId);
+    }
+    if (idx < 0 && target.staffStation) {
+      const pattern =
+        target.staffStation === "physio"
+          ? /physio|doctor|medical/i
+          : target.staffStation === "analyst"
+            ? /analyst/i
+            : target.staffStation === "assistant"
+              ? /assistant/i
+              : /coach|fitness|set-piece|goalkeep/i;
+      idx = staffPeople.findIndex((sp) => pattern.test(sp.role));
+    }
+    setSelectedStaffIdx(idx >= 0 ? idx : 0);
+  }, [target.id, target.kind, target.staffId, target.staffStation, benchLoaded]);
+
   const activeStaff = staffPeople[selectedStaffIdx] ?? staffPeople[0] ?? null;
   const activeSub =
     target.kind === "sub" && target.playerId != null
@@ -399,21 +421,28 @@ export function ManagerInteractPanel({
       </header>
 
       <div className="mgr-panel-body">
-        {/* Bench Staff switcher when multiple dugout coaches/physios exist */}
+        {/* Compact single-row Bench Staff switcher so log & actions always have room */}
         {target.kind === "staff" && staffPeople.length > 1 && (
-          <div className="mgr-chip-row" role="tablist" aria-label="Bench staff">
-            {staffPeople.map((sp, idx) => (
-              <button
-                key={`${sp.who.kind}:${"id" in sp.who ? sp.who.id : idx}`}
-                type="button"
-                role="tab"
-                aria-selected={idx === selectedStaffIdx}
-                className={`mgr-btn${idx === selectedStaffIdx ? " is-active" : ""}`}
-                onClick={() => setSelectedStaffIdx(idx)}
-              >
-                {shortSpeakerName(sp.name, sp.role)} ({sp.role})
-              </button>
-            ))}
+          <div className="mgr-staff-bar">
+            <label className="mgr-staff-label" htmlFor="mgr-staff-select">
+              Dugout staff
+            </label>
+            <select
+              id="mgr-staff-select"
+              className="mgr-staff-select"
+              aria-label="Choose bench staff member"
+              value={selectedStaffIdx}
+              onChange={(e) => {
+                setSelectedStaffIdx(Number(e.target.value));
+                setLog([]);
+              }}
+            >
+              {staffPeople.map((sp, idx) => (
+                <option key={`${sp.who.kind}:${"id" in sp.who ? sp.who.id : idx}`} value={idx}>
+                  {sp.name} ({sp.role})
+                </option>
+              ))}
+            </select>
           </div>
         )}
 
@@ -531,7 +560,7 @@ export function ManagerInteractPanel({
               <p className="mgr-muted">No bench staff available to speak right now.</p>
             ) : (
               <>
-                <div className="mgr-chip-row">
+                <div className="mgr-action-grid">
                   {staffAsks(activeStaff.role).map((q) => (
                     <button
                       key={q}
@@ -543,17 +572,19 @@ export function ManagerInteractPanel({
                       {q}
                     </button>
                   ))}
-                  {bridge.toggleDelegate && (
+                </div>
+                {bridge.toggleDelegate && (
+                  <div className="mgr-staff-actions-row">
                     <button
                       type="button"
-                      className={`mgr-btn${bridge.delegated ? " is-active" : ""}`}
+                      className={`mgr-btn mgr-delegate-btn${bridge.delegated ? " is-active" : ""}`}
                       disabled={busy || bridge.disabled}
                       onClick={() => void handleToggleDelegate()}
                     >
                       {bridge.delegated ? "Take back touchline" : "Delegate touchline"}
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
                 <form
                   className="mgr-input-row"
                   onSubmit={(e) => {
@@ -565,7 +596,7 @@ export function ManagerInteractPanel({
                     type="text"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
-                    placeholder="Ask your assistant anything…"
+                    placeholder={`Ask ${shortSpeakerName(activeStaff.name, activeStaff.role)} anything…`}
                     disabled={busy || bridge.disabled}
                     maxLength={240}
                     aria-label="Question for bench staff"

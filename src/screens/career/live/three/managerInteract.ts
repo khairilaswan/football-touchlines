@@ -1,5 +1,5 @@
 import * as T from "three";
-import type { ConfrontTarget, Id, TeamSheet } from "../../../../types";
+import type { ConfrontTarget, DugoutStaffStation, Id, TeamSheet } from "../../../../types";
 import type { MatchActors, MatchFrame } from "../matchFrame";
 import { assistantPosition, coachPosition, fourthOfficialPosition } from "./touchline";
 import { dugoutPropPositions, type TeamDugoutProps } from "./dugoutProps";
@@ -41,6 +41,10 @@ export interface WorldInteractable {
   confrontTarget?: ConfrontTarget;
   /** Player ID for bench subs and on-pitch players. */
   playerId?: Id;
+  /** Staff ID for individual bench staff humans (assistant, physio, analyst, coaches). */
+  staffId?: Id;
+  /** Station hint for individual bench staff humans. */
+  staffStation?: DugoutStaffStation;
   /** True when a bench sub is currently warming up on the touchline. */
   warming?: boolean;
   /** Shirt number when applicable. */
@@ -57,11 +61,24 @@ export interface FocusedInteractable {
   screenY: number;
 }
 
+export interface TouchlineStaffNpc {
+  team: number;
+  staffId: Id;
+  name: string;
+  role: string;
+  station: DugoutStaffStation;
+  x: number;
+  y: number;
+  z: number;
+  seated: boolean;
+}
+
 export interface TouchlineNpcSnapshot {
   subs: { team: number; playerId: Id; name: string; number: number; position: string; x: number; y: number; z: number; warming: boolean }[];
   ballBoys: { x: number; y: number; z: number }[];
   fourthOfficial: { x: number; y: number; z: number };
   assistants: { team: number; x: number; y: number; z: number }[];
+  staff?: TouchlineStaffNpc[];
   dugoutProps?: [TeamDugoutProps, TeamDugoutProps];
 }
 
@@ -97,20 +114,40 @@ export function buildMatchInteractables(
     confrontTarget: "fourth_official",
   });
 
-  // 2. Your Assistant Manager / Bench Staff beside your dugout
-  const myAssistant = touchlineNpcs.assistants.find((a) => a.team === side);
-  if (myAssistant) {
-    out.push({
-      id: "staff:assistant",
-      kind: "staff",
-      label: "Assistant Manager",
-      role: "Bench Staff",
-      x: myAssistant.x,
-      y: myAssistant.y,
-      z: myAssistant.z,
-      maxDist: 22,
-      maxAngle: 0.28,
-    });
+  // 2. Your Bench Staff humans (Assistant Manager, Physio/Medic, Analyst, Coaches)
+  const myStaff = (touchlineNpcs.staff ?? []).filter((s) => s.team === side);
+  if (myStaff.length > 0) {
+    for (const st of myStaff) {
+      out.push({
+        id: `staff:${st.staffId}`,
+        kind: "staff",
+        label: st.name,
+        role: st.role,
+        x: st.x,
+        y: st.y,
+        z: st.z,
+        maxDist: st.seated ? 20 : 24,
+        maxAngle: st.seated ? 0.22 : 0.26,
+        staffId: st.staffId,
+        staffStation: st.station,
+      });
+    }
+  } else {
+    const myAssistant = touchlineNpcs.assistants.find((a) => a.team === side);
+    if (myAssistant) {
+      out.push({
+        id: "staff:assistant",
+        kind: "staff",
+        label: "Assistant Manager",
+        role: "Bench Staff",
+        x: myAssistant.x,
+        y: myAssistant.y,
+        z: myAssistant.z,
+        maxDist: 22,
+        maxAngle: 0.28,
+        staffStation: "assistant",
+      });
+    }
   }
 
   // 3. Your Substitutes (seated in dugout or warming up along the apron)

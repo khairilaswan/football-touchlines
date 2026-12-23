@@ -166,6 +166,9 @@
 .shell.career .child-tabs-slot .tabs.header-tabs button.active {
   background: var(--accent); border-color: var(--accent); color: var(--accent-text);
 }
+.shell.career .child-tabs-slot .tabs.header-tabs .tab-ink {
+  display: none;
+}
 
 /* Unified segmented Location + Next Event bar at the right of the header sub-strip. */
 .shell.career .game-header .where-strip {

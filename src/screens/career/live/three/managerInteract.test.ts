@@ -319,3 +319,60 @@ test("Phase 2 dugout props are symmetrically placed, registered, and targetable"
   stepBottleKick(awayBk, 0.08);
   assert.ok(awayBk.x < awayProps.waterCrate.x, "away bottle kick travels inward toward halfway");
 });
+
+test("FT14: dugoutStaffSeats avoids manager and substitute seats without overlap", async () => {
+  const { substituteSeat, dugoutStaffSeats, reservedSeat } = await import("./dugout");
+  for (const team of [0, 1] as const) {
+    const mgrX = team ? -reservedSeat : reservedSeat;
+    for (const subCount of [0, 5, 9, 12, 15]) {
+      const subXs = Array.from({ length: subCount }, (_, i) => substituteSeat(team, i, subCount));
+      const staffXs = dugoutStaffSeats(team, subCount, 5);
+      for (const x of staffXs) {
+        assert.ok(Math.abs(x - mgrX) > 1e-4, `staff seat must not collide with manager seat (team=${team}, subs=${subCount})`);
+        for (const sx of subXs) {
+          assert.ok(Math.abs(x - sx) > 1e-4, `staff seat must not collide with sub seat (team=${team}, subs=${subCount})`);
+        }
+      }
+      assert.equal(new Set(staffXs.map((v) => v.toFixed(4))).size, staffXs.length, "staff seats must be unique");
+      assert.equal(staffXs.length, Math.min(5, Math.max(0, 15 - subCount)));
+    }
+  }
+});
+
+test("FT14: real human bench staff appear as individual Manager POV interactables with staffId and station", async () => {
+  const { ballBoyPositions } = await import("./touchline");
+  const L = 105;
+  const W = 68;
+  const bb = ballBoyPositions(L, W);
+  assert.equal(bb.length, 2);
+  assert.ok(bb[0].x < L * 0.5 && bb[1].x > L * 0.5);
+  assert.ok(bb[0].z > W + 3.5 && bb[1].z > W + 3.5);
+
+  const { f, actors, teams, people, touchlineNpcs } = makeFixture(L, W);
+  touchlineNpcs.staff = [
+    { team: 0, staffId: "st-asst" as Id, name: "Sebastián Parrilla", role: "Assistant manager", station: "assistant", x: 39.5, y: 1.55, z: W + 3.3, seated: false },
+    { team: 0, staffId: "st-physio" as Id, name: "Owen Chadwick", role: "Head physio", station: "physio", x: 40.9, y: 1.55, z: W + 3.1, seated: false },
+    { team: 0, staffId: "st-analyst" as Id, name: "Liam Mellor", role: "Head performance analyst", station: "analyst", x: 46.8, y: 1.55, z: W + 3.15, seated: false },
+    { team: 0, staffId: "st-coach" as Id, name: "Austin MacPhee", role: "Coach", station: "coach", x: 42.1, y: 1.18, z: W + 4.35, seated: true },
+    { team: 1, staffId: "st-away" as Id, name: "Rui Barbosa", role: "Assistant manager", station: "assistant", x: 65.5, y: 1.55, z: W + 3.3, seated: false },
+  ];
+
+  const homeItems = buildMatchInteractables(f, actors, teams, 0, people, touchlineNpcs);
+  const homeStaff = homeItems.filter((i) => i.kind === "staff");
+  assert.equal(homeStaff.length, 4, "home manager should target all 4 human home dugout staff individually");
+  assert.deepEqual(
+    homeStaff.map((s) => ({ id: s.staffId, station: s.staffStation, label: s.label })),
+    [
+      { id: "st-asst", station: "assistant", label: "Sebastián Parrilla" },
+      { id: "st-physio", station: "physio", label: "Owen Chadwick" },
+      { id: "st-analyst", station: "analyst", label: "Liam Mellor" },
+      { id: "st-coach", station: "coach", label: "Austin MacPhee" },
+    ],
+  );
+
+  const awayItems = buildMatchInteractables(f, actors, teams, 1, people, touchlineNpcs);
+  const awayStaff = awayItems.filter((i) => i.kind === "staff");
+  assert.equal(awayStaff.length, 1);
+  assert.equal(awayStaff[0].staffId, "st-away");
+});
+

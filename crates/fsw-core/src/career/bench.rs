@@ -36,10 +36,20 @@ pub struct BenchPerson {
     pub mood: Option<String>,
 }
 
-/// The staff who sit on the bench: the assistant, the best first-team
-/// coach, the goalkeeping coach, a fitness coach or sports scientist, the
-/// physio and an analyst, whoever the club has.
-pub fn staff_on_bench(world: &World, career: &Career) -> Vec<(Id, StaffRole)> {
+/// Which 3D dugout station a matchday bench staff member occupies.
+pub fn staff_station(role: StaffRole) -> &'static str {
+    match role {
+        StaffRole::AssistantManager => "assistant",
+        StaffRole::HeadPhysio | StaffRole::Physio => "physio",
+        StaffRole::HeadPerformanceAnalyst | StaffRole::Analyst => "analyst",
+        _ => "coach",
+    }
+}
+
+/// The staff who sit on the bench for a given club: the assistant, the best
+/// first-team coach, set-piece coach, goalkeeping coach, fitness coach or
+/// sports scientist, physio and analyst, whoever the club has.
+pub fn staff_on_bench_for_club(world: &World, club_id: Id) -> Vec<(Id, StaffRole)> {
     use StaffRole::*;
     let groups: [&[StaffRole]; 7] = [
         &[AssistantManager],
@@ -52,7 +62,7 @@ pub fn staff_on_bench(world: &World, career: &Career) -> Vec<(Id, StaffRole)> {
     ];
     let mut out = Vec::new();
     for g in groups {
-        let best = world.club_staff(career.club_id).filter(|s| g.contains(&s.role)).max_by_key(|s| {
+        let best = world.club_staff(club_id).filter(|s| g.contains(&s.role)).max_by_key(|s| {
             (
                 g.iter().position(|r| *r == s.role).map(|i| 9 - i).unwrap_or(0),
                 u16::from(s.attributes.coaching) + u16::from(s.attributes.tactical) + u16::from(s.attributes.set_pieces) + u16::from(s.attributes.medical),
@@ -63,6 +73,13 @@ pub fn staff_on_bench(world: &World, career: &Career) -> Vec<(Id, StaffRole)> {
         }
     }
     out
+}
+
+/// The staff who sit on the bench: the assistant, the best first-team
+/// coach, the goalkeeping coach, a fitness coach or sports scientist, the
+/// physio and an analyst, whoever the club has.
+pub fn staff_on_bench(world: &World, career: &Career) -> Vec<(Id, StaffRole)> {
+    staff_on_bench_for_club(world, career.club_id)
 }
 
 fn free_subs(session: &LiveSession) -> Vec<MatchPlayer> {

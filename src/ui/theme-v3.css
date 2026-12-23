@@ -1496,6 +1496,10 @@
   color: #ffffff;
 }
 
+[data-ui-version="v3"] .child-tabs-slot.v3-screen-tabs .tabs.header-tabs .tab-ink {
+  display: none;
+}
+
 /* =====================================================================
    GLOBAL V3 CARDS, TABLES, MODALS & CONTROLS (ALL SCREENS)
    ===================================================================== */

@@ -597,6 +597,10 @@
   box-shadow: 0 3px 14px -4px color-mix(in srgb, var(--v4-accent-1) 65%, transparent);
 }
 
+[data-ui-version="v4"] .child-tabs-slot.v3-screen-tabs .tabs.header-tabs .tab-ink {
+  display: none;
+}
+
 [data-ui-version="v4"] .v3-sub-badge,
 [data-ui-version="v4"] .v3-bm-badge {
   background: var(--v4-accent-1);

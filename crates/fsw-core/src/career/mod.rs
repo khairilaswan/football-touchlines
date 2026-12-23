@@ -463,6 +463,18 @@ pub struct SeasonRecord {
     pub positions: BTreeMap<Id, (Id, u8)>,
 }
 
+/// One real backroom staff member seated or stationed in the 3D dugout.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DugoutStaff {
+    pub id: Id,
+    pub name: String,
+    pub role: String,
+    /// Placement hint: "assistant", "physio", "analyst", or "coach".
+    pub station: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<crate::model::Appearance>,
+}
+
 /// Presentation data captured only for viewable matches. Keep it out of
 /// the simulation and the frame stream, including for older recordings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -480,6 +492,9 @@ pub struct MatchVisuals {
     pub stadium_asset: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stadium_source_ids: BTreeMap<String, String>,
+    /// Matchday dugout staff for `[home, away]` (absent in older recordings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bench_staff: Option<[Vec<DugoutStaff>; 2]>,
 }
 
 impl Prepared {
@@ -490,6 +505,21 @@ impl Prepared {
             .flat_map(|s| s.starters.iter().chain(&s.bench))
             .filter_map(|p| world.player(p.id).map(|player| (p.id, player.appearance.clone())))
             .collect();
+        let collect_staff = |club_id: Id| -> Vec<DugoutStaff> {
+            bench::staff_on_bench_for_club(world, club_id)
+                .into_iter()
+                .filter_map(|(id, role)| {
+                    let s = world.staff.iter().find(|st| st.id == id)?;
+                    Some(DugoutStaff {
+                        id,
+                        name: s.person.full_name(),
+                        role: role.title().to_string(),
+                        station: bench::staff_station(role).to_string(),
+                        look: Some(s.appearance.clone()),
+                    })
+                })
+                .collect()
+        };
         MatchVisuals {
             bowl: venue.map(crate::model::Stadium::bowl_view),
             capacity: venue.map_or(90_000, |v| v.available()),
@@ -500,6 +530,7 @@ impl Prepared {
             stadium_id: venue.map(|v| v.id),
             stadium_asset: venue.and_then(|v| v.record.asset.clone()),
             stadium_source_ids: venue.map(|v| v.record.source_ids.clone()).unwrap_or_default(),
+            bench_staff: Some([collect_staff(fixture.home), collect_staff(fixture.away)]),
         }
     }
 }

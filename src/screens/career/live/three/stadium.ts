@@ -675,7 +675,21 @@ export async function createStadium(
       : buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans);
     const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain", athlete);
     shared = players.geometries;
-    const staff = touchline(scene, L, W, [home, away], colours, art.faces, visuals?.looks, players.geometry, budget, weather === "rain", athlete, players.outfits);
+    const staff = touchline(
+      scene,
+      L,
+      W,
+      [home, away],
+      colours,
+      art.faces,
+      visuals?.looks,
+      players.geometry,
+      budget,
+      weather === "rain",
+      athlete,
+      players.outfits,
+      visuals?.bench_staff,
+    );
     const pitchFx = buildPitch(
       scene,
       L,

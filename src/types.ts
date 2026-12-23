@@ -1359,6 +1359,16 @@ export interface MatchLook {
   tattoos?: { place: string; size: number }[];
 }
 
+export type DugoutStaffStation = "assistant" | "physio" | "analyst" | "coach";
+
+export interface DugoutStaff {
+  id: Id;
+  name: string;
+  role: string;
+  station: DugoutStaffStation;
+  look?: MatchLook;
+}
+
 /** Optional on matches recorded before the 3D viewer. */
 export interface MatchVisuals {
   bowl?: import("./facilities/estate/stadium").BowlView;
@@ -1371,6 +1381,7 @@ export interface MatchVisuals {
   stadium_id?: Id;
   stadium_asset?: string;
   stadium_source_ids?: Record<string, string>;
+  bench_staff?: [DugoutStaff[], DugoutStaff[]];
 }
 
 export interface StadiumLookup {

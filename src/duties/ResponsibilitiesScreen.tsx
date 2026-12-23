@@ -19,29 +19,12 @@ import type {
   Risk,
   ScoutTarget,
 } from "./types";
+import { styleOf } from "./dutyLabels";
 import "./duties.css";
 
 type Section = "jobs" | "waiting" | "promises" | "plan" | "people" | "log";
 
 const key = (h: Holder) => JSON.stringify(h);
-
-/** How a job is run, in plain words, for the pill on each row. */
-function styleOf(d: DutyView): [string, string] {
-  if (d.holder.kind === "me") return ["You", "is-mine"];
-  if (d.kind === "live") return ["Runs it in matches", "is-live"];
-  if (d.kind === "report") return ["Reports to you", "is-tell"];
-  if (d.kind === "setting") return ["Handles it", "is-tell"];
-  switch (d.mode) {
-    case "ask":
-      return ["Asks you first", "is-ask"];
-    case "suggest":
-      return ["Suggests only", "is-suggest"];
-    case "quiet":
-      return ["Does it quietly", "is-quiet"];
-    default:
-      return ["Does it, tells you", "is-tell"];
-  }
-}
 
 const HOW: [Mode, string, string][] = [
   ["tell", "Do it", "They decide and act within your limits."],
@@ -63,7 +46,17 @@ const TARGETS: [ScoutTarget, string][] = [
 ];
 
 /** Club-wide rules that belong to one duty's drawer. */
-type RuleField = { k: keyof Guardrails; label: string; unit?: string; min?: number; max?: number; tip?: string };
+type RuleField = {
+  k: keyof Guardrails;
+  label: string;
+  unit?: string;
+  min?: number;
+  max?: number;
+  tip?: string;
+  supportsAuto?: boolean;
+  customDefault?: number;
+  autoHelp?: string;
+};
 const RULES: Record<string, RuleField[]> = {
   renewals: [
     { k: "renew_max_rise", label: "Largest wage rise", unit: "%", min: 0, max: 200 },
@@ -79,7 +72,16 @@ const RULES: Record<string, RuleField[]> = {
     { k: "buy_back_pct", label: "Buy-back price", unit: "% of the fee", min: 100, max: 400 },
   ],
   loan_listing: [
-    { k: "loan_wage_pct", label: "Loan clubs pay at least", unit: "% of the wage", min: 0, max: 100 },
+    {
+      k: "loan_wage_pct",
+      label: "Loan clubs pay at least",
+      unit: "% of the wage",
+      min: 0,
+      max: 100,
+      supportsAuto: true,
+      customDefault: 50,
+      autoHelp: "Auto balances youth development against club finances (lower for top prospects, higher for senior or unsolicited loans).",
+    },
     { k: "loan_option", label: "Allow an option to buy" },
   ],
   scouting: [{ k: "scout_target", label: "Scouts report on" }],
@@ -460,7 +462,10 @@ function JobDrawer({ d, rules, rulesEditable, onChange }: { d: DutyView; rules: 
   const dirty = JSON.stringify(limits) !== JSON.stringify(d.limits);
   const rulesDirty = JSON.stringify(r) !== JSON.stringify(rules);
   const value = (o: Opt) => limits.opts[o.key] ?? o.default;
-  const setOpt = (o: Opt, n: number) => setLimits({ ...limits, opts: { ...limits.opts, [o.key]: Math.max(o.min, Math.min(o.max, n)) } });
+  const setOpt = (o: Opt, n: number) => {
+    const next = o.supports_auto && n < 0 ? -1 : Math.max(o.min, Math.min(o.max, n));
+    setLimits({ ...limits, opts: { ...limits.opts, [o.key]: next } });
+  };
   const tellMe = d.mode !== "quiet";
   const doIt = d.mode === "tell" || d.mode === "quiet";
 
@@ -581,6 +586,38 @@ function JobDrawer({ d, rules, rulesEditable, onChange }: { d: DutyView; rules: 
                     ))}
                   </div>
                 </>
+              ) : o.supports_auto ? (
+                <>
+                  <span>{o.label}</span>
+                  <div className="resp-auto-row">
+                    <div className="seg" role="group" aria-label={o.label}>
+                      <button type="button" className={value(o) < 0 ? "on" : ""} onClick={() => setOpt(o, -1)}>
+                        Auto
+                      </button>
+                      <button
+                        type="button"
+                        className={value(o) >= 0 ? "on" : ""}
+                        onClick={() => value(o) < 0 && setOpt(o, o.custom_default ?? Math.max(o.min, 25))}
+                      >
+                        Custom
+                      </button>
+                    </div>
+                    {value(o) >= 0 && (
+                      <span className="row">
+                        <input
+                          type="number"
+                          min={o.min}
+                          max={o.max}
+                          aria-label={`${o.label} custom value`}
+                          value={value(o)}
+                          onChange={(e) => setOpt(o, Number(e.target.value))}
+                        />
+                        <span className="muted small">{o.unit}</span>
+                      </span>
+                    )}
+                  </div>
+                  {value(o) < 0 && o.auto_help && <span className="muted small resp-auto-note">{o.auto_help}</span>}
+                </>
               ) : (
                 <label>
                   <span>{o.label}</span>
@@ -611,6 +648,42 @@ function JobDrawer({ d, rules, rulesEditable, onChange }: { d: DutyView; rules: 
                     <input type="checkbox" checked={r[f.k] as boolean} onChange={(e) => setR({ ...r, [f.k]: e.target.checked })} />
                     {f.label}
                   </label>
+                ) : f.supportsAuto ? (
+                  <div className="resp-field" key={f.k} data-tip={f.tip}>
+                    <span>{f.label}</span>
+                    <div className="resp-auto-row">
+                      <div className="seg" role="group" aria-label={f.label}>
+                        <button type="button" className={r[f.k] === null ? "on" : ""} onClick={() => setR({ ...r, [f.k]: null })}>
+                          Auto
+                        </button>
+                        <button
+                          type="button"
+                          className={r[f.k] !== null ? "on" : ""}
+                          onClick={() => r[f.k] === null && setR({ ...r, [f.k]: f.customDefault ?? 50 })}
+                        >
+                          Custom
+                        </button>
+                      </div>
+                      {r[f.k] !== null && (
+                        <span className="row">
+                          <input
+                            type="number"
+                            min={f.min}
+                            max={f.max}
+                            aria-label={`${f.label} custom value`}
+                            value={r[f.k] as number}
+                            onChange={(e) => {
+                              const raw = Number(e.target.value);
+                              const clamped = Math.max(f.min ?? 0, Math.min(f.max ?? 100, Number.isFinite(raw) ? raw : 0));
+                              setR({ ...r, [f.k]: clamped });
+                            }}
+                          />
+                          <span className="muted small">{f.unit}</span>
+                        </span>
+                      )}
+                    </div>
+                    {r[f.k] === null && f.autoHelp && <span className="muted small resp-auto-note">{f.autoHelp}</span>}
+                  </div>
                 ) : (
                   <label className="resp-field" key={f.k} data-tip={f.tip}>
                     <span>{f.label}</span>
