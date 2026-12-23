@@ -250,7 +250,7 @@ export function ShortlistTab({ canAct, onOpen, onChange }: { canAct: boolean; on
   );
 }
 
-function CompareDialog({ ids, onClose, onOpen }: { ids: Id[]; onClose: () => void; onOpen: (id: Id) => void }) {
+export function CompareDialog({ ids, onClose, onOpen }: { ids: Id[]; onClose: () => void; onOpen: (id: Id) => void }) {
   const [rows, setRows] = useState<CompareRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

@@ -31,6 +31,7 @@ mod save_delete;
 mod saved_matches;
 mod saves;
 mod scouting;
+mod shortlist;
 mod stadiums;
 mod staffing;
 mod statlab;
@@ -1644,7 +1645,16 @@ pub fn run() {
             perf::perf_snapshot,
             perf::perf_reset,
             stadiums::resolve_stadium_asset,
-            stadiums::list_stadium_packs
+            stadiums::list_stadium_packs,
+            shortlist::shortlist_view,
+            shortlist::shortlist_create_list,
+            shortlist::shortlist_rename_list,
+            shortlist::shortlist_delete_list,
+            shortlist::shortlist_update_entry,
+            shortlist::shortlist_bulk_remove,
+            shortlist::shortlist_bulk_list,
+            shortlist::shortlist_bulk_priority,
+            shortlist::shortlist_bulk_scout
         ])
         .register_uri_scheme_protocol("studio", |ctx, req| studio::handle_protocol(ctx.app_handle(), req.uri().path()))
         .setup(|app| {
