@@ -353,7 +353,7 @@ pub fn overview(world: &World, career: &Career) -> Overview {
     Overview {
         can_act: super::can_act(career).is_ok(),
         head: head(world, career).map(|(_, n)| n),
-        delegate: career.scouting.delegate,
+        delegate: super::super::duties::delegated(career, super::super::duties::Duty::Scouting) || career.scouting.delegate,
         philosophy: career.scouting.philosophy,
         philosophies: Philosophy::ALL.iter().map(|p| (*p, p.label(), p.blurb())).collect(),
         nations,
@@ -452,8 +452,12 @@ fn row_with(world: &World, career: &Career, p: &Player, ctx: &recruit::EstimateC
     row_from(world, career, p, ctx.report_row(world, career, p))
 }
 
-fn row_from(world: &World, career: &Career, p: &Player, r: recruit::ReportRow) -> Row {
+fn row_from(world: &World, career: &Career, p: &Player, mut r: recruit::ReportRow) -> Row {
     let head = opinion::headline(career, p.id);
+    if let Some(o) = head {
+        r.current_stars = o.now;
+        r.potential_stars = o.later;
+    }
     let mut tags: Vec<&'static str> = Vec::new();
     for o in career.scouting.opinions.iter().filter(|o| o.player == p.id) {
         for t in &o.tags {

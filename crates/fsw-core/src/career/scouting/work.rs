@@ -70,9 +70,6 @@ fn weekly(world: &mut World, career: &mut Career) {
     network::weekly(world, career, &worked);
     discover_unloaded_nations(world, career);
     run_focuses(world, career);
-    if career.scouting.delegate {
-        delegate_assignments(world, career);
-    }
     people::judge_calls(world, career);
     let _ = club_id;
 }
@@ -536,7 +533,7 @@ pub fn hold_meeting(world: &World, career: &mut Career) {
     let chair = head_name(world, career);
     let items: Vec<MeetingItem> = picks.iter().map(|&id| MeetingItem { player: id, pitch: pitch_for(world, career, id), decision: None }).collect();
     let mut meeting = Meeting { date: career.date, chair: chair.clone(), items, delegated: false, summary: String::new() };
-    if career.scouting.delegate {
+    if super::super::duties::delegated(career, super::super::duties::Duty::Scouting) {
         meeting.delegated = true;
         let mut names = Vec::new();
         for item in meeting.items.iter_mut().take(meet::DELEGATE_PICKS()) {
@@ -716,33 +713,6 @@ pub fn stars_text(half: u8) -> String {
         format!("{} stars", s as u8)
     } else {
         format!("{s:.1} stars")
-    }
-}
-
-/// With the head of recruitment in charge, idle scouts get work.
-fn delegate_assignments(world: &World, career: &mut Career) {
-    let busy: Vec<Id> = career.recruit.assignments.iter().map(|a| a.scout_id).collect();
-    let idle: Vec<Id> = world.club_staff(career.club_id).filter(|s| s.role == crate::model::StaffRole::Scout && !busy.contains(&s.id)).map(|s| s.id).collect();
-    let need = super::market::squad_need(world, career.club_id);
-    let comp = world.club(career.club_id).map(|c| c.competition_id);
-    let budget = world.club(career.club_id).map(|c| c.finances.transfer_budget).unwrap_or(0);
-    let youth = career.scouting.philosophy == Philosophy::Youth;
-    for (i, scout) in idle.into_iter().enumerate() {
-        let focus = match (i, comp) {
-            (0, Some(id)) if !youth => recruit::Focus::Competition { id },
-            (0, _) | (2, _) => recruit::Focus::Youth,
-            (1, _) => recruit::Focus::FreeAgents,
-            _ => recruit::Focus::Everywhere,
-        };
-        let brief = recruit::Brief {
-            position: need,
-            min_age: None,
-            max_age: youth.then_some(21),
-            max_value: (budget > 0).then_some(budget),
-            max_wage: None,
-            target: if youth { recruit::Target::Prospect } else { recruit::Target::Squad },
-        };
-        let _ = recruit::assign_days(world, career, scout, focus, brief, Some(90));
     }
 }
 

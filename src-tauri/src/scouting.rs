@@ -161,7 +161,7 @@ pub fn scouting_set_philosophy(state: State<AppState>, philosophy: Philosophy) -
 
 #[tauri::command(async)]
 pub fn scouting_set_delegate(state: State<AppState>, on: bool) -> Result<(), String> {
-    with_career(&state, |_, c, _| network::set_delegate(c, on))
+    with_career(&state, |w, c, _| network::set_delegate(w, c, on))
 }
 
 #[tauri::command(async)]
