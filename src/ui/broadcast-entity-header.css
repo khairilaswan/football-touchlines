@@ -315,7 +315,7 @@
 }
 
 .beh-plate-def {
-  background: linear-gradient(135deg, #34d399 0%, #059669 100%);
+  background: linear-gradient(135deg, var(--cv-34d399, #34d399) 0%, #059669 100%);
   color: #031911;
 }
 
@@ -709,7 +709,7 @@
 }
 
 .beh-meter-fill.is-primary {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--beh-a1) 70%, #10b981) 0%, var(--beh-a1) 100%);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--beh-a1) 70%, var(--cv-10b981, #10b981)) 0%, var(--beh-a1) 100%);
   box-shadow: 0 0 10px color-mix(in srgb, var(--beh-a1) 45%, transparent);
 }
 

@@ -158,7 +158,7 @@ export default function StartScreen({
                 <span aria-hidden="true">·</span>
                 <span>2026/27 Season</span>
               </div>
-              <h1>Football Simworld</h1>
+              <h1>Football Universe</h1>
               <p className="stage-lead">
                 Step onto the touchline. Build your squad, manage the dressing room, and shape a living football world.
               </p>

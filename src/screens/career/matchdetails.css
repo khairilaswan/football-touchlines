@@ -17,7 +17,7 @@
   border: 1px solid var(--border);
   background:
     radial-gradient(ellipse 55% 110% at 8% 50%, color-mix(in srgb, var(--md-home, #38bdf8) 22%, transparent), transparent 68%),
-    radial-gradient(ellipse 55% 110% at 92% 50%, color-mix(in srgb, var(--md-away, #f43f5e) 22%, transparent), transparent 68%),
+    radial-gradient(ellipse 55% 110% at 92% 50%, color-mix(in srgb, var(--md-away, var(--cv-f43f5e, #f43f5e)) 22%, transparent), transparent 68%),
     color-mix(in srgb, var(--surface-2, #101829) 88%, var(--bg, #070b14));
   padding: 12px 18px 14px;
 }
@@ -29,7 +29,7 @@
   left: 0;
   right: 0;
   height: 2px;
-  background: linear-gradient(90deg, var(--md-home, #38bdf8) 0%, var(--md-home, #38bdf8) 46%, var(--md-away, #f43f5e) 54%, var(--md-away, #f43f5e) 100%);
+  background: linear-gradient(90deg, var(--md-home, #38bdf8) 0%, var(--md-home, #38bdf8) 46%, var(--md-away, var(--cv-f43f5e, #f43f5e)) 54%, var(--md-away, var(--cv-f43f5e, #f43f5e)) 100%);
   opacity: 0.9;
 }
 
@@ -386,11 +386,11 @@
 }
 
 .md-gd.pos {
-  color: var(--good, #22c55e);
+  color: var(--good, var(--cv-22c55e, #22c55e));
 }
 
 .md-gd.neg {
-  color: var(--negative, #ef4444);
+  color: var(--negative, var(--cv-ef4444, #ef4444));
 }
 
 .md-dossier-block {
@@ -447,7 +447,7 @@
 }
 
 .md-absent-reason.tone-bad {
-  color: var(--negative, #f87171);
+  color: var(--negative, var(--cv-f87171, #f87171));
 }
 
 .md-absent-reason.tone-warn {
@@ -458,7 +458,7 @@
   margin: 0;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--good, #22c55e);
+  color: var(--good, var(--cv-22c55e, #22c55e));
 }
 
 /* ==================== TIMELINE ==================== */

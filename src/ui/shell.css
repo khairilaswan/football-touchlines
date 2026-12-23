@@ -89,8 +89,8 @@
 }
 .shell.career .game-header .gh-save:hover:not(:disabled) { border-color: var(--accent); background: var(--surface); }
 .shell.career .game-header .gh-save.is-saved {
-  border-color: color-mix(in srgb, var(--positive, #22c55e) 50%, var(--border));
-  color: var(--positive, #22c55e);
+  border-color: color-mix(in srgb, var(--positive, var(--cv-22c55e, #22c55e)) 50%, var(--border));
+  color: var(--positive, var(--cv-22c55e, #22c55e));
 }
 .shell.career .game-header .gh-save:disabled { opacity: 0.4; cursor: default; }
 .shell.career .game-header .gh-date {
@@ -203,14 +203,14 @@
 .shell.career .game-header .where-strip .event-pill.ongoing { background: color-mix(in srgb, var(--negative) 16%, transparent); }
 .shell.career .game-header .where-strip .event-pill.match-pill.is-prematch { background: color-mix(in srgb, #f59e0b 16%, transparent); }
 .shell.career .game-header .where-strip .event-pill.match-pill.is-late,
-.shell.career .game-header .where-strip .event-pill.match-pill.is-absent { background: color-mix(in srgb, #ef4444 20%, transparent); }
+.shell.career .game-header .where-strip .event-pill.match-pill.is-absent { background: color-mix(in srgb, var(--cv-ef4444, #ef4444) 20%, transparent); }
 .shell.career .game-header .event-kicker {
   font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em; color: var(--accent);
 }
 .shell.career .game-header .where-strip .event-pill.ongoing .event-kicker { color: var(--negative); }
 .shell.career .game-header .where-strip .event-pill.match-pill.is-prematch .event-kicker { color: #fbbf24; }
 .shell.career .game-header .where-strip .event-pill.match-pill.is-late .event-kicker,
-.shell.career .game-header .where-strip .event-pill.match-pill.is-absent .event-kicker { color: #fca5a5; }
+.shell.career .game-header .where-strip .event-pill.match-pill.is-absent .event-kicker { color: var(--cv-fca5a5, #fca5a5); }
 .shell.career .game-header .event-time {
   font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--muted);
 }

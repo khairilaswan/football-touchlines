@@ -152,7 +152,7 @@
 .headlines .paper .paper-quote { margin: 0; font-size: 12px; line-height: 1.38; color: #374151; font-style: italic; }
 .headlines .paper .muted { color: #4b5563; }
 .headlines .paper.tone-sensational { border-top-color: #c8102e; }
-.headlines .paper.tone-sensational h3 { font-family: Impact, "Arial Black", sans-serif; text-transform: uppercase; letter-spacing: 0.01em; color: #7f1d1d; }
+.headlines .paper.tone-sensational h3 { font-family: Impact, "Arial Black", sans-serif; text-transform: uppercase; letter-spacing: 0.01em; color: var(--cv-7f1d1d, #7f1d1d); }
 .headlines .paper.tone-glowing { border-top-color: #2e7d4f; }
 .headlines .paper.tone-glowing h3 { color: #14532d; }
 .headlines .paper.tone-critical { border-top-color: #7a2e2e; }

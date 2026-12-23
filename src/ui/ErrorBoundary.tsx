@@ -1,4 +1,5 @@
 import React from "react";
+import { logUiError } from "./diagnostics";
 
 type Props = {
   /** "app" covers the whole window; "pane" covers one screen inside the career. */
@@ -32,6 +33,7 @@ export default class ErrorBoundary extends React.Component<Props, State> {
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error(`[${this.props.scope}] render error`, error, info.componentStack);
+    logUiError(`${this.props.scope} render error${info.componentStack ? ` in ${info.componentStack.trim().split("\n")[0]}` : ""}`, error);
   }
 
   render() {

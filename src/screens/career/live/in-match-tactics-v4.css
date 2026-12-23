@@ -57,7 +57,7 @@
 }
 
 .imtv4-sub-pips span.is-left {
-  background: #34d399;
+  background: var(--cv-34d399, #34d399);
 }
 
 .imtv4-sub-pips span.is-queued {
@@ -216,7 +216,7 @@
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: #ef4444;
+  background: var(--cv-ef4444, #ef4444);
   color: #ffffff;
   font-style: normal;
   font-size: 10px;
@@ -285,7 +285,7 @@
 }
 
 .imtv4-q-off {
-  color: #fca5a5;
+  color: var(--cv-fca5a5, #fca5a5);
 }
 
 .imtv4-q-on {
@@ -423,7 +423,7 @@
 }
 
 .imtv4-inj-txt {
-  color: #f87171;
+  color: var(--cv-f87171, #f87171);
   font-weight: 800;
   font-size: 11px;
 }
@@ -443,7 +443,7 @@
   color: #fcd34d;
 }
 .imtv4-subline.tone-bad {
-  color: #fca5a5;
+  color: var(--cv-fca5a5, #fca5a5);
 }
 .imtv4-subline.tone-neutral {
   color: var(--muted, #9aa7c0);
@@ -469,7 +469,7 @@
   color: #fcd34d;
 }
 .imtv4-fit-txt.tier-mismatch {
-  color: #fca5a5;
+  color: var(--cv-fca5a5, #fca5a5);
 }
 
 .imtv4-act-btn {

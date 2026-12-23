@@ -85,7 +85,7 @@
 .sdc-pitch-wrap {
   position: relative;
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, #34d399 26%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--cv-34d399, #34d399) 26%, var(--border));
   background: radial-gradient(circle at 50% 42%, #133126 0%, #0d211b 62%, #0a1714 100%);
   padding: 14px 16px 20px;
   overflow: hidden;
@@ -186,7 +186,7 @@
 }
 
 .sdc-health-lbl.is-strong {
-  color: #34d399;
+  color: var(--cv-34d399, #34d399);
 }
 
 .sdc-health-lbl.is-ok {
@@ -281,7 +281,7 @@
 }
 
 .sdc-flag.is-inj {
-  color: #f87171;
+  color: var(--cv-f87171, #f87171);
 }
 
 .sdc-flag.is-sus {
@@ -312,7 +312,7 @@
 }
 
 .sdc-sub-exp.negative {
-  color: #f87171;
+  color: var(--cv-f87171, #f87171);
 }
 
 .sdc-sub-exp.warn {

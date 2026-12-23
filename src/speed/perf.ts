@@ -614,7 +614,7 @@ export function wrapInvokeFn<T extends (cmd: string, args?: unknown, options?: u
 export function formatPerfReport(snap: PerfSnapshot, rust?: RustPerfSnapshot | null): string {
   const lines: string[] = [];
   const secs = (snap.uptimeMs / 1000).toFixed(1);
-  lines.push(`# Football Simworld Timing Report (${secs}s session, screen: ${snap.activeScreen})`);
+  lines.push(`# Football Universe Timing Report (${secs}s session, screen: ${snap.activeScreen})`);
   lines.push(
     `IPC calls: ${snap.totalIpcCalls} (${snap.totalSlowIpcCalls} >= 50ms) · Main-thread long tasks (>50ms): ${snap.totalLongTasks} · Page loads: ${snap.pageLoads.length}`,
   );

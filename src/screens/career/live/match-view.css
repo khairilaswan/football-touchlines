@@ -621,7 +621,7 @@
 .mgr-risk-reckless {
   border-color: rgba(239, 68, 68, 0.72);
   background: rgba(239, 68, 68, 0.12);
-  color: #fecaca;
+  color: var(--cv-fecaca, #fecaca);
 }
 
 .mgr-input-row {
@@ -810,13 +810,13 @@
   border-radius: 999px;
 }
 .mgr-fitness-bar span.is-ok {
-  background: #4ade80;
+  background: var(--cv-4ade80, #4ade80);
 }
 .mgr-fitness-bar span.is-mid {
   background: #facc15;
 }
 .mgr-fitness-bar span.is-low {
-  background: #f87171;
+  background: var(--cv-f87171, #f87171);
 }
 
 .mgr-fitness-pct {
@@ -841,7 +841,7 @@
   flex-shrink: 0;
 }
 .mgr-badge-knock {
-  background: #dc2626;
+  background: var(--cv-dc2626, #dc2626);
   color: #ffffff;
 }
 .mgr-badge-yc {
@@ -876,7 +876,7 @@
 }
 .mgr-zone-pill.is-ok {
   background: rgba(74, 222, 128, 0.14);
-  color: #86efac;
+  color: var(--cv-86efac, #86efac);
   border: 1px solid rgba(74, 222, 128, 0.3);
 }
 .mgr-zone-pill.is-edge {
@@ -891,7 +891,7 @@
 }
 .mgr-zone-pill.is-danger {
   background: rgba(239, 68, 68, 0.26);
-  color: #fecaca;
+  color: var(--cv-fecaca, #fecaca);
   border: 1px solid rgba(239, 68, 68, 0.7);
 }
 
