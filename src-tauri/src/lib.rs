@@ -32,6 +32,7 @@ mod save_delete;
 mod saved_matches;
 mod saves;
 mod scouting;
+mod stadiums;
 mod staffing;
 mod statlab;
 mod studio;
@@ -1654,7 +1655,9 @@ pub fn run() {
             diagnostics::diagnostics_report,
             diagnostics::diagnostics_folder,
             diagnostics::diagnostics_open_folder,
-            diagnostics::diagnostics_log
+            diagnostics::diagnostics_log,
+            stadiums::resolve_stadium_asset,
+            stadiums::list_stadium_packs
         ])
         .register_uri_scheme_protocol("studio", |ctx, req| studio::handle_protocol(ctx.app_handle(), req.uri().path()))
         .setup(|app| {

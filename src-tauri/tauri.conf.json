@@ -36,7 +36,8 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../main-database26-27.rar": "main-database26-27.rar"
+      "../main-database26-27.rar": "main-database26-27.rar",
+      "../assets/stadiums": "assets/stadiums"
     }
   }
 }

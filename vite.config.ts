@@ -12,6 +12,7 @@ export default defineConfig({
   optimizeDeps: {
     include: [
       "three",
+      "three/examples/jsm/loaders/GLTFLoader.js",
       "three/examples/jsm/loaders/KTX2Loader.js",
       "three/examples/jsm/controls/OrbitControls.js",
       "three/examples/jsm/geometries/RoundedBoxGeometry.js",

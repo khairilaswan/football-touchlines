@@ -330,6 +330,9 @@ export const api = {
   calendar: (year: number, month: number) => invoke<CalendarView>("calendar", { year, month }),
   addReminder: (date: string, text: string, stop: boolean) => invoke<CalendarView>("add_reminder", { date, text, stop }),
   removeReminder: (id: number, year: number, month: number) => invoke<CalendarView>("remove_reminder", { id, year, month }),
+  resolveStadiumAsset: (query: import("./types").StadiumLookup) =>
+    invoke<import("./types").ResolvedStadium | null>("resolve_stadium_asset", { query }),
+  listStadiumPacks: () => invoke<import("./types").StadiumPackInfo[]>("list_stadium_packs"),
 };
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];

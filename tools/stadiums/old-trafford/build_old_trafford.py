@@ -1656,15 +1656,166 @@ def build_stadium(twilight: bool = False):
     print(f"[Old Trafford] Built {total_objs} meshes | {total_verts:,} verts | {total_polys:,} polys")
 
 
+def run_game_export(out_dir: str):
+    """Export pitch-stripped, merged, yaw-normalized fsw.stadium.v1 bundle for the game runtime."""
+    tools_root = os.path.dirname(BASE_DIR)
+    if tools_root not in sys.path:
+        sys.path.insert(0, tools_root)
+    from export_game_bundle import SeatCollector, export_game_bundle
+
+    seats = SeatCollector()
+    sec = 0
+    # Sir Alex Ferguson Stand (+Y in Blender -> -Z hero TV-facing stand)
+    sec = seats.add_straight_tier("N", -53.5, 53.5, 38.8, 57.2, 1.1, 9.6, tier=0, section_base=sec, n_sections=4, row_pitch=0.95, seat_pitch=0.72)
+    sec = seats.add_straight_tier("N", -53.5, 53.5, 53.5, 69.5, 12.8, 22.4, tier=1, section_base=sec, n_sections=4, row_pitch=0.98, seat_pitch=0.74)
+    sec = seats.add_straight_tier("N", -53.5, 53.5, 61.0, 76.8, 24.2, 34.2, tier=2, section_base=sec, n_sections=4, row_pitch=1.0, seat_pitch=0.76)
+    # Sir Bobby Charlton Stand (-Y in Blender -> +Z near TV stand)
+    sec = seats.add_straight_tier("S", -53.5, 53.5, 39.2, 61.5, 1.0, 12.6, tier=0, section_base=sec, n_sections=4, row_pitch=0.95, seat_pitch=0.72)
+    # Stretford End (-X in Blender -> -X left end)
+    sec = seats.add_straight_tier("W", -36.5, 36.5, 58.0, 77.5, 1.1, 11.0, tier=0, section_base=sec, n_sections=3, row_pitch=0.95, seat_pitch=0.72)
+    sec = seats.add_straight_tier("W", -36.5, 36.5, 71.8, 91.0, 14.4, 29.2, tier=2, section_base=sec, n_sections=3, row_pitch=1.0, seat_pitch=0.76)
+    # East Stand (+X in Blender -> +X right end; away fans sit in SE corner + south end of East Lower, cup overflow into East Upper)
+    sec = seats.add_straight_tier(
+        "E", -36.5, 36.5, 58.0, 77.5, 1.1, 11.0, tier=0, section_base=sec, n_sections=3, row_pitch=0.95, seat_pitch=0.72,
+        away_fn=lambda s, r, t: (s <= 0.0, s > 0.0),
+    )
+    sec = seats.add_straight_tier(
+        "E", -36.5, 36.5, 71.8, 91.0, 14.4, 29.2, tier=2, section_base=sec, n_sections=3, row_pitch=1.0, seat_pitch=0.76,
+        away_fn=lambda s, r, t: (False, True),
+    )
+    # NW & NE 3-tier quadrants
+    for qctr, a0, a1 in [((-53.5, 36.5), math.pi * 0.5, math.pi), ((53.5, 36.5), 0.0, math.pi * 0.5)]:
+        sec = seats.add_curved_corner_tier(qctr, 3.0, 21.5, a0, a1, 1.1, 10.2, tier=0, section_id=sec, row_pitch=0.98, seat_pitch=0.75)
+        sec = seats.add_curved_corner_tier(qctr, 17.0, 33.0, a0, a1, 12.8, 22.4, tier=1, section_id=sec, row_pitch=1.02, seat_pitch=0.78)
+        sec = seats.add_curved_corner_tier(qctr, 24.5, 39.2, a0, a1, 24.2, 33.8, tier=2, section_id=sec, row_pitch=1.05, seat_pitch=0.80)
+    # SW & SE lower corners (SE Corner is the iconic Old Trafford away end!)
+    sec = seats.add_curved_corner_tier((-53.5, -36.5), 4.2, 24.5, math.pi, math.pi * 1.5, 1.0, 12.4, tier=0, section_id=sec, row_pitch=0.98, seat_pitch=0.75)
+    sec = seats.add_curved_corner_tier((53.5, -36.5), 4.2, 24.5, math.pi * 1.5, math.pi * 2.0, 1.0, 12.4, tier=0, section_id=sec, row_pitch=0.98, seat_pitch=0.75, away_primary=True)
+
+    config = {
+        "slug": "old-trafford",
+        "version": "1.0.0",
+        "name": "Old Trafford",
+        "aliases": ["Theatre of Dreams", "Old Trafford Stadium"],
+        "source_ids": {"main_db": "stadium:old-trafford"},
+        "author": "Football Touchlines",
+        "license": "CC-BY-4.0",
+        "yaw_deg": 0.0,
+        "pitch": {"length": 105.0, "width": 68.0, "clearance_x": 5.5, "clearance_z": 4.8},
+        "capacity": 74310,
+        "strip_patterns": [
+            "Pitch_Surface",
+            "*_Goal_*",
+            "CornerFlag_*",
+            "Dugout_*",
+            "Manchester_Horizon_Ground",
+        ],
+        "ground_slabs_under_pitch": ["Ground_Concourse"],
+        "hook_renames": {
+            "Scoreboard_NW_LED": "Hook_Scoreboard_NW",
+            "Scoreboard_SE_LED": "Hook_Scoreboard_SE",
+            "LED_South": "Hook_LED_Near",
+            "LED_North": "Hook_LED_Far",
+            "LED_West": "Hook_LED_Left",
+            "LED_East": "Hook_LED_Right",
+        },
+        "bucket_rules": [
+            ("SBC_Roof_*", "Cutaway_Near_Roof"),
+            ("SBC_Floodlights", "Cutaway_Near_Roof"),
+            ("SW_Corner_Roof", "Cutaway_Near_Roof"),
+            ("SW_Corner_FlankRoofDeck", "Cutaway_Near_Roof"),
+            ("SE_Corner_Roof", "Cutaway_Near_Roof"),
+            ("SE_Corner_FlankRoofDeck", "Cutaway_Near_Roof"),
+            ("SAF_Roof_*", "Cutaway_Far_Roof"),
+            ("SAF_SpaceFrame_Trusses", "Cutaway_Far_Roof"),
+            ("SAF_Floodlights", "Cutaway_Far_Roof"),
+            ("NW_Quad_Roof_*", "Cutaway_Far_Roof"),
+            ("NE_Quad_Roof_*", "Cutaway_Far_Roof"),
+            ("Stretford_Roof_*", "Cutaway_Left_Roof"),
+            ("Stretford_SpaceFrame_Trusses", "Cutaway_Left_Roof"),
+            ("Stretford_Floodlights", "Cutaway_Left_Roof"),
+            ("Stretford_South_WindScreen*", "Cutaway_Left_Roof"),
+            ("East_Roof_*", "Cutaway_Right_Roof"),
+            ("East_SpaceFrame_Trusses", "Cutaway_Right_Roof"),
+            ("East_Floodlights", "Cutaway_Right_Roof"),
+            ("East_South_WindScreen*", "Cutaway_Right_Roof"),
+            ("Ground_Concourse", "Site_Exterior_Context"),
+            ("East_Forecourt_Plaza", "Site_Exterior_Context"),
+            ("Bridgewater_Canal_*", "Site_Exterior_Context"),
+            ("Canal_*", "Site_Exterior_Context"),
+            ("Railway_*", "Site_Exterior_Context"),
+            ("Site_Tree_*", "Site_Exterior_Context"),
+            ("Trinity_*", "Site_Exterior_Context"),
+        ],
+        "lod_low_drop_patterns": [
+            "East_Glass_Mullions",
+            "*_ApexFinReveal_*",
+            "SBC_TV_Gantry*",
+        ],
+        "scoreboards_meta": [
+            {"node": "Hook_Scoreboard_NW", "aspect": 2.0},
+            {"node": "Hook_Scoreboard_SE", "aspect": 2.0},
+        ],
+        "led_boards_meta": [
+            {"node": "Hook_LED_Far", "repeat_x": 3.0},
+            {"node": "Hook_LED_Near", "repeat_x": 3.0},
+            {"node": "Hook_LED_Left", "repeat_x": 2.0},
+            {"node": "Hook_LED_Right", "repeat_x": 2.0},
+        ],
+        "emissive_night": [
+            {"material": "Floodlight_Emissive", "day": 0.12, "night": 4.5},
+            {"material": "Glass_Exec_Box", "day": 0.10, "night": 0.9},
+            {"material": "Fascia_Ribbon", "day": 0.25, "night": 0.85},
+            {"material": "East_Glass_Sign", "day": 0.15, "night": 1.15},
+        ],
+        "no_shadow_cast": [
+            "Roof_Polycarb",
+            "Glass_Exec_Box",
+            "Glass_Green_Curtain",
+            "Floodlight_Emissive",
+            "Site_Exterior_Context",
+        ],
+        "floodlights_blender": [
+            (-34.0, 37.4, 36.5),
+            (34.0, 37.4, 36.5),
+            (-34.0, -38.7, 20.6),
+            (34.0, -38.7, 20.6),
+        ],
+        "cameras": {
+            "stadium_pan": {
+                "orbit_radius": 146.0,
+                "height_y": 66.0,
+                "target_y": 11.0,
+                "start_angle_deg": 38.0,
+                "sweep_deg": 32.0,
+            },
+            "crowd_home": {"pos": [0.0, 2.8, -24.0], "aim": [0.0, 8.5, -50.0]},
+            "crowd_away": {"pos": [44.0, 2.8, 22.0], "aim": [62.0, 6.0, 44.0]},
+        },
+        "preview_source": os.path.join(RENDER_DIR, "01_aerial_hero_nw.png"),
+    }
+    export_game_bundle(config, seats, out_dir)
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     do_render = "--render" in argv
     do_twilight = "--twilight" in argv
+    do_game_export = "--game-export" in argv
     samples = 40
     if "--samples" in argv:
         samples = int(argv[argv.index("--samples") + 1])
 
     build_stadium(twilight=False)
+
+    if do_game_export:
+        out_dir = (
+            argv[argv.index("--out") + 1]
+            if "--out" in argv
+            else os.path.abspath(os.path.join(BASE_DIR, "..", "..", "..", "assets", "stadiums", "old-trafford"))
+        )
+        run_game_export(out_dir)
+        return
 
     blend_path = os.path.join(BASE_DIR, "old_trafford.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)

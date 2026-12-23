@@ -1872,15 +1872,163 @@ def build_stadium(twilight: bool = False):
     print(f"[Stamford Bridge] Built {total_objs} meshes | {total_verts:,} verts | {total_polys:,} polys")
 
 
+def run_game_export(out_dir: str):
+    """Export pitch-stripped, merged, yaw-normalized fsw.stadium.v1 bundle for the game runtime."""
+    tools_root = os.path.dirname(BASE_DIR)
+    if tools_root not in sys.path:
+        sys.path.insert(0, tools_root)
+    from export_game_bundle import SeatCollector, export_game_bundle
+
+    seats = SeatCollector()
+    sec = 0
+    # West Stand (-X in Blender -> +Z near TV stand after +90 deg CCW)
+    sec = seats.add_straight_tier("W", -55.5, 55.5, 37.6, 51.8, 1.05, 7.0, tier=0, section_base=sec, n_sections=4)
+    sec = seats.add_straight_tier("W", -55.5, 55.5, 47.2, 56.2, 8.6, 13.4, tier=1, section_base=sec, n_sections=4)
+    sec = seats.add_straight_tier("W", -55.5, 55.5, 49.8, 65.2, 16.8, 27.6, tier=2, section_base=sec, n_sections=4)
+    # 1974 East Stand (+X in Blender -> -Z hero TV-facing stand)
+    sec = seats.add_straight_tier("E", -55.0, 57.5, 37.8, 49.5, 1.05, 6.2, tier=0, section_base=sec, n_sections=4)
+    sec = seats.add_straight_tier("E", -55.0, 57.5, 44.6, 55.0, 7.8, 13.4, tier=1, section_base=sec, n_sections=4)
+    sec = seats.add_straight_tier("E", -55.0, 57.5, 46.8, 62.5, 15.4, 27.2, tier=2, section_base=sec, n_sections=4)
+    # Matthew Harding Stand (+Y in Blender -> -X left end)
+    sec = seats.add_straight_tier("N", -34.5, 34.5, 55.8, 73.2, 1.05, 8.8, tier=0, section_base=sec, n_sections=3)
+    sec = seats.add_straight_tier("N", -34.5, 34.5, 67.2, 81.8, 11.0, 21.2, tier=2, section_base=sec, n_sections=3)
+    sec = seats.add_curved_corner_tier((-34.5, 52.5), 3.4, 20.5, math.pi * 0.5, math.pi, 1.05, 8.2, tier=0, section_id=sec)
+    sec = seats.add_curved_corner_tier((-34.5, 52.5), 14.8, 28.8, math.pi * 0.5, math.pi * 0.94, 11.0, 20.6, tier=2, section_id=sec)
+    sec = seats.add_curved_corner_tier((34.5, 52.5), 3.4, 20.5, 0.0, math.pi * 0.5, 1.05, 8.2, tier=0, section_id=sec)
+    sec = seats.add_curved_corner_tier((34.5, 52.5), 14.8, 28.8, math.pi * 0.06, math.pi * 0.5, 11.0, 20.6, tier=2, section_id=sec)
+    # Shed End (-Y in Blender -> +X right end; away fans sit in East half of Shed Lower + SE Corner, cup overflow into Shed Upper!)
+    sec = seats.add_straight_tier(
+        "S", -34.5, 34.5, 56.2, 68.5, 1.05, 6.8, tier=0, section_base=sec, n_sections=3,
+        away_fn=lambda s, r, t: (s >= 0.0, s < 0.0),
+    )
+    sec = seats.add_straight_tier(
+        "S", -34.5, 34.5, 64.0, 76.2, 9.4, 18.8, tier=2, section_base=sec, n_sections=3,
+        away_fn=lambda s, r, t: (False, True),
+    )
+    sec = seats.add_curved_corner_tier((-34.5, -52.5), 3.6, 16.5, math.pi, math.pi * 1.5, 1.05, 6.8, tier=0, section_id=sec)
+    sec = seats.add_curved_corner_tier((-34.5, -52.5), 11.5, 23.8, math.pi * 1.06, math.pi * 1.5, 9.4, 18.5, tier=2, section_id=sec)
+    sec = seats.add_curved_corner_tier((34.5, -52.5), 3.6, 16.5, math.pi * 1.5, math.pi * 2.0, 1.05, 6.8, tier=0, section_id=sec, away_primary=True)
+    sec = seats.add_curved_corner_tier((34.5, -52.5), 11.5, 23.8, math.pi * 1.5, math.pi * 1.94, 9.4, 18.5, tier=2, section_id=sec, away_overflow=True)
+
+    config = {
+        "slug": "stamford-bridge",
+        "version": "1.0.0",
+        "name": "Stamford Bridge",
+        "aliases": ["The Bridge", "Stamford Bridge Stadium"],
+        "source_ids": {"main_db": "stadium:stamford-bridge"},
+        "author": "Football Touchlines",
+        "license": "CC-BY-4.0",
+        "yaw_deg": 90.0,
+        "pitch": {"length": 103.0, "width": 67.5, "clearance_x": 4.5, "clearance_z": 4.0},
+        "capacity": 40343,
+        "strip_patterns": [
+            "Pitch_Surface",
+            "*_Goal_*",
+            "CornerFlag_*",
+            "Dugout_*",
+            "London_Horizon_Ground",
+        ],
+        "ground_slabs_under_pitch": ["Ground_Plaza"],
+        "hook_renames": {
+            "Scoreboard_NW_LED": "Hook_Scoreboard_NW",
+            "Scoreboard_SE_LED": "Hook_Scoreboard_SE",
+            "LED_West": "Hook_LED_Near",
+            "LED_North": "Hook_LED_Left",
+            "LED_South": "Hook_LED_Right",
+        },
+        "hook_groups": {
+            "Hook_LED_Far": ["LED_East_S", "LED_East_N"],
+        },
+        "bucket_rules": [
+            ("West_Roof_*", "Cutaway_Near_Roof"),
+            ("West_Floodlights", "Cutaway_Near_Roof"),
+            ("West_WindScreen_*", "Cutaway_Near_Roof"),
+            ("East_Roof_*", "Cutaway_Far_Roof"),
+            ("East_SpaceFrame_Trusses", "Cutaway_Far_Roof"),
+            ("East_Front_BlueBrackets", "Cutaway_Far_Roof"),
+            ("East_Floodlights", "Cutaway_Far_Roof"),
+            ("MH_Roof_*", "Cutaway_Left_Roof"),
+            ("MH_External_Masts", "Cutaway_Left_Roof"),
+            ("Shed_Roof_*", "Cutaway_Right_Roof"),
+            ("Shed_External_Masts", "Cutaway_Right_Roof"),
+            ("Ground_Plaza", "Site_Exterior_Context"),
+            ("Promenade_*", "Site_Exterior_Context"),
+            ("Historic_Shed_Wall", "Site_Exterior_Context"),
+            ("Railway_*", "Site_Exterior_Context"),
+            ("Embankment_Tree_*", "Site_Exterior_Context"),
+            ("Hotel_*", "Site_Exterior_Context"),
+            ("Chelsea_Museum_*", "Site_Exterior_Context"),
+            ("Chelsea_Megastore_SW", "Site_Exterior_Context"),
+        ],
+        "lod_low_drop_patterns": [
+            "West_Wing_Mul*",
+            "West_Exec_Mullions",
+            "East_Chimney_*",
+            "West_Arcade_Columns",
+        ],
+        "scoreboards_meta": [
+            {"node": "Hook_Scoreboard_NW", "aspect": 2.0},
+            {"node": "Hook_Scoreboard_SE", "aspect": 2.0},
+        ],
+        "led_boards_meta": [
+            {"node": "Hook_LED_Far", "repeat_x": 3.0},
+            {"node": "Hook_LED_Near", "repeat_x": 3.0},
+            {"node": "Hook_LED_Left", "repeat_x": 2.0},
+            {"node": "Hook_LED_Right", "repeat_x": 2.0},
+        ],
+        "emissive_night": [
+            {"material": "Floodlight_Emissive", "day": 0.12, "night": 4.5},
+            {"material": "Glass_Exec_Box", "day": 0.10, "night": 0.9},
+            {"material": "Fascia_Ribbon", "day": 0.25, "night": 0.85},
+        ],
+        "no_shadow_cast": [
+            "Roof_Polycarb",
+            "Glass_Exec_Box",
+            "Glass_Green_Facade",
+            "Floodlight_Emissive",
+            "Site_Exterior_Context",
+        ],
+        "floodlights_blender": [
+            (-36.5, -36.0, 30.5),
+            (-36.5, 36.0, 30.5),
+            (36.0, -36.0, 30.0),
+            (36.0, 36.0, 30.0),
+        ],
+        "cameras": {
+            "stadium_pan": {
+                "orbit_radius": 122.0,
+                "height_y": 54.0,
+                "target_y": 10.0,
+                "start_angle_deg": 42.0,
+                "sweep_deg": 34.0,
+            },
+            "crowd_home": {"pos": [0.0, 2.6, -24.0], "aim": [0.0, 7.0, -45.0]},
+            "crowd_away": {"pos": [44.0, 2.6, -10.0], "aim": [62.0, 5.5, -24.0]},
+        },
+        "preview_source": os.path.join(RENDER_DIR, "01_aerial_hero_se.png"),
+    }
+    export_game_bundle(config, seats, out_dir)
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     do_render = "--render" in argv
     do_twilight = "--twilight" in argv
+    do_game_export = "--game-export" in argv
     samples = 48
     if "--samples" in argv:
         samples = int(argv[argv.index("--samples") + 1])
 
     build_stadium(twilight=False)
+
+    if do_game_export:
+        out_dir = (
+            argv[argv.index("--out") + 1]
+            if "--out" in argv
+            else os.path.abspath(os.path.join(BASE_DIR, "..", "..", "..", "assets", "stadiums", "stamford-bridge"))
+        )
+        run_game_export(out_dir)
+        return
 
     blend_path = os.path.join(BASE_DIR, "stamford_bridge.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)

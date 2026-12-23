@@ -1368,6 +1368,36 @@ export interface MatchVisuals {
   /** Local kick-off time in minutes after midnight. */
   kickoff: number;
   looks: Record<Id, MatchLook>;
+  stadium_id?: Id;
+  stadium_asset?: string;
+  stadium_source_ids?: Record<string, string>;
+}
+
+export interface StadiumLookup {
+  stadium_id?: Id | null;
+  stadium_name: string;
+  stadium_asset?: string | null;
+  stadium_source_ids?: Record<string, string>;
+  world_seed?: number | null;
+}
+
+export interface ResolvedStadium {
+  source: "studio" | "pack" | "user" | "builtin";
+  pack_id?: string | null;
+  slug: string;
+  base_url: string;
+  version: string;
+}
+
+export interface StadiumPackInfo {
+  id: string;
+  name: string;
+  version: string;
+  priority: number;
+  enabled: boolean;
+  source: "pack" | "user" | "builtin";
+  stadium_count: number;
+  slugs: string[];
 }
 
 export interface PlayedMatch {
