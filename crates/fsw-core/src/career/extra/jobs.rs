@@ -683,15 +683,12 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     career.academy = Default::default();
     career.board = Default::default();
     career.recruit = Default::default();
-    career.scouting = Default::default();
     career.staffing = Default::default();
     career.agenda = Default::default();
     career.tactics_lab = Default::default();
     career.diary = Default::default();
     career.last_match = None;
     career.market.shortlist.clear();
-    career.market.shortlists.clear();
-    career.market.scouting.clear();
     career.market.listed.clear();
     career.talk.promises.clear();
     career.talk.press_due = None;
@@ -710,7 +707,6 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     crate::career::duties::ensure(world, career);
     crate::career::dynamics::ensure(world, career);
     crate::career::academy::ensure(world, career);
-    crate::career::scouting::network::ensure(world, career);
     crate::career::facilities::switch_club(world, career);
     crate::career::commercial::switch_club(world, career, pack);
     crate::career::board::new_season(world, career);

@@ -9,7 +9,6 @@ mod board;
 mod comms;
 mod confront;
 mod devstudio;
-mod diagnostics;
 mod duties;
 mod dynamics;
 mod facilities;
@@ -32,7 +31,6 @@ mod save_delete;
 mod saved_matches;
 mod saves;
 mod scouting;
-mod shortlist;
 mod stadiums;
 mod staffing;
 mod statlab;
@@ -103,9 +101,6 @@ struct Advanced {
     header: view::CareerHeader,
 }
 
-/// The app id the game used before it was renamed to Football Universe.
-const OLD_APP_ID: &str = "com.footballsimworld.app";
-
 fn data_dir(app: &tauri::AppHandle, sub: &str) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join(sub);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -129,10 +124,7 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 /// Opens a save and brings an older one up to date. Loading must not change
 /// the game, so every pass here only fills what an older save lacks.
 pub(crate) fn open_save(path: &std::path::Path, pack: &Pack) -> Result<(World, Option<Career>), String> {
-    let (mut world, mut career) = db::load_career(path).map_err(|e| {
-        diagnostics::log("error", &format!("could not load {}: {e}", path.display()));
-        e.to_string()
-    })?;
+    let (mut world, mut career) = db::load_career(path).map_err(|e| e.to_string())?;
     // Older worlds: the two continental cups become the three European ones.
     career::euro::upgrade(&mut world);
     // Older worlds: populate U21 / Reserve squads for playable clubs if none exist yet.
@@ -903,7 +895,10 @@ fn scout_player(state: State<AppState>, player_id: Id) -> Result<String, String>
 
 #[tauri::command(async)]
 fn toggle_shortlist(state: State<AppState>, player_id: Id) -> Result<(), String> {
-    with_career(&state, |w, c, _| market::toggle_shortlist(w, c, player_id).map(|_| ()))
+    with_career(&state, |_, c, _| {
+        market::toggle_shortlist(c, player_id);
+        Ok(())
+    })
 }
 
 #[tauri::command(async)]
@@ -1625,7 +1620,6 @@ pub fn run() {
             scouting::scouting_references,
             scouting::scouting_second_look,
             scouting::scouting_trust,
-            scouting::scouting_decoy_candidates,
             scouting::scouting_decoy,
             ai::talk_suggest_replies,
             deadline_day_view,
@@ -1651,33 +1645,13 @@ pub fn run() {
             phone::phone_check_contact,
             perf::perf_snapshot,
             perf::perf_reset,
-            diagnostics::diagnostics_report,
-            diagnostics::diagnostics_folder,
-            diagnostics::diagnostics_open_folder,
-            diagnostics::diagnostics_log,
             stadiums::resolve_stadium_asset,
-            stadiums::list_stadium_packs,
-            shortlist::shortlist_view,
-            shortlist::shortlist_create_list,
-            shortlist::shortlist_rename_list,
-            shortlist::shortlist_delete_list,
-            shortlist::shortlist_update_entry,
-            shortlist::shortlist_bulk_remove,
-            shortlist::shortlist_bulk_list,
-            shortlist::shortlist_bulk_priority,
-            shortlist::shortlist_bulk_scout
+            stadiums::list_stadium_packs
         ])
         .register_uri_scheme_protocol("studio", |ctx, req| studio::handle_protocol(ctx.app_handle(), req.uri().path()))
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
-            // The game was renamed from Football Simworld before release: bring
-            // its data folder (saves, settings, models) across to the new app id.
-            let moved = diagnostics::adopt_old_data_dir(&dir, OLD_APP_ID);
             std::fs::create_dir_all(&dir)?;
-            diagnostics::init(&dir, &app.package_info().version.to_string());
-            if let Some(note) = moved {
-                diagnostics::log("info", &note);
-            }
             app.manage(ai::AiState::new(dir.clone()));
             app.manage(voice::VoiceState::new(dir.clone()));
             app.manage(portraits::PortraitState::new(dir));
@@ -1693,7 +1667,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building Football Universe")
+        .expect("error while building Football Simworld")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 // Stop any active image studio or portrait queue runs immediately.

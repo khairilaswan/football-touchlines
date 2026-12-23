@@ -33,7 +33,7 @@
   line-height: 1;
   vertical-align: middle;
 }
-.attr-arrow.strong-up { color: var(--cv-22c55e, #22c55e); }
-.attr-arrow.up { color: var(--cv-4ade80, #4ade80); }
+.attr-arrow.strong-up { color: #22c55e; }
+.attr-arrow.up { color: #4ade80; }
 .attr-arrow.down { color: #fb923c; }
-.attr-arrow.strong-down { color: var(--cv-ef4444, #ef4444); }
+.attr-arrow.strong-down { color: #ef4444; }

@@ -619,10 +619,6 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     for id in &retired {
         career.players.remove(id);
     }
-    let live: std::collections::BTreeSet<Id> = world.players.iter().map(|p| p.id).collect();
-    market::prune_players(career, &live, today);
-    recruit::prune_players(career, &live);
-    scouting::prune_players(career, &live);
     if !user_retired.is_empty() {
         career.message("Club secretary", "Retirements", format!("Retired: {}.", user_retired.join(", ")));
     }

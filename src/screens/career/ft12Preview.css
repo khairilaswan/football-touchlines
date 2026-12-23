@@ -236,7 +236,7 @@
 }
 
 .ft12-btn.is-danger {
-  color: var(--cv-fca5a5, #fca5a5);
+  color: #fca5a5;
   border-color: rgba(248, 113, 113, 0.28);
   background: rgba(248, 113, 113, 0.08);
 }
@@ -796,7 +796,7 @@
   color: var(--text, #eef2f8);
 }
 
-.ft12-health-strong { font-size: 11px; font-weight: 700; color: var(--cv-86efac, #86efac); }
+.ft12-health-strong { font-size: 11px; font-weight: 700; color: #86efac; }
 .ft12-health-ok { font-size: 11px; font-weight: 600; color: #93c5fd; }
 .ft12-health-thin { font-size: 11px; font-weight: 700; color: #fbbf24; }
 
@@ -837,7 +837,7 @@
   color: var(--text, #eef2f8);
 }
 
-.ft12-exp-warn { color: var(--cv-f87171, #f87171); font-weight: 700; font-size: 11px; }
+.ft12-exp-warn { color: #f87171; font-weight: 700; font-size: 11px; }
 .ft12-exp-mid { color: #fbbf24; font-size: 11px; }
 .ft12-exp-ok { color: var(--muted, #8e9bb0); font-size: 11px; }
 

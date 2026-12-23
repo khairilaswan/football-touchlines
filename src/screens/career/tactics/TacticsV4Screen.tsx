@@ -43,6 +43,7 @@ import {
   scorePlayerForSlot,
   type V4Phase,
 } from "./tacticsV4Helpers";
+import { computeDutyBalance } from "./roleDuties";
 import "./tactics-v4.css";
 import "./roles-fm.css";
 
@@ -270,6 +271,11 @@ export default function TacticsV4Screen({
     if (filled.length === 0) return 0;
     return Math.round(filled.reduce((acc, s) => acc + s.score, 0) / filled.length);
   }, [slotSuitabilities, lineup]);
+
+  const dutyBalance = useMemo(
+    () => computeDutyBalance(tactic.plans, view.slots, catalogue, tactic.instructions.mentality),
+    [tactic.plans, view.slots, catalogue, tactic.instructions.mentality],
+  );
 
   // Direct inline controls for left rail
   const phaseControls = useMemo(
@@ -1375,7 +1381,12 @@ export default function TacticsV4Screen({
                   const roleId = pitchPhase === "ip" ? pl?.role : oopRoleOf(i);
                   const rEntry = roleEntryOf(roleId);
                   const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
-                  const duty = computeV4Duty(roleId, s.position);
+                  const duty = computeV4Duty(roleId, s.position, {
+                    plan: pl,
+                    phase: pitchPhase,
+                    roleEntry: rEntry,
+                    mentality: tactic.instructions.mentality,
+                  });
                   const suit = slotSuitabilities[i];
                   const isMismatch = !!p && suit.tier === "mismatch";
                   const isSelected = selectedSlot === i;
@@ -1453,7 +1464,16 @@ export default function TacticsV4Screen({
                         <button
                           type="button"
                           className="v4t-role-btn"
-                          aria-label={`${shortName} role ${rCode} ${duty.full}`}
+                          aria-label={
+                            duty.showBadge
+                              ? `${shortName} role ${rCode} ${duty.full}`
+                              : `${shortName} role ${rCode}`
+                          }
+                          title={
+                            duty.showBadge
+                              ? `${rEntry?.name ?? rCode} — ${duty.full}`
+                              : (rEntry?.name ?? rCode)
+                          }
                           onClick={(e) => {
                             e.stopPropagation();
                             if (draggingRef.current) return;
@@ -1462,7 +1482,9 @@ export default function TacticsV4Screen({
                           }}
                         >
                           <span className="v4t-role-code">{rCode}</span>
-                          <span className={`v4t-duty-chip d-${duty.tone}`}>{duty.code}</span>
+                          {duty.showBadge && (
+                            <span className={`v4t-duty-chip d-${duty.tone}`}>{duty.code}</span>
+                          )}
                         </button>
 
                         <button
@@ -1494,6 +1516,18 @@ export default function TacticsV4Screen({
                   <span className="v4t-dot" aria-hidden="true">·</span>
                   <span>
                     Avg Role Fit <strong>{avgFitPct}%</strong>
+                  </span>
+                  <span className="v4t-dot" aria-hidden="true">·</span>
+                  <span
+                    className={`v4t-duty-balance tone-${dutyBalance.tone}`}
+                    data-testid="v4t-duty-balance"
+                    title={`In-Possession Outfield Duty Split: ${dutyBalance.defend} Defend, ${dutyBalance.support} Support, ${dutyBalance.attack} Attack${dutyBalance.automatic > 0 ? ` (${dutyBalance.automatic} Automatic)` : ""}`}
+                  >
+                    Duties{" "}
+                    <strong>
+                      {dutyBalance.defend}D · {dutyBalance.support}S · {dutyBalance.attack}A
+                    </strong>{" "}
+                    <em className="v4t-duty-bal-tag">{dutyBalance.label}</em>
                   </span>
                   {activePhase === "transition" && (
                     <>
@@ -1736,7 +1770,12 @@ export default function TacticsV4Screen({
                   const roleId = pitchPhase === "ip" ? pl?.role : oopRoleOf(idx);
                   const rEntry = roleEntryOf(roleId);
                   const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
-                  const duty = computeV4Duty(roleId, s.position);
+                  const duty = computeV4Duty(roleId, s.position, {
+                    plan: pl,
+                    phase: pitchPhase,
+                    roleEntry: rEntry,
+                    mentality: tactic.instructions.mentality,
+                  });
                   const suit = slotSuitabilities[idx];
                   const isMismatch = !!p && suit.tier === "mismatch";
                   const rRating = p && roleId ? view.role_ratings[p.id]?.[roleId] : p?.ability;
@@ -1792,7 +1831,11 @@ export default function TacticsV4Screen({
                             }}
                           >
                             <strong>{rCode}</strong>
-                            <small className={`d-${duty.tone}`}>{duty.code}</small>
+                            {duty.showBadge && (
+                              <small className={`d-${duty.tone}`} title={duty.full}>
+                                {duty.code}
+                              </small>
+                            )}
                           </button>
                         </div>
                       </td>
@@ -2196,6 +2239,7 @@ export default function TacticsV4Screen({
           plan={tactic.plans[popover.slot]}
           catalogue={catalogue}
           view={view}
+          teamInstructions={tactic.instructions}
           disabled={disabled}
           initialPhase={pitchPhase}
           teammates={view.slots

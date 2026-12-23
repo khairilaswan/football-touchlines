@@ -200,24 +200,13 @@ pub struct Counts {
     pub assignments: usize,
 }
 
-pub fn counts(world: &World, career: &Career) -> Counts {
-    let club = career.club_id;
-    let live_shortlist = career
-        .market
-        .shortlist
-        .iter()
-        .filter(|&&id| {
-            world
-                .player(id)
-                .is_some_and(|p| p.club_id != Some(club) && p.loan.as_ref().is_none_or(|l| l.parent_id != club))
-        })
-        .count();
+pub fn counts(career: &Career) -> Counts {
     Counts {
         new_reports: career.recruit.reports.iter().filter(|r| r.new).count(),
         meeting: career.scouting.meeting.as_ref().map(|m| m.items.iter().filter(|i| i.decision.is_none()).count()).unwrap_or(0),
         intel: career.scouting.intel.iter().filter(|i| !i.seen || i.open).count(),
         focus_new: career.scouting.focuses.iter().map(|f| f.fresh.len()).sum(),
-        shortlist: live_shortlist,
+        shortlist: career.market.shortlist.len(),
         assignments: career.recruit.assignments.len()
             + career.market.scouting.iter().filter(|r| r.ready > career.date).count(),
     }
@@ -364,7 +353,7 @@ pub fn overview(world: &World, career: &Career) -> Overview {
     Overview {
         can_act: super::can_act(career).is_ok(),
         head: head(world, career).map(|(_, n)| n),
-        delegate: super::super::duties::delegated(career, super::super::duties::Duty::Scouting) || career.scouting.delegate,
+        delegate: career.scouting.delegate,
         philosophy: career.scouting.philosophy,
         philosophies: Philosophy::ALL.iter().map(|p| (*p, p.label(), p.blurb())).collect(),
         nations,
@@ -393,7 +382,7 @@ pub fn overview(world: &World, career: &Career) -> Overview {
         school_levels: tc::SCHOOL_LEVELS(),
         school_finds: career.scouting.schools.finds.iter().rev().take(12).cloned().collect(),
         stories: career.scouting.stories.iter().rev().take(8).map(|s| (s.date, s.text.clone())).collect(),
-        counts: counts(world, career),
+        counts: counts(career),
         squad_level: level(world, career).round() as u8,
     }
 }
@@ -463,12 +452,8 @@ fn row_with(world: &World, career: &Career, p: &Player, ctx: &recruit::EstimateC
     row_from(world, career, p, ctx.report_row(world, career, p))
 }
 
-fn row_from(world: &World, career: &Career, p: &Player, mut r: recruit::ReportRow) -> Row {
+fn row_from(world: &World, career: &Career, p: &Player, r: recruit::ReportRow) -> Row {
     let head = opinion::headline(career, p.id);
-    if let Some(o) = head {
-        r.current_stars = o.now;
-        r.potential_stars = o.later;
-    }
     let mut tags: Vec<&'static str> = Vec::new();
     for o in career.scouting.opinions.iter().filter(|o| o.player == p.id) {
         for t in &o.tags {
@@ -513,15 +498,7 @@ pub fn reports(world: &World, career: &Career) -> Vec<Row> {
 pub fn shortlist(world: &World, career: &Career) -> Vec<Row> {
     crate::model::squad_index::with(world, || {
         let ctx = recruit::EstimateCtx::new(world, career);
-        let club = career.club_id;
-        career
-            .market
-            .shortlist
-            .iter()
-            .filter_map(|&id| world.player(id))
-            .filter(|p| p.club_id != Some(club) && p.loan.as_ref().is_none_or(|l| l.parent_id != club))
-            .map(|p| row_with(world, career, p, &ctx))
-            .collect()
+        career.market.shortlist.iter().filter_map(|&id| world.player(id)).map(|p| row_with(world, career, p, &ctx)).collect()
     })
 }
 

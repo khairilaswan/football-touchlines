@@ -1,4 +1,4 @@
-//! Football Universe simulation core.
+//! Football Simworld simulation core.
 //!
 //! This crate has no UI code. The desktop app (Tauri) and the `fsw` command
 //! line tool both call into it.

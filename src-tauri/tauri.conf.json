@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Football Universe",
+  "productName": "Football Simworld",
   "version": "0.1.0",
-  "identifier": "com.kamifc.footballuniverse",
+  "identifier": "com.footballsimworld.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Football Universe",
+        "title": "Football Simworld",
         "width": 1280,
         "height": 800,
         "minWidth": 1024,

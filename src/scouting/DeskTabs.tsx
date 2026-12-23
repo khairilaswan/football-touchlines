@@ -57,8 +57,7 @@ export function MeetingTab({ canAct, onOpen, onChange }: { canAct: boolean; onOp
                     </span>
                     <p className="small">{it.pitch}</p>
                     <span className="small">
-                      Now <Stars half={it.row.current_stars} tip={it.row.by ? `${it.row.by}'s view` : undefined} /> Later{" "}
-                      <Stars half={it.row.potential_stars} tip={it.row.by ? `${it.row.by}'s view` : undefined} />
+                      Now <Stars half={it.row.current_stars} /> Later <Stars half={it.row.potential_stars} />
                     </span>{" "}
                     <TagChips tags={it.row.tags} />
                   </div>
@@ -250,7 +249,7 @@ export function ShortlistTab({ canAct, onOpen, onChange }: { canAct: boolean; on
   );
 }
 
-export function CompareDialog({ ids, onClose, onOpen }: { ids: Id[]; onClose: () => void; onOpen: (id: Id) => void }) {
+function CompareDialog({ ids, onClose, onOpen }: { ids: Id[]; onClose: () => void; onOpen: (id: Id) => void }) {
   const [rows, setRows] = useState<CompareRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -324,47 +323,28 @@ export function CompareDialog({ ids, onClose, onOpen }: { ids: Id[]; onClose: ()
                   </td>
                 ))}
               </tr>
-              {(() => {
-                const attrMaps = rows.map((r) => new Map(r.attributes.map(([k, v, sure]) => [k, [v, sure] as const])));
-                const keys: string[] = [];
-                const seen = new Set<string>();
-                for (const r of rows) {
-                  for (const [k] of r.attributes) {
-                    if (!seen.has(k)) {
-                      seen.add(k);
-                      keys.push(k);
-                    }
-                  }
-                }
-                return keys.map((name) => {
-                  const vals = attrMaps.map((m) => m.get(name)?.[0] ?? -1);
-                  const best = Math.max(...vals);
-                  return (
-                    <tr key={name}>
-                      <td>{name.charAt(0).toUpperCase() + name.slice(1).replace(/_/g, " ")}</td>
-                      {rows.map((r, ri) => {
-                        const hit = attrMaps[ri].get(name);
-                        if (!hit) {
-                          return (
-                            <td key={r.row.player.id} className="muted">
-                              –
-                            </td>
-                          );
-                        }
-                        const [v, sure] = hit;
-                        return (
-                          <td key={r.row.player.id} className={v === best && best >= 0 ? "best" : ""}>
-                            <span className="sc-cmp-bar">
-                              <span style={{ width: `${v}%` }} />
-                            </span>
-                            <span className={sure ? "" : "muted"}>{sure ? v : `~${v}`}</span>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                });
-              })()}
+              {rows[0]?.attributes.map(([name], ai) => {
+                const vals = rows.map((r) => r.attributes[ai]?.[1] ?? 0);
+                const best = Math.max(...vals);
+                return (
+                  <tr key={name}>
+                    <td>{name.charAt(0).toUpperCase() + name.slice(1).replace(/_/g, " ")}</td>
+                    {rows.map((r) => {
+                      const [, v, sure] = r.attributes[ai] ?? ["", 0, false];
+                      return (
+                        <td key={r.row.player.id} className={v === best ? "best" : ""}>
+                          <span className="sc-cmp-bar">
+                            <span style={{ width: `${v}%` }} />
+                          </span>
+                          <span className={sure ? "" : "muted"}>
+                            {sure ? v : `~${v}`}
+                          </span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           <p className="muted small">A ~ means the scouts are not sure yet: it is the middle of their range. The best value in each row is highlighted.</p>

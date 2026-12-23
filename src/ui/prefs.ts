@@ -304,11 +304,7 @@ export interface Prefs {
   pdsNumbers: boolean;
   /** Show each club player's daily schedule (training, personal activities, and travel timing) on their profile (off by default). */
   showNpcSchedule: boolean;
-  /** Colours for good and bad: "standard" or "red-green" (blues and oranges, safe for red-green colour blindness). */
-  colourVision: ColourVision;
 }
-
-export type ColourVision = "standard" | "red-green";
 
 export type MotionPref = "system" | "full" | "reduce";
 
@@ -406,7 +402,6 @@ export function sanitizePrefs(raw: Partial<Prefs>, fallback: Prefs): Prefs {
   if (!isDisplayMode(p.displayMode)) p.displayMode = fallback.displayMode;
   p.pdsNumbers = Boolean(p.pdsNumbers);
   p.showNpcSchedule = Boolean(p.showNpcSchedule);
-  if (p.colourVision !== "standard" && p.colourVision !== "red-green") p.colourVision = "standard";
   return p;
 }
 
@@ -440,7 +435,6 @@ export function loadPrefs(): Prefs {
     displayMode: "maximized",
     pdsNumbers: false,
     showNpcSchedule: false,
-    colourVision: "standard",
   };
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null;
@@ -467,7 +461,6 @@ export function applyPrefs(p: Prefs) {
   root.dataset.theme = p.theme;
   root.dataset.layout = resolveEffectiveLayout(p);
   root.dataset.tips = p.tips ? "on" : "off";
-  root.dataset.colourVision = p.colourVision;
   root.style.colorScheme =
     p.uiVersion === "v2" || p.uiVersion === "v3" || p.uiVersion === "v4"
       ? "dark"

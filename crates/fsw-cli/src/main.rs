@@ -1,4 +1,4 @@
-//! `fsw`: generate and inspect Football Universe worlds from the terminal.
+//! `fsw`: generate and inspect Football Simworld worlds from the terminal.
 //!
 //! Usage:
 //!   fsw generate [--seed N] [--out world.fsw] [--json world.json] [--pack DIR]

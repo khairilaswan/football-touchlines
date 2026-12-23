@@ -79,7 +79,7 @@ export default function WorldScreen({
     <div className="shell">
       <aside>
         <div className="brand">
-          <strong>Football Universe</strong>
+          <strong>Football Simworld</strong>
           <small className="muted">
             Seed {summary.seed} · {summary.start_date}
           </small>

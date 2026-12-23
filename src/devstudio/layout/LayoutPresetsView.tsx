@@ -79,7 +79,7 @@ export default function LayoutPresetsView({
       const preset: LayoutPreset = {
         format: 1,
         name: activePreset || layout.name || "Custom Layout",
-        description: "Exported from Football Universe Developer Studio.",
+        description: "Exported from Football Simworld Developer Studio.",
         author: "Developer",
         tags: ["custom"],
         saved: today ?? new Date().toISOString().slice(0, 10),

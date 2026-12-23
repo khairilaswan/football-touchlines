@@ -973,7 +973,7 @@ pub fn export_json(world: &World, name: &str) -> Result<String, String> {
 pub fn import_json(text: &str, pack: &Pack) -> Result<(World, Vec<String>), String> {
     let head: Value = serde_json::from_str(text).map_err(|e| format!("not a JSON file: {e}"))?;
     if head.get("format").and_then(Value::as_str) != Some(PACK_FORMAT) {
-        return Err("this is not a Football Universe world pack".into());
+        return Err("this is not a Football Simworld world pack".into());
     }
     let version = head.get("version").and_then(Value::as_u64).unwrap_or(0) as u32;
     if version == 0 || version > PACK_VERSION {

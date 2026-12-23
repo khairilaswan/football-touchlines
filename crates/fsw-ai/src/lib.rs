@@ -1,4 +1,4 @@
-//! Football Universe AI gateway.
+//! Football Simworld AI gateway.
 //!
 //! One interface for text models, local or online: the game asks for a
 //! completion and this crate routes it to the configured provider, with a

@@ -416,7 +416,7 @@ fn ft6_wait_squad_move_manager_card_and_tactical_discipline() {
     // 5. Player interest markers mark an external player as scouted immediately on assignment + shortlist.
     let ext_pid = world.players.iter().find(|pl| pl.club_id.is_some() && pl.club_id != Some(club)).unwrap().id;
     let _ = fsw_core::career::market::scout(&world, &mut career, ext_pid);
-    fsw_core::career::market::toggle_shortlist(&world, &mut career, ext_pid).unwrap();
+    fsw_core::career::market::toggle_shortlist(&mut career, ext_pid);
     let markers = fsw_core::career::view::player_interest_markers(&world, &career);
     assert!(markers.scouted.contains(&ext_pid), "assigned scout target should appear in scouted markers immediately");
     assert!(markers.shortlisted.contains(&ext_pid), "shortlisted external player should appear in markers");

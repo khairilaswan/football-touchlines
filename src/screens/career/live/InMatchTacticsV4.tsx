@@ -1153,7 +1153,12 @@ export default function InMatchTacticsV4({
                     const activeRoleId = pitchPhase === "oop" ? (pl?.oop_role ?? pl?.role) : pl?.role;
                     const rEntry = activeRoleId ? catalogue.roles.find((r) => r.role === activeRoleId) : undefined;
                     const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
-                    const duty = computeV4Duty(activeRoleId, s.position);
+                    const duty = computeV4Duty(activeRoleId, s.position, {
+                      plan: pl,
+                      phase: pitchPhase,
+                      roleEntry: rEntry,
+                      mentality: instr.mentality,
+                    });
                     const fit = slotFits[idx];
                     const isMismatch = !!lp && fit.tier === "mismatch";
                     const incomingId = pid != null ? queuedByOff.get(pid) : undefined;
@@ -1251,7 +1256,11 @@ export default function InMatchTacticsV4({
                             type="button"
                             className={`v4t-role-btn ${hasRoleEdit ? "is-edited" : ""}`}
                             disabled={!lp}
-                            aria-label={`${displayShort} role ${rCode} ${duty.full}`}
+                            aria-label={
+                              duty.showBadge
+                                ? `${displayShort} role ${rCode} ${duty.full}`
+                                : `${displayShort} role ${rCode}`
+                            }
                             onClick={(e) => {
                               e.stopPropagation();
                               if (draggingRef.current) return;
@@ -1259,7 +1268,9 @@ export default function InMatchTacticsV4({
                             }}
                           >
                             <span className="v4t-role-code">{rCode}</span>
-                            <span className={`v4t-duty-chip d-${duty.tone}`}>{duty.code}</span>
+                            {duty.showBadge && (
+                              <span className={`v4t-duty-chip d-${duty.tone}`}>{duty.code}</span>
+                            )}
                           </button>
                           <button
                             type="button"
@@ -1430,7 +1441,12 @@ export default function InMatchTacticsV4({
                   const activeRoleId = pitchPhase === "oop" ? (pl.oop_role ?? pl.role) : pl.role;
                   const rEntry = catalogue.roles.find((r) => r.role === activeRoleId);
                   const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
-                  const duty = computeV4Duty(activeRoleId, s.position);
+                  const duty = computeV4Duty(activeRoleId, s.position, {
+                    plan: pl,
+                    phase: pitchPhase,
+                    roleEntry: rEntry,
+                    mentality: instr.mentality,
+                  });
                   const bl = bodyLanguage(lp);
                   const incomingId = queuedByOff.get(lp.id);
                   const isSelected = pickOff === lp.id;
@@ -1471,7 +1487,11 @@ export default function InMatchTacticsV4({
                             title={`Edit ${name(lp.id)} role & player instructions`}
                           >
                             <span>{rCode}</span>
-                            <span className={`v4t-duty-mini d-${duty.tone}`}>{duty.code}</span>
+                            {duty.showBadge && (
+                              <span className={`v4t-duty-mini d-${duty.tone}`} title={duty.full}>
+                                {duty.code}
+                              </span>
+                            )}
                           </button>
                         </div>
                       </td>

@@ -191,7 +191,7 @@ button.v4-ov-row:hover {
 .v4-ov-pill.tone-volt,
 .v4-ov-pill.tone-good {
   background: rgba(52, 211, 153, 0.18);
-  color: var(--cv-4ade80, #4ade80);
+  color: #4ade80;
 }
 
 .v4-ov-pill.tone-cyan {
@@ -478,7 +478,7 @@ button.v4-ov-row:hover {
 }
 
 .v4-ov-pitch-flag.tone-bad {
-  background: var(--cv-ef4444, #ef4444);
+  background: #ef4444;
 }
 
 .v4-ov-pitch-flag.tone-warn {

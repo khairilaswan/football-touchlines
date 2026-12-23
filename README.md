@@ -1,4 +1,4 @@
-# Football Universe
+# Football Simworld
 
 An original football world simulation for the desktop. You live one career inside a generated
 English football pyramid, as an owner or a manager first, with more roles to come.

@@ -1,6 +1,6 @@
 [package]
 name = "fsw-core"
-description = "Football Universe simulation core: world model, generator and save format"
+description = "Football Simworld simulation core: world model, generator and save format"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

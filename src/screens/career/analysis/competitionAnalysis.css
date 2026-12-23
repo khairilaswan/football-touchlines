@@ -23,7 +23,7 @@
   --ca-rule: #1b1038;
   --ca-pill-bg: #f1f0f5;
   --ca-pill-border: #d8d5e3;
-  --ca-pos: var(--cv-15803d, #15803d);
+  --ca-pos: #15803d;
   --ca-neg: #be123c;
   --ca-shadow: 0 12px 32px rgba(20, 12, 46, 0.14);
   --ca-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
@@ -60,7 +60,7 @@
   --ca-rule: color-mix(in srgb, var(--text) 45%, var(--border));
   --ca-pill-bg: var(--surface-2);
   --ca-pill-border: var(--border);
-  --ca-pos: var(--cv-4ade80, #4ade80);
+  --ca-pos: #4ade80;
   --ca-neg: #fb7185;
   --ca-shadow: 0 16px 38px rgba(0, 0, 0, 0.48);
 }

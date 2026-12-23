@@ -146,7 +146,7 @@
   padding: 2px 7px;
   border-radius: 4px;
   background: rgba(190, 242, 100, 0.16);
-  color: var(--cv-d9f99d, #d9f99d);
+  color: #d9f99d;
   border: 1px solid rgba(190, 242, 100, 0.32);
 }
 
@@ -435,11 +435,11 @@
 }
 
 .tone-pos {
-  color: var(--cv-86efac, #86efac);
+  color: #86efac;
 }
 
 .tone-neg {
-  color: var(--cv-fca5a5, #fca5a5);
+  color: #fca5a5;
 }
 
 .yc-trial-note {
@@ -469,7 +469,7 @@
 }
 
 .yc-form i.is-w {
-  background: var(--cv-4ade80, #4ade80);
+  background: #4ade80;
 }
 
 .yc-form i.is-d {
@@ -477,7 +477,7 @@
 }
 
 .yc-form i.is-l {
-  background: var(--cv-f87171, #f87171);
+  background: #f87171;
 }
 
 /* Fixtures */

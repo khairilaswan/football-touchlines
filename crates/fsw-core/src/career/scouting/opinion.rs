@@ -88,7 +88,7 @@ pub fn form(world: &World, career: &mut Career, scout: Option<Id>, p: &Player, i
     let rec = recommend(world, career, p, ability, potential);
     let conf = confidence(world, career, s, p, in_person);
     let by = s.map(|s| s.person.full_name()).unwrap_or_else(|| "Scouting network".into());
-    let note = note_for(world, p, rec, ability, potential, lvl, in_person, k);
+    let note = note_for(world, p, rec, ability, potential, lvl, in_person);
     let mut tags = tags.to_vec();
     if in_person && !tags.contains(&Tag::InPerson) {
         tags.push(Tag::InPerson);
@@ -144,7 +144,7 @@ pub(crate) fn file(career: &mut Career, mut o: Opinion) {
     }
 }
 
-fn note_for(world: &World, p: &Player, rec: Rec, ability: f64, potential: f64, lvl: f64, in_person: bool, knowledge: f64) -> String {
+fn note_for(world: &World, p: &Player, rec: Rec, ability: f64, potential: f64, lvl: f64, in_person: bool) -> String {
     let first = &p.person.first_name;
     let age = world.age(&p.person);
     let seen = if in_person { "Saw him live. " } else { "" };
@@ -157,15 +157,11 @@ fn note_for(world: &World, p: &Player, rec: Rec, ability: f64, potential: f64, l
         Rec::Monitor => format!("{first} is one for the future. Keep an eye on him."),
         Rec::Avoid => format!("{first} isn't at our level. I wouldn't spend the money."),
     };
-    let curve_hint = if knowledge >= f64::from(recruit::POTENTIAL_SHOWS()) {
-        match p.hidden.development_curve.effective(p.id) {
-            crate::model::DevelopmentCurve::EarlyBloomer if age <= 24 => " Looks mature already and may be close to his ceiling.",
-            crate::model::DevelopmentCurve::LateBloomer if age <= 25 => " Raw in spells, but his best years may still be ahead of him.",
-            crate::model::DevelopmentCurve::Longevity if age >= 24 => " Keeps himself in great shape — looks built to last well into his thirties.",
-            _ => "",
-        }
-    } else {
-        ""
+    let curve_hint = match p.hidden.development_curve.effective(p.id) {
+        crate::model::DevelopmentCurve::EarlyBloomer if age <= 24 => " Looks mature already and may be close to his ceiling.",
+        crate::model::DevelopmentCurve::LateBloomer if age <= 25 => " Raw in spells, but his best years may still be ahead of him.",
+        crate::model::DevelopmentCurve::Longevity if age >= 24 => " Keeps himself in great shape — looks built to last well into his thirties.",
+        _ => "",
     };
     format!("{seen}{line}{curve_hint}")
 }

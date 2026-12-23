@@ -308,7 +308,7 @@
 }
 
 .v4t-meter-head strong.tone-low {
-  color: var(--cv-34d399, #34d399);
+  color: #34d399;
 }
 
 .v4t-meter-head strong.tone-mid {
@@ -334,11 +334,11 @@
 }
 
 .v4t-meter-fill.is-fam {
-  background: linear-gradient(90deg, var(--cv-10b981, #10b981), var(--cv-34d399, #34d399));
+  background: linear-gradient(90deg, #10b981, #34d399);
 }
 
 .v4t-meter-fill.is-int-low {
-  background: var(--cv-34d399, #34d399);
+  background: #34d399;
 }
 
 .v4t-meter-fill.is-int-mid {
@@ -346,7 +346,7 @@
 }
 
 .v4t-meter-fill.is-int-high {
-  background: var(--cv-f43f5e, #f43f5e);
+  background: #f43f5e;
 }
 
 .v4t-status-btn {
@@ -1104,7 +1104,7 @@
 }
 
 .v4t-fit-badge.tier-natural {
-  color: var(--cv-34d399, #34d399);
+  color: #34d399;
   border-color: rgba(52, 211, 153, 0.55);
 }
 
@@ -1217,6 +1217,21 @@
   color: #fde68a;
 }
 
+.v4t-duty-chip.d-au {
+  background: rgba(168, 85, 247, 0.28);
+  color: #d8b4fe;
+}
+
+.v4t-duty-chip.d-st {
+  background: rgba(244, 63, 94, 0.28);
+  color: #fda4af;
+}
+
+.v4t-duty-chip.d-co {
+  background: rgba(20, 184, 166, 0.28);
+  color: #5eead4;
+}
+
 .v4t-name-btn {
   padding: 3px 6px;
   font-size: 11px;
@@ -1247,6 +1262,35 @@
   font-size: 11px;
   color: var(--muted, #9aa7c0);
   flex-wrap: wrap;
+}
+
+.v4t-duty-balance {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.v4t-duty-bal-tag {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.v4t-duty-balance.tone-good .v4t-duty-bal-tag {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.v4t-duty-balance.tone-mid .v4t-duty-bal-tag {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
+.v4t-duty-balance.tone-warn .v4t-duty-bal-tag {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
 }
 
 @media (min-width: 1121px) and (max-height: 860px) {
@@ -1703,16 +1747,34 @@
   font-weight: 800;
 }
 
-.v4t-sq-role-btn small.d-at {
+.v4t-sq-role-btn small.d-at,
+.v4t-duty-mini.d-at {
   color: #6ee7b7;
 }
 
-.v4t-sq-role-btn small.d-su {
+.v4t-sq-role-btn small.d-su,
+.v4t-duty-mini.d-su {
   color: #7dd3fc;
 }
 
-.v4t-sq-role-btn small.d-de {
+.v4t-sq-role-btn small.d-de,
+.v4t-duty-mini.d-de {
   color: #fde68a;
+}
+
+.v4t-sq-role-btn small.d-au,
+.v4t-duty-mini.d-au {
+  color: #d8b4fe;
+}
+
+.v4t-sq-role-btn small.d-st,
+.v4t-duty-mini.d-st {
+  color: #fda4af;
+}
+
+.v4t-sq-role-btn small.d-co,
+.v4t-duty-mini.d-co {
+  color: #5eead4;
 }
 
 .v4t-fit-num {
@@ -1721,7 +1783,7 @@
 }
 
 .v4t-fit-num.tier-natural {
-  color: var(--cv-34d399, #34d399);
+  color: #34d399;
 }
 
 .v4t-fit-num.tier-accomplished {
@@ -1783,7 +1845,7 @@
 }
 
 .v4t-con-cell.tone-good {
-  color: var(--cv-34d399, #34d399);
+  color: #34d399;
 }
 
 .v4t-con-cell.tone-mid {

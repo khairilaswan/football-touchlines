@@ -1,5 +1,5 @@
 /**
- * Smart table-header sorting engine used globally across Football Universe.
+ * Smart table-header sorting engine used globally across Football Simworld.
  *
  * Parses domain values cleanly (numbers, currency £52.0M / £40k, percentages,
  * signed deltas +12 / -3, ISO & short calendar dates, football positions,

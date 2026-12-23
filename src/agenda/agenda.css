@@ -15,7 +15,7 @@
 .where-clock { font-variant-numeric: tabular-nums; font-weight: 600; padding: 0 6px; border-radius: 6px; background: var(--surface-2); }
 .away-town { color: var(--accent); font-weight: 600; }
 .step-note { position: fixed; right: 18px; bottom: 108px; z-index: 60; max-width: 380px; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; padding: 10px 12px; box-shadow: 0 8px 24px #0004; display: flex; gap: 10px; align-items: flex-start; }
-.step-note.is-warn { border-color: color-mix(in srgb, #f59e0b 55%, var(--border)); border-left-color: var(--cv-ef4444, #ef4444); background: color-mix(in srgb, var(--cv-ef4444, #ef4444) 10%, var(--surface)); }
+.step-note.is-warn { border-color: color-mix(in srgb, #f59e0b 55%, var(--border)); border-left-color: #ef4444; background: color-mix(in srgb, #ef4444 10%, var(--surface)); }
 .step-note.is-vip { max-width: 420px; border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
 .step-note.is-vip.is-stacked { bottom: 190px; }
 .step-note-vip-kicker { font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
@@ -101,7 +101,7 @@ ul.here-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(56
 .ph-day-head.is-focused { box-shadow: inset 0 -2px 0 var(--accent); }
 .ph-match-tag { font-size: 10px; color: #f59e0b; font-weight: 700; }
 .ph-md-tag, .planner-day-md { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent); }
-.ph-md-tag.is-rest, .planner-day-md.is-rest { background: color-mix(in srgb, var(--good, var(--cv-22c55e, #22c55e)) 16%, transparent); color: var(--good, var(--cv-22c55e, #22c55e)); border-color: color-mix(in srgb, var(--good, var(--cv-22c55e, #22c55e)) 35%, transparent); }
+.ph-md-tag.is-rest, .planner-day-md.is-rest { background: color-mix(in srgb, var(--good, #22c55e) 16%, transparent); color: var(--good, #22c55e); border-color: color-mix(in srgb, var(--good, #22c55e) 35%, transparent); }
 .ph-time-cell { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); padding: 6px 6px 0 2px; text-align: right; }
 .ph-cell { min-height: 36px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 3px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .ph-cell.is-match-win { background: rgba(245, 158, 11, 0.08); border-color: rgba(245, 158, 11, 0.25); }
@@ -113,7 +113,7 @@ ul.here-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(56
 .ph-cell .planner-chip { padding: 3px 5px; gap: 4px; }
 .planner-chip-tag.is-squad, .ph-squad-tag { font-size: 9px; font-weight: 700; padding: 1px 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); color: var(--muted); flex: none; letter-spacing: 0.02em; }
 .ph-asst-cover { display: block; font-size: 10px; line-height: 1.25; color: var(--accent, #38bdf8); padding: 1px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ph-rest-day-chip { display: flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 5px; border: 1px dashed color-mix(in srgb, var(--good, var(--cv-22c55e, #22c55e)) 45%, var(--border)); background: color-mix(in srgb, var(--good, var(--cv-22c55e, #22c55e)) 10%, transparent); color: var(--good, var(--cv-22c55e, #22c55e)); font-size: 11px; font-weight: 600; }
+.ph-rest-day-chip { display: flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 5px; border: 1px dashed color-mix(in srgb, var(--good, #22c55e) 45%, var(--border)); background: color-mix(in srgb, var(--good, #22c55e) 10%, transparent); color: var(--good, #22c55e); font-size: 11px; font-weight: 600; }
 
 table.routines { width: 100%; border-collapse: collapse; }
 table.routines th, table.routines td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
@@ -154,21 +154,21 @@ button.event-pill { cursor: pointer; }
 .event-pill.ongoing { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .event-pill.match-pill.is-prematch { border-color: color-mix(in srgb, #f59e0b 65%, var(--border)); background: color-mix(in srgb, #f59e0b 12%, var(--surface)); }
 .event-pill.match-pill.is-late,
-.event-pill.match-pill.is-absent { border-color: color-mix(in srgb, var(--cv-ef4444, #ef4444) 75%, var(--border)); background: color-mix(in srgb, var(--cv-ef4444, #ef4444) 16%, var(--surface)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--cv-ef4444, #ef4444) 35%, transparent); }
+.event-pill.match-pill.is-absent { border-color: color-mix(in srgb, #ef4444 75%, var(--border)); background: color-mix(in srgb, #ef4444 16%, var(--surface)); box-shadow: 0 0 0 1px color-mix(in srgb, #ef4444 35%, transparent); }
 .event-pill.match-pill.is-late .event-kicker,
-.event-pill.match-pill.is-absent .event-kicker { color: var(--cv-fca5a5, #fca5a5); font-weight: 700; }
+.event-pill.match-pill.is-absent .event-kicker { color: #fca5a5; font-weight: 700; }
 .event-pill.match-pill.is-prematch .event-kicker { color: #fbbf24; font-weight: 700; }
 .event-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--negative); animation: event-pulse 1.4s ease-in-out infinite; }
 .event-dot.is-prematch { background: #f59e0b; }
 .event-dot.is-late,
-.event-dot.is-absent { background: var(--cv-ef4444, #ef4444); }
+.event-dot.is-absent { background: #ef4444; }
 @keyframes event-pulse { 50% { opacity: 0.35; } }
 
 .where-match-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, #f59e0b 55%, var(--border)); background: color-mix(in srgb, #f59e0b 12%, var(--surface-2)); margin: 4px 0; }
 .where-match-alert.is-late,
-.where-match-alert.is-absent { border-color: color-mix(in srgb, var(--cv-ef4444, #ef4444) 65%, var(--border)); background: color-mix(in srgb, var(--cv-ef4444, #ef4444) 14%, var(--surface-2)); }
+.where-match-alert.is-absent { border-color: color-mix(in srgb, #ef4444 65%, var(--border)); background: color-mix(in srgb, #ef4444 14%, var(--surface-2)); }
 .matchday-risk-box { padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, #f59e0b 60%, var(--border)); border-left: 3px solid #f59e0b; background: color-mix(in srgb, #f59e0b 12%, var(--surface-2)); margin-bottom: 10px; }
-.matchday-risk-box.is-absent { border-color: color-mix(in srgb, var(--cv-ef4444, #ef4444) 65%, var(--border)); border-left-color: var(--cv-ef4444, #ef4444); background: color-mix(in srgb, var(--cv-ef4444, #ef4444) 14%, var(--surface-2)); }
+.matchday-risk-box.is-absent { border-color: color-mix(in srgb, #ef4444 65%, var(--border)); border-left-color: #ef4444; background: color-mix(in srgb, #ef4444 14%, var(--surface-2)); }
 .matchday-risk-box p { margin: 0; line-height: 1.45; }
 .schedule-risk-more { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 2px; opacity: 0.92; }
 
@@ -717,9 +717,9 @@ button.event-pill { cursor: pointer; }
 }
 
 .md-tag.is-rest {
-  background: color-mix(in srgb, var(--good, var(--cv-22c55e, #22c55e)) 18%, transparent);
-  color: var(--good, var(--cv-22c55e, #22c55e));
-  border-color: color-mix(in srgb, var(--good, var(--cv-22c55e, #22c55e)) 40%, transparent);
+  background: color-mix(in srgb, var(--good, #22c55e) 18%, transparent);
+  color: var(--good, #22c55e);
+  border-color: color-mix(in srgb, var(--good, #22c55e) 40%, transparent);
 }
 
 .cal-day.rest-day {
@@ -788,7 +788,7 @@ button.event-pill { cursor: pointer; }
 }
 
 .v4-strip-headline .presence-status.is-ok {
-  color: var(--good, var(--cv-22c55e, #22c55e));
+  color: var(--good, #22c55e);
 }
 
 .v4-strip-headline .presence-status.is-excused {
@@ -992,8 +992,8 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-heavy-stack {
 }
 
 table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-late-night {
-  border-color: color-mix(in srgb, var(--negative, var(--cv-ef4444, #ef4444)) 70%, var(--warn, #f59e0b));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--negative, var(--cv-ef4444, #ef4444)) 35%, transparent);
+  border-color: color-mix(in srgb, var(--negative, #ef4444) 70%, var(--warn, #f59e0b));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--negative, #ef4444) 35%, transparent);
 }
 
 table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-extra-rest {
@@ -1005,7 +1005,7 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-asst-tweak {
 }
 
 table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-mgr-override {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good, var(--cv-22c55e, #22c55e)) 55%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good, #22c55e) 55%, transparent);
 }
 
 table.plan-grid.hourly-grid tbody tr td.hourly-cell.has-conflict-excused {
@@ -1013,7 +1013,7 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.has-conflict-excused {
 }
 
 table.plan-grid.hourly-grid tbody tr td.hourly-cell.has-conflict-unexcused {
-  border-color: color-mix(in srgb, var(--negative, var(--cv-ef4444, #ef4444)) 65%, var(--border));
+  border-color: color-mix(in srgb, var(--negative, #ef4444) 65%, var(--border));
 }
 
 table.plan-grid.hourly-grid td.hourly-cell select {
@@ -1086,7 +1086,7 @@ table.plan-grid.hourly-grid td.hourly-cell select {
 }
 
 .hourly-late-note {
-  color: var(--negative, var(--cv-ef4444, #ef4444));
+  color: var(--negative, #ef4444);
   font-weight: 700;
 }
 
@@ -1096,7 +1096,7 @@ table.plan-grid.hourly-grid td.hourly-cell select {
 }
 
 .hourly-override-note {
-  color: var(--good, var(--cv-22c55e, #22c55e));
+  color: var(--good, #22c55e);
   font-weight: 700;
 }
 
@@ -1115,7 +1115,7 @@ table.plan-grid.hourly-grid td.hourly-cell select {
 }
 
 .hourly-conflict-note.unexcused {
-  color: var(--negative, var(--cv-ef4444, #ef4444));
+  color: var(--negative, #ef4444);
   font-weight: 600;
 }
 
@@ -1141,7 +1141,7 @@ table.plan-grid.hourly-grid td.hourly-cell select {
 }
 
 .cal-conflict-note.unexcused {
-  color: var(--negative, var(--cv-ef4444, #ef4444));
+  color: var(--negative, #ef4444);
   font-weight: 600;
 }
 
@@ -1466,7 +1466,7 @@ table.plan-grid.hourly-grid.season-hourly-grid tr.band-divider td.band-sticky-la
 }
 
 .day-venue-line.v-home {
-  color: var(--cv-34d399, #34d399);
+  color: #34d399;
 }
 
 .ph-venue-tag {
@@ -1766,7 +1766,7 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-match-cell {
 }
 
 .npc-schedule-row.k-training {
-  border-left-color: var(--cv-22c55e, #22c55e);
+  border-left-color: #22c55e;
 }
 
 .npc-schedule-row.k-personal {
@@ -1846,7 +1846,7 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-match-cell {
 
 .npc-ok-badge {
   font-size: 11px;
-  color: var(--cv-4ade80, #4ade80);
+  color: #4ade80;
 }
 
 .npc-clash-badge {
@@ -1863,7 +1863,7 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-match-cell {
 
 .npc-clash-badge.is-excused {
   background: rgba(34, 197, 94, 0.18);
-  color: var(--cv-4ade80, #4ade80);
+  color: #4ade80;
 }
 
 .npc-clash-badge.is-cancelled {
@@ -1964,7 +1964,7 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-match-cell {
 .ph-ctx-item.is-primary {
   background: rgba(163, 230, 53, 0.14);
   border-color: rgba(163, 230, 53, 0.34);
-  color: var(--cv-d9f99d, #d9f99d);
+  color: #d9f99d;
   font-weight: 700;
 }
 
@@ -2752,7 +2752,7 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-match-cell {
 }
 
 .mtb-flag.is-urgent {
-  color: var(--negative, var(--cv-ef4444, #ef4444));
+  color: var(--negative, #ef4444);
 }
 
 .mtb-flag.is-special {
@@ -2798,7 +2798,7 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-match-cell {
 }
 
 .mtb-cat.is-squad {
-  color: var(--cv-34d399, #34d399);
+  color: #34d399;
 }
 
 .mtb-cat.is-board {
@@ -2816,12 +2816,12 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-match-cell {
 }
 
 .mtb-status.is-done {
-  color: var(--positive, var(--cv-34d399, #34d399));
+  color: var(--positive, #34d399);
 }
 
 .mtb-status.is-missed,
 .mtb-status.is-cancelled {
-  color: var(--negative, var(--cv-ef4444, #ef4444));
+  color: var(--negative, #ef4444);
 }
 
 .mtb-detail {

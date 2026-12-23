@@ -100,7 +100,7 @@
 }
 
 .perf-tabs button.active {
-  background: var(--accent, var(--cv-22c55e, #22c55e));
+  background: var(--accent, #22c55e);
   color: var(--accent-text, #07120c);
 }
 
@@ -199,12 +199,12 @@
 }
 
 .perf-hot {
-  color: var(--cv-ef4444, #ef4444);
+  color: #ef4444;
   font-weight: 700;
 }
 
 .perf-ok {
-  color: var(--cv-22c55e, #22c55e);
+  color: #22c55e;
 }
 
 .perf-section-head {

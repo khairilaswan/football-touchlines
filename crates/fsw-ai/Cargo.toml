@@ -1,6 +1,6 @@
 [package]
 name = "fsw-ai"
-description = "Football Universe AI gateway: local and API language models with a cache, a budget and a fallback"
+description = "Football Simworld AI gateway: local and API language models with a cache, a budget and a fallback"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

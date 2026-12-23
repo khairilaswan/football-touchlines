@@ -1548,8 +1548,6 @@ pub struct PlayerProfile {
     pub scout_ready: Option<Date>,
     /// True once the club has a completed scout report/opinion on this player.
     pub has_scout_report: bool,
-    /// True if this non-own player is on the user's recruitment shortlist.
-    pub shortlisted: bool,
     /// Recent per-attribute training trend (-2..=+2) for FM-style progress arrows.
     pub training_deltas: std::collections::BTreeMap<&'static str, i8>,
     /// Youth international caps earned in U17/U19/Spring tournaments.
@@ -1735,7 +1733,6 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         hidden_known,
         scout_ready,
         has_scout_report,
-        shortlisted: !own && career.market.shortlist.contains(&player_id),
         training_deltas,
         youth_caps: career.extra.develop.youth_caps.get(&player_id).copied().unwrap_or(0),
         awards_won: {

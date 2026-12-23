@@ -129,7 +129,7 @@ test("measureSync, ring buffer caps, reset, and Markdown report generation", () 
     recent_slow: [{ name: "autosave.clone", duration_ms: 85.4, wait_ms: 2.1, detail: "Autosave", age_ms: 300 }],
   };
   const report = formatPerfReport(snap, rust);
-  assert.match(report, /Football Universe Timing Report/);
+  assert.match(report, /Football Simworld Timing Report/);
   assert.match(report, /names\.makeIndex/);
   assert.match(report, /lock\.with_career\.wait/);
   assert.match(report, /autosave\.clone: 85\.4ms \(lock wait 2\.1ms\) \[Autosave\]/);

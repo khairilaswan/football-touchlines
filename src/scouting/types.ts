@@ -8,15 +8,6 @@ export type Philosophy = "balanced" | "data" | "eye" | "youth" | "bargain";
 export type Watcher = { who: "me" } | { who: "scout"; id: Id } | { who: "together"; id: Id };
 export type SimilarMode = "any" | "cheaper" | "younger";
 
-export interface DecoyCandidate {
-  id: Id;
-  name: string;
-  position: Position;
-  age: number;
-  club: string;
-  value: number;
-}
-
 export interface Tournament {
   key: string;
   nation: string | null;

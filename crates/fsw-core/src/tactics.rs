@@ -29,8 +29,8 @@ pub use custom::{CustomRole, CustomRun, RoleTweaks, RunWhen};
 pub use orders::PlayerOrder;
 pub use phases::{AttackPhase, PhasePlans, PhaseSetup};
 pub use roles::{
-    AttackSpace, Behaviour, CrossFrom, CrossTarget, DefMovement, DribbleDirection, Duty, Lean, MoveZone, Movement, Phase, PlayerInstructions, Role, RoleInfo,
-    SlotPlan,
+    AttackSpace, Behaviour, CrossFrom, CrossTarget, DefMovement, DribbleDirection, Duty, IpDuty, Lean, MoveZone, Movement, OopDuty, Phase, PlayerInstructions,
+    Role, RoleInfo, SlotPlan,
 };
 pub use setpieces::{Delivery, FreeKickChoice, Job, MarkJob, Marking, Routine, RoutineKind, SetPieceTakers, SetPieces, Task, ThrowStyle};
 pub use styles::{Preset, Style};
