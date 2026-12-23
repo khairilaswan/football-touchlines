@@ -1809,7 +1809,7 @@ fn scouting(world: &mut World, career: &mut Career) {
     let club = career.club_id;
     let busy: Vec<Id> = career.recruit.assignments.iter().map(|a| a.scout_id).collect();
     let idle: Vec<(Id, String)> =
-        world.club_staff(club).filter(|s| s.role.base() == StaffRole::Scout && !busy.contains(&s.id)).map(|s| (s.id, s.person.full_name())).collect();
+        world.club_staff(club).filter(|s| super::scouting::people::is_scout(s) && !busy.contains(&s.id)).map(|s| (s.id, s.person.full_name())).collect();
     if idle.is_empty() {
         return;
     }

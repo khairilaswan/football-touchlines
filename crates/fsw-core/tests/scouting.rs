@@ -460,3 +460,98 @@ fn releasing_a_scout_cancels_pending_watches() {
     recruit::release_staff(&mut world, &mut c, sid).unwrap();
     assert!(!c.scouting.watches.iter().any(|w| matches!(w.watcher, Watcher::Scout { id } if id == sid)));
 }
+
+#[test]
+fn loan_manager_is_not_an_assignable_scout() {
+    let (_, mut world, mut c, club) = setup();
+    let lm_id = world.staff.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+    let mut lm = world.club_staff(club).next().unwrap().clone();
+    lm.id = lm_id;
+    lm.role = StaffRole::LoanManager;
+    lm.club_id = Some(club);
+    world.staff.push(lm);
+
+    assert!(!scouting::people::is_scout(world.staff.iter().find(|s| s.id == lm_id).unwrap()));
+    assert!(!recruit::view(&world, &c).scouts.iter().any(|s| s.id == lm_id));
+    assert!(!view::scouts(&world, &c).iter().any(|s| s.profile.id == lm_id));
+    let brief = Brief { position: None, min_age: None, max_age: None, max_value: None, max_wage: None, target: Target::Any };
+    assert!(recruit::assign_days(&world, &mut c, lm_id, Focus::FreeAgents, brief, Some(30)).is_err());
+}
+
+#[test]
+fn paused_abroad_stuck_and_match_scouts_are_not_billed_travel() {
+    let (_, mut world, mut c, club) = setup();
+    network::ensure(&world, &mut c);
+    let scout_ids = scouts(&world, club);
+    assert!(!scout_ids.is_empty());
+    let home = world.club(club).unwrap().nation.clone();
+    let foreign = world.nations.iter().find(|n| n.code != home).unwrap().code.clone();
+    let brief = Brief { position: None, min_age: None, max_age: None, max_value: None, max_wage: None, target: Target::Any };
+
+    // Exhaust the scouting budget so abroad_allowed == false.
+    c.scouting.budget.spent = c.scouting.budget.total;
+    assert!(!network::abroad_allowed(&c));
+
+    // Move to a Monday so weekly() runs.
+    c.date = c.date.next_weekday(0);
+
+    // 1. Abroad scout paused by budget exhaustion costs £0.
+    recruit::assign_days(&world, &mut c, scout_ids[0], Focus::Nation { code: foreign }, brief.clone(), Some(30)).unwrap();
+    let spent_before = c.scouting.budget.spent;
+    scouting::work::daily(&mut world, &mut c);
+    assert_eq!(c.scouting.budget.spent, spent_before, "paused abroad scout must not be billed travel");
+
+    // 2. Stuck home scout costs £0.
+    let top = world.competitions.iter().find(|x| x.tier == Some(1)).unwrap().id;
+    recruit::assign_days(&world, &mut c, scout_ids[0], Focus::Competition { id: top }, brief.clone(), Some(30)).unwrap();
+    c.scouting.stuck.insert(scout_ids[0], c.date.add_days(5));
+    scouting::work::daily(&mut world, &mut c);
+    assert_eq!(c.scouting.budget.spent, spent_before, "stuck scout must not be billed travel");
+    c.scouting.stuck.clear();
+
+    // 3. One-off Focus::Match assignment costs £0 on weekly travel.
+    if let Some(fix) = c.season.fixtures.iter().find(|f| f.result.is_none() && f.date > c.date && f.home != club && f.away != club) {
+        let fid = fix.id;
+        recruit::assign_days(&world, &mut c, scout_ids[0], Focus::Match { fixture: fid }, brief, None).unwrap();
+        scouting::work::daily(&mut world, &mut c);
+        assert_eq!(c.scouting.budget.spent, spent_before, "one-off match assignment must not be billed weekly travel");
+    }
+}
+
+#[test]
+fn focuses_require_scouts_and_monthly_schools_pause_when_budget_empty() {
+    let (_, mut world, mut c, club) = setup();
+    network::ensure(&world, &mut c);
+
+    // Fire all scouts at the club.
+    for s in world.staff.iter_mut().filter(|s| s.club_id == Some(club) && scouting::people::is_scout(s)) {
+        s.club_id = None;
+    }
+    let focus: work::FocusInput = serde_json::from_value(serde_json::json!({
+        "name": "Any striker", "position": "ST", "min_age": null, "max_age": 30, "max_fee": null,
+        "max_wage": null, "min_now": null, "min_later": null, "nation": null, "foot": null
+    }))
+    .unwrap();
+    work::save_focus(&world, &mut c, focus).unwrap();
+    let known_before = c.recruit.knowledge.len();
+    work::run_focuses(&world, &mut c);
+    assert_eq!(c.recruit.knowledge.len(), known_before, "focuses must not discover players with 0 scouts");
+
+    // Exhaust scouting budget and tick 1st of the month with schools level 2: must pause without going negative.
+    network::set_schools(&mut c, 2).unwrap();
+    c.scouting.budget.spent = c.scouting.budget.total;
+    c.date = fsw_core::date::Date::new(c.date.year, c.date.month, 1);
+    let spent_before = c.scouting.budget.spent;
+    scouting::work::daily(&mut world, &mut c);
+    assert_eq!(c.scouting.budget.spent, spent_before, "schools network must pause instead of driving budget negative");
+    assert_eq!(c.scouting.schools.season_points, 0, "paused month must not grant schools funding points");
+
+    // Non-trading seat cannot call trust or unignore.
+    let target = world.players.iter().find(|p| p.club_id.is_some_and(|x| x != club)).unwrap().id;
+    c.scouting.ignored.push(target);
+    c.seat.manager = false;
+    c.seat.director = false;
+    work::unignore(&mut c, target);
+    assert!(c.scouting.ignored.contains(&target), "non-trading seat cannot unignore");
+    assert!(scouting::opinion::trust(&mut c, target, 1).is_err(), "non-trading seat cannot trust");
+}
