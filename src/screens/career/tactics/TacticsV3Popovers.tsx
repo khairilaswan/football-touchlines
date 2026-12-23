@@ -424,109 +424,173 @@ export function RolePopoverV3({
           </div>
         </div>
 
-        {/* Role List with Inline FM-Style Duty Selector */}
-        <div className="v3t-role-list" onMouseLeave={() => setHovered(null)}>
-          {validRoles.map((r) => {
-            const selected = r.role === currentRoleId;
-            const isHoveredRow = hovered?.role === r.role;
-            const showDuties = selected || isHoveredRow;
-            const rRating = ratings?.[r.role];
-            const liked = player && view?.likes[player.id]?.includes(r.role);
-            const disliked = player && view?.dislikes[player.id]?.includes(r.role);
-            const duties: AnyDuty[] = rolePhase === "ip" ? getAllowedIpDuties(r) : getAllowedOopDuties(r);
+        {/* Two-column body: compact role+duty rows on left, live Instructions + Description + Mini-Pitch on right */}
+        <div className="v3t-role-body">
+          <div className="v3t-role-list" onMouseLeave={() => setHovered(null)}>
+            {validRoles.map((r) => {
+              const selected = r.role === currentRoleId;
+              const isHoveredRow = hovered?.role === r.role;
+              const showDuties = selected || isHoveredRow;
+              const rRating = ratings?.[r.role];
+              const liked = player && view?.likes[player.id]?.includes(r.role);
+              const disliked = player && view?.dislikes[player.id]?.includes(r.role);
+              const duties: AnyDuty[] = rolePhase === "ip" ? getAllowedIpDuties(r) : getAllowedOopDuties(r);
 
-            return (
-              <div
-                key={r.role}
-                className={`v3t-role-item-row ${selected ? "selected" : ""} ${isHoveredRow ? "is-hovered" : ""}`}
-                onMouseEnter={() => setHovered({ role: r.role })}
-              >
+              return (
+                <div
+                  key={r.role}
+                  className={`v3t-role-item-row ${selected ? "selected" : ""} ${isHoveredRow ? "is-hovered" : ""}`}
+                  onMouseEnter={() => setHovered({ role: r.role })}
+                >
+                  <button
+                    type="button"
+                    className={`v3t-role-pill-btn ${selected ? "selected" : ""}`}
+                    disabled={disabled}
+                    onClick={() => selectRole(r.role)}
+                  >
+                    <StarMeter rating={rRating ?? 65} size={10} />
+                    <span className="v3t-role-pill-name">{r.name}</span>
+                    {liked && <span className="v3t-role-tag like" title="Player prefers this role">♥</span>}
+                    {disliked && <span className="v3t-role-tag dislike" title="Player dislikes this role">!</span>}
+                  </button>
+
+                  {showDuties && duties.length > 0 && (
+                    <div className="v3t-duty-pills" role="group" aria-label={`${r.name} duties`}>
+                      {duties.map((d) => {
+                        const isDutySelected = selected && currentDuty === d;
+                        const isDutyHovered = isHoveredRow && hovered?.duty === d;
+                        const disp = getDutyDisplay(d, mentality);
+                        const dFit = estimateDutyFit(rRating ?? 72, r, rolePhase, d);
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            disabled={disabled}
+                            aria-pressed={isDutySelected}
+                            aria-label={`${r.name} ${dutyLabel(d)} duty`}
+                            title={disp.resolved ? `Automatic — resolves to ${disp.resolved} under current mentality` : `${r.name} (${disp.full})`}
+                            className={`v3t-duty-pill tone-${disp.tone} ${isDutySelected ? "active" : ""} ${isDutyHovered ? "is-hovered" : ""}`}
+                            onMouseEnter={(e) => {
+                              e.stopPropagation();
+                              setHovered({ role: r.role, duty: d });
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              selectRoleAndDuty(r.role, d);
+                            }}
+                          >
+                            <StarMeter rating={dFit} size={9} />
+                            <span>{dutyLabel(d)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {selected && duties.length === 0 && (
+                    <div className="v3t-duty-pills">
+                      <span className="v3t-duty-pill-static">
+                        <span>Out of Possession</span>
+                      </span>
+                      <span className="v3t-duty-meta">
+                        {rRating !== undefined ? `Fit ${rRating}` : roleShort(r.name)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Right Live Preview Pane: Instructions + Description + Mini Tactical Pitch */}
+          <aside className="v3t-role-detail-pane">
+            {previewRoleEntry && (
+              <div className="v3t-detail-banner">
+                <span className="v3t-preview-tag">
+                  {previewDuty
+                    ? `${previewRoleEntry.name} · ${getDutyDisplay(previewDuty, mentality).full}`
+                    : `${previewRoleEntry.name} · Out of Possession`}
+                </span>
+              </div>
+            )}
+
+            <div className="v3t-role-section">
+              <div className="v3t-role-sec-head">
                 <button
                   type="button"
-                  className={`v3t-role-pill-btn ${selected ? "selected" : ""}`}
-                  disabled={disabled}
-                  onClick={() => selectRole(r.role)}
+                  className="v3t-sec-link"
+                  onClick={() => setEditInstr(true)}
                 >
-                  <StarMeter rating={rRating ?? 65} />
-                  <span className="v3t-role-pill-name">{r.name}</span>
-                  {liked && <span className="v3t-role-tag like" title="Player prefers this role">♥</span>}
-                  {disliked && <span className="v3t-role-tag dislike" title="Player dislikes this role">!</span>}
+                  <span>INSTRUCTIONS</span>
+                  <span>✎ Edit</span>
                 </button>
-
-                {showDuties && duties.length > 0 && (
-                  <div className="v3t-duty-pills" role="group" aria-label={`${r.name} duties`}>
-                    {duties.map((d) => {
-                      const isDutySelected = selected && currentDuty === d;
-                      const isDutyHovered = isHoveredRow && hovered?.duty === d;
-                      const disp = getDutyDisplay(d, mentality);
-                      const dFit = estimateDutyFit(rRating ?? 72, r, rolePhase, d);
-                      return (
-                        <button
-                          key={d}
-                          type="button"
-                          disabled={disabled}
-                          aria-pressed={isDutySelected}
-                          aria-label={`${r.name} ${dutyLabel(d)} duty`}
-                          title={disp.resolved ? `Automatic — resolves to ${disp.resolved} under current mentality` : `${r.name} (${disp.full})`}
-                          className={`v3t-duty-pill tone-${disp.tone} ${isDutySelected ? "active" : ""} ${isDutyHovered ? "is-hovered" : ""}`}
-                          onMouseEnter={(e) => {
-                            e.stopPropagation();
-                            setHovered({ role: r.role, duty: d });
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            selectRoleAndDuty(r.role, d);
-                          }}
-                        >
-                          <StarMeter rating={dFit} size={10} />
-                          <span>{dutyLabel(d)}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {selected && duties.length === 0 && (
-                  <div className="v3t-duty-pills">
-                    <span className="v3t-duty-pill-static">
-                      <span>Out of Possession</span>
-                    </span>
-                    <span className="v3t-duty-meta">
-                      {rRating !== undefined ? `Fit ${rRating}` : roleShort(r.name)}
-                    </span>
-                  </div>
-                )}
               </div>
-            );
-          })}
-        </div>
+              <div className="v3t-instr-chips">
+                {instrSummary.map((item) => (
+                  <span key={`${item.kind}-${item.label}`} className={`v3t-instr-chip kind-${item.kind}`}>
+                    {item.label}
+                  </span>
+                ))}
+              </div>
+            </div>
 
-        {/* INSTRUCTIONS Summary + Launch FM-Style Player Instructions Modal */}
-        <div className="v3t-role-section">
-          <div className="v3t-role-sec-head">
-            <button
-              type="button"
-              className="v3t-sec-link"
-              onClick={() => setEditInstr(true)}
-            >
-              <span>INSTRUCTIONS</span>
-              <span>✎ Edit instructions</span>
-            </button>
             {previewRoleEntry && (
-              <span className="v3t-preview-tag">
-                {previewDuty
-                  ? `${previewRoleEntry.name} · ${getDutyDisplay(previewDuty, mentality).full}`
-                  : `${previewRoleEntry.name} · Out of Possession`}
-              </span>
+              <div className="v3t-role-section v3t-role-desc-sec">
+                <div className="v3t-role-sec-head">
+                  <span className="v3t-sec-kicker">DESCRIPTION</span>
+                </div>
+                <div className="v3t-role-desc-stack">
+                  <div className="v3t-role-desc-top">
+                    <div className="v3t-role-mini-pitch" aria-hidden="true">
+                      <svg viewBox="0 0 100 100" width="96" height="96">
+                        <rect x="2" y="2" width="96" height="96" fill="#0d0a1a" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
+                        <rect x="24" y="2" width="52" height="18" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.2" />
+                        <line x1="2" y1="50" x2="98" y2="50" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+                        <circle cx="50" cy="50" r="14" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+                        {/* Player starting dot + duty-scaled movement arrows */}
+                        <circle cx={15 + slot.y * 70} cy={88 - slot.x * 78} r="5" fill="#ffffff" stroke="#7c3aed" strokeWidth="2" />
+                        {previewArrows.slice(0, 2).map(([fwd, out, kind], k) => {
+                          const x1 = 15 + slot.y * 70;
+                          const y1 = 88 - slot.x * 78;
+                          const side = slot.y < 0.5 ? -1 : 1;
+                          const x2 = Math.max(10, Math.min(90, x1 + out * side * 70));
+                          const y2 = Math.max(10, Math.min(90, y1 - fwd * 78));
+                          const strokeColor =
+                            previewDuty === "stopper"
+                              ? "#fb7185"
+                              : previewDuty === "cover"
+                                ? "#22d3ee"
+                                : kind === "ball"
+                                  ? "#22c55e"
+                                  : "#a855f7";
+                          return (
+                            <g key={k}>
+                              <line
+                                x1={x1}
+                                y1={y1}
+                                x2={x2}
+                                y2={y2}
+                                stroke={strokeColor}
+                                strokeWidth="2.4"
+                                strokeDasharray={kind === "def" ? "3 2" : undefined}
+                              />
+                              <circle cx={x2} cy={y2} r="3.5" fill={strokeColor} />
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+                    <p className="v3t-role-base-desc">{previewRoleEntry.description}</p>
+                  </div>
+                  {dutyBlurb ? (
+                    <p className="v3t-duty-blurb">{dutyBlurb}</p>
+                  ) : (
+                    previewRoleEntry.movement && <p className="v3t-duty-blurb">{previewRoleEntry.movement}</p>
+                  )}
+                </div>
+              </div>
             )}
-          </div>
-          <div className="v3t-instr-chips">
-            {instrSummary.map((item) => (
-              <span key={`${item.kind}-${item.label}`} className={`v3t-instr-chip kind-${item.kind}`}>
-                {item.label}
-              </span>
-            ))}
-          </div>
+          </aside>
         </div>
 
         {editInstr && plan && resolvedTeamInstr && (
@@ -547,64 +611,6 @@ export function RolePopoverV3({
             onSave={onChangePlan}
             onClose={() => setEditInstr(false)}
           />
-        )}
-
-        {/* DESCRIPTION & Dynamic Mini Tactical Role+Duty Movement Pitch */}
-        {previewRoleEntry && (
-          <div className="v3t-role-section">
-            <div className="v3t-role-sec-head">
-              <span className="v3t-sec-kicker">DESCRIPTION</span>
-            </div>
-            <div className="v3t-role-desc-grid">
-              <div className="v3t-role-mini-pitch" aria-hidden="true">
-                <svg viewBox="0 0 100 100" width="96" height="96">
-                  <rect x="2" y="2" width="96" height="96" fill="#0d0a1a" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
-                  <rect x="24" y="2" width="52" height="18" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.2" />
-                  <line x1="2" y1="50" x2="98" y2="50" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
-                  <circle cx="50" cy="50" r="14" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
-                  {/* Player starting dot + duty-scaled movement arrows */}
-                  <circle cx={15 + slot.y * 70} cy={88 - slot.x * 78} r="5" fill="#ffffff" stroke="#7c3aed" strokeWidth="2" />
-                  {previewArrows.slice(0, 2).map(([fwd, out, kind], k) => {
-                    const x1 = 15 + slot.y * 70;
-                    const y1 = 88 - slot.x * 78;
-                    const side = slot.y < 0.5 ? -1 : 1;
-                    const x2 = Math.max(10, Math.min(90, x1 + out * side * 70));
-                    const y2 = Math.max(10, Math.min(90, y1 - fwd * 78));
-                    const strokeColor =
-                      previewDuty === "stopper"
-                        ? "#fb7185"
-                        : previewDuty === "cover"
-                          ? "#22d3ee"
-                          : kind === "ball"
-                            ? "#22c55e"
-                            : "#a855f7";
-                    return (
-                      <g key={k}>
-                        <line
-                          x1={x1}
-                          y1={y1}
-                          x2={x2}
-                          y2={y2}
-                          stroke={strokeColor}
-                          strokeWidth="2.4"
-                          strokeDasharray={kind === "def" ? "3 2" : undefined}
-                        />
-                        <circle cx={x2} cy={y2} r="3.5" fill={strokeColor} />
-                      </g>
-                    );
-                  })}
-                </svg>
-              </div>
-              <div className="v3t-role-desc-text">
-                <p>{previewRoleEntry.description}</p>
-                {dutyBlurb ? (
-                  <p className="v3t-duty-blurb">{dutyBlurb}</p>
-                ) : (
-                  previewRoleEntry.movement && <p className="muted small">{previewRoleEntry.movement}</p>
-                )}
-              </div>
-            </div>
-          </div>
         )}
       </div>
     </div>
