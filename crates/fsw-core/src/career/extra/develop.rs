@@ -2118,34 +2118,7 @@ fn move_squad(world: &mut World, career: &mut Career, player_id: Id, to: &str) -
         "youth" => SquadRole::Youth,
         _ => return Err("Unknown target squad.".into()),
     };
-    let club = career.club_id;
-    let today = career.date;
-    let p = world
-        .players
-        .iter_mut()
-        .find(|p| p.id == player_id && p.club_id == Some(club))
-        .ok_or("Player is not at your club.")?;
-    if p.squad == target {
-        return Err("Player is already in that squad.".into());
-    }
-    if target == SquadRole::Youth && p.person.birth_date.age_on(today) > 18 {
-        return Err("Only players aged 18 or under can be placed in the U18 squad.".into());
-    }
-    let name = p.person.full_name();
-    p.squad = target;
-    if target == SquadRole::Senior {
-        career.extra.develop.u21_available.remove(&player_id);
-        career.academy.with_first_team.remove(&player_id);
-        career.talk.shift_mood(player_id, 4);
-    } else if target == SquadRole::Reserve {
-        career.academy.with_first_team.remove(&player_id);
-    }
-    let label = match target {
-        SquadRole::Senior => "First Team",
-        SquadRole::Reserve => "U21 / Reserves",
-        SquadRole::Youth => "U18 Squad",
-    };
-    Ok(format!("{name} moved to {label}."))
+    crate::career::academy::move_player_squad(world, career, player_id, target)
 }
 
 pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) -> Result<String, String> {

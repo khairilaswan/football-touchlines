@@ -1031,7 +1031,7 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
 /// and triggers morale / trust / initiative reactions when a senior regular is
 /// demoted.
 pub fn move_player_squad(world: &mut World, career: &mut Career, player_id: Id, target: SquadRole) -> Result<String, String> {
-    if !career.seat.manager && !career.seat.trades() {
+    if (!career.seat.manager && !career.seat.trades()) || career.sacked {
         return Err("Only the manager or director can move players between squads.".into());
     }
     let club = career.club_id;
@@ -1060,6 +1060,25 @@ pub fn move_player_squad(world: &mut World, career: &mut Career, player_id: Id, 
     let ability = world.players[idx].ability;
     world.players[idx].squad = target;
     career.academy.with_first_team.remove(&player_id);
+
+    // Keep squad registration consistent:
+    // - Demoting out of Senior clears stale left_out membership (over-21 Reserve/Youth players
+    //   remain ineligible for senior matches via `registration::senior_match_eligible`).
+    // - Promoting an over-21 player into Senior while registration is closed (or when adding
+    //   them would breach the club's quota) places them in `left_out` instead of letting
+    //   them sneak onto the registered list or auto-dropping a registered senior.
+    let mut left_unregistered = false;
+    if prev == SquadRole::Senior && target != SquadRole::Senior {
+        career.extra.registration.left_out.remove(&player_id);
+        career.extra.registration.ai_left_out.remove(&player_id);
+    } else if prev != SquadRole::Senior && target == SquadRole::Senior {
+        if crate::career::extra::registration::needs_place_for_season(&world.players[idx], career.season.year) {
+            if !crate::career::extra::registration::open(career) || crate::career::extra::registration::problem(world, career).is_some() {
+                career.extra.registration.left_out.insert(player_id);
+                left_unregistered = true;
+            }
+        }
+    }
 
     // Clear the player from any stale lineup/bench on the tactic of the squad they are leaving.
     let strip_from = |t: &mut crate::tactics::Tactic| {
@@ -1106,7 +1125,11 @@ pub fn move_player_squad(world: &mut World, career: &mut Career, player_id: Id, 
             6,
         );
         note(career, format!("{name} was moved up to the {label}."));
-        Ok(format!("{name} moved to the {label}. He is delighted with the call-up."))
+        if left_unregistered {
+            Ok(format!("{name} moved to the {label} (unregistered until a squad place is open)."))
+        } else {
+            Ok(format!("{name} moved to the {label}. He is delighted with the call-up."))
+        }
     } else if prev == SquadRole::Senior && (ability >= 62 || age >= 21) {
         let drop = if target == SquadRole::Youth { -14 } else { -10 };
         career.talk.shift_mood(player_id, drop);

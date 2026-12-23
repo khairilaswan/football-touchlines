@@ -788,7 +788,7 @@ pub fn formation_fits(world: &World, career: &Career) -> Vec<Fit> {
         .enumerate()
         .map(|(idx, f)| {
             let slots = crate::tactics::formation_slots(f);
-            let sel = auto_select_slots(&slots, &squad, |id| sheets::available(career, id), |_| 1.0);
+            let sel = auto_select_slots(&slots, &squad, |id| squad.iter().find(|p| p.id == id).is_some_and(|p| sheets::available_for_senior(career, p)), |_| 1.0);
             let ratings: Vec<f32> = sel.starters.iter().zip(&slots).filter_map(|(id, s)| world.player((*id)?).map(|p| slot_rating(p, s.position))).collect();
             let raw = if ratings.is_empty() { 0.0 } else { ratings.iter().sum::<f32>() / ratings.len() as f32 };
             let noise = staff_blur(career.seed ^ (advisor_id << 16), 100 + idx as u64, quality, 5.0);
@@ -827,7 +827,7 @@ pub fn style_fits(world: &World, career: &Career) -> Vec<Fit> {
         .enumerate()
         .map(|(idx, s)| {
             let slots = s.tactic.slots();
-            let sel = auto_select_slots(&slots, &squad, |id| sheets::available(career, id), |_| 1.0);
+            let sel = auto_select_slots(&slots, &squad, |id| squad.iter().find(|p| p.id == id).is_some_and(|p| sheets::available_for_senior(career, p)), |_| 1.0);
             let plans = &s.tactic.plans;
             let ratings: Vec<f32> =
                 sel.starters.iter().enumerate().filter_map(|(k, id)| world.player((*id)?).map(|p| f32::from(role_rating(p, plans[k].role)))).collect();

@@ -517,32 +517,48 @@ fn registration(world: &mut World, career: &mut Career) {
             }
         }
     }
-    // A better player left out while a weaker one holds a place.
+    // A better player left out while a weaker one holds a place (or an open slot exists).
     if !extra::registration::open(career) {
         return;
     }
-    let out: Vec<&Player> =
-        world.squad(club).filter(|p| career.extra.registration.left_out.contains(&p.id) && extra::registration::needs_place(world, p)).collect();
+    let out: Vec<&Player> = world
+        .squad(club)
+        .filter(|p| career.extra.registration.left_out.contains(&p.id) && extra::registration::needs_place_for_season(p, season))
+        .collect();
     let Some(best_out) = out.iter().max_by_key(|p| (p.ability, p.id)) else { return };
+    let (bid, bname) = (best_out.id, best_out.person.full_name());
+    if extra::registration::can_register_without_drop(world, career, bid) {
+        let job = Job::new(
+            Duty::Registration,
+            format!("Register {bname}"),
+            format!("{bname} is left out of the registered squad even though there is room to register him."),
+            Action::SwapRegistration { register: bid, drop: None },
+        );
+        super::act_job(world, career, job);
+        return;
+    }
+    let reg_gks = world
+        .squad(club)
+        .filter(|p| p.position == Position::GK && extra::registration::needs_place_for_season(p, season) && extra::registration::eligible(career, p.id))
+        .count();
     let weakest_in = world
         .squad(club)
-        .filter(|p| extra::registration::needs_place(world, p) && extra::registration::eligible(career, p.id))
+        .filter(|p| extra::registration::needs_place_for_season(p, season) && extra::registration::eligible(career, p.id))
+        .filter(|p| !(p.position == Position::GK && reg_gks <= 1 && best_out.position != Position::GK))
+        .filter(|p| extra::registration::can_swap(world, career, bid, p.id))
         .min_by_key(|p| (p.ability, p.id));
     let Some(w) = weakest_in else { return };
     if best_out.ability <= w.ability + 3 {
         return;
     }
-    let (bid, bname, wid, wname) = (best_out.id, best_out.person.full_name(), w.id, w.person.full_name());
+    let (wid, wname) = (w.id, w.person.full_name());
     let job = Job::new(
         Duty::Registration,
         format!("Register {bname} in place of {wname}"),
         format!("{bname} is left out of the registered squad while {wname}, a weaker player, holds a place."),
-        Action::Register { player_id: wid, on: false },
+        Action::SwapRegistration { register: bid, drop: Some(wid) },
     );
     super::act_job(world, career, job);
-    if !career.duties.proposals.iter().any(|p| p.action == (Action::Register { player_id: wid, on: false })) {
-        let _ = extra::registration::set(world, career, bid, true);
-    }
 }
 
 /// Default clauses when staff accept a bid: a sell-on share, a buy-back for
