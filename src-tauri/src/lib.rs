@@ -1620,6 +1620,7 @@ pub fn run() {
             scouting::scouting_references,
             scouting::scouting_second_look,
             scouting::scouting_trust,
+            scouting::scouting_decoy_candidates,
             scouting::scouting_decoy,
             ai::talk_suggest_replies,
             deadline_day_view,

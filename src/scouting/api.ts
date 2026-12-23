@@ -5,6 +5,7 @@ import type {
   Clips,
   CompareRow,
   Decision,
+  DecoyCandidate,
   DeepReport,
   FocusInput,
   FocusView,
@@ -56,5 +57,6 @@ export const scoutApi = {
   references: (playerId: Id) => invoke<string>("scouting_references", { playerId }),
   secondLook: (playerId: Id) => invoke<string>("scouting_second_look", { playerId }),
   trust: (playerId: Id, scoutId: Id) => invoke<void>("scouting_trust", { playerId, scoutId }),
-  decoy: (playerId: Id) => invoke<string>("scouting_decoy", { playerId }),
+  decoyCandidates: (playerId: Id) => invoke<DecoyCandidate[]>("scouting_decoy_candidates", { playerId }),
+  decoy: (playerId: Id, decoyId?: Id | null) => invoke<string>("scouting_decoy", { playerId, decoyId: decoyId ?? null }),
 };
