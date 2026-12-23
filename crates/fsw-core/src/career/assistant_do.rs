@@ -384,7 +384,9 @@ pub fn perform(world: &World, career: &mut Career, job: Job, screens: &[Screen])
         Job::Shortlist { player, add } => {
             let on = career.market.shortlist.contains(&player);
             if on != add {
-                market::toggle_shortlist(career, player);
+                if let Err(e) = market::toggle_shortlist(world, career, player) {
+                    return failed(e);
+                }
             }
             let name = talk::name(world, career, Who::Player(player));
             done(if add { format!("{name} is on the shortlist.") } else { format!("{name} is off the shortlist.") })

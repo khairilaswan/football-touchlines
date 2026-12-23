@@ -1643,7 +1643,23 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
     career.extra.registration.ai_synced_day = None;
     career.market.listed.remove(&d.player_id);
     career.market.loan_listed.remove(&d.player_id);
-    career.market.shortlist.retain(|&id| id != d.player_id);
+    if d.to == career.club_id {
+        career.market.shortlist.retain(|&id| id != d.player_id);
+    } else if career.market.shortlist.contains(&d.player_id) {
+        let buyer_name = club_name(world, Some(d.to));
+        let move_desc = if d.kind == DealKind::Loan {
+            format!("joined {buyer_name} on loan")
+        } else if d.offer.fee > 0 {
+            format!("signed for {buyer_name} for {}", money(d.offer.fee))
+        } else {
+            format!("signed for {buyer_name} on a free transfer")
+        };
+        career.message(
+            "Scouting",
+            "Shortlisted player moved",
+            format!("{name} has {move_desc}. He remains on your shortlist so you can keep tracking him."),
+        );
+    }
     career.market.head_turned.remove(&d.player_id);
     career.market.rival_signed.remove(&d.player_id);
     career.market.follow_ups.retain(|f| f.player_id != d.player_id);
@@ -2703,12 +2719,24 @@ pub fn scout(world: &World, career: &mut Career, player_id: Id) -> Result<Date, 
     Ok(ready)
 }
 
-pub fn toggle_shortlist(career: &mut Career, player_id: Id) {
+pub fn toggle_shortlist(world: &World, career: &mut Career, player_id: Id) -> Result<bool, String> {
+    if career.sacked {
+        return Err("the career is over".into());
+    }
+    if !career.seat.trades() {
+        return Err("only the manager or director of football can edit the shortlist".into());
+    }
     if let Some(i) = career.market.shortlist.iter().position(|&p| p == player_id) {
         career.market.shortlist.remove(i);
-    } else {
-        career.market.shortlist.push(player_id);
+        return Ok(false);
     }
+    let p = world.player(player_id).ok_or("unknown player")?;
+    let own = p.club_id == Some(career.club_id) || p.loan.as_ref().is_some_and(|l| l.parent_id == career.club_id);
+    if own {
+        return Err("You cannot shortlist a player at your own club.".into());
+    }
+    career.market.shortlist.push(player_id);
+    Ok(true)
 }
 
 /// Owner action: the season's transfer budget.
