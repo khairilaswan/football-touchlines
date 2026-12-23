@@ -356,7 +356,9 @@ fn medical(world: &World, career: &Career, p: &Player) -> Medical {
     let checked = career.scouting.checks.get(&p.id).is_some_and(|c| c.medical.is_some()) || p.club_id == Some(career.club_id);
     let history: Vec<(Date, String, u16)> =
         career.chronicle.injuries.iter().filter(|i| i.player_id == p.id).rev().take(8).map(|i| (i.date, i.label().to_string(), i.days)).collect();
-    let injured_days = career.players.get(&p.id).map(|s| s.injury_days).unwrap_or(0);
+    let active_days = career.players.get(&p.id).map(|s| s.injury_days).unwrap_or(0);
+    let career_days: u32 = career.chronicle.injuries.iter().filter(|i| i.player_id == p.id).map(|i| u32::from(i.days)).sum();
+    let injured_days = career_days.max(u32::from(active_days)).min(u32::from(u16::MAX)) as u16;
     let k = recruit::knowledge(world, career, p);
     let prone = p.hidden.injury_proneness;
     let long = history.iter().filter(|h| h.2 >= 28).count();
@@ -379,8 +381,8 @@ fn medical(world: &World, career: &Career, p: &Player) -> Medical {
     if long >= 2 {
         summary.push_str(&format!(" {long} long injuries on record."));
     }
-    if injured_days > 0 {
-        summary.push_str(&format!(" Injured now: about {injured_days} more days."));
+    if active_days > 0 {
+        summary.push_str(&format!(" Injured now: about {active_days} more days."));
     }
     let _ = world;
     Medical { checked, risk: risk.into(), summary, history, injured_days }
@@ -388,7 +390,7 @@ fn medical(world: &World, career: &Career, p: &Player) -> Medical {
 
 // ------------------------------------------------------------ adaptation
 
-fn adaptation(world: &World, career: &Career, p: &Player) -> Adaptation {
+fn adaptation(world: &World, career: &Career, p: &Player, personality_known: bool) -> Adaptation {
     let home = super::home_nation(world, career);
     let h = &p.hidden.personality;
     let age = world.age(&p.person);
@@ -427,14 +429,18 @@ fn adaptation(world: &World, career: &Career, p: &Player) -> Adaptation {
             lines.push("Set in his ways at his age.".into());
         }
     }
-    c += (f64::from(h.adaptability) - 50.0) * 0.4;
-    if h.adaptability >= 70 {
-        lines.push("Adapts easily to new places.".into());
-    } else if h.adaptability <= 35 {
-        lines.push("Finds change hard.".into());
-    }
-    if h.professionalism >= 70 {
-        c += 4.0;
+    if personality_known {
+        c += (f64::from(h.adaptability) - 50.0) * 0.4;
+        if h.adaptability >= 70 {
+            lines.push("Adapts easily to new places.".into());
+        } else if h.adaptability <= 35 {
+            lines.push("Finds change hard.".into());
+        }
+        if h.professionalism >= 70 {
+            c += 4.0;
+        }
+    } else {
+        lines.push("Scout his character further to judge how well he adapts to change.".into());
     }
     let chance = c.clamp(5.0, 98.0).round() as u8;
     let verdict = match chance {
@@ -448,7 +454,12 @@ fn adaptation(world: &World, career: &Career, p: &Player) -> Adaptation {
 
 // ------------------------------------------------------------ projection
 
-fn projection(world: &World, career: &Career, p: &Player, head: Option<&Opinion>) -> Vec<Projection> {
+fn projection(world: &World, career: &Career, p: &Player, head: Option<&Opinion>, personality_known: bool) -> Vec<Projection> {
+    let k_u8 = recruit::knowledge(world, career, p);
+    let own = p.club_id == Some(career.club_id);
+    if !own && k_u8 < recruit::GRADED() && head.is_none() {
+        return Vec::new();
+    }
     let age = world.age(&p.person);
     let (lo, hi, pot) = recruit::estimate(world, career, p);
     let now = (f64::from(lo) + f64::from(hi)) / 2.0;
@@ -457,11 +468,16 @@ fn projection(world: &World, career: &Career, p: &Player, head: Option<&Opinion>
         (None, Some((a, b))) => (f64::from(a) + f64::from(b)) / 2.0,
         (None, None) => now + if age <= 23 { 4.0 } else { 0.0 },
     };
-    let k = f64::from(recruit::knowledge(world, career, p));
+    let k = f64::from(k_u8);
     let seen = f64::from(career.scouting.seen_live.get(&p.id).copied().unwrap_or(0).min(4));
     let unsure = (1.0 - k / 130.0) * (1.0 - seen * 0.08);
     let pos_shift = crate::career::training::position_peak_offset(p.position);
-    let (_, grow_shift, decl_shift) = crate::career::training::curve_offsets(p.hidden.development_curve.effective(p.id));
+    let (grow_shift, decl_shift) = if personality_known {
+        let (_, g, d) = crate::career::training::curve_offsets(p.hidden.development_curve.effective(p.id));
+        (g, d)
+    } else {
+        (0, 0)
+    };
     let decline_start = (30 + pos_shift + decl_shift).clamp(27, 37) as u32;
     let grow_cap = (28 + grow_shift + (pos_shift / 2)).clamp(24, 31) as u32;
     let year = career.season.year;
@@ -537,8 +553,12 @@ pub fn group(p: Position) -> &'static str {
 }
 
 /// Per-90 numbers, from the season's real stats where he has played, and
-/// from how he plays (his attributes) for the rest.
+/// from `attrs` (the club's seen attributes in fog-of-war views) for the rest.
 pub fn metrics_of(career: &Career, p: &Player) -> (u32, u16, Vec<(&'static str, &'static str, f64, bool)>) {
+    metrics_with_attrs(career, p, &p.attributes)
+}
+
+fn metrics_with_attrs(career: &Career, p: &Player, a: &Attributes) -> (u32, u16, Vec<(&'static str, &'static str, f64, bool)>) {
     let lines: Vec<&super::super::StatLine> = career.season.stats.values().filter_map(|m| m.get(&p.id)).collect();
     let minutes: u32 = lines.iter().map(|l| l.minutes).sum();
     let apps: u16 = lines.iter().map(|l| l.apps).sum();
@@ -547,7 +567,6 @@ pub fn metrics_of(career: &Career, p: &Player) -> (u32, u16, Vec<(&'static str, 
     let rating: f64 = lines.iter().map(|l| f64::from(l.rating_sum)).sum();
     let per90 = |v: f64| if minutes >= 90 { v * 90.0 / f64::from(minutes) } else { 0.0 };
     let w = (f64::from(minutes) / 900.0).min(1.0);
-    let a = &p.attributes;
     let f = |x: u8| f64::from(x) / 100.0;
     let noise = 0.92 + (hash_str(&format!("data-{}", p.id)) % 160) as f64 / 1000.0;
     let (att, crt, def) = match p.position {
@@ -599,7 +618,9 @@ pub fn metrics_of(career: &Career, p: &Player) -> (u32, u16, Vec<(&'static str, 
 fn data(world: &World, career: &Career, p: &Player) -> DataView {
     let comp = p.club_id.and_then(|c| world.club(c)).and_then(|c| world.competition(c.competition_id)).map(|c| (c.id, c.name.clone()));
     let available = p.club_id == Some(career.club_id) || comp.as_ref().is_some_and(|(id, _)| network::has_pack(world, career, *id));
-    let (minutes, apps, raw) = metrics_of(career, p);
+    let ctx = recruit::EstimateCtx::new(world, career);
+    let seen_p = ctx.seen_attributes_with(p, ctx.knowledge(career, p));
+    let (minutes, apps, raw) = metrics_with_attrs(career, p, &seen_p);
     let g = group(p.position);
     let mut metrics = Vec::new();
     if available {
@@ -608,7 +629,10 @@ fn data(world: &World, career: &Career, p: &Player) -> DataView {
                 .players
                 .iter()
                 .filter(|q| group(q.position) == g && q.club_id.and_then(|c| world.club(c)).is_some_and(|c| c.competition_id == *cid))
-                .map(|q| metrics_of(career, q).2.into_iter().map(|m| m.2).collect())
+                .map(|q| {
+                    let seen_q = ctx.seen_attributes_with(q, ctx.knowledge(career, q));
+                    metrics_with_attrs(career, q, &seen_q).2.into_iter().map(|m| m.2).collect()
+                })
                 .collect(),
             None => vec![],
         };
@@ -728,8 +752,8 @@ pub fn deep(world: &World, career: &Career, player_id: Id) -> Result<DeepReport,
         private_life: if flags[3] { private_life(world, career, p) } else { vec![] },
         states,
         medical: medical(world, career, p),
-        adaptation: adaptation(world, career, p),
-        projection: projection(world, career, p, head.as_ref()),
+        adaptation: adaptation(world, career, p, flags[1]),
+        projection: projection(world, career, p, head.as_ref(), flags[1]),
         price_trend: price_trend(world, career, p, &samples),
         prices: samples,
         data: data(world, career, p),
@@ -774,16 +798,27 @@ pub enum SimilarMode {
 /// Players most like this one (by what the club can see of them).
 pub fn similar(world: &World, career: &Career, player_id: Id, mode: SimilarMode) -> Result<Vec<recruit::ReportRow>, String> {
     let p = world.player(player_id).ok_or("unknown player")?;
-    let me = recruit::seen_attributes(world, career, p).values();
     let age = world.age(&p.person);
     let value = p.value;
     let keeper = p.position == Position::GK;
-    let norm = |v: &[u8]| v.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt().max(1.0);
-    let nm = norm(&me);
     let names = Attributes::NAMES;
     let mask: Vec<bool> = names.iter().map(|n| Attributes::is_goalkeeping(n) == keeper).collect();
+    let masked_norm = |v: &[u8]| {
+        v.iter()
+            .zip(mask.iter())
+            .filter(|(_, m)| **m)
+            .map(|(x, _)| f64::from(*x) * f64::from(*x))
+            .sum::<f64>()
+            .sqrt()
+            .max(1.0)
+    };
     crate::model::squad_index::with(world, || {
         let ctx = recruit::EstimateCtx::new(world, career);
+        let pk = ctx.knowledge(career, p);
+        let me = ctx.seen_attributes_with(p, pk).values();
+        let nm = masked_norm(&me);
+        let (p_lo, p_hi, _) = ctx.estimate_with(world, p, pk);
+        let p_est = (f64::from(p_lo) + f64::from(p_hi)) / 2.0;
         let mut scored: Vec<(f64, &Player)> = world
             .players
             .iter()
@@ -801,8 +836,10 @@ pub fn similar(world: &World, career: &Career, player_id: Id, mode: SimilarMode)
                 }
                 let v = ctx.seen_attributes_with(q, k).values();
                 let dot: f64 = me.iter().zip(v.iter()).zip(mask.iter()).filter(|(_, m)| **m).map(|((a, b), _)| f64::from(*a) * f64::from(*b)).sum();
-                let level_gap = (f64::from(q.ability) - f64::from(p.ability)).abs() / 100.0;
-                Some((dot / (nm * norm(&v)) - level_gap * 0.5, q))
+                let (q_lo, q_hi, _) = ctx.estimate_with(world, q, k);
+                let q_est = (f64::from(q_lo) + f64::from(q_hi)) / 2.0;
+                let level_gap = (q_est - p_est).abs() / 100.0;
+                Some((dot / (nm * masked_norm(&v)) - level_gap * 0.5, q))
             })
             .collect();
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.id.cmp(&b.1.id)));
@@ -872,26 +909,32 @@ pub fn compare(world: &World, career: &Career, ids: &[Id]) -> Result<Vec<Compare
 }
 
 /// Players whose contracts end within six months (and free agents), best
-/// fits first.
+/// fits first (filtered and ranked strictly by what the club knows).
 pub fn radar(world: &World, career: &Career) -> Vec<recruit::ReportRow> {
     crate::model::squad_index::with(world, || {
         let ctx = recruit::EstimateCtx::new(world, career);
         let today = career.date;
         let lvl = ctx.squad_level;
         let ignored: std::collections::HashSet<Id> = career.scouting.ignored.iter().copied().collect();
-        let mut v: Vec<(u8, &Player)> = world
+        let mut v: Vec<(u8, u16, &Player)> = world
             .players
             .iter()
             .filter(|p| p.club_id != Some(career.club_id) && !ignored.contains(&p.id))
             .filter(|p| p.contract.as_ref().is_none_or(|c| today.days_until(c.expires) <= 183) && p.loan.is_none())
-            .filter(|p| f64::from(p.ability) >= lvl - 10.0 || (world.age(&p.person) <= 21 && f64::from(p.hidden.potential) >= lvl - 2.0))
             .filter_map(|p| {
                 let k = ctx.knowledge(career, p);
-                (k >= 10).then_some((k, p))
+                if k < 10 {
+                    return None;
+                }
+                let (lo, hi, pot) = ctx.estimate_with(world, p, k);
+                let est_now = (f64::from(lo) + f64::from(hi)) / 2.0;
+                let est_pot = pot.map(|(a, b)| (f64::from(a) + f64::from(b)) / 2.0);
+                let fits = est_now >= lvl - 10.0 || (world.age(&p.person) <= 21 && est_pot.is_some_and(|ep| ep >= lvl - 2.0));
+                fits.then_some((k, u16::from(lo) + u16::from(hi), p))
             })
             .collect();
-        v.sort_unstable_by_key(|(k, p)| std::cmp::Reverse((u16::from(*k) / 20, p.ability, p.id)));
-        let mut rows: Vec<recruit::ReportRow> = v.into_iter().take(120).map(|(_, p)| ctx.report_row(world, career, p)).collect();
+        v.sort_unstable_by_key(|(k, est2, p)| std::cmp::Reverse((u16::from(*k) / 20, *est2, p.id)));
+        let mut rows: Vec<recruit::ReportRow> = v.into_iter().take(120).map(|(_, _, p)| ctx.report_row(world, career, p)).collect();
         rows.sort_by(|a, b| (b.current_stars + b.potential_stars).cmp(&(a.current_stars + a.potential_stars)).then(a.player.id.cmp(&b.player.id)));
         rows.truncate(60);
         rows
