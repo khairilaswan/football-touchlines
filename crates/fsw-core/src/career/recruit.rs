@@ -150,7 +150,9 @@ pub fn knowledge(world: &World, career: &Career, p: &Player) -> u8 {
 /// The best judge of ability and of potential among the club's scouts (or
 /// the manager when there are none).
 pub fn judges(world: &World, club: Id) -> (u8, u8) {
-    let staff = world.club_staff(club).filter(|s| matches!(s.role.base(), StaffRole::Scout | StaffRole::Manager | StaffRole::AssistantManager));
+    let staff = world
+        .club_staff(club)
+        .filter(|s| super::scouting::people::is_scout(s) || matches!(s.role.base(), StaffRole::Manager | StaffRole::AssistantManager));
     staff.fold((40, 40), |(a, p), s| (a.max(s.attributes.judging_ability), p.max(s.attributes.judging_potential)))
 }
 
@@ -558,7 +560,7 @@ pub fn daily(world: &World, career: &mut Career) {
         .map(|r| r.player_id)
         .collect();
     for id in ready {
-        let scout = world.club_staff(club).filter(|s| s.role.base() == StaffRole::Scout).max_by_key(|s| (s.attributes.judging_ability, s.id));
+        let scout = world.club_staff(club).filter(|s| super::scouting::people::is_scout(s)).max_by_key(|s| (s.attributes.judging_ability, s.id));
         learn(career, id, 100);
         put_report(career, id, scout.map(|s| (s.id, s.person.full_name())), None);
         if let Some(p) = world.player(id) {
@@ -604,11 +606,13 @@ pub fn daily(world: &World, career: &mut Career) {
             out_of_money.push(s.person.full_name());
             continue;
         }
+        let domestic_only = !abroad_ok && matches!(a.focus, Focus::Everywhere | Focus::FreeAgents | Focus::Youth);
         let judge = s.attributes.judging_ability;
         let mut pool: Vec<&Player> = world
             .players
             .iter()
             .filter(|p| p.club_id != Some(club) && !p.loan.as_ref().is_some_and(|l| l.parent_id == club))
+            .filter(|p| !domestic_only || super::scouting::nation_of(world, p) == home)
             .filter(|p| focus_matches(world, &a.focus, p))
             .filter(|p| brief_matches(world, career, &a.brief, p, level))
             .filter(|p| career.recruit.knowledge.get(&p.id).copied().unwrap_or(0) < 100)
@@ -700,7 +704,7 @@ pub fn assign(world: &World, career: &mut Career, scout_id: Id, focus: Focus, br
 pub fn assign_days(world: &World, career: &mut Career, scout_id: Id, focus: Focus, brief: Brief, days: Option<u16>) -> Result<(), String> {
     let club = trades(career)?;
     let s = staff_of(world, scout_id).ok_or("unknown scout")?;
-    if s.club_id != Some(club) || s.role.base() != StaffRole::Scout {
+    if s.club_id != Some(club) || !super::scouting::people::is_scout(s) {
         return Err("only your own scouts take assignments".into());
     }
     match &focus {
@@ -855,7 +859,7 @@ pub fn view(world: &World, career: &Career) -> RecruitView {
         let assignments: Vec<AssignmentView> = career.recruit.assignments.iter().map(|a| assignment_view(world, a)).collect();
         let scouts = world
             .club_staff(club)
-            .filter(|s| s.role.base() == StaffRole::Scout)
+            .filter(|s| super::scouting::people::is_scout(s))
             .map(|s| ScoutView {
                 id: s.id,
                 name: s.person.full_name(),
