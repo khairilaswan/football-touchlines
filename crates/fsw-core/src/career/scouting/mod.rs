@@ -427,6 +427,36 @@ pub struct Story {
     pub text: String,
 }
 
+/// An active decoy story planted in the press to distract rivals from `target`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Decoy {
+    /// The real target player you want to cool press and rival interest on.
+    pub target: Id,
+    /// The decoy player leaked to the press (takes the press heat instead).
+    pub decoy: Id,
+    pub until: Date,
+}
+
+fn deserialize_decoys<'de, D>(deserializer: D) -> Result<Vec<Decoy>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        New(Decoy),
+        Legacy(Id, Date),
+    }
+    let raw: Vec<Entry> = Vec::deserialize(deserializer)?;
+    Ok(raw
+        .into_iter()
+        .map(|e| match e {
+            Entry::New(d) => d,
+            Entry::Legacy(id, until) => Decoy { target: 0, decoy: id, until },
+        })
+        .collect())
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Scouting {
     /// What the club knows of nations ("ITA") and regions ("ENG/London"), 0 to 100.
@@ -483,9 +513,12 @@ pub struct Scouting {
     pub heat: BTreeMap<Id, (u8, Date)>,
     #[serde(default)]
     pub rivals: BTreeMap<Id, Vec<Rival>>,
-    /// Decoy players and when the story fades.
+    /// Active decoy stories (target, decoy player, expiry).
+    #[serde(default, deserialize_with = "deserialize_decoys")]
+    pub decoys: Vec<Decoy>,
+    /// Cooldown date before another decoy story can be planted.
     #[serde(default)]
-    pub decoys: Vec<(Id, Date)>,
+    pub decoy_cooldown_until: Option<Date>,
     #[serde(default)]
     pub partners: Vec<Partner>,
     #[serde(default)]
@@ -676,7 +709,7 @@ pub(crate) fn prune_players(career: &mut Career, live: &std::collections::BTreeS
     s.trials.retain(|t| t.done || live.contains(&t.player));
     s.heat.retain(|id, _| live.contains(id));
     s.rivals.retain(|id, _| live.contains(id));
-    s.decoys.retain(|(id, _)| live.contains(id));
+    s.decoys.retain(|d| live.contains(&d.decoy) && (d.target == 0 || live.contains(&d.target)));
     s.prices.retain(|id, _| live.contains(id));
     for f in s.focuses.iter_mut() {
         f.found.retain(|id| live.contains(id));
