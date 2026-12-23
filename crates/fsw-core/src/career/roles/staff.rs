@@ -544,6 +544,7 @@ pub fn accept_offer(world: &mut World, career: &mut Career, id: Id, job: StaffJo
     career.recruit = Default::default();
     career.scouting = Default::default();
     career.market.shortlist.clear();
+    career.market.shortlists.clear();
     career.market.scouting.clear();
     super::super::scouting::network::ensure(world, career);
     career.role.staff.plans.clear();

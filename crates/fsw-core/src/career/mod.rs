@@ -43,6 +43,7 @@ pub mod profile;
 pub mod recruit;
 pub mod roles;
 pub mod saved_matches;
+pub mod shortlist;
 pub mod schedule;
 pub mod scouting;
 pub(crate) mod season_end;
@@ -2380,6 +2381,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     span("market::daily", || market::daily(world, career));
     span("recruit::daily", || recruit::daily(world, career));
     span("scouting::daily", || scouting::daily(world, career));
+    span("shortlist::daily", || shortlist::daily(world, career));
     span("crate::talk::events::daily", || crate::talk::events::daily(world, career));
     span("commercial::daily", || commercial::daily(world, career, pack));
     span("news::daily", || news::daily(world, career));
