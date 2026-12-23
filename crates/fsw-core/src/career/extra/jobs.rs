@@ -690,6 +690,7 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     career.diary = Default::default();
     career.last_match = None;
     career.market.shortlist.clear();
+    career.market.shortlists.clear();
     career.market.scouting.clear();
     career.market.listed.clear();
     career.talk.promises.clear();

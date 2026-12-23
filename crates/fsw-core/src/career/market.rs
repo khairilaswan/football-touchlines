@@ -251,6 +251,8 @@ pub struct Market {
     pub listed: BTreeSet<Id>,
     pub loan_listed: BTreeSet<Id>,
     pub shortlist: Vec<Id>,
+    #[serde(default)]
+    pub shortlists: super::shortlist::Shortlists,
     /// Player -> (club owed a share of the next fee, percent).
     pub sell_on: BTreeMap<Id, (Id, u8)>,
     /// Player -> (former club holding a buy-back clause, fixed buy-back fee).
@@ -316,6 +318,7 @@ impl Default for Market {
             listed: BTreeSet::new(),
             loan_listed: BTreeSet::new(),
             shortlist: Vec::new(),
+            shortlists: Default::default(),
             sell_on: BTreeMap::new(),
             buy_back: BTreeMap::new(),
             buy_back_until: BTreeMap::new(),
@@ -3135,6 +3138,7 @@ pub(crate) fn prune_players(career: &mut Career, live: &BTreeSet<Id>, today: Dat
     career.market.listed.retain(|id| live.contains(id));
     career.market.loan_listed.retain(|id| live.contains(id));
     career.market.shortlist.retain(|id| live.contains(id));
+    career.market.shortlists.prune(live);
     career.market.sell_on.retain(|id, _| live.contains(id));
     career.market.buy_back.retain(|id, _| live.contains(id));
     career.market.buy_back_until.retain(|id, _| live.contains(id));
