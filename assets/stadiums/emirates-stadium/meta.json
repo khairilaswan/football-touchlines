@@ -1,0 +1,237 @@
+{
+  "schema": "fsw.stadium.v1",
+  "slug": "emirates-stadium",
+  "version": "1.0.0",
+  "name": "Emirates Stadium",
+  "aliases": [
+    "Ashburton Grove",
+    "Arsenal Stadium"
+  ],
+  "source_ids": {
+    "main_db": "stadium:emirates-stadium"
+  },
+  "author": "Football Touchlines",
+  "license": "CC-BY-4.0",
+  "assets": {
+    "model": "model.glb",
+    "lod_low": "lod_low.glb",
+    "seats": "seats.bin",
+    "preview": "preview.webp"
+  },
+  "pitch": {
+    "length": 105.0,
+    "width": 68.0,
+    "clearance_x": 6.5,
+    "clearance_z": 6.0
+  },
+  "bounds": {
+    "radius": 325.4,
+    "roof_max_y": 49.4
+  },
+  "touchline": {
+    "side": "+z",
+    "dugout_x": [
+      -9.5,
+      9.5
+    ],
+    "dugout_z": 38.4,
+    "hide_procedural_dugouts": false
+  },
+  "cutaways": {
+    "groups": {
+      "near_roof": [
+        "Cutaway_Near_Roof"
+      ],
+      "far_roof": [
+        "Cutaway_Far_Roof"
+      ],
+      "left_roof": [
+        "Cutaway_Left_Roof"
+      ],
+      "right_roof": [
+        "Cutaway_Right_Roof"
+      ],
+      "exterior_site": [
+        "Site_Exterior_Context"
+      ]
+    },
+    "rules": {
+      "broadcast": [
+        "near_roof"
+      ],
+      "coOp": [
+        "near_roof"
+      ],
+      "reverseBroadcast": [
+        "far_roof"
+      ],
+      "aerial": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "blimp": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "end": [
+        "left_roof"
+      ],
+      "behindKeeper": [],
+      "touchline": [],
+      "goalLine": [],
+      "follow": [],
+      "managerPov": [],
+      "dugoutSeat": [],
+      "playerPov": [],
+      "ballCam": [],
+      "refCam": [],
+      "fanPov": [],
+      "spidercam": [],
+      "helicopter": [],
+      "cornerJib": [],
+      "goalNet": [],
+      "freeDrone": [],
+      "stadium_pan": [],
+      "procession": [],
+      "photo": [],
+      "huddle": [],
+      "dugout": [],
+      "crowd": [],
+      "portrait": []
+    }
+  },
+  "cameras": {
+    "stadium_pan": {
+      "orbit_radius": 152.0,
+      "height_y": 68.0,
+      "target_y": 14.0,
+      "start_angle_deg": 40.0,
+      "sweep_deg": 34.0
+    },
+    "crowd_home": {
+      "pos": [
+        0.0,
+        2.8,
+        -24.0
+      ],
+      "aim": [
+        0.0,
+        7.5,
+        -52.0
+      ]
+    },
+    "crowd_away": {
+      "pos": [
+        44.0,
+        2.8,
+        -16.0
+      ],
+      "aim": [
+        64.0,
+        6.0,
+        -36.0
+      ]
+    }
+  },
+  "surfaces": {
+    "scoreboards": [
+      {
+        "node": "Hook_Scoreboard_NW",
+        "aspect": 2.0
+      },
+      {
+        "node": "Hook_Scoreboard_SE",
+        "aspect": 2.0
+      }
+    ],
+    "led_boards": [
+      {
+        "node": "Hook_LED_Ring",
+        "repeat_x": 12.0
+      }
+    ],
+    "emissive_night": [
+      {
+        "material": "Floodlight_Emissive",
+        "day": 0.12,
+        "night": 4.5
+      },
+      {
+        "material": "Glass_Exec_Box",
+        "day": 0.1,
+        "night": 0.9
+      },
+      {
+        "material": "Club_Fascia_Lower",
+        "day": 0.25,
+        "night": 0.85
+      },
+      {
+        "material": "Club_Fascia_Upper",
+        "day": 0.25,
+        "night": 0.85
+      },
+      {
+        "material": "Arsenal_Red_Glow",
+        "day": 0.2,
+        "night": 1.4
+      }
+    ],
+    "shadow_casters": [
+      "Bowl_Structure",
+      "Cutaway_Near_Roof",
+      "Cutaway_Far_Roof",
+      "Cutaway_Left_Roof",
+      "Cutaway_Right_Roof"
+    ],
+    "no_shadow_cast": [
+      "Roof_Polycarb",
+      "Glass_Exec_Box",
+      "Glass_Green_Concourse",
+      "Glass_Sky_Drum",
+      "Floodlight_Emissive",
+      "Site_Exterior_Context"
+    ],
+    "team_recolour": []
+  },
+  "lighting": {
+    "floodlights": [
+      [
+        38.52,
+        35.5,
+        44.94
+      ],
+      [
+        -38.52,
+        35.5,
+        44.94
+      ],
+      [
+        38.52,
+        35.5,
+        -44.94
+      ],
+      [
+        -38.52,
+        35.5,
+        -44.94
+      ]
+    ],
+    "roof_cast_shadow": true
+  },
+  "seats": {
+    "capacity": 60704,
+    "count": 32352,
+    "sections": 48,
+    "away_sections": [
+      12,
+      13,
+      14,
+      15
+    ]
+  }
+}

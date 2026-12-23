@@ -322,7 +322,7 @@ fn remove_files(dir: &Path, id: &str) {
 
 /// Base origin for our custom `studio://` Tauri URI protocol (Tauri 2 uses
 /// `http://studio.localhost` on Windows WebView2 and `studio://localhost` on Linux/macOS).
-fn media_origin() -> &'static str {
+pub(crate) fn media_origin() -> &'static str {
     if cfg!(windows) {
         "http://studio.localhost"
     } else {
@@ -370,9 +370,13 @@ fn http_response(status: u16, content_type: &str, body: Vec<u8>, immutable: bool
     b.body(body).unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
 }
 
-/// Serves studio images and thumbnails directly over the `studio://` custom protocol,
-/// eliminating base64 IPC payloads and enabling native WebView image caching.
+/// Serves studio images, thumbnails, and 3D stadium bundles directly over the
+/// `studio://` custom protocol, eliminating base64 IPC payloads and enabling
+/// native WebView caching.
 pub(crate) fn handle_protocol(app: &tauri::AppHandle, uri_path: &str) -> tauri::http::Response<Vec<u8>> {
+    if uri_path.trim_start_matches('/').starts_with("stadium/") {
+        return crate::stadiums::handle_protocol(app, uri_path);
+    }
     let Some(p) = app.try_state::<PortraitState>() else {
         return http_response(503, "text/plain", b"Studio not ready".to_vec(), false);
     };

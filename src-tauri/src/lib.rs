@@ -31,6 +31,7 @@ mod save_delete;
 mod saved_matches;
 mod saves;
 mod scouting;
+mod stadiums;
 mod staffing;
 mod statlab;
 mod studio;
@@ -1643,7 +1644,9 @@ pub fn run() {
             phone::phone_book_meeting,
             phone::phone_check_contact,
             perf::perf_snapshot,
-            perf::perf_reset
+            perf::perf_reset,
+            stadiums::resolve_stadium_asset,
+            stadiums::list_stadium_packs
         ])
         .register_uri_scheme_protocol("studio", |ctx, req| studio::handle_protocol(ctx.app_handle(), req.uri().path()))
         .setup(|app| {

@@ -474,6 +474,12 @@ pub struct MatchVisuals {
     pub surface: crate::model::Surface,
     pub kickoff: u16,
     pub looks: BTreeMap<Id, crate::model::Appearance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stadium_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stadium_asset: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stadium_source_ids: BTreeMap<String, String>,
 }
 
 impl Prepared {
@@ -491,6 +497,9 @@ impl Prepared {
             surface: venue.map_or(crate::model::Surface::Grass, |v| v.surface),
             kickoff: fixture.ko(),
             looks,
+            stadium_id: venue.map(|v| v.id),
+            stadium_asset: venue.and_then(|v| v.record.asset.clone()),
+            stadium_source_ids: venue.map(|v| v.record.source_ids.clone()).unwrap_or_default(),
         }
     }
 }

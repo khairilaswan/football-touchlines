@@ -1,0 +1,237 @@
+{
+  "schema": "fsw.stadium.v1",
+  "slug": "stamford-bridge",
+  "version": "1.0.0",
+  "name": "Stamford Bridge",
+  "aliases": [
+    "The Bridge",
+    "Stamford Bridge Stadium"
+  ],
+  "source_ids": {
+    "main_db": "stadium:stamford-bridge"
+  },
+  "author": "Football Touchlines",
+  "license": "CC-BY-4.0",
+  "assets": {
+    "model": "model.glb",
+    "lod_low": "lod_low.glb",
+    "seats": "seats.bin",
+    "preview": "preview.webp"
+  },
+  "pitch": {
+    "length": 103.0,
+    "width": 67.5,
+    "clearance_x": 4.5,
+    "clearance_z": 4.0
+  },
+  "bounds": {
+    "radius": 185.2,
+    "roof_max_y": 44.8
+  },
+  "touchline": {
+    "side": "+z",
+    "dugout_x": [
+      -9.5,
+      9.5
+    ],
+    "dugout_z": 38.15,
+    "hide_procedural_dugouts": false
+  },
+  "cutaways": {
+    "groups": {
+      "near_roof": [
+        "Cutaway_Near_Roof"
+      ],
+      "far_roof": [
+        "Cutaway_Far_Roof"
+      ],
+      "left_roof": [
+        "Cutaway_Left_Roof"
+      ],
+      "right_roof": [
+        "Cutaway_Right_Roof"
+      ],
+      "exterior_site": [
+        "Site_Exterior_Context"
+      ]
+    },
+    "rules": {
+      "broadcast": [
+        "near_roof"
+      ],
+      "coOp": [
+        "near_roof"
+      ],
+      "reverseBroadcast": [
+        "far_roof"
+      ],
+      "aerial": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "blimp": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "end": [
+        "left_roof"
+      ],
+      "behindKeeper": [],
+      "touchline": [],
+      "goalLine": [],
+      "follow": [],
+      "managerPov": [],
+      "dugoutSeat": [],
+      "playerPov": [],
+      "ballCam": [],
+      "refCam": [],
+      "fanPov": [],
+      "spidercam": [],
+      "helicopter": [],
+      "cornerJib": [],
+      "goalNet": [],
+      "freeDrone": [],
+      "stadium_pan": [],
+      "procession": [],
+      "photo": [],
+      "huddle": [],
+      "dugout": [],
+      "crowd": [],
+      "portrait": []
+    }
+  },
+  "cameras": {
+    "stadium_pan": {
+      "orbit_radius": 122.0,
+      "height_y": 54.0,
+      "target_y": 10.0,
+      "start_angle_deg": 42.0,
+      "sweep_deg": 34.0
+    },
+    "crowd_home": {
+      "pos": [
+        0.0,
+        2.6,
+        -24.0
+      ],
+      "aim": [
+        0.0,
+        7.0,
+        -45.0
+      ]
+    },
+    "crowd_away": {
+      "pos": [
+        44.0,
+        2.6,
+        -10.0
+      ],
+      "aim": [
+        62.0,
+        5.5,
+        -24.0
+      ]
+    }
+  },
+  "surfaces": {
+    "scoreboards": [
+      {
+        "node": "Hook_Scoreboard_NW",
+        "aspect": 2.0
+      },
+      {
+        "node": "Hook_Scoreboard_SE",
+        "aspect": 2.0
+      }
+    ],
+    "led_boards": [
+      {
+        "node": "Hook_LED_Far",
+        "repeat_x": 3.0
+      },
+      {
+        "node": "Hook_LED_Near",
+        "repeat_x": 3.0
+      },
+      {
+        "node": "Hook_LED_Left",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Right",
+        "repeat_x": 2.0
+      }
+    ],
+    "emissive_night": [
+      {
+        "material": "Floodlight_Emissive",
+        "day": 0.12,
+        "night": 4.5
+      },
+      {
+        "material": "Glass_Exec_Box",
+        "day": 0.1,
+        "night": 0.9
+      },
+      {
+        "material": "Fascia_Ribbon",
+        "day": 0.25,
+        "night": 0.85
+      }
+    ],
+    "shadow_casters": [
+      "Bowl_Structure",
+      "Cutaway_Near_Roof",
+      "Cutaway_Far_Roof",
+      "Cutaway_Left_Roof",
+      "Cutaway_Right_Roof"
+    ],
+    "no_shadow_cast": [
+      "Roof_Polycarb",
+      "Glass_Exec_Box",
+      "Glass_Green_Facade",
+      "Floodlight_Emissive",
+      "Site_Exterior_Context"
+    ],
+    "team_recolour": []
+  },
+  "lighting": {
+    "floodlights": [
+      [
+        36.0,
+        30.5,
+        36.5
+      ],
+      [
+        -36.0,
+        30.5,
+        36.5
+      ],
+      [
+        36.0,
+        30.0,
+        -36.0
+      ],
+      [
+        -36.0,
+        30.0,
+        -36.0
+      ]
+    ],
+    "roof_cast_shadow": true
+  },
+  "seats": {
+    "capacity": 40343,
+    "count": 23413,
+    "sections": 44,
+    "away_sections": [
+      35,
+      36,
+      42
+    ]
+  }
+}

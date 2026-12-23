@@ -157,6 +157,7 @@ export function specialShot(
   opts: ViewOptions,
   pulse: Pulse,
   models: T.SkinnedMesh[],
+  stadiumCameras?: import("./stadiumModel").StadiumCamerasMeta,
 ) {
   const { L, W } = f;
   const time = f.viewFrame / f.fps;
@@ -165,10 +166,24 @@ export function specialShot(
   let span = 6;
   if (angle === "stadium_pan") {
     const t = opts.intro ?? 0;
-    const sweep = Math.sin(t * 0.24) * 14;
-    camera.position.set(L * 0.5 + sweep, 14.5 + Math.cos(t * 0.18) * 1.8, W + 22);
-    aim.set(L * 0.5 - sweep * 0.35, 1.8, W * 0.46);
-    span = 36;
+    const pan = stadiumCameras?.stadium_pan;
+    if (pan) {
+      const startRad = T.MathUtils.degToRad(pan.start_angle_deg);
+      const sweepRad = T.MathUtils.degToRad(pan.sweep_deg);
+      const theta = startRad + Math.sin(t * 0.22) * sweepRad * 0.5;
+      camera.position.set(
+        L * 0.5 + Math.cos(theta) * pan.orbit_radius,
+        pan.height_y + Math.cos(t * 0.18) * 2.0,
+        W * 0.5 + Math.sin(theta) * pan.orbit_radius,
+      );
+      aim.set(L * 0.5, pan.target_y, W * 0.5);
+      span = 110;
+    } else {
+      const sweep = Math.sin(t * 0.24) * 14;
+      camera.position.set(L * 0.5 + sweep, 14.5 + Math.cos(t * 0.18) * 1.8, W + 22);
+      aim.set(L * 0.5 - sweep * 0.35, 1.8, W * 0.46);
+      span = 36;
+    }
   } else if (angle === "procession") {
     const t = opts.intro ?? 0;
     camera.position.set(L / 2 - 2.9 + 0.4 * t, 1.45, W - 5.8 - t * 0.66);
@@ -192,7 +207,11 @@ export function specialShot(
     aim.set(x, 1.29, z);
     span = 3.8;
   } else if (angle === "crowd") {
-    if (team === 0) {
+    const hint = team === 0 ? stadiumCameras?.crowd_home : stadiumCameras?.crowd_away;
+    if (hint) {
+      camera.position.set(L * 0.5 + hint.pos[0], hint.pos[1], W * 0.5 + hint.pos[2]);
+      aim.set(L * 0.5 + hint.aim[0], hint.aim[1], W * 0.5 + hint.aim[2]);
+    } else if (team === 0) {
       aim.set(L * 0.47, 3.52, -11.8);
       camera.position.set(L * 0.47 + 1.22, 2.38, 1.6);
     } else {
@@ -212,6 +231,8 @@ export function specialShot(
     camera.position.set(aim.x + Math.sin(yaw) * 4, 1.67, aim.z + Math.cos(yaw) * 4);
     span = 3.05;
   } else return;
+  const desiredFar = angle === "stadium_pan" ? 560 : 420;
+  if (camera.far !== desiredFar) camera.far = desiredFar;
   camera.aspect = opts.width / opts.height;
   camera.lookAt(aim);
   const distance = camera.position.distanceTo(aim);
