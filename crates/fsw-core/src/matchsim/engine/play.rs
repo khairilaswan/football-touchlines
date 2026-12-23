@@ -444,6 +444,7 @@ impl Engine {
         self.throw = false;
         self.headed_kick = false;
         self.restart_taker = None;
+        self.offside_state = None;
         self.carry.hands = false;
         self.claim = None;
         self.chasers.clear();
@@ -1140,6 +1141,7 @@ impl Engine {
         self.throw = false;
         self.headed_kick = false;
         self.restart_taker = None;
+        self.offside_state = None;
         self.no_offside = false;
         self.guard = None;
         self.claim = None;
@@ -1518,7 +1520,7 @@ impl Engine {
                 self.settle_kick(None);
                 self.hit_frame(b, gx, y, z, post);
                 let last = self.last_touch;
-                self.kick = Kick { kind: KickKind::Touch, settled: true, offside: 0, tight: 0, held: 0, to: None, at: self.clock, ..self.kick };
+                self.kick = Kick { kind: KickKind::Touch, settled: true, to: None, at: self.clock, ..self.kick };
                 self.last_touch = last;
                 self.refresh_path();
                 self.wake(0.25);
@@ -2051,30 +2053,33 @@ impl Engine {
     }
 
     /// A player in an offside position when the ball was played is flagged
-    /// as soon as he plays it.
+    /// as soon as he plays it (including off woodwork rebounds, keeper saves,
+    /// and opponent deflections).
     fn offside_touch(&mut self, i: usize) -> bool {
-        let k = self.kick;
-        if i >= 32 || self.agents[i].team != k.team {
+        let Some(os) = self.offside_state else {
+            return false;
+        };
+        if i >= 32 || self.agents[i].team != os.team {
             return false;
         }
         let bit = 1u32 << i;
         let spot = self.pos(i);
-        let goal = (self.attack_goal_x(k.team), self.width() / 2.0);
-        let pass_frame = if self.record { k.step / FRAME_EVERY } else { 0 };
-        if k.offside & bit == 0 {
-            if k.tight & bit != 0 && self.taint.is_none() {
-                let held = k.held & bit != 0;
+        let goal = (self.attack_goal_x(os.team), self.width() / 2.0);
+        let pass_frame = if self.record { os.step / FRAME_EVERY } else { 0 };
+        if os.offside & bit == 0 {
+            if os.tight & bit != 0 && self.taint.is_none() {
+                let held = os.held & bit != 0;
                 if held && dist(spot, goal) > 28.0 {
                     // No danger yet: the flag goes up after all.
-                    self.call_offside(k.team, i, spot, k.line_x, pass_frame);
+                    self.call_offside(os.team, i, spot, os.line_x, pass_frame);
                     return true;
                 }
                 let margin = self.tight_margin[i].max(0.01);
-                self.taint = Some(Taint { team: k.team, player: i, spot, margin, line_x: k.line_x, pass_frame, held });
+                self.taint = Some(Taint { team: os.team, player: i, spot, margin, line_x: os.line_x, pass_frame, held });
             }
             return false;
         }
-        self.call_offside(k.team, i, spot, k.line_x, pass_frame);
+        self.call_offside(os.team, i, spot, os.line_x, pass_frame);
         true
     }
 
@@ -2264,27 +2269,20 @@ impl Engine {
                 at: self.clock,
                 to: None,
                 target: (self.bx, self.by),
-                offside: 0,
-                tight: 0,
-                held: 0,
                 settled: true,
                 air: 0,
-                line_x: self.length() / 2.0,
-                step: self.step,
                 from_throw: false,
                 headed: false,
             };
         } else {
             self.kick.kind = KickKind::Touch;
             self.kick.settled = true;
-            self.kick.offside = 0;
-            self.kick.tight = 0;
-            self.kick.held = 0;
             self.kick.to = None;
             self.kick.at = self.clock - 5.0;
             self.kick.from_throw = false;
             self.kick.headed = false;
         }
+        self.offside_state = None;
         self.guard = None;
         self.dead_ball = false;
         self.throw = false;
@@ -2318,7 +2316,11 @@ impl Engine {
         let b = self.body();
         let (out, region) = self.block_rebound(i, b);
         self.agents[i].busy = 0.3;
+        // Law 11: a non-deliberate deflection or block off an opponent does not
+        // reset an attacking player's offside position.
+        let saved_offside = self.offside_state.filter(|os| os.team != team);
         self.loose_ball(Some(i), (out.vx, out.vy, out.vz));
+        self.offside_state = saved_offside;
         self.apply_spin(out.spin);
         if self.record {
             if let Some(m) = self.moves.last_mut() {
@@ -2866,7 +2868,11 @@ impl Engine {
             },
         );
         self.recover_keeper(k, floor);
+        // Law 11: a deliberate save by the goalkeeper does not reset an
+        // attacking player's offside position.
+        let saved_offside = self.offside_state.filter(|os| os.team != team);
         self.loose_ball(Some(k), vel);
+        self.offside_state = saved_offside;
         true
     }
 
@@ -3122,7 +3128,12 @@ impl Engine {
                 (vel.0 * vel.0 + vel.1 * vel.1).sqrt()
             );
         }
-        self.kick = Kick { kind, kicker, team, from: (self.bx, self.by), at: self.clock, to, target, offside, tight, held, settled: false, air, line_x, step: self.step, from_throw, headed };
+        self.kick = Kick { kind, kicker, team, from: (self.bx, self.by), at: self.clock, to, target, settled: false, air, from_throw, headed };
+        self.offside_state = if (offside | tight) != 0 {
+            Some(OffsideState { team, offside, tight, held, line_x, step: self.step })
+        } else {
+            None
+        };
         self.last_touch = kicker;
         self.dribble_target = None;
         self.agents[kicker].busy = 0.25;
@@ -7739,5 +7750,97 @@ mod contact_tests {
         e.refresh_path();
         e.keeper_reacts(0, false);
         assert!(e.agents[k].dive.is_none(), "keeper outside the box must not start a glove dive");
+    }
+
+    #[test]
+    fn offside_persists_across_woodwork_rebound() {
+        let mut e = setup();
+        let gx = e.length();
+        let mid = e.width() * 0.5;
+        // Put away GK on the line and all other away defenders at x = 88.
+        let away_gk = e.keeper(1).unwrap();
+        for a in &mut e.agents[11..22] {
+            (a.x, a.y) = (88.0, mid);
+        }
+        (e.agents[away_gk].x, e.agents[away_gk].y) = (gx - 1.0, mid);
+        // Home shooter (9) shoots from x = 84; home striker (10) is clearly offside at x = 96.
+        (e.agents[9].x, e.agents[9].y) = (84.0, mid);
+        (e.agents[10].x, e.agents[10].y) = (96.0, mid);
+        (e.bx, e.by, e.bz) = (84.0, mid, 0.5);
+        e.launch(9, (22.0, 0.0, 0.0), KickKind::Shot, None, (gx, mid + GOAL_WIDTH * 0.5));
+        assert!(e.offside_state.is_some_and(|os| os.team == 0 && (os.offside & (1 << 10)) != 0));
+        // Ball hits the post in crossed_line: offside_state must persist.
+        let prev = BallBody::at(gx - 0.2, mid + GOAL_WIDTH * 0.5, 1.0);
+        (e.bx, e.by, e.bz) = (gx + 0.1, mid + GOAL_WIDTH * 0.5, 1.0);
+        (e.bvx, e.bvy, e.bvz) = (18.0, 0.0, 0.0);
+        assert!(e.crossed_line(prev));
+        assert!(e.offside_state.is_some());
+        assert!(e.offside_touch(10), "offside attacker playing woodwork rebound must be flagged");
+        assert_eq!(e.an.teams[0].offsides, 1);
+    }
+
+    #[test]
+    fn offside_persists_across_keeper_parry() {
+        let mut tested = false;
+        for seed in 1..=80u64 {
+            let mut e = Engine::new(with_bench(1), with_bench(2), conditions(seed), false);
+            e.restart = None;
+            let gx = e.length();
+            let mid = e.width() * 0.5;
+            let away_gk = e.keeper(1).unwrap();
+            for a in &mut e.agents[11..22] {
+                (a.x, a.y) = (88.0, mid);
+            }
+            (e.agents[away_gk].x, e.agents[away_gk].y) = (gx - 2.0, mid);
+            e.agents[away_gk].player.attributes.handling = 20;
+            e.agents[away_gk].player.attributes.tendency_to_punch = 95;
+            (e.agents[9].x, e.agents[9].y) = (84.0, mid);
+            (e.agents[10].x, e.agents[10].y) = (96.0, mid);
+            (e.bx, e.by, e.bz) = (84.0, mid, 0.5);
+            e.take_shot(9, 0.2, false);
+            assert!(e.offside_state.is_some_and(|os| os.team == 0 && (os.offside & (1 << 10)) != 0));
+            // Place the fast shot directly at the away keeper to force a parry/punch loose_ball.
+            (e.bx, e.by, e.bz) = (gx - 2.1, mid, 1.0);
+            (e.bvx, e.bvy, e.bvz) = (26.0, 0.0, 0.0);
+            e.agents[away_gk].busy = 0.0;
+            e.agents[away_gk].dive = None;
+            if e.keeper_contact(away_gk) && e.ball == Ball::Free {
+                assert!(e.offside_state.is_some(), "keeper parry must preserve offside_state");
+                assert!(e.offside_touch(10), "offside attacker playing keeper parry rebound must be flagged");
+                assert_eq!(e.an.teams[0].offsides, 1);
+                tested = true;
+                break;
+            }
+        }
+        assert!(tested, "expected at least one seed to produce a keeper parry");
+    }
+
+    #[test]
+    fn offside_persists_across_opponent_deflection_and_clears_on_control() {
+        let mut e = setup();
+        let gx = e.length();
+        let mid = e.width() * 0.5;
+        let away_gk = e.keeper(1).unwrap();
+        for a in &mut e.agents[11..22] {
+            (a.x, a.y) = (88.0, mid);
+        }
+        (e.agents[away_gk].x, e.agents[away_gk].y) = (gx - 1.0, mid);
+        (e.agents[9].x, e.agents[9].y) = (84.0, mid);
+        (e.agents[10].x, e.agents[10].y) = (96.0, mid);
+        (e.bx, e.by, e.bz) = (84.0, mid, 0.5);
+        e.launch(9, (22.0, 0.0, 0.0), KickKind::Shot, None, (gx, mid));
+        assert!(e.offside_state.is_some_and(|os| os.team == 0 && (os.offside & (1 << 10)) != 0));
+        // Opponent defender (12) deflects the ball -> offside must persist.
+        (e.bx, e.by, e.bz) = (88.0, mid, 0.8);
+        e.deflect(12);
+        assert!(e.offside_state.is_some(), "opponent deflection must preserve offside_state");
+        assert!(e.offside_touch(10), "offside attacker playing deflected ball must be flagged");
+
+        // Deliberate defender control (give_ball) clears offside_state.
+        (e.bx, e.by, e.bz) = (84.0, mid, 0.5);
+        e.launch(9, (22.0, 0.0, 0.0), KickKind::Pass, Some(10), (96.0, mid));
+        assert!(e.offside_state.is_some());
+        e.give_ball(12);
+        assert!(e.offside_state.is_none(), "deliberate opponent control must clear offside_state");
     }
 }

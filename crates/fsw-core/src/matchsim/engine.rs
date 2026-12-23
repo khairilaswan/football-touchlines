@@ -1149,6 +1149,25 @@ struct Taint {
     held: bool,
 }
 
+/// Offside snapshot at the moment a team last played the ball. Persists across
+/// rebounds off the woodwork, deliberate goalkeeper saves, and non-deliberate
+/// deflections off an opponent under IFAB Law 11.
+#[derive(Clone, Copy)]
+struct OffsideState {
+    team: usize,
+    /// Teammates the assistant flags as offside if they play it, one bit each.
+    offside: u32,
+    /// Teammates who were offside but not flagged: missed, or (with VAR) a
+    /// tight call the assistant holds his flag on.
+    tight: u32,
+    /// Of `tight`, the ones the assistant saw and holds his flag for.
+    held: u32,
+    /// Where the offside line was when it was played, in metres along the
+    /// pitch, and the engine step, so a replay can draw the line.
+    line_x: f32,
+    step: u32,
+}
+
 /// The last time the ball was played.
 #[derive(Clone, Copy)]
 struct Kick {
@@ -1161,21 +1180,10 @@ struct Kick {
     /// Who it was meant for.
     to: Option<usize>,
     target: (f32, f32),
-    /// Teammates the assistant flags as offside if they play it, one bit each.
-    offside: u32,
-    /// Teammates who were offside but not flagged: missed, or (with VAR) a
-    /// tight call the assistant holds his flag on.
-    tight: u32,
-    /// Of `tight`, the ones the assistant saw and holds his flag for.
-    held: u32,
     /// Its result is already in the statistics.
     settled: bool,
     /// How it was played: 0 along the ground, 1 lofted, 2 headed.
     air: u8,
-    /// Where the offside line was when it was played, in metres along the
-    /// pitch, and the engine step, so a replay can draw the line.
-    line_x: f32,
-    step: u32,
     /// Ball was put into play directly from a throw-in (not yet touched by another player).
     from_throw: bool,
     /// Ball was played with the head (legal for a teammate keeper to handle).
@@ -1326,6 +1334,8 @@ struct Engine {
     net: Option<play::NetFlight>,
     /// The last kick or touch.
     kick: Kick,
+    /// Active offside snapshot (persists across woodwork, saves, and opponent deflections).
+    offside_state: Option<OffsideState>,
     /// Where the free ball will go, and the clock time that was worked out.
     path: Vec<PathPoint>,
     path_at: f32,
@@ -1675,16 +1685,12 @@ impl Engine {
                 at: -10.0,
                 to: None,
                 target: (l / 2.0, w / 2.0),
-                offside: 0,
-                tight: 0,
-                held: 0,
                 settled: true,
                 air: 0,
-                line_x: l / 2.0,
-                step: 0,
                 from_throw: false,
                 headed: false,
             },
+            offside_state: None,
             path: Vec::new(),
             path_at: 0.0,
             guard_at: -1.0,
@@ -3964,12 +3970,10 @@ impl Engine {
         self.bvz = 0.0;
         self.kick.kind = KickKind::Touch;
         self.kick.settled = true;
-        self.kick.offside = 0;
-        self.kick.tight = 0;
-        self.kick.held = 0;
         self.kick.to = None;
         self.kick.from_throw = false;
         self.kick.headed = false;
+        self.offside_state = None;
         self.guard = None;
         self.dead_ball = false;
         self.throw = false;
