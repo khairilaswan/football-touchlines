@@ -259,8 +259,53 @@ impl Engine {
         (p.0 - self.own_goal_x(team)).abs() < 16.5 && (p.1 - self.width() / 2.0).abs() < 20.15
     }
 
-    fn keeper_in_box(&self, i: usize) -> bool {
-        self.agents[i].slot.position == GK && self.in_box(self.agents[i].team, self.pos(i))
+    /// Whether `i` is a goalkeeper who may legally handle the ball where it is
+    /// now under Law 12 (ball inside his penalty area, not a teammate foot pass
+    /// or throw-in, and not his own restart double-touch).
+    fn keeper_can_handle(&self, i: usize) -> bool {
+        let a = &self.agents[i];
+        if a.slot.position != GK {
+            return false;
+        }
+        let team = a.team;
+        if !self.in_box(team, self.ball_pos()) {
+            return false;
+        }
+        let kick = self.kick;
+        if kick.team == team && kick.kicker != i && (kick.from_throw || (kick.kind == KickKind::Pass && !kick.headed)) {
+            return false;
+        }
+        self.restart_taker != Some(i)
+    }
+
+    /// Safe body bounds inside the penalty area for a keeper holding the ball
+    /// in his hands, leaving margin for the 0.25 m forward ball offset in
+    /// `roll_control` and keeping him in front of his own goal line.
+    fn hold_box_bounds(&self, team: usize) -> (f32, f32, f32, f32) {
+        let (l, w) = (self.length(), self.width());
+        let (x_min, x_max) = if team == 0 { (0.3, 16.15) } else { (l - 16.15, l - 0.3) };
+        (x_min, x_max, w * 0.5 - 19.8, w * 0.5 + 19.8)
+    }
+
+    fn in_hold_box(&self, team: usize, p: (f32, f32)) -> bool {
+        let (x_min, x_max, y_min, y_max) = self.hold_box_bounds(team);
+        p.0 >= x_min && p.0 <= x_max && p.1 >= y_min && p.1 <= y_max
+    }
+
+    fn clamp_keeper_hold(&mut self, k: usize) {
+        let team = self.agents[k].team;
+        let (x_min, x_max, y_min, y_max) = self.hold_box_bounds(team);
+        let a = &mut self.agents[k];
+        let cx = a.x.clamp(x_min, x_max);
+        let cy = a.y.clamp(y_min, y_max);
+        if (cx - a.x).abs() > 1e-6 {
+            a.x = cx;
+            a.vx = 0.0;
+        }
+        if (cy - a.y).abs() > 1e-6 {
+            a.y = cy;
+            a.vy = 0.0;
+        }
     }
 
     /// Where play is, for positioning: the ball, or the spot of the restart
@@ -399,6 +444,7 @@ impl Engine {
         self.throw = false;
         self.headed_kick = false;
         self.restart_taker = None;
+        self.carry.hands = false;
         self.claim = None;
         self.chasers.clear();
         self.dribble_target = None;
@@ -1847,9 +1893,10 @@ impl Engine {
             if self.restart_taker == Some(i) || (i == k.kicker && since < if k.kind == KickKind::Touch { 0.3 } else { 0.9 }) {
                 continue;
             }
-            // A keeper in his area deals with a shot with his hands (see
-            // `keeper_contact`); one it is out of reach of cannot block it.
-            if shot && a.team != k.team && self.keeper_in_box(i) {
+            // A keeper who can legally handle the ball deals with a shot with
+            // his hands (`keeper_contact`); one it is out of reach of cannot
+            // block it. When the ball is outside his area, he blocks as an outfielder.
+            if shot && a.team != k.team && self.keeper_can_handle(i) {
                 continue;
             }
             // Test the path relative to the moving player, including a pass
@@ -2243,6 +2290,7 @@ impl Engine {
         self.throw = false;
         self.headed_kick = false;
         self.restart_taker = None;
+        self.carry.hands = false;
         self.claim = None;
         self.dribble_target = None;
         self.refresh_path();
@@ -2296,7 +2344,7 @@ impl Engine {
         }
         let up: Vec<usize> = near
             .iter()
-            .filter(|&&(i, d)| d < 1.2 && self.clock >= self.agents[i].react_at && z <= self.head_reach(i) && !self.keeper_in_box(i))
+            .filter(|&&(i, d)| d < 1.2 && self.clock >= self.agents[i].react_at && z <= self.head_reach(i) && !self.keeper_can_handle(i))
             .map(|&(i, _)| i)
             .collect();
         if up.is_empty() {
@@ -2648,9 +2696,17 @@ impl Engine {
     fn secure(&mut self, k: usize, save: Save) {
         self.glove(k, save);
         let z = self.bz;
+        let team = self.agents[k].team;
         self.give_ball(k);
-        self.bz = z;
-        self.carry.hands = true;
+        if self.in_hold_box(team, self.pos(k)) {
+            self.bz = z;
+            self.carry.hands = true;
+        } else {
+            // Caught or smothered right on the edge of the box with momentum
+            // or body already past the safe hold line: drop cleanly to feet.
+            self.bz = 0.0;
+            self.carry.hands = false;
+        }
     }
 
     fn recover_keeper(&mut self, k: usize, floor: bool) {
@@ -2669,15 +2725,10 @@ impl Engine {
         let team = self.agents[k].team;
         let kick = self.kick;
         let diving = self.diving(k);
-        if !self.in_box(team, self.pos(k)) || (self.agents[k].busy > 0.0 && !diving) {
+        if !self.keeper_can_handle(k) || (self.agents[k].busy > 0.0 && !diving) {
             return false;
         }
-        // A deliberate foot pass or throw-in from a teammate has to be played
-        // with the feet (a headed pass may be handled).
-        if kick.team == team && kick.kicker != k && (kick.from_throw || (kick.kind == KickKind::Pass && !kick.headed)) {
-            return false;
-        }
-        if self.restart_taker == Some(k) || (kick.kicker == k && self.clock - kick.at < 0.9) {
+        if kick.kicker == k && self.clock - kick.at < 0.9 {
             return false;
         }
         let b = self.body();
@@ -2868,6 +2919,9 @@ impl Engine {
     /// The keeper sees a shot coming and goes for it.
     fn keeper_reacts(&mut self, team: usize, penalty: bool) {
         let Some(k) = self.keeper(team) else { return };
+        if !penalty && !self.in_box(team, self.pos(k)) {
+            return;
+        }
         let mut kx = self.agents[k].x;
         let from_x = self.bx;
         let now = self.clock - self.path_at;
@@ -2963,8 +3017,11 @@ impl Engine {
         let travel = DIVE_TRAVEL() * (0.85 + 0.3 * agile);
         let travel = (travel + KEEPER_STEP() * (t - react - travel / speed).max(0.) + momentum * 0.052).max(0.);
         self.agents[k].save_style = style;
+        let (x_min, x_max, y_min, y_max) = self.hold_box_bounds(team);
+        let dive_x = if penalty { kx } else { kx.clamp(x_min, x_max) };
         let a = &mut self.agents[k];
-        a.dive = Some((kx, a.y + (ty - a.y).clamp(-travel, travel)));
+        let dive_y = (a.y + (ty - a.y).clamp(-travel, travel)).clamp(y_min, y_max);
+        a.dive = Some((dive_x, dive_y));
         a.dive_at = self.clock + react;
         a.dive_until = self.clock + t + 0.3;
         self.spend_action_energy(k, 1.2);
@@ -3032,6 +3089,7 @@ impl Engine {
         self.throw = false;
         self.dead_ball = false;
         self.restart_taker = if from_dead { Some(kicker) } else { None };
+        self.carry.hands = false;
         self.guard = None;
         self.ball = Ball::Free;
         self.bvx = vel.0;
@@ -3383,8 +3441,8 @@ impl Engine {
         self.stats[team].passes += 1;
         self.note_pass(c, m, target);
         let gk = self.agents[c].slot.position == GK;
-        // A keeper with the ball in his hands throws a ball he can reach.
-        let thrown = gk && self.carry.hands && d <= 40.0;
+        // A keeper with the ball in his hands inside his area throws a ball he can reach.
+        let thrown = gk && self.carry.hands && self.in_box(team, from) && d <= 40.0;
         let skill = if thrown {
             self.attr_or(c, |a| a.throwing, |a| a.kicking)
         } else if gk {
@@ -4293,9 +4351,9 @@ impl Engine {
             return;
         }
         let pressing = f32::from(self.instr(1 - team).pressing) / 100.0;
-        // A keeper rushing out can smother the ball at an attacker's feet.
+        // A keeper rushing out can smother a ball inside his box at an attacker's feet.
         if let Some(k) = self.keeper(1 - team) {
-            if dist(self.pos(k), self.ball_pos()) < 1.45 && self.agents[k].busy <= 0. && self.agents[k].tackle_cd <= 0.0 && self.in_box(1 - team, self.pos(k)) {
+            if dist(self.pos(k), self.ball_pos()) < 1.45 && self.agents[k].busy <= 0. && self.agents[k].tackle_cd <= 0.0 && self.in_box(1 - team, self.ball_pos()) {
                 self.agents[k].tackle_cd = 1.5;
                 self.mark_move(k, MoveKind::Tackle, Some(c));
                 if self.record {
@@ -6900,6 +6958,13 @@ impl Engine {
                 }
             }
         }
+        // Keep a keeper holding the ball in his hands inside the penalty area
+        // (with margin for the 0.25 m forward ball offset in `roll_control`).
+        if let Ball::Held(k) = self.ball {
+            if self.carry.hands {
+                self.clamp_keeper_hold(k);
+            }
+        }
     }
 
     // ----- the tick ---------------------------------------------------------------------------
@@ -7587,5 +7652,92 @@ mod contact_tests {
         (e.bx, e.by, e.bz) = (gx - 5.0, mid, 0.2);
         (e.bvx, e.bvy, e.bvz) = (-4.0, 0.0, 0.0);
         assert!(!e.contacts(e.body(), DT / 3.0), "penalty taker must not double-touch own woodwork rebound");
+    }
+
+    #[test]
+    fn keeper_cannot_handle_ball_outside_box_and_still_plays_it_with_feet() {
+        let mut e = setup();
+        let k = e.keeper(0).unwrap();
+        let mid = e.width() * 0.5;
+        for (idx, a) in e.agents.iter_mut().enumerate() {
+            if idx != k {
+                (a.x, a.y) = (90.0, 10.0);
+            }
+        }
+        // Keeper standing inside the 16.5 m line, ball 0.3 m outside the box (within 0.9 m reach).
+        (e.agents[k].x, e.agents[k].y) = (16.2, mid);
+        e.agents[k].busy = 0.0;
+        e.agents[k].dive = None;
+        e.agents[k].react_at = 0.0;
+        e.ball = Ball::Free;
+        (e.bx, e.by, e.bz) = (16.8, mid, 0.4);
+        e.launch(20, (-5.0, 0.0, 0.0), KickKind::Pass, None, (16.0, mid));
+        e.clock += 1.0;
+        (e.bx, e.by, e.bz) = (16.8, mid, 0.4);
+        assert!(!e.keeper_contact(k), "keeper must not handle a ball outside the box");
+        assert!(!e.keeper_can_handle(k), "keeper_can_handle must match ball-outside-box so outfield contacts still apply");
+        // Conversely, keeper standing just outside reaching back for a ball inside the box MAY handle it.
+        (e.agents[k].x, e.agents[k].y) = (16.7, mid);
+        (e.bx, e.by, e.bz) = (16.2, mid, 0.4);
+        assert!(e.keeper_contact(k), "keeper may handle a ball inside the box even with feet outside");
+        assert!(!e.carry.hands, "securing a ball while body is outside hold box must drop cleanly to feet");
+    }
+
+    #[test]
+    fn keeper_cannot_smother_dribbler_ball_outside_box() {
+        let mut e = setup();
+        let k = e.keeper(0).unwrap();
+        let opp = 20;
+        let mid = e.width() * 0.5;
+        for (idx, a) in e.agents.iter_mut().enumerate() {
+            if idx != k && idx != opp {
+                (a.x, a.y) = (80.0, 10.0);
+            }
+        }
+        // Keeper inside box at 16.2 m, opponent carrier & ball outside box at 16.9 m (distance 0.7 < 1.45).
+        (e.agents[k].x, e.agents[k].y) = (16.2, mid);
+        e.agents[k].busy = 0.0;
+        e.agents[k].tackle_cd = 0.0;
+        (e.agents[opp].x, e.agents[opp].y) = (16.9, mid);
+        e.give_ball(opp);
+        (e.bx, e.by) = (16.9, mid);
+        e.challenges(opp);
+        assert_eq!(e.ball, Ball::Held(opp), "keeper inside box must not smother a ball outside the box");
+        assert!(!e.carry.hands);
+    }
+
+    #[test]
+    fn keeper_holding_ball_stays_inside_box_under_momentum_and_separation() {
+        let mut e = setup();
+        let k = e.keeper(0).unwrap();
+        let opp = 20;
+        let mid = e.width() * 0.5;
+        (e.agents[k].x, e.agents[k].y) = (15.9, mid);
+        (e.agents[k].vx, e.agents[k].vy) = (7.0, 0.0);
+        (e.agents[k].hx, e.agents[k].hy) = (1.0, 0.0);
+        // Put an opponent right behind him so player separation also pushes him toward the 16.5 m line.
+        (e.agents[opp].x, e.agents[opp].y) = (15.7, mid);
+        (e.bx, e.by, e.bz) = (16.0, mid, 0.9);
+        e.secure(k, Save::Catch);
+        assert!(e.carry.hands);
+        for _ in 0..10 {
+            e.carrier_step(k);
+            e.integrate();
+            assert!(e.in_box(0, (e.bx, e.by)), "held ball ({:.2}, {:.2}) left the penalty area", e.bx, e.by);
+        }
+    }
+
+    #[test]
+    fn keeper_outside_box_does_not_trigger_glove_dive() {
+        let mut e = setup();
+        let k = e.keeper(0).unwrap();
+        let mid = e.width() * 0.5;
+        (e.agents[k].x, e.agents[k].y) = (18.0, mid);
+        e.agents[k].dive = None;
+        (e.bx, e.by, e.bz) = (30.0, mid, 0.5);
+        (e.bvx, e.bvy, e.bvz) = (-20.0, 0.0, 0.0);
+        e.refresh_path();
+        e.keeper_reacts(0, false);
+        assert!(e.agents[k].dive.is_none(), "keeper outside the box must not start a glove dive");
     }
 }
