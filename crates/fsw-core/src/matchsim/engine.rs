@@ -3975,6 +3975,7 @@ impl Engine {
         self.throw = false;
         self.headed_kick = false;
         self.restart_taker = None;
+        self.carry = Default::default();
         self.path = self.body().path(2.0, 1.0, 0.1);
         self.path_at = self.clock;
         self.plan_now = true;
