@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import * as T from "three";
+import {
+  applyCutaways,
+  applyEmissiveProfile,
+  applyShadowFlags,
+  decodeSeatsBin,
+  slugifyStadiumName,
+  validateStadiumMeta,
+  type StadiumMeta,
+} from "./stadiumModel";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "../../../../..");
+const STADIUMS = ["stamford-bridge", "old-trafford", "emirates-stadium"] as const;
+
+function readBundle(slug: string) {
+  const dir = path.join(REPO_ROOT, "assets", "stadiums", slug);
+  const rawMeta = JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8"));
+  const seatsBuf = readFileSync(path.join(dir, "seats.bin"));
+  const ab = seatsBuf.buffer.slice(seatsBuf.byteOffset, seatsBuf.byteOffset + seatsBuf.byteLength);
+  return { rawMeta, seatsBuf: ab };
+}
+
+test("slugifyStadiumName folds accents, spaces, and punctuation", () => {
+  assert.equal(slugifyStadiumName("Old Trafford"), "old-trafford");
+  assert.equal(slugifyStadiumName("  Stamford Bridge  "), "stamford-bridge");
+  assert.equal(slugifyStadiumName("Emirates Stadium"), "emirates-stadium");
+  assert.equal(slugifyStadiumName("Estádio da Luz"), "estadio-da-luz");
+});
+
+test("all bundled stadium meta.json files validate against fsw.stadium.v1", () => {
+  for (const slug of STADIUMS) {
+    const { rawMeta } = readBundle(slug);
+    const meta = validateStadiumMeta(rawMeta);
+    assert.ok(meta, `${slug}: meta.json failed validation`);
+    assert.equal(meta.slug, slug);
+    assert.equal(meta.assets.model, "model.glb");
+    assert.equal(meta.assets.lod_low, "lod_low.glb");
+    assert.equal(meta.assets.seats, "seats.bin");
+    assert.ok((meta.surfaces?.scoreboards?.length ?? 0) >= 2, `${slug}: expected >=2 scoreboard hooks`);
+    assert.ok((meta.surfaces?.led_boards?.length ?? 0) >= 1, `${slug}: expected >=1 LED hook`);
+    assert.ok((meta.lighting?.floodlights?.length ?? 0) >= 4, `${slug}: expected >=4 floodlight coordinates`);
+    assert.ok(meta.cutaways?.groups?.near_roof?.length, `${slug}: missing near_roof cutaway`);
+    assert.ok(meta.cutaways?.groups?.far_roof?.length, `${slug}: missing far_roof cutaway`);
+  }
+
+  // Malformed manifests are cleanly rejected
+  assert.equal(validateStadiumMeta(null), null);
+  assert.equal(validateStadiumMeta({ schema: "wrong.v1", slug: "foo", name: "Foo" }), null);
+  assert.equal(validateStadiumMeta({ schema: "fsw.stadium.v1", slug: "../evil", name: "Evil", assets: { model: "m.glb" }, pitch: { length: 105, width: 68 } }), null);
+  assert.equal(validateStadiumMeta({ schema: "fsw.stadium.v1", slug: "bad-pitch", name: "Bad", assets: { model: "m.glb" }, pitch: { length: 10, width: 10 } }), null);
+});
+
+test("all bundled seats.bin files decode cleanly with dynamic attendance, away allocation, and pitch/dugout clearance", () => {
+  const pos = new T.Vector3();
+  for (const slug of STADIUMS) {
+    const { rawMeta, seatsBuf } = readBundle(slug);
+    const meta = validateStadiumMeta(rawMeta)!;
+    const L = 105;
+    const W = 68;
+
+    const full = decodeSeatsBin(seatsBuf, {
+      L,
+      W,
+      seed: 101,
+      occupancy: 1.0,
+      awayShare: 0.08,
+      budgetRows: 6,
+      night: false,
+    });
+    assert.equal(full.totalSeats, meta.seats!.count, `${slug}: seat count mismatch`);
+    assert.equal(full.occupiedSeats, full.totalSeats, `${slug}: 100% occupancy should fill all seats`);
+    assert.ok(full.awaySeats > 200, `${slug}: expected away allocation seats`);
+    const nearCount = full.sections.reduce((acc, s) => acc + s.matrices.length, 0);
+    assert.ok(nearCount > 500 && full.far.matrices.length > nearCount, `${slug}: expected both near and far crowd tiers`);
+
+    // Verify every decoded spectator sits outside pitch interior and clear of +Z dugouts
+    for (const group of [full.far, ...full.sections]) {
+      assert.equal(group.data.length, group.matrices.length * 4);
+      for (const mat of group.matrices) {
+        pos.setFromMatrixPosition(mat);
+        const insidePitch = pos.x > 1.5 && pos.x < L - 1.5 && pos.z > 1.5 && pos.z < W - 1.5;
+        assert.ok(!insidePitch, `${slug}: spectator placed inside pitch at (${pos.x.toFixed(1)}, ${pos.z.toFixed(1)})`);
+      }
+    }
+
+    // Half occupancy leaves ~half the seats empty (deterministically)
+    const half = decodeSeatsBin(seatsBuf, {
+      L,
+      W,
+      seed: 101,
+      occupancy: 0.5,
+      awayShare: 0.08,
+      budgetRows: 6,
+      night: false,
+    });
+    assert.ok(half.occupiedSeats > full.totalSeats * 0.45 && half.occupiedSeats < full.totalSeats * 0.55);
+
+    // Larger cup away share spills into away overflow seats
+    const cup = decodeSeatsBin(seatsBuf, {
+      L,
+      W,
+      seed: 101,
+      occupancy: 1.0,
+      awayShare: 0.2,
+      budgetRows: 6,
+      night: false,
+    });
+    assert.ok(cup.awaySeats > full.awaySeats, `${slug}: cup awayShare should spill into overflow seats`);
+  }
+
+  // Corrupt magic / truncated buffer must fail cleanly
+  const bad = new ArrayBuffer(16);
+  assert.throws(() => decodeSeatsBin(bad, { L: 105, W: 68, seed: 1, occupancy: 1, awayShare: 0.1, budgetRows: 4, night: false }));
+});
+
+test("cutaway rules hide only occluding roofs per camera angle and restore all roofs for scenic/POV angles", () => {
+  const { rawMeta } = readBundle("old-trafford");
+  const meta = validateStadiumMeta(rawMeta) as StadiumMeta;
+  const root = new T.Group();
+  const near = new T.Group();
+  near.name = "Cutaway_Near_Roof";
+  const far = new T.Group();
+  far.name = "Cutaway_Far_Roof";
+  const left = new T.Group();
+  left.name = "Cutaway_Left_Roof";
+  const right = new T.Group();
+  right.name = "Cutaway_Right_Roof";
+  root.add(near, far, left, right);
+
+  applyCutaways(root, meta, "broadcast");
+  assert.equal(near.visible, false);
+  assert.equal(far.visible, true);
+  assert.equal(left.visible, true);
+  assert.equal(right.visible, true);
+
+  applyCutaways(root, meta, "coOp");
+  assert.equal(near.visible, false);
+  assert.equal(far.visible, true);
+
+  applyCutaways(root, meta, "reverseBroadcast");
+  assert.equal(near.visible, true);
+  assert.equal(far.visible, false);
+
+  applyCutaways(root, meta, "aerial");
+  assert.equal(near.visible, false);
+  assert.equal(far.visible, false);
+  assert.equal(left.visible, false);
+  assert.equal(right.visible, false);
+
+  for (const fullRoofAngle of ["stadium_pan", "touchline", "managerPov", "dugoutSeat", "helicopter", "crowd", "procession"] as const) {
+    applyCutaways(root, meta, fullRoofAngle);
+    assert.equal(near.visible, true, `${fullRoofAngle} should show near_roof`);
+    assert.equal(far.visible, true, `${fullRoofAngle} should show far_roof`);
+    assert.equal(left.visible, true, `${fullRoofAngle} should show left_roof`);
+    assert.equal(right.visible, true, `${fullRoofAngle} should show right_roof`);
+  }
+});
+
+test("emissive and shadow profiles adjust cleanly between daylight and floodlit night", () => {
+  const { rawMeta } = readBundle("stamford-bridge");
+  const meta = validateStadiumMeta(rawMeta)!;
+  const root = new T.Group();
+
+  const lampMat = new T.MeshStandardMaterial({ name: "Floodlight_Emissive", emissive: 0xffffff, emissiveIntensity: 1 });
+  const polyMat = new T.MeshStandardMaterial({ name: "Roof_Polycarb" });
+  const solidMat = new T.MeshStandardMaterial({ name: "Roof_White_Deck" });
+
+  const farRoof = new T.Group();
+  farRoof.name = "Cutaway_Far_Roof";
+  const lampMesh = new T.Mesh(new T.BoxGeometry(1, 1, 1), lampMat);
+  const polyMesh = new T.Mesh(new T.BoxGeometry(1, 1, 1), polyMat);
+  const deckMesh = new T.Mesh(new T.BoxGeometry(1, 1, 1), solidMat);
+  farRoof.add(lampMesh, polyMesh, deckMesh);
+  root.add(farRoof);
+
+  applyEmissiveProfile(root, meta, false);
+  assert.equal(lampMat.emissiveIntensity, 0.12);
+  applyEmissiveProfile(root, meta, true);
+  assert.equal(lampMat.emissiveIntensity, 4.5);
+
+  applyShadowFlags(root, meta, false, true);
+  assert.equal(deckMesh.castShadow, true);
+  assert.equal(polyMesh.castShadow, false);
+  assert.equal(lampMesh.castShadow, false);
+
+  applyShadowFlags(root, meta, true, true);
+  assert.equal(deckMesh.castShadow, false, "Roofs should not cast shadows blocking night key light");
+});

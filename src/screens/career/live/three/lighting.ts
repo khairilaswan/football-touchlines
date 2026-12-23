@@ -77,6 +77,7 @@ export function lights(
   kickoff: number,
   q: Budget,
   renderer: T.WebGLRenderer,
+  floodlights?: [number, number, number][],
 ) {
   const cloudy = ["overcast", "rain", "snow"].includes(weather);
   scene.background = new T.Color(night ? 0x101934 : cloudy ? 0xb5c7d4 : 0x90c5ed);
@@ -151,37 +152,46 @@ export function lights(
   const fill = new T.DirectionalLight(0xc7dbf9, night ? (banks ? 0.68 : 1.32) : 0.4);
   fill.position.set(25, 25, 48);
   scene.add(fill);
-  if (banks)
-    for (const x of [-7, L + 7])
-      for (const z of [-7, W + 7]) {
-        const lamp = new T.SpotLight(0xe1eeff, 1560, 163, Math.PI * 0.315, 0.59, 2);
-        lamp.position.set(x, 32, z);
-        lamp.target.position.copy(centre);
-        scene.add(lamp, lamp.target);
-        const axis = centre.clone().sub(lamp.position);
-        const cone = new T.CylinderGeometry(1.4, 18, axis.length(), 28, 1, true);
-        const beam = new T.Mesh(
-          cone,
-          new T.ShaderMaterial({
-            transparent: true,
-            depthWrite: false,
-            side: T.BackSide,
-            blending: T.AdditiveBlending,
-            uniforms: { density: { value: cloudy ? 0.145 : 0.068 } },
-            vertexShader: `varying float fade;
+  if (banks) {
+    const bankPositions: [number, number, number][] =
+      floodlights && floodlights.length > 0
+        ? floodlights
+        : [
+            [-7, 32, -7],
+            [-7, 32, W + 7],
+            [L + 7, 32, -7],
+            [L + 7, 32, W + 7],
+          ];
+    for (const [x, y, z] of bankPositions) {
+      const lamp = new T.SpotLight(0xe1eeff, 1560, 175, Math.PI * 0.315, 0.59, 2);
+      lamp.position.set(x, y, z);
+      lamp.target.position.copy(centre);
+      scene.add(lamp, lamp.target);
+      const axis = centre.clone().sub(lamp.position);
+      const cone = new T.CylinderGeometry(1.4, 18, axis.length(), 28, 1, true);
+      const beam = new T.Mesh(
+        cone,
+        new T.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          side: T.BackSide,
+          blending: T.AdditiveBlending,
+          uniforms: { density: { value: cloudy ? 0.145 : 0.068 } },
+          vertexShader: `varying float fade;
           void main(){
             vec4 v=modelViewMatrix*vec4(position,1.);
             fade=pow(uv.y,2.)*pow(abs(dot(normalize(normalMatrix*normal),normalize(v.xyz))),.65);
             gl_Position=projectionMatrix*v;
           }`,
-            fragmentShader: `varying float fade;uniform float density;
+          fragmentShader: `varying float fade;uniform float density;
           void main(){gl_FragColor=vec4(.68,.82,1.,fade*density);}`,
-          }),
-        );
-        beam.position.lerpVectors(lamp.position, centre, 0.5);
-        beam.quaternion.setFromUnitVectors(new T.Vector3(0, -1, 0), axis.normalize());
-        scene.add(beam);
-      }
+        }),
+      );
+      beam.position.lerpVectors(lamp.position, centre, 0.5);
+      beam.quaternion.setFromUnitVectors(new T.Vector3(0, -1, 0), axis.normalize());
+      scene.add(beam);
+    }
+  }
   // The direction towards the sun or the main floodlight bank, for the
   // painted shadows that stand in when the shadow map is off.
   return Object.assign(position, { direction: sun, night });

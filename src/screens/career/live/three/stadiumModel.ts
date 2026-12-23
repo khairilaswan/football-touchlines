@@ -1,0 +1,663 @@
+import * as T from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { LiveStart, PlayedMatch, ResolvedStadium, StadiumLookup } from "../../../../types";
+import type { Pulse } from "./atmosphere";
+import type { Angle } from "./cameras";
+import { dugouts } from "./dugout";
+import type { Budget, Quality } from "./quality";
+import { hybridCrowd, seats, type Seats } from "./supporters";
+import { randomStream, texture } from "./surfaces";
+
+const STADIUM_SCHEMA = "fsw.stadium.v1";
+const SEATS_MAGIC = 0x53575346; // "FSWS" little-endian
+const SEATS_HEADER_BYTES = 16;
+const SEATS_RECORD_BYTES = 12;
+const LOAD_TIMEOUT_MS = 12_000;
+
+export interface StadiumCamerasMeta {
+  broadcast?: { height_y?: number; max_z?: number };
+  stadium_pan?: {
+    orbit_radius: number;
+    height_y: number;
+    target_y: number;
+    start_angle_deg: number;
+    sweep_deg: number;
+  };
+  crowd_home?: { pos: [number, number, number]; aim: [number, number, number] };
+  crowd_away?: { pos: [number, number, number]; aim: [number, number, number] };
+}
+
+export interface StadiumMeta {
+  schema: "fsw.stadium.v1";
+  slug: string;
+  version: string;
+  name: string;
+  aliases?: string[];
+  source_ids?: Record<string, string>;
+  author?: string;
+  license?: string;
+  assets: {
+    model: string;
+    lod_low?: string;
+    seats?: string;
+    preview?: string;
+  };
+  pitch: {
+    length: number;
+    width: number;
+    clearance_x?: number;
+    clearance_z?: number;
+  };
+  bounds?: {
+    radius: number;
+    roof_max_y: number;
+  };
+  touchline?: {
+    side?: "+z" | "-z";
+    dugout_x?: [number, number];
+    dugout_z?: number;
+    hide_procedural_dugouts?: boolean;
+  };
+  cutaways?: {
+    groups?: Record<string, string[]>;
+    rules?: Record<string, string[]>;
+  };
+  cameras?: StadiumCamerasMeta;
+  surfaces?: {
+    scoreboards?: { node: string; aspect?: number }[];
+    led_boards?: { node: string; repeat_x?: number }[];
+    emissive_night?: { material: string; day: number; night: number }[];
+    shadow_casters?: string[];
+    no_shadow_cast?: string[];
+    team_recolour?: { material: string; role: "primary" | "secondary" }[];
+  };
+  lighting?: {
+    floodlights?: [number, number, number][];
+    roof_cast_shadow?: boolean;
+  };
+  seats?: {
+    capacity: number;
+    count: number;
+    sections: number;
+    away_sections?: number[];
+  };
+}
+
+export interface LoadedStadiumModel {
+  slug: string;
+  source: string;
+  meta: StadiumMeta;
+  root: T.Group;
+  seatsBuffer: ArrayBuffer | null;
+}
+
+export interface DecodeSeatsOptions {
+  L: number;
+  W: number;
+  seed: number;
+  occupancy: number;
+  awayShare: number;
+  budgetRows: number;
+  night: boolean;
+}
+
+export interface DecodedSeats {
+  far: Seats;
+  sections: Seats[];
+  totalSeats: number;
+  occupiedSeats: number;
+  awaySeats: number;
+}
+
+type Team = Pick<PlayedMatch["home"], "club_id" | "name" | "short_name" | "kit_primary" | "kit_secondary">;
+type Venue = {
+  home: Team;
+  away: Team;
+  stadium: string;
+  visuals?: Pick<NonNullable<PlayedMatch["visuals"]>, "bowl" | "covered_pct" | "capacity">;
+} & Pick<LiveStart, "attendance" | "away_attendance">;
+
+/** ASCII-folds and slugifies a stadium name (`"Old Trafford"` -> `"old-trafford"`). */
+export function slugifyStadiumName(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/** Validates an untrusted `meta.json` object against the `fsw.stadium.v1` contract. */
+export function validateStadiumMeta(raw: unknown): StadiumMeta | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.schema !== STADIUM_SCHEMA) return null;
+  if (typeof obj.slug !== "string" || !/^[a-z0-9][a-z0-9-]{1,62}$/.test(obj.slug)) return null;
+  if (typeof obj.name !== "string" || !obj.name.trim()) return null;
+  const assets = obj.assets as Record<string, unknown> | undefined;
+  if (!assets || typeof assets !== "object" || typeof assets.model !== "string" || !assets.model) return null;
+  const pitch = obj.pitch as Record<string, unknown> | undefined;
+  if (
+    !pitch ||
+    typeof pitch !== "object" ||
+    typeof pitch.length !== "number" ||
+    typeof pitch.width !== "number" ||
+    !Number.isFinite(pitch.length) ||
+    !Number.isFinite(pitch.width) ||
+    pitch.length < 70 ||
+    pitch.length > 130 ||
+    pitch.width < 45 ||
+    pitch.width > 100
+  ) {
+    return null;
+  }
+  return obj as unknown as StadiumMeta;
+}
+
+/**
+ * Decodes an `FSWS` v1 binary seat table (`seats.bin`) directly into `hybridCrowd()`
+ * buffers (`far` + per-section front-row `sections`), translating canonical bundle
+ * coordinates by `(+L/2, 0, +W/2)` into match world space.
+ */
+export function decodeSeatsBin(buffer: ArrayBuffer, opts: DecodeSeatsOptions): DecodedSeats {
+  if (buffer.byteLength < SEATS_HEADER_BYTES) {
+    throw new Error(`seats.bin too small (${buffer.byteLength} bytes)`);
+  }
+  const view = new DataView(buffer);
+  const magic = view.getUint32(0, true);
+  const version = view.getUint16(4, true);
+  const seatCount = view.getUint32(8, true);
+  const sectionCount = view.getUint16(12, true);
+  const stride = view.getUint16(14, true);
+
+  if (magic !== SEATS_MAGIC) throw new Error(`Invalid seats.bin magic: 0x${magic.toString(16)}`);
+  if (version !== 1) throw new Error(`Unsupported seats.bin version: ${version}`);
+  if (stride !== SEATS_RECORD_BYTES) throw new Error(`Unexpected seats.bin stride: ${stride}`);
+  const expectedBytes = SEATS_HEADER_BYTES + seatCount * SEATS_RECORD_BYTES;
+  if (buffer.byteLength < expectedBytes) {
+    throw new Error(`Truncated seats.bin: expected ${expectedBytes} bytes, got ${buffer.byteLength}`);
+  }
+
+  const occupancy = T.MathUtils.clamp(opts.occupancy, 0, 1);
+  const awayShare = T.MathUtils.clamp(opts.awayShare, 0, 1);
+  const halfL = opts.L * 0.5;
+  const halfW = opts.W * 0.5;
+
+  // First pass: count primary & overflow away capacity so cup allocations spill naturally.
+  let primaryAwayCap = 0;
+  let overflowAwayCap = 0;
+  for (let i = 0; i < seatCount; i++) {
+    const flags = view.getUint8(SEATS_HEADER_BYTES + i * SEATS_RECORD_BYTES + 10);
+    if (flags & 0x10) primaryAwayCap++;
+    else if (flags & 0x20) overflowAwayCap++;
+  }
+  const targetAwayTotal = seatCount * awayShare;
+  const primaryAwayProb =
+    awayShare <= 0 ? 0 : primaryAwayCap > 0 ? Math.min(1, targetAwayTotal / primaryAwayCap) : 0;
+  const overflowNeeded = Math.max(0, targetAwayTotal - primaryAwayCap);
+  const overflowAwayProb =
+    overflowAwayCap > 0 ? T.MathUtils.clamp(overflowNeeded / overflowAwayCap, 0, 1) : 0;
+
+  const far = seats();
+  const safeSections = Math.max(1, Math.min(256, sectionCount));
+  const sections: Seats[] = Array.from({ length: safeSections }, () => seats());
+  const rng = randomStream(opts.seed + 29);
+  const seatNoise = randomStream(opts.seed + 1701);
+
+  let occupiedSeats = 0;
+  let awaySeats = 0;
+  let previousFan = -1;
+  const scaleVec = new T.Vector3();
+
+  for (let i = 0; i < seatCount; i++) {
+    const off = SEATS_HEADER_BYTES + i * SEATS_RECORD_BYTES;
+    const xCm = view.getInt16(off, true);
+    const yCm = view.getInt16(off + 2, true);
+    const zCm = view.getInt16(off + 4, true);
+    const yawCdeg = view.getInt16(off + 6, true);
+    const secRaw = view.getUint8(off + 8);
+    const row = view.getUint8(off + 9);
+    const tierFlags = view.getUint8(off + 10);
+    const aoByte = view.getUint8(off + 11);
+
+    const occRoll = rng();
+    const scaleX = 0.565 + rng() * 0.075;
+    const scaleY = 0.97 + rng() * 0.17;
+    const jitX = (rng() - 0.5) * 0.08;
+    const jitY = rng() * 0.12;
+    const jitZ = (rng() - 0.5) * 0.08;
+    const shadeNoise = rng();
+    const awayRoll = rng();
+    const fanRoll = rng();
+    const seedVal = rng();
+
+    if (occRoll > occupancy) continue;
+
+    let isAway = false;
+    if (tierFlags & 0x10) isAway = awayRoll < primaryAwayProb;
+    else if (tierFlags & 0x20) isAway = awayRoll < overflowAwayProb;
+
+    const yawRad = (yawCdeg / 100) * (Math.PI / 180);
+    const matrix = new T.Matrix4().makeRotationY(yawRad);
+    matrix.scale(scaleVec.set(scaleX, scaleY, 1));
+    matrix.setPosition(xCm / 100 + halfL + jitX, yCm / 100 + jitY, zCm / 100 + halfW + jitZ);
+
+    const ao = 0.25 + (aoByte / 255) * 0.75;
+    const shade = (0.72 + shadeNoise * 0.36) * ao * (opts.night ? 0.72 : 1);
+
+    let fan = Math.floor(fanRoll * 24);
+    if (fan % 12 === previousFan) fan = (fan + 1 + Math.floor(seatNoise() * 10)) % 24;
+    previousFan = fan % 12;
+
+    const tier = tierFlags & 0x0f;
+    const close = tier === 0 && row < opts.budgetRows;
+    const target = close ? sections[secRaw < safeSections ? secRaw : 0] : far;
+    target.matrices.push(matrix);
+    target.data.push(fan, isAway ? 1 : 0, seedVal, shade);
+
+    occupiedSeats++;
+    if (isAway) awaySeats++;
+  }
+
+  return { far, sections, totalSeats: seatCount, occupiedSeats, awaySeats };
+}
+
+/** Resolves which cutaway groups should be hidden for the active camera angle. */
+export function hiddenCutawaysForAngle(meta: StadiumMeta, angle: Angle): string[] {
+  const rules = meta.cutaways?.rules;
+  if (rules && Array.isArray(rules[angle])) return rules[angle];
+  if (angle === "coOp" && rules && Array.isArray(rules.broadcast)) return rules.broadcast;
+  if (angle === "blimp" && rules && Array.isArray(rules.aerial)) return rules.aerial;
+  if (angle === "reverseBroadcast") return ["far_roof"];
+  return [];
+}
+
+/** Toggles named roof/site cutaway groups on a loaded stadium scene for the active angle. */
+export function applyCutaways(root: T.Object3D, meta: StadiumMeta, angle: Angle): string[] {
+  const groups = meta.cutaways?.groups;
+  if (!groups) return [];
+  const hidden = hiddenCutawaysForAngle(meta, angle);
+  const hiddenSet = new Set(hidden);
+  for (const [groupKey, nodeNames] of Object.entries(groups)) {
+    const visible = !hiddenSet.has(groupKey);
+    for (const nodeName of nodeNames) {
+      const node = root.getObjectByName(nodeName);
+      if (node) node.visible = visible;
+    }
+  }
+  return hidden;
+}
+
+/** Scales calibrated Cycles emissive materials cleanly for day vs. floodlit night matches. */
+export function applyEmissiveProfile(root: T.Object3D, meta: StadiumMeta, night: boolean): void {
+  const entries = meta.surfaces?.emissive_night;
+  if (!entries || !entries.length) return;
+  const byMat = new Map(entries.map((e) => [e.material, night ? e.night : e.day]));
+  root.traverse((obj) => {
+    if (!(obj instanceof T.Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (!mat || !("emissiveIntensity" in mat)) continue;
+      const intensity = byMat.get(mat.name);
+      if (intensity != null) (mat as T.MeshStandardMaterial).emissiveIntensity = intensity;
+    }
+  });
+}
+
+function isDescendantOfAny(obj: T.Object3D, names: Set<string>): boolean {
+  let cur: T.Object3D | null = obj;
+  while (cur) {
+    if (cur.name && names.has(cur.name)) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+/** Applies receiveShadow/castShadow flags respecting `no_shadow_cast` and night lighting. */
+export function applyShadowFlags(root: T.Object3D, meta: StadiumMeta, night: boolean, shadowsEnabled: boolean): void {
+  const noCast = new Set(meta.surfaces?.no_shadow_cast ?? []);
+  const roofNodes = new Set<string>([
+    ...(meta.cutaways?.groups?.near_roof ?? []),
+    ...(meta.cutaways?.groups?.far_roof ?? []),
+    ...(meta.cutaways?.groups?.left_roof ?? []),
+    ...(meta.cutaways?.groups?.right_roof ?? []),
+  ]);
+  const roofCast = !night && (meta.lighting?.roof_cast_shadow ?? true);
+
+  root.traverse((obj) => {
+    if (!(obj instanceof T.Mesh)) return;
+    obj.receiveShadow = shadowsEnabled;
+    if (!shadowsEnabled) {
+      obj.castShadow = false;
+      return;
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const blockedByMat = mats.some((m) => m && noCast.has(m.name));
+    const blockedByNode = isDescendantOfAny(obj, noCast);
+    const inRoof = isDescendantOfAny(obj, roofNodes);
+    obj.castShadow = !blockedByMat && !blockedByNode && (!inRoof || roofCast);
+  });
+}
+
+async function fetchWithTimeout(url: string, signal: AbortSignal, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal.reason);
+  if (signal.aborted) controller.abort(signal.reason);
+  else signal.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(new Error(`Stadium asset timeout: ${url}`)), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+async function resolveStadiumBundle(match: LiveStart | PlayedMatch): Promise<ResolvedStadium | null> {
+  const visuals = match.visuals;
+  const query: StadiumLookup = {
+    stadium_id: visuals?.stadium_id ?? null,
+    stadium_name: match.stadium ?? "",
+    stadium_asset: visuals?.stadium_asset ?? null,
+    stadium_source_ids: visuals?.stadium_source_ids ?? {},
+  };
+
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    const { api } = await import("../../../../api");
+    return await api.resolveStadiumAsset(query);
+  }
+
+  // Plain browser / dev preview fallback: probe `/stadiums/<slug>/meta.json` if served by Vite.
+  const candidate = slugifyStadiumName(query.stadium_asset || query.stadium_name);
+  if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(candidate)) return null;
+  return {
+    source: "builtin",
+    slug: candidate,
+    base_url: `/stadiums/${candidate}`,
+    version: "dev",
+  };
+}
+
+/**
+ * Resolves and loads an authored 3D stadium bundle (`meta.json` + `model.glb`/`lod_low.glb`
+ * + optional `seats.bin`). Returns `undefined` when no bundle matches or loading fails,
+ * allowing `stadium.ts` to fall back cleanly to procedural `buildStands()`.
+ */
+export async function loadStadiumModel(
+  match: LiveStart | PlayedMatch,
+  L: number,
+  W: number,
+  quality: Quality,
+  signal: AbortSignal,
+): Promise<LoadedStadiumModel | undefined> {
+  const resolved = await resolveStadiumBundle(match);
+  signal.throwIfAborted();
+  if (!resolved) return undefined;
+
+  const qs = resolved.version ? `?v=${encodeURIComponent(resolved.version)}` : "";
+  const metaResp = await fetchWithTimeout(`${resolved.base_url}/meta.json${qs}`, signal, LOAD_TIMEOUT_MS);
+  if (!metaResp.ok) return undefined;
+  const meta = validateStadiumMeta(await metaResp.json());
+  if (!meta) return undefined;
+
+  // Never distort structural architecture if a fixture uses radically incompatible dimensions.
+  if (Math.abs(L - meta.pitch.length) > 8 || Math.abs(W - meta.pitch.width) > 8) {
+    console.warn(`[stadiumModel] Skipping ${meta.slug}: pitch ${L}x${W} incompatible with ${meta.pitch.length}x${meta.pitch.width}`);
+    return undefined;
+  }
+
+  const modelFile = quality === "low" && meta.assets.lod_low ? meta.assets.lod_low : meta.assets.model;
+  const modelUrl = `${resolved.base_url}/${modelFile}${qs}`;
+  const seatsUrl = meta.assets.seats ? `${resolved.base_url}/${meta.assets.seats}${qs}` : null;
+
+  const [glbResp, seatsBuffer] = await Promise.all([
+    fetchWithTimeout(modelUrl, signal, LOAD_TIMEOUT_MS),
+    seatsUrl
+      ? fetchWithTimeout(seatsUrl, signal, LOAD_TIMEOUT_MS)
+          .then((r) => (r.ok ? r.arrayBuffer() : null))
+          .catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  signal.throwIfAborted();
+  if (!glbResp.ok) return undefined;
+
+  const glbBuffer = await glbResp.arrayBuffer();
+  signal.throwIfAborted();
+
+  const loader = new GLTFLoader();
+  const gltf = await loader.parseAsync(glbBuffer, `${resolved.base_url}/`);
+  signal.throwIfAborted();
+
+  const root = gltf.scene;
+  root.name = `Stadium_${meta.slug}`;
+
+  return {
+    slug: meta.slug,
+    source: resolved.source,
+    meta,
+    root,
+    seatsBuffer,
+  };
+}
+
+function contrastColour(bg: string): string {
+  const c = new T.Color(bg);
+  return c.r * 0.3 + c.g * 0.59 + c.b * 0.11 > 0.43 ? "#101c31" : "#ffffff";
+}
+
+function createLedRibbonTexture(home: Team, stadium: string): T.CanvasTexture {
+  const map = texture(1024, 96, (g) => {
+    const bg = home.kit_primary || "#101b30";
+    const fg = contrastColour(bg);
+    g.fillStyle = bg;
+    g.fillRect(0, 0, 1024, 96);
+    g.fillStyle = "#0b1222";
+    g.fillRect(512, 0, 512, 96);
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.font = "900 54px sans-serif";
+    g.fillStyle = fg;
+    g.fillText(home.name.toUpperCase(), 256, 51, 470);
+    g.fillStyle = "#c2fc51";
+    g.fillText((stadium || "TOUCHLINES").toUpperCase(), 768, 51, 470);
+    // Subtle LED pixel scanlines
+    g.fillStyle = "#14142740";
+    for (let y = 0; y < 96; y += 4) g.fillRect(0, y, 1024, 1);
+  });
+  // glTF V=0 is image top; CanvasTexture defaults to flipY=true.
+  map.flipY = false;
+  map.wrapS = T.RepeatWrapping;
+  map.wrapT = T.ClampToEdgeWrapping;
+  map.needsUpdate = true;
+  return map;
+}
+
+function meshMaxU(mesh: T.Mesh): number {
+  const uv = mesh.geometry?.attributes?.uv;
+  if (!uv) return 1;
+  let maxU = 0;
+  for (let i = 0; i < uv.count; i++) {
+    const u = Math.abs(uv.getX(i));
+    if (u > maxU) maxU = u;
+  }
+  return maxU;
+}
+
+/**
+ * Mounts a loaded 3D stadium shell onto the match scene, wires live scoreboards,
+ * LED perimeter boards, day/night emissives, shadows, interactive dugouts, and
+ * animated `hybridCrowd()` supporters.
+ */
+export function mountStadiumModel(
+  scene: T.Scene,
+  loaded: LoadedStadiumModel,
+  venue: Venue,
+  L: number,
+  W: number,
+  night: boolean,
+  crowdMap: T.Texture,
+  budget: Budget,
+  fansSheet?: T.Texture,
+) {
+  const { meta, root } = loaded;
+  const { home, away, stadium, attendance, away_attendance } = venue;
+
+  // Canonical bundle origin is pitch centre; runtime world pitch spans [0..L] x [0..W].
+  root.position.set(L * 0.5, 0, W * 0.5);
+  scene.add(root);
+
+  // Calibrate day/night emissives, shadow flags, and optional team recolour hooks.
+  applyEmissiveProfile(root, meta, night);
+  applyShadowFlags(root, meta, night, budget.shadow > 0);
+
+  if (meta.surfaces?.team_recolour?.length) {
+    const tintMap = new Map(
+      meta.surfaces.team_recolour.map((t) => [t.material, new T.Color(t.role === "secondary" ? home.kit_secondary : home.kit_primary)]),
+    );
+    root.traverse((obj) => {
+      if (!(obj instanceof T.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (mat && "color" in mat) {
+          const tint = tintMap.get(mat.name);
+          if (tint) (mat as T.MeshStandardMaterial).color.copy(tint);
+        }
+      }
+    });
+  }
+
+  // Live rewind-safe scoreboard texture bound onto every declared `Hook_Scoreboard_*` mesh.
+  const screen = texture(768, 256, () => {});
+  screen.flipY = false;
+  let lastDisplay = "";
+  function updateScoreboard(minute: number, score: string) {
+    const key = `${minute} ${score}`;
+    if (lastDisplay === key) return;
+    lastDisplay = key;
+    const g = (screen.image as HTMLCanvasElement).getContext("2d");
+    if (!g) return;
+    g.fillStyle = "#081426";
+    g.fillRect(0, 0, 768, 256);
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.font = "bold 44px sans-serif";
+    g.fillStyle = "#93ebcc";
+    g.fillText(`MATCHDAY   •   ${minute}′`, 384, 48);
+    g.fillStyle = "#ffffff";
+    g.font = "900 108px sans-serif";
+    g.fillText(score, 384, 153, 208);
+    for (const [team, x] of [
+      [home, 135],
+      [away, 633],
+    ] as const) {
+      g.fillStyle = team.kit_primary;
+      g.fillRect(x - 115, 85, 230, 128);
+      g.font = "bold 48px sans-serif";
+      g.fillStyle = contrastColour(team.kit_primary);
+      g.fillText(team.short_name.toUpperCase(), x, 149, 211);
+    }
+    screen.needsUpdate = true;
+  }
+
+  if (meta.surfaces?.scoreboards?.length) {
+    const sbMat = new T.MeshBasicMaterial({ map: screen, toneMapped: false });
+    for (const entry of meta.surfaces.scoreboards) {
+      const node = root.getObjectByName(entry.node);
+      if (!node) continue;
+      node.traverse((child) => {
+        if (child instanceof T.Mesh) {
+          child.material = sbMat;
+          child.castShadow = false;
+        }
+      });
+    }
+  }
+  updateScoreboard(0, "0 – 0");
+
+  // Live club/venue LED perimeter board texture bound onto declared `Hook_LED_*` meshes.
+  if (meta.surfaces?.led_boards?.length) {
+    const baseLedTex = createLedRibbonTexture(home, stadium);
+    for (const entry of meta.surfaces.led_boards) {
+      const node = root.getObjectByName(entry.node);
+      if (!node) continue;
+      node.traverse((child) => {
+        if (!(child instanceof T.Mesh)) return;
+        const alreadyTiled = meshMaxU(child) > 1.5;
+        const repeatX = alreadyTiled ? 1 : (entry.repeat_x ?? 2);
+        const tex = repeatX === 1 ? baseLedTex : baseLedTex.clone();
+        if (tex !== baseLedTex) {
+          tex.repeat.set(repeatX, 1);
+          tex.needsUpdate = true;
+        }
+        child.material = new T.MeshBasicMaterial({ map: tex, toneMapped: false });
+        child.castShadow = false;
+      });
+    }
+  }
+
+  // Keep interactive bolstered +Z dugouts so Manager POV, Dugout Seat, and subs work on every venue.
+  if (!meta.touchline?.hide_procedural_dugouts) {
+    dugouts(scene, L, W, [home, away], budget.detail, true);
+  }
+
+  // Populate animated home & away spectators from `seats.bin` via existing `hybridCrowd()`.
+  let animateCrowd: (
+    time: number,
+    team: number,
+    age: number,
+    camera: T.PerspectiveCamera,
+    height: number,
+    pulse?: Pulse,
+  ) => number = () => 0;
+
+  if (loaded.seatsBuffer) {
+    try {
+      const capacity = venue.visuals?.capacity ?? meta.seats?.capacity ?? 45_000;
+      const occupancy = attendance == null ? 0.92 : Math.min(1, attendance / Math.max(1, capacity));
+      const awayShare = away_attendance != null && attendance ? away_attendance / attendance : 0.10;
+      const decoded = decodeSeatsBin(loaded.seatsBuffer, {
+        L,
+        W,
+        seed: home.club_id,
+        occupancy,
+        awayShare,
+        budgetRows: budget.rows,
+        night,
+      });
+      if (decoded.occupiedSeats > 0) {
+        animateCrowd = hybridCrowd(
+          scene,
+          decoded.far,
+          decoded.sections,
+          crowdMap,
+          home.kit_primary,
+          away.kit_primary,
+          budget,
+          fansSheet,
+        );
+      }
+    } catch (err) {
+      console.warn(`[stadiumModel] Failed to decode seats.bin for ${meta.slug}`, err);
+    }
+  }
+
+  let lastCutawayAngle: Angle | undefined;
+  return (
+    time: number,
+    team: number,
+    age: number,
+    camera: T.PerspectiveCamera,
+    height: number,
+    minute: number,
+    score: string,
+    pulse: Pulse,
+    angle?: Angle,
+  ) => {
+    updateScoreboard(minute, score);
+    if (angle && angle !== lastCutawayAngle) {
+      lastCutawayAngle = angle;
+      applyCutaways(root, meta, angle);
+    }
+    return animateCrowd(time, team, age, camera, height, pulse);
+  };
+}

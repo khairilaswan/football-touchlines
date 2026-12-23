@@ -124,6 +124,7 @@ export const CLOSE_GRASS_ANGLES = new Set<Angle>([
 
 export function farPlaneFor(angle: Angle): number {
   if (angle === "helicopter" || angle === "blimp" || angle === "freeDrone") return 760;
+  if (angle === "stadium_pan") return 560;
   return 420;
 }
 

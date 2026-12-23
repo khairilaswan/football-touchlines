@@ -360,6 +360,9 @@ pub struct StadiumRecord {
     /// Ids in outside databases, by source, for matching a newer pack.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub source_ids: std::collections::BTreeMap<String, String>,
+    /// Optional 3D stadium bundle slug (e.g. `"old-trafford"`) overriding automatic lookup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
     #[serde(default)]
     pub owner: Option<StadiumOwnerKind>,
     /// Seats; the rest of `capacity` is standing room.
