@@ -938,7 +938,7 @@ pub fn full_report(world: &World, career: &Career, player_id: Id) -> Result<Full
     let p = world.player(player_id).ok_or("unknown player")?;
     let row = report_row(world, career, p);
     let k = row.knowledge;
-    let values = p.attributes.values();
+    let values = seen_attributes(world, career, p).values();
     let names = crate::model::Attributes::NAMES;
     let keeper = p.position == Position::GK;
     let relevant = |n: &str| {
