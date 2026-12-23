@@ -2696,7 +2696,7 @@ pub fn scout(world: &World, career: &mut Career, player_id: Id) -> Result<Date, 
     if let Some(r) = career.market.scouting.iter().find(|r| r.player_id == player_id && r.ready > career.date) {
         return Ok(r.ready);
     }
-    let scouts = world.club_staff(club).filter(|s| s.role.base() == StaffRole::Scout).count() as i64;
+    let scouts = world.club_staff(club).filter(|s| super::scouting::people::is_scout(s)).count() as i64;
     let ready = career.date.add_days((10 - 3 * scouts).clamp(3, 10));
     career.market.scouting.retain(|r| r.player_id != player_id);
     career.market.scouting.push(ScoutReport { player_id, ready });

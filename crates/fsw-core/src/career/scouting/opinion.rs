@@ -195,6 +195,7 @@ pub fn disagree(career: &Career, player: Id) -> bool {
 
 /// The player chooses whose report to believe.
 pub fn trust(career: &mut Career, player: Id, scout: Id) -> Result<(), String> {
+    super::can_act(career)?;
     if !career.scouting.opinions.iter().any(|o| o.player == player && o.scout == Some(scout)) {
         return Err("that scout has not reported on him".into());
     }
