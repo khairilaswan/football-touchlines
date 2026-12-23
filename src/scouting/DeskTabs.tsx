@@ -57,7 +57,8 @@ export function MeetingTab({ canAct, onOpen, onChange }: { canAct: boolean; onOp
                     </span>
                     <p className="small">{it.pitch}</p>
                     <span className="small">
-                      Now <Stars half={it.row.current_stars} /> Later <Stars half={it.row.potential_stars} />
+                      Now <Stars half={it.row.current_stars} tip={it.row.by ? `${it.row.by}'s view` : undefined} /> Later{" "}
+                      <Stars half={it.row.potential_stars} tip={it.row.by ? `${it.row.by}'s view` : undefined} />
                     </span>{" "}
                     <TagChips tags={it.row.tags} />
                   </div>

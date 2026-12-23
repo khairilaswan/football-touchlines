@@ -89,6 +89,9 @@ pub fn ensure(world: &World, career: &mut Career) {
         career.scouting.budget = super::Budget { year, total, spent: 0, lines: Default::default() };
         career.scouting.packs.retain(|(_, y)| *y == year);
     }
+    if career.scouting.delegate {
+        super::super::duties::ensure(world, career);
+    }
 }
 
 /// Spends scouting money: out of the club's balance, against the budget.
@@ -209,10 +212,9 @@ pub fn set_philosophy(career: &mut Career, p: Philosophy) -> Result<(), String> 
     Ok(())
 }
 
-pub fn set_delegate(career: &mut Career, on: bool) -> Result<(), String> {
+pub fn set_delegate(world: &World, career: &mut Career, on: bool) -> Result<(), String> {
     super::can_act(career)?;
-    career.scouting.delegate = on;
-    Ok(())
+    super::super::duties::set_scouting_delegate(world, career, on)
 }
 
 // --------------------------------------------------------------- partners
