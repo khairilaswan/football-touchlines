@@ -431,6 +431,10 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     // Next season's continental entries, from the final tables and cups.
     let entries = super::euro::qualify(world, career, &tables, &cup_winners);
 
+    // Dynamic 3-year homegrown accrual: credit youth seasons (ages 15–21) at
+    // clubs and nations before expiring contracts release players.
+    accrue_homegrown(world, year);
+
     let today = career.date;
     world.meta.current_date = Some(today);
     market::rollover_start(world, career);
@@ -1163,4 +1167,39 @@ fn thinnest_from_counts(counts: &[usize; 10]) -> Position {
         .min_by_key(|&(_, gap)| gap)
         .map(|(pos, _)| pos)
         .unwrap_or(CM)
+}
+
+/// Credits one youth training season to every contracted/club player whose
+/// season age is between 15 and 21 (inclusive). Reaching 3 seasons at a club
+/// (counting B-team seasons towards the parent club) earns club-trained status;
+/// reaching 3 seasons in a nation earns nation-trained status.
+pub fn accrue_homegrown(world: &mut World, season_year: i32) {
+    let club_nation: std::collections::HashMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
+    let bteam_parent: std::collections::HashMap<Id, Id> = world
+        .clubs
+        .iter()
+        .filter(|c| world.is_reserve_club(c.id))
+        .filter_map(|c| world.parent_club(c.id).map(|parent| (c.id, parent)))
+        .collect();
+
+    for p in &mut world.players {
+        let Some(cid) = p.club_id else { continue };
+        let age = season_year - p.person.birth_date.year;
+        if !(15..=21).contains(&age) {
+            continue;
+        }
+        let train_club = bteam_parent.get(&cid).copied().unwrap_or(cid);
+        let club_seasons = p.record.club_training_seasons.entry(train_club).or_default();
+        *club_seasons = club_seasons.saturating_add(1);
+        if *club_seasons >= 3 && p.record.youth_club.is_none() {
+            p.record.youth_club = Some(train_club);
+        }
+        if let Some(nation) = club_nation.get(&cid).filter(|n| !n.is_empty()) {
+            let nation_seasons = p.record.nation_training_seasons.entry(nation.clone()).or_default();
+            *nation_seasons = nation_seasons.saturating_add(1);
+            if *nation_seasons >= 3 && p.record.trained_in.is_none() {
+                p.record.trained_in = Some(nation.clone());
+            }
+        }
+    }
 }

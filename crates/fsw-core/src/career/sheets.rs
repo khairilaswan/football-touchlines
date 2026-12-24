@@ -379,12 +379,13 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
             && !barred.contains(&id)
     };
 
+    let bench_limit = bench_size_for(world, vs.map(|(_, _, c)| c));
     let readiness = |id: Id| {
         let cond = condition(career, id);
         let excess = super::training::jaded_excess_of(super::training::player_jaded(career, id));
         (cond - excess * 0.25).clamp(0.1, 1.0)
     };
-    let auto = auto_select_slots(&slots, &squad, &available, readiness);
+    let auto = crate::tactics::auto_select_slots_with_bench(&slots, &squad, &available, readiness, bench_limit);
     let mut starters: Vec<Option<Id>> = auto.starters.clone();
     let mut bench: Vec<Id> = auto.bench.clone();
     if user_fixed && tactic.lineup.len() == slots.len() {
@@ -409,9 +410,9 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
             }
         }
         starters = chosen;
-        let mut b: Vec<Id> = tactic.bench.iter().copied().filter(|id| ok(id) && !used.contains(id)).collect();
+        let mut b: Vec<Id> = tactic.bench.iter().copied().filter(|id| ok(id) && !used.contains(id)).take(bench_limit).collect();
         for id in auto.starters.iter().flatten().chain(auto.bench.iter()) {
-            if b.len() >= crate::tactics::BENCH_SIZE() {
+            if b.len() >= bench_limit {
                 break;
             }
             if !used.contains(id) && !b.contains(id) {
@@ -423,7 +424,7 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
     // Staff match-day calls for the player's side: rested players, the
     // chosen goalkeeper, promised starts.
     if career.manages(club_id) {
-        super::duties::matchday::apply_lineup(world, career, club_id, &slots, &mut starters, &mut bench);
+        super::duties::matchday::apply_lineup(world, career, club_id, &slots, &mut starters, &mut bench, bench_limit);
     }
 
     let by_id = |id: Id| squad.iter().find(|p| p.id == id).copied();
@@ -790,4 +791,15 @@ pub(crate) fn squad_sheet(
         p.number = squad_ids.iter().position(|id| *id == p.id).map(|k| k as u8 + 1).unwrap_or(p.number);
     }
     sheet
+}
+
+/// Matchday bench size for a competition: derived from
+/// `CompetitionRules::matchday_squad` minus 11 starters when configured,
+/// otherwise the standard `tactics::BENCH_SIZE()`.
+pub fn bench_size_for(world: &World, comp: Option<Id>) -> usize {
+    comp.and_then(|cid| world.competition(cid))
+        .and_then(|c| c.record.rules.matchday_squad)
+        .filter(|&n| n > 11)
+        .map(|n| usize::from(n - 11).clamp(1, 15))
+        .unwrap_or_else(crate::tactics::BENCH_SIZE)
 }

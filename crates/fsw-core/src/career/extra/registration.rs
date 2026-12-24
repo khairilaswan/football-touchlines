@@ -75,15 +75,18 @@ pub fn rules(world: &World, club: Id) -> Rules {
     };
     let comp = world.competition(c.competition_id);
     let r = comp.map(|k| &k.record.rules);
+    let pr = comp.and_then(|k| k.record.registration_rules.as_ref());
     let top = c.tier <= 2;
-    let limit = r.and_then(|r| r.squad_limit).or(top.then_some(25));
-    let homegrown_min = r.and_then(|r| r.homegrown_min).unwrap_or(if top { 8 } else { 0 });
+    let limit = r.and_then(|r| r.squad_limit).or_else(|| pr.and_then(|p| p.max_squad_size)).or(top.then_some(25));
+    let homegrown_min = r.and_then(|r| r.homegrown_min).or_else(|| pr.and_then(|p| p.min_homegrown_nation)).unwrap_or(if top { 8 } else { 0 });
+    let foreign_limit = r.and_then(|r| r.foreign_limit).or_else(|| pr.and_then(|p| p.max_foreign_players));
     let nation_permits = world.nations.iter().find(|n| n.code == c.nation).is_some_and(|n| n.record.profile.rules.work_permit);
+    let comp_permits = r.is_some_and(|r| r.registration.work_permits) || pr.is_some_and(|p| p.work_permit_required);
     Rules {
         limit,
         homegrown_min,
-        foreign_limit: r.and_then(|r| r.foreign_limit),
-        permits: nation_permits && (top || r.is_some_and(|r| r.registration.work_permits)),
+        foreign_limit,
+        permits: (nation_permits && top) || comp_permits,
         loan_limit: r.and_then(|r| r.registration.loan_limit).unwrap_or(LOAN_LIMIT()),
         loan_limit_domestic: r.and_then(|r| r.registration.loan_limit_same_league).or((c.tier <= 1).then(LOAN_LIMIT_DOMESTIC)),
         max_number: r.and_then(|r| r.registration.max_squad_number).unwrap_or(99).clamp(1, 99),

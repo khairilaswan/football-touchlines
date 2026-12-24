@@ -140,7 +140,7 @@ pub(crate) fn set_lineup(world: &World, career: &mut Career, fixture: u32, rest:
 
 /// Applies the match-day changes to a selection: rested players out, the
 /// chosen keeper in goal, promised players in the side.
-pub fn apply_lineup(world: &World, career: &Career, club: Id, slots: &[crate::tactics::Slot], starters: &mut [Option<Id>], bench: &mut Vec<Id>) {
+pub fn apply_lineup(world: &World, career: &Career, club: Id, slots: &[crate::tactics::Slot], starters: &mut [Option<Id>], bench: &mut Vec<Id>, bench_limit: usize) {
     let Some(l) = lineup_today(career, club) else { return };
     let ok = |id: Id| world.player(id).is_some_and(|p| p.club_id == Some(club) && sheets::available_for_senior(career, p));
     let rating =
@@ -203,7 +203,7 @@ pub fn apply_lineup(world: &World, career: &Career, club: Id, slots: &[crate::ta
             starters[k] = Some(id);
         }
     }
-    bench.truncate(crate::tactics::BENCH_SIZE());
+    bench.truncate(bench_limit);
     // When team selection is delegated to a weak staff member, they can
     // misjudge close calls and swap a fringe squad member into one outfield spot.
     if delegated(career, Duty::TeamSelection) {
@@ -226,7 +226,7 @@ pub fn apply_lineup(world: &World, career: &Career, club: Id, slots: &[crate::ta
                                 starters[k] = Some(sub_id);
                                 bench.retain(|x| *x != sub_id);
                                 bench.insert(0, old);
-                                bench.truncate(crate::tactics::BENCH_SIZE());
+                                bench.truncate(bench_limit);
                             }
                         }
                     }

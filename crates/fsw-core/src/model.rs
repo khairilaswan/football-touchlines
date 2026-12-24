@@ -1099,10 +1099,14 @@ pub struct Player {
 }
 
 impl Player {
-    /// Homegrown status at a club, from where the player trained.
+    /// Homegrown status at a club, from where the player trained (static pack
+    /// records or dynamically accrued 3+ seasons between ages 15 and 21).
     pub fn homegrown_at(&self, club: &Club) -> Homegrown {
-        if self.record.youth_club == Some(club.id) {
+        if self.record.youth_club == Some(club.id) || self.record.club_training_seasons.get(&club.id).copied().unwrap_or(0) >= 3 {
             return Homegrown::ClubTrained;
+        }
+        if !club.nation.is_empty() && self.record.nation_training_seasons.get(&club.nation).copied().unwrap_or(0) >= 3 {
+            return Homegrown::NationTrained;
         }
         match &self.record.trained_in {
             Some(n) if *n == club.nation || club.nation.is_empty() => Homegrown::NationTrained,
