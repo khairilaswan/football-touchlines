@@ -63,9 +63,21 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     cup_winners.extend(super::euro::winners(career));
 
     // Promotion and relegation between neighbouring tiers of each nation.
-    let leagues: Vec<(Id, u8, String)> =
+    // Process top-down (tier 1 -> 2 -> 3 ...) and track projected tiers so a
+    // B-team cannot promote into a division its parent is being relegated into
+    // in the same summer.
+    let mut leagues: Vec<(Id, u8, String)> =
         world.competitions.iter().filter(|c| c.kind == CompetitionKind::League).filter_map(|c| c.tier.map(|t| (c.id, t, c.nation.clone()))).collect();
+    leagues.sort_by_key(|&(id, tier, _)| (tier, id));
     let lower_leagues = |nation: &str, t: u8| -> Vec<Id> { leagues.iter().filter(|(_, tier, n)| *tier == t && n == nation).map(|(id, _, _)| *id).collect() };
+    // Snapshot reserve status and parent affiliation before applying tier moves
+    // (because `world.is_reserve_club` checks `club.tier > parent.tier` for
+    // parent-affiliated reserves, which would flip once both share a tier).
+    let reserve_clubs: std::collections::HashSet<Id> = world.clubs.iter().filter(|c| world.is_reserve_club(c.id)).map(|c| c.id).collect();
+    let reserve_parents: std::collections::HashMap<Id, Id> =
+        reserve_clubs.iter().filter_map(|&id| world.parent_club(id).map(|pid| (id, pid))).collect();
+    let mut projected_tier: std::collections::HashMap<Id, u8> = world.clubs.iter().map(|c| (c.id, c.tier)).collect();
+
     let mut moves: Vec<(Id, Id, u8)> = Vec::new(); // club, new competition, new tier
     let mut promoted = Vec::new();
     let mut relegated = Vec::new();
@@ -79,16 +91,19 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         let down = usize::from(upper_comp.relegation);
         let upper_order = &tables[&upper];
         let going_down: Vec<Id> = upper_order.iter().rev().take(down).copied().collect();
+        for &c in &going_down {
+            projected_tier.insert(c, tier + 1);
+        }
         let can_promote = |club_id: Id| -> bool {
-            if !world.is_reserve_club(club_id) {
+            if !reserve_clubs.contains(&club_id) {
                 return true;
             }
             // Reserve/B-teams may never enter the top flight (tier 1) or
-            // promote into/above their parent club's tier.
+            // promote into/above their parent club's projected tier.
             if tier <= 1 {
                 return false;
             }
-            world.parent_club(club_id).and_then(|pid| world.club(pid)).is_none_or(|p| p.tier < tier)
+            reserve_parents.get(&club_id).and_then(|pid| projected_tier.get(pid)).is_none_or(|&pt| pt < tier)
         };
         // Who each league below sends up: its automatic places (skipping
         // promotion-ineligible reserve teams), then its play-off winner (or
@@ -122,6 +137,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 relegated.push(c);
             }
             for &c in &going_up {
+                projected_tier.insert(c, tier);
                 moves.push((c, upper, tier));
                 promoted.push(c);
             }
@@ -178,6 +194,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             relegated.push(c);
         }
         for &(_, c) in &going_up {
+            projected_tier.insert(c, tier);
             moves.push((c, upper, tier));
             promoted.push(c);
         }
@@ -187,6 +204,97 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         if let Some(&ci) = club_idx.get(&club) {
             world.clubs[ci].competition_id = comp;
             world.clubs[ci].tier = tier;
+        }
+    }
+    // Forced B-team relegation cascade: if a parent club was relegated into (or
+    // below) its reserve/B-team's tier, force-relegate the B-team one tier down
+    // (when a lower league exists in that nation) and reprieve the highest-placed
+    // relegated club from the B-team's league so league sizes stay balanced.
+    for _ in 0..8 {
+        let mut clashes: Vec<(Id, Id, u8, String)> = reserve_parents
+            .iter()
+            .filter_map(|(&b_id, &p_id)| {
+                let &bi = club_idx.get(&b_id)?;
+                let &pi = club_idx.get(&p_id)?;
+                let b = &world.clubs[bi];
+                let p = &world.clubs[pi];
+                (b.tier <= p.tier && !lower_leagues(&b.nation, b.tier + 1).is_empty()).then(|| (b_id, b.competition_id, b.tier, b.nation.clone()))
+            })
+            .collect();
+        if clashes.is_empty() {
+            break;
+        }
+        clashes.sort_by_key(|&(id, _, tier, _)| (tier, id));
+        let mut changed = false;
+        for (b_id, b_comp, b_tier, nation) in clashes {
+            let lowers = lower_leagues(&nation, b_tier + 1);
+            if lowers.is_empty() {
+                continue;
+            }
+            let legal_at_tier = |cid: Id, t: u8, clubs: &[crate::model::Club]| -> bool {
+                if !reserve_clubs.contains(&cid) {
+                    return true;
+                }
+                if t <= 1 {
+                    return false;
+                }
+                reserve_parents
+                    .get(&cid)
+                    .and_then(|pid| club_idx.get(pid))
+                    .is_none_or(|&pi| clubs[pi].tier < t)
+            };
+            // Prefer reprieving the highest-placed club just relegated from `b_comp`
+            // into one of `lowers`.
+            let reprieve_relegated = tables.get(&b_comp).and_then(|ord| {
+                ord.iter().copied().find(|&cid| {
+                    cid != b_id
+                        && relegated.contains(&cid)
+                        && club_idx.get(&cid).is_some_and(|&ci| lowers.contains(&world.clubs[ci].competition_id))
+                        && legal_at_tier(cid, b_tier, &world.clubs)
+                })
+            });
+            // Fallback: if no relegated club from `b_comp` is eligible, promote the
+            // highest-placed eligible club currently in `lowers`.
+            let swap_up = reprieve_relegated.or_else(|| {
+                lowers
+                    .iter()
+                    .filter_map(|l| {
+                        tables.get(l).and_then(|ord| {
+                            ord.iter().enumerate().find_map(|(pos, &cid)| {
+                                (cid != b_id
+                                    && club_idx.get(&cid).is_some_and(|&ci| world.clubs[ci].competition_id == *l)
+                                    && legal_at_tier(cid, b_tier, &world.clubs))
+                                .then_some((pos, cid))
+                            })
+                        })
+                    })
+                    .min_by_key(|&(pos, cid)| (pos, cid))
+                    .map(|(_, cid)| cid)
+            });
+            let target_lower = swap_up
+                .and_then(|cid| club_idx.get(&cid).map(|&ci| world.clubs[ci].competition_id))
+                .unwrap_or(lowers[0]);
+            let &bi = club_idx.get(&b_id).unwrap();
+            world.clubs[bi].competition_id = target_lower;
+            world.clubs[bi].tier = b_tier + 1;
+            promoted.retain(|&id| id != b_id);
+            if !relegated.contains(&b_id) {
+                relegated.push(b_id);
+            }
+            if let Some(up_id) = swap_up {
+                let &ui = club_idx.get(&up_id).unwrap();
+                world.clubs[ui].competition_id = b_comp;
+                world.clubs[ui].tier = b_tier;
+                if let Some(pos) = relegated.iter().position(|&id| id == up_id) {
+                    relegated.remove(pos);
+                } else if !promoted.contains(&up_id) {
+                    promoted.push(up_id);
+                }
+            }
+            changed = true;
+        }
+        if !changed {
+            break;
         }
     }
     let league_set: std::collections::HashSet<Id> = leagues.iter().map(|(id, _, _)| *id).collect();
@@ -962,7 +1070,7 @@ pub(super) fn monthly_free_agents(world: &mut World, career: &mut Career) {
     let clubs: Vec<(Id, u8, String, f64, i64)> = world
         .clubs
         .iter()
-        .filter(|c| c.id != user && !c.is_reserve_team())
+        .filter(|c| c.id != user && !world.is_reserve_club(c.id))
         .map(|c| {
             let bill = wages.get(&c.id).map(|(p, s)| p + s).unwrap_or(0);
             (c.id, c.tier, c.nation.clone(), PlayerFactory::tier_ability(c.tier) + f64::from(world.league_strength(c.id)), c.finances.wage_budget_weekly - bill)

@@ -2797,7 +2797,7 @@ fn draw_cup_round(world: &World, career: &mut Career, ci: usize, ri: usize, pack
     }
     // B teams do not play in their nation's cup (as in Spain, Germany,
     // Portugal and the Netherlands).
-    let second_team = |id: Id| world.club(id).is_some_and(|c| c.is_reserve_team());
+    let second_team = |id: Id| world.is_reserve_club(id);
     if field.iter().filter(|c| !second_team(**c)).count() >= 2 {
         field.retain(|c| !second_team(*c));
     }

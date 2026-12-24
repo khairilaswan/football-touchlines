@@ -398,7 +398,7 @@ pub fn owners_back_clubs(world: &mut World, career: &mut Career) {
     let me = career.club_id;
     let cap = OWNER_BACKING_MONTHLY();
     let mut paid: Vec<(Id, i64)> = Vec::new();
-    for c in world.clubs.iter().filter(|c| c.id != me && c.finances.balance < 0 && !c.is_reserve_team()) {
+    for c in world.clubs.iter().filter(|c| c.id != me && c.finances.balance < 0 && !world.is_reserve_club(c.id)) {
         let Some(o) = world.owners.iter().find(|o| o.id == c.owner_id) else { continue };
         let willing = f64::from(o.willingness_to_invest) / 100.0;
         let amount = ((-c.finances.balance) as f64 * willing).min(o.wealth.max(0) as f64 * cap);

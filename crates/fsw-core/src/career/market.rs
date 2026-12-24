@@ -1334,6 +1334,24 @@ pub(crate) fn collapse(career: &mut Career, deal_id: u32, why: String) {
 fn agree(world: &mut World, career: &mut Career, deal_id: u32) -> Result<(), String> {
     let d = career.market.deals.iter().find(|d| d.id == deal_id).ok_or("unknown deal")?.clone();
     let player = world.player(d.player_id).ok_or("player gone")?.clone();
+    if !d.preagreed {
+        let extra_fee = deal_extra_fee(world, d.kind, d.player_id, d.from);
+        let fee = d.offer.fee + extra_fee;
+        if fee > 0 {
+            if let Some(until) = super::extra::fairplay::club_embargo(career, d.to) {
+                let why = format!("{} is under a transfer embargo until {until}.", club_name(world, Some(d.to)));
+                collapse(career, deal_id, why.clone());
+                notify(world, career, &d, "Transfer embargo", why);
+                return Ok(());
+            }
+            if let Some(until) = super::extra::clubhouse::club_takeover_freeze(career, d.to) {
+                let why = format!("Paid signings at {} are frozen during takeover talks until {until}.", club_name(world, Some(d.to)));
+                collapse(career, deal_id, why.clone());
+                notify(world, career, &d, "Takeover freeze", why);
+                return Ok(());
+            }
+        }
+    }
     if d.kind != DealKind::Loan && !medical(career, &player) {
         let buyer = club_name(world, Some(d.to));
         let why = format!("{} failed the medical.", player.person.full_name());
@@ -1430,6 +1448,13 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
     if let (DealKind::Loan, Some(from)) = (d.kind, d.from) {
         if let Err(why) = super::extra::registration::loan_check(world, &world.players[idx], from, d.to) {
             collapse(career, deal_id, why);
+            return;
+        }
+    }
+    if !d.preagreed {
+        if let Err(why) = super::extra::registration::permit_check(world, career, d.to, &world.players[idx]) {
+            collapse(career, deal_id, why.clone());
+            notify(world, career, &d, "Work permit refused", why);
             return;
         }
     }
