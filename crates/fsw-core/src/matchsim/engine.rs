@@ -549,12 +549,12 @@ crate::knobs! {
     /// him: a look round takes that long.
     HURRY_MIN: f32 = 0.4;
     /// Metres of the first touch a carrier takes while he still makes his
-    /// first choice: into the space away from the men near him, carried on
-    /// the way he was going. He does not run on with it until he chooses to.
+    /// first choice: into the space he has seen, on the half-turn if that
+    /// is where it is. He does not run on with it until he chooses to.
     SETTLE_STEP: f32 = 1.5;
-    /// Seconds of his own running a man who takes the ball on the move
-    /// carries his first touch on for while he makes that choice: he takes
-    /// it in his stride and does not stop to look up.
+    /// How much of his look a man who takes the ball on the move goes on
+    /// at his own pace for: 1 is all of it, so he is still in his stride
+    /// when he makes that choice and does not stop to look up.
     SETTLE_STRIDE: f32 = 1.0;
     /// Calibration: how far a poor cross lands from where it was aimed, in metres.
     CROSS_SPREAD: f32 = 7.5;
@@ -841,6 +841,11 @@ crate::knobs! {
     /// Speed in m/s below which a ground delivery arrives within running
     /// pace, giving a nearby defender time to close the receiver.
     PRESS_SLOW_BALL: f32 = 5.0;
+    /// The first presser goes round level with the carrier, to block a
+    /// square pass back, only with a team-mate this close (metres) to the
+    /// carrier on the way to goal; otherwise he stays goal-side himself
+    /// and only leans towards that pass.
+    PRESS_CURVE_COVER: f32 = 12.0;
     /// Metres over which the carrier has an immediate short outlet.
     PRESS_OUTLET: f32 = 14.0;
     /// Half-width in metres a defender can screen across a short pass.
@@ -7962,9 +7967,10 @@ mod tests {
     #[test]
     fn players_dive_to_head_low_balls_near_goal() {
         // Attackers throw themselves at low balls across goal and defenders
-        // at ones across their own: now and then, never all the time.
+        // at ones across their own: now and then, never all the time. An
+        // attacker does it about once in five matches, so it takes a few.
         let (mut attacking, mut defending, mut matches) = (0, 0, 0);
-        for seed in [2, 5, 9, 13, 21, 34] {
+        for seed in 1..=24 {
             let mut e = Engine::new(sheet(1), sheet(2), conditions(seed), false);
             e.keep_notes = true;
             matches += 1;

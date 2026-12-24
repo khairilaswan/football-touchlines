@@ -162,12 +162,12 @@ bug back.
 
 | Mechanism | Where | What it fixed |
 |---|---|---|
-| Undecided carrier does not speed up: knock-and-run only after `decide()`. One who takes the ball on the run keeps the pace he had and his first touch goes on in his stride (`SETTLE_STRIDE`) | `carrier_step`, `settle_spot` | 1.75× real shots (PR #34); then runners braking from a sprint to look up when clean through |
+| Undecided carrier does not speed up: knock-and-run only after `decide()`. One who takes the ball on the run keeps the pace he had and his first touch goes on in his stride for as long as he looks (`SETTLE_STRIDE`). The first touch goes the way that is worth most: what the spot is worth against the chance a man closing on it gets there first, read like `arrival()` | `carrier_step`, `settle_spot` | 1.75× real shots (PR #34); then runners braking from a sprint to look up when clean through; then free receivers stopping dead (69% of those arriving at 2.5 m/s or more) and forward runners taking it backwards |
 | A ball in the air is read by who can meet it and when, bounce and run-on included: receiver, defenders, keeper, line (`AIR_*`). If he does not take it cleanly it is a loose second ball, priced for whichever side wins it (`SECOND_*`). `LONG_BALL` and `LOFT_READ` now only read throw-ins | `air_ball`, `pass_success_from`, `decide()` | Every lofted ball read at about the same odds, so the hopeless ones in behind looked good: 38 through balls a match |
 | A passer sees whether his man is offside (`OFFSIDE_READ`) | `onside_read`, `decide()` | Balls to offside runners priced as if they counted |
 | Carry risk is a race against each defender who can reach the run | `decide()` carry option | Carries into the final third at 3.4× real (PR #28) |
 | `arrival()` hurry: look time depends on when the nearest man arrives | `play.rs` | Hard pressure clamp, holds (PR #41) |
-| One tackle commit per duel (`engage`, `COMMIT_BAR` and modifiers) | `challenges()` | Hovering defenders, foul spam (PR #41) |
+| One tackle commit per duel (`engage`, `COMMIT_BAR` and modifiers). Cover and "getting past me" are judged against the goal the carrier attacks, `goal_centre(team)` | `challenges()` | Hovering defenders, foul spam (PR #41); then defenders counting men upfield of the ball as cover and going in on men running away from goal |
 | Shield sideways, not back; reads fade; support after 2.5 s; pinned carrier is a press trigger | `decide()`, `plan_support` | Walking the ball 50 m back to their own corner, 30 s byline freezes (PR #31) |
 | Hold priced with time and recovering defenders; clean-through runs at goal | `decide()` | Strikers stopping when clean through (PR #32) |
 | Misread on log-odds, kept per spell | `decide()` | Noise-pick back passes, "pass to nobody" (PR #30, #43) |
@@ -194,7 +194,7 @@ bug back.
 | IFAB-style DOGSO check | `denied_clear_chance` | Loose last-man reds (PR #33) |
 | First-time pass priced in `decide()` (`first_time_look`) | `play.rs`, `decide()` | Dice first-time passes (PR #50) |
 | Dropping pivot floor (`drop_floor`) | `engine.rs` | Midfielders standing on their own keeper |
-| Presser screens the return lane, back line slides (`BUILD_SLIDE`), far full-back level with the ball, `POSS_FLOOR`, xT slope in `threat()` | `plan_moves`, `shape_target`, `threat` | CB-FB ping-pong of 13 spells a match, back four on their own goal line (PR #53) |
+| Presser screens the return lane, and goes round level with the carrier to do it only with a team-mate behind him (`PRESS_CURVE_COVER`), back line slides (`BUILD_SLIDE`), far full-back level with the ball, `POSS_FLOOR`, xT slope in `threat()` | `plan_moves`, `shape_target`, `threat` | CB-FB ping-pong of 13 spells a match, back four on their own goal line (PR #53) |
 | Cap short-pass `style` at `1.0`, exclude `GK` from `receive_drift()`, and use `beat.min(0.99)` instead of overwriting `beat = 0.95` when `in_front == 0` | `decide()` | Unpressed own-third CB-FB recycling (`261 → 78` low-progress exchanges) and erased chasing-defender carry odds |
 
 #### Decision review for orders 5–8
@@ -331,6 +331,15 @@ forward balls into the final 30% 45 to 23. Offsides 3.11, crosses 25.1 and
 set-piece goals 19.3% came into band. Don't buy the goals back by raising
 the `AIR_*` or `SECOND_*` reads: they match what happens on the pitch.
 
+After the tackle wrong-end fix, cover behind the curving presser and first
+touches into space (24 Dec, 576 matches): 23 of 32 gates (main 185a14e: 22).
+Goals 2.45 (was 2.22) and shots 22.3 (20.4), fouls 23.9 (14.7), yellows 4.81
+(2.93), tackles 40.2 (29.9). Corners 7.8 and crosses 23.1 are just under
+band. Free receivers who arrive at 2.5 m/s or more and stop: 69% to 42%.
+Presser within 5 m goal-side in the carrier's own third: 46% to 61%. Spells
+of 4+ alternating passes went up from 6.2 to 7.9 a match, 6+ from 0.50 to
+0.85: that is the price of not sending the presser round without cover.
+
 Open problems, and the direction agreed for each:
 
 - **Running and sprinting over band.** Next planned topic. Look at why
@@ -388,6 +397,10 @@ Open problems, and the direction agreed for each:
 - Last passer re-angling after a pass: reopens return passes.
 - Presser curving behind the goal-side line: +0.6 km of chasing.
 - Removing the hard-pass deflection: +25 possessions.
+- Crediting a fresh shoulder check against the look time (30% off): quicker
+  first choices, but 6+ passing spells 0.99 to 1.33 a match (cover 18 m).
+- Presser never going round level with the carrier: 4+ passing spells 11.4 a
+  match, 6+ 2.1.
 - Raising `HURRY_SETOFF` to reduce hurry: a higher value means **more** hurry.
 
 ---

@@ -142,6 +142,15 @@ crate::knobs! {
 /// longer ones are read as this.
 const LOFT_MAX: usize = 80;
 
+/// How close to the line from the carrier to goal (cosine of the angle off
+/// it) a team-mate has to be to count as cover behind the presser.
+const PRESS_BEHIND: f32 = 0.7;
+
+/// Ways round him a player looks at for his first touch.
+const SETTLE_WAYS: usize = 16;
+/// Metres a second squared a player slows down at as he gets to his spot.
+const BRAKING: f32 = 7.0;
+
 /// The angle (radians) a ball of `d` metres is clipped up at.
 fn loft_elevation(d: f32) -> f32 {
     if d > 42.0 {
@@ -1101,7 +1110,6 @@ impl Engine {
         self.last_touch = i;
         self.set_possession(team);
         self.dribble_target = None;
-        self.settle_to = self.settle_spot(i);
         self.agents[i].busy = 0.0;
         self.agents[i].dive = None;
         self.plan_now = true;
@@ -1142,6 +1150,7 @@ impl Engine {
             // A chance: no time to dwell on it.
             self.decision_timer = self.decision_timer.min(0.3);
         }
+        self.settle_to = self.settle_spot(i, self.decision_timer);
     }
 
     /// Whether an opponent who has just played a pass cut it out on its way
@@ -4087,29 +4096,72 @@ impl Engine {
     }
 
     /// Where a player who has just got the ball takes his first touch
-    /// while he makes his first choice: on the way he was going, and away
-    /// from the men closest to him. Not towards goal for its own sake.
-    fn settle_spot(&self, i: usize) -> Option<(f32, f32)> {
+    /// while he makes his first choice, `look` seconds from now: into the
+    /// space, as he sees it. Each way he could take it is worth what the
+    /// spot is worth to him, against the chance a man is on him there
+    /// before he has looked up, as keeping the ball is judged in `decide`.
+    /// Carrying it on the way he is going he keeps his stride for the whole
+    /// look; turning out of it, with his momentum to kill first, he takes
+    /// it a step. A keeper stands where he is.
+    fn settle_spot(&self, i: usize, look: f32) -> Option<(f32, f32)> {
         let a = &self.agents[i];
-        let p = (a.x, a.y);
-        let team = a.team;
-        let (mut ux, mut uy) = (a.vx * 0.25, a.vy * 0.25);
-        for o in self.on_pitch(1 - team) {
-            let op = self.pos(o);
-            let d = dist(op, p);
-            if d < 6.0 && d > 0.05 {
-                let w = (6.0 - d) / 6.0;
-                ux += (p.0 - op.0) / d * w;
-                uy += (p.1 - op.1) / d * w;
-            }
-        }
-        let m = ux.hypot(uy);
-        if m < 0.15 {
+        if a.slot.position == GK {
             return None;
         }
-        // Taken on the run, the touch goes on in his stride.
-        let step = (SETTLE_STEP() * m.min(1.0)).max(a.vx.hypot(a.vy) * SETTLE_STRIDE());
-        Some(((p.0 + ux / m * step).clamp(1.0, self.length() - 1.0), (p.1 + uy / m * step).clamp(1.0, self.width() - 1.0)))
+        let (p, team) = ((a.x, a.y), a.team);
+        let speed = a.vx.hypot(a.vy);
+        // His pace over the look, and the ground he needs to pull up in:
+        // he is not braking for the spot while he is still looking.
+        let stride = speed * look * SETTLE_STRIDE() + speed * speed / (2.0 * BRAKING);
+        let own_worth = self.threat(team, p) + KEEP_VALUE;
+        let opps: Vec<(usize, f32)> = self.on_pitch(1 - team).into_iter().filter(|&o| self.agents[o].beaten_timer <= 0.0).map(|o| (o, self.blind_side(i, o))).collect();
+        let (l, w) = (self.length(), self.width());
+        let going = a.vy.atan2(a.vx);
+        let mut best: Option<(f32, (f32, f32))> = None;
+        for k in 0..SETTLE_WAYS {
+            let turn = k as f32 * std::f32::consts::TAU / SETTLE_WAYS as f32;
+            let step = SETTLE_STEP().max(stride * turn.cos());
+            let (sin, cos) = (going + turn).sin_cos();
+            let s = (p.0 + cos * step, p.1 + sin * step);
+            if s.0 < 1.0 || s.0 > l - 1.0 || s.1 < 1.0 || s.1 > w - 1.0 {
+                continue;
+            }
+            let ready = look.max(self.reach_time(i, s, 0.0));
+            // When the first man is there, read as `arrival` reads a man
+            // coming at a carrier: from how fast he is closing on the spot.
+            let man = opps
+                .iter()
+                .map(|&(o, blind)| {
+                    let b = &self.agents[o];
+                    let (dx, dy) = (s.0 - b.x, s.1 - b.y);
+                    let d = dx.hypot(dy).max(0.1);
+                    let closing = (b.vx * dx + b.vy * dy) / d;
+                    ((d - HURRY_REACH()).max(0.0) / closing.max(HURRY_SETOFF()) + b.busy.max(0.0)) * blind
+                })
+                .fold(f32::MAX, f32::min);
+            // How near the closest man is by then, on the scale `decide`
+            // uses for a man about to close the carrier down.
+            let lost = (1.0 - (man - ready) * CARRY_PACE() / HOLD_ROOM()).clamp(0.0, 1.0);
+            let worth = (self.threat(team, s) + KEEP_VALUE) * (1.0 - 0.7 * lost) - 0.5 * lost * (self.threat(1 - team, s) + POSS_WORTH() * own_worth);
+            if best.is_none_or(|b| worth > b.0) {
+                best = Some((worth, s));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// How much later than he will the carrier `c` thinks `o` gets to him,
+    /// from 1 up: a man coming from behind his back who he has not seen.
+    fn blind_side(&self, c: usize, o: usize) -> f32 {
+        let (a, b) = (&self.agents[c], &self.agents[o]);
+        let (dx, dy) = (a.x - b.x, a.y - b.y);
+        // Facing away from him: the carrier's heading against the line to the man.
+        let towards = -(a.hx * dx + a.hy * dy) / dx.hypot(dy).max(0.1);
+        if towards >= 0.0 {
+            return 1.0;
+        }
+        let blind = HURRY_BLIND() * (1.0 - self.anticipation(c)).max(0.);
+        1.0 + blind * -towards * (1. - self.recalls_marker(c, o))
     }
 
     /// Seconds until the nearest opponent can get a foot to the carrier's
@@ -4118,7 +4170,6 @@ impl Engine {
     fn arrival(&self, c: usize) -> f32 {
         let a = &self.agents[c];
         let (team, p) = (a.team, (a.x, a.y));
-        let blind = HURRY_BLIND() * (1.0 - self.anticipation(c)).max(0.);
         let mut best = f32::MAX;
         for o in self.on_pitch(1 - team) {
             let b = &self.agents[o];
@@ -4129,13 +4180,8 @@ impl Engine {
             let d = dx.hypot(dy).max(0.1);
             let gap = (d - HURRY_REACH()).max(0.0);
             let closing = ((b.vx - a.vx) * dx + (b.vy - a.vy) * dy) / d;
-            let mut t = gap / closing.max(HURRY_SETOFF()) + b.busy.max(0.0);
-            // Facing away from him: the carrier's heading against the line to the man.
-            let towards = -(a.hx * dx + a.hy * dy) / d;
-            if towards < 0.0 {
-                t *= 1.0 + blind * -towards * (1. - self.recalls_marker(c, o));
-            }
-            best = best.min(t);
+            let t = gap / closing.max(HURRY_SETOFF()) + b.busy.max(0.0);
+            best = best.min(t * self.blind_side(c, o));
         }
         best
     }
@@ -5622,6 +5668,20 @@ impl Engine {
             && (self.received_weak || self.received_slow || direction * a.hx < -PRESS_TURNED())
     }
 
+    /// Whether a team-mate of `i` stands between a carrier at `cp` and the
+    /// goal they defend, close enough to meet him if he gets past `i`.
+    fn press_covered(&self, i: usize, cp: (f32, f32)) -> bool {
+        let team = self.agents[i].team;
+        let own = self.goal_centre(1 - team);
+        let gd = dist(cp, own).max(0.1);
+        self.on_pitch(team).into_iter().any(|m| {
+            let q = self.pos(m);
+            let d = dist(q, cp);
+            let along = ((q.0 - cp.0) * (own.0 - cp.0) + (q.1 - cp.1) * (own.1 - cp.1)) / (d.max(0.1) * gd);
+            m != i && self.agents[m].slot.position != GK && self.agents[m].beaten_timer <= 0.0 && d < PRESS_CURVE_COVER() && along > PRESS_BEHIND
+        })
+    }
+
     fn press_cover(&self, i: usize, c: usize, cover_gap: f32, lanes: &[(usize, usize)]) -> (f32, f32) {
         // The cover: goal-side of the carrier, a few metres behind
         // the presser and on the inside, ready if he is beaten.
@@ -6339,8 +6399,12 @@ impl Engine {
                                 // to stand in a square pass back. A pass
                                 // further back is the next man's to cover
                                 // (going round behind he would only leave
-                                // the carrier the run upfield).
-                                let deep_w = ((0.45 - self.to_frac(ca.team, cp.0)) / 0.25).clamp(0.0, 1.0);
+                                // the carrier the run upfield). He goes that
+                                // far only with a team-mate behind him:
+                                // level with the man he leaves the way to
+                                // goal open, and somebody has to be in it.
+                                let covered = if self.press_covered(i, cp) { 1.0 } else { 0.0 };
+                                let deep_w = covered * ((0.45 - self.to_frac(ca.team, cp.0)) / 0.25).clamp(0.0, 1.0);
                                 let cap = 0.61 + deep_w * (std::f32::consts::FRAC_PI_2 - 0.61);
                                 let ang = to_goal + turn.clamp(-cap, cap) * wt;
                                 spot = ((cp.0 + ang.cos() * r).clamp(0.5, self.length() - 0.5), (cp.1 + ang.sin() * r).clamp(1.0, self.width() - 1.0));
@@ -6833,7 +6897,7 @@ impl Engine {
                 let (dx, dy) = (a.tx - a.x, a.ty - a.y);
                 let d = (dx * dx + dy * dy).sqrt();
                 let cap_spd = if a.burst > 0.08 && a.tspeed > max { max * 1.08 } else { max };
-                let want = a.tspeed.min(cap_spd).min((2.0 * 7.0 * d).sqrt());
+                let want = a.tspeed.min(cap_spd).min((2.0 * BRAKING * d).sqrt());
                 let (wx, wy) = if d > 0.05 { (dx / d * want, dy / d * want) } else { (0.0, 0.0) };
                 let (ax, ay) = (wx - a.vx, wy - a.vy);
                 let da = (ax * ax + ay * ay).sqrt();
@@ -7306,7 +7370,7 @@ mod contact_tests {
             (a.x, a.y) = (10., 5.);
         }
         e.agents[9].vx = 6.;
-        let on = e.settle_spot(9).unwrap();
+        let on = e.settle_spot(9, 1.).unwrap();
         assert!(on.0 - 35. > 5., "{on:?}");
         e.guard = None;
         e.possession_team = 0;
@@ -7321,9 +7385,44 @@ mod contact_tests {
         assert!(e.agents[9].tspeed >= 5.9, "{}", e.agents[9].tspeed);
         // Going slowly he does not speed up before he has chosen.
         e.agents[9].vx = 1.;
-        assert!(e.settle_spot(9).unwrap().0 - 35. < 2.);
+        assert!(e.settle_spot(9, 1.).unwrap().0 - 35. < 2.);
         e.carrier_step(9);
         assert!(e.agents[9].tspeed < 5.9, "{}", e.agents[9].tspeed);
+    }
+
+    #[test]
+    fn a_first_touch_goes_into_space_and_away_from_a_man() {
+        let mut e = setup();
+        for a in &mut e.agents[11..22] {
+            (a.x, a.y) = (100., 60.);
+        }
+        // Coming short with nobody near him he takes it round upfield.
+        e.agents[9].vx = -2.;
+        let free = e.settle_spot(9, 1.).unwrap();
+        assert!(free.0 > 35., "{free:?}");
+        // A man tight upfield of him: not into that man.
+        (e.agents[14].x, e.agents[14].y) = (38., 20.);
+        let tight = e.settle_spot(9, 1.).unwrap();
+        assert!(dist(tight, (38., 20.)) > dist((35., 20.), (38., 20.)), "{tight:?}");
+    }
+
+    #[test]
+    fn the_presser_goes_round_only_with_cover_behind_him() {
+        let mut e = setup();
+        for a in &mut e.agents[11..22] {
+            (a.x, a.y) = (10., 60.);
+        }
+        (e.agents[20].x, e.agents[20].y) = (37., 20.);
+        // Side 1 defends the goal the carrier attacks.
+        assert!(!e.press_covered(20, (35., 20.)));
+        let (own, d) = (e.goal_centre(0), dist((35., 20.), e.goal_centre(0)));
+        let at = |m: f32| (35. + (own.0 - 35.) / d * m, 20. + (own.1 - 20.) / d * m);
+        (e.agents[14].x, e.agents[14].y) = at(8.);
+        assert!(e.press_covered(20, (35., 20.)));
+        (e.agents[14].x, e.agents[14].y) = at(-8.);
+        assert!(!e.press_covered(20, (35., 20.)));
+        (e.agents[14].x, e.agents[14].y) = at(20.);
+        assert!(!e.press_covered(20, (35., 20.)));
     }
 
     #[test]
