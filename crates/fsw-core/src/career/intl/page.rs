@@ -586,7 +586,15 @@ fn job_tab(world: &World, career: &Career) -> Vec<Block> {
             .map(|p| {
                 let s = career.players.get(&p.id);
                 let fit = s.map(|s| s.injury_days).unwrap_or(0);
+                let ban = career.intl.bans_left(p.id).max(s.map(|s| s.global_ban).unwrap_or(0));
                 let club = p.club_id.map(|c| pages::ccell(world, c)).unwrap_or_else(|| cell("Free agent"));
+                let status = if fit > 0 {
+                    cell(format!("Injured ({fit} days)")).tone("bad")
+                } else if ban > 0 {
+                    cell(format!("Suspended ({ban})")).tone("bad")
+                } else {
+                    cell("Fit")
+                };
                 let mut r = row(vec![
                     cell(format!("{:?}", p.position)),
                     pcell(world, p.id),
@@ -594,7 +602,7 @@ fn job_tab(world: &World, career: &Career) -> Vec<Block> {
                     club,
                     cell(p.caps.to_string()),
                     cell(p.record.international_goals.to_string()),
-                    if fit > 0 { cell(format!("Injured ({fit} days)")).tone("bad") } else { cell("Fit") },
+                    status,
                 ]);
                 if open.is_some() {
                     r = r.act(act("Leave out", "drop").arg("player", p.id));
@@ -609,7 +617,7 @@ fn job_tab(world: &World, career: &Career) -> Vec<Block> {
             .into_iter()
             .filter_map(|id| world.player(id))
             .map(|p| {
-                let club = p.club_id.and_then(|c| world.club(c)).map(|c| c.short_name.clone()).unwrap_or_default();
+                let club = p.club_id.and_then(|c| world.club(c)).map(|c| c.short_name.clone()).unwrap_or_else(|| "Free agent".into());
                 (p.id.to_string(), format!("{:?} {} ({}, {}, {} caps)", p.position, p.person.full_name(), world.age(&p.person), club, p.caps))
             })
             .collect();

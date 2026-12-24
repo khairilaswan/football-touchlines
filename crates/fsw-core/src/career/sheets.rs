@@ -298,6 +298,23 @@ pub fn available_for_senior(career: &Career, p: &Player) -> bool {
     available(career, p.id) && super::extra::registration::senior_match_eligible(career, p)
 }
 
+/// Whether a player can be picked for a senior competitive fixture in `comp`:
+/// checks fitness, competition-scoped bans (so domestic bans do not block
+/// continental fixtures and vice versa), leave, international duty, and senior
+/// registration.
+pub fn available_for_senior_in_comp(world: &World, career: &Career, p: &Player, comp: Id) -> bool {
+    let continental = super::is_continental_comp(world, comp);
+    career
+        .players
+        .get(&p.id)
+        .map(|s| s.injury_days == 0 && !s.banned_in_scope(Some(comp), continental))
+        .unwrap_or(true)
+        && !crate::talk::comms::on_leave(career, p.id)
+        && super::extra::registration::eligible(career, p.id)
+        && super::extra::registration::senior_match_eligible(career, p)
+        && !career.intl.is_away(p.id, career.date)
+}
+
 /// Whether a player can play for a youth/reserve side today (senior squad
 /// registration omissions do not bar overage players from U21 fixtures).
 pub fn available_for_youth(career: &Career, id: Id) -> bool {
@@ -347,14 +364,20 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
     let squad: Vec<&Player> = world.squad(club_id).collect();
     let user_fixed = career.manages(club_id) && !tactic.auto_select;
     let barred: Vec<Id> = match vs {
-        Some((opp, league, comp)) => squad
-            .iter()
-            .filter(|p| barred_vs_parent(world, career, club_id, p, opp, league) || career.players.get(&p.id).is_some_and(|s| s.banned_in(Some(comp))))
-            .map(|p| p.id)
-            .collect(),
+        Some((opp, league, _)) => squad.iter().filter(|p| barred_vs_parent(world, career, club_id, p, opp, league)).map(|p| p.id).collect(),
         None => Vec::new(),
     };
-    let available = |id: Id| squad.iter().find(|p| p.id == id).is_some_and(|p| available_for_senior(career, p)) && !barred.contains(&id);
+    let comp = vs.map(|(_, _, c)| c);
+    let available = |id: Id| {
+        squad
+            .iter()
+            .find(|p| p.id == id)
+            .is_some_and(|p| match comp {
+                Some(c) => available_for_senior_in_comp(world, career, p, c),
+                None => available_for_senior(career, p),
+            })
+            && !barred.contains(&id)
+    };
 
     let readiness = |id: Id| {
         let cond = condition(career, id);
@@ -713,7 +736,7 @@ pub(crate) fn squad_sheet(
     let slots = tactic.slots();
     let oop = tactic.oop_slots();
     let squad: Vec<&Player> = squad_ids.iter().filter_map(|id| world.player(*id).or_else(|| extra.iter().find(|p| p.id == *id))).collect();
-    let fit = |id: Id| career.players.get(&id).map(|s| s.injury_days == 0).unwrap_or(true);
+    let fit = |id: Id| career.players.get(&id).map(|s| s.injury_days == 0 && s.global_ban == 0).unwrap_or(true);
     let auto = auto_select_slots(&slots, &squad, fit, |id| condition(career, id));
     let by_id = |id: Id| squad.iter().find(|p| p.id == id).copied();
     let mut plans = tactic.slot_plans();

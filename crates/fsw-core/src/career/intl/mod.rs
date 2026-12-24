@@ -73,6 +73,25 @@ pub struct Intl {
     /// match-day squad its real players cannot (`setup::supply`).
     #[serde(default)]
     pub stand_ins: BTreeMap<String, Vec<crate::model::Player>>,
+    /// Competitive international matches still to sit out, by player id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bans: BTreeMap<Id, u8>,
+    /// Yellow cards accumulated in competitive international editions,
+    /// keyed by `(edition_key, player_id)`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub yellows: BTreeMap<(String, Id), u8>,
+}
+
+impl Intl {
+    /// Whether `id` is suspended for the next competitive international match.
+    pub fn is_banned(&self, id: Id) -> bool {
+        self.bans_left(id) > 0
+    }
+
+    /// Competitive international matches still to sit out for `id`.
+    pub fn bans_left(&self, id: Id) -> u8 {
+        self.bans.get(&id).copied().unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
