@@ -7,7 +7,7 @@ import { PITCH_SPOTS, spotLabel } from "../../../ui/pitchSpots";
 import type { PitchSpot } from "../../../ui/pitchSpots";
 import { MENTALITIES, mentalityName, roleShort } from "./controls";
 import { LinkLines, RoleArrows } from "./BoardLayers";
-import { toBoard } from "./ShapeBoard";
+import { projectSpotToBoardPercent, resolvePitchTokenPositions } from "./pitchLayout";
 import TacticsV3Instructions from "./TacticsV3Instructions";
 import {
   FreshnessBadge,
@@ -163,8 +163,33 @@ export default function TacticsV4Screen({
 
   const draggingRef = useRef(false);
   const squadScrollRef = useRef<HTMLDivElement | null>(null);
+  const pitchLayerRef = useRef<HTMLDivElement | null>(null);
+  const [pitchSize, setPitchSize] = useState<{ width: number; height: number }>({ width: 620, height: 580 });
   const cueTimerRef = useRef<number | null>(null);
   const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = pitchLayerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setPitchSize((prev) =>
+          Math.abs(prev.width - rect.width) > 1 || Math.abs(prev.height - rect.height) > 1
+            ? { width: rect.width, height: rect.height }
+            : prev,
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showVisualTiles]);
 
   useEffect(() => {
     return () => {
@@ -264,6 +289,32 @@ export default function TacticsV4Screen({
   const mismatchCount = useMemo(
     () => slotSuitabilities.filter((s, idx) => lineup[idx] != null && s.tier === "mismatch").length,
     [slotSuitabilities, lineup],
+  );
+
+  const slotExtraHeights = useMemo(
+    () => slotSuitabilities.map((s, idx) => (lineup[idx] != null && s.tier === "mismatch" ? 18 : 0)),
+    [slotSuitabilities, lineup],
+  );
+
+  const resolvedPitch = useMemo(
+    () =>
+      resolvePitchTokenPositions(slots, {
+        width: pitchSize.width,
+        height: pitchSize.height,
+        extraHeights: slotExtraHeights,
+      }),
+    [slots, pitchSize.width, pitchSize.height, slotExtraHeights],
+  );
+
+  const resolvedIpPitch = useMemo(
+    () =>
+      pitchPhase === "oop"
+        ? resolvePitchTokenPositions(view.slots, {
+            width: pitchSize.width,
+            height: pitchSize.height,
+          })
+        : resolvedPitch,
+    [pitchPhase, view.slots, pitchSize.width, pitchSize.height, resolvedPitch],
   );
 
   const avgFitPct = useMemo(() => {
@@ -1296,15 +1347,18 @@ export default function TacticsV4Screen({
                   </div>
                 )}
 
-                <div className="v4t-pitch-layer">
+                <div
+                  ref={pitchLayerRef}
+                  className="v4t-pitch-layer"
+                  style={{ ["--v4t-token-scale" as string]: resolvedPitch.tokenScale }}
+                >
                 {/* SVG Chemistry, Partnerships, Role Arrows & IP↔OOP Morph Trails */}
                 <svg className="v4t-pitch-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                   {pitchPhase === "oop" &&
-                    slots.map((oopS, idx) => {
-                      const ipS = view.slots[idx];
-                      if (!ipS) return null;
-                      const from = toBoard(ipS.x, ipS.y);
-                      const to = toBoard(oopS.x, oopS.y);
+                    slots.map((_, idx) => {
+                      const from = resolvedIpPitch.positions[idx];
+                      const to = resolvedPitch.positions[idx];
+                      if (!from || !to) return null;
                       const dist = Math.hypot(to.left - from.left, to.top - from.top);
                       if (dist < 2.2) return null;
                       return (
@@ -1328,6 +1382,7 @@ export default function TacticsV4Screen({
                     partnerships={partnerships}
                     showChemistry={showLinks}
                     showPartners={showLinks}
+                    positions={resolvedPitch.positions}
                   />
                   {showMoves && (
                     <RoleArrows
@@ -1335,6 +1390,7 @@ export default function TacticsV4Screen({
                       roles={boardRoles}
                       phase={pitchPhase === "ip" ? "ball" : "def"}
                       selected={selectedSlot ?? undefined}
+                      positions={resolvedPitch.positions}
                     />
                   )}
                 </svg>
@@ -1342,7 +1398,10 @@ export default function TacticsV4Screen({
                 {/* Drag-only Empty Pitch Spots */}
                 {showEmptySpots &&
                   emptySpots.map((spot) => {
-                    const spotPos = toBoard(spot.x, spot.y);
+                    const spotPos = projectSpotToBoardPercent(spot, slots, {
+                      width: pitchSize.width,
+                      height: pitchSize.height,
+                    });
                     const isHover = hoverSpotKey === spot.key;
                     return (
                       <div
@@ -1374,7 +1433,7 @@ export default function TacticsV4Screen({
 
                 {/* 11 Player Cards */}
                 {slots.map((s, i) => {
-                  const pos = toBoard(s.x, s.y);
+                  const pos = resolvedPitch.positions[i] ?? { left: 50, top: 50 };
                   const pid = lineup[i] ?? null;
                   const p = pid !== null ? byId.get(pid) : undefined;
                   const pl = tactic.plans[i];

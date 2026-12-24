@@ -153,7 +153,7 @@
 
 /* Compact live pitch spacing so tight engine lines (e.g. 3-5-2 DM over CB) never overlap */
 .imtv4-pitch-stage .v4t-pitch-layer {
-  inset: 14px 6px 8px 6px;
+  inset: 6px;
 }
 
 .imtv4-pitch-stage .v4t-token {

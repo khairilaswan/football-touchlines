@@ -7,6 +7,7 @@ import type { PhoneApp, PhoneView } from "./types";
 import KickChatApp from "./KickChatApp";
 import { CallsApp, ContactsApp } from "./ContactsAndCallsApps";
 import { KickFeedMiniApp, NewsMiniApp } from "./MiniApps";
+import { useDraggablePhone } from "./useDraggablePhone";
 import "./phone.css";
 
 export default function PhoneDock({
@@ -36,6 +37,7 @@ export default function PhoneDock({
   const [findMode, setFindMode] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [preselectedVia, setPreselectedVia] = useState<Who | null>(null);
+  const phoneDrag = useDraggablePhone();
 
   const activeCalls = useOpenChats().filter((c) => c.method === "phone");
 
@@ -233,13 +235,21 @@ export default function PhoneDock({
             ))}
 
             <button
+              ref={phoneDrag.ref}
               type="button"
-              className={`phone-fab ${incoming || activeCalls.length > 0 ? "ringing" : ""}`}
+              data-testid="phone-fab-button"
+              className={`phone-fab ${incoming || activeCalls.length > 0 ? "ringing" : ""}${phoneDrag.isFloating ? " is-floating" : ""}${phoneDrag.isDragging ? " is-dragging" : ""}`}
+              style={phoneDrag.style}
+              onPointerDown={phoneDrag.onPointerDown}
+              onPointerMove={phoneDrag.onPointerMove}
+              onPointerUp={phoneDrag.onPointerUp}
+              onPointerCancel={phoneDrag.onPointerCancel}
               onClick={() => {
+                if (phoneDrag.consumeSuppressedClick()) return;
                 setOpen(true);
                 load();
               }}
-              title="Open Phone (Press P) — KickChat, Calls, Contacts, KickFeed & News"
+              title="Open Phone (Press P) · Drag to move anywhere on screen"
             >
               <span aria-hidden>📱</span>
               <span>Phone</span>

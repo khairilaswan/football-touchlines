@@ -1006,7 +1006,7 @@
 
 .v4t-pitch-layer {
   position: absolute;
-  inset: 28px 6px 10px 6px;
+  inset: 6px;
   z-index: 3;
 }
 
@@ -1054,13 +1054,14 @@
 /* Player Tokens */
 .v4t-token {
   position: absolute;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(var(--v4t-token-scale, 1));
+  transform-origin: center center;
   z-index: 8;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  transition: left 240ms ease, top 240ms ease;
+  transition: left 240ms ease, top 240ms ease, transform 180ms ease;
   user-select: none;
 }
 
@@ -1091,8 +1092,8 @@
 
 .v4t-fit-badge {
   position: absolute;
-  top: -4px;
-  right: -13px;
+  top: -3px;
+  right: -11px;
   padding: 1px 4px;
   border-radius: 4px;
   font-size: 9.5px;
@@ -1295,12 +1296,7 @@
 
 @media (min-width: 1121px) and (max-height: 860px) {
   .v4t-pitch-layer {
-    inset: 20px 6px 8px 6px;
-  }
-
-  .v4t-jersey-wrap {
-    transform: scale(0.88);
-    transform-origin: center bottom;
+    inset: 5px;
   }
 
   .v4t-card-plate {
@@ -1320,12 +1316,7 @@
 
 @media (min-width: 1121px) and (max-height: 780px) {
   .v4t-pitch-layer {
-    inset: 14px 6px 4px 6px;
-  }
-
-  .v4t-jersey-wrap {
-    transform: scale(0.8);
-    margin-bottom: -4px;
+    inset: 4px;
   }
 }
 

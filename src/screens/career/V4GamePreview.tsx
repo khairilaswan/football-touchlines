@@ -72,6 +72,7 @@ import { squadHoursFromDayPlan } from "../../agenda/plannerHelpers";
 import TrainingPanel from "./TrainingPanel";
 import TacticsV4Screen from "./tactics/TacticsV4Screen";
 import BottomRightStack from "../../ui/BottomRightStack";
+import { useDraggablePhone } from "../../phone/useDraggablePhone";
 import "../../phone/phone.css";
 import {
   EMPTY_TACTICS_HISTORY,
@@ -688,6 +689,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [previewVipToast, setPreviewVipToast] = useState<{ arrival: VipArrival; seq: number } | null>(null);
   const [previewChatPerson, setPreviewChatPerson] = useState<PersonHere | null>(null);
   const [previewPhoneOpen, setPreviewPhoneOpen] = useState(false);
+  const phoneDrag = useDraggablePhone();
   const [previewPhoneUnread, setPreviewPhoneUnread] = useState(1);
   const [previewPhoneMessages, setPreviewPhoneMessages] = useState<
     { id: string; fromName: string; fromWho: { kind: "staff"; id: number }; role: string; clock: string; text: string; unread: boolean }[]
@@ -2688,13 +2690,22 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             );
           })()}
           <button
+            ref={phoneDrag.ref}
             type="button"
-            className="phone-fab"
+            data-testid="phone-fab-button"
+            className={`phone-fab${phoneDrag.isFloating ? " is-floating" : ""}${phoneDrag.isDragging ? " is-dragging" : ""}`}
+            style={phoneDrag.style}
+            onPointerDown={phoneDrag.onPointerDown}
+            onPointerMove={phoneDrag.onPointerMove}
+            onPointerUp={phoneDrag.onPointerUp}
+            onPointerCancel={phoneDrag.onPointerCancel}
             onClick={() => {
+              if (phoneDrag.consumeSuppressedClick()) return;
               setPreviewPhoneOpen((o) => !o);
               setPreviewPhoneUnread(0);
             }}
             aria-label={`Open Phone (${previewPhoneUnread} unread)`}
+            title="Open Phone · Drag to move anywhere on screen"
           >
             <span aria-hidden="true">📱</span>
             <span>Phone</span>

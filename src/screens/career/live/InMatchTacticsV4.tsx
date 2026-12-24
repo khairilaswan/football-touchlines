@@ -18,7 +18,7 @@ import { api } from "../../../api";
 import { spotLabel } from "../../../ui/pitchSpots";
 import { MENTALITIES, mentalityName, roleShort } from "../tactics/controls";
 import { RoleArrows } from "../tactics/BoardLayers";
-import { toBoard } from "../tactics/ShapeBoard";
+import { resolvePitchTokenPositions } from "../tactics/pitchLayout";
 import TacticsV3Instructions from "../tactics/TacticsV3Instructions";
 import { MiniJersey, RolePopoverV3 } from "../tactics/TacticsV3Popovers";
 import {
@@ -185,6 +185,31 @@ export default function InMatchTacticsV4({
   const [showZones, setShowZones] = useState(false);
   const [showMoves, setShowMoves] = useState(false);
   const [squadFilter, setSquadFilter] = useState<SquadFilter>("all");
+  const pitchLayerRef = useRef<HTMLDivElement | null>(null);
+  const [pitchSize, setPitchSize] = useState<{ width: number; height: number }>({ width: 580, height: 540 });
+
+  useEffect(() => {
+    const el = pitchLayerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setPitchSize((prev) =>
+          Math.abs(prev.width - rect.width) > 1 || Math.abs(prev.height - rect.height) > 1
+            ? { width: rect.width, height: rect.height }
+            : prev,
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showVisualTiles]);
 
   // --- Saved tactics from career ---
   const [savedNames, setSavedNames] = useState<string[]>([]);
@@ -362,6 +387,42 @@ export default function InMatchTacticsV4({
   const mismatchCount = useMemo(
     () => slotFits.filter((f) => f.tier === "mismatch").length,
     [slotFits],
+  );
+
+  const liveSlotExtraHeights = useMemo(
+    () =>
+      displaySlots.map((_, idx) => {
+        const pid = assignment[idx];
+        let extra = slotFits[idx]?.tier === "mismatch" ? 16 : 0;
+        if (pid != null && queuedByOff.has(pid)) extra += 16;
+        return extra;
+      }),
+    [displaySlots, assignment, slotFits, queuedByOff],
+  );
+
+  const resolvedPitch = useMemo(
+    () =>
+      resolvePitchTokenPositions(displaySlots, {
+        width: pitchSize.width,
+        height: pitchSize.height,
+        tokenWidth: 94,
+        tokenHeight: 82,
+        extraHeights: liveSlotExtraHeights,
+      }),
+    [displaySlots, pitchSize.width, pitchSize.height, liveSlotExtraHeights],
+  );
+
+  const resolvedIpPitch = useMemo(
+    () =>
+      pitchPhase === "oop"
+        ? resolvePitchTokenPositions(layout, {
+            width: pitchSize.width,
+            height: pitchSize.height,
+            tokenWidth: 94,
+            tokenHeight: 82,
+          })
+        : resolvedPitch,
+    [pitchPhase, layout, pitchSize.width, pitchSize.height, resolvedPitch],
   );
 
   const zoneCells = useMemo(() => {
@@ -1112,14 +1173,17 @@ export default function InMatchTacticsV4({
                   </div>
                 )}
 
-                <div className="v4t-pitch-layer">
+                <div
+                  ref={pitchLayerRef}
+                  className="v4t-pitch-layer"
+                  style={{ ["--v4t-token-scale" as string]: resolvedPitch.tokenScale }}
+                >
                   <svg className="v4t-pitch-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                     {pitchPhase === "oop" &&
-                      displaySlots.map((oopS, idx) => {
-                        const ipS = layout[idx];
-                        if (!ipS) return null;
-                        const from = toBoard(ipS.x, ipS.y);
-                        const to = toBoard(oopS.x, oopS.y);
+                      displaySlots.map((_, idx) => {
+                        const from = resolvedIpPitch.positions[idx];
+                        const to = resolvedPitch.positions[idx];
+                        if (!from || !to) return null;
                         if (Math.hypot(to.left - from.left, to.top - from.top) < 2.2) return null;
                         return (
                           <g key={`morph-${idx}`} opacity="0.62">
@@ -1141,6 +1205,7 @@ export default function InMatchTacticsV4({
                         slots={displaySlots}
                         roles={boardRoles}
                         phase={pitchPhase === "ip" ? "ball" : "def"}
+                        positions={resolvedPitch.positions}
                       />
                     )}
                   </svg>
@@ -1148,7 +1213,7 @@ export default function InMatchTacticsV4({
                   {displaySlots.map((s, idx) => {
                     const pid = assignment[idx] ?? null;
                     const lp = pid != null ? byPitchId.get(pid) : undefined;
-                    const pos = toBoard(s.x, s.y);
+                    const pos = resolvedPitch.positions[idx] ?? { left: 50, top: 50 };
                     const pl = lp ? effectivePlan(lp) : undefined;
                     const activeRoleId = pitchPhase === "oop" ? (pl?.oop_role ?? pl?.role) : pl?.role;
                     const rEntry = activeRoleId ? catalogue.roles.find((r) => r.role === activeRoleId) : undefined;

@@ -1,4 +1,5 @@
 import type { ChemistryLink, Partnership, RoleEntry, Slot } from "../../../types";
+import type { PitchBoardPos } from "./pitchLayout";
 import { toBoard } from "./ShapeBoard";
 
 /** Where an arrow (forward, outward) from a spot ends, in pitch fractions. */
@@ -13,7 +14,19 @@ function arrowEnd(s: Slot, forward: number, outward: number) {
  * Movement arrows for each spot's role: dashed bright gold/white arrows for
  * what the role does with the ball, dashed coral-red ones for movement without it.
  */
-export function RoleArrows({ slots, roles, phase, selected }: { slots: Slot[]; roles: (RoleEntry | undefined)[]; phase: "ball" | "def"; selected?: number }) {
+export function RoleArrows({
+  slots,
+  roles,
+  phase,
+  selected,
+  positions,
+}: {
+  slots: Slot[];
+  roles: (RoleEntry | undefined)[];
+  phase: "ball" | "def";
+  selected?: number;
+  positions?: PitchBoardPos[];
+}) {
   return (
     <>
       <defs>
@@ -28,9 +41,16 @@ export function RoleArrows({ slots, roles, phase, selected }: { slots: Slot[]; r
         (roles[i]?.arrows ?? [])
           .filter(([, , kind]) => kind === phase)
           .map(([f, o, kind], j) => {
-            const a = toBoard(s.x, s.y);
+            const rawA = toBoard(s.x, s.y);
+            const a = positions?.[i] ?? rawA;
             const e = arrowEnd(s, f, o);
-            const b = toBoard(e.x, e.y);
+            const rawB = toBoard(e.x, e.y);
+            const b = positions?.[i]
+              ? {
+                  left: Math.max(2, Math.min(98, a.left + (rawB.left - rawA.left))),
+                  top: Math.max(2, Math.min(98, a.top + (rawB.top - rawA.top))),
+                }
+              : rawB;
             // Start a little off the badge so the arrow is not hidden under it.
             const len = Math.hypot(b.left - a.left, b.top - a.top) || 1;
             const start = { left: a.left + ((b.left - a.left) / len) * 3.4, top: a.top + ((b.top - a.top) / len) * 3.4 };
@@ -55,13 +75,27 @@ export function RoleArrows({ slots, roles, phase, selected }: { slots: Slot[]; r
 }
 
 /** Curved connection arcs between spots: good role pairings, clashes and partnerships. */
-export function LinkLines({ slots, links, partnerships, showChemistry, showPartners }: { slots: Slot[]; links: ChemistryLink[]; partnerships: Partnership[]; showChemistry: boolean; showPartners: boolean }) {
+export function LinkLines({
+  slots,
+  links,
+  partnerships,
+  showChemistry,
+  showPartners,
+  positions,
+}: {
+  slots: Slot[];
+  links: ChemistryLink[];
+  partnerships: Partnership[];
+  showChemistry: boolean;
+  showPartners: boolean;
+  positions?: PitchBoardPos[];
+}) {
   const arc = (a: number, b: number, cls: string, key: string, title: string, bend: number) => {
     const sa = slots[a];
     const sb = slots[b];
     if (!sa || !sb) return null;
-    const p = toBoard(sa.x, sa.y);
-    const q = toBoard(sb.x, sb.y);
+    const p = positions?.[a] ?? toBoard(sa.x, sa.y);
+    const q = positions?.[b] ?? toBoard(sb.x, sb.y);
     const mx = (p.left + q.left) / 2;
     const my = (p.top + q.top) / 2;
     const dx = q.left - p.left;
