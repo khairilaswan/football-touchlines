@@ -27,7 +27,7 @@
   --pa-row-hover: #ece9f3;
   --pa-pass-ok: #3730a3;
   --pa-pass-inc: #94a3b8;
-  --pa-win: #15803d;
+  --pa-win: var(--cv-15803d, #15803d);
   --pa-draw: #64748b;
   --pa-loss: #be123c;
   display: grid;
@@ -65,7 +65,7 @@
   --pa-row-hover: rgba(255, 255, 255, 0.07);
   --pa-pass-ok: #60a5fa;
   --pa-pass-inc: #64748b;
-  --pa-win: #4ade80;
+  --pa-win: var(--cv-4ade80, #4ade80);
   --pa-draw: #94a3b8;
   --pa-loss: #fb7185;
 }
@@ -949,7 +949,7 @@
 }
 
 .pa-card-rc {
-  background: #dc2626;
+  background: var(--cv-dc2626, #dc2626);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
 }
 

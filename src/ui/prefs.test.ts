@@ -59,3 +59,11 @@ test("sanitizePrefs and sanitizeDevThemeDefaults validate V4 fields and fall bac
   assert.equal(invalid.v4Color, fallback.v4Color);
   assert.equal(invalid.v4Layout, fallback.v4Layout);
 });
+
+test("colourVision defaults to standard and keeps only known values", () => {
+  const fallback = loadPrefs();
+  assert.equal(fallback.colourVision, "standard");
+  assert.equal(sanitizePrefs({ colourVision: "red-green" }, fallback).colourVision, "red-green");
+  // @ts-expect-error testing runtime fallback for an unknown stored value
+  assert.equal(sanitizePrefs({ colourVision: "tritan" }, fallback).colourVision, "standard");
+});

@@ -244,7 +244,7 @@
 }
 
 .imt-pitch-node.is-queued .imt-card-box {
-  outline: 2px solid #22c55e;
+  outline: 2px solid var(--cv-22c55e, #22c55e);
 }
 
 .imt-squad-table .v3t-sq-row.is-xi[draggable="true"] {
@@ -299,7 +299,7 @@
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: #ef4444;
+  background: var(--cv-ef4444, #ef4444);
   color: #fff;
   font-size: 10px;
   font-style: normal;
@@ -449,15 +449,15 @@
   cursor: default;
 }
 
-.imt-bl-good { color: #4ade80; }
+.imt-bl-good { color: var(--cv-4ade80, #4ade80); }
 .imt-bl-warn { color: #fbbf24; }
-.imt-bl-bad { color: #f87171; }
+.imt-bl-bad { color: var(--cv-f87171, #f87171); }
 .imt-bl-neutral { color: var(--muted); }
 
-.imt-fit-good { color: #4ade80; font-size: 11px; }
+.imt-fit-good { color: var(--cv-4ade80, #4ade80); font-size: 11px; }
 .imt-fit-mid { color: #93c5fd; font-size: 11px; }
 .imt-fit-low { color: #fbbf24; font-size: 11px; }
-.imt-fit-bad { color: #f87171; font-size: 11px; }
+.imt-fit-bad { color: var(--cv-f87171, #f87171); font-size: 11px; }
 
 .imt-subs-made {
   padding: 8px 10px;
