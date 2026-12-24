@@ -54,9 +54,7 @@ pub(crate) fn group_of(p: Position) -> usize {
 pub(crate) fn primary_cutoffs(world: &World) -> BTreeMap<String, u8> {
     let mut by: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
     for p in &world.players {
-        if p.club_id.is_some() {
-            by.entry(p.person.nationality.as_str()).or_default().push(p.ability);
-        }
+        by.entry(p.person.nationality.as_str()).or_default().push(p.ability);
     }
     by.into_iter()
         .map(|(c, mut v)| {
@@ -76,7 +74,7 @@ pub fn pick_squad(world: &World, career: &Career, code: &str, size: usize, first
     let mut cands: Vec<(f32, &Player)> = world
         .players
         .iter()
-        .filter(|p| p.club_id.is_some() && eligible(p, code) && world.age(&p.person) >= 17)
+        .filter(|p| eligible(p, code) && world.age(&p.person) >= 17)
         .filter(|p| {
             // A dual national: his first nation has first call.
             p.person.nationality == code
@@ -84,14 +82,15 @@ pub fn pick_squad(world: &World, career: &Career, code: &str, size: usize, first
                 || cutoffs.get(&p.person.nationality).is_none_or(|&c| p.ability < c)
                 || !career.intl.teams.contains_key(&p.person.nationality)
         })
-        .filter(|p| career.players.get(&p.id).is_none_or(|s| s.injury_days <= days + 2))
+        .filter(|p| career.players.get(&p.id).is_none_or(|s| s.injury_days <= days + 2 && s.global_ban == 0))
         .map(|p| {
             let s = career.players.get(&p.id);
             let form = s.filter(|s| s.apps >= 3).map(|s| (s.rating_sum / f32::from(s.apps) - 6.6) * 4.0).unwrap_or(0.0).clamp(-4.0, 4.0);
             let age = world.age(&p.person);
             let old = if age >= 34 { (age - 33) as f32 * 1.5 } else { 0.0 };
             let loyal = if regulars.contains(&p.id) { 1.5 } else { 0.0 } + f32::from(p.caps.min(60)) * 0.03;
-            (f32::from(p.ability) + form + loyal - old, p)
+            let unattached = if p.club_id.is_none() { 3.5 } else { 0.0 };
+            (f32::from(p.ability) + form + loyal - old - unattached, p)
         })
         .collect();
     cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
@@ -304,10 +303,15 @@ pub(crate) fn conditions(f: &IntlFixture, intl: &Intl) -> MatchConditions {
     }
 }
 
-pub(crate) fn sheet_for(world: &World, career: &Career, code: &str, date: Date) -> TeamSheet {
+pub fn sheet_for(world: &World, career: &Career, code: &str, date: Date, competitive: bool) -> TeamSheet {
     let team = career.intl.teams.get(code);
     let fresh = team.and_then(|t| t.squad_for).is_some_and(|u| u >= date) && team.is_some_and(|t| t.squad.len() >= 16);
-    let squad: Vec<Id> = if fresh { team.unwrap().squad.clone() } else { pick_squad(world, career, code, 23, date, &primary_cutoffs(world)) };
+    let mut squad: Vec<Id> = if fresh { team.unwrap().squad.clone() } else { pick_squad(world, career, code, 23, date, &primary_cutoffs(world)) };
+    squad.retain(|id| {
+        let global_ok = career.players.get(id).is_none_or(|s| s.global_ban == 0);
+        let intl_ok = !competitive || !career.intl.is_banned(*id);
+        global_ok && intl_ok
+    });
     let (p, s) = data::colours(code);
     // The player's own national team plays his tactic, with his squad.
     if let Some(j) = career.intl.job.as_ref().filter(|j| j.nation == code) {
@@ -315,19 +319,78 @@ pub(crate) fn sheet_for(world: &World, career: &Career, code: &str, date: Date) 
         return crate::career::sheets::squad_sheet(world, career, (&name, code, 0), &squad, j.tactic_or_default(), crate::matchsim::AiCoach::default(), (&p, &s), &[]);
     }
     let extra = career.intl.stand_ins.get(code).map(Vec::as_slice).unwrap_or(&[]);
-    let squad = with_stand_ins(world, career, &squad, extra, 23);
+    let squad = with_stand_ins(world, career, &squad, extra, 23, competitive);
     let name = nation_name(world, code);
     crate::career::sheets::national_sheet(world, career, &name, code, &squad, coach(world, code), (&p, &s), extra)
+}
+
+/// Ticks down international and global bans for players in `f.home` / `f.away`'s
+/// current squads who sat out this competitive international fixture.
+pub fn serve_intl_bans(career: &mut Career, f: &IntlFixture, played_ids: &std::collections::BTreeSet<Id>) {
+    if f.weight < 15 {
+        return;
+    }
+    let squad_ids: Vec<Id> = [&f.home, &f.away]
+        .iter()
+        .filter_map(|code| career.intl.teams.get(*code))
+        .flat_map(|t| t.squad.iter().copied())
+        .collect();
+    for id in squad_ids {
+        if played_ids.contains(&id) {
+            continue;
+        }
+        if let Some(n) = career.intl.bans.get_mut(&id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                career.intl.bans.remove(&id);
+            }
+        }
+        if let Some(s) = career.players.get_mut(&id) {
+            if s.global_ban > 0 {
+                s.global_ban -= 1;
+            }
+        }
+    }
+}
+
+/// Applies yellow/red card discipline for one real player in a competitive
+/// international fixture, returning the number of international ban matches
+/// issued (never touches club `suspended` or `competition_bans`).
+pub fn record_intl_card(career: &mut Career, f: &IntlFixture, player_id: Id, yellow: u8, red: bool) -> u8 {
+    if f.weight < 15 || player_id >= super::setup::STAND_IN_BASE {
+        return 0;
+    }
+    if red {
+        let ban = if yellow >= 2 { 1 } else { 2 };
+        let n = career.intl.bans.entry(player_id).or_default();
+        *n = n.saturating_add(ban);
+        ban
+    } else if yellow > 0 {
+        let yc = career.intl.yellows.entry((f.edition.clone(), player_id)).or_default();
+        *yc = yc.saturating_add(1);
+        if (*yc).is_multiple_of(2) {
+            let n = career.intl.bans.entry(player_id).or_default();
+            *n = n.saturating_add(1);
+            1
+        } else {
+            0
+        }
+    } else {
+        0
+    }
 }
 
 /// The match-day squad of a nation with stand-ins: the best of its real
 /// players and its stand-ins, by part of the team, a real player first
 /// when they are level.
-fn with_stand_ins(world: &World, career: &Career, squad: &[Id], extra: &[Player], size: usize) -> Vec<Id> {
+fn with_stand_ins(world: &World, career: &Career, squad: &[Id], extra: &[Player], size: usize, competitive: bool) -> Vec<Id> {
     if extra.is_empty() {
         return squad.to_vec();
     }
-    let fit = |id: Id| career.players.get(&id).is_none_or(|s| s.injury_days == 0);
+    let fit = |id: Id| {
+        career.players.get(&id).is_none_or(|s| s.injury_days == 0 && s.global_ban == 0)
+            && (!competitive || !career.intl.is_banned(id))
+    };
     let mut all: Vec<(u8, bool, &Player)> = squad.iter().filter_map(|id| world.player(*id)).filter(|p| fit(p.id)).map(|p| (p.ability, true, p)).collect();
     all.extend(extra.iter().map(|p| (p.ability, false, p)));
     all.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.id.cmp(&b.2.id)));
@@ -363,8 +426,9 @@ pub fn play_today(world: &mut World, career: &mut Career) {
     let (w, c) = (&*world, &*career);
     let played: Vec<(usize, TeamSheet, TeamSheet, MatchOutcome)> = crate::par::map(&todays, 2, |&i| {
         let f = &c.intl.fixtures[i];
-        let home = sheet_for(w, c, &f.home, f.date);
-        let away = sheet_for(w, c, &f.away, f.date);
+        let competitive = f.weight >= 15;
+        let home = sheet_for(w, c, &f.home, f.date, competitive);
+        let away = sheet_for(w, c, &f.away, f.date, competitive);
         let cond = conditions(f, &c.intl);
         let outcome = matchsim::quick::simulate(&home, &away, &cond);
         (i, home, away, outcome)
@@ -436,6 +500,10 @@ pub(crate) fn apply(world: &mut World, career: &mut Career, i: usize, home: &Tea
         formations: Some([home.formation.clone(), away.formation.clone()]),
     });
     let competitive = f.weight >= 15;
+    if competitive {
+        let played_ids: std::collections::BTreeSet<Id> = outcome.players.iter().filter(|l| l.minutes > 0).map(|l| l.id).collect();
+        serve_intl_bans(career, &f, &played_ids);
+    }
     for line in &outcome.players {
         let code = if line.team == 0 { &f.home } else { &f.away };
         if let Some(p) = world.players.iter_mut().find(|p| p.id == line.id) {
@@ -451,13 +519,18 @@ pub(crate) fn apply(world: &mut World, career: &mut Career, i: usize, home: &Tea
         if line.id >= super::setup::STAND_IN_BASE {
             continue;
         }
-        let s = career.players.entry(line.id).or_default();
-        if line.minutes > 0 {
-            s.condition = line.condition_after.clamp(0.4, 1.0);
+        {
+            let s = career.players.entry(line.id).or_default();
+            if line.minutes > 0 {
+                s.condition = line.condition_after.clamp(0.4, 1.0);
+            }
+            if let Some(days) = line.injury_days {
+                s.injury_days = s.injury_days.max(days);
+                hurt.push((line.id, code.clone(), days));
+            }
         }
-        if let Some(days) = line.injury_days {
-            s.injury_days = s.injury_days.max(days);
-            hurt.push((line.id, code.clone(), days));
+        if competitive && (line.red || line.yellow > 0) {
+            record_intl_card(career, &f, line.id, line.yellow, line.red);
         }
     }
     // Ranking points, as the real ranking: P + I * (W - We).

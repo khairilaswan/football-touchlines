@@ -252,8 +252,8 @@ fn build(world: &World, career: &Career, f: &Fixture) -> MatchDetails {
                         } else {
                             format!("Injured, about {weeks} weeks")
                         }
-                    } else if s.bans_left(Some(f.competition_id)) > 0 {
-                        let n = s.bans_left(Some(f.competition_id));
+                    } else if s.bans_left_in_scope(Some(f.competition_id), super::is_continental_comp(world, f.competition_id)) > 0 {
+                        let n = s.bans_left_in_scope(Some(f.competition_id), super::is_continental_comp(world, f.competition_id));
                         format!("Suspended, {} match{}", n, if n == 1 { "" } else { "es" })
                     } else {
                         return None;
