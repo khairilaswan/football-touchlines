@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use crate::career::sheets::{available, condition};
+use crate::career::sheets::{available_for_youth, condition};
 use crate::career::Career;
 use crate::date::Date;
 use crate::model::{Id, Player, Position, SquadRole, World, YouthCompetition};
@@ -65,7 +65,7 @@ pub fn pick(world: &World, career: &Career, club: Id, y: &YouthCompetition, used
     let offered = &career.extra.develop.u21_available;
     let cands: Vec<&Player> = members(world, career, club)
         .into_iter()
-        .filter(|p| !used.contains(&p.id) && available(career, p.id) && condition(career, p.id) >= 0.7)
+        .filter(|p| !used.contains(&p.id) && available_for_youth(career, p.id) && condition(career, p.id) >= 0.7)
         .filter(|p| !core.contains(&p.id) || (user && y.squad_tier == "reserve" && offered.contains(&p.id)))
         .collect();
     let max_age = y.eligibility.max_age;

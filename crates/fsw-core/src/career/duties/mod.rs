@@ -584,6 +584,10 @@ pub enum Action {
         player_id: Id,
         on: bool,
     },
+    SwapRegistration {
+        register: Id,
+        drop: Option<Id>,
+    },
     Camp {
         option: usize,
     },
@@ -1318,6 +1322,7 @@ fn run(world: &mut World, career: &mut Career, action: &Action) -> Result<String
         Action::Recall { player_id } => super::extra::loans::recall(world, career, *player_id),
         Action::Need { position, max_age, max_fee } => super::extra::deals::add_need(career, *position, *max_age, *max_fee),
         Action::Register { player_id, on } => super::extra::registration::set(world, career, *player_id, *on),
+        Action::SwapRegistration { register, drop } => super::extra::registration::swap(world, career, *register, *drop),
         Action::Camp { option } => super::extra::preseason::book_camp(world, career, *option),
         Action::Repair { facility, .. } => {
             super::facilities::apply(world, career, super::facilities::Change::Act { facility: *facility, action: super::facilities::Action::Repair })
@@ -1503,6 +1508,11 @@ pub(crate) fn daily(world: &mut World, career: &mut Career) {
                     | Action::Grievance { player_id }
                     | Action::List { player_id }
                     | Action::Register { player_id, .. } => !world.player(*player_id).is_some_and(|p| p.club_id == Some(career.club_id)),
+                    Action::SwapRegistration { register, drop } => {
+                        !world.player(*register).is_some_and(|p| p.club_id == Some(career.club_id))
+                            || drop.is_some_and(|d| !world.player(d).is_some_and(|p| p.club_id == Some(career.club_id)))
+                            || super::extra::registration::eligible(career, *register)
+                    }
                     Action::Bid { player_id, .. } => world.player(*player_id).is_some_and(|p| p.club_id == Some(career.club_id)),
                     _ => false,
                 }

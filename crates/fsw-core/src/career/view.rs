@@ -1181,7 +1181,7 @@ fn squad_fit(
                     let d = dislikes(p);
                     d.contains(&plan.role) || d.contains(&oop_role)
                 },
-                available: super::sheets::available(career, p.id),
+                available: super::sheets::available_for_senior(career, p),
             }
         };
         let mut best: Vec<FitCandidate> = squad.iter().filter(|p| (p.position == Position::GK) == keeper).map(|p| candidate(p)).collect();

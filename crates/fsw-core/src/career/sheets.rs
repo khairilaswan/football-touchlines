@@ -291,6 +291,21 @@ pub fn available(career: &Career, id: Id) -> bool {
         && !career.intl.is_away(id, career.date)
 }
 
+/// Whether a player can be picked for a senior matchday sheet today: checks
+/// fitness, bans, leave, international duty, and senior squad registration
+/// (so over-21 Reserve/Youth players cannot bypass registration limits).
+pub fn available_for_senior(career: &Career, p: &Player) -> bool {
+    available(career, p.id) && super::extra::registration::senior_match_eligible(career, p)
+}
+
+/// Whether a player can play for a youth/reserve side today (senior squad
+/// registration omissions do not bar overage players from U21 fixtures).
+pub fn available_for_youth(career: &Career, id: Id) -> bool {
+    career.players.get(&id).map(|s| s.injury_days == 0 && s.suspended == 0 && s.global_ban == 0).unwrap_or(true)
+        && !crate::talk::comms::on_leave(career, id)
+        && !career.intl.is_away(id, career.date)
+}
+
 pub fn condition(career: &Career, id: Id) -> f32 {
     career.players.get(&id).map(|s| s.condition).unwrap_or(1.0)
 }
@@ -339,7 +354,7 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
             .collect(),
         None => Vec::new(),
     };
-    let available = |id: Id| available(career, id) && !barred.contains(&id);
+    let available = |id: Id| squad.iter().find(|p| p.id == id).is_some_and(|p| available_for_senior(career, p)) && !barred.contains(&id);
 
     let readiness = |id: Id| {
         let cond = condition(career, id);

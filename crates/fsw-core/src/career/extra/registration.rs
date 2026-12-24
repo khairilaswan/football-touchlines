@@ -33,6 +33,17 @@ pub struct Registration {
     pub appeals: BTreeMap<Id, bool>,
     #[serde(default)]
     pub appeals_year: i32,
+    /// Closed-window injury replacement slots earned by deregistering a 60+ day injured player.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub injury_slots: u8,
+    /// Registered players deregistered outside a window due to a 60+ day injury
+    /// (cannot be re-registered until registration reopens, preventing slot-cycling).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub injury_deregistered: BTreeSet<Id>,
+}
+
+fn is_zero_u8(n: &u8) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,14 +163,39 @@ fn homegrown(p: &Player, world: &World, club: Id) -> bool {
     world.club(club).is_some_and(|c| matches!(p.homegrown_at(c), Homegrown::ClubTrained | Homegrown::NationTrained))
 }
 
-/// Needs one of the limited places: a senior player over the free age.
+/// Season start year for registration age cutoffs (seasons run July–June).
+pub fn season_year_on(today: Date) -> i32 {
+    if today.month >= 7 { today.year } else { today.year - 1 }
+}
+
+/// Whether `p` is exempt from squad registration under the U21 rule for `season_year`
+/// (born in or after `season_year - FREE_AGE`, matching `youth::squads::eligible`).
+/// Anchoring to the season year prevents mid-season birthdays from triggering
+/// involuntary deregistrations while the window is closed.
+pub fn is_u21_exempt(p: &Player, season_year: i32) -> bool {
+    p.person.birth_date.year >= season_year - FREE_AGE() as i32
+}
+
+/// Needs one of the limited places in `season_year`: a senior player over the free age.
+pub fn needs_place_for_season(p: &Player, season_year: i32) -> bool {
+    p.squad == SquadRole::Senior && !is_u21_exempt(p, season_year)
+}
+
+/// Needs one of the limited places: a senior player over the free age for the current season.
 pub fn needs_place(world: &World, p: &Player) -> bool {
-    p.squad == SquadRole::Senior && world.age(&p.person) > FREE_AGE()
+    needs_place_for_season(p, season_year_on(world.today()))
 }
 
 /// Whether a player is registered and eligible to be picked.
 pub fn eligible(career: &Career, player: Id) -> bool {
     !career.extra.registration.left_out.contains(&player) && !career.extra.registration.ai_left_out.contains(&player)
+}
+
+/// Whether `p` may be selected for a senior team sheet under registration rules:
+/// either U21-exempt for the season, or in the Senior squad and not left out.
+/// Demoting an over-21 player to Reserve/Youth does not bypass registration.
+pub fn senior_match_eligible(career: &Career, p: &Player) -> bool {
+    is_u21_exempt(p, career.season.year) || (p.squad == SquadRole::Senior && eligible(career, p.id))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,7 +211,8 @@ pub struct Count {
 pub fn count_club(world: &World, career: &Career, club: Id) -> Count {
     let nation = world.club_nation(club).to_string();
     let r = rules(world, club);
-    let reg: Vec<&Player> = world.squad(club).filter(|p| needs_place(world, p) && eligible(career, p.id)).collect();
+    let year = career.season.year;
+    let reg: Vec<&Player> = world.squad(club).filter(|p| needs_place_for_season(p, year) && eligible(career, p.id)).collect();
     let hg = reg.iter().filter(|p| homegrown(p, world, club)).count();
     let foreign = reg.iter().filter(|p| !domestic(world, p, &nation)).count();
     Count { registered: reg.len(), homegrown: hg, foreign, lost: usize::from(r.homegrown_min).saturating_sub(hg) }
@@ -212,6 +249,53 @@ pub fn problem(world: &World, career: &Career) -> Option<String> {
     problem_for(world, career, career.club_id)
 }
 
+/// Whether registering `player` (currently left out at the career club) would fit
+/// within squad, homegrown, and foreign limits without dropping anyone.
+pub fn can_register_without_drop(world: &World, career: &Career, player: Id) -> bool {
+    let club = career.club_id;
+    let Some(p) = world.player(player).filter(|p| p.club_id == Some(club)) else {
+        return false;
+    };
+    if !needs_place_for_season(p, career.season.year) || eligible(career, player) {
+        return false;
+    }
+    let r = rules(world, club);
+    let c = count(world, career);
+    let nation = world.club_nation(club);
+    let new_reg = c.registered + 1;
+    let new_hg = c.homegrown + usize::from(homegrown(p, world, club));
+    let new_foreign = c.foreign + usize::from(!domestic(world, p, nation));
+    let new_lost = usize::from(r.homegrown_min).saturating_sub(new_hg);
+    let fits_limit = r.limit.is_none_or(|l| new_reg <= usize::from(l).saturating_sub(new_lost));
+    let fits_foreign = r.foreign_limit.is_none_or(|f| new_foreign <= usize::from(f));
+    fits_limit && fits_foreign
+}
+
+/// Whether deregistering `drop` and registering `register` at the career club
+/// satisfies squad, homegrown, and foreign limits.
+pub fn can_swap(world: &World, career: &Career, register: Id, drop: Id) -> bool {
+    if register == drop {
+        return false;
+    }
+    let club = career.club_id;
+    let year = career.season.year;
+    let Some(reg_p) = world.player(register).filter(|p| p.club_id == Some(club) && needs_place_for_season(p, year) && !eligible(career, p.id)) else {
+        return false;
+    };
+    let Some(drop_p) = world.player(drop).filter(|p| p.club_id == Some(club) && needs_place_for_season(p, year) && eligible(career, p.id)) else {
+        return false;
+    };
+    let r = rules(world, club);
+    let c = count(world, career);
+    let nation = world.club_nation(club);
+    let new_hg = c.homegrown.saturating_sub(usize::from(homegrown(drop_p, world, club))) + usize::from(homegrown(reg_p, world, club));
+    let new_foreign = c.foreign.saturating_sub(usize::from(!domestic(world, drop_p, nation))) + usize::from(!domestic(world, reg_p, nation));
+    let new_lost = usize::from(r.homegrown_min).saturating_sub(new_hg);
+    let fits_limit = r.limit.is_none_or(|l| c.registered <= usize::from(l).saturating_sub(new_lost));
+    let fits_foreign = r.foreign_limit.is_none_or(|f| new_foreign <= usize::from(f));
+    fits_limit && fits_foreign
+}
+
 /// Precomputed registration state for a club, used by AI transfer targeting
 /// to score homegrown and foreign-quota fit in O(1) per candidate.
 #[derive(Debug, Clone)]
@@ -219,17 +303,19 @@ pub struct ClubRegSnapshot {
     pub rules: Rules,
     pub count: Count,
     pub nation: String,
+    pub season_year: i32,
     pub weakest_foreign_ability: Option<u8>,
 }
 
 pub fn club_snapshot(world: &World, career: &Career, club: Id) -> ClubRegSnapshot {
     let nation = world.club_nation(club).to_string();
     let r = rules(world, club);
+    let year = career.season.year;
     let mut registered = 0usize;
     let mut hg = 0usize;
     let mut foreign = 0usize;
     let mut weakest_foreign: Option<u8> = None;
-    for p in world.squad(club).filter(|p| needs_place(world, p) && eligible(career, p.id)) {
+    for p in world.squad(club).filter(|p| needs_place_for_season(p, year) && eligible(career, p.id)) {
         registered += 1;
         if homegrown(p, world, club) {
             hg += 1;
@@ -240,7 +326,7 @@ pub fn club_snapshot(world: &World, career: &Career, club: Id) -> ClubRegSnapsho
         }
     }
     let count = Count { registered, homegrown: hg, foreign, lost: usize::from(r.homegrown_min).saturating_sub(hg) };
-    ClubRegSnapshot { rules: r, count, nation, weakest_foreign_ability: weakest_foreign }
+    ClubRegSnapshot { rules: r, count, nation, season_year: year, weakest_foreign_ability: weakest_foreign }
 }
 
 /// Evaluates how well `player` fits `club`'s registration quotas.
@@ -252,7 +338,7 @@ pub fn target_fit(world: &World, snap: &ClubRegSnapshot, club: Id, player: &Play
     let c = &snap.count;
     let at_squad_cap = r.limit.is_some_and(|l| c.registered >= usize::from(l).saturating_sub(c.lost));
     let at_foreign_cap = r.foreign_limit.is_some_and(|f| c.foreign >= usize::from(f));
-    if world.age(&player.person) <= FREE_AGE() {
+    if is_u21_exempt(player, snap.season_year) {
         return Some(if at_squad_cap || at_foreign_cap || c.lost > 0 { 1.0 } else { 0.0 });
     }
     let is_dom = domestic(world, player, &snap.nation);
@@ -290,6 +376,8 @@ pub fn reset_club(career: &mut Career) {
     r.left_out.clear();
     r.appeals.clear();
     r.appeals_year = 0;
+    r.injury_slots = 0;
+    r.injury_deregistered.clear();
     r.ai_synced_day = None;
 }
 
@@ -297,7 +385,8 @@ pub fn reset_club(career: &mut Career) {
 /// the user's `left_out` set and reconciles the rest of the world immediately.
 pub fn take_over_club(world: &World, career: &mut Career) {
     let club = career.club_id;
-    let squad_ids: BTreeSet<Id> = world.squad(club).filter(|p| needs_place(world, p)).map(|p| p.id).collect();
+    let year = career.season.year;
+    let squad_ids: BTreeSet<Id> = world.squad(club).filter(|p| needs_place_for_season(p, year)).map(|p| p.id).collect();
     let r = &mut career.extra.registration;
     for id in &squad_ids {
         if r.ai_left_out.remove(id) {
@@ -324,18 +413,40 @@ pub fn set(world: &World, career: &mut Career, player: Id, registered: bool) -> 
     }
     let p = world.player(player).filter(|p| p.club_id == Some(career.club_id)).ok_or("He is not your player.")?;
     let name = p.person.full_name();
-    if !needs_place(world, p) {
+    if !needs_place_for_season(p, career.season.year) {
         return Err(format!("{name} needs no place: he is {FREE_AGE} or under, or not in the senior squad.", FREE_AGE = FREE_AGE()));
     }
-    // Outside a window a place can only change hands for a long injury (60+ days):
-    // the injured player may be taken off the list, and a replacement registered.
-    let self_long_injury = career.players.get(&player).is_some_and(|s| s.injury_days >= 60);
-    let any_long_injury = world.squad(career.club_id).any(|q| needs_place(world, q) && career.players.get(&q.id).is_some_and(|s| s.injury_days >= 60));
-    if !open(career) && registered && !any_long_injury {
-        return Err("Registration is closed until the next transfer window (a player out for two months or more can be replaced).".into());
+    let is_open = open(career);
+    if is_open {
+        career.extra.registration.injury_slots = 0;
+        career.extra.registration.injury_deregistered.clear();
     }
-    if !open(career) && !registered && !self_long_injury {
-        return Err("Players can only be taken off the list while registration is open (unless injured for two months or more).".into());
+    // Outside a window a place can only change hands 1-for-1 for a long injury (60+ days):
+    // deregistering a currently registered 60+-day injured player earns one replacement slot,
+    // and that deregistered player cannot be re-registered until registration reopens.
+    let self_long_injury = career.players.get(&player).is_some_and(|s| s.injury_days >= 60);
+    let currently_registered = eligible(career, player);
+    if !is_open && registered {
+        if currently_registered {
+            return Ok(format!("{name} is already registered."));
+        }
+        if career.extra.registration.injury_deregistered.contains(&player) {
+            return Err(format!("{name} was deregistered for a long-term injury and cannot be re-registered until registration reopens."));
+        }
+        if career.extra.registration.injury_slots == 0 {
+            return Err(
+                "Registration is closed until the next transfer window (deregister a registered player out for 60+ days first to unlock a replacement slot)."
+                    .into(),
+            );
+        }
+    }
+    if !is_open && !registered {
+        if !currently_registered {
+            return Err(format!("{name} is already left out of the registered squad."));
+        }
+        if !self_long_injury {
+            return Err("Players can only be taken off the list while registration is open (unless injured for two months or more).".into());
+        }
     }
     if registered {
         career.extra.registration.left_out.remove(&player);
@@ -344,10 +455,43 @@ pub fn set(world: &World, career: &mut Career, player: Id, registered: bool) -> 
             career.extra.registration.left_out.insert(player);
             return Err(format!("There is no room for {name}: {why}"));
         }
+        if !is_open {
+            career.extra.registration.injury_slots = career.extra.registration.injury_slots.saturating_sub(1);
+        }
         Ok(format!("{name} is registered."))
     } else {
         career.extra.registration.left_out.insert(player);
+        if !is_open && career.extra.registration.injury_deregistered.insert(player) {
+            career.extra.registration.injury_slots = career.extra.registration.injury_slots.saturating_add(1);
+            return Ok(format!("{name} is left out of the registered squad due to long-term injury; one replacement registration slot is now available."));
+        }
         Ok(format!("{name} is left out of the registered squad and cannot play until he is put back."))
+    }
+}
+
+/// Atomically registers `register` (optionally deregistering `drop` first).
+/// If registering `register` fails for any reason (e.g., homegrown or foreign quota),
+/// the squad registration state is rolled back so neither player is left stranded.
+pub fn swap(world: &World, career: &mut Career, register: Id, drop: Option<Id>) -> Result<String, String> {
+    let Some(drop_id) = drop else {
+        return set(world, career, register, true);
+    };
+    let snap_left = career.extra.registration.left_out.clone();
+    let snap_ai = career.extra.registration.ai_left_out.clone();
+    let snap_slots = career.extra.registration.injury_slots;
+    let snap_inj = career.extra.registration.injury_deregistered.clone();
+    let reg_name = world.player(register).map(|p| p.person.full_name()).unwrap_or_default();
+    let drop_name = world.player(drop_id).map(|p| p.person.full_name()).unwrap_or_default();
+    set(world, career, drop_id, false)?;
+    match set(world, career, register, true) {
+        Ok(_) => Ok(format!("{reg_name} is registered in place of {drop_name}.")),
+        Err(why) => {
+            career.extra.registration.left_out = snap_left;
+            career.extra.registration.ai_left_out = snap_ai;
+            career.extra.registration.injury_slots = snap_slots;
+            career.extra.registration.injury_deregistered = snap_inj;
+            Err(why)
+        }
     }
 }
 
@@ -355,10 +499,11 @@ pub fn set(world: &World, career: &mut Career, player: Id, registered: bool) -> 
 /// squad limit, homegrown minimum and foreign-player cap in a single pass.
 pub fn sync_ai_registrations(world: &World, career: &mut Career) {
     let user_club = (career.seat.at_club() && career.seat.person.is_none() && !career.sacked).then_some(career.club_id);
+    let year = career.season.year;
     let mut by_club: BTreeMap<Id, Vec<&Player>> = BTreeMap::new();
     for p in &world.players {
         let Some(cid) = p.club_id else { continue };
-        if Some(cid) == user_club || !needs_place(world, p) {
+        if Some(cid) == user_club || !needs_place_for_season(p, year) {
             continue;
         }
         by_club.entry(cid).or_default().push(p);
@@ -447,9 +592,14 @@ pub fn sync_ai_registrations(world: &World, career: &mut Career) {
 /// competition registration rules across AI clubs.
 pub fn daily(world: &World, career: &mut Career) {
     let club = career.club_id;
+    let year = career.season.year;
     let user_active = career.seat.at_club() && career.seat.person.is_none() && !career.sacked;
-    let mine: BTreeSet<Id> = world.squad(club).filter(|p| needs_place(world, p)).map(|p| p.id).collect();
+    let mine: BTreeSet<Id> = world.squad(club).filter(|p| needs_place_for_season(p, year)).map(|p| p.id).collect();
     career.extra.registration.left_out.retain(|id| mine.contains(id));
+    if open(career) {
+        career.extra.registration.injury_slots = 0;
+        career.extra.registration.injury_deregistered.clear();
+    }
     if user_active {
         let user_squad: BTreeSet<Id> = world.squad(club).map(|p| p.id).collect();
         career.extra.registration.ai_left_out.retain(|id| !user_squad.contains(id));
@@ -483,10 +633,10 @@ pub fn daily(world: &World, career: &mut Career) {
         let has_non_hg = protect_hg
             && world
                 .squad(club)
-                .any(|p| needs_place(world, p) && eligible(career, p.id) && !homegrown(p, world, club));
+                .any(|p| needs_place_for_season(p, year) && eligible(career, p.id) && !homegrown(p, world, club));
         let pick = world
             .squad(club)
-            .filter(|p| needs_place(world, p) && eligible(career, p.id))
+            .filter(|p| needs_place_for_season(p, year) && eligible(career, p.id))
             .filter(|p| !over_foreign || !domestic(world, p, &nation))
             .filter(|p| !has_non_hg || !homegrown(p, world, club))
             .min_by_key(|p| (u32::from(p.ability), p.id))
@@ -578,6 +728,7 @@ pub fn badge(world: &World, career: &Career) -> usize {
 
 pub fn page(world: &World, career: &Career) -> Page {
     let club = career.club_id;
+    let year = career.season.year;
     let r = rules(world, club);
     let c = count(world, career);
     let nation = world.club_nation(club).to_string();
@@ -588,7 +739,7 @@ pub fn page(world: &World, career: &Career) -> Page {
     squad.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
     for p in squad {
         let age = world.age(&p.person);
-        let free = !needs_place(world, p);
+        let free = !needs_place_for_season(p, year);
         let reg = eligible(career, p.id);
         let status = if free {
             cell(format!("No place needed ({FREE_AGE} or under)", FREE_AGE = FREE_AGE())).tone("good")
@@ -615,7 +766,16 @@ pub fn page(world: &World, career: &Career) -> Page {
                     .arg("on", false)
                     .off((!is_open && !injured_long).then(|| "Registration is closed (only players out for 60+ days can be taken off).".to_string()))
             } else {
-                act("Register", "set").arg("player", p.id).arg("on", true).primary()
+                let off_reason = if is_open {
+                    None
+                } else if career.extra.registration.injury_deregistered.contains(&p.id) {
+                    Some("Deregistered for a long-term injury; wait for registration to reopen.".to_string())
+                } else if career.extra.registration.injury_slots == 0 {
+                    Some("Registration is closed (deregister a registered player out for 60+ days first).".to_string())
+                } else {
+                    None
+                };
+                act("Register", "set").arg("player", p.id).arg("on", true).primary().off(off_reason)
             });
         }
         rows.push(rw);
@@ -637,8 +797,10 @@ pub fn page(world: &World, career: &Career) -> Page {
         fact("Registration", if is_open { "Open" } else { "Closed until the next transfer window" }).tone(if is_open { "good" } else { "" }),
         fact("Work permits", if r.permits { "Needed for players from outside the nation" } else { "Not needed here" }),
     ];
-    if r.limit.is_none() {
+    if r.limit.is_none() && r.foreign_limit.is_none() {
         summary.push(fact("Note", "This division has no squad limit, so everyone is registered."));
+    } else if r.limit.is_none() && r.foreign_limit.is_some() {
+        summary.push(fact("Note", "This division has no overall squad limit, but foreign players are capped."));
     }
     let mut first = vec![facts("This season's rules", summary)];
     if let Some(why) = problem(world, career) {
@@ -673,11 +835,17 @@ pub fn page(world: &World, career: &Career) -> Page {
     } else {
         vec![note("Work permits are not needed in this division.")]
     };
-    // Squad numbers tab (assign/auto-assign 1..=99 before registration or anytime a player joins).
+    // Squad numbers tab (assign/auto-assign 1..=max_number before registration or anytime a player joins).
+    let max_num = r.max_number;
+    let squad_rank = |s: SquadRole| match s {
+        SquadRole::Senior => 0u8,
+        SquadRole::Reserve => 1u8,
+        SquadRole::Youth => 2u8,
+    };
     let mut all_squad: Vec<&Player> = world.squad(club).collect();
     all_squad.sort_by(|a, b| {
-        let sa = if a.squad == SquadRole::Senior { 0 } else { 1 };
-        let sb = if b.squad == SquadRole::Senior { 0 } else { 1 };
+        let sa = squad_rank(a.squad);
+        let sb = squad_rank(b.squad);
         let na = a.contract.as_ref().and_then(|c| c.squad_number).unwrap_or(100);
         let nb = b.contract.as_ref().and_then(|c| c.squad_number).unwrap_or(100);
         sa.cmp(&sb).then(na.cmp(&nb)).then(b.ability.cmp(&a.ability)).then(a.id.cmp(&b.id))
@@ -687,24 +855,29 @@ pub fn page(world: &World, career: &Career) -> Page {
         .map(|p| {
             let cur = p.contract.as_ref().and_then(|c| c.squad_number);
             let cur_str = cur.map(|n| format!("#{n}")).unwrap_or_else(|| "Unassigned".into());
+            let squad_label = match p.squad {
+                SquadRole::Senior => "Senior",
+                SquadRole::Reserve => "Reserve",
+                SquadRole::Youth => "Youth",
+            };
             let mut rw = row(vec![
                 pcell(world, p.id),
                 cell(format!("{:?}", p.position)),
-                cell(if p.squad == SquadRole::Senior { "Senior" } else { "Youth" }),
+                cell(squad_label),
                 cell(cur_str).tone(if cur.is_some() { "good" } else { "warn" }),
             ]);
             if career.seat.at_club() && !career.sacked {
                 rw = rw.act(
                     act("Set #", "set_number")
                         .arg("player", p.id)
-                        .input(pages::number("number", "Shirt number (1-99)", i64::from(cur.unwrap_or(1)), 1, 99)),
+                        .input(pages::number("number", &format!("Shirt number (1-{max_num})"), i64::from(cur.unwrap_or(1).min(max_num)), 1, i64::from(max_num))),
                 );
             }
             rw
         })
         .collect();
     let numbers_blocks = vec![
-        note("Assign squad shirt numbers (1–99) before registering your squad, or use Auto-assign to fill missing numbers by position."),
+        note(format!("Assign squad shirt numbers (1–{max_num}) before registering your squad, or use Auto-assign to fill missing numbers by position.")),
         pages::actions("Quick actions", vec![act("Auto-assign missing numbers", "auto_numbers")]),
         table("Squad numbers", &["Player", "Pos", "Squad", "Shirt #"], num_rows, "No players at the club."),
     ];
@@ -777,7 +950,14 @@ fn auto_numbers(world: &mut World, career: &mut Career) -> Result<String, String
         .players
         .iter()
         .filter(|p| p.club_id == Some(club) && p.contract.as_ref().is_some_and(|c| c.squad_number.is_none()))
-        .map(|p| (p.id, if p.squad == SquadRole::Senior { 0 } else { 1 }, p.position, p.ability))
+        .map(|p| {
+            let rank = match p.squad {
+                SquadRole::Senior => 0,
+                SquadRole::Reserve => 1,
+                SquadRole::Youth => 2,
+            };
+            (p.id, rank, p.position, p.ability)
+        })
         .collect();
     order.sort_by(|a, b| a.1.cmp(&b.1).then(b.3.cmp(&a.3)).then(a.0.cmp(&b.0)));
     let mut assigned = 0usize;
@@ -823,7 +1003,7 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
         "set_number" => {
             let pid = pages::arg_id(args, "player")?;
             let n = args.get("number").and_then(|v| v.as_i64()).or_else(|| args.get("number").and_then(|v| v.as_str()).and_then(|s| s.parse().ok())).ok_or("Missing shirt number.")?;
-            set_number(world, career, pid, n.clamp(1, 99) as u8)
+            set_number(world, career, pid, n.clamp(0, i64::from(u8::MAX)) as u8)
         }
         "auto_numbers" => auto_numbers(world, career),
         _ => Err("Unknown registration command.".into()),
