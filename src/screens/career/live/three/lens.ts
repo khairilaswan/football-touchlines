@@ -489,9 +489,9 @@ function glowChain(renderer: T.WebGLRenderer, screen: T.Camera) {
         ${body}`,
     });
   const shrink = "(at(0.,0.)*4.+at(-1.,-1.)+at(1.,-1.)+at(-1.,1.)+at(1.,1.))*.125";
-  // One white pixel of a glint must not flicker as a large blob.
+  // One white pixel of a glint must not flicker as a large blob. A black one must not divide by zero: every blur would spread that.
   const pick =
-    pass(`vec3 keep(float x,float y){vec3 c=min(at(x,y),vec3(24.));float l=max(c.r,max(c.g,c.b));return c*max(0.,l-1.15)/(l*(1.+l*.12));}
+    pass(`vec3 keep(float x,float y){vec3 c=min(at(x,y),vec3(24.));float l=max(c.r,max(c.g,c.b));return l>1.15 ? c*(l-1.15)/(l*(1.+l*.12)) : vec3(0.);}
     void main(){gl_FragColor=vec4(keep(-.5,-.5)+keep(.5,-.5)+keep(-.5,.5)+keep(.5,.5),4.)*.25;}`);
   const down = pass(`void main(){gl_FragColor=vec4(${shrink},1.);}`);
   const up = pass(

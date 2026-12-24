@@ -303,17 +303,17 @@ export function cloudPainter(renderer: T.WebGLRenderer, size: number) {
 /** The sky behind everything. It lies at the far end of the depth range and covers what no building hides. */
 export function skyDome(uniforms: Record<string, T.IUniform>) {
   const dome = new T.Mesh(
-    new T.BoxGeometry(2, 2, 2),
+    new T.PlaneGeometry(2, 2),
     new T.ShaderMaterial({
       uniforms,
-      side: T.BackSide,
+      side: T.DoubleSide,
       depthWrite: false,
       vertexShader: `
       varying vec3 vWay;
       void main(){
-        vWay = position;
-        gl_Position = projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
-        gl_Position.z = gl_Position.w;
+        // One sheet across the picture. A box around the eye has corners behind it, whose depth is not a number once they are clipped.
+        vWay = (inverse(projectionMatrix)*vec4(position.xy,1.,1.)).xyz*mat3(viewMatrix);
+        gl_Position = vec4(position.xy,1.,1.);
       }`,
       fragmentShader: `
       ${airCode}

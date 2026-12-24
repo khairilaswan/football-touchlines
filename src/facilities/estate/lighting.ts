@@ -255,7 +255,13 @@ export function outdoors(shader: T.WebGLProgramParametersWithUniforms, budget: E
       // The first lamp is the sun. The others only carry its shadow maps.
       vec3 place = cameraPosition+vAway, facing = inverseTransformDirection(nonPerturbedNormal,viewMatrix);
       getDirectionalLightInfo(directionalLights[0],directLight);
-      ${budget.cascades ? "if(receiveShadow) directLight.color *= sunlight(place,facing);" : ""}
+      #ifdef LEAFY
+        // A crown has no side towards the sun: light reaches every leaf that no other one hides, also from behind.
+        // The define says how many metres it gets in.
+        ${budget.cascades ? "if(receiveShadow) directLight.color *= sunlight(place+sunWay*LEAFY,sunWay);" : ""}
+      #else
+        ${budget.cascades ? "if(receiveShadow) directLight.color *= sunlight(place,facing);" : ""}
+      #endif
       RE_Direct(directLight,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
     #endif
     ${afterSun}`,
@@ -263,6 +269,9 @@ export function outdoors(shader: T.WebGLProgramParametersWithUniforms, budget: E
     #include <lights_fragment_maps>
     #if NUM_DIR_LIGHTS > 0
       float open = openSky(place,facing);
+      #ifdef LEAFY
+        open = mix(open,1.,.5); // the map takes a crown for a roof
+      #endif
       irradiance = irradiance*open+lampLight(place,facing)*PI;
       iblIrradiance *= open;
       #ifdef RE_IndirectSpecular

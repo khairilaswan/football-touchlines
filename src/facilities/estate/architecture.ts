@@ -5,6 +5,7 @@ import { surfaces, type Surface } from "./layers";
 import type { Pool } from "./lighting";
 import { coat, type Palette } from "./materials";
 import type { Plan, Plot } from "./plan";
+import type { Hedge } from "./trees";
 
 export const steel = 0x435461,
   glass = 0x274659,
@@ -47,6 +48,15 @@ export class Structure {
   /** Light on the ground and on whatever stands there. It needs no real lamp, see `Pool`. */
   pool(pool: Pool) {
     (this.root.userData.pools ??= []).push(pool);
+  }
+  /** Clipped plants: a dark core, and leaves that `hedgerows` adds for the whole site. */
+  hedge(hedge: Hedge) {
+    const { x, y, z, width, height, depth, colour } = hedge,
+      { surface } = this;
+    this.surface = "soil";
+    this.box(x, y - 0.12, z, width - 0.4, height - 0.24, depth - 0.4, new T.Color(colour).multiplyScalar(0.55));
+    this.surface = surface;
+    (this.root.userData.hedges ??= []).push(hedge);
   }
   /** A mesh of its own for a rounded or free shape. See `coat` about its `uv`. */
   solid(geometry: T.BufferGeometry, surface: Surface, colour: T.ColorRepresentation) {
@@ -186,8 +196,7 @@ export function building(s: Structure, p: Plot, plan: Plan) {
     for (const end of [-1, 1]) {
       use("concrete");
       b(end * w * 0.36, 0.5, d * 0.5 + 2, w * 0.19, 0.83, 1.25, steel);
-      use("lawn");
-      b(end * w * 0.36, 1.17, d * 0.5 + 2, w * 0.18, 0.74, 1.11, 0x436340);
+      s.hedge({ x: end * w * 0.36, y: 1.17, z: d * 0.5 + 2, width: w * 0.18, height: 0.74, depth: 1.11, colour: 0x3d5a2e });
     }
   use("cladding");
   b(entry, 1.88, d / 2, 5, 3.7, 1.5, steel);
@@ -283,7 +292,7 @@ function coach(s: Structure, p: Plot, plan: Plan) {
 function drills(s: Structure, p: Plot) {
   const { box: b, use } = s;
   use("lawn");
-  for (let i = 0; i < 10; i++) b(i * 4.1 - 18.45, 0.06, 0, 4.1, 0.15, 49, i % 2 ? 0x46763a : 0x528243);
+  for (let i = 0; i < 10; i++) b(i * 4.1 - 18.45, 0.06, 0, 4.1, 0.15, 49, i % 2 ? 0x48602a : 0x546d32);
   use("paint");
   for (const end of [-1, 1]) {
     b(end * 19.5, 0.155, 0, 0.13, 0.025, 46, pale);
@@ -326,7 +335,7 @@ export function asset(s: Structure, p: Plot, plan: Plan) {
   if (!p.row.level) {
     // Empty, selectable land. No speculative building or equipment.
     s.use("lawn");
-    s.box(0, 0.04, 0, p.width * 0.91, 0.1, p.depth * 0.91, 0x959762);
+    s.box(0, 0.04, 0, p.width * 0.91, 0.1, p.depth * 0.91, 0x7f7c49);
     s.use("concrete");
     for (const x of [-1, 1]) for (const z of [-1, 1]) s.box(x * p.width * 0.45, 0.57, z * p.depth * 0.45, 0.22, 1.1, 0.22, trim);
   } else if (p.row.kind === "team_bus") coach(s, p, plan);

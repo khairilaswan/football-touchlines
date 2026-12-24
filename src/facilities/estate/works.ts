@@ -98,8 +98,7 @@ export function infrastructure(scene: T.Scene, plan: Plan, palette: Palette) {
       part(0, f === "power" ? 0.235 : 0.208, 0, len, 0.02, 0.33, f === "power" ? 0xffb432 : 0x41b3c5);
       for (let d = 1; d < len; d += 10) part(d - len / 2, 0.23, 0, 0.86, 0.08, 0.86, steel);
     } else if (f === "hedge") {
-      use("lawn");
-      b(x, 0.71, z, width, 1.55, depth, 0x365425);
+      s.hedge({ x, y: 0.71, z, width, height: 1.55, depth, colour: 0x365425 });
     } else if (f === "lights") {
       use("steel");
       for (let d = 2.5; d < len; d += 10) {

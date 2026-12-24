@@ -1,13 +1,18 @@
 import * as T from "three";
-import { randomStream, texture } from "../../screens/career/live/three/surfaces";
+import { randomStream } from "../../screens/career/live/three/surfaces";
 import { Structure, asphalt, pale, trim, glass, steel, warm } from "./architecture";
+import { fieldAt, farm } from "./field";
+import { meadow } from "./grass";
 import { overlap, at } from "./layout";
 import { coat, type Palette } from "./materials";
 import type { Plan } from "./plan";
+import type { Species } from "./treeShapes";
+import type { TreeSpot } from "./trees";
 
 // Flat playable land surrounded by rolling fields. Variation comes only
 // from club identity, independently of the current date and finances.
-export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: Palette) {
+// Returns where the trees stand.
+export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
   const rng = randomStream(plan.seed),
     side = plan.side;
   // The painted ground of earlier versions took these numbers. Without the
@@ -27,44 +32,27 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
     v.setXYZ(i, x * far, y * (0.7 + 0.3 * far), z * far);
   }
   land.computeVertexNormals();
-  const ground = new T.Mesh(coat(land, "lawn", 0x66824f), palette.solid);
+  const ground = new T.Mesh(coat(land, "lawn", meadow), palette.land);
   ground.receiveShadow = true;
   scene.add(ground);
 
   const wear = 0.2;
   const town = new Structure(palette, wear),
     { box: b, use } = town;
-  const trunks = new Structure(palette);
-  trunks.use("bark");
-  const leaves: { x: number; y: number; z: number; r: number; c: T.Color }[] = [];
+  const trees: TreeSpot[] = [];
   const occupied = [...plan.lots.map((p) => at({ ...p, site: plan.site }, p.width, p.depth)), ...plan.improvements.map((a) => a.rect)];
-  function tree(x: number, z: number, r = 2.2 + rng() * 2.6, planted = false) {
+  /** One of `kinds` grows here. */
+  function tree(x: number, z: number, kinds: Species[], r = 2.2 + rng() * 2.6, planted = false) {
     // Clearing a plot does not reshuffle the houses or the other trees.
-    const leafRng = randomStream(plan.seed + Math.round(x * 7321 + z * 637));
-
     if (!planted && occupied.some((a) => overlap(a, { x, z, width: 2 * r, depth: 2 * r }))) return;
-    const t = 2.3 + r * 0.98;
-    trunks.box(x, t * 0.44, z, 0.42, t * 0.88, 0.42, 0x584736);
-    const c = new T.Color().setHSL(0.2 + leafRng() * 0.08, 0.36 + leafRng() * 0.2, 0.12 + leafRng() * 0.11);
-    leaves.push({ x, y: t, z, r, c });
-    for (let i = 0; i < 4; i++) {
-      const a = leafRng() * Math.PI * 2;
-      const y = t + (leafRng() - 0.42) * r,
-        light = 0.85 + leafRng() * 0.45;
-      if (detail)
-        leaves.push({
-          x: x + Math.cos(a) * r * 0.61,
-          z: z + Math.sin(a) * r * 0.61,
-          y,
-          r: r * 0.62,
-          c: c.clone().multiplyScalar(light),
-        });
-    }
+    const luck = randomStream((plan.seed + Math.round(x * 7321 + z * 637)) >>> 0);
+    luck(); // the first number of a stream follows its seed too closely
+    trees.push({ x, z, r, kind: kinds[Math.floor(luck() * kinds.length)] });
   }
   for (const { item } of plan.improvements) {
     if (item.feature !== "trees") continue;
     const { x, z, turn } = item.pose;
-    for (let d = 2.5 - item.length / 2; d < item.length / 2; d += 5) tree(x + (turn ? 0 : d), z + (turn ? d : 0), 2.23, true);
+    for (let d = 2.5 - item.length / 2; d < item.length / 2; d += 5) tree(x + (turn ? 0 : d), z + (turn ? d : 0), ["birch"], 2.23, true);
   }
   // Kerbs, a central boulevard and a perimeter road with lane markings.
   const crossings = plan.site === "home" ? [-210, 0, 210] : [-210, 210];
@@ -171,19 +159,18 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
       lamp(side * x, z, 0, 0);
     town.wear = wear;
     for (let x = 13; x < 196; x += 10) {
-      tree(side * x, -100);
-      tree(-side * x, 104, 2.4);
-      if (Math.abs(x - 103) > 23) tree(-side * x, 61, 2.6);
-      if (Math.abs(x - 116) > 6) tree(side * x, 61);
+      tree(side * x, -100, ["lime", "birch"]);
+      tree(-side * x, 104, ["lime"], 2.4);
+      if (Math.abs(x - 103) > 23) tree(-side * x, 61, ["lime"], 2.6);
+      if (Math.abs(x - 116) > 6) tree(side * x, 61, ["birch"]);
     }
     for (let z = -96; z <= 101; z += 11) {
       for (const e of [-1, 1]) {
-        tree(e * 201, z);
-        if (Math.abs(z - 53) > 6) tree(e * 9, z, 2.5);
+        tree(e * 201, z, ["plane", "oak", "lime"]);
+        if (Math.abs(z - 53) > 6) tree(e * 9, z, ["lime"], 2.5);
       }
     }
     // Paths and verge planting between the training lawns and pavilions.
-    use("lawn");
     for (const z of [-6, 43]) {
       for (let i = 18; i < 189; i += 6) {
         if (
@@ -191,13 +178,13 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
           plan.lots.some((p) => Math.abs(p.x - side * i) < 4 && p.x * side > 0)
         )
           continue;
-        b(side * i, 0.49, z, 5.85, 1.04, 1.35, 0x465f37);
+        town.hedge({ x: side * i, y: 0.49, z, width: 6, height: 1.04, depth: 1.35, colour: 0x3a5528 });
       }
     }
   } else {
     for (let i = -190; i <= 190; i += 10) {
-      tree(i, 104);
-      tree(i, -104);
+      tree(i, 104, ["lime", "birch"]);
+      tree(i, -104, ["poplar"]);
     }
   }
   use("asphalt");
@@ -206,7 +193,7 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
   }
   for (const x of [-318, 318]) {
     b(x, 0.015, 0, 7, 0.08, 225, asphalt);
-    for (let i = -100; i <= 100; i += 14) tree(x - 12, i);
+    for (let i = -100; i <= 100; i += 14) tree(x - 12, i, ["poplar"]);
   }
   // Houses show the scale of the ground and break up the horizon.
   for (const end of [-1, 1]) {
@@ -216,7 +203,7 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
         const x = i * 15,
           z = end * (146 + row * 35);
         if (rng() < 0.22) {
-          tree(x, z, 6);
+          tree(x, z, ["plane", "oak"], 6);
           continue;
         }
         const wall = rng() < 0.5 ? 0xbc9179 : 0xcfbca0,
@@ -225,8 +212,7 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
         use(masonry);
         b(x, 3.5, z, 13, 7, 10, wall);
         b(x + 4, 8.55, z, 1.15, 4, 1, wall);
-        use("lawn");
-        b(x, 0.4, z + end * 7, 14.9, 0.8, 0.55, 0x476040);
+        town.hedge({ x, y: 0.4, z: z + end * 7, width: 14.9, height: 0.8, depth: 0.55, colour: 0x3a5528 });
         use("paint");
         b(x, 1.26, z - end * 5, 1.35, 2.52, 0.25, steel);
         use("glass");
@@ -237,41 +223,42 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
           use("glass");
           for (let n = -2; n <= 2; n++) b(x + n * 2.5, 4.92, z + 5 * k, 1.25, 1.67, 0.12, glass);
         }
-        tree(x - 4, z - end * 11);
+        tree(x - 4, z - end * 11, ["birch", "lime", "lime"]);
       }
     }
     for (let i = 0; i < 80; i++)
-      tree(end * ((plan.land.includes(end < 0 ? "west" : "east") ? 332 : 223) + rng() * 47), rng() * 264 - 132, 3 + rng() * 5);
+      tree(
+        end * ((plan.land.includes(end < 0 ? "west" : "east") ? 332 : 223) + rng() * 47),
+        rng() * 264 - 132,
+        ["oak", "oak", "plane", "pine", "birch"],
+        3 + rng() * 5,
+      );
+  }
+  // Trees on the paved forecourt stand in open soil with a stone edge.
+  town.wear = 0;
+  for (const { x, z } of trees) {
+    if (plan.site !== "home" || !overlap({ x: -side * 103, z: 36, width: 188, depth: 130 }, { x, z, width: 1, depth: 1 })) continue;
+    use("concrete");
+    b(x, 0.035, z, 2.1, 0.07, 2.1, trim);
+    use("soil");
+    b(x, 0.045, z, 1.86, 0.07, 1.86, 0x54452f);
   }
   town.finish(scene);
-  trunks.finish(scene);
-  // A shared irregular crown with a broken silhouette and dappled leaf clusters.
-  const crown = new T.IcosahedronGeometry(1, detail > 0 ? 1 : 0);
-  const vertices = crown.attributes.position;
-  for (let i = 0; i < vertices.count; i++) {
-    const x = vertices.getX(i),
-      y = vertices.getY(i),
-      z = vertices.getZ(i);
-    const r = 1 + 0.13 * Math.sin(x * 7 + z * 17 + y * 33);
-    vertices.setXYZ(i, x * r, y * r, z * r);
+  // Trees in the hedges and woods of the country around, on the grid of the ground.
+  const luck = randomStream(plan.seed + 5),
+    corner = [0, 1, 101, 102].map(() => new T.Vector3());
+  for (let i = 0, room = 420; i < 20000 && room; i++) {
+    const cell = Math.floor(luck() * 100) * 101 + Math.floor(luck() * 100),
+      [a, c] = [luck(), luck()];
+    corner.forEach((p, k) => p.fromBufferAttribute(v as T.BufferAttribute, cell + [0, 1, 101, 102][k]));
+    const spot = corner[0].lerp(corner[1], a).lerp(corner[2].lerp(corner[3], a), c),
+      { x, y, z } = spot;
+    const away = Math.hypot(x, z);
+    if (away < farm.start + 60 || away > 1000) continue;
+    const { rim, wood } = fieldAt(x, z);
+    if (!wood && rim > 3.5) continue;
+    room--;
+    trees.push({ x, y: y - 0.4, z, r: 3 + luck() * 3.5, kind: wood || luck() < 0.7 ? (luck() < 0.6 ? "oak" : "plane") : "poplar" });
   }
-  const foliage = texture(256, 256, (g) => {
-    g.fillStyle = "#a6a6a6";
-    g.fillRect(0, 0, 256, 256);
-    for (let n = 0; n < 2500; n++) {
-      g.fillStyle = rng() > 0.48 ? "#ffffff88" : "#41414188";
-      g.beginPath();
-      g.arc(rng() * 256, rng() * 256, 1 + rng() * 5, 0, Math.PI * 2);
-      g.fill();
-    }
-  });
-  foliage.wrapS = foliage.wrapT = T.RepeatWrapping;
-  foliage.repeat.set(2, 1);
-  const canopy = new T.InstancedMesh(crown, new T.MeshStandardMaterial({ map: foliage, roughness: 0.95 }), leaves.length);
-  leaves.forEach(({ x, y, z, r, c }, i) => {
-    canopy.setMatrixAt(i, new T.Matrix4().makeScale(r, r * 1.15, r * 0.95).setPosition(x, y, z));
-    canopy.setColorAt(i, c.clone().multiplyScalar(2.35));
-  });
-  canopy.castShadow = canopy.receiveShadow = true;
-  scene.add(canopy);
+  return trees;
 }

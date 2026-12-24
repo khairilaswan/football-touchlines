@@ -1,14 +1,17 @@
 import * as T from "three";
 import { activity, tourControls } from "./tour";
+import { Breeze } from "./breeze";
 import type { CameraMode, Sky } from "./cameras";
 import { broadcastLens } from "../../screens/career/live/three/lens";
 import { motionReduced } from "../../ui/prefs";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { presets, pixelRatio, ResolutionGovernor, type Quality } from "../../screens/career/live/three/quality";
 import { budgets } from "./budget";
+import { lawns, type Lawns } from "./grass";
 import { exterior } from "./lighting";
 import { palette, type Palette } from "./materials";
 import { Settle } from "./settle";
+import { greenery, hedgerows, plant, type Greenery } from "./trees";
 import { infrastructure, workSite } from "./works";
 import type { Rect } from "./layout";
 import { asset, Structure, wearOf } from "./architecture";
@@ -19,9 +22,9 @@ import type { FacilityKind } from "../types";
 
 export type Viewer = ReturnType<typeof mountEstate>;
 
-function build(scene: T.Scene, plan: Plan, quality: Quality, surfaces: Palette) {
+function build(scene: T.Scene, plan: Plan, quality: Quality, surfaces: Palette, green: Greenery, turf: Lawns) {
   const budget = presets[quality];
-  landscape(scene, plan, budget.detail, surfaces);
+  const trees = plant(scene, landscape(scene, plan, surfaces), budgets[quality], surfaces, green);
   infrastructure(scene, plan, surfaces);
   activity(scene, plan, budget.detail, surfaces);
   const targets = new Map<T.Object3D, Plot>();
@@ -32,7 +35,7 @@ function build(scene: T.Scene, plan: Plan, quality: Quality, surfaces: Palette) 
       kind = p.row.kind;
     s.root.position.set(p.x, 0, p.z);
     if (!p.row.level) asset(s, p, plan);
-    else if (kind === "pitch" || kind === "training_ground") field(s, p, plan, Math.min(2048, budget.turf));
+    else if (kind === "pitch" || kind === "training_ground") field(s, p, plan, Math.min(2048, budget.turf), turf);
     else if (kind === "stadium") stadium(s, p, plan, budget);
     else asset(s, p, plan);
     workSite(s, p);
@@ -47,6 +50,7 @@ function build(scene: T.Scene, plan: Plan, quality: Quality, surfaces: Palette) 
     pins.set(kind, new T.Vector3(p.x, height + 2, p.z + (kind === "stadium" ? plan.width / 2 + 14 : 0)));
   }
   for (const p of plan.lots) place(p, plan);
+  hedgerows(scene, budgets[quality], green);
   // Reuse terrain, pitch maps, buildings and their GPU uploads during
   // stadium edits. Only the stand group and its picking targets change.
   function replaceStadium(next: Plan) {
@@ -58,8 +62,10 @@ function build(scene: T.Scene, plan: Plan, quality: Quality, surfaces: Palette) 
     ground.removeFromParent();
     release(ground);
     place(p, next);
+    turf.survey(scene);
   }
-  return { targets, pins, replaceStadium };
+  turf.survey(scene);
+  return { targets, pins, replaceStadium, trees };
 }
 
 function release(scene: T.Object3D) {
@@ -139,6 +145,12 @@ export function mountEstate(
   try {
     const surfaces = palette(budget, renew);
     events.signal.addEventListener("abort", surfaces.dispose);
+    const green = greenery(budget, renew);
+    events.signal.addEventListener("abort", green.dispose);
+    const turf = lawns(renderer, surfaces, q.blades, budget.maps > 0, events.signal, renew);
+    events.signal.addEventListener("abort", turf.dispose);
+    // The blades of grass, which nothing else has to see.
+    camera.layers.enable(1);
     const lens = broadcastLens(renderer, camera, q, undefined, {
       bloom: budget.bloom,
       // Cars, sills and wall bases up close, whole buildings from the air.
@@ -149,7 +161,7 @@ export function mountEstate(
     const light = exterior(renderer, scene, budget, surfaces.rooms);
     events.signal.addEventListener("abort", light.dispose);
     light.sky("Day");
-    let { targets, pins, replaceStadium } = build(site, plan, quality, surfaces);
+    let { targets, pins, replaceStadium, trees } = build(site, plan, quality, surfaces, green, turf);
     function overlay() {
       if (!editor) return;
       const grid = new T.GridHelper(660, 132, 0x8dccdd, 0xb3daf3);
@@ -185,11 +197,18 @@ export function mountEstate(
       }
     }
     const offset = new T.Vector3();
-    const walk = tourControls(canvas, camera, events.signal, request);
+    const breeze = new Breeze();
+    let view: CameraMode = "Orbit";
+    const windy = () => budget.wind && !motionReduced() && (view === "Walk" || view === "Manager" || view === "Drone");
+    const walk = tourControls(canvas, camera, events.signal, () => {
+      breeze.stir();
+      request();
+    });
     const angle = (mode: CameraMode, plot?: Plot) => {
       stop();
       leaveRoom();
       cut = true;
+      view = mode;
       if (mode === "Inside") {
         const token = roomToken;
         import("./dressingRoom")
@@ -231,6 +250,11 @@ export function mountEstate(
     }
     function draw(still: number, dt: number) {
       renderer.info.reset();
+      if (!room) {
+        green.sway.set(breeze.time, breeze.strength * 0.16);
+        trees.follow(camera.position);
+        turf.follow(camera, view === "Walk" || view === "Manager", green.sway);
+      }
       // Shadows and occlusion turn their sample pattern in every frame that adds up.
       if (!room) light.prepare(camera, still ? (still * 0.618) % 1 : (count++ % 4) / 4);
       const { grade, glow } = room ? { grade: indoors, glow: 0.03 } : light.look();
@@ -258,7 +282,10 @@ export function mountEstate(
       if (disposed) return;
       try {
         if (flight && !flight(now)) flight = null;
-        const moving = walk.tick(plan, now) || !!flight;
+        const steps = walk.tick(plan, now);
+        if (steps) breeze.stir();
+        if (!windy()) breeze.stop();
+        const moving = breeze.next((now - last) / 1000) || steps || !!flight;
         let still = settle.next(moving);
         governor.observe(now, !still);
         if (!moving && still >= Math.min(3, settle.limit) && !sharp && governor.scale < 1) {
@@ -432,7 +459,7 @@ export function mountEstate(
         if (standsOnly) replaceStadium(next);
         else {
           release(site);
-          ({ targets, pins, replaceStadium } = build(site, plan, quality, surfaces));
+          ({ targets, pins, replaceStadium, trees } = build(site, plan, quality, surfaces, green, turf));
         }
         selectable = Array.from(targets.keys());
         if (reframe && !walk.active()) focus(undefined, false);

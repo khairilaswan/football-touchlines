@@ -1,5 +1,6 @@
 import * as T from "three";
 import type { EstateBudget } from "./budget";
+import { farm } from "./field";
 import { layers, mapped, surfaces, type Layer, type Mapped, type Surface } from "./layers";
 
 // One shader for every solid surface of the estate. Colour comes from the box
@@ -16,6 +17,8 @@ flat varying vec4 vFinish;
   flat varying vec3 vAlong;
 #endif
 `;
+// The blades of grass find their root and wear themselves. They look like the lawn at that point.
+const lawnIndex = surfaces.indexOf("lawn");
 // Boxes get their mapping here: the world position measured along the axes of
 // the face. Neighbours that line up share one pattern and need no offsets.
 const vertexBody = `
@@ -48,6 +51,10 @@ const vertexBody = `
   vFinish = vec4(finish,span);
   vCoat = vec4(dot(vPlace.xyz,along),dot(vPlace.xyz,rise),(spot+.5)*span);
   vAlong = mat3(viewMatrix)*along;
+#elif defined(BLADES)
+  vPlace = vec4(rootPlace,99.);
+  vFinish = vec4(${lawnIndex}.,rootWear,0.,0.);
+  vCoat = vec4(rootPlace.x,-rootPlace.z,0.,0.);
 #else
   vec4 place = vec4(transformed,1.);
   #ifdef USE_INSTANCING
@@ -58,6 +65,38 @@ const vertexBody = `
   vCoat = vec4(uv,0.,0.);
 #endif
 `;
+
+/** Beyond the estate lie fields, each with its crop, with hedges between them and a few woods. `field.ts` has the same map for the trees. */
+const farmland = `
+void farmland(inout vec3 colour, vec2 p, float grain){
+  float away = smoothstep(${farm.start}.,${farm.start + 70}.,length(p)+(haze(p*.03)-.5)*50.);
+  if(away<=0.) return;
+  vec2 q = p/${farm.size}., cell = floor(q), mine = vec2(0.), next = vec2(0.), id = vec2(0.);
+  float a = 9., b = 9.;
+  for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
+    vec2 c = cell+vec2(i,j), way = c+.12+.76*vec2(speck(c+3.),speck(c.yx+17.))-q;
+    float d = dot(way,way);
+    if(d<a){
+      b = a;
+      next = mine;
+      a = d;
+      mine = way;
+      id = c;
+    } else if(d<b){
+      b = d;
+      next = way;
+    }
+  }
+  float rim = (b-a)/(2.*max(.05,length(next-mine)))*${farm.size}., crop = speck(id+29.), tilt = speck(id+51.)*3.14;
+  vec3 field = crop<.55 ? mix(vec3(.062,.098,.026),vec3(.088,.118,.034),speck(id+7.))
+    : crop<.72 ? vec3(.042,.076,.022) : crop<.83 ? vec3(.165,.142,.058) : crop<.9 ? vec3(.105,.076,.046) : vec3(.026,.044,.016);
+  bool wood = crop>=.9;
+  float lane = dot(p,vec2(cos(tilt),sin(tilt)));
+  field *= wood ? .55+.95*haze(p*.17)*haze(p*.43+3.)*1.6 : (.84+.32*cloud(p*.021))*(1.+(crop<.55 ? .05 : .16)*sin(lane*.7)*(1.-smoothstep(.8,4.,grain)));
+  float hedge = 1.-smoothstep(1.6,3.4+grain,rim+(haze(p*.35)-.5)*3.);
+  field = mix(field,vec3(.026,.043,.015)*(.7+.6*haze(p*.6)),hedge);
+  colour = mix(colour,field,away);
+}`;
 
 const fragmentHead = `
 uniform highp sampler2DArray coatColour;
@@ -85,6 +124,9 @@ float haze(vec2 p){
 float cloud(vec2 p){
   return haze(p)*.5+haze(p.yx*2.3+5.)*.3+haze(p*5.7+9.)*.2;
 }
+#ifdef LAND
+${farmland}
+#endif
 #ifdef ROOMS
 // Interior mapping: follow the view ray into a box behind the pane. ray.z
 // points inwards. Lamps and daylight come from coatRooms.
@@ -146,7 +188,14 @@ float wear = max(0.,vFinish.y);
 vec4 entry = coatLayers[coat];
 vec2 st = vCoat.xy*entry.x, stx = dFdx(st), sty = dFdy(st);
 // Metres in one pixel across the line of sight, and how far the maps have shrunk.
-float grain = min(length(dFdx(vCoat.xy)),length(dFdy(vCoat.xy))), blur = smoothstep(.12,.5,grain*entry.x);
+float grain = min(length(dFdx(vCoat.xy)),length(dFdy(vCoat.xy)));
+#ifdef BLADES
+  // One blade has the colour of the few centimetres around its root.
+  grain = .02;
+  stx = vec2(grain*entry.x,0.);
+  sty = stx.yx;
+#endif
+float blur = smoothstep(.12,.5,grain*entry.x);
 float upright = 1.-smoothstep(.3,.8,abs(dot(normalize(vNormal),mat3(viewMatrix)[1])));
 // From the air only the average is left. The last mipmaps would show the grid.
 vec4 skin = coatAverage[coat], relief = vec4(.5,.5,glazed ? 1. : .85,.5);
@@ -175,6 +224,15 @@ vec2 field = mat2(.79,.61,-.61,.79)*vCoat.xy;
 float drift = (cloud(field*.17)-.5)*.8*(1.-smoothstep(.4,1.6,grain))+(haze(field*.063+9.)-.5)*.45;
 if(entry.w>1.5) drift += (haze(field.yx*.017)-.5)*.7;
 diffuseColor.rgb *= skin.rgb/coatAverage[coat].rgb*(1.+drift*(entry.w>1.5 ? .3 : .16));
+if(entry.w>2.5){
+  // No lawn is one green: clover grows in it, and some of it is dry.
+  float clover = smoothstep(.55,.68,cloud(field*.55+40.))*smoothstep(.35,.6,cloud(field*3.1+8.))*(1.-smoothstep(.08,.5,grain));
+  float dry = smoothstep(.42,.8,cloud(field.yx*.045+70.)*.75+cloud(field*.6+20.)*.25);
+  diffuseColor.rgb *= mix(vec3(1.),vec3(.66,.84,.86),clover*.7)*mix(vec3(.94,.97,1.),vec3(1.38,1.12,.86),dry*.75);
+}
+#ifdef LAND
+  farmland(diffuseColor.rgb,vPlace.xz,grain);
+#endif
 // Small shapes that a pixel no longer resolves scatter light like roughness.
 float coatRough = max(skin.a+drift*.1,glazed ? 0. : .6*smoothstep(.02,.12,grain)), coatMetal = 0.;
 #ifdef USE_ENVMAP
@@ -213,6 +271,10 @@ if(glazed) slope = (vec2(speck(floor((vCoat.xy-vCoat.zw)*1.371+.213)),speck(floo
   +(vec2(haze(vCoat.xy*.8),haze(vCoat.yx*.8+31.))-.5)*.012;
 #ifdef BOX
   vec3 along = normalize(vAlong-normal*dot(vAlong,normal)), rise = cross(normal,along);
+#elif defined(BLADES)
+  // The light on the ground is right for the grass that grows there.
+  slope = vec2(0.);
+  vec3 along = vec3(0.), rise = along;
 #else
   vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition), ax = cross(py,normal), ay = cross(normal,px);
   vec2 ux = dFdx(vCoat.xy), uy = dFdy(vCoat.xy);
@@ -352,22 +414,37 @@ export function palette(budget: EstateBudget, changed: () => void) {
     /** Strength of the lamps and of the daylight in the rooms behind windows, and of the lamps outside. */
     coatRooms: { value: new T.Vector3(0.15, 0.13, 0) },
   };
-  function material(box: boolean) {
-    const m = new T.MeshStandardMaterial({ vertexColors: !box });
+  /** `head` and `body` place the vertices of the blades of grass, and `own` are their uniforms. */
+  function material(
+    kind: "BOX" | "SOLID" | "LAND" | "BLADES",
+    head = "",
+    body = "#include <begin_vertex>",
+    own: T.ShaderMaterialParameters["uniforms"] = {},
+  ) {
+    const m = new T.MeshStandardMaterial({ vertexColors: kind !== "BOX", side: kind === "BLADES" ? T.DoubleSide : T.FrontSide });
     const defines = {
       STANDARD: "",
       LAYERS: surfaces.length,
       GLAZED: "",
-      ...(box && { BOX: "" }),
+      [kind]: "",
       ...(budget.blend && { BLEND: "" }),
-      ...(budget.rooms && { ROOMS: "" }),
+      ...(budget.rooms && kind !== "BLADES" && { ROOMS: "" }),
     };
     Object.assign(m, { defines });
     m.userData.shared = true;
     m.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, uniforms);
+      Object.assign(shader.uniforms, uniforms, own);
       shader.vertexShader =
-        vertexHead + shader.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\n" + vertexBody);
+        head +
+        vertexHead +
+        shader.vertexShader
+          .replace("#include <begin_vertex>", body)
+          .replace("#include <project_vertex>", "#include <project_vertex>\n" + vertexBody);
+      if (kind === "BLADES")
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <normal_fragment_begin>",
+          "vec3 normal = normalize(vNormal), nonPerturbedNormal = normal;",
+        );
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <common>", "#include <common>\n" + fragmentHead)
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + fragmentColour)
@@ -388,8 +465,9 @@ export function palette(budget: EstateBudget, changed: () => void) {
     };
     return m;
   }
-  const box = material(true),
-    solid = material(false);
+  const box = material("BOX"),
+    solid = material("SOLID"),
+    land = material("LAND");
   function swap(next: typeof maps) {
     maps.colour.dispose();
     maps.relief.dispose();
@@ -411,11 +489,16 @@ export function palette(budget: EstateBudget, changed: () => void) {
     box,
     /** Any other geometry that went through `coat`. */
     solid,
+    /** The ground of the whole country, prepared like any `solid`. */
+    land,
+    /** Grass that stands on the lawns. The caller disposes it. */
+    blades: (head: string, body: string, own: T.ShaderMaterialParameters["uniforms"]) => material("BLADES", head, body, own),
     rooms: uniforms.coatRooms.value,
     dispose() {
       disposed = true;
       box.dispose();
       solid.dispose();
+      land.dispose();
       maps.colour.dispose();
       maps.relief.dispose();
     },

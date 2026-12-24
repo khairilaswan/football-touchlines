@@ -11,9 +11,14 @@ async function decode(source: URL) {
   return image;
 }
 
+const files = {
+  turf: [new URL("./maps/turf.ktx2", import.meta.url), new URL("./maps/turf.webp", import.meta.url)],
+  crowd: [new URL("./maps/crowd.ktx2", import.meta.url), new URL("./maps/crowd.webp", import.meta.url)],
+};
+
 // Use the renderer's actual compression extensions. Vite fingerprints the
 // two Basis runtime files independently in an offline desktop build.
-async function maps(renderer: T.WebGLRenderer, signal: AbortSignal) {
+export async function maps(renderer: T.WebGLRenderer, signal: AbortSignal, names: (keyof typeof files)[]) {
   const manager = new T.LoadingManager();
   manager.setURLModifier((url) => (url === "basis_transcoder.js" ? transcoder : url === "basis_transcoder.wasm" ? wasm : url));
   const loader = new KTX2Loader(manager).setWorkerLimit(1).detectSupport(renderer);
@@ -28,7 +33,7 @@ async function maps(renderer: T.WebGLRenderer, signal: AbortSignal) {
   try {
     const read = async () => {
       await ready;
-      for (const url of [new URL("./maps/turf.ktx2", import.meta.url), new URL("./maps/crowd.ktx2", import.meta.url)]) {
+      for (const [url] of names.map((name) => files[name])) {
         job.signal.throwIfAborted();
         const response = await fetch(url, { signal: job.signal });
         if (!response.ok) throw new Error("Missing stadium texture");
@@ -39,7 +44,7 @@ async function maps(renderer: T.WebGLRenderer, signal: AbortSignal) {
         job.signal.throwIfAborted();
         loaded.push(texture);
       }
-      return { turf: loaded[0], crowd: loaded[1] };
+      return loaded;
     };
     return await Promise.race([
       read(),
@@ -51,14 +56,12 @@ async function maps(renderer: T.WebGLRenderer, signal: AbortSignal) {
     loaded.forEach((map) => map.dispose());
     signal.throwIfAborted();
     console.warn("Using WebP stadium textures", error);
-    const [grass, people] = await Promise.all([
-      decode(new URL("./maps/turf.webp", import.meta.url)),
-      decode(new URL("./maps/crowd.webp", import.meta.url)),
-    ]);
-    const turf = new T.Texture(grass),
-      crowd = new T.Texture(people);
-    turf.needsUpdate = crowd.needsUpdate = true;
-    return { turf, crowd };
+    const pictures = await Promise.all(names.map((name) => decode(files[name][1])));
+    return pictures.map((picture) => {
+      const texture = new T.Texture(picture);
+      texture.needsUpdate = true;
+      return texture;
+    });
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener("abort", stop);
@@ -88,7 +91,7 @@ async function fanSheet() {
 export async function loadStadiumArt(renderer: T.WebGLRenderer, signal: AbortSignal) {
   const [faces, fans] = await Promise.all([decode(new URL("./maps/faces.webp", import.meta.url)), fanSheet()]);
   signal.throwIfAborted();
-  const { turf, crowd } = await maps(renderer, signal);
+  const [turf, crowd] = await maps(renderer, signal, ["turf", "crowd"]);
   crowd.colorSpace = T.SRGBColorSpace;
   turf.colorSpace = T.NoColorSpace;
   return { turf, crowd, faces, fans };

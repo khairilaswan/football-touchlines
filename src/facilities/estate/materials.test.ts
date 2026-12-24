@@ -103,7 +103,9 @@ test("the same club always gets the same town", () => {
   const town = (id: number) => {
     const scene = new T.Scene(),
       batches: number[][] = [];
-    landscape(scene, estatePlan(view, { id } as Identity), 0, plain());
+    const trees = landscape(scene, estatePlan(view, { id } as Identity), plain());
+    // Without those of the country around.
+    batches.push(trees.filter(({ y }) => y === undefined).flatMap(({ x, z, r }) => [x, z, r]));
     scene.traverse((o) => {
       if (o instanceof T.InstancedMesh) batches.push(Array.from(o.instanceMatrix.array));
     });
@@ -112,7 +114,7 @@ test("the same club always gets the same town", () => {
   expect(town(12)).toEqual(town(12));
   expect(town(12)).not.toEqual(town(13));
   // The trees stand where they stood before the surfaces had maps.
-  expect(town(12)[1].length / 16).toBe(464);
+  expect(town(12)[0].length / 3).toBe(464);
 });
 
 test("each preset spends at least as much as the one below it", () => {

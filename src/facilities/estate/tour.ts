@@ -90,7 +90,8 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
       yaw = a;
       tilt = -0.04;
     } else if (mode === "Walk") {
-      camera.position.set(0, 1.72, plan.site === "home" ? 72 : 108);
+      // On the lawn, clear of the trees that line the road.
+      camera.position.set(0, 1.72, plan.site === "home" ? 72 : 96);
       yaw = Math.atan2(-x, camera.position.z - z);
       tilt = 0.06;
     } else if (mode === "Drone") {

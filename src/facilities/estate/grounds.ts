@@ -1,45 +1,27 @@
 import * as T from "three";
 import { grass } from "../../screens/career/live/three/pitch";
 import { Structure, pale, trim, steel, glass } from "./architecture";
+import type { Lawns } from "./grass";
 import type { Surface } from "./layers";
 import { buildStands } from "../../screens/career/live/three/stands";
 import type { Budget } from "../../screens/career/live/three/quality";
 import type { Plan, Plot } from "./plan";
 
-export function field(s: Structure, p: Plot, plan: Plan, resolution: number) {
+export function field(s: Structure, p: Plot, plan: Plan, resolution: number, lawns: Lawns) {
   const match = p.row.kind === "pitch",
     { box: b, use } = s;
   const l = match ? plan.length : 100,
     w = match ? plan.width : 65;
-  const map = grass(
-    l,
-    w,
-    "clear",
-    p.row.condition,
-    false,
-    resolution,
-    match ? plan.ground?.surface : p.row.level >= 4 ? "hybrid" : "grass",
-  );
-  const pitch = new T.Mesh(new T.PlaneGeometry(l + 16, w + 16), new T.MeshStandardMaterial({ map, roughness: 0.92 }));
-  pitch.rotation.x = -Math.PI / 2;
-  pitch.position.y = 0.24;
-  pitch.receiveShadow = true;
-  s.root.add(pitch);
+  const surface = match ? plan.ground?.surface : p.row.level >= 4 ? "hybrid" : "grass";
+  const map = grass(l, w, "clear", p.row.condition, false, resolution, surface);
+  lawns.pitch(s, map, l, w, surface);
   if (!match && p.row.level >= 3) s.pool({ x: 0, z: 0, height: 13, spread: [47, 28], reach: 24, colour: flood, power: 0.55 });
   for (const e of [-1, 1]) {
     const x = (e * l) / 2;
     for (const k of [-1, 1]) {
-      b(x, 1.46, 3.66 * k, 0.14, 2.44, 0.14, pale);
-      b(x + e, 2.68, 3.66 * k, 2.1, 0.14, 0.14, pale);
-      b(x, 1.1, w * 0.5 * k, 0.07, 1.7, 0.07, pale);
-      b(x + 0.23, 1.77, w * 0.5 * k, 0.48, 0.37, 0.06, 0xffc226);
+      b(x, 1.04, w * 0.5 * k, 0.05, 1.6, 0.05, pale);
+      b(x + 0.25, 1.68, w * 0.5 * k, 0.46, 0.31, 0.012, 0xffc226);
     }
-    b(x, 2.68, 0, 0.15, 0.15, 7.46, pale);
-    for (let z = -3.65; z < 3.67; z += 0.25) {
-      b(x + e * 2, 1.45, z, 0.03, 2.44, 0.03, pale);
-      b(x + e, 2.68, z, 2, 0.03, 0.03, pale);
-    }
-    for (let y = 0.32; y < 2.7; y += 0.24) b(x + e * 2, y, 0, 0.03, 0.03, 7.33, pale);
     if (!match) {
       use("steel");
       for (let i = -40; i <= 40; i += 8) b(i, 1.6, e * 40, 0.1, 3.2, 0.1, steel);
