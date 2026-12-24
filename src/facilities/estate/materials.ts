@@ -65,7 +65,7 @@ uniform highp sampler2DArray coatRelief;
 uniform vec4 coatLayers[LAYERS];
 uniform vec4 coatAverage[LAYERS];
 uniform vec2 coatRepeat[LAYERS];
-uniform vec2 coatRooms;
+uniform vec3 coatRooms;
 varying vec4 vPlace;
 varying vec4 vCoat;
 flat varying vec4 vFinish;
@@ -129,9 +129,9 @@ vec3 lookInside(vec2 spot, vec2 span, vec3 ray, vec2 building, float pixel){
     seen = tall>.62 ? vec3(.05,.055,.06) : vec3(.3,.21,.13)*(.7+tall);
   }
   float day = coatRooms.y*exp(-hit.z*.42);
-  vec3 light = seen*(lamp*vec3(1.,.93,.8)*(1.-.35*abs(hit.z/depth-.5))+day*vec3(.85,.95,1.))+glow*lamp;
+  vec3 light = seen*(lamp*mix(vec3(1.,.74,.44),vec3(1.,.9,.76),other)*(1.-.35*abs(hit.z/depth-.5))+day*vec3(.85,.95,1.))+glow*lamp;
   // Fade the furniture out before it is smaller than a pixel.
-  light = mix(light,vec3(.4,.38,.34)*(lamp*.8+coatRooms.y*.35),smoothstep(.12,.5,pixel));
+  light = mix(light,vec3(.62,.46,.29)*lamp+vec3(.14,.133,.12)*coatRooms.y,smoothstep(.12,.5,pixel));
   float blind = fract(luck*13.7)>.62 ? cell.y*(.25+.65*fract(luck*31.)) : 0.;
   float slat = mix(.72+.28*sin(p.y*126.),.72,smoothstep(.006,.02,pixel));
   light = mix(light,vec3(.72,.7,.64)*slat*(coatRooms.y*.9+lamp*.5),step(cell.y-p.y,blind));
@@ -142,7 +142,7 @@ vec3 lookInside(vec2 spot, vec2 span, vec3 ray, vec2 building, float pixel){
 const fragmentColour = `
 int coat = int(vFinish.x+.5);
 bool glazed = coat==LAYERS-1;
-float wear = vFinish.y;
+float wear = max(0.,vFinish.y);
 vec4 entry = coatLayers[coat];
 vec2 st = vCoat.xy*entry.x, stx = dFdx(st), sty = dFdy(st);
 // Metres in one pixel across the line of sight, and how far the maps have shrunk.
@@ -175,7 +175,8 @@ vec2 field = mat2(.79,.61,-.61,.79)*vCoat.xy;
 float drift = (cloud(field*.17)-.5)*.8*(1.-smoothstep(.4,1.6,grain))+(haze(field*.063+9.)-.5)*.45;
 if(entry.w>1.5) drift += (haze(field.yx*.017)-.5)*.7;
 diffuseColor.rgb *= skin.rgb/coatAverage[coat].rgb*(1.+drift*(entry.w>1.5 ? .3 : .16));
-float coatRough = skin.a+drift*.1, coatMetal = 0.;
+// Small shapes that a pixel no longer resolves scatter light like roughness.
+float coatRough = max(skin.a+drift*.1,glazed ? 0. : .6*smoothstep(.02,.12,grain)), coatMetal = 0.;
 #ifdef USE_ENVMAP
   coatMetal = entry.z;
 #endif
@@ -205,7 +206,11 @@ if(wear>0.){
 diffuseColor.rgb = min(diffuseColor.rgb,vec3(.92));
 `;
 const fragmentNormal = `
-vec2 slope = (relief.rg*2.-1.)*entry.y;
+// What is left of the relief far away would show as patches in a low sun.
+vec2 slope = (relief.rg*2.-1.)*entry.y*(1.-smoothstep(.04,.16,grain));
+// No two panes stand quite in one plane, and none is quite flat.
+if(glazed) slope = (vec2(speck(floor((vCoat.xy-vCoat.zw)*1.371+.213)),speck(floor((vCoat.yx-vCoat.wz)*1.371+7.213)))-.5)*.022
+  +(vec2(haze(vCoat.xy*.8),haze(vCoat.yx*.8+31.))-.5)*.012;
 #ifdef BOX
   vec3 along = normalize(vAlong-normal*dot(vAlong,normal)), rise = cross(normal,along);
 #else
@@ -219,6 +224,8 @@ vec2 slope = (relief.rg*2.-1.)*entry.y;
 normal = normalize(along*slope.x+rise*slope.y+normal*sqrt(max(.04,1.-dot(slope,slope))));
 `;
 const fragmentGlass = `
+// A lamp carries its strength as negative wear.
+totalEmissiveRadiance += diffuseColor.rgb*max(0.,-vFinish.y)*coatRooms.z;
 if(glazed){
   vec3 eye = normalize(vViewPosition);
   float mirror = .14+.86*pow(1.-saturate(dot(normal,eye)),5.);
@@ -232,6 +239,12 @@ if(glazed){
       inside = lookInside(vCoat.zw,vFinish.zw,ray,floor((vCoat.xy-vCoat.zw)*1.371+.213),pixel)*mix(vec3(.8),tint/max(.02,max(tint.r,max(tint.g,tint.b))),.3);
       inside *= smoothstep(.02,.02+max(pixel,.01),min(rim.x,rim.y));
       diffuseColor.rgb = vec3(.012);
+    }
+  #else
+    // Plain light in some of the rooms is enough to tell that somebody is in.
+    if(upright>.5 && min(vFinish.z,vFinish.w)>1.2){
+      vec2 room = vCoat.zw/vec2(3.7,3.4);
+      inside = vec3(.3,.2,.1)*coatRooms.x*step(.38,speck(floor(room)*7.+floor((vCoat.xy-vCoat.zw)*1.371+.213)))*(.45+.55*fract(room.y));
     }
   #endif
   #if !defined(USE_ENVMAP) && NUM_HEMI_LIGHTS>0
@@ -336,14 +349,15 @@ export function palette(budget: EstateBudget, changed: () => void) {
     coatLayers: { value: layerInfo },
     coatAverage: { value: averages },
     coatRepeat: { value: repeats },
-    /** Strength of the lamps and of the daylight in the rooms behind windows. */
-    coatRooms: { value: new T.Vector2(0.15, 0.13) },
+    /** Strength of the lamps and of the daylight in the rooms behind windows, and of the lamps outside. */
+    coatRooms: { value: new T.Vector3(0.15, 0.13, 0) },
   };
   function material(box: boolean) {
     const m = new T.MeshStandardMaterial({ vertexColors: !box });
     const defines = {
       STANDARD: "",
       LAYERS: surfaces.length,
+      GLAZED: "",
       ...(box && { BOX: "" }),
       ...(budget.blend && { BLEND: "" }),
       ...(budget.rooms && { ROOMS: "" }),

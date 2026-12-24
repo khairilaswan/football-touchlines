@@ -2,6 +2,7 @@ import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { Blocks, texture } from "../../screens/career/live/three/surfaces";
 import { surfaces, type Surface } from "./layers";
+import type { Pool } from "./lighting";
 import { coat, type Palette } from "./materials";
 import type { Plan, Plot } from "./plan";
 
@@ -9,6 +10,7 @@ export const steel = 0x435461,
   glass = 0x274659,
   pale = 0xe3e3db,
   trim = 0xb3b9b9,
+  warm = 0xffd9a0,
   asphalt = 0x545d64;
 
 /** How weathered a plot looks, 0 to 1. Repair brings the shine back. An empty plot has nothing to weather. */
@@ -34,6 +36,18 @@ export class Structure {
     this.parts.add(...part);
     this.finishes.push(surfaces.indexOf(this.surface), this.wear);
   };
+  /** A box that shines at dusk. A `power` of 1 is a street lamp. */
+  lamp(power: number, ...part: Parameters<Blocks["add"]>) {
+    const { surface, wear } = this;
+    this.surface = "paint";
+    this.wear = -power;
+    this.box(...part);
+    Object.assign(this, { surface, wear });
+  }
+  /** Light on the ground and on whatever stands there. It needs no real lamp, see `Pool`. */
+  pool(pool: Pool) {
+    (this.root.userData.pools ??= []).push(pool);
+  }
   /** A mesh of its own for a rounded or free shape. See `coat` about its `uv`. */
   solid(geometry: T.BufferGeometry, surface: Surface, colour: T.ColorRepresentation) {
     const mesh = new T.Mesh(coat(geometry, surface, colour, this.wear), this.palette.solid);
@@ -74,7 +88,9 @@ export class Structure {
       g.font = "bold 43px sans-serif";
       g.fillText(label.toUpperCase(), 256, 34, 472);
     });
-    const panel = new T.Mesh(new T.PlaneGeometry(width, height), new T.MeshStandardMaterial({ map, roughness: 0.5 }));
+    const material = new T.MeshStandardMaterial({ map, roughness: 0.5, emissive: 0xffffff, emissiveMap: map });
+    material.userData.glow = [0, 0.75];
+    const panel = new T.Mesh(new T.PlaneGeometry(width, height), material);
     panel.position.set(x, y, z);
     panel.rotation.y = yaw;
     this.root.add(panel);
@@ -181,6 +197,10 @@ export function building(s: Structure, p: Plot, plan: Plan) {
   b(entry, 1.55, d / 2 + 0.93, 0.08, 2.95, 0.07, trim);
   use("concrete");
   b(entry, 3.45, d / 2 + 1.65, 6, 0.23, 3.5, pale);
+  s.lamp(0.7, entry, 3.32, d / 2 + 2.1, 4.6, 0.05, 0.22, warm);
+  s.pool({ x: entry, z: d / 2 + 2.1, height: 3.3, spread: [2, 0.3], reach: 9, colour: warm, power: 1.1 });
+  // What the windows spill around the house.
+  s.pool({ x: 0, z: 0, height, spread: [w / 2, d / 2], reach: 7, colour: warm, power: 0.1 });
   use(level >= 3 ? "timber" : "paint");
   for (let i = 0; i < 6; i++)
     b(w * 0.37 + i * 0.37, height * 0.49, d / 2 + 0.18, 0.17, height * 0.92, 0.51, level >= 3 ? 0xac805a : colour);
@@ -217,6 +237,7 @@ function coach(s: Structure, p: Plot, plan: Plan) {
   b(0, 0.05, 0, p.width, 0.12, p.depth, asphalt);
   use("paint");
   for (const z of [-2, 2]) b(0, 0.13, z, 18, 0.035, 0.12, pale);
+  s.pool({ x: l / 2 + 5, z: 0, height: 2.4, spread: [4, 1.2], reach: 5, colour: 0xfff0d0, power: 0.8 });
   function shell(length: number, height: number, depth: number, y: number, surface: Surface, colour: T.ColorRepresentation) {
     const body = s.solid(new RoundedBoxGeometry(length, height, depth, 2, 0.26), surface, colour);
     (body.geometry.attributes.uv as T.BufferAttribute).applyMatrix3(new T.Matrix3().makeScale(length, height));
@@ -240,9 +261,9 @@ function coach(s: Structure, p: Plot, plan: Plan) {
   for (const e of [-1, 1]) {
     b(l / 2 - 0.33, h + 0.01, e * 1.52, 0.13, 0.14, 0.65, steel);
     b(l / 2 - 0.33, h - 0.27, e * 1.79, 0.17, 0.59, 0.26, 0x1e3038);
-    b(-l / 2, 0.94, e * 0.94, 0.12, 0.6, 0.21, 0xc13128);
+    s.lamp(0.25, -l / 2, 0.94, e * 0.94, 0.12, 0.6, 0.21, 0xc13128);
     b(0, 0.47, e * 1.26, l - 0.51, 0.12, 0.11, steel);
-    b(l * 0.5, 0.94, e * 0.92, 0.1, 0.25, 0.5, 0xfff6d5);
+    s.lamp(0.9, l * 0.5, 0.94, e * 0.92, 0.1, 0.25, 0.5, 0xfff6d5);
     s.sign(plan.club, 0, h * 0.26 + 0.38, e * 1.34, l * 0.46, 0.74, plan.primary, e === 1 ? 0 : Math.PI);
     for (const x of p.row.level >= 4 ? [l * 0.34, -l * 0.31, -l * 0.31 + 1.29] : [l * 0.34, -l * 0.31]) {
       for (const hub of [false, true]) {

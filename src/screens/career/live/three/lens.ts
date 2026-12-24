@@ -33,6 +33,29 @@ export function occlusionSamples(q: Pick<Budget, "detail" | "taps">) {
   return q.taps ? [0, 8, 12, 16][q.detail] : 0;
 }
 
+/** What a view that draws only on demand asks for beyond the match picture.
+ * Without it every number below stays as the match has it. */
+interface Quiet {
+  /** Glow around lamps, the sun and glints. `grade` sets how much. */
+  bloom: boolean;
+  /** Radius of the ambient occlusion: least and most metres, metres per metre of distance, most pixels. */
+  reach: [number, number, number, number];
+  /** Frames that a still picture takes to become smooth. Each has its own place in the pixel. */
+  frames: number;
+}
+
+/** Even places inside the pixel (Halton 2, 3) with their average exactly in the centre. */
+export function pixelOffsets(count: number) {
+  const radical = (i: number, base: number) => {
+    let value = 0;
+    for (let part = 1 / base; i > 0; i = Math.floor(i / base), part /= base) value += (i % base) * part;
+    return value;
+  };
+  const all = Array.from({ length: count }, (_, i) => [radical(i + 1, 2), radical(i + 1, 3)]);
+  const mean = [0, 1].map((axis) => all.reduce((sum, at) => sum + at[axis], 0) / count);
+  return all.map((at) => [at[0] - mean[0], at[1] - mean[1]]);
+}
+
 // Shared by the occlusion passes: a view-space position from the depth
 // buffer and a 16-bit logarithmic depth packed into two 8-bit channels.
 const depthCode = `
@@ -51,6 +74,7 @@ export function broadcastLens(
   camera: T.PerspectiveCamera,
   q: Budget,
   look: { night: boolean; weather: string } = { night: false, weather: "clear" },
+  quiet?: Quiet,
 ) {
   // Low skips the full-screen resolve and its second pair of render targets.
   // The materials apply the same tone curve themselves on the way out.
@@ -60,12 +84,15 @@ export function broadcastLens(
       render(scene: T.Scene) {
         renderer.render(scene, camera);
       },
+      grade(next: ReturnType<typeof gradeFor>) {
+        renderer.toneMappingExposure = next.exposure;
+      },
       dispose() {},
     };
   }
   const depth = new T.DepthTexture(1, 1, T.UnsignedIntType);
   const gl = renderer.getContext() as WebGL2RenderingContext;
-  const hdr = q.detail >= 2 && renderer.extensions.has("EXT_color_buffer_float");
+  const hdr = (q.detail >= 2 || quiet) && renderer.extensions.has("EXT_color_buffer_float");
   const supported = gl.getInternalformatParameter(gl.RENDERBUFFER, hdr ? gl.RGBA16F : gl.SRGB8_ALPHA8, gl.SAMPLES) as Int32Array;
   const samples = Math.max(0, ...Array.from(supported).filter((n) => n <= q.msaa && n <= renderer.capabilities.maxSamples));
   const target = new T.WebGLRenderTarget(1, 1, { depthTexture: depth, samples, type: hdr ? T.HalfFloatType : T.UnsignedByteType });
@@ -75,8 +102,13 @@ export function broadcastLens(
   const screen = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const pixel = new T.Vector2();
   // Alpha stores logarithmic view depth to reject disocclusions.
-  const history = q.detail >= 2 ? [0, 1].map(() => new T.WebGLRenderTarget(1, 1, { depthBuffer: false })) : [];
-  history.forEach((h) => (h.texture.colorSpace = T.SRGBColorSpace));
+  // A still picture adds up many frames, which needs more than eight bits.
+  const fine = quiet && hdr;
+  const history =
+    q.detail >= 2 || quiet
+      ? [0, 1].map(() => new T.WebGLRenderTarget(1, 1, { depthBuffer: false, type: fine ? T.HalfFloatType : T.UnsignedByteType }))
+      : [];
+  if (!fine) history.forEach((h) => (h.texture.colorSpace = T.SRGBColorSpace));
   const projection = new T.Matrix4(),
     vp = new T.Matrix4();
   let index = 0,
@@ -98,6 +130,7 @@ export function broadcastLens(
     inverseProjection: { value: new T.Matrix4() },
     projScale: { value: 1 },
     spin: { value: 0 },
+    reach: { value: new T.Vector4(...(quiet?.reach ?? [0.14, 1.3, 0.009, 40])) },
   };
   const vertexShader = `varying vec2 coord;
     void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}`;
@@ -112,6 +145,7 @@ export function broadcastLens(
     uniform mat4 inverseProjection;
     uniform vec2 pixel;
     uniform float projScale,spin;
+    uniform vec4 reach;
     varying vec2 coord;
     vec3 viewAt(vec2 p,float d){vec4 v=inverseProjection*vec4(p*2.-1.,d*2.-1.,1.);return v.xyz/v.w;}
     // Reconstruct at the centre of the texel actually read. Half-resolution
@@ -132,8 +166,8 @@ export function broadcastLens(
       vec3 dy=abs(u.z-P.z)<abs(P.z-b.z)?u-P:P-b;
       vec3 n=normalize(cross(dx,dy));
       // Body-sized close up, seat-row sized in the far stand.
-      float radius=clamp(z*.009,.14,1.3);
-      float rpx=clamp(radius*projScale/z,2.5,40.);
+      float radius=clamp(z*reach.z,reach.x,reach.y);
+      float rpx=clamp(radius*projScale/z,2.5,reach.w);
       radius=rpx*z/projScale;
       vec2 cell=mod(floor(gl_FragCoord.xy),4.);
       float slot=cell.x+4.*cell.y;
@@ -193,10 +227,16 @@ export function broadcastLens(
     saturation: { value: grade.saturation },
     lift: { value: new T.Vector3(...grade.lift) },
     gain: { value: new T.Vector3(...grade.gain) },
+    share: { value: 0 },
+    glow: { value: 0 },
+    glowMap: { value: null as T.Texture | null },
   };
   const defines: Record<string, number> = {};
   if (history.length) defines.TEMPORAL = 1;
   if (taps) defines.OCCLUSION = 1;
+  if (quiet) defines.QUIET = 1;
+  const bloom = quiet?.bloom && hdr ? glowChain(renderer, screen) : undefined;
+  if (bloom) defines.GLOW = 1;
   const mat = new T.ShaderMaterial({
     uniforms,
     defines,
@@ -215,6 +255,13 @@ export function broadcastLens(
     #ifdef OCCLUSION
     uniform sampler2D aoMap;
     uniform vec2 aoPixel;
+    #endif
+    #ifdef QUIET
+    uniform float share;
+    #endif
+    #ifdef GLOW
+    uniform sampler2D glowMap;
+    uniform float glow;
     #endif
     uniform float focus,aperture,exposure,saturation;
     uniform vec3 lift,gain;
@@ -290,6 +337,9 @@ export function broadcastLens(
         light=mix(light,texture2D(source,tap).rgb,.18*same*smoothstep(2.,12.,speed));
       }
       #endif
+      #ifdef GLOW
+      light+=texture2D(glowMap,coord).rgb*glow;
+      #endif
       // Tone curve, then the weather grade in display-referred linear light.
       vec2 radial=(coord-.5)*2.;
       light*=exposure*(1.03-.05*dot(radial,radial));
@@ -307,6 +357,10 @@ export function broadcastLens(
       extent=min(extent,vec3(.14));
       float trust=keep*.63*(1.-smoothstep(.05,.23,length(past.rgb-light)));
       gl_FragColor=vec4(mix(light,clamp(past.rgb,light-extent,light+extent),trust),encodeLog(z));
+      #ifdef QUIET
+      // Nothing moves: take the plain average of all frames so far.
+      if(share>0.) gl_FragColor.rgb=mix(light,texture2D(lastFrame,coord).rgb,share);
+      #endif
       #else
       gl_FragColor=vec4(light,1.);
       #include <colorspace_fragment>
@@ -316,21 +370,27 @@ export function broadcastLens(
     }`,
   });
   const quad = new T.Mesh(new T.PlaneGeometry(2, 2), mat);
-  const display = new T.Mesh(quad.geometry, new T.MeshBasicMaterial({ depthTest: false, depthWrite: false, toneMapped: false }));
+  const display = new T.Mesh(
+    quad.geometry,
+    new T.MeshBasicMaterial({ depthTest: false, depthWrite: false, toneMapped: false, dithering: !!fine }),
+  );
   const jitter = [
     [-0.375, -0.125],
     [0.125, -0.375],
     [0.375, 0.125],
     [-0.125, 0.375],
   ];
+  const offsets = quiet ? pixelOffsets(quiet.frames) : [];
   return {
-    render(scene: T.Scene, mode: Angle, focus: number, dt: number, nearby?: number) {
+    /** `still` counts the frames since the last change of a quiet view: 0 in motion, then 1 to `frames`. */
+    render(scene: T.Scene, mode: Angle, focus: number, dt: number, nearby?: number, still = 0) {
       const { width, height } = renderer.domElement;
       if (target.width !== width || target.height !== height) {
         target.setSize(width, height);
         history.forEach((t) => t.setSize(width, height));
         occlusion.forEach((t) => t.setSize(Math.ceil(width / 2), Math.ceil(height / 2)));
         aoPixel.set(1 / Math.ceil(width / 2), 1 / Math.ceil(height / 2));
+        bloom?.resize(width, height);
         previous = undefined;
         pixel.set(1 / width, 1 / height);
       }
@@ -341,10 +401,11 @@ export function broadcastLens(
       uniforms.focus.value = Math.max(0.1, nearby ?? focus);
       uniforms.aperture.value = (apertureFor(mode, nearby) * height) / 720;
       const temporal = history.length > 0;
-      const valid = temporal && previous === mode && dt > 0 && dt <= 0.14;
+      const valid = temporal && previous === mode && dt > 0 && (still > 0 || dt <= 0.14);
       projection.copy(camera.projectionMatrix);
       if (valid) {
-        const [dx, dy] = jitter[phase++ % 4];
+        const [dx, dy] = still ? offsets[still - 1] : jitter[phase % 4];
+        phase++;
         camera.projectionMatrix.elements[8] += (2 * dx) / width;
         camera.projectionMatrix.elements[9] += (2 * dy) / height;
         camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
@@ -352,10 +413,12 @@ export function broadcastLens(
       vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       uniforms.inverseVP.value.copy(vp).invert();
       uniforms.blend.value = valid ? 1 : 0;
+      // The first still frame blends as in motion, then all weigh the same.
+      uniforms.share.value = valid && still > 1 ? (still - 1) / still : 0;
       ambient.inverseProjection.value.copy(camera.projectionMatrixInverse);
       ambient.projScale.value = 0.5 * height * camera.projectionMatrix.elements[5];
       // Rotate the sample pattern each frame only where history averages it.
-      ambient.spin.value = temporal && valid ? (phase % 4) * 0.25 + 0.0625 : 0;
+      ambient.spin.value = temporal && valid ? (still ? (still * 0.618) % 1 : (phase % 4) * 0.25 + 0.0625) : 0;
       try {
         renderer.setRenderTarget(target);
         renderer.render(scene, camera);
@@ -368,6 +431,7 @@ export function broadcastLens(
           renderer.render(quad, screen);
           quad.material = mat;
         }
+        if (bloom && uniforms.glow.value > 0) uniforms.glowMap.value = bloom.render(target.texture);
         uniforms.lastFrame.value = history[index]?.texture;
         index = 1 - index;
         renderer.setRenderTarget(history[index] ?? null);
@@ -386,7 +450,16 @@ export function broadcastLens(
         camera.projectionMatrixInverse.copy(projection).invert();
       }
     },
+    /** Another sky: the next picture gets this exposure, tint and glow. */
+    grade(next: ReturnType<typeof gradeFor>, glow = 0) {
+      uniforms.exposure.value = next.exposure;
+      uniforms.saturation.value = next.saturation;
+      uniforms.lift.value.fromArray(next.lift);
+      uniforms.gain.value.fromArray(next.gain);
+      uniforms.glow.value = glow;
+    },
     dispose() {
+      bloom?.dispose();
       history.forEach((t) => t.dispose());
       occlusion.forEach((t) => t.dispose());
       display.material.dispose();
@@ -395,6 +468,64 @@ export function broadcastLens(
       mat.dispose();
       sampleOcclusion.dispose();
       blurOcclusion.dispose();
+    },
+  };
+}
+
+// Light that spreads in the lens: shrink the bright parts of the picture in
+// steps, then widen them again on the way back (dual filter).
+function glowChain(renderer: T.WebGLRenderer, screen: T.Camera) {
+  const levels = [0, 1, 2, 3, 4, 5].map(() => new T.WebGLRenderTarget(1, 1, { depthBuffer: false, type: T.HalfFloatType }));
+  const uniforms = { map: { value: null as T.Texture | null }, texel: { value: new T.Vector2() } };
+  const pass = (body: string, blend = false) =>
+    new T.ShaderMaterial({
+      uniforms,
+      depthTest: false,
+      depthWrite: false,
+      ...(blend && { blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, transparent: true }),
+      vertexShader: `varying vec2 coord;void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+      fragmentShader: `uniform sampler2D map;uniform vec2 texel;varying vec2 coord;
+        vec3 at(float x,float y){return texture2D(map,coord+vec2(x,y)*texel).rgb;}
+        ${body}`,
+    });
+  const shrink = "(at(0.,0.)*4.+at(-1.,-1.)+at(1.,-1.)+at(-1.,1.)+at(1.,1.))*.125";
+  // One white pixel of a glint must not flicker as a large blob.
+  const pick =
+    pass(`vec3 keep(float x,float y){vec3 c=min(at(x,y),vec3(24.));float l=max(c.r,max(c.g,c.b));return c*max(0.,l-1.15)/(l*(1.+l*.12));}
+    void main(){gl_FragColor=vec4(keep(-.5,-.5)+keep(.5,-.5)+keep(-.5,.5)+keep(.5,.5),4.)*.25;}`);
+  const down = pass(`void main(){gl_FragColor=vec4(${shrink},1.);}`);
+  const up = pass(
+    `void main(){gl_FragColor=vec4((at(-1.,0.)+at(1.,0.)+at(0.,-1.)+at(0.,1.)+(at(-.5,.5)+at(.5,.5)+at(-.5,-.5)+at(.5,-.5))*2.)/12.,1.);}`,
+    true,
+  );
+  const quad = new T.Mesh(new T.PlaneGeometry(2, 2), pick);
+  const draw = (material: T.ShaderMaterial, from: T.Texture, to: T.WebGLRenderTarget, width: number, height: number) => {
+    uniforms.map.value = from;
+    uniforms.texel.value.set(1 / width, 1 / height);
+    quad.material = material;
+    renderer.setRenderTarget(to);
+    renderer.render(quad, screen);
+  };
+  let full = [1, 1];
+  return {
+    resize(width: number, height: number) {
+      full = [width, height];
+      levels.forEach((t, i) => t.setSize(Math.max(1, width >> (i + 1)), Math.max(1, height >> (i + 1))));
+    },
+    render(picture: T.Texture) {
+      draw(pick, picture, levels[0], full[0], full[1]);
+      for (let i = 1; i < levels.length; i++) draw(down, levels[i - 1].texture, levels[i], levels[i - 1].width, levels[i - 1].height);
+      // The wider rings add to the narrower ones.
+      const clear = renderer.autoClear;
+      renderer.autoClear = false;
+      for (let i = levels.length - 1; i > 0; i--) draw(up, levels[i].texture, levels[i - 1], levels[i].width, levels[i].height);
+      renderer.autoClear = clear;
+      return levels[0].texture;
+    },
+    dispose() {
+      levels.forEach((t) => t.dispose());
+      [pick, down, up].forEach((m) => m.dispose());
+      quad.geometry.dispose();
     },
   };
 }

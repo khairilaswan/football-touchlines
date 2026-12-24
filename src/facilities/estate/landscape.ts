@@ -1,6 +1,6 @@
 import * as T from "three";
 import { randomStream, texture } from "../../screens/career/live/three/surfaces";
-import { Structure, asphalt, pale, trim, glass, steel } from "./architecture";
+import { Structure, asphalt, pale, trim, glass, steel, warm } from "./architecture";
 import { overlap, at } from "./layout";
 import { coat, type Palette } from "./materials";
 import type { Plan } from "./plan";
@@ -20,8 +20,11 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
     const x = v.getX(i),
       z = v.getZ(i),
       r = Math.max(0, Math.hypot(x, z) - 340);
-    land.attributes.uv.setXY(i, x, -z);
-    v.setY(i, Math.min(1, r / 280) * (29 + 21 * Math.sin(x / 74 + side) * Math.cos(z / 55) + rng() * 3));
+    // The outer hills are pulled away and up, to fade in the haze at the horizon.
+    const far = 1 + 3.6 * (Math.max(0, Math.max(Math.abs(x), Math.abs(z)) - 520) / 380) ** 2;
+    land.attributes.uv.setXY(i, x * far, -z * far);
+    const y = Math.min(1, r / 280) * (29 + 21 * Math.sin(x / 74 + side) * Math.cos(z / 55) + rng() * 3);
+    v.setXYZ(i, x * far, y * (0.7 + 0.3 * far), z * far);
   }
   land.computeVertexNormals();
   const ground = new T.Mesh(coat(land, "lawn", 0x66824f), palette.solid);
@@ -64,7 +67,8 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
     for (let d = 2.5 - item.length / 2; d < item.length / 2; d += 5) tree(x + (turn ? 0 : d), z + (turn ? d : 0), 2.23, true);
   }
   // Kerbs, a central boulevard and a perimeter road with lane markings.
-  for (const x of plan.site === "home" ? [-210, 0, 210] : [-210, 210]) {
+  const crossings = plan.site === "home" ? [-210, 0, 210] : [-210, 210];
+  for (const x of crossings) {
     use("paving");
     b(x, -0.06, 0, 13, 0.17, 560, trim);
     use("asphalt");
@@ -83,6 +87,26 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
     for (let x = -279; x < 279; x += 8) b(x, 0.112, z, 3, 0.02, 0.14, pale);
     for (let i = -4; i <= 4; i++) b(i, 0.113, z + 3, 0.47, 0.025, 2.4, pale);
   }
+  /** A street lamp with its arm over the road. */
+  function lamp(x: number, z: number, armX: number, armZ: number) {
+    use("steel");
+    b(x, 3.9, z, 0.15, 7.8, 0.15, steel);
+    b(x + armX * 0.9, 7.8, z + armZ * 0.9, 0.09 + Math.abs(armX) * 1.8, 0.08, 0.09 + Math.abs(armZ) * 1.8, steel);
+    town.lamp(1, x + armX * 1.7, 7.72, z + armZ * 1.7, armX ? 0.95 : 0.34, 0.1, armX ? 0.34 : 0.95, warm);
+    town.pool({ x: x + armX * 1.7, z: z + armZ * 1.7, height: 7.7, reach: 21, colour: warm, power: 0.85 });
+  }
+  for (const z of [-111, 115])
+    for (let i = -9; i <= 9; i++) {
+      const x = i * 32 + 16,
+        edge = i % 2 ? 1 : -1;
+      if (!crossings.some((c) => Math.abs(c - x) < 9)) lamp(x, z + edge * 5.4, 0, -edge);
+    }
+  for (const x of crossings)
+    for (let i = -4; i < 4; i++) {
+      const z = i * 34 + 19,
+        edge = i % 2 ? 1 : -1;
+      if (Math.abs(z + 111) > 9 && Math.abs(z - 115) > 9) lamp(x + edge * 5.4, z, -edge, 0);
+    }
   if (plan.site === "home") {
     use("paving");
     b(-side * 103, 0.013, 36, 190, 0.072, 132, 0xbab8ad);
@@ -109,7 +133,8 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
         town.wear = 0;
         use("steel");
         b(x, 3.64, 47, 0.15, 7.2, 0.15, steel);
-        b(x, 7.2, 47, 0.47, 0.24, 1.35, pale);
+        town.lamp(1, x, 7.2, 47, 0.47, 0.24, 1.35, warm);
+        town.pool({ x, z: 47, height: 7.2, reach: 19, colour: warm, power: 0.9 });
         use("fabric");
         b(x + 0.87, 5.37, 47, 1.7, 2.4, 0.08, plan.primary);
         b(x + 0.87, 4.47, 47, 1.7, 0.25, 0.1, plan.secondary);
@@ -134,6 +159,16 @@ export function landscape(scene: T.Scene, plan: Plan, detail: number, palette: P
         b(x + 1.5 * side, 1.44, z, 1.65, 0.14, 2.06, car);
       }
     }
+    // At the ends of the car park, and on the line between two bays.
+    for (const [x, z] of [
+      [12.4, 72.6],
+      [12.4, 93.4],
+      [39, 78],
+      [39, 88],
+      [65.6, 72.6],
+      [65.6, 93.4],
+    ])
+      lamp(side * x, z, 0, 0);
     town.wear = wear;
     for (let x = 13; x < 196; x += 10) {
       tree(side * x, -100);

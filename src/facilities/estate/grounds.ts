@@ -25,6 +25,7 @@ export function field(s: Structure, p: Plot, plan: Plan, resolution: number) {
   pitch.position.y = 0.24;
   pitch.receiveShadow = true;
   s.root.add(pitch);
+  if (!match && p.row.level >= 3) s.pool({ x: 0, z: 0, height: 13, spread: [47, 28], reach: 24, colour: flood, power: 0.55 });
   for (const e of [-1, 1]) {
     const x = (e * l) / 2;
     for (const k of [-1, 1]) {
@@ -55,13 +56,13 @@ export function field(s: Structure, p: Plot, plan: Plan, resolution: number) {
   }
 }
 
+const flood = 0xf4f6ff;
 function mast(s: Structure, x: number, z: number, h: number) {
   const { box: b, use } = s;
   use("steel");
   b(x, h / 2, z, 0.46, h, 0.46, steel);
   b(x, h, z, 5.2, 2.8, 0.45, steel);
-  use("paint");
-  for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) b(x + i, h + j * 0.85, z, 0.87, 0.65, 0.53, 0xfdfae4);
+  for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) s.lamp(1.4, x + i, h + j * 0.85, z, 0.87, 0.65, 0.53, flood);
 }
 
 // The match batches its stands by colour alone. Every colour that `buildStands`
@@ -118,6 +119,13 @@ export function stadium(s: Structure, p: Plot, plan: Plan, budget: Budget) {
       if (part instanceof T.InstancedMesh && part.material instanceof T.MeshLambertMaterial)
         s.adopt(part, (colour) => standSurfaces.get(colour) ?? "paint");
     s.root.add(root);
+    root.traverse((o) => {
+      if (o instanceof T.Mesh && o.material instanceof T.MeshBasicMaterial && o.material.map?.name === "floodlights")
+        o.material.userData.glow = [1, 9];
+    });
+    // The lamps hang below the roof and leave it dark.
+    const height = new T.Box3().setFromObject(root).max.y * 0.86;
+    s.pool({ x: 0, z: 0, height, spread: [l / 2, w / 2], reach: 40, colour: flood, power: 0.6 });
     use("paving");
     b(0, 0.07, 0, Math.min(l + 64, 189), 0.15, Math.min(w + 64, 153), 0x94958e);
   } else {
@@ -126,6 +134,7 @@ export function stadium(s: Structure, p: Plot, plan: Plan, budget: Budget) {
     const depth = Math.min(24, 6 + Math.sqrt(Math.max(0, capacity)) * 0.082);
     const h = depth * 0.67 + 2 + p.row.level * 0.53;
     const roofDepth = depth * Math.min(1.08, (g?.covered_pct ?? 65) / 86);
+    s.pool({ x: 0, z: 0, height: h, spread: [l / 2, w / 2], reach: depth + 14, colour: flood, power: 0.6 });
     const seat = plan.primary,
       roof = 0xd5d9db;
     const radius = 8,

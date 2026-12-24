@@ -1,5 +1,5 @@
 import * as T from "three";
-import { Structure, asphalt, pale, steel, trim } from "./architecture";
+import { Structure, asphalt, pale, steel, trim, warm } from "./architecture";
 import type { Palette } from "./materials";
 import type { Plan, Plot } from "./plan";
 import { utility } from "./layout";
@@ -103,8 +103,10 @@ export function infrastructure(scene: T.Scene, plan: Plan, palette: Palette) {
     } else if (f === "lights") {
       use("steel");
       for (let d = 2.5; d < len; d += 10) {
-        part(d - len / 2, 3, 0, 0.18, 6, 0.18, steel);
-        part(d - len / 2, 6, 0, 0.55, 0.22, 1.78, pale);
+        const [px, pz] = vertical ? [x, z + d - len / 2] : [x + d - len / 2, z];
+        b(px, 3, pz, 0.18, 6, 0.18, steel);
+        s.lamp(1, px, 6, pz, vertical ? 1.78 : 0.55, 0.22, vertical ? 0.55 : 1.78, warm);
+        s.pool({ x: px, z: pz, height: 6, reach: 16, colour: warm, power: 0.9 });
       }
     }
     use("paint");

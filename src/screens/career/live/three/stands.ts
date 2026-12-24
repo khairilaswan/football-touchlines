@@ -144,6 +144,7 @@ export function buildStands(
         g.fillRect(x + 1, y + 1, 14, 14);
       }
   });
+  lamp.name = "floodlights";
   const capacity = venue.visuals?.capacity;
   const size = capacity ?? attendance ?? 32000;
   const lower = size < 12000 ? Math.max(7, Math.round(size / 720)) : 21;

@@ -1,12 +1,14 @@
 import * as T from "three";
 import { activity, tourControls } from "./tour";
 import type { CameraMode, Sky } from "./cameras";
-import { skyMap } from "../../screens/career/live/three/lighting";
+import { broadcastLens } from "../../screens/career/live/three/lens";
 import { motionReduced } from "../../ui/prefs";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { presets, pixelRatio, type Quality } from "../../screens/career/live/three/quality";
+import { presets, pixelRatio, ResolutionGovernor, type Quality } from "../../screens/career/live/three/quality";
 import { budgets } from "./budget";
+import { exterior } from "./lighting";
 import { palette, type Palette } from "./materials";
+import { Settle } from "./settle";
 import { infrastructure, workSite } from "./works";
 import type { Rect } from "./layout";
 import { asset, Structure, wearOf } from "./architecture";
@@ -17,26 +19,8 @@ import type { FacilityKind } from "../types";
 
 export type Viewer = ReturnType<typeof mountEstate>;
 
-// The sky map gives part of the soft light where it is in use.
-const fill = (scene: T.Scene) => (scene.environment ? 0.6 : 1);
-const skyOf = (dusk: boolean, cloud: boolean) =>
-  skyMap(dusk, cloud, new T.Vector3(-230, dusk ? 74 : 220, 162).normalize(), dusk ? 0x23272e : 0x7c7c6b);
-
 function build(scene: T.Scene, plan: Plan, quality: Quality, surfaces: Palette) {
   const budget = presets[quality];
-  scene.background = new T.Color(0xdce8ed);
-  scene.fog = new T.Fog(0xdbe5e4, 555, 1150);
-  const sun = new T.DirectionalLight(0xffedd3, 2.45);
-  sun.position.set(-230, 220, 162);
-  if (budget.shadow) {
-    sun.castShadow = true;
-    sun.shadow.mapSize.setScalar(Math.min(2048, budget.shadow));
-    Object.assign(sun.shadow.camera, { left: -245, right: 245, top: 245, bottom: -245, near: 1, far: 685 });
-    sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.bias = -0.00028;
-    sun.shadow.normalBias = 0.13;
-  }
-  scene.add(sun, new T.HemisphereLight(0xe6f2ff, 0x9f997a, 1.5 * fill(scene)));
   landscape(scene, plan, budget.detail, surfaces);
   infrastructure(scene, plan, surfaces);
   activity(scene, plan, budget.detail, surfaces);
@@ -80,10 +64,7 @@ function build(scene: T.Scene, plan: Plan, quality: Quality, surfaces: Palette) 
 
 function release(scene: T.Object3D) {
   const gpu = new Set<{ dispose: () => void }>();
-  if (scene instanceof T.Scene && scene.background instanceof T.Texture && scene.background !== scene.environment)
-    scene.background.dispose();
   scene.traverse((o) => {
-    if (o instanceof T.Light) gpu.add(o);
     if (!(o instanceof T.Mesh || o instanceof T.Line)) return;
     if (o instanceof T.InstancedMesh) gpu.add(o);
     gpu.add(o.geometry);
@@ -97,7 +78,11 @@ function release(scene: T.Object3D) {
   scene.clear();
 }
 
-// One renderer per open tab. Only render on camera changes or resize.
+// The dressing room has lamps of its own.
+const indoors = { exposure: 0.92, saturation: 1, lift: [0.001, 0.002, 0.004], gain: [1.005, 1, 0.99] };
+
+// One renderer per open tab. Only render on camera changes or resize, plus
+// the few frames that smooth the picture once it stands still.
 // No idle animation loop, match state, live clock or extra WebGL canvas.
 export function mountEstate(
   canvas: HTMLCanvasElement,
@@ -108,14 +93,18 @@ export function mountEstate(
   lost: () => void,
   editor?: (x: number, z: number, apply: boolean) => { box: Rect; invalid: boolean } | undefined,
 ) {
+  // Light and sky stay for as long as the view is open. The site is built again after an edit.
   const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(40, 1, 0.6, 1500);
-  const q = presets[quality];
-  const renderer = new T.WebGLRenderer({ canvas, antialias: q.msaa > 0, alpha: false });
-  renderer.shadowMap.enabled = q.shadow > 0;
-  renderer.shadowMap.type = T.PCFSoftShadowMap;
+    site = new T.Scene(),
+    camera = new T.PerspectiveCamera(40, 1, 0.6, 9000);
+  scene.add(site);
+  const q = presets[quality],
+    budget = budgets[quality];
+  const renderer = new T.WebGLRenderer({ canvas, antialias: false, alpha: false });
+  renderer.shadowMap.enabled = budget.cascades > 0;
   renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
+  // One picture takes several passes. `stats` counts them all.
+  renderer.info.autoReset = false;
   const controls = new OrbitControls(camera, canvas);
   controls.screenSpacePanning = false;
   controls.minDistance = 13;
@@ -143,19 +132,24 @@ export function mountEstate(
     observer?.disconnect();
     events.abort();
     controls.dispose();
-    release(scene);
-    scene.environment?.dispose();
+    release(site);
     renderer.dispose();
     if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
   try {
-    if (budgets[quality].reflections && renderer.extensions.has("EXT_color_buffer_float")) {
-      scene.environment = skyOf(false, false);
-      scene.environmentIntensity = 0.4;
-    }
-    const surfaces = palette(budgets[quality], request);
+    const surfaces = palette(budget, renew);
     events.signal.addEventListener("abort", surfaces.dispose);
-    let { targets, pins, replaceStadium } = build(scene, plan, quality, surfaces);
+    const lens = broadcastLens(renderer, camera, q, undefined, {
+      bloom: budget.bloom,
+      // Cars, sills and wall bases up close, whole buildings from the air.
+      reach: [0.55, 3, 0.011, 64],
+      frames: budget.settle,
+    });
+    events.signal.addEventListener("abort", lens.dispose);
+    const light = exterior(renderer, scene, budget, surfaces.rooms);
+    events.signal.addEventListener("abort", light.dispose);
+    light.sky("Day");
+    let { targets, pins, replaceStadium } = build(site, plan, quality, surfaces);
     function overlay() {
       if (!editor) return;
       const grid = new T.GridHelper(660, 132, 0x8dccdd, 0xb3daf3);
@@ -172,7 +166,7 @@ export function mountEstate(
       scene.add(ghost);
       return ghost;
     }
-    let ghost = overlay();
+    const ghost = overlay();
     const buttons = Array.from(markers.querySelectorAll<HTMLElement>("[data-plot]"));
     let selectable = Array.from(targets.keys());
     const ray = new T.Raycaster();
@@ -195,6 +189,7 @@ export function mountEstate(
     const angle = (mode: CameraMode, plot?: Plot) => {
       stop();
       leaveRoom();
+      cut = true;
       if (mode === "Inside") {
         const token = roomToken;
         import("./dressingRoom")
@@ -202,6 +197,7 @@ export function mountEstate(
             if (disposed || token !== roomToken) return;
             room = dressingRoom(plan, surfaces);
             controls.enabled = false;
+            cut = true;
             walk.enter("Inside", plan);
           })
           .catch(() => {
@@ -216,34 +212,38 @@ export function mountEstate(
       walk.enter(mode, plan, plot);
       if (controls.enabled) focus(plot, false);
     };
-    let lighting: Sky | undefined;
     function sky(mode: Sky) {
-      if (lighting === mode && scene.background instanceof T.Texture) return;
-      lighting = mode;
-      const dusk = mode === "Dusk",
-        cloud = mode === "Overcast";
-      const colour = dusk ? 0x454463 : cloud ? 0xbac6ca : 0xdce8ed;
-      if (scene.background instanceof T.Texture && scene.background !== scene.environment) scene.background.dispose();
-      scene.background = skyOf(dusk, cloud);
-      if (scene.environment) {
-        scene.environment.dispose();
-        scene.environment = scene.background;
-      }
-      surfaces.rooms.set(dusk ? 0.42 : 0.15, dusk ? 0.03 : 0.13);
-      scene.fog = new T.Fog(colour, cloud ? 100 : 555, cloud ? 690 : 1150);
-      for (const o of scene.children) {
-        if (o instanceof T.DirectionalLight) {
-          o.position.set(-230, dusk ? 74 : 220, 162);
-          o.color.setHex(dusk ? 0xff9e5a : cloud ? 0xeaf3ff : 0xffedd3);
-          o.intensity = dusk ? 1.64 : cloud ? 0.79 : 2.45;
-        }
-        if (o instanceof T.HemisphereLight) o.intensity = dusk ? 0.86 : (cloud ? 1.92 : 1.5) * fill(scene);
-      }
-      renderer.shadowMap.needsUpdate = true;
+      if (!light.sky(mode)) return;
+      cut = true;
       request();
     }
+    const settle = new Settle(budget.settle),
+      governor = new ResolutionGovernor();
+    // `cut` drops the history of the last frames, `sharp` ends the lower resolution of a slow moving view.
+    let cut = true,
+      sharp = false,
+      last = 0,
+      count = 0;
+    function resolution() {
+      const ratio = pixelRatio(q, width, height, window.devicePixelRatio, renderer.capabilities.maxTextureSize);
+      const wanted = ratio * (sharp ? 1 : governor.scale);
+      if (renderer.getPixelRatio() !== wanted) renderer.setPixelRatio(wanted);
+    }
+    function draw(still: number, dt: number) {
+      renderer.info.reset();
+      // Shadows and occlusion turn their sample pattern in every frame that adds up.
+      if (!room) light.prepare(camera, still ? (still * 0.618) % 1 : (count++ % 4) / 4);
+      const { grade, glow } = room ? { grade: indoors, glow: 0.03 } : light.look();
+      lens.grade(grade, glow);
+      lens.render(room ?? scene, "broadcast", 20, cut ? -1 : dt, undefined, still);
+      cut = false;
+    }
     function capture() {
-      renderer.render(room ?? scene, camera);
+      sharp = true;
+      resolution();
+      cut = true;
+      // Without a preserved buffer the picture must be read before the browser shows it.
+      for (let still = 0; still <= settle.limit; still++) draw(still, 0.016);
       canvas.toBlob((blob) => {
         if (!blob || disposed) return;
         const link = document.createElement("a");
@@ -258,17 +258,39 @@ export function mountEstate(
       if (disposed) return;
       try {
         if (flight && !flight(now)) flight = null;
-        const moving = walk.tick(plan, now);
-        renderer.render(room ?? scene, camera);
+        const moving = walk.tick(plan, now) || !!flight;
+        let still = settle.next(moving);
+        governor.observe(now, !still);
+        if (!moving && still >= Math.min(3, settle.limit) && !sharp && governor.scale < 1) {
+          sharp = true;
+          settle.restart();
+          still = settle.next(false);
+        }
+        resolution();
+        draw(still, (now - last) / 1000);
+        last = now;
         mark();
-        frame = moving || flight ? requestAnimationFrame(render) : 0;
+        frame = moving || !settle.done ? requestAnimationFrame(render) : 0;
       } catch {
         dispose();
         lost();
       }
     }
     function request() {
+      settle.restart();
+      sharp = false;
       if (!frame && !disposed) frame = requestAnimationFrame(render);
+    }
+    /** The site looks different from now on, so the reflections need a new picture too. */
+    function renew() {
+      cut = true;
+      light.dress(site, plan.site === "home" ? new T.Vector3(0, 4.5, 62) : new T.Vector3(5, 4.5, 113));
+      light.soon(redraw);
+      request();
+    }
+    function redraw() {
+      cut = true;
+      request();
     }
     function stop() {
       flight = null;
@@ -313,8 +335,8 @@ export function mountEstate(
       height = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(pixelRatio(q, w, h, window.devicePixelRatio, renderer.capabilities.maxTextureSize));
       renderer.setSize(w, h, false);
+      resolution();
       if (!walk.active()) focus(active, false);
       else request();
     }
@@ -387,6 +409,7 @@ export function mountEstate(
       },
       opts,
     );
+    renew();
     observer = new ResizeObserver(resize);
     observer.observe(canvas);
     resize();
@@ -408,14 +431,12 @@ export function mountEstate(
       try {
         if (standsOnly) replaceStadium(next);
         else {
-          release(scene);
-          ({ targets, pins, replaceStadium } = build(scene, plan, quality, surfaces));
-          ghost = overlay();
+          release(site);
+          ({ targets, pins, replaceStadium } = build(site, plan, quality, surfaces));
         }
         selectable = Array.from(targets.keys());
-        renderer.shadowMap.needsUpdate = true;
         if (reframe && !walk.active()) focus(undefined, false);
-        request();
+        renew();
       } catch {
         dispose();
         lost();
