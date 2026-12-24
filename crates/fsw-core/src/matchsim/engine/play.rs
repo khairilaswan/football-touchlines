@@ -4322,7 +4322,8 @@ impl Engine {
         // Until he goes in he can change his mind every moment.
         let cpos = p;
         let (cvx, cvy) = (self.agents[c].vx, self.agents[c].vy);
-        let own = self.goal_centre(1 - team);
+        // The goal the carrier attacks and the challengers defend.
+        let own = self.goal_centre(team);
         let turning = {
             let t = &self.agents[c];
             let (dx, dy) = (t.tx - t.x, t.ty - t.y);
@@ -7323,6 +7324,33 @@ mod contact_tests {
         assert!(e.settle_spot(9).unwrap().0 - 35. < 2.);
         e.carrier_step(9);
         assert!(e.agents[9].tspeed < 5.9, "{}", e.agents[9].tspeed);
+    }
+
+    #[test]
+    fn a_tackler_counts_cover_on_the_way_to_the_goal_he_defends() {
+        // How well he has to read the duel before he goes in, with a
+        // team-mate at `cover`.
+        let needs = |cover: (f32, f32)| {
+            (0..80)
+                .map(|k| k as f32 * 0.02 - 0.8)
+                .find(|&err| {
+                    let mut e = setup();
+                    for a in &mut e.agents[11..22] {
+                        (a.x, a.y) = (10., 60.);
+                    }
+                    e.ball = Ball::Held(9);
+                    e.possession_team = 0;
+                    (e.agents[20].x, e.agents[20].y) = (36.4, 20.2);
+                    (e.agents[14].x, e.agents[14].y) = cover;
+                    e.agents[20].engage = Some(9);
+                    e.agents[20].engage_err = err;
+                    e.agents[20].engage_at = e.clock;
+                    e.challenges(9);
+                    e.agents[20].tackle_cd > 0.
+                })
+                .unwrap()
+        };
+        assert!(needs((41., 21.)) < needs((31., 19.)));
     }
 
     #[test]
