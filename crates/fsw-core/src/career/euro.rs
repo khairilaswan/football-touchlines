@@ -523,6 +523,85 @@ pub fn league_sizes(pool: usize) -> [usize; 3] {
     out
 }
 
+/// Whether `club` passes European financial licensing (clubs hit with a
+/// severe FFP points deduction for next season, or under both an active
+/// deduction and transfer embargo, are excluded from European qualification).
+pub fn financially_licensed(career: Option<&Career>, club: Id) -> bool {
+    let Some(c) = career else { return true };
+    if super::extra::fairplay::next_deduction(c, club) > 0 {
+        return false;
+    }
+    if super::extra::fairplay::deduction(c, club) > 0 && super::extra::fairplay::club_embargo(c, club).is_some() {
+        return false;
+    }
+    true
+}
+
+/// Multi-club ownership rule: two clubs sharing the same controlling owner
+/// (`owner_id != 0`) cannot compete in the same European competition tier.
+/// The higher-priority club keeps its tier; the second club drops to the next
+/// lower live European tier without an owner clash, or yields its place to the
+/// next eligible club from its nation.
+fn enforce_mco(
+    world: &World,
+    placed: &mut Vec<(u8, Stage, Path, Id)>,
+    taken: &mut BTreeSet<Id>,
+    live: &[bool; 4],
+    orders: &BTreeMap<String, Vec<Id>>,
+) {
+    let owner_of = |cid: Id| world.club(cid).map(|c| c.owner_id).unwrap_or(0);
+    // Track owners already occupying each competition level (1..=3).
+    let mut level_owners: [BTreeSet<Id>; 4] = Default::default();
+    let mut kept: Vec<(u8, Stage, Path, Id)> = Vec::with_capacity(placed.len());
+    let mut clashes: Vec<(u8, Stage, Path, Id)> = Vec::new();
+    for &(level, stage, path, club) in placed.iter() {
+        let oid = owner_of(club);
+        if oid == 0 || level_owners[usize::from(level)].insert(oid) {
+            kept.push((level, stage, path, club));
+        } else {
+            clashes.push((level, stage, path, club));
+        }
+    }
+    if clashes.is_empty() {
+        return;
+    }
+    for (orig_level, stage, path, club) in clashes {
+        let oid = owner_of(club);
+        // Try dropping the clashing club to the next lower live European tier
+        // that doesn't already contain a club under the same owner.
+        let mut demoted = false;
+        for lower in (orig_level + 1)..=3 {
+            if live[usize::from(lower)] && !level_owners[usize::from(lower)].contains(&oid) {
+                level_owners[usize::from(lower)].insert(oid);
+                kept.push((lower, stage, Path::Main, club));
+                demoted = true;
+                break;
+            }
+        }
+        // Backfill the vacated original slot with the next eligible club from
+        // the same nation that has no owner clash at `orig_level`.
+        if let Some(nation) = world.club(club).map(|c| c.nation.as_str()) {
+            if let Some(rep) = orders.get(nation).and_then(|ord| {
+                ord.iter().copied().find(|&cand| {
+                    let coid = owner_of(cand);
+                    !taken.contains(&cand) && (coid == 0 || !level_owners[usize::from(orig_level)].contains(&coid))
+                })
+            }) {
+                let roid = owner_of(rep);
+                if roid != 0 {
+                    level_owners[usize::from(orig_level)].insert(roid);
+                }
+                taken.insert(rep);
+                kept.push((orig_level, stage, path, rep));
+            }
+        }
+        if !demoted {
+            taken.remove(&club);
+        }
+    }
+    *placed = kept;
+}
+
 /// Builds the entries from each association's final order and cup winner.
 fn build_entries(world: &World, career: Option<&Career>, order: &dyn Fn(&str) -> Vec<Id>, cup_winner: &dyn Fn(&str) -> Option<Id>, holders: [Option<Id>; 3]) -> Entries {
     let comps = competitions(world);
@@ -541,7 +620,7 @@ fn build_entries(world: &World, career: Option<&Career>, order: &dyn Fn(&str) ->
     let live: [bool; 4] = [false, live(1), live(2), live(3)];
     let mut taken: BTreeSet<Id> = BTreeSet::new();
     let mut placed: Vec<(u8, Stage, Path, Id)> = Vec::new();
-    let eligible = |c: Id| world.club(c).is_some() && !world.is_reserve_club(c);
+    let eligible = |c: Id| world.club(c).is_some() && !world.is_reserve_club(c) && financially_licensed(career, c);
     let orders: BTreeMap<String, Vec<Id>> = ranked.iter().map(|n| (n.clone(), order(n).into_iter().filter(|&c| eligible(c)).collect())).collect();
     let next_in = |nation: &str, taken: &BTreeSet<Id>| orders.get(nation).and_then(|o| o.iter().copied().find(|c| !taken.contains(c)));
     // Pass 1: the Supereuro League places and the performance spots.
@@ -591,6 +670,7 @@ fn build_entries(world: &World, career: Option<&Career>, order: &dyn Fn(&str) ->
             }
         }
     }
+    enforce_mco(world, &mut placed, &mut taken, &live, &orders);
     for e in entries.cups.iter_mut() {
         e.direct = placed.iter().filter(|p| p.0 == e.level).map(|&(_, s, p, c)| (s, p, c)).collect();
     }
@@ -648,13 +728,25 @@ fn balance(world: &World, career: Option<&Career>, entries: &mut Entries, ranked
                 entries.cups[me].direct[i].1 = path;
                 continue;
             }
-            // Short: the best club starting lower down moves up.
+            // Short: the best club starting lower down moves up (without
+            // introducing a multi-club ownership clash in `level`).
+            let owner_of = |cid: Id| world.club(cid).map(|c| c.owner_id).unwrap_or(0);
+            let taken_owners: BTreeSet<Id> = entries.cups[me].direct.iter().map(|d| owner_of(d.2)).filter(|&o| o != 0).collect();
+            let owner_ok = |cid: Id| {
+                let oid = owner_of(cid);
+                oid == 0 || !taken_owners.contains(&oid)
+            };
             let mut moved = None;
             for lower in level + 1..=3 {
                 let Some(li) = entries.cups.iter().position(|e| e.level == lower) else { continue };
                 // Latest stage first (league phase, play-offs, Q3, ...),
                 // then the best coefficient.
-                let pick = entries.cups[li].direct.iter().enumerate().max_by(|a, b| a.1 .0.cmp(&b.1 .0).then(coeff(a.1 .2).total_cmp(&coeff(b.1 .2))).then(b.0.cmp(&a.0)));
+                let pick = entries.cups[li]
+                    .direct
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, d)| owner_ok(d.2))
+                    .max_by(|a, b| a.1 .0.cmp(&b.1 .0).then(coeff(a.1 .2).total_cmp(&coeff(b.1 .2))).then(b.0.cmp(&a.0)));
                 if let Some((i, _)) = pick {
                     moved = Some(entries.cups[li].direct.remove(i).2);
                     break;
@@ -664,7 +756,11 @@ fn balance(world: &World, career: Option<&Career>, entries: &mut Entries, ranked
                 // Nobody below: the best-placed club not yet placed, taking
                 // the associations in rank order.
                 let depth = orders.values().map(Vec::len).max().unwrap_or(0);
-                (0..depth).find_map(|d| ranked.iter().find_map(|n| orders.get(n).and_then(|o| o.get(d)).copied().filter(|c| !taken.contains(c))))
+                (0..depth).find_map(|d| {
+                    ranked
+                        .iter()
+                        .find_map(|n| orders.get(n).and_then(|o| o.get(d)).copied().filter(|&c| !taken.contains(&c) && owner_ok(c)))
+                })
             });
             let Some(club) = club else { break };
             taken.insert(club);
@@ -726,6 +822,13 @@ pub(crate) fn qualify(world: &World, career: &Career, tables: &BTreeMap<Id, Vec<
         }
     }
     e
+}
+
+/// Maps each European competition level (`1..=3`) to its qualified club ids
+/// for next season (for qualification inspection and testing).
+pub fn qualify_clubs_by_level(world: &World, career: &Career, tables: &BTreeMap<Id, Vec<Id>>, cup_winners: &[(Id, Id)]) -> BTreeMap<u8, Vec<Id>> {
+    let e = qualify(world, career, tables, cup_winners);
+    e.cups.into_iter().map(|c| (c.level, c.direct.into_iter().map(|(_, _, id)| id).collect())).collect()
 }
 
 // ------------------------------------------------------------ season start

@@ -266,12 +266,15 @@ pub fn world(world: &mut World, pack: &Pack) -> Vec<String> {
     if parked > 0 {
         notes.push(format!("Set aside {parked} continental cups outside the home confederation"));
     }
-    let (trained, nationalities) = copy_pack_fields(world);
+    let (trained, nationalities, comp_rules) = copy_pack_fields(world);
     if trained > 0 {
         notes.push(format!("Took where {trained} players were trained from the pack's homegrown records"));
     }
     if nationalities > 0 {
         notes.push(format!("Added second nationalities for {nationalities} players"));
+    }
+    if comp_rules > 0 {
+        notes.push(format!("Applied pack registration/financial rules to {comp_rules} competitions"));
     }
     notes
 }
@@ -293,11 +296,12 @@ fn drop_token_prize_pots(world: &mut World) -> usize {
 
 /// Copies pack fields the game already has a place for: the homegrown
 /// record into `youth_club` and `trained_in`, second nationalities into
-/// `other_nationalities`. Fields already set are kept. Returns (players
-/// given a training record, players given a nationality).
-fn copy_pack_fields(world: &mut World) -> (usize, usize) {
+/// `other_nationalities`, and competition registration/financial rules into
+/// `CompetitionRules`. Fields already set are kept. Returns (players given a
+/// training record, players given a nationality, competitions updated).
+fn copy_pack_fields(world: &mut World) -> (usize, usize, usize) {
     let clubs: std::collections::HashSet<Id> = world.clubs.iter().map(|c| c.id).collect();
-    let (mut trained, mut nationalities) = (0, 0);
+    let (mut trained, mut nationalities, mut comp_rules) = (0, 0, 0);
     for p in &mut world.players {
         let r = &mut p.record;
         if let Some(h) = &r.homegrown {
@@ -327,7 +331,37 @@ fn copy_pack_fields(world: &mut World) -> (usize, usize) {
             nationalities += usize::from(id.other_nationalities.len() > before);
         }
     }
-    (trained, nationalities)
+    for comp in &mut world.competitions {
+        let mut changed = false;
+        if let Some(reg) = comp.record.registration_rules.clone() {
+            let rules = &mut comp.record.rules;
+            if rules.squad_limit.is_none() && reg.max_squad_size.is_some() {
+                rules.squad_limit = reg.max_squad_size;
+                changed = true;
+            }
+            if rules.homegrown_min.is_none() && reg.min_homegrown_nation.is_some() {
+                rules.homegrown_min = reg.min_homegrown_nation;
+                changed = true;
+            }
+            if rules.foreign_limit.is_none() && reg.max_foreign_players.is_some() {
+                rules.foreign_limit = reg.max_foreign_players;
+                changed = true;
+            }
+            if reg.work_permit_required && !rules.registration.work_permits {
+                rules.registration.work_permits = true;
+                changed = true;
+            }
+        }
+        if let Some(fin) = comp.record.financial_rules.clone() {
+            let rules = &mut comp.record.rules;
+            if rules.registration.wage_ratio_pct.is_none() && fin.squad_cost_ratio_pct.is_some() {
+                rules.registration.wage_ratio_pct = fin.squad_cost_ratio_pct;
+                changed = true;
+            }
+        }
+        comp_rules += usize::from(changed);
+    }
+    (trained, nationalities, comp_rules)
 }
 
 // ------------------------------------------------------------------ names
