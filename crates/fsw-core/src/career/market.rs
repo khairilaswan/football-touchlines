@@ -217,6 +217,9 @@ pub struct Installment {
 pub struct ScoutReport {
     pub player_id: Id,
     pub ready: Date,
+    /// Scout assigned to this targeted check (None on legacy saves).
+    #[serde(default)]
+    pub scout_id: Option<Id>,
 }
 
 /// A club's recruitment philosophy, derived from its owner, tier and finances.
@@ -251,6 +254,8 @@ pub struct Market {
     pub listed: BTreeSet<Id>,
     pub loan_listed: BTreeSet<Id>,
     pub shortlist: Vec<Id>,
+    #[serde(default)]
+    pub shortlists: super::shortlist::Shortlists,
     /// Player -> (club owed a share of the next fee, percent).
     pub sell_on: BTreeMap<Id, (Id, u8)>,
     /// Player -> (former club holding a buy-back clause, fixed buy-back fee).
@@ -316,6 +321,7 @@ impl Default for Market {
             listed: BTreeSet::new(),
             loan_listed: BTreeSet::new(),
             shortlist: Vec::new(),
+            shortlists: Default::default(),
             sell_on: BTreeMap::new(),
             buy_back: BTreeMap::new(),
             buy_back_until: BTreeMap::new(),
@@ -1679,7 +1685,23 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
     career.extra.registration.ai_synced_day = None;
     career.market.listed.remove(&d.player_id);
     career.market.loan_listed.remove(&d.player_id);
-    career.market.shortlist.retain(|&id| id != d.player_id);
+    if d.to == career.club_id {
+        career.market.shortlist.retain(|&id| id != d.player_id);
+    } else if career.market.shortlist.contains(&d.player_id) {
+        let buyer_name = club_name(world, Some(d.to));
+        let move_desc = if d.kind == DealKind::Loan {
+            format!("joined {buyer_name} on loan")
+        } else if d.offer.fee > 0 {
+            format!("signed for {buyer_name} for {}", money(d.offer.fee))
+        } else {
+            format!("signed for {buyer_name} on a free transfer")
+        };
+        career.message(
+            "Scouting",
+            "Shortlisted player moved",
+            format!("{name} has {move_desc}. He remains on your shortlist so you can keep tracking him."),
+        );
+    }
     career.market.head_turned.remove(&d.player_id);
     career.market.rival_signed.remove(&d.player_id);
     career.market.follow_ups.retain(|f| f.player_id != d.player_id);
@@ -2763,32 +2785,33 @@ pub fn exercise_option(world: &mut World, career: &mut Career, player_id: Id) ->
     Ok(())
 }
 
-/// Starts a scout's report on a player.
+/// Starts a scout's targeted check on a player.
 pub fn scout(world: &World, career: &mut Career, player_id: Id) -> Result<Date, String> {
-    if career.sacked {
-        return Err("the career is over".into());
-    }
-    if !career.seat.at_club() {
-        return Err("you need to be at a club to scout players".into());
-    }
-    let club = career.club_id;
-    world.player(player_id).ok_or("unknown player")?;
     if let Some(r) = career.market.scouting.iter().find(|r| r.player_id == player_id && r.ready > career.date) {
         return Ok(r.ready);
     }
-    let scouts = world.club_staff(club).filter(|s| s.role.base() == StaffRole::Scout).count() as i64;
-    let ready = career.date.add_days((10 - 3 * scouts).clamp(3, 10));
-    career.market.scouting.retain(|r| r.player_id != player_id);
-    career.market.scouting.push(ScoutReport { player_id, ready });
+    let (ready, _, _) = super::scouting::work::dispatch_targeted(world, career, player_id, false)?;
     Ok(ready)
 }
 
-pub fn toggle_shortlist(career: &mut Career, player_id: Id) {
+pub fn toggle_shortlist(world: &World, career: &mut Career, player_id: Id) -> Result<bool, String> {
+    if career.sacked {
+        return Err("the career is over".into());
+    }
+    if !career.seat.trades() {
+        return Err("only the manager or director of football can edit the shortlist".into());
+    }
     if let Some(i) = career.market.shortlist.iter().position(|&p| p == player_id) {
         career.market.shortlist.remove(i);
-    } else {
-        career.market.shortlist.push(player_id);
+        return Ok(false);
     }
+    let p = world.player(player_id).ok_or("unknown player")?;
+    let own = p.club_id == Some(career.club_id) || p.loan.as_ref().is_some_and(|l| l.parent_id == career.club_id);
+    if own {
+        return Err("You cannot shortlist a player at your own club.".into());
+    }
+    career.market.shortlist.push(player_id);
+    Ok(true)
 }
 
 /// Owner action: the season's transfer budget.
@@ -3176,17 +3199,24 @@ pub fn rollover_start(world: &mut World, career: &mut Career) {
             || (d.stage == Stage::Done && d.kind == DealKind::Permanent && d.updated.days_until(today) <= 366)
     });
     let players: BTreeSet<Id> = world.players.iter().map(|p| p.id).collect();
-    career.market.listed.retain(|id| players.contains(id));
-    career.market.loan_listed.retain(|id| players.contains(id));
-    career.market.shortlist.retain(|id| players.contains(id));
-    career.market.sell_on.retain(|id, _| players.contains(id));
-    career.market.buy_back.retain(|id, _| players.contains(id));
-    career.market.scouting.retain(|r| players.contains(&r.player_id));
-    career.market.head_turned.retain(|id, (_, _, until)| players.contains(id) && *until >= today);
-    career.market.rival_signed.retain(|id, (_, until)| players.contains(id) && *until >= today);
+    prune_players(career, &players, today);
     career.market.ai_shortlists.clear();
     career.market.follow_ups.clear();
     career.market.pending_needs.clear();
+}
+
+/// Removes references to retired or departed players from market state.
+pub(crate) fn prune_players(career: &mut Career, live: &BTreeSet<Id>, today: Date) {
+    career.market.listed.retain(|id| live.contains(id));
+    career.market.loan_listed.retain(|id| live.contains(id));
+    career.market.shortlist.retain(|id| live.contains(id));
+    career.market.shortlists.prune(live);
+    career.market.sell_on.retain(|id, _| live.contains(id));
+    career.market.buy_back.retain(|id, _| live.contains(id));
+    career.market.buy_back_until.retain(|id, _| live.contains(id));
+    career.market.scouting.retain(|r| live.contains(&r.player_id));
+    career.market.head_turned.retain(|id, (_, _, until)| live.contains(id) && *until >= today);
+    career.market.rival_signed.retain(|id, (_, until)| live.contains(id) && *until >= today);
 }
 
 /// After the close season (loans back, graduates up), AI clubs trim down to

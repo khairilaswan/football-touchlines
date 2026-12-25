@@ -44,14 +44,23 @@ pub fn daily(world: &mut World, career: &mut Career) {
 fn weekly(world: &mut World, career: &mut Career) {
     let club_id = career.club_id;
     let home = super::home_nation(world, career);
-    // Scouts on the road cost money: more abroad.
+    let abroad_ok = network::abroad_allowed(career);
+    let multi_nation = world.league_nations().len() > 1;
+    // Scouts on the road cost money: more abroad. Paused, stuck, and one-off match scouts are skipped.
     let mut worked: Vec<String> = Vec::new();
     let mut cost = 0;
     let week = money::WEEK_HOME()[tier(world, career)];
     for a in &career.recruit.assignments {
+        if matches!(a.focus, recruit::Focus::Match { .. }) || career.scouting.stuck.contains_key(&a.scout_id) {
+            continue;
+        }
         let nations = focus_nations(world, &a.focus);
-        let abroad = nations.iter().any(|n| *n != home && !n.is_empty());
-        cost += if abroad { (week as f64 * money::ABROAD()) as i64 } else { week };
+        let explicit_abroad = nations.iter().any(|n| *n != home && !n.is_empty());
+        if !abroad_ok && explicit_abroad {
+            continue;
+        }
+        let bill_abroad = explicit_abroad || (abroad_ok && multi_nation && matches!(a.focus, recruit::Focus::Everywhere));
+        cost += if bill_abroad { (week as f64 * money::ABROAD()) as i64 } else { week };
         worked.extend(nations);
         if let recruit::Focus::Region { name } = &a.focus {
             worked.push(format!("{home}/{name}"));
@@ -61,9 +70,6 @@ fn weekly(world: &mut World, career: &mut Career) {
     network::weekly(world, career, &worked);
     discover_unloaded_nations(world, career);
     run_focuses(world, career);
-    if career.scouting.delegate {
-        delegate_assignments(world, career);
-    }
     people::judge_calls(world, career);
     let _ = club_id;
 }
@@ -73,12 +79,15 @@ fn weekly(world: &mut World, career: &mut Career) {
 /// 16-21yo free-agent / amateur prospects on the fly.
 fn discover_unloaded_nations(world: &mut World, career: &mut Career) {
     let today = career.date;
+    let home = super::home_nation(world, career);
+    let abroad_ok = network::abroad_allowed(career);
     let assignments: Vec<(Id, String, Option<Position>)> = career
         .recruit
         .assignments
         .iter()
+        .filter(|a| !career.scouting.stuck.contains_key(&a.scout_id))
         .filter_map(|a| match &a.focus {
-            recruit::Focus::Nation { code } if !world.clubs.iter().any(|c| c.nation == *code) => {
+            recruit::Focus::Nation { code } if (abroad_ok || *code == home) && !world.clubs.iter().any(|c| c.nation == *code) => {
                 Some((a.scout_id, code.clone(), a.brief.position))
             }
             _ => None,
@@ -263,33 +272,39 @@ fn stars_ok(f: &RecruitFocus, now: u8, later: u8) -> bool {
 pub fn run_focuses(world: &World, career: &mut Career) {
     let club = career.club_id;
     let today = career.date;
+    let home = super::home_nation(world, career);
+    let abroad_ok = network::abroad_allowed(career);
+    let has_scouts = world.club_staff(club).any(|s| people::is_scout(s));
     let (more, deeper) = career.scouting.philosophy.work();
     let watcher = head(world, career).map(|(id, _)| id).filter(|id| world.staff.iter().any(|s| s.id == *id && people::is_scout(s)));
     let focuses = career.scouting.focuses.clone();
     for f in focuses.iter().filter(|f| f.active) {
-        let mut rng = Rng::new(career.seed ^ hash_str(&format!("focus-{}-{today}", f.id)));
-        let mut pool: Vec<&Player> = world
-            .players
-            .iter()
-            .filter(|p| p.club_id != Some(club) && !career.scouting.ignored.contains(&p.id))
-            .filter(|p| focus_fits(world, career, f, p))
-            .filter(|p| super::area_base(world, career, p) >= 8 || p.club_id.is_none())
-            .filter(|p| recruit::knowledge(world, career, p) < 90)
-            .collect();
-        rng.shuffle(&mut pool);
-        // The ones that look best on paper first, with some chance.
-        // Draw each player's luck once: a random sort key breaks the sort's ordering rules.
-        let mut keyed: Vec<(u16, Id, &Player)> =
-            pool.iter().map(|p| ((u16::from(p.ability) + u16::from(p.hidden.potential) / 2 + rng.range_u32(0, 12) as u16) / 6, p.id, *p)).collect();
-        keyed.sort_by_key(|(k, id, _)| (std::cmp::Reverse(*k), *id));
-        let pool: Vec<&Player> = keyed.into_iter().map(|(_, _, p)| p).collect();
-        let n = ((meet::FOCUS_WATCH() as f64) * more).round().max(1.0) as usize;
-        let gain = ((f64::from(meet::FOCUS_GAIN()) * deeper).round() as u8).max(1);
-        let picked: Vec<Player> = pool.into_iter().take(n).cloned().collect();
-        for p in &picked {
-            recruit::learn(career, p.id, gain);
-            opinion::form(world, career, watcher, p, false, &[Tag::Focus]);
-            recruit::put_report(career, p.id, watcher.and_then(|w| world.staff.iter().find(|s| s.id == w)).map(|s| (s.id, s.person.full_name())), None);
+        if has_scouts {
+            let mut rng = Rng::new(career.seed ^ hash_str(&format!("focus-{}-{today}", f.id)));
+            let mut pool: Vec<&Player> = world
+                .players
+                .iter()
+                .filter(|p| p.club_id != Some(club) && !career.scouting.ignored.contains(&p.id))
+                .filter(|p| abroad_ok || nation_of(world, p) == home)
+                .filter(|p| focus_fits(world, career, f, p))
+                .filter(|p| super::area_base(world, career, p) >= 8 || (p.club_id.is_none() && p.person.nationality == home))
+                .filter(|p| recruit::knowledge(world, career, p) < 90)
+                .collect();
+            rng.shuffle(&mut pool);
+            // The ones that look best on paper first, with some chance.
+            // Draw each player's luck once: a random sort key breaks the sort's ordering rules.
+            let mut keyed: Vec<(u16, Id, &Player)> =
+                pool.iter().map(|p| ((u16::from(p.ability) + u16::from(p.hidden.potential) / 2 + rng.range_u32(0, 12) as u16) / 6, p.id, *p)).collect();
+            keyed.sort_by_key(|(k, id, _)| (std::cmp::Reverse(*k), *id));
+            let pool: Vec<&Player> = keyed.into_iter().map(|(_, _, p)| p).collect();
+            let n = ((meet::FOCUS_WATCH() as f64) * more).round().max(1.0) as usize;
+            let gain = ((f64::from(meet::FOCUS_GAIN()) * deeper).round() as u8).max(1);
+            let picked: Vec<Player> = pool.into_iter().take(n).cloned().collect();
+            for p in &picked {
+                recruit::learn(career, p.id, gain);
+                opinion::form(world, career, watcher, p, false, &[Tag::Focus]);
+                recruit::put_report(career, p.id, watcher.and_then(|w| world.staff.iter().find(|s| s.id == w)).map(|s| (s.id, s.person.full_name())), None);
+            }
         }
         // Refresh the list from what the club knows.
         let mut found: Vec<(Id, u8, u8)> = career
@@ -518,7 +533,7 @@ pub fn hold_meeting(world: &World, career: &mut Career) {
     let chair = head_name(world, career);
     let items: Vec<MeetingItem> = picks.iter().map(|&id| MeetingItem { player: id, pitch: pitch_for(world, career, id), decision: None }).collect();
     let mut meeting = Meeting { date: career.date, chair: chair.clone(), items, delegated: false, summary: String::new() };
-    if career.scouting.delegate {
+    if super::super::duties::delegated(career, super::super::duties::Duty::Scouting) {
         meeting.delegated = true;
         let mut names = Vec::new();
         for item in meeting.items.iter_mut().take(meet::DELEGATE_PICKS()) {
@@ -577,26 +592,119 @@ pub fn decide(world: &mut World, career: &mut Career, player: Id, decision: Deci
 }
 
 pub fn unignore(career: &mut Career, player: Id) {
+    if super::can_act(career).is_err() {
+        return;
+    }
     career.scouting.ignored.retain(|&x| x != player);
 }
 
-/// Another scout (one who has not seen him yet) takes a look this week.
-pub fn second_look(world: &World, career: &mut Career, player: Id) -> Result<String, String> {
+/// Maximum concurrent targeted player checks each available scout can juggle.
+const MAX_TARGETED_PER_SCOUT: usize = 3;
+/// Days before the same scout will take a fresh second look at the same player.
+const SECOND_LOOK_COOLDOWN_DAYS: i64 = 30;
+/// Days before the same scout will re-check a player via single-player scouting.
+const SCOUT_RECHECK_COOLDOWN_DAYS: i64 = 7;
+
+/// Schedules a timed, incremental targeted check on one player, enforcing scout
+/// availability, per-scout concurrency, per-(player, scout) cooldown, and
+/// abroad budget/travel rules.
+pub(crate) fn dispatch_targeted(world: &World, career: &mut Career, player: Id, require_fresh_scout: bool) -> Result<(crate::date::Date, String, i64), String> {
     super::can_act(career)?;
-    let p = world.player(player).ok_or("unknown player")?.clone();
-    let seen: Vec<Option<Id>> = opinion::of(career, player).iter().map(|o| o.scout).collect();
-    let nation = nation_of(world, &p);
-    let scout = world
-        .club_staff(career.club_id)
-        .filter(|s| people::is_scout(s))
-        .filter(|s| !career.scouting.stuck.contains_key(&s.id))
-        .max_by_key(|s| (!seen.contains(&Some(s.id)), people::familiarity(world, career, s, &nation) as i32 + i32::from(s.attributes.judging_ability), s.id))
-        .map(|s| (s.id, s.person.full_name()));
-    let Some((sid, sname)) = scout else { return Err("The club has no scouts free to take a look.".into()) };
-    recruit::learn(career, player, 20);
-    let o = opinion::form(world, career, Some(sid), &p, false, &[]);
-    recruit::put_report(career, player, Some((sid, sname.clone())), None);
-    Ok(format!("{sname} took another look: {} now, {} later. \"{}\"", stars_text(o.now), stars_text(o.later), o.note))
+    network::ensure(world, career);
+    let club = career.club_id;
+    let today = career.date;
+    let p = world.player(player).ok_or("unknown player")?;
+    if p.club_id == Some(club) || p.loan.as_ref().is_some_and(|l| l.parent_id == club) {
+        return Err("He already plays for you.".into());
+    }
+    if career.market.scouting.iter().any(|r| r.player_id == player && r.ready > today) {
+        return Err("A scout is already watching him. Wait for the report to come in.".into());
+    }
+    let available: Vec<&crate::model::Staff> = world
+        .club_staff(club)
+        .filter(|s| people::is_scout(s) && !career.scouting.stuck.contains_key(&s.id))
+        .collect();
+    if available.is_empty() {
+        return Err("The club has no scouts available to watch him.".into());
+    }
+    let pending = career.market.scouting.iter().filter(|r| r.ready > today).count();
+    let cap = available.len() * MAX_TARGETED_PER_SCOUT;
+    if pending >= cap {
+        return Err(format!("Your scouts already have {pending} player checks on the go (limit {cap}). Wait for one to finish."));
+    }
+    let cooldown = if require_fresh_scout { SECOND_LOOK_COOLDOWN_DAYS } else { SCOUT_RECHECK_COOLDOWN_DAYS };
+    let recently_seen = |sid: Id| -> bool {
+        career
+            .scouting
+            .opinions
+            .iter()
+            .any(|o| o.player == player && o.scout == Some(sid) && o.date.days_until(today) < cooldown)
+    };
+    let ever_seen = |sid: Id| -> bool { career.scouting.opinions.iter().any(|o| o.player == player && o.scout == Some(sid)) };
+    let scout_load = |sid: Id| -> usize {
+        career
+            .market
+            .scouting
+            .iter()
+            .filter(|r| r.ready > today && r.scout_id == Some(sid))
+            .count()
+    };
+    let nation = nation_of(world, p);
+    let home = super::home_nation(world, career);
+    let abroad = !nation.is_empty() && nation != home;
+    let pick = available
+        .iter()
+        .copied()
+        .filter(|s| scout_load(s.id) < MAX_TARGETED_PER_SCOUT)
+        .filter(|s| !recently_seen(s.id))
+        .max_by_key(|s| {
+            (
+                !ever_seen(s.id),
+                std::cmp::Reverse(scout_load(s.id)),
+                people::familiarity(world, career, s, &nation) as i32 + i32::from(s.attributes.judging_ability),
+                s.id,
+            )
+        });
+    let Some(scout) = pick else {
+        return Err(if require_fresh_scout {
+            "Every available scout has already looked at him recently. Wait a month or book a live match watch.".into()
+        } else {
+            "Your scouts have already looked at him recently or are at full load.".into()
+        });
+    };
+    let mut cost = 0;
+    if abroad {
+        if !network::abroad_allowed(career) {
+            return Err("The scouting budget for trips abroad has run out.".into());
+        }
+        cost = money::TRIP()[tier(world, career)];
+        network::afford(career, cost, "Scouting abroad")?;
+        network::spend_deferred(career, "Targeted scouting", cost);
+    }
+    let fam = people::familiarity(world, career, scout, &nation);
+    let days = if abroad {
+        (9 - i64::from(scout.personality.adaptability >= 65) - i64::from(fam >= 50.0)).clamp(5, 9)
+    } else {
+        (6 - i64::from(scout.attributes.judging_ability >= 65) - i64::from(fam >= 60.0)).clamp(3, 6)
+    };
+    let ready = today.add_days(days);
+    let sid = scout.id;
+    let sname = scout.person.full_name();
+    career.market.scouting.retain(|r| r.player_id != player);
+    career.market.scouting.push(super::market::ScoutReport {
+        player_id: player,
+        ready,
+        scout_id: Some(sid),
+    });
+    Ok((ready, sname, cost))
+}
+
+/// Another scout (one who has not seen him recently) is dispatched for a
+/// second look; the report arrives after a few days.
+pub fn second_look(world: &World, career: &mut Career, player: Id) -> Result<String, String> {
+    let (ready, sname, cost) = dispatch_targeted(world, career, player, true)?;
+    let cost_note = if cost > 0 { format!(" Travel cost {}.", super::market::money(cost)) } else { String::new() };
+    Ok(format!("{sname} is taking a second look — report due {}.{}", crate::talk::day_text(ready), cost_note))
 }
 
 pub fn stars_text(half: u8) -> String {
@@ -605,33 +713,6 @@ pub fn stars_text(half: u8) -> String {
         format!("{} stars", s as u8)
     } else {
         format!("{s:.1} stars")
-    }
-}
-
-/// With the head of recruitment in charge, idle scouts get work.
-fn delegate_assignments(world: &World, career: &mut Career) {
-    let busy: Vec<Id> = career.recruit.assignments.iter().map(|a| a.scout_id).collect();
-    let idle: Vec<Id> = world.club_staff(career.club_id).filter(|s| s.role == crate::model::StaffRole::Scout && !busy.contains(&s.id)).map(|s| s.id).collect();
-    let need = super::market::squad_need(world, career.club_id);
-    let comp = world.club(career.club_id).map(|c| c.competition_id);
-    let budget = world.club(career.club_id).map(|c| c.finances.transfer_budget).unwrap_or(0);
-    let youth = career.scouting.philosophy == Philosophy::Youth;
-    for (i, scout) in idle.into_iter().enumerate() {
-        let focus = match (i, comp) {
-            (0, Some(id)) if !youth => recruit::Focus::Competition { id },
-            (0, _) | (2, _) => recruit::Focus::Youth,
-            (1, _) => recruit::Focus::FreeAgents,
-            _ => recruit::Focus::Everywhere,
-        };
-        let brief = recruit::Brief {
-            position: need,
-            min_age: None,
-            max_age: youth.then_some(21),
-            max_value: (budget > 0).then_some(budget),
-            max_wage: None,
-            target: if youth { recruit::Target::Prospect } else { recruit::Target::Squad },
-        };
-        let _ = recruit::assign_days(world, career, scout, focus, brief, Some(90));
     }
 }
 
@@ -708,11 +789,22 @@ pub fn after_fixture(world: &World, career: &mut Career, fixture: &super::super:
     let played: Vec<Id> = outcome.players.iter().filter(|l| l.minutes > 0).map(|l| l.id).collect();
     for w in due {
         let Some(p) = world.player(w.player).cloned() else { continue };
+        let eff_watcher = match w.watcher {
+            Watcher::Scout { id } if !world.staff.iter().any(|s| s.id == id && s.club_id == Some(career.club_id)) => {
+                if let Some(x) = career.scouting.watches.iter_mut().find(|x| x.player == w.player && x.fixture == w.fixture && !x.done) {
+                    x.done = true;
+                    x.outcome = "The scout left the club before the match.".into();
+                }
+                continue;
+            }
+            Watcher::Together { id } if !world.staff.iter().any(|s| s.id == id && s.club_id == Some(career.club_id)) => Watcher::Me,
+            other => other,
+        };
         let line = outcome.players.iter().find(|l| l.id == w.player);
         let text = if !played.contains(&w.player) {
             "He did not play, so there was nothing to see.".to_string()
         } else {
-            let (gain, scout) = match w.watcher {
+            let (gain, scout) = match eff_watcher {
                 Watcher::Me => (deep::WATCH_ME(), None),
                 Watcher::Scout { id } => (deep::WATCH_SCOUT(), Some(id)),
                 Watcher::Together { id } => (deep::WATCH_SCOUT() + deep::WATCH_TOGETHER(), Some(id)),
@@ -725,7 +817,7 @@ pub fn after_fixture(world: &World, career: &mut Career, fixture: &super::super:
             };
             let by = world.staff.iter().find(|s| Some(s.id) == scout).map(|s| (s.id, s.person.full_name()));
             recruit::put_report(career, p.id, by, None);
-            if matches!(w.watcher, Watcher::Together { .. }) {
+            if matches!(eff_watcher, Watcher::Together { .. }) {
                 // Talking it through at the ground: his form and mood show.
                 crate::career::pds::reveal(career, p.id, "seen in person with your scout", false);
             }
@@ -736,12 +828,12 @@ pub fn after_fixture(world: &World, career: &mut Career, fixture: &super::super:
             x.done = true;
             x.outcome = text.clone();
         }
-        let from = match w.watcher {
+        let from = match eff_watcher {
             Watcher::Me => "Scouting diary".to_string(),
             Watcher::Scout { id } | Watcher::Together { id } => world.staff.iter().find(|s| s.id == id).map(|s| s.person.full_name()).unwrap_or_default(),
         };
         let extra =
-            if matches!(w.watcher, Watcher::Together { .. }) { " Talk to your scout from his profile or Contacts to go over what you both saw." } else { "" };
+            if matches!(eff_watcher, Watcher::Together { .. }) { " Talk to your scout from his profile or Contacts to go over what you both saw." } else { "" };
         career.message(&from, &format!("Report from the ground: {}", p.person.full_name()), format!("{text}{extra}"));
     }
     for (aid, scout) in match_jobs {
@@ -883,8 +975,17 @@ pub fn ask_references(world: &mut World, career: &mut Career, player: Id) -> Res
 
 fn references(world: &World, career: &mut Career) {
     let today = career.date;
-    let due: Vec<Id> = career.scouting.checks.iter().filter(|(_, c)| c.references == Some(today)).map(|(id, _)| *id).collect();
+    let due: Vec<Id> = career
+        .scouting
+        .checks
+        .iter()
+        .filter(|(_, c)| !c.references_done && c.references.is_some_and(|d| d <= today))
+        .map(|(id, _)| *id)
+        .collect();
     for id in due {
+        if let Some(c) = career.scouting.checks.get_mut(&id) {
+            c.references_done = true;
+        }
         let Some(p) = world.player(id) else { continue };
         recruit::learn(career, id, 10);
         crate::career::pds::reveal(career, id, "former coaches and teammates", true);
@@ -948,22 +1049,32 @@ fn monthly(world: &mut World, career: &mut Career) {
             }
         });
     }
-    partner_picks(world, career);
-    schools(world, career);
-    // Partnerships renew each season.
+    // Partnerships renew each season (paused if the scouting budget cannot cover them).
     let year = career.season.year;
     let due: Vec<Id> = career.scouting.partners.iter().filter(|p| p.paid != year).map(|p| p.club).collect();
     for club_id in due {
         let price = network::partner_price(world, career);
-        network::spend(world, career, "Partner clubs", price);
-        if let Some(p) = career.scouting.partners.iter_mut().find(|p| p.club == club_id) {
-            p.paid = year;
+        if network::afford(career, price, "Partner clubs").is_ok() {
+            network::spend(world, career, "Partner clubs", price);
+            if let Some(p) = career.scouting.partners.iter_mut().find(|p| p.club == club_id) {
+                p.paid = year;
+            }
+        } else {
+            let cname = world.club(club_id).map(|c| c.name.clone()).unwrap_or_default();
+            career.message(
+                &head_name(world, career),
+                "Partner club paused",
+                format!("The scouting budget cannot cover the {} annual fee for {cname}, so the partnership is paused.", super::market::money(price)),
+            );
         }
     }
+    partner_picks(world, career);
+    schools(world, career);
 }
 
 fn partner_picks(world: &World, career: &mut Career) {
-    let partners: Vec<Id> = career.scouting.partners.iter().map(|p| p.club).collect();
+    let year = career.season.year;
+    let partners: Vec<Id> = career.scouting.partners.iter().filter(|p| p.paid == year).map(|p| p.club).collect();
     for club_id in partners {
         let mut kids: Vec<&Player> = world.squad(club_id).filter(|p| world.age(&p.person) <= 21).collect();
         kids.sort_by_key(|p| (std::cmp::Reverse(p.hidden.potential), p.id));
@@ -993,7 +1104,21 @@ fn schools(world: &mut World, career: &mut Career) {
         return;
     }
     let cost = network::school_price(world, career, level);
+    if network::afford(career, cost, "Schools network").is_err() {
+        career.message(
+            &head_name(world, career),
+            "Schools network paused",
+            format!("The scouting budget has run out ({} needed), so the schools network is paused this month.", super::market::money(cost)),
+        );
+        return;
+    }
     network::spend(world, career, "Schools network", cost);
+    let year = career.season.year;
+    if career.scouting.schools.paid_year != year {
+        career.scouting.schools.paid_year = year;
+        career.scouting.schools.season_points = 0;
+    }
+    career.scouting.schools.season_points = career.scouting.schools.season_points.saturating_add(u16::from(level));
     let today = career.date;
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("schools-{today}")));
     if !rng.chance(0.2 * f64::from(level)) {
@@ -1027,18 +1152,34 @@ fn schools(world: &mut World, career: &mut Career) {
     career.message("Schools network", "A local find", line);
 }
 
-/// At intake: schools finds who are due take the places of new youngsters
-/// (keeping the find's name and position).
-pub(crate) fn intake_names(world: &mut World, career: &mut Career, year: i32, ids: &[Id]) {
+/// Positions of schools finds due at `year`'s intake, so `academy` rolls their
+/// attributes and ability for the right position from the start.
+pub(crate) fn due_school_positions(career: &Career, year: i32) -> Vec<Position> {
+    career
+        .scouting
+        .schools
+        .finds
+        .iter()
+        .filter(|f| f.joined.is_none() && f.ready_for <= year)
+        .map(|f| f.position)
+        .collect()
+}
+
+/// At intake: schools finds who are due take the places of new domestic
+/// youngsters (keeping the find's name and promise lift, with position already
+/// rolled cleanly before attributes were generated).
+pub(crate) fn intake_names(world: &mut World, career: &mut Career, year: i32, domestic_ids: &[Id], club_rep: u8) {
     let due: Vec<usize> = career.scouting.schools.finds.iter().enumerate().filter(|(_, f)| f.joined.is_none() && f.ready_for <= year).map(|(i, _)| i).collect();
-    for (slot, i) in due.into_iter().zip(ids.iter()) {
+    for (slot, i) in due.into_iter().zip(domestic_ids.iter()) {
         let f = career.scouting.schools.finds[slot].clone();
         if let Some(p) = world.players.iter_mut().find(|p| p.id == *i) {
             let mut parts = f.name.splitn(2, ' ');
             p.person.first_name = parts.next().unwrap_or_default().to_string();
             p.person.last_name = parts.next().unwrap_or_default().to_string();
-            p.position = f.position;
-            p.hidden.potential = p.hidden.potential.saturating_add(f.promise).min(99);
+            let raw_pot = f64::from(p.hidden.potential) + f64::from(f.promise);
+            p.hidden.potential = crate::worldgen::players::compress_potential(p.ability, raw_pot);
+            let age = p.person.birth_date.age_on(career.date);
+            p.value = crate::worldgen::market_value_with_rep(p, age, Some(club_rep));
         }
         career.scouting.schools.finds[slot].joined = Some(*i);
     }

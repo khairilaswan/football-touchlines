@@ -179,7 +179,7 @@ impl Duty {
         match self {
             Duty::TeamSelection => "Chooses the starting eleven and bench for each match from fitness and form, using your formation and roles.",
             Duty::Training => "Plans the weekly first-team training schedule, session intensity, and matchday microcycle and recovery rules around fixtures: fitness in preseason, recovery in busy weeks, shape work after a change of formation.",
-            Duty::Scouting => "Gives every idle scout an assignment aimed at the squad's weakest position, within the transfer budget.",
+            Duty::Scouting => "Gives every idle scout an assignment aimed at the squad's weakest position (within the transfer budget and scouting philosophy) and shortlists top finds at the weekly meeting.",
             Duty::IncomingBids => {
                 "Accepts, rejects or counters bids from other clubs by your guardrails. Key players can be kept off the table."
             }
@@ -854,6 +854,21 @@ pub fn ensure(world: &World, career: &mut Career) {
             career.duties.assigned.get_mut(&Duty::TeamSelection).unwrap().holder = holder;
         }
     }
+    // Legacy save migration: fold the old `scouting.delegate` flag into
+    // `Duty::Scouting` as the single source of truth, then clear the old flag.
+    if career.scouting.delegate {
+        if sets(career, Duty::Scouting) && !delegated(career, Duty::Scouting) {
+            if let Some(picked) = best_scouting_holder(world, career) {
+                let entry = career.duties.assigned.entry(Duty::Scouting).or_insert(Assignment {
+                    holder: picked,
+                    mode: Mode::Tell,
+                    limits: Default::default(),
+                });
+                entry.holder = picked;
+            }
+        }
+        career.scouting.delegate = false;
+    }
 }
 
 pub fn holder(career: &Career, duty: Duty) -> Holder {
@@ -864,6 +879,56 @@ pub fn holder(career: &Career, duty: Duty) -> Holder {
 /// player, and not by another seat).
 pub fn delegated(career: &Career, duty: Duty) -> bool {
     sets(career, duty) && holder(career, duty) != Holder::Me
+}
+
+fn best_scouting_holder(world: &World, career: &Career) -> Option<Holder> {
+    let eligible = candidates(world, career, Duty::Scouting);
+    if let Some((id, _)) = super::scouting::head(world, career) {
+        let preferred = Holder::Staff { id };
+        if eligible.contains(&preferred) {
+            return Some(preferred);
+        }
+    }
+    let mut best_staff: Option<(u8, Holder)> = None;
+    for h in eligible {
+        if let Holder::Staff { .. } = h {
+            let score = competence(world, career, Duty::Scouting, h).unwrap_or(1);
+            if best_staff.map(|(s, _)| score > s).unwrap_or(true) {
+                best_staff = Some((score, h));
+            }
+        }
+    }
+    best_staff.map(|(_, h)| h)
+}
+
+/// Toggles delegation of `Duty::Scouting` between the user and the head of
+/// recruitment (or best eligible staff member).
+pub fn set_scouting_delegate(world: &World, career: &mut Career, on: bool) -> Result<(), String> {
+    ensure(world, career);
+    if !sets(career, Duty::Scouting) {
+        return Err("Your role does not control scouting responsibilities.".into());
+    }
+    career.scouting.delegate = false;
+    if on {
+        let Some(picked) = best_scouting_holder(world, career) else {
+            return Err("No eligible scouting staff available to take over scouting.".into());
+        };
+        let entry = career.duties.assigned.entry(Duty::Scouting).or_insert(Assignment {
+            holder: picked,
+            mode: Mode::Tell,
+            limits: Default::default(),
+        });
+        entry.holder = picked;
+        entry.mode = Mode::Tell;
+    } else {
+        let entry = career.duties.assigned.entry(Duty::Scouting).or_insert(Assignment {
+            holder: Holder::Me,
+            mode: Mode::default(),
+            limits: Default::default(),
+        });
+        entry.holder = Holder::Me;
+    }
+    Ok(())
 }
 
 /// Returns whether mentoring is currently delegated to staff and the assigned staff label.
@@ -1821,23 +1886,24 @@ fn scouting(world: &mut World, career: &mut Career) {
     let club = career.club_id;
     let busy: Vec<Id> = career.recruit.assignments.iter().map(|a| a.scout_id).collect();
     let idle: Vec<(Id, String)> =
-        world.club_staff(club).filter(|s| s.role.base() == StaffRole::Scout && !busy.contains(&s.id)).map(|s| (s.id, s.person.full_name())).collect();
+        world.club_staff(club).filter(|s| super::scouting::people::is_scout(s) && !busy.contains(&s.id)).map(|s| (s.id, s.person.full_name())).collect();
     if idle.is_empty() {
         return;
     }
     let position = market::squad_need(world, club);
     let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0);
     let comp = world.club(club).map(|c| c.competition_id);
-    let target = career.duties.rules.scout_target;
+    let youth = career.scouting.philosophy == super::scouting::Philosophy::Youth;
+    let target = if youth { super::recruit::Target::Prospect } else { career.duties.rules.scout_target };
     let who = holder_name(world, career, holder(career, Duty::Scouting));
     for (i, (scout, name)) in idle.into_iter().enumerate() {
         let focus = match (i, comp) {
-            (0, Some(id)) => Focus::Competition { id },
+            (0, Some(id)) if !youth => Focus::Competition { id },
+            (0, _) | (2, _) => Focus::Youth,
             (1, _) => Focus::FreeAgents,
-            (2, _) => Focus::Youth,
             _ => Focus::Everywhere,
         };
-        let brief = Brief { position, min_age: None, max_age: None, max_value: (budget > 0).then_some(budget), max_wage: None, target };
+        let brief = Brief { position, min_age: None, max_age: youth.then_some(21), max_value: (budget > 0).then_some(budget), max_wage: None, target };
         let pos = position.map(|p| format!("someone to play {}", super::training::pos_name(p))).unwrap_or_else(|| "players in any position".into());
         let where_ = match &focus {
             Focus::Competition { id } => world.competition(*id).map(|c| c.name.clone()).unwrap_or_default(),

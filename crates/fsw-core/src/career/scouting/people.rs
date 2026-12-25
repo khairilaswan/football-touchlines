@@ -103,9 +103,10 @@ pub struct Profile {
     pub quality: u8,
 }
 
-/// Staff who scout for the club.
+/// Staff who scout for the club (excludes LoanManager, whose base role is
+/// Scout only for department grouping).
 pub fn is_scout(s: &Staff) -> bool {
-    matches!(s.role.base(), StaffRole::Scout) || matches!(s.role, StaffRole::ChiefScout | StaffRole::RecruitmentAnalyst)
+    matches!(s.role, StaffRole::Scout | StaffRole::ChiefScout | StaffRole::RecruitmentAnalyst)
 }
 
 /// The scout's blind spot, if he has one. Fixed for each person.

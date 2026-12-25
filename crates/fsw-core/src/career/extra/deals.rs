@@ -742,7 +742,7 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
             }
             let id = pages::arg_id(args, "player")?;
             if !career.market.shortlist.contains(&id) {
-                market::toggle_shortlist(career, id);
+                market::toggle_shortlist(world, career, id)?;
             }
             Ok("Added to your shortlist.".into())
         }

@@ -682,6 +682,7 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     if career.extra.fairplay.strikes > 0 {
         career.extra.fairplay.ai_strikes.insert(old_club, career.extra.fairplay.strikes);
     }
+    crate::career::scouting::network::flush_spend(world, career);
     career.club_id = club;
     career.seat.manager = true;
     career.sacked = false;
@@ -692,6 +693,7 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     career.academy = Default::default();
     career.board = Default::default();
     career.recruit = Default::default();
+    career.scouting = Default::default();
     // Keep `populated` and `auto_renew` across club switches; only clear failed renewal rounds.
     career.staffing.rounds.clear();
     career.agenda = Default::default();
@@ -699,6 +701,8 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     career.diary = Default::default();
     career.last_match = None;
     career.market.shortlist.clear();
+    career.market.shortlists.clear();
+    career.market.scouting.clear();
     career.market.listed.clear();
     career.talk.promises.clear();
     career.talk.press_due = None;
@@ -723,6 +727,7 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     crate::career::duties::ensure(world, career);
     crate::career::dynamics::ensure(world, career);
     crate::career::academy::ensure(world, career);
+    crate::career::scouting::network::ensure(world, career);
     crate::career::facilities::switch_club(world, career);
     crate::career::commercial::switch_club(world, career, pack);
     crate::career::board::new_season(world, career);

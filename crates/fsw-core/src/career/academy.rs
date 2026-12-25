@@ -669,12 +669,19 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
         }
         // The schools network adds youngsters to the career club's intake.
         let (extra, school_lift) = if club == user { super::scouting::network::school_bonus(career) } else { (0, 0) };
+        let school_positions = if club == user { super::scouting::work::due_school_positions(career, year) } else { Vec::new() };
         let count = (count + extra).clamp(2, 8);
         let mut ids = Vec::new();
         let first_new = next_id;
         let mut intake_gks = 0usize;
-        for _ in 0..count {
-            let pos = if intake_gks >= 1 { random_outfield_position(&mut rng) } else { random_position(&mut rng) };
+        for slot in 0..count as usize {
+            let pos = if let Some(&school_pos) = school_positions.get(slot) {
+                school_pos
+            } else if intake_gks >= 1 {
+                random_outfield_position(&mut rng)
+            } else {
+                random_position(&mut rng)
+            };
             if pos == Position::GK {
                 intake_gks += 1;
             }
@@ -690,6 +697,7 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
             world.players.push(p);
             next_id += 1;
         }
+        let domestic_ids = ids.clone();
         // Named like the club's nation when it has a name pool (satellite
         // prospects below keep their own nation's names).
         crate::tidy::localise_new_people(world, first_new, Id::MAX);
@@ -727,7 +735,7 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
             }
         }
         if club == user {
-            super::scouting::work::intake_names(world, career, year, &ids);
+            super::scouting::work::intake_names(world, career, year, &domestic_ids, club_rep);
             mine = ids;
         }
     }

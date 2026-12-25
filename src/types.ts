@@ -3175,6 +3175,7 @@ export interface PlayerProfile {
   own: boolean;
   scout_ready?: string | null;
   has_scout_report?: boolean;
+  shortlisted?: boolean;
   training_deltas?: Record<string, number>;
   youth_caps?: number;
   awards_won?: number;

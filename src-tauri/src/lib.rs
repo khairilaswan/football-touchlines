@@ -31,6 +31,7 @@ mod save_delete;
 mod saved_matches;
 mod saves;
 mod scouting;
+mod shortlist;
 mod stadiums;
 mod staffing;
 mod statlab;
@@ -895,10 +896,7 @@ fn scout_player(state: State<AppState>, player_id: Id) -> Result<String, String>
 
 #[tauri::command(async)]
 fn toggle_shortlist(state: State<AppState>, player_id: Id) -> Result<(), String> {
-    with_career(&state, |_, c, _| {
-        market::toggle_shortlist(c, player_id);
-        Ok(())
-    })
+    with_career(&state, |w, c, _| market::toggle_shortlist(w, c, player_id).map(|_| ()))
 }
 
 #[tauri::command(async)]
@@ -1620,6 +1618,7 @@ pub fn run() {
             scouting::scouting_references,
             scouting::scouting_second_look,
             scouting::scouting_trust,
+            scouting::scouting_decoy_candidates,
             scouting::scouting_decoy,
             ai::talk_suggest_replies,
             deadline_day_view,
@@ -1646,7 +1645,16 @@ pub fn run() {
             perf::perf_snapshot,
             perf::perf_reset,
             stadiums::resolve_stadium_asset,
-            stadiums::list_stadium_packs
+            stadiums::list_stadium_packs,
+            shortlist::shortlist_view,
+            shortlist::shortlist_create_list,
+            shortlist::shortlist_rename_list,
+            shortlist::shortlist_delete_list,
+            shortlist::shortlist_update_entry,
+            shortlist::shortlist_bulk_remove,
+            shortlist::shortlist_bulk_list,
+            shortlist::shortlist_bulk_priority,
+            shortlist::shortlist_bulk_scout
         ])
         .register_uri_scheme_protocol("studio", |ctx, req| studio::handle_protocol(ctx.app_handle(), req.uri().path()))
         .setup(|app| {
