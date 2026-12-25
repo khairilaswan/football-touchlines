@@ -226,9 +226,12 @@ pub struct Ledger {
     /// Club facilities: building work, repairs and running costs.
     #[serde(default)]
     pub facilities: i64,
-    /// Bank loan repayments.
+    /// Loan interest, early-repayment fees and overdraft interest (operating finance costs).
     #[serde(default)]
     pub loans: i64,
+    /// Bank loan and debt principal repayments (cash flow only; excluded from operating loss and tax).
+    #[serde(default)]
+    pub loan_principal: i64,
     /// Scouts' travel, data packs, trials, partner clubs and the schools network.
     #[serde(default)]
     pub scouting: i64,
@@ -1482,19 +1485,42 @@ fn record_attendance(world: &mut World, career: &Career) {
 }
 
 /// Bank loan repayments on the first of the month.
-fn repay_loans(world: &mut World, career: &mut Career) {
+/// Splits interest (operating finance cost, counted in FFP and tax) from
+/// principal repayment (cash flow only), and enforces positive amortization so
+/// malformed database loans with `monthly_repayment <= interest` always pay down.
+pub(crate) fn repay_loans(world: &mut World, career: &mut Career) {
+    let today = career.date;
     for club in world.clubs.iter_mut().filter(|c| !c.finances.loans.is_empty()) {
-        let mut paid = 0;
+        let mut paid_interest = 0;
+        let mut paid_principal = 0;
         for loan in club.finances.loans.iter_mut().filter(|l| l.remaining > 0) {
-            let interest = (loan.remaining as f64 * f64::from(loan.interest_pct) / 1200.0).round() as i64;
-            let pay = loan.monthly_repayment.max(0).min(loan.remaining + interest);
-            loan.remaining = (loan.remaining + interest - pay).max(0);
-            paid += pay;
+            let interest = (loan.remaining as f64 * f64::from(loan.interest_pct.max(0.0)) / 1200.0).round() as i64;
+            let scheduled = if loan.monthly_repayment <= interest {
+                // Guard against negative or zero amortization on imported loans:
+                // retire principal linearly by `loan.ends` (or over 12 months if past due).
+                let days_left = today.days_until(loan.ends);
+                let min_principal = if days_left > 0 {
+                    let months = (days_left / 30).clamp(1, 360);
+                    (loan.remaining / months).max(1)
+                } else {
+                    (loan.borrowed.max(loan.remaining) / 12).max(1)
+                };
+                interest + min_principal
+            } else {
+                loan.monthly_repayment
+            };
+            let pay = scheduled.max(0).min(loan.remaining + interest);
+            let interest_part = interest.min(pay);
+            let principal_part = (pay - interest_part).min(loan.remaining);
+            loan.remaining = (loan.remaining - principal_part).max(0);
+            paid_interest += interest_part;
+            paid_principal += principal_part;
         }
         club.finances.loans.retain(|l| l.remaining > 0);
-        club.finances.balance -= paid;
+        club.finances.balance -= paid_interest + paid_principal;
         if let Some(cs) = career.clubs.get_mut(&club.id) {
-            cs.ledger.loans += paid;
+            cs.ledger.loans += paid_interest;
+            cs.ledger.loan_principal += paid_principal;
         }
     }
 }
@@ -2503,8 +2529,9 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
             let vacant_managers: Vec<Id> = career.extra.jobs.openings.iter().map(|o| o.club).collect();
             crate::worldgen::top_up_staff_with_vacancies(pack, world, world.meta.seed, Some(career.club_id), &vacant_managers);
             season_end::monthly_free_agents(world, career);
-            extra::finance::owners_back_clubs(world, career);
             repay_loans(world, career);
+            extra::finance::owners_back_clubs(world, career);
+            extra::finance::monthly(world, career);
             monthly_board(world, career);
             chronicle::fan_mood(world, career);
             chronicle::track_attributes(world, career);
@@ -2518,10 +2545,11 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     if career.date == career.season.rollover {
         let year = career.season.year;
         span("season_end", || {
+            let settled = season_end::settle_prizes_and_bonuses(world, career);
             extra::season_end(world, career);
             archive::season_end(career);
             board::grade_season(world, career);
-            season_end::rollover(world, career, pack);
+            season_end::rollover(world, career, pack, settled);
             // Next season's points deductions start to count only now that
             // this season's final tables are settled.
             extra::fairplay::start_new_season(career);

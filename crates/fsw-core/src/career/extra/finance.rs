@@ -209,6 +209,9 @@ pub fn after_fixture(world: &mut World, career: &mut Career, f: &Fixture, o: &Ma
 /// Merit payments by final position from what is left of the held-back
 /// television money, league by league. Called on the season's last day.
 pub fn season_end(world: &mut World, career: &mut Career) {
+    if career.extra.finance.held.is_empty() {
+        return;
+    }
     let leagues: Vec<Id> = career.season.leagues.keys().copied().collect();
     let me = career.club_id;
     for comp in leagues {
@@ -592,7 +595,8 @@ pub fn page(world: &World, career: &Career) -> Page {
                     bar("Fees and bonuses", l.fees_and_bonuses as f64, market::money(l.fees_and_bonuses)),
                     bar("Academy", l.academy as f64, market::money(l.academy)),
                     bar("Facilities", l.facilities as f64, market::money(l.facilities)),
-                    bar("Loans and interest", l.loans as f64, market::money(l.loans)),
+                    bar("Loan interest and fees", l.loans as f64, market::money(l.loans)),
+                    bar("Debt principal repaid", l.loan_principal as f64, market::money(l.loan_principal)),
                     bar("Scouting", l.scouting as f64, market::money(l.scouting)),
                     bar("Tax", l.tax as f64, market::money(l.tax)),
                 ]
@@ -862,7 +866,8 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
             c.finances.balance -= ln.remaining + fee;
             c.finances.loans.remove(i);
             if let Some(cs) = career.clubs.get_mut(&club) {
-                cs.ledger.loans += ln.remaining + fee;
+                cs.ledger.loans += fee;
+                cs.ledger.loan_principal += ln.remaining;
             }
             Ok(format!("The loan from {} is paid off ({} with the fee).", ln.lender, market::money(ln.remaining + fee)))
         }
@@ -876,7 +881,7 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
             c.finances.balance -= amount;
             c.finances.debt -= amount;
             if let Some(cs) = career.clubs.get_mut(&club) {
-                cs.ledger.loans += amount;
+                cs.ledger.loan_principal += amount;
             }
             Ok(format!("{} of the club's debt is paid.", market::money(amount)))
         }

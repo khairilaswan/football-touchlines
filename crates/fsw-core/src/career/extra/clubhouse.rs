@@ -273,6 +273,32 @@ fn projection(world: &World, career: &Career) -> Projection {
     let home_left = career.season.fixtures.iter().filter(|f| f.home == club && f.result.is_none() && f.kind != FixtureKind::Friendly).count() as i64;
     let weekly = |v: i64| v + v * weeks_left / weeks_done;
     let gate = if home_played > 0 { l.gate + l.gate / home_played * home_left } else { l.gate };
+    let months_left = (career.date.days_until(career.season.rollover) / 30).max(0);
+    let future_principal: i64 = world
+        .club(club)
+        .map(|c| {
+            c.finances
+                .loans
+                .iter()
+                .filter(|ln| ln.remaining > 0)
+                .map(|ln| {
+                    let monthly_interest = (ln.remaining as f64 * f64::from(ln.interest_pct.max(0.0)) / 1200.0).round() as i64;
+                    let monthly_principal = if ln.monthly_repayment <= monthly_interest {
+                        let days_left = career.date.days_until(ln.ends);
+                        if days_left > 0 {
+                            let months = (days_left / 30).clamp(1, 360);
+                            (ln.remaining / months).max(1)
+                        } else {
+                            (ln.borrowed.max(ln.remaining) / 12).max(1)
+                        }
+                    } else {
+                        ln.monthly_repayment - monthly_interest
+                    };
+                    (monthly_principal * months_left).min(ln.remaining)
+                })
+                .sum()
+        })
+        .unwrap_or(0);
     let rows = vec![
         ("Gate", l.gate, gate),
         ("Television", l.tv, weekly(l.tv)),
@@ -289,7 +315,8 @@ fn projection(world: &World, career: &Career) -> Projection {
         ("Academy", -l.academy, -weekly(l.academy)),
         ("Scouting", -l.scouting, -weekly(l.scouting)),
         ("Facilities", -l.facilities, -weekly(l.facilities)),
-        ("Loan repayments", -l.loans, -weekly(l.loans)),
+        ("Loan interest and fees", -l.loans, -weekly(l.loans)),
+        ("Loan principal repaid", -l.loan_principal, -(l.loan_principal + future_principal)),
         ("Tax", -l.tax, -l.tax),
     ];
     let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
@@ -602,6 +629,9 @@ pub fn link(world: &mut World, career: &mut Career, other: Id) -> Result<String,
     }
     if let Some(cs) = career.clubs.get_mut(&club) {
         cs.ledger.fees_and_bonuses += yearly;
+    }
+    if let Some(cs) = career.clubs.get_mut(&other) {
+        cs.ledger.commercial += yearly;
     }
     career.extra.clubhouse.affiliates.push(Affiliate { club: other, since: today, yearly });
     let name = world.club(other).map(|c| c.name.clone()).unwrap_or_default();
@@ -1764,34 +1794,11 @@ fn capital(s: &str) -> String {
     }
 }
 
-/// The season's end: the vision is judged and the naming deals move on a year.
+/// The season's end: resolve probation and archive inactive user naming.
+/// Next season's naming-rights installments and affiliate fees run in
+/// [`new_season`] once the new season's ledgers have been reset.
 pub fn season_end(world: &mut World, career: &mut Career) {
     archive_user_naming_if_inactive(career);
-    let year = career.season.year;
-    let user_active = (career.seat.at_club() && !career.sacked).then_some(career.club_id);
-
-    // AI stadium naming-rights contracts: pay next year's fee, or revert the ground's name.
-    let ai_entries: Vec<(Id, Naming)> = career.extra.clubhouse.ai_naming.iter().map(|(&c, n)| (c, n.clone())).collect();
-    for (ai_club, n) in ai_entries {
-        if Some(ai_club) == user_active {
-            continue;
-        }
-        if year + 1 >= n.until {
-            let sid = world.club(ai_club).map(|c| c.stadium_id).unwrap_or(0);
-            if let Some(s) = world.stadiums.iter_mut().find(|s| s.id == sid) {
-                s.name = n.old_name.clone();
-            }
-            career.extra.clubhouse.ai_naming.remove(&ai_club);
-        } else {
-            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == ai_club) {
-                c.finances.balance += n.yearly;
-            }
-            if let Some(cs) = career.clubs.get_mut(&ai_club) {
-                cs.ledger.sponsorship += n.yearly;
-            }
-        }
-    }
-
     if !career.seat.at_club() {
         return;
     }
@@ -1808,9 +1815,45 @@ pub fn season_end(world: &mut World, career: &mut Career) {
             }
         }
     }
-    // Naming rights: next year's payment, or the name comes back.
+}
+
+/// Start of the new season (after ledgers are cleared and `career.season.year`
+/// has advanced): pay the new season's stadium naming-rights installments (or
+/// revert expired grounds) and renew affiliate fees into the new season's books.
+pub fn new_season(world: &mut World, career: &mut Career) {
+    archive_user_naming_if_inactive(career);
+    let year = career.season.year;
+    let user_active = (career.seat.at_club() && !career.sacked).then_some(career.club_id);
+
+    // AI stadium naming-rights contracts: pay this season's fee, or revert the ground's name.
+    let ai_entries: Vec<(Id, Naming)> = career.extra.clubhouse.ai_naming.iter().map(|(&c, n)| (c, n.clone())).collect();
+    for (ai_club, n) in ai_entries {
+        if Some(ai_club) == user_active {
+            continue;
+        }
+        if year >= n.until {
+            let sid = world.club(ai_club).map(|c| c.stadium_id).unwrap_or(0);
+            if let Some(s) = world.stadiums.iter_mut().find(|s| s.id == sid) {
+                s.name = n.old_name.clone();
+            }
+            career.extra.clubhouse.ai_naming.remove(&ai_club);
+        } else {
+            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == ai_club) {
+                c.finances.balance += n.yearly;
+            }
+            if let Some(cs) = career.clubs.get_mut(&ai_club) {
+                cs.ledger.sponsorship += n.yearly;
+            }
+        }
+    }
+
+    if !career.seat.at_club() || career.sacked {
+        return;
+    }
+    let club = career.club_id;
+    // Naming rights: this season's payment, or the name comes back.
     if let Some(n) = career.extra.clubhouse.naming.clone() {
-        if year + 1 >= n.until {
+        if year >= n.until {
             let sid = world.club(club).map(|c| c.stadium_id).unwrap_or(0);
             if let Some(s) = world.stadiums.iter_mut().find(|s| s.id == sid) {
                 s.name = n.old_name.clone();
@@ -1844,6 +1887,12 @@ pub fn season_end(world: &mut World, career: &mut Career) {
         }
         if let Some(c) = world.clubs.iter_mut().find(|c| c.id == a.club) {
             c.finances.balance += a.yearly;
+        }
+        if let Some(cs) = career.clubs.get_mut(&club) {
+            cs.ledger.fees_and_bonuses += a.yearly;
+        }
+        if let Some(cs) = career.clubs.get_mut(&a.club) {
+            cs.ledger.commercial += a.yearly;
         }
     }
 }
