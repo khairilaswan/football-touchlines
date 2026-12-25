@@ -115,16 +115,10 @@ fn weekly_full(world: &World, club: Id) -> i64 {
     crate::career::economy::tv_weekly(world, c.competition_id)
 }
 
-/// Whether a league match is one of the matchday's live television picks.
-pub fn televised(world: &World, career: &Career, f: &Fixture) -> bool {
-    if f.kind != FixtureKind::League {
-        return false;
-    }
-    let rep = |id: Id| world.club(id).map(|c| u32::from(c.reputation)).unwrap_or(0);
-    let mut day: Vec<&Fixture> =
-        career.season.fixtures.iter().filter(|x| x.kind == FixtureKind::League && x.competition_id == f.competition_id && x.date == f.date).collect();
-    day.sort_by(|a, b| (rep(b.home) + rep(b.away)).cmp(&(rep(a.home) + rep(a.away))).then(a.id.cmp(&b.id)));
-    day.iter().take(TV_PICKS()).any(|x| x.id == f.id)
+/// Whether a league match is one of the round's live television picks
+/// (set by `tv::pick()`).
+pub fn televised(_world: &World, _career: &Career, f: &Fixture) -> bool {
+    f.kind == FixtureKind::League && f.televised
 }
 
 /// European prize money for a club (also counted on the career club's
@@ -427,7 +421,15 @@ fn season_revenue(world: &World, career: &Career, club: Id) -> i64 {
     let start = Date::new(career.season.year, 7, 1);
     let weeks = (start.days_until(career.date) / 7).clamp(4, 52);
     let so_far = fairplay::revenue(&l);
-    let last = career.history.last().map(|h| fairplay::revenue(&h.ledger)).unwrap_or(0);
+    let last = career
+        .extra
+        .fairplay
+        .rolling
+        .get(&club)
+        .and_then(|v| v.last())
+        .map(|s| s.revenue)
+        .or_else(|| career.history.last().filter(|h| h.user_club == club).map(|h| fairplay::revenue(&h.ledger)))
+        .unwrap_or(0);
     let projected = so_far * 52 / weeks;
     // Early in a first season there is little to go on: estimate a year from
     // the central TV money, commercial income and what the club pays out.
@@ -630,11 +632,18 @@ pub fn page(world: &World, career: &Career) -> Page {
         .take(10)
         .map(|f| {
             let tv = televised(world, career, f);
+            let label = if f.kickoff == 0 {
+                "TBC"
+            } else if tv {
+                "Live on television"
+            } else {
+                "-"
+            };
             row(vec![
                 cell(crate::talk::day_text(f.date)),
                 ccell(world, if f.home == club { f.away } else { f.home }),
                 cell(if f.home == club { "Home" } else { "Away" }),
-                cell(if tv { "Live on television" } else { "-" }).tone(if tv { "good" } else { "" }),
+                cell(label).tone(if tv { "good" } else { "" }),
             ])
         })
         .collect();

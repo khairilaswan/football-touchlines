@@ -7446,6 +7446,7 @@ mod tests {
             leg: 0,
             venue: None,
             kickoff: 15 * 60,
+            televised: false,
         });
         career.talk.press_due = Some(fid);
         ensure_post_match_press(&world, &mut career, fid, 17 * 60);
