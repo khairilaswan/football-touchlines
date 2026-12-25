@@ -862,6 +862,7 @@ fn add_fixture(career: &mut Career, comp: Id, round: u16, name: String, date: Da
         venue,
         // European nights.
         kickoff: 20 * 60,
+        televised: false,
     });
     career.next_fixture_id += 1;
 }

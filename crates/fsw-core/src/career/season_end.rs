@@ -434,6 +434,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack, sett
         cup_winners: cup_winners.clone(),
         promoted: promoted.clone(),
         relegated: relegated.clone(),
+        user_club: if career.seat.at_club() && !career.sacked { user } else { 0 },
         user_competition: old_user_comp,
         user_position,
         ledger: career.clubs.get(&user).map(|c| c.ledger.clone()).unwrap_or_default(),

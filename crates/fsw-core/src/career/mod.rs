@@ -552,6 +552,9 @@ pub struct SeasonRecord {
     pub cup_winners: Vec<(Id, Id)>,
     pub promoted: Vec<Id>,
     pub relegated: Vec<Id>,
+    /// The club the player was managing/owning when this season closed (0 on legacy saves or when out of work).
+    #[serde(default)]
+    pub user_club: Id,
     pub user_competition: Id,
     pub user_position: u8,
     /// The player's club accounts for the season.
@@ -1162,6 +1165,7 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
             leg: 0,
             venue: None,
             kickoff: 0,
+            televised: false,
         });
         next_id += 1;
     }
@@ -2836,6 +2840,7 @@ fn push_fixture(career: &mut Career, comp: Id, kind: FixtureKind, round: u16, na
         leg: 0,
         venue: None,
         kickoff: 0,
+        televised: false,
     });
     career.next_fixture_id += 1;
 }

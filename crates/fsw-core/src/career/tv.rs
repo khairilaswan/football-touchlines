@@ -271,21 +271,7 @@ pub fn pick(world: &World, career: &mut Career) -> Vec<(u32, Date)> {
         let prof = profile(nation, comp.tier.unwrap_or(1));
         let base = career.season.fixtures[idx[0]].date;
         let mut rng = Rng::new(career.seed).fork(&format!("tv-{}-{}-{round}", career.season.year, comp.key));
-        // Final day: everyone at once.
-        if Some(&round) == last_round.get(&comp_id) {
-            for &i in &idx {
-                let f = &mut career.season.fixtures[i];
-                let old = f.date;
-                f.date = base.add_days(prof.last.0);
-                f.kickoff = prof.last.1;
-                if (f.home == user || f.away == user) && f.date != old {
-                    moved.push((f.id, old));
-                }
-            }
-            continue;
-        }
-        let midweek = base.weekday() < 5;
-        let (picks, main) = if midweek { (prof.midweek, prof.mid_main) } else { (prof.picks, prof.main) };
+        let tv_quota = super::extra::finance::TV_PICKS();
         // Most attractive games first: both clubs' standing, where they sit
         // in the table, and a little luck so the same clubs are not always
         // on.
@@ -303,6 +289,22 @@ pub fn pick(world: &World, career: &mut Career) -> Vec<(u32, Date)> {
             })
             .collect();
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        // Final day: everyone kicks off at once; the top `tv_quota` games are shown live.
+        if Some(&round) == last_round.get(&comp_id) {
+            for (rank, &(i, _)) in ranked.iter().enumerate() {
+                let f = &mut career.season.fixtures[i];
+                let old = f.date;
+                f.date = base.add_days(prof.last.0);
+                f.kickoff = prof.last.1;
+                f.televised = rank < tv_quota;
+                if (f.home == user || f.away == user) && f.date != old {
+                    moved.push((f.id, old));
+                }
+            }
+            continue;
+        }
+        let midweek = base.weekday() < 5;
+        let (picks, main) = if midweek { (prof.midweek, prof.mid_main) } else { (prof.picks, prof.main) };
         let mut slots: Vec<(i64, u16)> = Vec::new();
         for sl in picks {
             if rng.chance(sl.chance) {
@@ -330,7 +332,12 @@ pub fn pick(world: &World, career: &mut Career) -> Vec<(u32, Date)> {
                 plan.insert(i, slot);
             }
         }
-        for (i, (day, minute)) in plan {
+        // Apply slots in appeal order so at most `tv_quota` matches picked for
+        // broadcast slots earn live television status (even in leagues like
+        // Spain or Italy where every game gets its own staggered kick-off).
+        let mut tv_picked = 0usize;
+        for (k, &(i, _)) in ranked.iter().enumerate() {
+            let (day, minute) = plan[&i];
             let f = &career.season.fixtures[i];
             let mine = f.home == user || f.away == user;
             let (was, new_date) = (f.date, base.add_days(day));
@@ -338,12 +345,18 @@ pub fn pick(world: &World, career: &mut Career) -> Vec<(u32, Date)> {
             // that already has plans in the diary.
             if mine && new_date != was && diary_busy(career, was, new_date) {
                 career.season.fixtures[i].kickoff = default_kickoff(was);
+                career.season.fixtures[i].televised = false;
                 continue;
             }
             let f = &mut career.season.fixtures[i];
             let old = f.date;
             f.date = new_date;
             f.kickoff = minute;
+            let is_tv = taken[k] && tv_picked < tv_quota;
+            f.televised = is_tv;
+            if is_tv {
+                tv_picked += 1;
+            }
             if mine && (new_date != old || minute != default_kickoff(old)) {
                 moved.push((f.id, old));
             }

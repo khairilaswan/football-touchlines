@@ -99,6 +99,9 @@ pub fn reset_club(career: &mut Career) {
     e.loans = Default::default();
     e.fairplay.strikes = 0;
     e.fairplay.embargo_until = None;
+    e.fairplay.warned = 0;
+    e.finance.mine = Default::default();
+    e.finance.past.clear();
     e.matchday = Default::default();
     e.develop = Default::default();
     e.deals = Default::default();

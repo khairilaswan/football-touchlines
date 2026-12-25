@@ -488,6 +488,7 @@ pub fn play_match(world: &mut World, career: &mut Career, watch: bool) -> Result
         leg: f.leg,
         venue: Some(f.venue.clone()),
         kickoff: 0,
+        televised: false,
     };
     Ok(PlayedMatch { visuals: None, fixture, stadium: f.venue.clone(), weather: cond.weather, home, away, outcome, conditions: None })
 }

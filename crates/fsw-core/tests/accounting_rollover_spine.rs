@@ -143,6 +143,7 @@ fn promoted_club_is_judged_by_closing_division_ffp_rules_not_new_division() {
         leg: 0,
         venue: None,
         kickoff: 900,
+        televised: false,
     });
 
     // Give the club wages at ~78% of revenue (passes tier 3's 85% limit, would fail tier 2's 70% limit).

@@ -33,6 +33,7 @@ fn make_fixture(id: u32, comp: Id, kind: FixtureKind, date: fsw_core::model::Dat
         leg: 0,
         venue: None,
         kickoff: 15 * 60,
+        televised: false,
     }
 }
 
