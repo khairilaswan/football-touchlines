@@ -161,13 +161,14 @@ fn coach_week(world: &mut World, career: &mut Career, id: Id) {
     let focus = career.role.staff.training;
     let coaching = staff_of(world, id).map(|s| f64::from(s.attributes.coaching)).unwrap_or(50.0);
     let youth = staff_of(world, id).map(|s| f64::from(s.attributes.youth_development)).unwrap_or(50.0);
+    let badge_bonus = staff_of(world, id).map(|s| f64::from(s.profile.badge.level()) * 0.006).unwrap_or(0.0);
     let club = career.club_id;
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("coach-{}", career.date)));
     let mut gains = 0;
     for p in world.players.iter_mut().filter(|p| p.club_id == Some(club)) {
         let age = p.person.birth_date.age_on(career.date);
         let young = if age <= 21 { 0.06 * youth / 50.0 } else { 0.0 };
-        let p_gain = (0.05 + coaching / 900.0 + young) * if age >= 30 { 0.4 } else { 1.0 };
+        let p_gain = (0.05 + coaching / 900.0 + badge_bonus + young) * if age >= 30 { 0.4 } else { 1.0 };
         if rng.chance(p_gain) && train(p, focus, &mut rng).is_some() {
             gains += 1;
         }
@@ -487,19 +488,24 @@ pub(crate) fn lines(world: &World, career: &Career, _id: Id, job: StaffJob) -> V
     out
 }
 
-pub(crate) fn season_closed(world: &mut World, career: &mut Career, id: Id, job: StaffJob, record: &SeasonRecord) -> Vec<Line> {
+pub fn season_closed(world: &mut World, career: &mut Career, id: Id, job: StaffJob, record: &SeasonRecord) -> Vec<Line> {
     let out = lines(world, career, id, job);
     // Reputation shows in the person's record, which other clubs read.
     let rep = career.role.staff.reputation.round().clamp(1.0, 99.0) as u8;
     if let Some(s) = world.staff.iter_mut().find(|s| s.id == id) {
         s.reputation = rep;
     }
-    // A bigger club may want the person.
+    // A bigger club may want the person (including a bigger Tier 1 club).
     let tier = world.club(career.club_id).map(|c| c.tier).unwrap_or(4);
     let club_rep = world.club(career.club_id).map(|c| c.reputation).unwrap_or(40);
-    if rep > club_rep.saturating_add(5) && tier > 1 {
+    if rep > club_rep.saturating_add(5) {
         let mut rng = Rng::new(career.seed ^ hash_str(&format!("offer-{}", record.year)));
-        let bigger: Vec<Id> = world.clubs.iter().filter(|c| c.tier + 1 == tier || (c.tier == tier && c.reputation > club_rep + 8)).map(|c| c.id).collect();
+        let bigger: Vec<Id> = world
+            .clubs
+            .iter()
+            .filter(|c| c.id != career.club_id && (c.tier + 1 == tier || (c.tier == tier && c.reputation > club_rep + 8)))
+            .map(|c| c.id)
+            .collect();
         if !bigger.is_empty() {
             let to = *rng.pick(&bigger);
             let wage = staff_of(world, id).and_then(|s| s.contract.as_ref()).map(|c| c.wage_weekly).unwrap_or(800) * 13 / 10;
@@ -530,12 +536,12 @@ pub fn accept_offer(world: &mut World, career: &mut Career, id: Id, job: StaffJo
         s.club_id = None;
         s.contract = None;
     }
-    let today = career.date;
+    let expires = super::super::recruit::staff_contract_end(career.date, 2);
     let s = world.staff.iter_mut().find(|s| s.id == id).ok_or("unknown staff")?;
     s.club_id = Some(o.club_id);
     s.contract = Some(crate::model::Contract {
         wage_weekly: o.wage_weekly,
-        expires: Date::new(today.year + 2, 6, 30),
+        expires,
         squad_number: None,
         release_clause: None,
         terms: Default::default(),

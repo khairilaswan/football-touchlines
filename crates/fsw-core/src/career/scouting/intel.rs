@@ -774,10 +774,18 @@ pub fn answer(world: &mut World, career: &mut Career, id: u32, yes: bool) -> Res
         (IntelKind::Poach, false) => {
             let sid = x.from.ok_or("no scout")?;
             let to = x.club.ok_or("no club")?;
+            let expires = super::super::recruit::staff_contract_end(career.date, 2);
             if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid) {
                 s.club_id = Some(to);
+                s.contract = Some(crate::model::Contract {
+                    wage_weekly: x.price,
+                    expires,
+                    squad_number: None,
+                    release_clause: None,
+                    terms: Default::default(),
+                });
             }
-            career.recruit.assignments.retain(|a| a.scout_id != sid);
+            super::super::staffing::on_staff_departed(world, career, sid);
             format!("{} has left to join {}.", x.from_name, world.club(to).map(|c| c.name.clone()).unwrap_or_default())
         }
         _ => return Err("Nothing to answer.".into()),

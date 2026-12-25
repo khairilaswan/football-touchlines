@@ -68,6 +68,9 @@ impl Department {
         if matches!(role, StaffRole::DirectorOfFootball | StaffRole::TechnicalDirector) {
             return Department::Management;
         }
+        if matches!(role, StaffRole::SportsScientist | StaffRole::HeadOfSportsScience) {
+            return Department::Medical;
+        }
         match role.base() {
             StaffRole::Manager | StaffRole::AssistantManager => Department::Management,
             StaffRole::Coach | StaffRole::GoalkeepingCoach | StaffRole::FitnessCoach => Department::Coaching,
@@ -120,11 +123,10 @@ fn own(world: &World, career: &Career, id: Id) -> Result<Staff, String> {
     if s.role == StaffRole::Manager {
         return Err("The manager's job is handled from the Club screen.".into());
     }
+    if !s.role.is_backroom() {
+        return Err("Board directors and national team coaches are not managed here.".into());
+    }
     Ok(s.clone())
-}
-
-fn season_end(today: Date, years: u8) -> Date {
-    Date::new(today.year + i32::from(years.clamp(1, 4)) + i32::from(today.month >= 7), 6, 30)
 }
 
 // ------------------------------------------------------------- contracts
@@ -143,13 +145,7 @@ pub struct Ask {
 pub fn ask(world: &World, career: &Career, s: &Staff) -> Ask {
     let tier = world.club(career.club_id).map(|c| c.tier).unwrap_or(4);
     let base = [40_000.0, 9_000.0, 3_500.0, 1_800.0, 500.0][crate::worldgen::tier_index(tier)];
-    let share = match s.role {
-        StaffRole::Manager => 1.0,
-        StaffRole::AssistantManager => 0.4,
-        StaffRole::Coach | StaffRole::Analyst => 0.25,
-        _ => 0.2,
-    };
-    let going = base * share * (0.6 + f64::from(s.reputation) / 100.0);
+    let going = base * s.role.wage_share() * (0.6 + f64::from(s.reputation) / 100.0) * recruit::badge_wage_mult(s);
     let current = s.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0) as f64;
     let want = if current > 0.0 { going.clamp(current * 1.05, current * 1.3) } else { going };
     let wage = ((want / 50.0).round() as i64 * 50).max(100);
@@ -193,12 +189,32 @@ pub fn renew(world: &mut World, career: &mut Career, staff_id: Id, wage: i64, ye
             format!("{name} turned it down. He wants about {} a week over {} years.", money((want / 50.0).round() as i64 * 50), years)
         });
     }
-    let expires = season_end(career.date, years);
+    let mut expires = recruit::staff_contract_end(career.date, years);
+    // A renewal always extends an existing contract by at least one season.
+    if let Some(cur_exp) = s.contract.as_ref().map(|c| c.expires) {
+        if expires <= cur_exp {
+            expires = Date::new(cur_exp.year + 1, 6, 30);
+        }
+    }
     if let Some(x) = world.staff.iter_mut().find(|x| x.id == staff_id) {
         x.contract = Some(Contract { wage_weekly: wage, expires, squad_number: None, release_clause: None, terms: Default::default() });
     }
     career.staffing.rounds.remove(&staff_id);
     Ok(format!("{name} signed until {expires} on {} a week.", money(wage)))
+}
+
+/// Cleans up all career state tied to a staff member who has left the user's club
+/// (released, contract expired, retired, or poached).
+pub(crate) fn on_staff_departed(world: &World, career: &mut Career, staff_id: Id) {
+    career.recruit.assignments.retain(|a| a.scout_id != staff_id);
+    super::scouting::on_scout_left(career, staff_id);
+    for ids in career.training.coaches.values_mut() {
+        ids.retain(|&i| i != staff_id);
+    }
+    career.staffing.rounds.remove(&staff_id);
+    career.extra.staffroom.courses.retain(|c| c.staff != Some(staff_id));
+    career.extra.staffroom.retiring.retain(|&i| i != staff_id);
+    duties::ensure(world, career);
 }
 
 /// Moves a member of staff to another job.
@@ -207,6 +223,9 @@ pub fn change_role(world: &mut World, career: &mut Career, staff_id: Id, role: S
     let s = own(world, career, staff_id)?;
     if role == StaffRole::Manager {
         return Err("The manager is appointed from the Club screen.".into());
+    }
+    if !role.is_backroom() {
+        return Err("Staff cannot be moved into board or national team roles.".into());
     }
     if role == s.role {
         return Err("that is already his job".into());
@@ -218,14 +237,24 @@ pub fn change_role(world: &mut World, career: &mut Career, staff_id: Id, role: S
     if let Some(x) = world.staff.iter_mut().find(|x| x.id == staff_id) {
         x.role = role;
     }
-    // A scout who moves on drops his assignment; a coach who moves on leaves his groups.
-    if s.role.base() == StaffRole::Scout {
+    // A scout who leaves scouting drops his assignments and scouting state.
+    if s.role.base() == StaffRole::Scout && role.base() != StaffRole::Scout {
         career.recruit.assignments.retain(|a| a.scout_id != staff_id);
+        super::scouting::on_scout_left(career, staff_id);
     }
-    for ids in career.training.coaches.values_mut() {
-        if !matches!(role, StaffRole::AssistantManager | StaffRole::Coach | StaffRole::FitnessCoach | StaffRole::GoalkeepingCoach) {
+    // A coach who moves to a non-training role leaves his training groups.
+    let can_coach = matches!(
+        role.base(),
+        StaffRole::Manager | StaffRole::AssistantManager | StaffRole::Coach | StaffRole::FitnessCoach | StaffRole::GoalkeepingCoach
+    );
+    if !can_coach {
+        for ids in career.training.coaches.values_mut() {
             ids.retain(|&i| i != staff_id);
         }
+    }
+    // Active coaching courses are cancelled if they move to a non-coaching role.
+    if !super::extra::staffroom::is_coaching_role(role) {
+        career.extra.staffroom.courses.retain(|c| c.staff != Some(staff_id));
     }
     duties::ensure(world, career);
     let text = format!("{} is now the club's {}, at {} for the job.", s.person.full_name(), role_title(role).to_lowercase(), role_rating(role, &s.attributes));
@@ -320,7 +349,7 @@ pub(crate) fn rollover(world: &mut World, career: &mut Career) {
     let club = career.club_id;
     let mut left = Vec::new();
     for s in world.staff.iter_mut() {
-        if s.club_id == Some(club) && s.role != StaffRole::Manager && s.contract.as_ref().is_some_and(|c| c.expires < today) {
+        if s.club_id == Some(club) && s.role.is_backroom() && s.role != StaffRole::Manager && s.contract.as_ref().is_some_and(|c| c.expires < today) {
             left.push((s.id, s.role, format!("{} ({})", s.person.full_name(), role_title(s.role).to_lowercase())));
             s.club_id = None;
             s.contract = None;
@@ -329,10 +358,8 @@ pub(crate) fn rollover(world: &mut World, career: &mut Career) {
     if left.is_empty() {
         return;
     }
-    let ids: Vec<Id> = left.iter().map(|l| l.0).collect();
-    career.recruit.assignments.retain(|a| !ids.contains(&a.scout_id));
-    for v in career.training.coaches.values_mut() {
-        v.retain(|i| !ids.contains(i));
+    for (id, _, _) in &left {
+        on_staff_departed(world, career, *id);
     }
     let names: Vec<String> = left.into_iter().map(|l| l.2).collect();
     career.message(
@@ -583,7 +610,7 @@ pub fn job_text(role: StaffRole) -> &'static str {
 
 pub fn profile(world: &World, career: &Career, staff_id: Id) -> Result<StaffProfile, String> {
     let s = staff_of(world, staff_id).ok_or("unknown member of staff")?;
-    if s.club_id != Some(career.club_id) {
+    if s.club_id != Some(career.club_id) || !s.role.is_backroom() {
         return Err("not one of your staff".into());
     }
     let mut held: BTreeMap<Id, Vec<String>> = BTreeMap::new();

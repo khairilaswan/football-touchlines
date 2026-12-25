@@ -1211,7 +1211,8 @@ pub fn coach_rating(world: &World, staff_id: Id, category: Category) -> f32 {
             }
         }
     };
-    r.clamp(1.0, 100.0)
+    let badge_bonus = f32::from(s.profile.badge.level()) * 1.5;
+    (r + badge_bonus).clamp(1.0, 100.0)
 }
 
 /// Staff who can take training sessions.

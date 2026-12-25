@@ -603,6 +603,12 @@ pub(crate) fn fill_new_player(p: &mut Player, rng: &Rng, tier: u8, works_in: Opt
     sync_positions(p);
 }
 
+/// Fills a staff member created during a career (e.g. a retiring player moving into coaching).
+pub(crate) fn fill_new_staff(s: &mut Staff, rng: &Rng, nation: Option<&str>, region: Option<&str>, home: &str, age: u32) {
+    let mut rng = rng.clone();
+    fill_staff(s, &mut rng, nation, region, home, age);
+}
+
 /// Keeps the list of other positions in step with familiarity: positions of
 /// [`ACCOMPLISHED`] or more are the ones the rest of the game treats as playable.
 pub fn sync_positions(p: &mut Player) {

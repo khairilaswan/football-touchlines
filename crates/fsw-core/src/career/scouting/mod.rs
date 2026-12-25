@@ -599,6 +599,34 @@ pub(crate) fn on_watch(world: &World, career: &mut Career, scout: Id, player: &P
     network::learn_area(world, career, scout, &nation_of(world, player), player);
 }
 
+/// Cleans up scouting state tied to a scout who has left the club or moved to a non-scouting role.
+pub(crate) fn on_scout_left(career: &mut Career, scout_id: Id) {
+    // Cancel pending solo scout watches; downgrade joint trips to manager-only.
+    career.scouting.watches.retain_mut(|w| {
+        if w.done {
+            return true;
+        }
+        match w.watcher {
+            Watcher::Scout { id } if id == scout_id => false,
+            Watcher::Together { id } if id == scout_id => {
+                w.watcher = Watcher::Me;
+                true
+            }
+            _ => true,
+        }
+    });
+    career.scouting.stuck.remove(&scout_id);
+    career.scouting.trusted.retain(|_, s| *s != scout_id);
+    for i in career.scouting.intel.iter_mut() {
+        if i.open && i.kind == IntelKind::Poach && i.from == Some(scout_id) {
+            i.open = false;
+            if i.outcome.is_empty() {
+                i.outcome = format!("{} has already left the club.", i.from_name);
+            }
+        }
+    }
+}
+
 /// Base knowledge of a player from what the club knows of where he plays.
 pub fn area_base(world: &World, career: &Career, p: &Player) -> u8 {
     match p.club_id.and_then(|c| world.club(c)) {
