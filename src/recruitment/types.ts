@@ -204,7 +204,23 @@ export interface StaffAttributes {
   fitness: number;
   youth_development: number;
   discipline: number;
-  adaptability: number;
+  attacking?: number;
+  defending?: number;
+  possession?: number;
+  technical?: number;
+  set_pieces?: number;
+  gk_distribution?: number;
+  gk_handling?: number;
+  gk_shot_stopping?: number;
+  determination?: number;
+  authority?: number;
+  judging_staff?: number;
+  negotiating?: number;
+  analysing_data?: number;
+  judging_player_data?: number;
+  judging_team_data?: number;
+  presenting_data?: number;
+  sports_science?: number;
 }
 
 export interface StaffSearch {
@@ -225,6 +241,7 @@ export interface StaffCandidate {
   reputation: number;
   rating: number;
   attributes: StaffAttributes;
+  adaptability: number;
   club_id: Id | null;
   club: string;
   wage: number | null;

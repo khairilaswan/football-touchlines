@@ -263,6 +263,9 @@ pub fn options_at_expiry(world: &mut World, career: &Career, idx: usize, club: I
 pub fn use_option(world: &mut World, career: &mut Career, player: Id) -> Result<String, String> {
     let club = career.club_id;
     let last_day = career.season.rollover;
+    if market::has_pre_contract(career, player) {
+        return Err("He has already agreed a pre-contract with another club.".into());
+    }
     let p = world.players.iter_mut().find(|p| p.id == player && holder(p) == Some(club)).ok_or("He is not your player.")?;
     let name = p.person.full_name();
     let c = p.contract.as_mut().ok_or("He has no contract.")?;

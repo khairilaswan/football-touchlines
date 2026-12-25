@@ -1061,6 +1061,7 @@ pub struct StaffCandidate {
     /// The attributes that matter for the role, averaged.
     pub rating: u8,
     pub attributes: StaffAttributes,
+    pub adaptability: u8,
     pub club_id: Option<Id>,
     pub club: String,
     pub wage: Option<i64>,
@@ -1082,14 +1083,14 @@ pub fn role_rating(role: StaffRole, a: &StaffAttributes) -> u8 {
     // A role's own rating, with older saves (specialisms not yet filled) read as before.
     let or = |v: u8, fallback: u8| if v == 0 { fallback } else { v };
     match role {
-        Manager | NationalCoach => avg(&[a.tactical, a.man_management, a.motivation]),
+        Manager | NationalCoach => avg(&[a.tactical, a.man_management, a.motivation, or(a.authority, a.man_management)]),
         AssistantManager => avg(&[a.coaching, a.man_management, a.tactical]),
         Coach => avg(&[a.coaching, a.tactical]),
-        GoalkeepingCoach => avg(&[a.coaching, a.discipline]),
+        GoalkeepingCoach => avg(&[or(a.goalkeeping(), a.coaching), a.coaching, a.discipline]),
         FitnessCoach => avg(&[a.fitness, a.discipline]),
         Physio => avg(&[a.medical, a.fitness]),
         Scout => avg(&[a.judging_ability, a.judging_potential]),
-        Analyst => avg(&[a.tactical, a.judging_ability]),
+        Analyst => avg(&[or(a.analysing_data, a.tactical), or(a.judging_team_data, a.tactical), or(a.presenting_data, a.judging_ability), a.tactical]),
         YouthCoach => avg(&[a.youth_development, a.coaching]),
         DirectorOfFootball => avg(&[a.judging_ability, or(a.judging_staff, a.judging_ability), or(a.negotiating, a.man_management), a.man_management]),
         TechnicalDirector => avg(&[a.tactical, a.coaching, or(a.judging_staff, a.judging_ability), a.youth_development]),
@@ -1136,12 +1137,17 @@ pub fn role_limit(role: StaffRole) -> usize {
     }
 }
 
-fn wage_share(role: StaffRole) -> f64 {
-    match role {
-        StaffRole::Manager => 1.0,
-        StaffRole::AssistantManager => 0.4,
-        StaffRole::Coach | StaffRole::Analyst => 0.25,
-        _ => 0.2,
+/// Expiry date for a new staff contract of `years` seasons starting on `today`.
+pub(crate) fn staff_contract_end(today: Date, years: u8) -> Date {
+    Date::new(today.year + i32::from(years.clamp(1, 4)), 6, 30)
+}
+
+/// Weekly wage multiplier for coaching qualifications on roles that use badges.
+pub(crate) fn badge_wage_mult(s: &Staff) -> f64 {
+    if s.role == StaffRole::Manager || super::extra::staffroom::is_coaching_role(s.role) {
+        1.0 + f64::from(s.profile.badge.level()) * 0.03
+    } else {
+        1.0
     }
 }
 
@@ -1149,7 +1155,7 @@ fn wage_share(role: StaffRole) -> f64 {
 pub fn staff_demand(world: &World, club: Id, s: &Staff) -> i64 {
     let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
     let base = [40_000.0, 9_000.0, 3_500.0, 1_800.0, 500.0][crate::worldgen::tier_index(tier)];
-    let mut w = base * wage_share(s.role) * (0.6 + f64::from(s.reputation) / 100.0);
+    let mut w = base * s.role.wage_share() * (0.6 + f64::from(s.reputation) / 100.0) * badge_wage_mult(s);
     if let Some(c) = &s.contract {
         w = w.max(c.wage_weekly as f64 * 1.15);
     }
@@ -1167,18 +1173,22 @@ pub fn compensation(today: Date, s: &Staff) -> i64 {
     }
 }
 
-fn willing(world: &World, club: Id, s: &Staff) -> Result<(), String> {
+fn willing_with_tolerance(world: &World, club: Id, s: &Staff, tolerance: i32) -> Result<(), String> {
     let Some(me) = world.club(club) else { return Err("unknown club".into()) };
     let name = s.person.full_name();
-    if i32::from(s.reputation) > i32::from(me.reputation) + 25 {
+    if i32::from(s.reputation) > i32::from(me.reputation) + 25 + tolerance {
         return Err(format!("{name} thinks the job is beneath him."));
     }
     if let Some(theirs) = s.club_id.and_then(|c| world.club(c)) {
-        if i32::from(theirs.reputation) > i32::from(me.reputation) + 8 {
+        if i32::from(theirs.reputation) > i32::from(me.reputation) + 8 + tolerance {
             return Err(format!("{name} is happy at {}, a bigger club.", theirs.name));
         }
     }
     Ok(())
+}
+
+fn willing(world: &World, club: Id, s: &Staff) -> Result<(), String> {
+    willing_with_tolerance(world, club, s, 0)
 }
 
 fn candidate(world: &World, career: &Career, s: &Staff) -> StaffCandidate {
@@ -1194,6 +1204,7 @@ fn candidate(world: &World, career: &Career, s: &Staff) -> StaffCandidate {
         reputation: s.reputation,
         rating: role_rating(s.role, &s.attributes),
         attributes: s.attributes.clone(),
+        adaptability: s.personality.adaptability,
         club_id: s.club_id,
         club: s.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "Unattached".into()),
         wage: s.contract.as_ref().map(|c| c.wage_weekly),
@@ -1222,7 +1233,7 @@ pub fn staff_search(world: &World, career: &Career, q: &StaffSearch) -> Vec<Staf
     let mut out: Vec<StaffCandidate> = world
         .staff
         .iter()
-        .filter(|s| s.club_id != Some(career.club_id) && s.role != crate::model::StaffRole::NationalCoach)
+        .filter(|s| s.club_id != Some(career.club_id) && s.role.is_backroom())
         .filter(|s| q.role.is_none_or(|r| s.role == r))
         .filter(|s| !q.free_only || s.club_id.is_none())
         .filter(|s| !q.shortlist || career.recruit.staff_shortlist.contains(&s.id))
@@ -1252,33 +1263,31 @@ fn can_hire(career: &Career) -> Result<Id, String> {
     Ok(career.club_id)
 }
 
-/// Hires a staff member on `wage` a week for `years`; an employed one costs
-/// compensation to their club.
-pub fn hire_staff(world: &mut World, career: &mut Career, staff_id: Id, wage: i64, years: u8) -> Result<String, String> {
-    let club = can_hire(career)?;
-    let s = staff_of(world, staff_id).ok_or("unknown staff member")?.clone();
+fn check_hireable(world: &World, career: &Career, club: Id, s: &Staff) -> Result<(), String> {
     if s.club_id == Some(club) {
         return Err("already works for you".into());
     }
     if s.role == StaffRole::Manager {
         return Err("Managers are appointed from the Club screen.".into());
     }
-    if Some(staff_id) == my_staff_id(career) {
+    if !s.role.is_backroom() {
+        return Err("Board directors and national team coaches cannot be hired as backroom staff.".into());
+    }
+    if Some(s.id) == my_staff_id(career) {
         return Err("that is you".into());
     }
     let have = world.club_staff(club).filter(|x| x.role == s.role).count();
     if have >= role_limit(s.role) {
         return Err(format!("You already have {have}, the most the club can employ in that job. Release one first."));
     }
-    willing(world, club, &s)?;
-    let demand = staff_demand(world, club, &s);
-    if wage * 10 < demand * 9 {
-        return Err(format!("{} wants at least {} a week.", s.person.full_name(), market::money(demand * 9 / 10)));
-    }
+    Ok(())
+}
+
+fn finalize_hire(world: &mut World, career: &mut Career, club: Id, s: &Staff, wage: i64, years: u8) -> Result<(Date, i64), String> {
     if wage > market::wage_room(world, club) {
         return Err(format!("That would break the wage budget: only {} a week is free.", market::money(market::wage_room(world, club).max(0))));
     }
-    let comp = compensation(career.date, &s);
+    let comp = compensation(career.date, s);
     let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
     if comp > 0 && comp > balance {
         return Err(format!(
@@ -1288,28 +1297,44 @@ pub fn hire_staff(world: &mut World, career: &mut Career, staff_id: Id, wage: i6
         ));
     }
     let from = s.club_id;
-    let today = career.date;
-    let expires = Date::new(today.year + i32::from(years.clamp(1, 4)) + i32::from(today.month >= 7), 6, 30);
-    if let Some(x) = world.staff.iter_mut().find(|x| x.id == staff_id) {
+    let expires = staff_contract_end(career.date, years);
+    if let Some(x) = world.staff.iter_mut().find(|x| x.id == s.id) {
         x.club_id = Some(club);
         x.contract = Some(crate::model::Contract { wage_weekly: wage, expires, squad_number: None, release_clause: None, terms: Default::default() });
     }
-    if let (Some(from), true) = (from, comp > 0) {
-        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
-            c.finances.balance -= comp;
-        }
-        if let Some(cs) = career.clubs.get_mut(&club) {
-            cs.ledger.fees_and_bonuses += comp;
-        }
-        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == from) {
-            c.finances.balance += comp;
-        }
-        if let Some(cs) = career.clubs.get_mut(&from) {
-            cs.ledger.transfers_in += comp;
+    if let Some(from) = from {
+        if comp > 0 {
+            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+                c.finances.balance -= comp;
+            }
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.ledger.fees_and_bonuses += comp;
+            }
+            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == from) {
+                c.finances.balance += comp;
+            }
+            if let Some(cs) = career.clubs.get_mut(&from) {
+                cs.ledger.transfers_in += comp;
+            }
         }
         backfill(world, career, from, s.role);
     }
-    career.recruit.staff_shortlist.retain(|&x| x != staff_id);
+    career.recruit.staff_shortlist.retain(|&x| x != s.id);
+    Ok((expires, comp))
+}
+
+/// Hires a staff member on `wage` a week for `years`; an employed one costs
+/// compensation to their club.
+pub fn hire_staff(world: &mut World, career: &mut Career, staff_id: Id, wage: i64, years: u8) -> Result<String, String> {
+    let club = can_hire(career)?;
+    let s = staff_of(world, staff_id).ok_or("unknown staff member")?.clone();
+    check_hireable(world, career, club, &s)?;
+    willing(world, club, &s)?;
+    let demand = staff_demand(world, club, &s);
+    if wage * 10 < demand * 9 {
+        return Err(format!("{} wants at least {} a week.", s.person.full_name(), market::money(demand * 9 / 10)));
+    }
+    let (expires, comp) = finalize_hire(world, career, club, &s, wage, years)?;
     let role = label(s.role);
     let text = if comp > 0 {
         format!("{} joins as {role} on {} a week until {expires}, after {} compensation.", s.person.full_name(), market::money(wage), market::money(comp))
@@ -1320,18 +1345,62 @@ pub fn hire_staff(world: &mut World, career: &mut Career, staff_id: Id, wage: i6
     Ok(text)
 }
 
+/// Invites a loyal former colleague or high-trust contact through backroom loyalty.
+/// Enforces every club hiring rule (role guard, role limits, wage room, contract,
+/// compensation, and rival backfill), while offering a softer willingness check
+/// and a 10% loyalty wage discount.
+pub(crate) fn hire_loyal_staff(world: &mut World, career: &mut Career, staff_id: Id, former: bool, trust: i8) -> Result<String, String> {
+    let club = can_hire(career)?;
+    let s = staff_of(world, staff_id).ok_or("Staff member not found.")?.clone();
+    check_hireable(world, career, club, &s)?;
+    if !former && trust < 15 {
+        return Err(format!("{} does not have a strong enough personal connection to follow you here.", s.person.full_name()));
+    }
+    // Loyalty softens the reputation gap so trusted colleagues can follow you down a level.
+    let tolerance = i32::from(trust.max(0)) / 2 + if former { 10 } else { 0 };
+    willing_with_tolerance(world, club, &s, tolerance.min(30))?;
+    let demand = staff_demand(world, club, &s);
+    let wage = ((demand as f64 * 0.90) / 50.0).round() as i64 * 50;
+    let wage = wage.max(100);
+    let (expires, comp) = finalize_hire(world, career, club, &s, wage, 2)?;
+    crate::talk::relations::adjust(career, crate::talk::Who::Staff(staff_id), crate::talk::Who::User, 6, 4, 0);
+    let role = label(s.role);
+    let text = if comp > 0 {
+        format!(
+            "{} accepted your personal invitation and joins as {role} on {} a week until {expires}, after {} compensation.",
+            s.person.full_name(),
+            market::money(wage),
+            market::money(comp)
+        )
+    } else {
+        format!("{} accepted your personal invitation and joins as {role} on {} a week until {expires}.", s.person.full_name(), market::money(wage))
+    };
+    career.message("Club secretary", "Staff appointment", text.clone());
+    Ok(text)
+}
+
 /// A club that lost a staff member hires the best unattached one in the job.
 fn backfill(world: &mut World, career: &Career, club: Id, role: StaffRole) {
-    let Some(pick) = world.staff.iter().filter(|s| s.club_id.is_none() && s.role == role).max_by_key(|s| (s.reputation, std::cmp::Reverse(s.id))).map(|s| s.id)
+    let badge_counts = role == StaffRole::Manager || super::extra::staffroom::is_coaching_role(role);
+    let Some(pick) = world
+        .staff
+        .iter()
+        .filter(|s| s.club_id.is_none() && s.role == role)
+        .max_by_key(|s| {
+            let badge_edge = if badge_counts { u16::from(s.profile.badge.level()) * 2 } else { 0 };
+            (u16::from(s.reputation) + badge_edge, std::cmp::Reverse(s.id))
+        })
+        .map(|s| s.id)
     else {
         return;
     };
     let wage = staff_of(world, pick).map(|s| staff_demand(world, club, s)).unwrap_or(500);
+    let expires = staff_contract_end(career.date, 2);
     if let Some(s) = world.staff.iter_mut().find(|s| s.id == pick) {
         s.club_id = Some(club);
         s.contract = Some(crate::model::Contract {
             wage_weekly: wage,
-            expires: Date::new(career.date.year + 2, 6, 30),
+            expires,
             squad_number: None,
             release_clause: None,
             terms: Default::default(),
@@ -1349,6 +1418,9 @@ pub fn release_staff(world: &mut World, career: &mut Career, staff_id: Id) -> Re
     if s.role == StaffRole::Manager {
         return Err("The manager's job is handled from the Club screen.".into());
     }
+    if !s.role.is_backroom() {
+        return Err("Board directors and national team coaches cannot be released here.".into());
+    }
     if Some(staff_id) == my_staff_id(career) {
         return Err("You cannot sack yourself.".into());
     }
@@ -1363,8 +1435,7 @@ pub fn release_staff(world: &mut World, career: &mut Career, staff_id: Id) -> Re
         x.club_id = None;
         x.contract = None;
     }
-    career.recruit.assignments.retain(|a| a.scout_id != staff_id);
-    super::scouting::on_scout_left(career, staff_id);
+    super::staffing::on_staff_departed(world, career, staff_id);
     let text = format!("{} has left the club. The settlement cost {}.", s.person.full_name(), market::money(pay));
     career.message("Club secretary", "Staff released", text.clone());
     Ok(text)

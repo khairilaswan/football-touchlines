@@ -78,7 +78,7 @@ const TIP_EXPIRY_DAYS: i64 = 7;
 fn expire_open(world: &mut World, career: &mut Career) {
     let today = career.date;
     let club = career.club_id;
-    let expired: Vec<(u32, IntelKind, Option<Id>, Option<Id>, String)> = career
+    let expired: Vec<(u32, IntelKind, Option<Id>, Option<Id>, i64, String)> = career
         .scouting
         .intel
         .iter()
@@ -94,18 +94,25 @@ fn expire_open(world: &mut World, career: &mut Career) {
                 _ => false,
             }
         })
-        .map(|i| (i.id, i.kind, i.from, i.club, i.from_name.clone()))
+        .map(|i| (i.id, i.kind, i.from, i.club, i.price, i.from_name.clone()))
         .collect();
-    for (id, kind, from, to_club, from_name) in expired {
+    for (id, kind, from, to_club, price, from_name) in expired {
         let outcome = match kind {
             IntelKind::Poach => {
                 let still_here = from.and_then(|sid| world.staff.iter().find(|s| s.id == sid)).is_some_and(|s| s.club_id == Some(club));
                 if let (true, Some(sid), Some(to)) = (still_here, from, to_club) {
+                    let expires = super::super::recruit::staff_contract_end(career.date, 2);
                     if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid) {
                         s.club_id = Some(to);
+                        s.contract = Some(crate::model::Contract {
+                            wage_weekly: price,
+                            expires,
+                            squad_number: None,
+                            release_clause: None,
+                            terms: Default::default(),
+                        });
                     }
-                    career.recruit.assignments.retain(|a| a.scout_id != sid);
-                    super::on_scout_left(career, sid);
+                    super::super::staffing::on_staff_departed(world, career, sid);
                     let dest = world.club(to).map(|c| c.name.clone()).unwrap_or_default();
                     let msg = format!("{from_name} heard nothing back on a counter-offer and left to join {dest}.");
                     career.message("Club secretary", "Scout departed", msg.clone());
@@ -972,11 +979,18 @@ pub fn answer(world: &mut World, career: &mut Career, id: u32, yes: bool) -> Res
         (IntelKind::Poach, false) => {
             let sid = x.from.ok_or("no scout")?;
             let to = x.club.ok_or("no club")?;
+            let expires = super::super::recruit::staff_contract_end(career.date, 2);
             if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid && s.club_id == Some(career.club_id)) {
                 s.club_id = Some(to);
+                s.contract = Some(crate::model::Contract {
+                    wage_weekly: x.price,
+                    expires,
+                    squad_number: None,
+                    release_clause: None,
+                    terms: Default::default(),
+                });
             }
-            career.recruit.assignments.retain(|a| a.scout_id != sid);
-            super::on_scout_left(career, sid);
+            super::super::staffing::on_staff_departed(world, career, sid);
             format!("{} has left to join {}.", x.from_name, world.club(to).map(|c| c.name.clone()).unwrap_or_default())
         }
         _ => return Err("Nothing to answer.".into()),

@@ -187,8 +187,30 @@ function StaffAttrs({ c }: { c: StaffCandidate }) {
     ["Fitness", a.fitness],
     ["Youth", a.youth_development],
     ["Discipline", a.discipline],
-    ["Adaptability", a.adaptability],
+    ["Adaptability", c.adaptability],
   ];
+  const extras: [string, number | undefined][] = [
+    ["Attacking", a.attacking],
+    ["Defending", a.defending],
+    ["Possession", a.possession],
+    ["Technical", a.technical],
+    ["Set pieces", a.set_pieces],
+    ["GK distribution", a.gk_distribution],
+    ["GK handling", a.gk_handling],
+    ["GK shot stopping", a.gk_shot_stopping],
+    ["Determination", a.determination],
+    ["Authority", a.authority],
+    ["Judging staff", a.judging_staff],
+    ["Negotiating", a.negotiating],
+    ["Analysing data", a.analysing_data],
+    ["Player data", a.judging_player_data],
+    ["Team data", a.judging_team_data],
+    ["Presenting data", a.presenting_data],
+    ["Sports science", a.sports_science],
+  ];
+  for (const [k, v] of extras) {
+    if (v != null && v > 0) pairs.push([k, v]);
+  }
   return (
     <div className="attr-mini">
       {pairs.map(([k, v]) => (

@@ -278,7 +278,11 @@ pub fn buy_out(world: &mut World, career: &mut Career, player: Id) -> Result<Str
     let club = career.club_id;
     let mood = career.talk.mood(player);
     let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
-    let p = world.players.iter_mut().find(|p| p.id == player && p.club_id == Some(club)).ok_or("He is not your player.")?;
+    let p = world
+        .players
+        .iter_mut()
+        .find(|p| p.id == player && p.club_id == Some(club) && p.loan.is_none())
+        .ok_or("He is not your player.")?;
     let name = p.person.full_name();
     let c = p.contract.as_mut().ok_or("He has no contract.")?;
     let clause = c.release_clause.ok_or("His contract has no release clause.")?;
@@ -306,11 +310,18 @@ pub fn add_option(world: &mut World, career: &mut Career, player: Id) -> Result<
     if !can(career) {
         return Err("Whoever runs the club's contracts does this.".into());
     }
+    if market::has_pre_contract(career, player) {
+        return Err("He has already agreed a pre-contract with another club.".into());
+    }
     let club = career.club_id;
     let mood = career.talk.mood(player);
     let room = market::weekly_wages(world, club);
     let budget = world.club(club).map(|c| c.finances.wage_budget_weekly).unwrap_or(0);
-    let p = world.players.iter_mut().find(|p| p.id == player && p.club_id == Some(club)).ok_or("He is not your player.")?;
+    let p = world
+        .players
+        .iter_mut()
+        .find(|p| p.id == player && p.club_id == Some(club) && p.loan.is_none())
+        .ok_or("He is not your player.")?;
     let name = p.person.full_name();
     let c = p.contract.as_mut().ok_or("He has no contract.")?;
     if c.terms.clauses.club_option_years >= 1 {

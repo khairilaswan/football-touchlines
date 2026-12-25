@@ -2500,7 +2500,8 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
         span("monthly", || {
             // Other clubs fill staff jobs left empty (staff poached, retired
             // or moved on) during the season, not only when a game is loaded.
-            crate::worldgen::top_up_staff(pack, world, world.meta.seed, Some(career.club_id));
+            let vacant_managers: Vec<Id> = career.extra.jobs.openings.iter().map(|o| o.club).collect();
+            crate::worldgen::top_up_staff_with_vacancies(pack, world, world.meta.seed, Some(career.club_id), &vacant_managers);
             season_end::monthly_free_agents(world, career);
             extra::finance::owners_back_clubs(world, career);
             repay_loans(world, career);
@@ -2649,15 +2650,16 @@ pub fn replace_manager(world: &mut World, career: &mut Career, club: Id, pick: O
         Some(id) => world.staff.iter().find(|s| s.id == id && s.club_id.is_none() && s.role == StaffRole::Manager).map(|s| s.id),
         None => {
             let mut free: Vec<&crate::model::Staff> = world.staff.iter().filter(|s| s.club_id.is_none() && s.role == StaffRole::Manager).collect();
-            free.sort_by(|a, b| b.reputation.cmp(&a.reputation).then(a.id.cmp(&b.id)));
-            let target = [80u8, 65, 55, 45, 35][crate::worldgen::tier_index(tier)];
-            free.iter().find(|s| s.reputation <= target + 5).or(free.first()).map(|s| s.id)
+            let standing = |s: &&crate::model::Staff| u16::from(s.reputation) + u16::from(s.profile.badge.level()) * 2;
+            free.sort_by(|a, b| standing(b).cmp(&standing(a)).then(a.id.cmp(&b.id)));
+            let target = u16::from([80u8, 65, 55, 45, 35][crate::worldgen::tier_index(tier)]);
+            free.iter().find(|s| standing(s) <= target + 10).or(free.first()).map(|s| s.id)
         }
     }?;
     let wage = world.staff.iter().filter(|s| old.contains(&s.id)).filter_map(|s| s.contract.as_ref().map(|c| c.wage_weekly)).next().unwrap_or(1_000);
     let old_name = world.staff.iter().find(|s| old.contains(&s.id)).map(|s| s.person.full_name());
     let new_name = world.staff.iter().find(|s| s.id == candidate).map(|s| s.person.full_name());
-    let today = career.date;
+    let expires = recruit::staff_contract_end(career.date, 2);
     for s in world.staff.iter_mut() {
         if old.contains(&s.id) {
             s.club_id = None;
@@ -2666,7 +2668,7 @@ pub fn replace_manager(world: &mut World, career: &mut Career, club: Id, pick: O
             s.club_id = Some(club);
             s.contract = Some(crate::model::Contract {
                 wage_weekly: wage,
-                expires: Date::new(today.year + 2, 6, 30),
+                expires,
                 squad_number: None,
                 release_clause: None,
                 terms: Default::default(),
