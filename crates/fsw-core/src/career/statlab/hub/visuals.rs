@@ -579,7 +579,7 @@ pub fn money_flow(ctx: &Ctx) -> Panel {
         ("Bonuses and agents", l.fees_and_bonuses, "#b5654a"),
         ("Youth academy", l.academy, "#9a7bd1"),
         ("Facilities", l.facilities, "#8c8c6a"),
-        ("Loan repayments", l.loans, "#a0566e"),
+        ("Loan interest", l.loans, "#a0566e"),
         ("Scouting", l.scouting, "#6e8ca0"),
         ("Tax", l.tax, "#7a7a7a"),
     ];
