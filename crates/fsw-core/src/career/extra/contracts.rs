@@ -315,7 +315,7 @@ fn bonuses(p: &Player) -> String {
     }
 }
 
-fn clauses(p: &Player) -> String {
+fn clauses(p: &Player, today: Date) -> String {
     let Some(c) = &p.contract else { return "-".into() };
     let k = &c.terms.clauses;
     let mut v = Vec::new();
@@ -327,6 +327,18 @@ fn clauses(p: &Player) -> String {
     }
     if let Some(r) = k.release_higher_division {
         v.push(format!("Higher division {}", market::money(r)));
+    }
+    if let Some(r) = k.release_on_relegation {
+        v.push(format!("Relegation release {}", market::money(r)));
+    }
+    if let Some(r) = k.release_non_promotion {
+        v.push(format!("Non-promotion release {}", market::money(r)));
+    }
+    if let Some(r) = k.release_international {
+        v.push(format!("International release {}", market::money(r)));
+    }
+    if let Some(r) = k.live_release.filter(|_| k.live_release_until.is_none_or(|d| d >= today)) {
+        v.push(format!("Active release {}", market::money(r)));
     }
     if k.promotion_rise_pct > 0 {
         v.push(format!("+{}% if promoted", k.promotion_rise_pct));
@@ -363,7 +375,7 @@ pub fn page(world: &World, career: &Career) -> Page {
     let club = career.club_id;
     let Some(c) = world.club(club) else { return Page::default() };
     let trades = career.seat.trades();
-    let mut squad: Vec<&Player> = world.squad(club).filter(|p| p.contract.is_some()).collect();
+    let mut squad: Vec<&Player> = world.squad(club).filter(|p| p.contract.is_some() && p.loan.is_none()).collect();
     squad.sort_by(|a, b| b.contract.as_ref().map(|c| c.wage_weekly).cmp(&a.contract.as_ref().map(|c| c.wage_weekly)).then(a.id.cmp(&b.id)));
     let (pw, sw) = market::weekly_wages(world, club);
     let season_end = career.season.rollover;
@@ -421,7 +433,7 @@ pub fn page(world: &World, career: &Career) -> Page {
                 cell(format!("{}/wk", market::money(k.wage_weekly))),
                 cell(ends(k.expires)).tone(if ends_soon { "bad" } else { "" }),
                 cell(bonuses(p)),
-                cell(clauses(p)),
+                cell(clauses(p, career.date)),
                 cell(if k.terms.clauses.image_rights_pct > 0 { format!("{}%", k.terms.clauses.image_rights_pct) } else { "-".into() }),
             ]);
             if let Some(a) = negotiate(p) {
@@ -490,7 +502,9 @@ pub fn page(world: &World, career: &Career) -> Page {
     ];
 
     // ---- image rights and agents
-    let mut img: Vec<Row> = squad
+    let mut owned: Vec<&Player> = world.players.iter().filter(|p| holder(p) == Some(club) && p.contract.is_some()).collect();
+    owned.sort_by(|a, b| b.contract.as_ref().map(|c| c.wage_weekly).cmp(&a.contract.as_ref().map(|c| c.wage_weekly)).then(a.id.cmp(&b.id)));
+    let mut img: Vec<Row> = owned
         .iter()
         .filter_map(|p| {
             let v = image_weekly(world, p);
