@@ -704,10 +704,14 @@ fn search_tab(world: &World, career: &Career, args: &Value) -> Vec<Block> {
     out
 }
 
-const GLOSSARY: [(&str, &str); 31] = [
+const GLOSSARY: [(&str, &str); 35] = [
     ("Cap", "A match played for a national team. A player who plays a competitive match for a nation is tied to it for good."),
     ("International window", "Five times a year (September, October, November, March, June) national teams play two matches. Top divisions stop; called-up players leave their clubs for the week."),
     ("World ranking", "National teams' points: more for beating better teams, in competitive matches and at the finals. It seeds the draws."),
+    ("Club Elo", "Every club's live global strength rating, updated after every competitive domestic and continental match with margin and competition weights."),
+    ("Club coefficient", "A club's five-season continental points (with a 20% association-coefficient floor), used to seed European qualifying rounds and league-phase pots."),
+    ("Ballon d'Or", "Annual global football gala: 30-man shortlist in early September, 100-journalist jury vote on the last Monday of October covering the prior club season and summer internationals."),
+    ("European Golden Shoe", "Awarded to Europe's leading top-flight league goalscorer, weighted by association rank (2.0× top 5, 1.5× ranks 6–22, 1.0× others)."),
     ("Euro Nations Series", "The European national teams' league every other autumn: four leagues with promotion and relegation, quarter-finals and a Finals Four in June."),
     ("Euro Crown", "The European championship every four years: 24 teams, hosts plus qualifiers and play-off winners."),
     ("Globe Cup", "The world championship every four years, two years after the Euro Crown: 48 teams from every confederation."),
@@ -738,6 +742,178 @@ const GLOSSARY: [(&str, &str); 31] = [
     ("Game importance", "How much football matters in a nation, from 1 to 100: crowds, money and attention."),
 ];
 
+fn club_elo_tab(world: &World, career: &Career, args: &Value) -> Vec<Block> {
+    let ranked = career::elo::ranked(world, career);
+    let mine = career.club_id;
+    let pick = args.get("elo_nation").and_then(|v| v.as_str()).unwrap_or("");
+    let mut nations: Vec<(String, String)> = vec![(String::new(), "All nations".into())];
+    let mut seen: Vec<String> = world.clubs.iter().filter(|c| !world.is_reserve_club(c.id)).map(|c| c.nation.clone()).collect();
+    seen.sort();
+    seen.dedup();
+    for code in seen {
+        nations.push((code.clone(), world.nation_name(&code)));
+    }
+    let mut out = vec![
+        note("Every senior club in the world ranked by live match-by-match Club Elo. Competitive domestic and continental results move ratings after every match, weighted by competition importance and goal difference; cross-nation European matches calibrate leagues against each other."),
+        actions("", vec![act("Filter", "show").input(select("elo_nation", "Nation", nations, pick)).primary()]),
+    ];
+    if let Some(pos) = ranked.iter().position(|(id, _)| *id == mine) {
+        let (_, r) = ranked[pos];
+        let entry = career.club_elo.clubs.get(&mine);
+        let peak = entry.map(|e| e.peak).unwrap_or(r);
+        let delta = entry.map(|e| r - e.month_start).unwrap_or(0.0);
+        let prev_rank = entry.map(|e| e.month_start_rank).unwrap_or(0);
+        let move_txt = if prev_rank == 0 {
+            "—".into()
+        } else {
+            let diff = i32::from(prev_rank) - (pos as i32 + 1);
+            if diff > 0 {
+                format!("▲ +{diff}")
+            } else if diff < 0 {
+                format!("▼ {diff}")
+            } else {
+                "—".into()
+            }
+        };
+        out.push(facts(
+            "Your club's standing",
+            vec![
+                fact("World rank", format!("#{} of {}", pos + 1, ranked.len())),
+                fact("Club Elo", format!("{r:.1}")),
+                fact("Month change", format!("{delta:+.1} ({move_txt})")).tone(if delta > 0.5 { "good" } else if delta < -0.5 { "bad" } else { "" }),
+                fact("Peak Elo", format!("{peak:.1}")),
+            ],
+        ));
+    }
+    let rows: Vec<pages::Row> = ranked
+        .iter()
+        .enumerate()
+        .filter(|(_, (cid, _))| pick.is_empty() || world.club_nation(*cid) == pick)
+        .take(100)
+        .map(|(global_idx, &(cid, elo_val))| {
+            let entry = career.club_elo.clubs.get(&cid);
+            let peak = entry.map(|e| e.peak).unwrap_or(elo_val);
+            let matches = entry.map(|e| e.matches).unwrap_or(0);
+            let delta = entry.map(|e| elo_val - e.month_start).unwrap_or(0.0);
+            let prev_rank = entry.map(|e| e.month_start_rank).unwrap_or(0);
+            let (mv_txt, mv_tone) = if prev_rank == 0 {
+                ("—".to_string(), "")
+            } else {
+                let d = i32::from(prev_rank) - (global_idx as i32 + 1);
+                if d > 0 {
+                    (format!("▲ +{d}"), "good")
+                } else if d < 0 {
+                    (format!("▼ {d}"), "bad")
+                } else {
+                    ("—".to_string(), "")
+                }
+            };
+            let nation = world.club_nation(cid);
+            let div = world
+                .club(cid)
+                .and_then(|c| world.competition(c.competition_id))
+                .map(|k| k.short_name.clone())
+                .unwrap_or_default();
+            let mut r = row(vec![
+                cell((global_idx + 1).to_string()),
+                cell(mv_txt).tone(mv_tone),
+                ccell(world, cid),
+                pages::Cell { text: world.nation_name(nation), nation: Some(nation.to_string()), ..Default::default() },
+                cell(div),
+                cell(format!("{elo_val:.1}")),
+                cell(format!("{delta:+.1}")).tone(if delta > 0.5 { "good" } else if delta < -0.5 { "bad" } else { "" }),
+                cell(format!("{peak:.1}")),
+                cell(matches.to_string()),
+            ]);
+            if cid == mine && mine != 0 {
+                r = r.tone("good");
+            }
+            r
+        })
+        .collect();
+    out.push(table(
+        "Global Club Elo Ranking (Top 100)",
+        &["#", "Move", "Club", "Nation", "League", "Elo", "Δ Month", "Peak", "Played"],
+        rows,
+        "No clubs found.",
+    ));
+    out
+}
+
+fn club_coeff_tab(world: &World, career: &Career, args: &Value) -> Vec<Block> {
+    let ranked_nations = career::euro::ranking(world);
+    let pick = args.get("coeff_nation").and_then(|v| v.as_str()).unwrap_or("");
+    let mine = career.club_id;
+    let mut nations: Vec<(String, String)> = vec![(String::new(), "All associations".into())];
+    for code in &ranked_nations {
+        nations.push((code.clone(), world.nation_name(code)));
+    }
+    let recent: Vec<i32> = career.euro_record.seasons.iter().rev().take(5).copied().collect();
+    let mut clubs: Vec<(Id, f32, bool, String)> = world
+        .clubs
+        .iter()
+        .filter(|c| !world.is_reserve_club(c.id) && (ranked_nations.is_empty() || ranked_nations.contains(&c.nation)))
+        .map(|c| {
+            let total = career::euro::club_coefficient(world, career, c.id);
+            let floor = career::euro::nation_coefficient(world, &c.nation) * 0.2;
+            let pts_vec = career.euro_record.club_points.get(&c.id);
+            let own: f32 = pts_vec.map(|v| v.iter().filter(|(y, _)| recent.contains(y)).map(|(_, p)| *p).sum()).unwrap_or(0.0);
+            let missing = 5usize.saturating_sub(recent.len()) as f32;
+            let base = (f32::from(c.reputation) - 45.0).max(0.0) * 1.6 * missing / 5.0;
+            let floor_active = floor > own + base + 0.001;
+            let seasons_txt = if let Some(v) = pts_vec {
+                let parts: Vec<String> = v.iter().filter(|(y, _)| recent.contains(y)).map(|(_, p)| format!("{p:.1}")).collect();
+                if parts.is_empty() { "Starting base".into() } else { parts.join(" · ") }
+            } else {
+                "Starting base".into()
+            };
+            (c.id, total, floor_active, seasons_txt)
+        })
+        .collect();
+    clubs.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+
+    let rows: Vec<pages::Row> = clubs
+        .iter()
+        .enumerate()
+        .filter(|(_, (cid, _, _, _))| pick.is_empty() || world.club_nation(*cid) == pick)
+        .take(100)
+        .map(|(i, (cid, coeff, floor_active, seasons_txt))| {
+            let nation = world.club_nation(*cid);
+            let pot = match i {
+                0..=8 => "Pot 1",
+                9..=17 => "Pot 2",
+                18..=26 => "Pot 3",
+                27..=35 => "Pot 4",
+                _ => "—",
+            };
+            let mut r = row(vec![
+                cell((i + 1).to_string()),
+                ccell(world, *cid),
+                pages::Cell { text: world.nation_name(nation), nation: Some(nation.to_string()), ..Default::default() },
+                cell(format!("{coeff:.3}")),
+                cell(seasons_txt.clone()),
+                cell(if *floor_active { "20% assoc floor" } else { "Club points" }),
+                cell(pot),
+            ]);
+            if *cid == mine && mine != 0 {
+                r = r.tone("good");
+            }
+            r
+        })
+        .collect();
+
+    vec![
+        note("UEFA-style five-season club coefficients: two points per win and one per draw in European competition (halved in qualifying) plus stage bonuses, with a 20% association-coefficient floor. Used to seed European qualifying rounds and league-phase pots."),
+        actions("", vec![act("Filter", "show").input(select("coeff_nation", "Association", nations, pick)).primary()]),
+        table(
+            "European Club Coefficient Ranking (Top 100)",
+            &["#", "Club", "Nation", "5-yr Coeff", "Seasons", "Basis", "Proj. Pot"],
+            rows,
+            "No clubs available.",
+        ),
+    ]
+}
+
 pub fn page(world: &World, career: &Career, args: &Value) -> Page {
     let h = &career.extra.worldhub;
     let onoff = |b: bool| if b { "on" } else { "off" }.to_string();
@@ -759,18 +935,34 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
         ]
     };
     let glossary = vec![table("What the words mean", &["Word", "Meaning"], GLOSSARY.iter().map(|(a, b)| row(vec![cell(*a), cell(*b)])).collect(), "")];
+    let mut tabs = vec![
+        tab("search", "Search", search_tab(world, career, args)),
+        tab("club_elo", "Club Elo", club_elo_tab(world, career, args)),
+        tab("club_coeff", "Club coefficients", club_coeff_tab(world, career, args)),
+        tab("nations", "Nations", nations_tab(world, args)),
+        tab("international", "International", international_tab(world, career)),
+        tab("rules", "Competition rules", rules_tab(world, career)),
+        tab("holiday", "Holiday", holiday_tab),
+        tab("glossary", "Glossary", glossary),
+    ];
+    let open = if args.get("elo_nation").is_some() {
+        "club_elo"
+    } else if args.get("coeff_nation").is_some() {
+        "club_coeff"
+    } else if args.get("nation").is_some() {
+        "nations"
+    } else {
+        args.get("tab").and_then(|v| v.as_str()).unwrap_or("")
+    };
+    if let Some(i) = tabs.iter().position(|t| t.key == open) {
+        let t = tabs.remove(i);
+        tabs.insert(0, t);
+    }
     Page {
         title: "World".into(),
-        intro: "International football, the nations and their leagues, the rules of your competitions, a search across the game, a glossary and holidays."
+        intro: "Global Club Elo ranking, UEFA-style club & nation coefficients, international football, competition rules, search, glossary and holidays."
             .into(),
-        tabs: vec![
-            tab("search", "Search", search_tab(world, career, args)),
-            tab("international", "International", international_tab(world, career)),
-            tab("nations", "Nations", nations_tab(world, args)),
-            tab("rules", "Competition rules", rules_tab(world, career)),
-            tab("holiday", "Holiday", holiday_tab),
-            tab("glossary", "Glossary", glossary),
-        ],
+        tabs,
         ..Default::default()
     }
 }

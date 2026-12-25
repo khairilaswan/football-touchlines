@@ -1254,7 +1254,7 @@ pub fn settle(world: &World, career: &mut Career) {
     }
 }
 
-fn finish(career: &mut Career, key: &str, winner: Option<String>, runner_up: Option<String>) {
+fn finish(world: &World, career: &mut Career, key: &str, winner: Option<String>, runner_up: Option<String>) {
     let e = career.intl.editions.iter_mut().find(|x| x.key == key).unwrap();
     e.winner = winner.clone();
     e.runner_up = runner_up;
@@ -1264,6 +1264,7 @@ fn finish(career: &mut Career, key: &str, winner: Option<String>, runner_up: Opt
         career.intl.done.push(format!("won:{key}:{w}"));
         let _ = name;
     }
+    crate::career::extra::gala::on_intl_tournament_finished(world, career, key);
 }
 
 fn after_stage(world: &World, career: &mut Career, key: &str, stage: &str) {
@@ -1314,7 +1315,7 @@ fn after_stage(world: &World, career: &mut Career, key: &str, stage: &str) {
         ("ens", "final") => {
             let tie = &st.ties[0];
             let ru = tie.winner.as_ref().map(|w| if w == &tie.a { tie.b.clone() } else { tie.a.clone() });
-            finish(career, key, tie.winner.clone(), ru);
+            finish(world, career, key, tie.winner.clone(), ru);
         }
         ("ens", _) => {}
         ("euro_crown_q" | "globe_q_eur", "groups") => {}
@@ -1427,7 +1428,7 @@ fn after_stage(world: &World, career: &mut Career, key: &str, stage: &str) {
                 // The third-place match may still be to play at the Globe Cup.
                 let third_left = career.intl.fixtures.iter().any(|f| f.edition == key && f.stage == "third" && f.result.is_none());
                 if !third_left {
-                    finish(career, key, tie.winner.clone(), ru);
+                    finish(world, career, key, tie.winner.clone(), ru);
                 } else {
                     let e = career.intl.editions.iter_mut().find(|x| x.key == key).unwrap();
                     e.winner = tie.winner.clone();
@@ -1443,7 +1444,7 @@ fn after_stage(world: &World, career: &mut Career, key: &str, stage: &str) {
                 }
                 let e = career.intl.edition(key).cloned().unwrap();
                 if e.stage("final").is_some_and(|s| s.done) {
-                    finish(career, key, e.winner.clone(), e.runner_up.clone());
+                    finish(world, career, key, e.winner.clone(), e.runner_up.clone());
                 }
             }
         }

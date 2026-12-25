@@ -136,6 +136,8 @@ pub struct Nominee {
     pub staff: Option<Id>,
     pub name: String,
     pub club: Id,
+    #[serde(default)]
+    pub nation: String,
     pub detail: String,
 }
 
@@ -157,6 +159,8 @@ pub struct Pick {
     pub player: Id,
     pub name: String,
     pub club: Id,
+    #[serde(default)]
+    pub nation: String,
     pub position: String,
     /// 0 keeper .. 3 forwards.
     pub line: u8,
@@ -229,6 +233,14 @@ pub struct MonthlyAward {
     pub winner: String,
     pub club: String,
     pub detail: String,
+    #[serde(default)]
+    pub player_id: Option<Id>,
+    #[serde(default)]
+    pub club_id: Option<Id>,
+    #[serde(default)]
+    pub year: i32,
+    #[serde(default)]
+    pub month_num: u8,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -237,6 +249,8 @@ pub struct Awards {
     pub reviews: Vec<Review>,
     #[serde(default)]
     pub monthly: Vec<MonthlyAward>,
+    #[serde(default)]
+    pub global: super::gala::GlobalAwards,
 }
 
 fn player_name(world: &World, career: &Career, id: Id) -> String {
@@ -264,7 +278,7 @@ fn league_awards(world: &World, career: &Career, table: &StatTable, places: &[(I
             shortlist: ranked(world, table, k, today)
                 .into_iter()
                 .take(n)
-                .map(|(id, l, d)| Nominee { player: Some(id), staff: None, name: player_name(world, career, id), club: l.club_id, detail: d })
+                .map(|(id, l, d)| Nominee { player: Some(id), staff: None, name: player_name(world, career, id), club: l.club_id, nation: String::new(), detail: d })
                 .collect(),
         })
         .collect();
@@ -276,7 +290,7 @@ fn league_awards(world: &World, career: &Career, table: &StatTable, places: &[(I
                 shortlist: managers_ranked(world, career, places)
                     .into_iter()
                     .take(n)
-                    .map(|(m, c, d)| Nominee { player: None, staff: Some(m), name: staff_name(world, m), club: c, detail: d })
+                    .map(|(m, c, d)| Nominee { player: None, staff: Some(m), name: staff_name(world, m), club: c, nation: String::new(), detail: d })
                     .collect(),
             },
         );
@@ -292,6 +306,7 @@ fn picks(world: &World, career: &Career, table: &StatTable) -> Vec<Pick> {
             player: id,
             name: player_name(world, career, id),
             club: l.club_id,
+            nation: String::new(),
             position: world.player(id).map(|p| format!("{:?}", p.position)).unwrap_or_default(),
             line: line as u8,
             detail: format!("{:.2} in {} games", avg(&l), l.apps),
@@ -328,7 +343,7 @@ fn club_awards(world: &World, club: Id, career: &Career, today: Date) -> Vec<Awa
         shortlist: ranked(world, &t, kind, today)
             .into_iter()
             .take(n)
-            .map(|(id, _, d)| Nominee { player: Some(id), staff: None, name: player_name(world, career, id), club, detail: d })
+            .map(|(id, _, d)| Nominee { player: Some(id), staff: None, name: player_name(world, career, id), club, nation: String::new(), detail: d })
             .collect(),
     };
     let mut apps: Vec<(&Id, &StatLine)> = t.iter().filter(|(_, l)| l.apps > 0).collect();
@@ -348,6 +363,7 @@ fn club_awards(world: &World, club: Id, career: &Career, today: Date) -> Vec<Awa
                     staff: None,
                     name: player_name(world, career, *id),
                     club,
+                    nation: String::new(),
                     detail: format!("{} games, {} minutes", l.apps, l.minutes),
                 })
                 .collect(),
@@ -366,9 +382,17 @@ fn result_line(world: &World, f: &crate::career::Fixture, club: Id) -> (i32, i32
     (us, them, format!("{us}–{them} {} {} ({comp}, {})", if home { "v" } else { "at" }, club_short(world, opp), crate::talk::day_text(f.date)))
 }
 
-/// Builds the season's review for the career club, keeps it, and tells the
-/// player. Runs at the rollover, after the history book's awards.
+/// Daily awards hook (Ballon d'Or 30-man shortlist in early September & Gala on last Monday of October).
+pub fn daily(world: &World, career: &mut Career) {
+    super::gala::daily(world, career);
+}
+
+/// Builds global/continental awards and the season's review for the career club.
+/// Runs at the rollover, after the history book's awards.
 pub fn season_closed(world: &World, career: &mut Career, record: &SeasonRecord) {
+    // Global awards (European Golden Shoe, continental cup awards, Ballon d'Or cycle snapshot)
+    // run regardless of the player's seat.
+    super::gala::season_closed(world, career, record);
     if !career.seat.at_club() {
         return;
     }
@@ -738,20 +762,25 @@ fn review_blocks(world: &World, r: &Review) -> Vec<Block> {
 
 fn race(world: &World, career: &Career) -> Vec<Block> {
     let club = career.club_id;
-    let Some(comp) = world.club(club).map(|c| c.competition_id) else { return vec![note("The club is not in a league.")] };
+    let mut b = super::gala::live_global_race_blocks(world, career);
+    let Some(comp) = world.club(club).map(|c| c.competition_id) else {
+        b.push(note("The club is not in a league."));
+        return b;
+    };
     let stats = career.season.stats.get(&comp).cloned().unwrap_or_default();
     if stats.values().all(|l| l.apps == 0) {
-        return vec![note("No league games yet. The race for the awards starts with the first match.")];
+        b.push(note("No league games yet. The race for the league awards starts with the first match."));
+        return b;
     }
     let table = career.table(comp);
     let places: Vec<(Id, u8)> = table.iter().enumerate().filter(|(_, r)| r.played > 0).map(|(i, r)| (r.club_id, i as u8 + 1)).collect();
     let awards = league_awards(world, career, &stats, &places, career.date);
     let team = picks(world, career, &stats);
-    let mut b = vec![
-        note("If the season ended today. The awards are decided after the last league game; players need to play at least half as many games as the most-used player to be up for the rating awards."),
-        cards("Leading now", awards.iter().filter_map(|a| a.winner().map(|w| nominee_card(world, &a.title, w, Some(club)))).collect()),
-        table_block("Shortlists so far", shortlist_rows(world, &awards, Some(club))),
-    ];
+    b.push(note(
+        "If the season ended today. League awards are decided after the last league game; players need at least half as many games as the most-used player to qualify for rating awards.",
+    ));
+    b.push(cards("Leading now (your league)", awards.iter().filter_map(|a| a.winner().map(|w| nominee_card(world, &a.title, w, Some(club)))).collect()));
+    b.push(table_block("League shortlists so far", shortlist_rows(world, &awards, Some(club))));
     if team.len() == 11 {
         b.push(lineup_block(world, &team, club, "Team of the season so far"));
     }
@@ -767,7 +796,11 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
     let reviews = &career.extra.awards.reviews;
     let year = args.get("year").and_then(|v| v.as_i64()).map(|y| y as i32);
     let chosen = year.and_then(|y| reviews.iter().find(|r| r.year == y)).or_else(|| reviews.last());
-    let mut tabs = Vec::new();
+    let mut tabs = vec![
+        tab("gala", "Ballon d'Or Gala", super::gala::gala_tab(world, career, args)),
+        tab("global", "World & Europe", super::gala::world_europe_tab(world, career, args)),
+        tab("race", "Race so far", race(world, career)),
+    ];
     match chosen {
         Some(r) => {
             let season = format!("{}–{:02}", r.year, (r.year + 1) % 100);
@@ -775,7 +808,7 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
             let mut aw = vec![cards("Winners", r.awards.iter().filter_map(|a| a.winner().map(|w| nominee_card(world, &a.title, w, Some(club)))).collect())];
             aw.push(table_block("Shortlists", shortlist_rows(world, &r.awards, Some(club))));
             aw.push(table_block("The club's awards", shortlist_rows(world, &r.club_awards, None)));
-            tabs.push(tab("awards", "Awards", aw));
+            tabs.push(tab("awards", "League & club awards", aw));
             let mut team = Vec::new();
             if r.team.is_empty() {
                 team.push(note("Not enough regulars played for a full team of the season."));
@@ -807,7 +840,6 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
             ));
         }
     }
-    tabs.push(tab("race", "Race so far", race(world, career)));
     let monthly_rows: Vec<Row> = career
         .extra
         .awards
@@ -815,14 +847,26 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
         .iter()
         .rev()
         .map(|m| {
-            row(vec![
+            let who = match m.player_id.filter(|id| world.player(*id).is_some()) {
+                Some(id) => pcell(world, id),
+                None => cell(m.winner.clone()).tone(if m.winner == "You" { "good" } else { "" }),
+            };
+            let club_c = match m.club_id.filter(|id| world.club(*id).is_some()) {
+                Some(id) => ccell(world, id),
+                None => cell(m.club.clone()),
+            };
+            let mut r = row(vec![
                 cell(m.month.clone()),
                 cell(m.competition.clone()),
                 cell(m.award.clone()),
-                cell(m.winner.clone()).tone(if m.winner == "You" { "good" } else { "" }),
-                cell(m.club.clone()),
+                who,
+                club_c,
                 cell(m.detail.clone()),
-            ])
+            ]);
+            if m.club_id == Some(club) || m.winner == "You" {
+                r = r.tone("good");
+            }
+            r
         })
         .collect();
     tabs.push(tab(
@@ -865,11 +909,25 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
         "Past seasons",
         vec![table("Your seasons", &["Season", "Club", "League", "Finish", "Points", "Trophies", "Player of the season"], past, "No seasons finished yet.")],
     ));
+    // Honour deep-link tab argument (e.g. from Past seasons "Show" -> review, or tournament selector -> global).
+    let open = if args.get("year").is_some() {
+        "review"
+    } else if args.get("tournament").is_some() {
+        "global"
+    } else if args.get("gala_year").is_some() {
+        "gala"
+    } else {
+        args.get("tab").and_then(|v| v.as_str()).unwrap_or("")
+    };
+    if let Some(i) = tabs.iter().position(|t| t.key == open) {
+        let t = tabs.remove(i);
+        tabs.insert(0, t);
+    }
     Page {
         key: "awards".into(),
-        title: "Awards and season review".into(),
+        title: "World & League Awards".into(),
         intro:
-            "The season in review, the league's awards with their shortlists, the team of the season, the race for this season's awards, and every past season."
+            "The Ballon d'Or gala (Ballon d'Or, Kopa, Yashin, Gerd Müller, Johan Cruyff, Club of the Year & FIFPRO World XI), European Golden Shoe, continental & international tournament honours, live races, and your league and club awards."
                 .into(),
         tabs,
     }
@@ -879,7 +937,52 @@ pub fn run(_world: &mut World, _career: &mut Career, command: &str, _args: &Valu
     Err(format!("The awards page has no command {command}."))
 }
 
-/// Unread season review: the latest one is from the season just ended.
+/// Unified individual awards count for a player across monthly, league (all divisions),
+/// club, continental/international tournaments, European Golden Shoe, and Ballon d'Or gala.
+pub fn player_awards_count(world: &World, career: &Career, player_id: Id) -> u16 {
+    let full = world.player(player_id).map(|p| p.person.full_name()).unwrap_or_default();
+    let monthly = career
+        .extra
+        .awards
+        .monthly
+        .iter()
+        .filter(|a| {
+            a.award != "Manager of the Month"
+                && match a.player_id {
+                    Some(pid) => pid == player_id,
+                    None => !full.is_empty() && a.winner == full,
+                }
+        })
+        .count();
+    // League awards from chronicle (covers every division in the world, deduplicated from reviews).
+    let league_chronicle = career
+        .chronicle
+        .awards
+        .iter()
+        .filter(|a| a.person.kind == crate::model::PersonKind::Player && a.person.id == player_id)
+        .count();
+    // Club-specific awards from season reviews (not stored in chronicle.awards).
+    let club_only = career
+        .extra
+        .awards
+        .reviews
+        .iter()
+        .flat_map(|r| r.club_awards.iter())
+        .filter(|a| a.winner().is_some_and(|w| w.player == Some(player_id)))
+        .count();
+    let global = super::gala::player_global_award_count(career, player_id);
+    (monthly + league_chronicle + club_only + global).min(u16::MAX as usize) as u16
+}
+
+/// Unread season review (July) or recent Ballon d'Or shortlist/gala (within 14 days).
 pub fn badge(career: &Career) -> usize {
-    usize::from(career.extra.awards.reviews.last().is_some_and(|r| r.year + 1 == career.season.year && career.date <= Date::new(career.season.year, 7, 31)))
+    let review = usize::from(
+        career
+            .extra
+            .awards
+            .reviews
+            .last()
+            .is_some_and(|r| r.year + 1 == career.season.year && career.date <= Date::new(career.season.year, 7, 31)),
+    );
+    (review + super::gala::badge(career)).min(1)
 }

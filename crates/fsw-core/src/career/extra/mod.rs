@@ -22,6 +22,7 @@ pub mod develop;
 pub mod discipline;
 pub mod fairplay;
 pub mod finance;
+pub mod gala;
 pub mod grapevine;
 pub mod jobs;
 pub mod loans;
@@ -246,9 +247,9 @@ pub fn pages(world: &World, career: &Career) -> Vec<PageInfo> {
     v.push(info("fairplay", "Financial rules", "club", "The league's spending rules and where the club stands.", fairplay::badge(world, career)));
     v.push(info(
         "awards",
-        "Awards and season review",
+        "World & League Awards",
         "world",
-        "The season in review (finish against the board's target, cup runs, best results), the league's awards with shortlists, the team of the season, the race for this season's awards, and past seasons.",
+        "Ballon d'Or gala (Ballon d'Or, Kopa, Yashin, Gerd Müller, Johan Cruyff, Club of the Year & FIFPRO World XI), European Golden Shoe, continental & international tournament honours, live races, and your season review.",
         awards::badge(career),
     ));
     v.push(info(
@@ -258,7 +259,7 @@ pub fn pages(world: &World, career: &Career) -> Vec<PageInfo> {
         "National teams: the international windows and your players' call-ups (ask a head coach to spare a player), the Euro Nations Series, Euro Crown and Globe Cup with qualifying, every national team's squad, coach and results, and the world ranking.",
         0,
     ));
-    v.push(info("world", "World hub", "world", "International weeks, the nations (coefficient ranking, national stadium, youth rating, game importance, leagues), competition rules, search, glossary and holidays.", 0));
+    v.push(info("world", "World hub", "world", "Global Club Elo ranking, UEFA-style club & nation coefficients, international weeks, competition rules, search, glossary and holidays.", 0));
     v.push(info(
         "speed",
         "Game speed and archive",
@@ -347,6 +348,7 @@ pub fn daily(world: &mut World, career: &mut Career, pack: &Pack) {
     contracts::daily(world, career);
     clubhouse::daily(world, career);
     worldhub::daily(world, career);
+    awards::daily(world, career);
     captaincy::daily(world, career);
     prep::daily(world, career);
     vision::daily(world, career);
@@ -355,7 +357,6 @@ pub fn daily(world: &mut World, career: &mut Career, pack: &Pack) {
         loans::monthly(world, career);
         fairplay::monthly(world, career);
         contracts::monthly(world, career);
-        analytics::monthly(world, career);
     }
 }
 

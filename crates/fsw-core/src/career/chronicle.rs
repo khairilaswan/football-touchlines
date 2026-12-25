@@ -266,6 +266,7 @@ pub(super) fn season_end(world: &mut World, career: &mut Career, record: &Season
     finances(world, career, record.year);
     wage_clauses(world, career, record);
     coefficients(world, career, record.year);
+    super::elo::season_end(world, career, record);
     reputation_drift(world, record);
 }
 
@@ -518,6 +519,7 @@ pub fn player_facts(world: &World, career: &Career, player_id: Id) -> Vec<Fact> 
     for a in ch.awards.iter().filter(|a| a.person.kind == PersonKind::Player && a.person.id == player_id) {
         add(&mut out, "Honours", format!("{} {}", a.year, a.kind.label()), format!("{}, {} ({})", comp(a.competition_id), club(a.club_id), a.detail));
     }
+    out.extend(super::extra::gala::player_global_facts(career, player_id));
     for l in ch.hall_of_fame.iter().filter(|l| l.player_id == player_id) {
         add(&mut out, "Honours", format!("Hall of fame, {}", club(l.club_id)), format!("Inducted {} ({} appearances, {} goals)", l.inducted, l.apps, l.goals));
     }
@@ -548,11 +550,21 @@ pub fn player_facts(world: &World, career: &Career, player_id: Id) -> Vec<Fact> 
     out
 }
 
-/// Record book, hall of fame and money history for a club.
+/// Record book, global rankings, hall of fame and money history for a club.
 pub fn club_facts(world: &World, career: &Career, club_id: Id) -> Vec<Fact> {
     let ch = &career.chronicle;
     let name = |id: Id| world.club(id).map(|c| c.name.clone()).unwrap_or_default();
     let mut out = Vec::new();
+    if !world.is_reserve_club(club_id) {
+        let elo_val = super::elo::rating(world, career, club_id);
+        let elo_rank = super::elo::rank_of(world, career, club_id).map(|r| format!(" (#{r} world)")).unwrap_or_default();
+        let peak = career.club_elo.clubs.get(&club_id).map(|e| e.peak).unwrap_or(elo_val);
+        add(&mut out, "Rankings", "Global Club Elo", format!("{elo_val:.1}{elo_rank} · peak {peak:.1}"));
+        let coeff = super::euro::club_coefficient(world, career, club_id);
+        if coeff > 0.0 {
+            add(&mut out, "Rankings", "European club coefficient", format!("{coeff:.3}"));
+        }
+    }
     if let Some(r) = ch.records.get(&club_id) {
         let show = |m: &MatchMark| format!("{}-{} v {}, {}", m.goals_for, m.goals_against, name(m.opponent), m.date);
         add(&mut out, "Records", "Biggest win", r.biggest_win.as_ref().map(show).unwrap_or_default());

@@ -354,8 +354,8 @@ export default function WorldOverview({
         <section className="v4-glass-panel v4-mini-panel">
           <header className="v4-panel-head">
             <h3>Nation Coefficients</h3>
-            <button type="button" className="link small" onClick={() => onTab("page:awards")}>
-              Awards →
+            <button type="button" className="link small" onClick={() => onTab("cups")}>
+              Rankings →
             </button>
           </header>
           {nationRankings.length === 0 ? (

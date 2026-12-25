@@ -695,6 +695,10 @@ fn monthly_awards(world: &World, career: &mut Career) {
             winner: name.clone(),
             club: cname.clone(),
             detail: detail.clone(),
+            player_id: Some(p),
+            club_id: (club > 0).then_some(club),
+            year: month_start.year,
+            month_num: month_start.month,
         });
         career.news.push(
             today,
@@ -724,6 +728,10 @@ fn monthly_awards(world: &World, career: &mut Career) {
             winner: name.clone(),
             club: cname.clone(),
             detail: detail.clone(),
+            player_id: Some(p),
+            club_id: (club > 0).then_some(club),
+            year: month_start.year,
+            month_num: month_start.month,
         });
         if club == career.club_id {
             career.talk.shift_mood(p, 4);
@@ -762,6 +770,10 @@ fn monthly_awards(world: &World, career: &mut Career) {
             winner: name.clone(),
             club: cname.clone(),
             detail: detail.clone(),
+            player_id: Some(p),
+            club_id: (club > 0).then_some(club),
+            year: month_start.year,
+            month_num: month_start.month,
         });
         career.news.push(
             today,
@@ -815,6 +827,10 @@ fn monthly_awards(world: &World, career: &mut Career) {
             winner: manager.clone(),
             club: cname.clone(),
             detail: format!("{pts} pts from {games} games"),
+            player_id: None,
+            club_id: Some(club),
+            year: month_start.year,
+            month_num: month_start.month,
         });
         let headline = if manager == "You" {
             format!("You are {comp} Manager of the Month")
@@ -834,6 +850,10 @@ fn monthly_awards(world: &World, career: &mut Career) {
         if manager == "You" {
             career.message("League office", "Manager of the Month", format!("Congratulations: you are the {comp} Manager of the Month for {month_name}."));
         }
+    }
+    if career.extra.awards.monthly.len() > 240 {
+        let cut = career.extra.awards.monthly.len() - 240;
+        career.extra.awards.monthly.drain(0..cut);
     }
 }
 

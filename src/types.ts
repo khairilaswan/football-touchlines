@@ -395,6 +395,7 @@ export interface CupView {
   pots: { id: Id; name: string; nation: string }[][];
   user_path: string | null;
   ranking: NationCoefficient[];
+  club_ranking?: ClubCoefficient[];
 }
 
 export interface NationCoefficient {
@@ -404,6 +405,17 @@ export interface NationCoefficient {
   coefficient: number;
   seasons: number[];
   places: string;
+}
+
+export interface ClubCoefficient {
+  rank: number;
+  club_id: Id;
+  name: string;
+  nation: string;
+  coefficient: number;
+  seasons: number[];
+  floor_active: boolean;
+  pot: number | null;
 }
 
 export type Freshness = "fresh" | "tiring" | "jaded";

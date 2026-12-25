@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::career::pages::{act, actions, ccell, cell, fact, facts, note, pcell, row, select, tab, table, Block, CompareRow, Page};
-use crate::career::{market, news, Career, FixtureKind, StatLine};
+use crate::career::{market, Career, FixtureKind, StatLine};
 use crate::model::{Id, Player, Position, SquadRole, World};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -44,139 +44,14 @@ fn avg(l: &StatLine) -> f32 {
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-/// On the first of the month: the awards for the month just finished.
-pub fn monthly(world: &World, career: &mut Career) {
-    let comp = comp_of(world, career);
-    let today = career.date;
-    let (py, pm) = if today.month == 1 { (today.year - 1, 12u8) } else { (today.year, today.month - 1) };
-    let stats = career.season.stats.get(&comp).cloned().unwrap_or_default();
-    let before = std::mem::take(&mut career.extra.analytics.month_start);
-    career.extra.analytics.month_start = stats.iter().map(|(id, l)| (*id, (l.apps, l.goals, l.assists, l.rating_sum))).collect();
-    // The month's matches in the division.
-    let played: Vec<_> = career
-        .season
-        .fixtures
-        .iter()
-        .filter(|f| f.competition_id == comp && f.kind == FixtureKind::League && f.result.is_some() && f.date.year == py && f.date.month == pm)
-        .cloned()
-        .collect();
-    if played.len() < 4 {
-        return;
-    }
-    let comp_name = world.competition(comp).map(|c| c.name.clone()).unwrap_or_default();
-    // Player of the month: the best average over three games or more.
-    let best = stats
-        .iter()
-        .filter_map(|(id, l)| {
-            let b = before.get(id).copied().unwrap_or((0, 0, 0, 0.0));
-            let apps = l.apps.saturating_sub(b.0);
-            (apps >= 3).then(|| {
-                (
-                    *id,
-                    l.club_id,
-                    (l.rating_sum - b.3) / f32::from(apps) + 0.08 * f32::from(l.goals.saturating_sub(b.1)),
-                    l.goals.saturating_sub(b.1),
-                    l.assists.saturating_sub(b.2),
-                    apps,
-                )
-            })
-        })
-        .max_by(|a, b| a.2.total_cmp(&b.2).then(b.0.cmp(&a.0)));
-    if let Some((id, club, _, goals, assists, apps)) = best {
-        if let Some(p) = world.player(id) {
-            let name = p.person.full_name();
-            let detail = format!("{goals} goals and {assists} assists in {apps} games");
-            career.extra.analytics.awards.push(Award {
-                year: py,
-                month: pm,
-                title: format!("{comp_name} player of the month"),
-                player: Some(id),
-                club,
-                name: name.clone(),
-                detail: detail.clone(),
-            });
-            if club == career.club_id {
-                career.talk.shift_mood(id, 3);
-                career.message(
-                    "League office",
-                    "Player of the month",
-                    format!("{name} is the {comp_name} player of the month for {}: {detail}.", MONTHS[usize::from(pm) - 1]),
-                );
-                news::club_story(
-                    world,
-                    career,
-                    news::Category::Award,
-                    &format!("{name} named player of the month"),
-                    &format!("{name} takes the {comp_name} award for {}: {detail}.", MONTHS[usize::from(pm) - 1]),
-                    50,
-                );
-            }
-        }
-    }
-    // Manager of the month: most points, then goal difference.
-    let clubs = career.season.leagues.get(&comp).cloned().unwrap_or_default();
-    let month_table = crate::career::table_from(played.iter(), &clubs);
-    if let Some(top) = month_table.first().filter(|r| r.played >= 2) {
-        let mine = top.club_id == career.club_id && career.seat.manager;
-        let name = if mine {
-            career.profile.name().unwrap_or_else(|| "You".into())
-        } else {
-            world
-                .club_staff(top.club_id)
-                .find(|s| s.role == crate::model::StaffRole::Manager)
-                .map(|s| s.person.full_name())
-                .unwrap_or_else(|| "The manager".into())
-        };
-        let detail = format!("{} points from {} games", top.points, top.played);
-        career.extra.analytics.awards.push(Award {
-            year: py,
-            month: pm,
-            title: format!("{comp_name} manager of the month"),
-            player: None,
-            club: top.club_id,
-            name,
-            detail: detail.clone(),
-        });
-        if mine {
-            career.message(
-                "League office",
-                "Manager of the month",
-                format!("You are the {comp_name} manager of the month for {}: {detail}.", MONTHS[usize::from(pm) - 1]),
-            );
-        }
-    }
-    trim(career);
-}
+/// Monthly awards are now generated once in `news::monthly_awards` and stored
+/// in `career.extra.awards.monthly` so every screen shows the same winners.
+pub fn monthly(_world: &World, _career: &mut Career) {}
 
-fn trim(career: &mut Career) {
-    let a = &mut career.extra.analytics.awards;
-    if a.len() > 150 {
-        let n = a.len() - 150;
-        a.drain(0..n);
-    }
-}
-
-/// The division's eleven of the season (the shared rule in `awards`),
-/// kept with the monthly awards. The season review tells the player.
-pub fn season_end(world: &World, career: &mut Career) {
-    let comp = comp_of(world, career);
-    let year = career.season.year;
-    let stats = career.season.stats.get(&comp).cloned().unwrap_or_default();
-    let comp_name = world.competition(comp).map(|c| c.name.clone()).unwrap_or_default();
-    for (id, _, l) in super::awards::team_of_season(world, &stats) {
-        let Some(p) = world.player(id) else { continue };
-        career.extra.analytics.awards.push(Award {
-            year,
-            month: 0,
-            title: format!("{comp_name} team of the season"),
-            player: Some(id),
-            club: l.club_id,
-            name: p.person.full_name(),
-            detail: format!("{:?}, {:.2} average rating in {} games", p.position, avg(&l), l.apps),
-        });
-    }
+/// Season-end awards and Team of the Season are recorded once in
+/// `extra::awards::season_closed`.
+pub fn season_end(_world: &World, career: &mut Career) {
     career.extra.analytics.month_start.clear();
-    trim(career);
 }
 
 fn team_tab(world: &World, career: &Career) -> Vec<Block> {
@@ -513,29 +388,83 @@ fn planner_tab(world: &World, career: &Career) -> Vec<Block> {
 }
 
 fn awards_tab(world: &World, career: &Career) -> Vec<Block> {
-    let a = &career.extra.analytics.awards;
-    let rows = a
-        .iter()
-        .rev()
-        .take(60)
-        .map(|x| {
+    let monthly = &career.extra.awards.monthly;
+    let reviews = &career.extra.awards.reviews;
+    let club = career.club_id;
+    let mut rows = Vec::new();
+    let mut mine = 0usize;
+
+    for m in monthly.iter().rev().take(48) {
+        let is_mine = m.club_id == Some(club) || m.winner == "You";
+        if is_mine {
+            mine += 1;
+        }
+        let who = match m.player_id.filter(|id| world.player(*id).is_some()) {
+            Some(id) => pcell(world, id),
+            None => cell(m.winner.clone()),
+        };
+        let club_c = match m.club_id.filter(|id| world.club(*id).is_some()) {
+            Some(id) => ccell(world, id),
+            None => cell(m.club.clone()),
+        };
+        rows.push(
             row(vec![
-                cell(if x.month == 0 { format!("{}/{}", x.year, (x.year + 1) % 100) } else { format!("{} {}", MONTHS[usize::from(x.month) - 1], x.year) }),
-                cell(x.title.clone()),
-                match x.player.filter(|id| world.player(*id).is_some()) {
-                    Some(id) => pcell(world, id),
-                    None => cell(x.name.clone()),
-                },
-                ccell(world, x.club),
-                cell(x.detail.clone()),
+                cell(m.month.clone()),
+                cell(format!("{} {}", m.competition, m.award)),
+                who,
+                club_c,
+                cell(m.detail.clone()),
             ])
-            .tone(if x.club == career.club_id { "good" } else { "" })
-        })
-        .collect();
-    let mine = a.iter().filter(|x| x.club == career.club_id).count();
+            .tone(if is_mine { "good" } else { "" }),
+        );
+    }
+    for r in reviews.iter().rev().take(3) {
+        let season = format!("{}/{:02}", r.year, (r.year + 1) % 100);
+        for p in &r.team {
+            let is_mine = p.club == club;
+            if is_mine {
+                mine += 1;
+            }
+            rows.push(
+                row(vec![
+                    cell(season.clone()),
+                    cell(format!("{} team of the season", r.competition_name)),
+                    pcell(world, p.player),
+                    ccell(world, p.club),
+                    cell(format!("{}, {}", p.position, p.detail)),
+                ])
+                .tone(if is_mine { "good" } else { "" }),
+            );
+        }
+    }
+    // Backwards compatibility for pre-unification saves that only had analytics.awards.
+    if rows.is_empty() && !career.extra.analytics.awards.is_empty() {
+        for x in career.extra.analytics.awards.iter().rev().take(60) {
+            if x.club == club {
+                mine += 1;
+            }
+            rows.push(
+                row(vec![
+                    cell(if x.month == 0 {
+                        format!("{}/{}", x.year, (x.year + 1) % 100)
+                    } else {
+                        format!("{} {}", MONTHS[usize::from(x.month.clamp(1, 12)) - 1], x.year)
+                    }),
+                    cell(x.title.clone()),
+                    match x.player.filter(|id| world.player(*id).is_some()) {
+                        Some(id) => pcell(world, id),
+                        None => cell(x.name.clone()),
+                    },
+                    ccell(world, x.club),
+                    cell(x.detail.clone()),
+                ])
+                .tone(if x.club == club { "good" } else { "" }),
+            );
+        }
+    }
     vec![
         facts("Your club", vec![fact("Awards won", mine.to_string())]),
-        note("Each month your division names a player and a manager of the month; when the season ends it names its eleven of the season. The end-of-season player awards are on the History screen."),
+        note("Monthly league awards and Team of the Season picks from your division. For the Ballon d'Or gala, European Golden Shoe, and full shortlists, open World → Awards."),
         table("Awards", &["When", "Award", "Winner", "Club", "For"], rows, "No awards yet. The first are made at the start of next month."),
     ]
 }

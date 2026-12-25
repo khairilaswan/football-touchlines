@@ -178,6 +178,8 @@ pub struct CupView {
     pub user_path: Option<String>,
     /// The association ranking behind the places (European competitions).
     pub ranking: Vec<NationCoefficient>,
+    /// The UEFA-style five-season club coefficient leaderboard (European competitions).
+    pub club_ranking: Vec<ClubCoefficient>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,6 +201,19 @@ pub struct NationCoefficient {
     pub seasons: Vec<f32>,
     /// What the rank earns next season, in words.
     pub places: String,
+}
+
+/// One club in the European club coefficient ranking.
+#[derive(Debug, Clone, Serialize)]
+pub struct ClubCoefficient {
+    pub rank: u16,
+    pub club_id: Id,
+    pub name: String,
+    pub nation: String,
+    pub coefficient: f32,
+    pub seasons: Vec<f32>,
+    pub floor_active: bool,
+    pub pot: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -594,6 +609,7 @@ pub fn cups_for(world: &World, career: &Career, nation: Option<&str>) -> Vec<Cup
                 pots: Vec::new(),
                 user_path: None,
                 ranking: Vec::new(),
+                club_ranking: Vec::new(),
             });
             continue;
         }
@@ -746,6 +762,7 @@ pub fn cups_for(world: &World, career: &Career, nation: Option<&str>) -> Vec<Cup
                 .unwrap_or_default(),
             user_path: eu.and_then(|c| euro_user_path(world, career, c)),
             ranking: if comp.nation == crate::model::CONTINENTAL && comp.is_continental() { euro_ranking(world) } else { Vec::new() },
+            club_ranking: if comp.nation == crate::model::CONTINENTAL && comp.is_continental() { euro_club_ranking(world, career) } else { Vec::new() },
         });
     }
     out
@@ -830,6 +847,51 @@ pub fn euro_ranking(world: &World) -> Vec<NationCoefficient> {
                 seasons: hist,
                 places: super::euro::places_text(i + 1),
             }
+        })
+        .collect()
+}
+
+/// The UEFA-style five-season club coefficient leaderboard (top 80 clubs).
+pub fn euro_club_ranking(world: &World, career: &Career) -> Vec<ClubCoefficient> {
+    let ranked_nations = super::euro::ranking(world);
+    let recent: Vec<i32> = career.euro_record.seasons.iter().rev().take(5).copied().collect();
+    let mut rows: Vec<(Id, String, String, f32, Vec<f32>, bool)> = world
+        .clubs
+        .iter()
+        .filter(|c| !world.is_reserve_club(c.id) && (ranked_nations.is_empty() || ranked_nations.contains(&c.nation)))
+        .map(|c| {
+            let total = super::euro::club_coefficient(world, career, c.id);
+            let floor = super::euro::nation_coefficient(world, &c.nation) * 0.2;
+            let pts_vec = career.euro_record.club_points.get(&c.id);
+            let own: f32 = pts_vec.map(|v| v.iter().filter(|(y, _)| recent.contains(y)).map(|(_, p)| *p).sum()).unwrap_or(0.0);
+            let missing = 5usize.saturating_sub(recent.len()) as f32;
+            let base = (f32::from(c.reputation) - 45.0).max(0.0) * 1.6 * missing / 5.0;
+            let floor_active = floor > own + base + 0.001;
+            let seasons: Vec<f32> = pts_vec
+                .map(|v| v.iter().filter(|(y, _)| recent.contains(y)).map(|(_, p)| *p).collect())
+                .unwrap_or_default();
+            (c.id, c.name.clone(), c.nation.clone(), total, seasons, floor_active)
+        })
+        .collect();
+    rows.sort_by(|a, b| b.3.total_cmp(&a.3).then(a.0.cmp(&b.0)));
+    rows.into_iter()
+        .take(80)
+        .enumerate()
+        .map(|(i, (club_id, name, nation, coefficient, seasons, floor_active))| ClubCoefficient {
+            rank: (i + 1) as u16,
+            club_id,
+            name,
+            nation,
+            coefficient,
+            seasons,
+            floor_active,
+            pot: match i {
+                0..=8 => Some(1),
+                9..=17 => Some(2),
+                18..=26 => Some(3),
+                27..=35 => Some(4),
+                _ => None,
+            },
         })
         .collect()
 }
@@ -1744,25 +1806,7 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         shortlisted: !own && career.market.shortlist.contains(&player_id),
         training_deltas,
         youth_caps: career.extra.develop.youth_caps.get(&player_id).copied().unwrap_or(0),
-        awards_won: {
-            let full = real.person.full_name();
-            let monthly = career
-                .extra
-                .awards
-                .monthly
-                .iter()
-                .filter(|a| a.award != "Manager of the Month" && a.winner == full)
-                .count();
-            let seasonal = career
-                .extra
-                .awards
-                .reviews
-                .iter()
-                .flat_map(|r| r.awards.iter().chain(r.club_awards.iter()))
-                .filter(|a| a.winner().is_some_and(|w| w.player == Some(player_id)))
-                .count();
-            (monthly + seasonal).min(u16::MAX as usize) as u16
-        },
+        awards_won: super::extra::awards::player_awards_count(world, career, player_id),
         potential_hint,
         knowledge,
         attribute_ranges,
@@ -2021,14 +2065,17 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
             });
         }
         if key == "world_club" {
-            // World Club Championship: elite global club ranking & reigning continental/league holders.
-            let mut elite: Vec<&crate::model::Club> = world.clubs.iter().collect();
-            elite.sort_by(|a, b| b.reputation.cmp(&a.reputation).then(a.id.cmp(&b.id)));
-            elite.truncate(16);
+            // World Club Championship: dynamic Global Club Elo Top 16 & reigning continental holders.
+            let ranked_elo = super::elo::ranked(world, career);
+            let elite: Vec<(&crate::model::Club, f32)> = ranked_elo
+                .into_iter()
+                .take(16)
+                .filter_map(|(cid, elo_val)| world.club(cid).map(|c| (c, elo_val)))
+                .collect();
             let rows: Vec<TableRowView> = elite
                 .iter()
                 .enumerate()
-                .map(|(i, c)| {
+                .map(|(i, (c, elo_val))| {
                     let s = career.season.fixtures.iter().filter(|f| f.result.is_some() && (f.home == c.id || f.away == c.id)).fold(
                         (0u16, 0u16, 0u16, 0u16, 0u16, 0u16),
                         |(p, w, d, l, gf, ga), f| {
@@ -2047,7 +2094,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
                     TableRowView {
                         position: (i + 1) as u8,
                         club_id: c.id,
-                        club: c.name.clone(),
+                        club: format!("{} (Elo {:.0})", c.name, elo_val),
                         played: s.0,
                         won: s.1,
                         drawn: s.2,
@@ -2075,24 +2122,24 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
                     })
                 })
                 .collect();
-            let elite_ids: std::collections::HashSet<Id> = elite.iter().map(|c| c.id).collect();
+            let elite_ids: std::collections::HashSet<Id> = elite.iter().map(|(c, _)| c.id).collect();
             let ovr_leaders = compute_ovr_leaders_for_clubs(world, &elite_ids);
             return Some(CompetitionDetail {
                 title: "World Club Championship".into(),
-                subtitle: "Global Club Competition · Top 16 World Contenders".into(),
+                subtitle: "Global Club Elo Top 16 & Continental Champions".into(),
                 kind: "global".into(),
                 nation: String::new(),
                 nation_name: "World".into(),
                 intl_key: Some("world_club".into()),
                 competition_id: None,
                 rules: vec![
-                    ("Scope".into(), "Global · Club World Competition".into()),
-                    ("Qualification".into(), "Continental champions & highest-ranked world clubs".into()),
-                    ("Format".into(), "Global rankings & elite club showcase (Top 16)".into()),
+                    ("Scope".into(), "Global · Live Club Elo Top 16".into()),
+                    ("Qualification".into(), "Top 16 clubs worldwide by match-by-match Club Elo".into()),
+                    ("Format".into(), "Dynamic global club power ranking (full Top 100 in World Hub → Club Elo)".into()),
                 ],
                 table: Some(TableView {
                     competition_id: 0,
-                    name: "World Club Championship — Global Seeds".into(),
+                    name: "Global Club Elo — Top 16 Seeds".into(),
                     rows,
                 }),
                 cup: None,
