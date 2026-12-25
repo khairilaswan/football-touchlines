@@ -123,6 +123,9 @@ fn info(key: &'static str, label: &'static str, group: &'static str, tip: &'stat
 pub fn pages(world: &World, career: &Career) -> Vec<PageInfo> {
     let mut v = Vec::new();
     if !career.seat.at_club() {
+        if matches!(career.seat.person, Some(super::roles::PersonSeat::Staff { job: super::roles::StaffJob::Coach, .. })) && !career.sacked {
+            v.push(info("staffroom", "Staff development", "club", "Coaching courses and your own coaching badges.", 0));
+        }
         return v;
     }
     let out = jobs::out_of_work(career);

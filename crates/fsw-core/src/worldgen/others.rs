@@ -106,19 +106,6 @@ pub(crate) fn specialist_counts(rng: &mut Rng, reputation: u8, academy: bool) ->
         .collect()
 }
 
-fn wage_share(role: StaffRole) -> f64 {
-    use StaffRole::*;
-    match role {
-        Manager => 1.0,
-        DirectorOfFootball => 0.8,
-        TechnicalDirector => 0.6,
-        AssistantManager => 0.4,
-        HeadOfYouthDevelopment | ChiefScout | HeadOfSportsScience | HeadPerformanceAnalyst | HeadPhysio => 0.3,
-        Coach | Analyst | SetPieceCoach | LoanManager => 0.25,
-        _ => 0.2,
-    }
-}
-
 fn staff_attributes(rng: &mut Rng, role: StaffRole, q: f64) -> StaffAttributes {
     use StaffRole::*;
     let mut a = |boost: bool| clamp_u8(rng.normal(q + if boost { 10.0 } else { -4.0 }, 9.0), 1, 99);
@@ -148,7 +135,7 @@ pub(super) fn make_staff(g: &Gen, rng: &mut Rng, id: Id, role: StaffRole, t: usi
     let appearance = g.appearance(rng, &drawn.culture, age, 178.0);
     let styles = [PlayingStyle::Possession, PlayingStyle::Direct, PlayingStyle::Counter, PlayingStyle::Pressing, PlayingStyle::Balanced];
     let contract = club_id.map(|_| {
-        let wage = MANAGER_WAGE()[t] * wage_share(role) * rng.uniform(0.75, 1.3);
+        let wage = MANAGER_WAGE()[t] * role.wage_share() * rng.uniform(0.75, 1.3);
         Contract {
             wage_weekly: ((wage / 50.0).round() as i64 * 50).max(50),
             expires: Date::new(g.start.year + rng.range_i64(1, 3) as i32, 6, 30),
@@ -404,7 +391,7 @@ fn fill_club(
     let mut rng = root.fork(&format!("specialists-{club_id}"));
     let mut plan = specialist_counts(&mut rng, reputation, t < 4);
     plan.extend(staff_counts(t));
-    let mut rng = root.fork(&format!("top-up-{club_id}"));
+    let mut rng = root.fork(&format!("top-up-{club_id}-{}-{}", world.today(), *next));
     let mut added = 0;
     for (role, want) in plan {
         if role == StaffRole::Manager && !manager {
@@ -437,10 +424,11 @@ pub(super) fn top_up_club(g: &mut Gen, world: &mut World, seed: u64, club_id: Id
 
 /// Fills empty staff jobs: each club (except `skip`) gets the core
 /// backroom its tier calls for and the specialists its stature calls for,
-/// as new random people, never more than it already has. The unattached pool
-/// is stocked with people in every job. A world made by this generator,
-/// untouched, gets nothing new.
-pub(super) fn top_up_staff(g: &mut Gen, world: &mut World, seed: u64, skip: Option<Id>) -> StaffTopUp {
+/// as new random people, never more than it already has. Clubs in
+/// `skip_managers` keep their manager vacancy open (for active Job Centre
+/// openings). The unattached pool is stocked with people in every job.
+/// A world made by this generator, untouched, gets nothing new.
+pub(super) fn top_up_staff(g: &mut Gen, world: &mut World, seed: u64, skip: Option<Id>, skip_managers: &[Id]) -> StaffTopUp {
     // The same streams as a new world, so a club gets the plan it would have had.
     let root = Rng::new(seed).fork("staff");
     let mut out = StaffTopUp::default();
@@ -457,11 +445,12 @@ pub(super) fn top_up_staff(g: &mut Gen, world: &mut World, seed: u64, skip: Opti
             continue;
         }
         g.use_nation(&nation);
-        out.hired += fill_club(g, world, &root, &have, (club_id, tier, reputation), true, &mut next);
+        let fill_mgr = !skip_managers.contains(&club_id);
+        out.hired += fill_club(g, world, &root, &have, (club_id, tier, reputation), fill_mgr, &mut next);
     }
     g.use_nation("");
     let nations = 1 + g.home.abroad.len();
-    let mut rng = root.fork(&format!("unattached-top-up-{next}"));
+    let mut rng = root.fork(&format!("unattached-top-up-{}-{next}", world.today()));
     for (role, home, abroad) in FREE_AGENTS {
         let want = home + abroad * (nations - 1);
         let n = world.staff.iter().filter(|s| s.club_id.is_none() && s.role == role).count();

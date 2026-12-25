@@ -946,15 +946,15 @@ fn skill(s: &Staff, duty: Duty) -> u8 {
         Duty::Rotation => avg(&[or(a.sports_science, a.fitness), a.fitness, a.judging_ability]),
         Duty::Goalkeeper => avg(&[or(a.gk_shot_stopping, a.coaching), or(a.gk_handling, a.coaching), a.judging_ability]),
         Duty::MatchSubs => avg(&[a.tactical, a.judging_ability, or(a.fitness, a.tactical)]),
-        Duty::Shouts | Duty::TeamTalks => avg(&[a.man_management, a.motivation, s.personality.temperament]),
+        Duty::Shouts | Duty::TeamTalks => avg(&[a.man_management, a.motivation, or(a.authority, a.man_management), s.personality.temperament]),
         Duty::PressConferences => avg(&[a.man_management, s.personality.temperament, s.personality.professionalism]),
         Duty::MatchReview => avg(&[or(a.analysing_data, a.tactical), a.tactical, a.judging_ability]),
         Duty::IndividualTraining => avg(&[a.coaching, a.judging_ability, a.tactical]),
         Duty::Mentoring => avg(&[a.man_management, a.youth_development, a.judging_potential]),
         Duty::ReturnFromInjury => avg(&[a.medical, or(a.sports_science, a.fitness), a.fitness]),
         Duty::Welfare => avg(&[a.man_management, a.man_management, s.personality.adaptability]),
-        Duty::Discipline => avg(&[a.discipline, a.man_management, s.personality.temperament]),
-        Duty::Captain | Duty::TeamBonding => avg(&[a.man_management, a.motivation, s.personality.adaptability]),
+        Duty::Discipline => avg(&[a.discipline, or(a.authority, a.discipline), a.man_management, s.personality.temperament]),
+        Duty::Captain | Duty::TeamBonding => avg(&[a.man_management, or(a.authority, a.man_management), a.motivation, s.personality.adaptability]),
         Duty::Promises => avg(&[a.man_management, s.personality.professionalism, a.judging_ability]),
         Duty::TransferBids => avg(&[a.judging_ability, a.judging_potential, neg]),
         Duty::SquadPlan => avg(&[a.judging_ability, a.judging_potential, a.tactical]),
@@ -1811,7 +1811,9 @@ fn renewals(world: &mut World, career: &mut Career) {
             market::money(current),
             market::money(cost)
         );
-        act(world, career, Duty::Renewals, title, detail, Action::Renew { player_id: id, terms, package: Some(pkg) });
+        let wage_weekly = terms.wage_weekly;
+        let job = Job::new(Duty::Renewals, title, detail, Action::Renew { player_id: id, terms, package: Some(pkg) }).cost(wage_weekly);
+        act_job(world, career, job);
     }
 }
 
@@ -2188,12 +2190,14 @@ fn hiring(world: &mut World, career: &mut Career) {
     let club = career.club_id;
     let Some(rep) = world.club(club).map(|c| c.reputation) else { return };
     let room = market::wage_room(world, club);
+    let cap = profile::spend(world, career, Duty::StaffHiring);
     let me = match career.seat.person {
         Some(super::roles::PersonSeat::Staff { id, .. }) => Some(id),
         _ => None,
     };
+    let mut over_limit_fallback: Option<(StaffRole, usize, usize, Id, String, u8, i64)> = None;
     for (role, want) in crate::worldgen::staff_plan(world, club) {
-        if role == StaffRole::Manager || want == 0 {
+        if role == StaffRole::Manager || !role.is_backroom() || want == 0 {
             continue;
         }
         let have = world.club_staff(club).filter(|s| s.role == role).count();
@@ -2206,24 +2210,53 @@ fn hiring(world: &mut World, career: &mut Career) {
         {
             continue;
         }
-        let pick = world
+        let badge_counts = super::extra::staffroom::is_coaching_role(role);
+        let score = |s: &Staff| {
+            let rating = u16::from(recruit::role_rating(role, &s.attributes));
+            let badge_edge = if badge_counts { u16::from(s.profile.badge.level()) * 2 } else { 0 };
+            (rating + badge_edge, std::cmp::Reverse(s.id))
+        };
+        let eligible: Vec<(&Staff, i64)> = world
             .staff
             .iter()
             .filter(|s| s.club_id.is_none() && s.role == role && Some(s.id) != me && i32::from(s.reputation) <= i32::from(rep) + 25)
             .map(|s| (s, recruit::staff_demand(world, club, s)))
             .filter(|(_, wage)| *wage <= room)
-            .max_by_key(|(s, _)| (recruit::role_rating(role, &s.attributes), std::cmp::Reverse(s.id)))
+            .collect();
+        // Prefer the best candidate within the user's weekly wage cap before escalating an over-limit proposal.
+        let within_cap = eligible
+            .iter()
+            .copied()
+            .filter(|(_, wage)| cap.is_none_or(|limit| *wage <= limit))
+            .max_by_key(|(s, _)| score(s))
             .map(|(s, wage)| (s.id, s.person.full_name(), recruit::role_rating(role, &s.attributes), wage));
-        let Some((id, name, rating, wage)) = pick else { continue };
-        let job = role.title().to_lowercase();
-        let title = format!("Hire {name} as {job}");
+        if let Some((id, name, rating, wage)) = within_cap {
+            let job_name = role.title().to_lowercase();
+            let title = format!("Hire {name} as {job_name}");
+            let detail = format!(
+                "We have {have} {job_name} where a club like ours keeps {want}. {name} is the best one free (rating {rating}) and would join for {} a week on a two-year deal.",
+                market::money(wage)
+            );
+            let job = Job::new(Duty::StaffHiring, title, detail, Action::HireStaff { staff_id: id, wage, years: 2 }).cost(wage);
+            act_job(world, career, job);
+            // One appointment a week is plenty.
+            return;
+        }
+        if over_limit_fallback.is_none() {
+            if let Some((s, wage)) = eligible.into_iter().max_by_key(|(s, _)| score(s)) {
+                over_limit_fallback = Some((role, have, want, s.id, s.person.full_name(), recruit::role_rating(role, &s.attributes), wage));
+            }
+        }
+    }
+    if let Some((role, have, want, id, name, rating, wage)) = over_limit_fallback {
+        let job_name = role.title().to_lowercase();
+        let title = format!("Hire {name} as {job_name}");
         let detail = format!(
-            "We have {have} {job} where a club like ours keeps {want}. {name} is the best one free (rating {rating}) and would join for {} a week on a two-year deal.",
+            "We have {have} {job_name} where a club like ours keeps {want}. {name} is the best one free (rating {rating}) and would join for {} a week on a two-year deal.",
             market::money(wage)
         );
-        act(world, career, Duty::StaffHiring, title, detail, Action::HireStaff { staff_id: id, wage, years: 2 });
-        // One appointment a week is plenty.
-        break;
+        let job = Job::new(Duty::StaffHiring, title, detail, Action::HireStaff { staff_id: id, wage, years: 2 }).cost(wage);
+        act_job(world, career, job);
     }
 }
 

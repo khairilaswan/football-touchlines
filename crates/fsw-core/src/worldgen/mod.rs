@@ -322,9 +322,15 @@ pub use others::StaffTopUp;
 /// fresh from this generator gets nothing. New people get their full
 /// attributes and records.
 pub fn top_up_staff(pack: &Pack, world: &mut World, seed: u64, skip: Option<Id>) -> StaffTopUp {
+    top_up_staff_with_vacancies(pack, world, seed, skip, &[])
+}
+
+/// Like [`top_up_staff`], while keeping manager vacancies open for clubs
+/// currently listed in the Job Centre.
+pub(crate) fn top_up_staff_with_vacancies(pack: &Pack, world: &mut World, seed: u64, skip: Option<Id>, vacant_managers: &[Id]) -> StaffTopUp {
     let mut g = Gen::new(pack, Rng::new(seed), world.today());
     let (players_from, staff_from) = crate::tidy::next_ids(world);
-    let out = others::top_up_staff(&mut g, world, seed, skip);
+    let out = others::top_up_staff(&mut g, world, seed, skip, vacant_managers);
     crate::tidy::localise_new_people(world, players_from, staff_from);
     crate::career::economy::localise_new_contracts(world, players_from, staff_from);
     if out.hired + out.free_agents > 0 {
