@@ -5398,10 +5398,11 @@ impl Engine {
                 return (urgency * 1.4).clamp(jog.min(urgency), top.max(hurry));
             }
         }
-        // A run: the third man going beyond, or a forward attacking the
+        // A run: the third man going beyond, a full-back going past the man
+        // on the ball, or a forward attacking the
         // space on the last defender's shoulder.
         let fwd = (self.to_frac(team, target.0) - self.to_frac(team, p.0)) * self.length();
-        let third_man = self.runner[team].is_some_and(|(r, until)| r == i && self.clock < until);
+        let third_man = self.runner[team].is_some_and(|(r, until)| r == i && self.clock < until) || self.overlap.is_some_and(|(r, _)| r == i);
         let on_line = self.to_frac(team, target.0) > self.offside_line(team) - 0.04 - 0.3 * (graft - 1.0);
         if fwd > 4.0 && (third_man || (on_line && self.pass_on(i, target))) {
             let sprint = max * (0.85 * graft).min(0.95);
@@ -6204,6 +6205,12 @@ impl Engine {
         self.plan_support(carrier, dead);
         let channel = carrier.filter(|&c| self.guard != Some(c) && self.agents[c].slot.position != GK && self.restart.is_none())
             .and_then(|c| self.channel_run(c, breakout || (self.just_won(attacking) && self.instr(attacking).on_win == OnWin::Counter)));
+        // While a pass is on its way he carries on with the run he is on.
+        self.overlap = match carrier {
+            Some(c) if self.guard != Some(c) && self.agents[c].slot.position != GK && self.restart.is_none() => self.overlap_run(c),
+            None if !dead => self.overlap.filter(|&(i, _)| self.agents[i].on_pitch),
+            _ => None,
+        };
         let chase: Vec<(usize, (f32, f32), f32)> = if self.ball == Ball::Free { self.pick_chasers() } else { Vec::new() };
         self.chasers = chase.iter().map(|c| c.0).collect();
 
@@ -6571,6 +6578,8 @@ impl Engine {
                 } else if let Some((_, spot)) = channel.filter(|&(r, _)| r == i) {
                     target = spot;
                     showing = true;
+                } else if let Some((_, spot)) = self.overlap.filter(|&(r, _)| r == i) {
+                    target = spot;
                 }
             }
             let urgency = dist(self.pos(i), target);
