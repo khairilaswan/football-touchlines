@@ -448,14 +448,14 @@ pub fn view(world: &World, career: &Career, neg: &Negotiation) -> View {
         current,
         gap,
         days_left: career.date.days_until(neg.deadline),
-        wage_room: market::wage_room(world, career.club_id),
+        wage_room: market::available_wage_room(world, career, career.club_id),
         roles: [Role::Star, Role::Key, Role::Regular, Role::Rotation, Role::Backup, Role::Prospect].into_iter().map(|r| (r, role_label(r).to_string())).collect(),
         draft_cost: neg.draft.total_cost(pos, image),
         ask_cost: neg.ask.total_cost(pos, image),
         image_weekly: image.round() as i64,
         has_agent: matches!(neg.rep, Who::Agent(_)),
         priorities: priorities(world, neg),
-        transfer_budget: world.club(career.club_id).map(|c| c.finances.transfer_budget).unwrap_or(0),
+        transfer_budget: market::available_transfer_budget(world, career, career.club_id),
     }
 }
 
@@ -843,11 +843,11 @@ fn send_offer(world: &World, career: &mut Career, id: u32, package: Package) -> 
             return Err(format!("{} has already agreed a pre-contract with another club.", neg.player_name));
         }
         let current = world.player(neg.player).and_then(|p| p.contract.as_ref()).map(|c| c.wage_weekly).unwrap_or(0);
-        let room = market::wage_room(world, career.club_id);
+        let room = market::available_wage_room(world, career, career.club_id);
         if package.wage_weekly - current > room {
             return Err(format!("That rise would break the wage budget ({} left).", market::money(room.max(0))));
         }
-        market::renewal_upfront_check(world, career.club_id, package.signing_bonus, package.agent_fee)?;
+        market::renewal_upfront_check(world, career, career.club_id, package.signing_bonus, package.agent_fee)?;
     }
     let today = career.date;
     let answer = judge(world, career, &neg, &package);
@@ -912,16 +912,27 @@ fn sign_talks(world: &mut World, career: &mut Career, id: u32) -> Result<Outcome
         return Err(format!("{} has already agreed a pre-contract with another club.", neg.player_name));
     }
     let pkg = neg.ask.clone();
-    if let About::Transfer { deal } = neg.about {
+    let prev_agent_fee = if let About::Transfer { deal } = neg.about {
         // The agent's fee agreed here is the one the club pays on completion.
-        if let Some(d) = career.market.deals.iter_mut().find(|d| d.id == deal) {
+        career.market.deals.iter_mut().find(|d| d.id == deal).map(|d| {
+            let prev = d.agent_fee;
             d.agent_fee = pkg.agent_fee;
-        }
-    }
+            prev
+        })
+    } else {
+        None
+    };
     let msg = match neg.about {
         About::Renewal => market::sign_renewal(world, career, neg.player, &pkg.terms(), pkg.bonuses(), pkg.agent_fee)?,
         About::Transfer { deal } => {
-            market::sign_personal_terms(world, career, deal, pkg.terms())?;
+            if let Err(err) = market::sign_personal_terms(world, career, deal, pkg.terms()) {
+                if let Some(prev) = prev_agent_fee {
+                    if let Some(d) = career.market.deals.iter_mut().find(|d| d.id == deal) {
+                        d.agent_fee = prev;
+                    }
+                }
+                return Err(err);
+            }
             career
                 .market
                 .deals
@@ -932,6 +943,17 @@ fn sign_talks(world: &mut World, career: &mut Career, id: u32) -> Result<Outcome
                 .unwrap_or_else(|| format!("{} agreed terms.", neg.player_name))
         }
     };
+    let collapsed = matches!(
+        neg.about,
+        About::Transfer { deal }
+            if career.market.deals.iter().find(|d| d.id == deal).is_some_and(|d| d.stage == Stage::Collapsed)
+    );
+    if collapsed {
+        let n = &mut career.talk.negotiations[i];
+        n.status = Status::Collapsed;
+        n.note = msg.clone();
+        return Ok(Outcome { status: Status::Collapsed, message: msg });
+    }
     let bonuses = pkg.bonuses();
     match neg.about {
         // The renewal wrote them already.
