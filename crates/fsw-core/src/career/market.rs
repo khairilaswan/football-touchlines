@@ -2878,11 +2878,41 @@ pub fn toggle_shortlist(world: &World, career: &mut Career, player_id: Id) -> Re
 
 /// Owner action: the season's transfer budget.
 pub fn set_transfer_budget(world: &mut World, career: &Career, amount: i64) -> Result<(), String> {
-    if !career.seat.owner {
+    if !career.seat.owner || career.sacked {
         return Err("only the owner sets budgets".into());
     }
     if amount < 0 {
         return Err("budget cannot be negative".into());
+    }
+    let reserved = reserved_budget(world, career, career.club_id);
+    if amount < reserved {
+        return Err(format!("{} is already committed to agreed signings.", money(reserved)));
+    }
+    let (current, balance) = world
+        .club(career.club_id)
+        .map(|c| (c.finances.transfer_budget, c.finances.balance))
+        .ok_or("no club")?;
+    if amount > reserved {
+        if let Some(until) = super::extra::fairplay::embargo(career) {
+            return Err(format!("The club is under a transfer embargo until {until}."));
+        }
+        if amount > current {
+            if let Some(b) = career.extra.clubhouse.takeover.as_ref() {
+                return Err(format!(
+                    "Transfer budget is frozen while takeover talks with {} continue (expected by {}).",
+                    b.name, b.completes
+                ));
+            }
+        }
+        if balance <= 0 {
+            return Err("The club is overdrawn. Clear the overdraft or invest personal wealth before setting a transfer budget.".into());
+        }
+        if amount > balance {
+            return Err(format!(
+                "Transfer budget cannot exceed the club's cash balance ({}). Invest from personal wealth first.",
+                money(balance)
+            ));
+        }
     }
     let c = world.clubs.iter_mut().find(|c| c.id == career.club_id).ok_or("no club")?;
     c.finances.transfer_budget = amount;

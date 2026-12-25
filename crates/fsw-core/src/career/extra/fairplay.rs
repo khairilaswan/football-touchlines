@@ -264,6 +264,8 @@ pub struct Status {
     pub allowed: i64,
     pub breach: bool,
     pub severity: Severity,
+    /// Strong liquid reserves shield the club from escalation beyond a minor fine.
+    pub cash_safe: bool,
     /// Too early in the season to judge.
     pub early: bool,
 }
@@ -277,8 +279,18 @@ pub fn status(world: &World, career: &Career, club: Id) -> Status {
         || career.season.fixtures.iter().filter(|f| f.result.is_some() && f.home == club && f.competition_id != 0).count() < 4;
     let w = wage_pct(&l);
     let (ls, al, _) = rolling_psr(world, career, club, Some(&l));
-    let severity = if early { Severity::None } else { classify_breach(rev, w, limit, ls, al) };
-    Status { wage_pct: w, limit, loss: ls, allowed: al, breach: severity != Severity::None, severity, early }
+    let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
+    let cash_safe = is_cash_safe(balance, rev, ls, al);
+    let severity = if early {
+        Severity::None
+    } else {
+        match classify_breach(rev, w, limit, ls, al) {
+            Severity::None => Severity::None,
+            _ if cash_safe => Severity::Minor,
+            s => s,
+        }
+    };
+    Status { wage_pct: w, limit, loss: ls, allowed: al, breach: severity != Severity::None, severity, cash_safe, early }
 }
 
 pub fn embargo(career: &Career) -> Option<Date> {
@@ -344,10 +356,14 @@ pub fn monthly(world: &World, career: &mut Career) {
         } else {
             format!("the loss so far is {} against an allowance of {}", market::money(s.loss), market::money(s.allowed))
         };
-        let risk = match s.severity {
-            Severity::Extreme => "At this scale it would be an extreme breach — risking a heavy fine, a season-long transfer embargo and a points deduction even on a first offence.",
-            Severity::Serious => "At this scale it would be a serious breach — risking a larger fine and a transfer embargo even on a first offence.",
-            Severity::Minor | Severity::None => "At this scale it would be a minor breach (a fine on a first offence, escalating on repeat breaches).",
+        let risk = if s.cash_safe {
+            "Strong cash reserves shield the club from a transfer embargo or points deduction, limiting any sanction to a minor fine."
+        } else {
+            match s.severity {
+                Severity::Extreme => "At this scale it would be an extreme breach — risking a heavy fine, a season-long transfer embargo and a points deduction even on a first offence.",
+                Severity::Serious => "At this scale it would be a serious breach — risking a larger fine and a transfer embargo even on a first offence.",
+                Severity::Minor | Severity::None => "At this scale it would be a minor breach (a fine on a first offence, escalating on repeat breaches).",
+            }
         };
         career.message(
             "Finance director",
@@ -431,6 +447,9 @@ pub fn season_end(world: &mut World, career: &mut Career) {
             sanction = sanction_text(fine, emb, pts);
             if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
                 c.finances.balance -= fine;
+            }
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.ledger.ffp_fines += fine;
             }
             let why = if ls > al && w > limit {
                 format!(
@@ -517,6 +536,9 @@ pub fn season_end(world: &mut World, career: &mut Career) {
         if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
             c.finances.balance -= fine;
         }
+        if let Some(cs) = career.clubs.get_mut(&club) {
+            cs.ledger.ffp_fines += fine;
+        }
         if let Some(until) = emb {
             let prev = career.extra.fairplay.embargoes.get(&club).copied();
             career.extra.fairplay.embargoes.insert(club, prev.map(|d| d.max(until)).unwrap_or(until));
@@ -594,6 +616,12 @@ pub fn page(world: &World, career: &Career) -> Page {
             ],
         ),
     ];
+    if s.breach && s.cash_safe {
+        first.push(toned(
+            "Cash-reserve shield active: strong liquid reserves cap any season-end sanction to a minor fine (no transfer embargo or points deduction).",
+            "ok",
+        ));
+    }
     if let Some(d) = embargo(career) {
         first.push(toned(format!("Transfer embargo: the club cannot pay a transfer fee until {d}."), "bad"));
     }
@@ -614,13 +642,16 @@ pub fn page(world: &World, career: &Career) -> Page {
             fact("A clean season", "Clears one breach from the record"),
         ],
     ));
-    let hist: Vec<_> = career
+    let mut all_verdicts: Vec<&Verdict> = career
         .extra
         .fairplay
         .history
         .iter()
         .chain(career.extra.fairplay.ai_history.iter())
-        .rev()
+        .collect();
+    all_verdicts.sort_by_key(|v| (std::cmp::Reverse(v.year), v.club != club, v.club));
+    let hist: Vec<_> = all_verdicts
+        .into_iter()
         .map(|v| {
             row(vec![
                 cell(format!("{}/{}", v.year, (v.year + 1) % 100)),

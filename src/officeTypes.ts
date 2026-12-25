@@ -53,6 +53,7 @@ export interface SlotView {
   offers: SponsorOfferView[];
   needs_sponsor: boolean;
   typical: number;
+  note?: string | null;
 }
 
 export interface CommercialStaffView {

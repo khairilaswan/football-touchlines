@@ -1181,6 +1181,17 @@ fn request(world: &mut World, career: &mut Career, kind: BudgetKind, amount: i64
     if career.board.stage == Stage::Ultimatum {
         return Err("The board will not discuss money while your job is under review.".into());
     }
+    if kind == BudgetKind::Transfer {
+        if let Some(until) = super::extra::fairplay::embargo(career) {
+            return Err(format!("The club is under a transfer embargo until {until}. The board cannot add to the transfer budget."));
+        }
+        if let Some(b) = super::extra::clubhouse::takeover_freeze(career) {
+            return Err(format!(
+                "Transfer spending is frozen while takeover talks with {} continue (decision expected by {}).",
+                b.name, b.completes
+            ));
+        }
+    }
     if let Some(days) = has_cooldown(career, kind, None) {
         return Err(format!("You asked recently. The board will hear another request in {days} days."));
     }
@@ -1261,7 +1272,7 @@ fn manager_requests(world: &World, career: &mut Career) {
     let (kind, amount, reason) = if (pw + sw) * 100 > club.finances.wage_budget_weekly * 97 && rng.chance(0.6) {
         let amount = round_money((club.finances.wage_budget_weekly.max(1_000) as f64 * rng.uniform(0.05, 0.12)) as i64, 100);
         (BudgetKind::Wage, amount, "The wage bill is right at the limit; I can't offer new contracts or renewals without more room.")
-    } else if matches!(month, 6 | 7 | 8 | 1) && rng.chance(0.55) {
+    } else if !under_embargo(career) && career.extra.clubhouse.takeover.is_none() && matches!(month, 6 | 7 | 8 | 1) && rng.chance(0.55) {
         let base = club.finances.transfer_budget.max(club.finances.balance.max(0) / 20).max(50_000);
         let amount = round_money((base as f64 * rng.uniform(0.25, 0.6)) as i64, 10_000);
         let reasons = [
@@ -1329,6 +1340,17 @@ fn answer(world: &mut World, career: &mut Career, id: u32, a: Answer) -> Result<
         }
         Answer::Decline => 0,
     };
+    if granted > 0 && r.kind == BudgetKind::Transfer {
+        if let Some(until) = super::extra::fairplay::embargo(career) {
+            return Err(format!("The club is under a transfer embargo until {until}. Transfer budget cannot be increased."));
+        }
+        if let Some(b) = career.extra.clubhouse.takeover.as_ref() {
+            return Err(format!(
+                "Transfer budget is frozen while takeover talks with {} continue (expected by {}).",
+                b.name, b.completes
+            ));
+        }
+    }
     grant(world, career, r.kind, granted);
     let name = r.from.and_then(|s| world.staff.iter().find(|x| x.id == s)).map(|s| s.person.full_name()).unwrap_or_else(|| "The manager".into());
     let (outcome, reply, trust) = match a {

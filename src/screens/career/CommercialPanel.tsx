@@ -25,7 +25,17 @@ function SkillBar({ value, label }: { value: number; label: string }) {
 }
 
 /** Club > Sponsors and Club > Commercial staff. */
-export default function CommercialPanel({ refresh, section, onChange }: { refresh: number; section: "sponsors" | "staff"; onChange: () => void }) {
+export default function CommercialPanel({
+  clubId,
+  refresh,
+  section,
+  onChange,
+}: {
+  clubId?: number;
+  refresh: number;
+  section: "sponsors" | "staff";
+  onChange: () => void;
+}) {
   const [v, setV] = useState<CommercialView | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,8 +43,21 @@ export default function CommercialPanel({ refresh, section, onChange }: { refres
   const [percent, setPercent] = useState(10);
 
   useEffect(() => {
-    api.commercialView().then(setV).catch((e) => setError(String(e)));
-  }, [refresh]);
+    setNote(null);
+    setError(null);
+    setCounter(null);
+  }, [clubId]);
+
+  useEffect(() => {
+    let live = true;
+    api
+      .commercialView()
+      .then((next) => live && setV(next))
+      .catch((e) => live && setError(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [refresh, clubId]);
 
   async function act(action: CommercialAction) {
     setError(null);
@@ -184,7 +207,7 @@ function SlotCard({ s, can, onAct, onCounter }: { s: SlotView; can: boolean; onA
           <div className="small">
             {money(s.current.annual)} a year until {niceDate(s.current.ends)}
           </div>
-          <div className="small muted">{bonusText(s.current.bonuses)}</div>
+          <div className="small muted">{s.note ?? bonusText(s.current.bonuses)}</div>
         </div>
       ) : (
         <p className="negative small">No sponsor. This slot earns nothing.</p>

@@ -24,12 +24,19 @@ const LINES: [keyof Ledger, string, boolean][] = [
   ["transfers_out", "Players bought", false],
   ["fees_and_bonuses", "Bonuses, agents and settlements", false],
   ["academy", "Youth academy", false],
+  ["scouting", "Scouting", false],
   ["facilities", "Facilities", false],
+  ["loans", "Loan interest and fees", false],
+  ["ffp_fines", "Financial rules fines", false],
   ["tax", "Corporation tax", false],
 ];
 
 function LedgerTable({ season, last }: { season: Ledger; last: Ledger | null }) {
-  const total = (l: Ledger) => LINES.reduce((s, [k, , inc]) => s + (inc ? l[k] : -l[k]), 0);
+  const val = (l: Ledger, k: keyof Ledger) => l[k] ?? 0;
+  const total = (l: Ledger) => LINES.reduce((s, [k, , inc]) => s + (inc ? val(l, k) : -val(l, k)), 0);
+  const seasonPrincipal = season.loan_principal ?? 0;
+  const lastPrincipal = last?.loan_principal ?? 0;
+  const showPrincipal = seasonPrincipal > 0 || lastPrincipal > 0;
   return (
     <table>
       <thead>
@@ -43,8 +50,8 @@ function LedgerTable({ season, last }: { season: Ledger; last: Ledger | null }) 
         {LINES.map(([k, label, inc]) => (
           <tr key={k}>
             <td>{label}</td>
-            <td className={`num ${inc ? "" : "negative"}`}>{inc ? money(season[k]) : money(-season[k])}</td>
-            {last && <td className={`num muted`}>{inc ? money(last[k]) : money(-last[k])}</td>}
+            <td className={`num ${inc ? "" : "negative"}`}>{inc ? money(val(season, k)) : money(-val(season, k))}</td>
+            {last && <td className={`num muted`}>{inc ? money(val(last, k)) : money(-val(last, k))}</td>}
           </tr>
         ))}
         <tr className="total">
@@ -52,6 +59,13 @@ function LedgerTable({ season, last }: { season: Ledger; last: Ledger | null }) 
           <td className={`num ${total(season) < 0 ? "negative" : ""}`}>{money(total(season))}</td>
           {last && <td className="num muted">{money(total(last))}</td>}
         </tr>
+        {showPrincipal && (
+          <tr>
+            <td className="muted">Loan principal repaid (cash flow)</td>
+            <td className="num muted">{money(-seasonPrincipal)}</td>
+            {last && <td className="num muted">{money(-lastPrincipal)}</td>}
+          </tr>
+        )}
       </tbody>
     </table>
   );
@@ -72,13 +86,24 @@ export default function ClubPanel({ refresh, header, onChange }: { refresh: numb
   const [section, setSection] = useState<"overview" | "sponsors" | "staff">("overview");
 
   useEffect(() => {
+    setError(null);
+    setNote(null);
+    setAmount("");
+  }, [header.club_id]);
+
+  useEffect(() => {
+    let live = true;
     api.finances().then((v) => {
+      if (!live) return;
       setF(v);
       setPrice(String(v.ticket_price));
       setWage(String(v.wage_budget_weekly));
       setTransfer(String(v.transfer_budget));
     });
-  }, [refresh]);
+    return () => {
+      live = false;
+    };
+  }, [refresh, header.club_id]);
 
   useEffect(() => {
     if (!isV4) return;
@@ -96,7 +121,7 @@ export default function ClubPanel({ refresh, header, onChange }: { refresh: numb
     };
   }, [isV4, header.club_id, refresh]);
 
-  async function act(task: () => Promise<FinanceView>, done: string) {
+  async function act(task: () => Promise<FinanceView>, done: string): Promise<boolean> {
     setError(null);
     setNote(null);
     try {
@@ -104,8 +129,10 @@ export default function ClubPanel({ refresh, header, onChange }: { refresh: numb
       setF(v);
       setNote(done);
       onChange();
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     }
   }
 
@@ -147,7 +174,9 @@ export default function ClubPanel({ refresh, header, onChange }: { refresh: numb
         value={section}
         onChange={setSection}
       />
-      {section !== "overview" && <CommercialPanel key={section} refresh={refresh} section={section} onChange={onChange} />}
+      {section !== "overview" && (
+        <CommercialPanel key={`${section}-${header.club_id}`} clubId={header.club_id} refresh={refresh} section={section} onChange={onChange} />
+      )}
       {section === "overview" && (
       <>
       <div className="cards">
@@ -161,6 +190,12 @@ export default function ClubPanel({ refresh, header, onChange }: { refresh: numb
             </dd>
             <dt>Wage budget</dt>
             <dd>{money(f.wage_budget_weekly)} / wk</dd>
+            {(f.commercial_wages_weekly ?? 0) > 0 && (
+              <>
+                <dt>Commercial staff</dt>
+                <dd>{money(f.commercial_wages_weekly ?? 0)} / wk</dd>
+              </>
+            )}
             <dt>Transfer budget</dt>
             <dd>{money(f.transfer_budget)}</dd>
           </dl>
@@ -236,7 +271,7 @@ export default function ClubPanel({ refresh, header, onChange }: { refresh: numb
             <button
               className="secondary"
               disabled={!amount}
-              onClick={() => act(() => api.invest(Number(amount)), `Invested ${money(Number(amount))}.`).then(() => setAmount(""))}
+              onClick={() => act(() => api.invest(Number(amount)), `Invested ${money(Number(amount))}.`).then((ok) => ok && setAmount(""))}
             >
               Invest
             </button>

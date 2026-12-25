@@ -1154,9 +1154,15 @@ pub fn act(world: &mut World, career: &mut Career, action: CommercialAction) -> 
         CommercialAction::Extend { staff_id } => {
             let today = career.date;
             let s = career.commercial.staff.iter_mut().find(|s| s.id == staff_id).ok_or("Unknown member of staff.")?;
+            let max_end = end_of(today, 4);
             let from = s.contract_until.unwrap_or(today).max(today);
-            s.contract_until = Some(end_of(from, 2));
-            s.wage_weekly = (s.wage_weekly * 11 / 100) * 10;
+            if from >= max_end {
+                return Err(format!("{} is already under contract until {from}.", s.person.full_name()));
+            }
+            s.contract_until = Some(end_of(from, 2).min(max_end));
+            // Exact ceiling of +10% rounded up to the next £10, minimum +£10 so lower-tier wages <£100/wk still rise.
+            let target = (s.wage_weekly * 11 + 9) / 10;
+            s.wage_weekly = ((target + 9) / 10 * 10).max(s.wage_weekly + 10);
             Ok(format!("{} has signed until {} on {} a week.", s.person.full_name(), s.contract_until.unwrap(), super::market::money(s.wage_weekly)))
         }
     }
@@ -1208,6 +1214,10 @@ pub fn season_bonuses(world: &mut World, career: &mut Career, got: &Achieved) {
     for d in career.commercial.deals.iter().chain(career.commercial.past.iter()) {
         // The deal was running during the season just finished.
         if d.starts > today || d.ends < Date::new(year, 8, 1) {
+            continue;
+        }
+        // Defense in depth: never pay season-end bonuses on a deleted company.
+        if career.commercial.sponsors.iter().any(|s| s.id == d.sponsor_id && s.deleted) {
             continue;
         }
         for b in &d.bonuses {
@@ -1512,6 +1522,8 @@ pub enum CompanyAction {
 pub fn company_act(world: &World, career: &mut Career, action: CompanyAction) -> Result<String, String> {
     ensure_companies(career);
     let today = career.date;
+    let has_user_club = active_user_club(career).is_some();
+    let user_naming = career.extra.clubhouse.naming.as_ref().map(|n| (n.sponsor.clone(), n.until));
     let c = &mut career.commercial;
     match action {
         CompanyAction::Save { id, name, industry, size, colours, logo } => {
@@ -1538,9 +1550,16 @@ pub fn company_act(world: &World, career: &mut Career, action: CompanyAction) ->
             Ok(format!("{name} saved."))
         }
         CompanyAction::Delete { id } => {
+            let name = c.sponsors.iter().find(|s| s.id == id && !s.deleted).map(|s| s.name.clone()).ok_or("No such company.")?;
+            if has_user_club {
+                let active_deal = c.deals.iter().any(|d| d.sponsor_id == id && d.ends >= today);
+                let active_naming = user_naming.as_ref().is_some_and(|(sp, until)| Date::new(*until, 6, 30) >= today && sp.eq_ignore_ascii_case(&name));
+                if active_deal || active_naming {
+                    return Err(format!("{name} currently sponsors your club. Wait for their deal to finish before removing them."));
+                }
+            }
             let s = c.sponsors.iter_mut().find(|s| s.id == id && !s.deleted).ok_or("No such company.")?;
             s.deleted = true;
-            let name = s.name.clone();
             c.offers.retain(|o| o.sponsor_id != id);
             let (gone, keep): (Vec<SponsorDeal>, Vec<SponsorDeal>) = std::mem::take(&mut c.deals).into_iter().partition(|d| d.sponsor_id == id);
             c.deals = keep;
@@ -1606,6 +1625,9 @@ pub struct SlotView {
     pub offers: Vec<OfferView>,
     pub needs_sponsor: bool,
     pub typical: i64,
+    /// Optional explanatory note (e.g. clubhouse stadium naming rights paid annually).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1661,31 +1683,35 @@ pub fn view(world: &World, career: &Career) -> CommercialView {
         .iter()
         .map(|&slot| {
             let typical = round_money(pot as f64 * slot.share());
+            let mut note = None;
             let current = c.current(slot, today).map(|d| deal_view(c, d, today)).or_else(|| {
-                if slot == Slot::StadiumNaming {
-                    career.extra.clubhouse.naming.as_ref().map(|n| {
-                        let s = c.sponsors.iter().find(|s| !s.deleted && s.name == n.sponsor);
-                        DealView {
-                            deal: SponsorDeal {
-                                id: 0,
-                                slot: Slot::StadiumNaming,
-                                sponsor_id: s.map(|x| x.id).unwrap_or(0),
-                                annual: n.yearly,
-                                starts: Date::new(career.season.year, 7, 1).min(today),
-                                ends: Date::new(n.until, 6, 30),
-                                bonuses: Vec::new(),
-                                bonus_paid: 0,
-                            },
-                            sponsor: n.sponsor.clone(),
-                            industry: s.map(|x| x.industry.clone()).unwrap_or_else(|| "Naming rights".into()),
-                            size: s.map(|x| x.size).unwrap_or(SponsorSize::Regional),
-                            slot_title: slot.title().into(),
-                            running: true,
-                        }
-                    })
-                } else {
-                    None
+                if slot != Slot::StadiumNaming {
+                    return None;
                 }
+                let n = career.extra.clubhouse.naming.as_ref()?;
+                let ends = Date::new(n.until, 6, 30);
+                if ends < today {
+                    return None;
+                }
+                let s = c.sponsors.iter().find(|s| !s.deleted && s.name.eq_ignore_ascii_case(&n.sponsor));
+                note = Some("Stadium naming rights deal (paid annually at season start)".into());
+                Some(DealView {
+                    deal: SponsorDeal {
+                        id: 0,
+                        slot: Slot::StadiumNaming,
+                        sponsor_id: s.map(|x| x.id).unwrap_or(0),
+                        annual: n.yearly,
+                        starts: Date::new(season_of(today), 7, 1).min(today),
+                        ends,
+                        bonuses: Vec::new(),
+                        bonus_paid: 0,
+                    },
+                    sponsor: n.sponsor.clone(),
+                    industry: s.map(|x| x.industry.clone()).unwrap_or_else(|| "Stadium naming".into()),
+                    size: s.map(|x| x.size).unwrap_or(SponsorSize::National),
+                    slot_title: slot.title().into(),
+                    running: true,
+                })
             });
             SlotView {
                 slot,
@@ -1710,6 +1736,7 @@ pub fn view(world: &World, career: &Career) -> CommercialView {
                     .collect(),
                 needs_sponsor: c.needs(slot, today) && !(slot == Slot::StadiumNaming && career.extra.clubhouse.naming.is_some()),
                 typical,
+                note,
             }
         })
         .collect();
