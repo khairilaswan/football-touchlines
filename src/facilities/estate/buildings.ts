@@ -92,7 +92,7 @@ function facade(s: Structure, wall: Wall, length: number, floors: number, h: num
         for (let i = 1; i < lights; i++) b(u + (i / lights - 0.5) * wide, mid, -reveal + 0.07, 0.055, tall, 0.07, g.frame);
       });
       use("concrete");
-      b(u, low - 0.035, -0.03, wide + (g.gap < 0.3 ? g.gap : 0.16), 0.07, 0.36, trim);
+      b(u, low - 0.025, -0.03, wide + (g.gap < 0.3 ? g.gap : 0.16), 0.07, 0.36, trim);
       s.near(() => {
         use("paint");
         for (const e of [-1, 1]) {
@@ -188,9 +188,13 @@ function flatRoof(s: Structure, p: Plot, w: number, d: number, height: number, p
   const { box: b, use } = s,
     { kind, level } = p.row,
     gym = kind === "gym",
-    light = level > 3;
+    light = level > 3,
+    { wear } = s;
+  // Nobody cleans a roof. Dust stays where the rain has stood.
+  s.wear = Math.max(wear, 0.4);
   use("concrete");
-  b(0, height + 0.04, 0, w + 0.3, 0.24, d + 0.3, light ? 0xd0d1cc : 0x7e8487);
+  b(0, height + 0.04, 0, w + 0.3, 0.24, d + 0.3, light ? 0xaeafa9 : 0x7e8487);
+  s.wear = wear;
   // The upstand hides the roof from the ground, and its metal cap throws off the rain.
   for (const e of [-1, 1]) {
     use("paint");
@@ -202,7 +206,7 @@ function flatRoof(s: Structure, p: Plot, w: number, d: number, height: number, p
   }
   use("steel");
   s.noShadow(() => {
-    for (let x = -w * 0.48; x < w * 0.49; x += 1.55) b(x, height + 0.165, 0, 0.05, 0.03, d + 0.1, light ? 0xbfc1bd : 0x6d7376);
+    for (let x = -w * 0.48; x < w * 0.49; x += 1.55) b(x, height + 0.165, 0, 0.05, 0.03, d + 0.1, light ? 0x92948f : 0x6d7376);
   });
   if (gym) {
     // Rooflights over the hall.
@@ -479,11 +483,11 @@ function building(s: Structure, p: Plot, plan: Plan) {
   const w = p.width * (0.45 + 0.076 * level),
     d = p.depth * (0.46 + 0.057 * level);
   const modern = level >= 3;
-  const wall = !modern ? 0x9c6451 : medical ? 0xf2f5ef : 0xcac9c0,
+  const wall = !modern ? 0x9c6451 : medical ? 0xdfe1da : 0xc3c4c0,
     masonry = !modern ? "brick" : gym ? "cladding" : "render";
   const frame = modern ? dark : white;
   use("paving");
-  b(0, 0.07, 0, w + 3, 0.18, d + 3, 0xb8b7ae);
+  b(0, 0.07, 0, w + 3, 0.18, d + 3, 0xa6a49b);
   b(0, 0.06, (p.depth + d) / 4, 5, 0.14, (p.depth - d) / 2, trim);
   use(masonry);
   b(0, height / 2, 0, w - 2 * reveal, height, d - 2 * reveal, wall);

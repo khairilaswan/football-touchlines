@@ -91,11 +91,39 @@ type PoseName = keyof typeof poses;
 
 interface Figure {
   geometry: T.BufferGeometry;
-  /** For each vertex the index of its tone. */
+  /** For each vertex the index of its tone, and how much light gets there past the rest of the body. */
   worn: Uint8Array;
+  open: number[];
 }
 const figures = new Map<string, Figure>();
 const bodies = new Map<string, T.BufferGeometry>();
+
+/** Armpits, the neck and the inside of the legs are darker, because other parts of the body hide the sky from them. */
+function openness(position: Float32Array, normal: ArrayLike<number>, index: ArrayLike<number>) {
+  const area = new Float32Array(position.length / 3),
+    [a, b, c] = [0, 1, 2].map(() => new T.Vector3());
+  for (let i = 0; i < index.length; i += 3) {
+    [a, b, c].forEach((v, k) => v.fromArray(position, index[i + k] * 3));
+    const third = b.sub(a).cross(c.sub(a)).length() / 6;
+    for (let k = 0; k < 3; k++) area[index[i + k]] += third;
+  }
+  return Array.from(area, (_, i) => {
+    const at = i * 3;
+    let hidden = 0;
+    // Each third point stands for its neighbours too.
+    for (let j = i % 3; j < area.length; j += 3) {
+      const from = j * 3,
+        x = position[from] - position[at],
+        y = position[from + 1] - position[at + 1],
+        z = position[from + 2] - position[at + 2],
+        here = x * normal[at] + y * normal[at + 1] + z * normal[at + 2],
+        there = x * normal[from] + y * normal[from + 1] + z * normal[from + 2],
+        square = x * x + y * y + z * z;
+      if (here > 0 && there < 0) hidden -= (here * there * area[j] * 3) / (square * (Math.PI * square + area[j] * 3));
+    }
+    return Math.max(0.35, 1 - hidden);
+  });
+}
 
 /** One pose of one build, with the feet on y = 0. */
 function figure(name: PoseName, build: number, kit: boolean, fine: boolean): Figure {
@@ -159,6 +187,7 @@ function figure(name: PoseName, build: number, kit: boolean, fine: boolean): Fig
   skin.setIndex(body.index!.clone());
   skin.computeVertexNormals();
   parts.push(skin);
+  const open = openness(position, skin.attributes.normal.array, body.index!.array);
   const add = (geometry: T.BufferGeometry, tone: Tone, bone: T.Bone) => {
     geometry.applyMatrix4(bone.matrixWorld);
     parts.push(geometry);
@@ -188,7 +217,7 @@ function figure(name: PoseName, build: number, kit: boolean, fine: boolean): Fig
     );
     coat(part, "fabric", 0xffffff);
   }
-  const made = { geometry: mergeGeometries(parts), worn: Uint8Array.from(worn) };
+  const made = { geometry: mergeGeometries(parts), worn: Uint8Array.from(worn), open };
   figures.set(key, made);
   return made;
 }
@@ -254,12 +283,13 @@ export function group(people: Person[], fine: boolean, metal?: T.ColorRepresenta
     up = new T.Vector3(0, 1, 0);
   return mergeGeometries(
     people.map(({ x, y, z, yaw, pose, build, scale, kit, colours }) => {
-      const { geometry, worn } = figure(pose, build, kit, fine),
+      const { geometry, worn, open } = figure(pose, build, kit, fine),
         own = geometry.clone(),
         { color, finish } = own.attributes;
       const looks = tones.map((name) => tone.set(metal ?? colours[name] ?? 0x15181b).toArray());
       worn.forEach((k, i) => {
-        color.setXYZ(i, ...(looks[k] as [number, number, number]));
+        const [r, g, b] = looks[k].map((v) => v * (open[i] ?? 1));
+        color.setXYZ(i, r, g, b);
         finish.setXY(i, surfaces.indexOf(metal ? "steel" : cloth[tones[k]]), metal ? 0.12 : 0);
       });
       return own.applyMatrix4(place.compose(new T.Vector3(x, y, z), spin.setFromAxisAngle(up, yaw), new T.Vector3(scale, scale, scale)));
@@ -301,7 +331,7 @@ export function peopleOf(plan: Plan, detail: number, forecourt: number): { visit
         skin: pick(skins),
         hair: pick(hairs),
         top,
-        trim: fan ? plan.secondary : pick(jackets),
+        trim: fan ? plan.secondary : top,
         legs: pick(trousers),
         shoes: pick(shoes),
       },

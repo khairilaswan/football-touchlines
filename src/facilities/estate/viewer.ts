@@ -105,7 +105,8 @@ export function mountEstate(
   scene.add(site);
   const q = presets[quality],
     budget = budgets[quality];
-  const renderer = new T.WebGLRenderer({ canvas, antialias: false, alpha: false });
+  // Low adds up no still frames. There the card smooths thin lines, which would break up into dots.
+  const renderer = new T.WebGLRenderer({ canvas, antialias: !budget.settle, alpha: false });
   renderer.shadowMap.enabled = budget.cascades > 0;
   renderer.shadowMap.autoUpdate = false;
   // One picture takes several passes. `stats` counts them all.

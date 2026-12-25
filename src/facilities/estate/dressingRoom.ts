@@ -182,7 +182,6 @@ function ceiling(s: Structure, level: number, lamps: Glow[]) {
       xs = [-W + gap, ...[-3, 0, 3].flatMap((x) => [x - w / 2, x + w / 2]), W - gap],
       z0 = 2.1 - d / 2,
       z1 = 2.1 + d / 2;
-    use("render");
     b(0, H + 0.02, 0, 2 * (W - gap), 0.04, 2 * z0, white);
     for (const e of [-1, 1]) {
       b(0, H + 0.02, (e * (z1 + D - gap)) / 2, 2 * (W - gap), 0.04, D - gap - z1, white);
@@ -560,7 +559,7 @@ function corners(s: Structure, { level, primary }: Style, foot: (x: number, z: n
   foot(lx, lz, 0.85, 1.1);
 }
 
-const indoors = { exposure: 1.4, saturation: 1, lift: [0.001, 0.002, 0.004], gain: [1.005, 1, 0.99] };
+const indoors = { exposure: 1.85, saturation: 1, lift: [0.001, 0.002, 0.004], gain: [0.99, 1, 1.03] };
 
 /** Light for the furnished room. The caller releases the scene, and `dispose` frees the rest. */
 export function dressingRoom(renderer: T.WebGLRenderer, plan: Plan, palette: Palette, budget: EstateBudget) {

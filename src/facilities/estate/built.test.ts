@@ -8,7 +8,7 @@ import { landscape } from "./landscape";
 import { coat, palette } from "./materials";
 import { peopleOf } from "./people";
 import { estatePlan, type Identity } from "./plan";
-import { forecourt, free, kerbside, lanesOf, roadsOf } from "./streets";
+import { forecourt, free, kerbside, lanesOf, roadsOf, streets } from "./streets";
 import { carAt } from "./vehicles";
 
 const { document } = globalThis;
@@ -106,6 +106,32 @@ test("the same club always has the same people and cars, on the ground and in th
       const car = carAt(plan, 16.5 + i * 3, 0, 67, 1);
       expect(Math.hypot(car.x - 16.5 - i * 3, car.z - 67)).toBeLessThan(0.3);
     }
+  }
+});
+
+test("asphalt covers every road once, also where roads meet", () => {
+  for (const site of ["home", "training"] as const) {
+    const plan = planOf(12, 1, site),
+      s = new Structure(palette(budgets.low, () => {})),
+      { box, use } = s,
+      laid: number[][] = [];
+    let surface = "";
+    Object.assign(s, {
+      use: (...[name]: Parameters<typeof use>) => use((surface = name)),
+      box: (...part: Parameters<typeof box>) => {
+        const [x, , z, width, , depth] = part;
+        if (surface === "asphalt") laid.push([x - width / 2, x + width / 2, z - depth / 2, z + depth / 2]);
+        box(...part);
+      },
+    });
+    streets(s, plan);
+    for (const { axis, at, from, to, half } of roadsOf(plan))
+      for (let u = from + 0.37; u < to; u += 0.71)
+        for (const v of [at - half + 0.2, at + 0.2, at + half - 0.2]) {
+          const [x, z] = axis === "x" ? [u, v] : [v, u];
+          const over = laid.filter(([a, b, c, d]) => x > a && x < b && z > c && z < d).length;
+          expect([site, axis, at, u, over]).toEqual([site, axis, at, u, 1]);
+        }
   }
 });
 

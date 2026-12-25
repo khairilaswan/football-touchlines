@@ -75,8 +75,9 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
     }
   for (const x of crossings)
     for (let i = -4; i < 4; i++) {
+      // The lamp at 53 stands opposite the inner road, not in it.
       const z = i * 34 + 19,
-        edge = i % 2 ? 1 : -1;
+        edge = z === 53 ? Math.sign(x) || -plan.side : i % 2 ? 1 : -1;
       if (Math.abs(z + 111) > 9 && Math.abs(z - 115) > 9) lamp(x + edge * 5.4, z, -edge, 0);
     }
   const cars: Car[] = [];

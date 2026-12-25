@@ -100,8 +100,19 @@ export function airTexture() {
   return map;
 }
 
-/** GLSL: `airLight(direction)`, for the dome and for the haze in front of far things. */
+/** GLSL: `airLight(direction)`, for the dome and for the haze in front of far things, and `shown(light)` for Low. */
 export const airCode = `
+#ifdef TONE_MAPPING
+// Low draws without the lens. This is the curve of the lens: the one of three.js makes dark greens glow.
+vec3 shown(vec3 c){
+  c *= toneMappingExposure;
+  c *= 1.-.28*(1.-smoothstep(0.,.23,min(c.r,min(c.g,c.b))));
+  float peak = max(c.r,max(c.g,c.b));
+  if(peak<.76) return c;
+  float top = 1.-.0576/(peak-.52);
+  return mix(c*top/peak,vec3(top),1.-1./(.15*(peak-top)+1.));
+}
+#endif
 uniform sampler2D airMap;
 uniform vec3 sunWay;
 vec3 airLight(vec3 way){
@@ -337,7 +348,9 @@ export function skyDome(uniforms: Record<string, T.IUniform>) {
         float off = 1.-dot(way,sunWay);
         light += sunDisc*open*(1.-bare)*(smoothstep(6e-5,2e-5,off)+.025*exp(-off*1500.));
         gl_FragColor = vec4(light,1.);
-        #include <tonemapping_fragment>
+        #ifdef TONE_MAPPING
+          gl_FragColor.rgb = shown(gl_FragColor.rgb);
+        #endif
         #include <colorspace_fragment>
       }`,
     }),

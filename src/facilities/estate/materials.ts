@@ -58,6 +58,8 @@ const vertexBody = `
     along = rise;
     rise = -turn;
   }
+  // Slabs of asphalt meet at one height. Slivers of their sides show there, so they take the light of the top.
+  if(int(finish.x+.5)==${surfaces.indexOf("asphalt")}) vNormal = mat3(viewMatrix)[1];
   vFinish = vec4(finish,span);
   vCoat = vec4(dot(vPlace.xyz,along),dot(vPlace.xyz,rise),(spot+.5)*span);
   vAlong = mat3(viewMatrix)*along;
@@ -115,12 +117,111 @@ void farmland(inout vec3 colour, vec2 p, float grain){
   colour = mix(colour,field,away);
 }`;
 
+/** What years and wheels do to asphalt, paving and turf. All of it fades before it gets smaller than a pixel. */
+const pavedCode = `
+void asphalt(inout vec3 colour, inout float rough, vec2 p, float grain){
+  float near = 1.-smoothstep(.05,.3,grain);
+  // Mixed and laid in loads: some are darker, and the finer parts have worn off here and there.
+  colour *= 1.+(haze(p*.42)*.6+haze(p*1.9+7.)*.4-.5)*.24;
+  if(near>0.) colour *= 1.+(haze(p*6.1)-.5)*.16*near;
+  #ifdef PLAIN
+    colour *= 1.+(haze(p*41.)*.4+haze(p.yx*97.)*.6-.5)*.55*(1.-smoothstep(.004,.016,grain));
+  #endif
+  #ifdef MARK
+    // A repair: tar seals its edge. Where a car stands, oil has dripped.
+    vec2 rim = min(vCoat.zw,vFinish.zw-vCoat.zw), way = (vCoat.zw-.5*vFinish.zw)/vec2(.42,.6);
+    float oil = vFinish.y;
+    if(oil>0.){
+      float spill = dot(way,way)*.5+(haze(p*3.7)-.5)*1.1+(haze(p*13.)-.5)*.5;
+      float drop = smoothstep(.75,.1,spill)*.75+smoothstep(.72,.8,haze(p*9.+3.)-dot(way,way)*.06)*.5;
+      colour *= 1.-min(.72,oil*drop);
+      rough -= .25*min(1.,oil*drop);
+      return;
+    }
+    float seal = stroke(min(rim.x,rim.y)-.012+(haze(p*7.)-.5)*.02,.022,grain);
+    colour = mix(colour,vec3(.028),seal*.85);
+    rough -= .3*seal;
+  #else
+    #ifdef BOX
+    float seen = 1.-smoothstep(.2,.6,grain);
+    if(vFinish.y>2.5 && seen>0. && vFinish.w>1.){
+      // Two lanes along the longer side. Wheels polish two tracks in each, engines drip between them, and dirt gathers at the kerb.
+      bool over = vFinish.z<vFinish.w;
+      vec2 spot = over ? vCoat.wz : vCoat.zw, size = over ? vFinish.wz : vFinish.zw;
+      float side = spot.y-.5*size.y, turn = size.x-spot.x, ends = smoothstep(2.,6.,min(spot.x,turn));
+      float line = over ? p.y : p.x;
+      float lane = abs(side)-.25*size.y+(haze(vec2(line*.05,sign(side)*4.))-.5)*.5, track = abs(lane)-.76, some = (.5+haze(vec2(line*.031,7.)))*seen;
+      float wheel = exp(-9.*track*track), drip = exp(-7.*lane*lane)*haze(p*.9);
+      colour *= 1.-.13*wheel*some-.16*drip*some;
+      rough -= .12*wheel*seen;
+      float kerb = .5*size.y-abs(side), grit = kerb+(haze(p*1.3)-.5)*.35;
+      colour *= mix(vec3(1.),vec3(.66,.62,.55),smoothstep(.45,.05,grit)*ends*seen);
+      colour *= 1.-.6*stroke(kerb,.018,grain)*ends;
+      // The lanes were laid one after the other, with a joint that opens over the years. Some of it is sealed.
+      float bend = side+.17+(haze(vec2(line*.7,3.))-.5)*.05+(haze(vec2(line*7.,5.))-.5)*.02, sealed = smoothstep(.5,.56,haze(vec2(line*.045,21.)));
+      float joint = max(stroke(abs(bend),.004,grain)*.7,sealed*stroke(abs(bend),.03,grain)*.8);
+      colour = mix(colour,vec3(.03),joint);
+      rough -= .3*joint*sealed;
+    }
+    #endif
+    float old = grain<.05 ? smoothstep(.5,.72,cloud(p*.061+60.)) : 0.;
+    if(old>0.){
+      // Old asphalt breaks into plates.
+      vec2 q = p*.62+(vec2(haze(p*1.7),haze(p*1.7+9.))-.5)*.5+(vec2(haze(p*8.),haze(p*8.+9.))-.5)*.09, cell = floor(q);
+      float a = 9., b = 9.;
+      for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
+        vec2 c = cell+vec2(i,j), way = c+vec2(speck(c+3.),speck(c.yx+17.))-q;
+        float d = dot(way,way);
+        b = min(b,max(a,d));
+        a = min(a,d);
+      }
+      float crack = stroke((sqrt(b)-sqrt(a))*.8,.0035,grain)*smoothstep(.35,.6,haze(p*.9+13.));
+      colour *= 1.-.75*old*crack;
+    }
+  #endif
+}
+/** Clumps, clover, daisies, dry places and the lanes of the mower. \`p\` lies off the axes of the plots, \`q\` on them. */
+void turf(inout vec3 colour, vec2 p, vec2 q, float grain){
+  float fine = 1.-smoothstep(.015,.06,grain), clumps = 1.-smoothstep(.05,.2,grain), wide = 1.-smoothstep(.2,.6,grain);
+  // From the air only the drift of the ground is left.
+  if(wide<=0.) return;
+  // Clumps stand up into the light and shade the gaps between them. Patches have ragged edges.
+  float tuft = 0., ragged = 0.;
+  if(clumps>0.){
+    tuft = (haze(p*4.3)*.55+haze(p.yx*9.7+3.)*.45-.5)*clumps;
+    ragged = (haze(p*7.)-.5)*.3*clumps;
+  }
+  if(fine>0.){
+    tuft += (haze(p*27.)*.5+haze(p.yx*61.)*.5-.5)*.9*fine;
+    ragged += (haze(p*31.)-.5)*.3*fine;
+  }
+  float mood = haze(p*.9+11.)*.6+haze(p*2.3)*.4-.5;
+  colour *= 1.+tuft*.62+mood*.2*wide;
+  // Yellower where it is tall and lit, bluer in the gaps.
+  colour.rb *= 1.+vec2(.16,-.12)*tuft;
+  // Clover, and small bare or dry places.
+  float clover = smoothstep(.6,.68,cloud(p*.5+40.)+ragged*.6), dry = smoothstep(.62,.74,cloud(p.yx*.36+70.)+ragged*.7);
+  colour *= mix(vec3(1.),vec3(.7,.88,1.),clover*.6*wide)*mix(vec3(1.),vec3(1.4,1.14,1.12),dry*.5*wide);
+  if(grain<.02){
+    // Daisies.
+    vec2 spot = p*7., id = floor(spot), at = fract(spot)-.2-.6*vec2(speck(id+5.),speck(id.yx+23.));
+    float some = step(.86,speck(id+71.))*smoothstep(.5,.6,haze(p*.7+90.));
+    colour = mix(colour,vec3(.62,.62,.56),some*stroke(length(at)/7.,.0075,grain));
+    colour = mix(colour,vec3(.6,.4,.03),some*stroke(length(at)/7.,.0028,grain));
+  }
+  // The mower lays the grass over, there and back.
+  float lane = sin(q.y*2.2+(haze(q*.11)-.5)*.5);
+  colour *= 1.+.055*clamp(lane*3.,-1.,1.)*wide;
+}
+`;
+
 const fragmentHead = `
 uniform highp sampler2DArray coatColour;
 uniform highp sampler2DArray coatRelief;
 uniform vec4 coatLayers[LAYERS];
 uniform vec4 coatAverage[LAYERS];
 uniform vec3 coatRepeat[LAYERS]; // z: radius of the edges
+uniform vec4 coatPieces[LAYERS];
 uniform vec3 coatRooms;
 varying vec4 vPlace;
 varying vec4 vCoat;
@@ -151,8 +252,19 @@ float haze(vec2 p){
 float cloud(vec2 p){
   return haze(p)*.5+haze(p.yx*2.3+5.)*.3+haze(p*5.7+9.)*.2;
 }
+/** Share of a pixel that a line covers: \`d\` metres to its middle, \`w\` half its width. A thin line far away gets faint, not broken. */
+float stroke(float d, float w, float grain){
+  float soft = max(grain,.001);
+  return clamp((w-d)/soft+.5,0.,1.)*min(1.,2.*w/soft);
+}
 #ifdef LAND
 ${farmland}
+#endif
+#ifndef INDOORS
+float folds(vec2 p){
+  return .027*(abs(haze(mat2(.94,.34,-.34,.94)*p*vec2(14.,4.))-.5)+abs(haze(mat2(.87,-.5,.5,.87)*p*vec2(5.,16.)+9.)-.5));
+}
+${pavedCode}
 #endif
 #ifdef ROOMS
 // Interior mapping: follow the view ray into a box behind the pane. ray.z
@@ -237,8 +349,12 @@ const fragmentColour = `
 int coat = int(vFinish.x+.5);
 bool glazed = coat==LAYERS-1;
 // Car paint under a clear coat: wear has no other use for a 2.
-bool lacquer = vFinish.y>1.5;
-float wear = lacquer ? 0. : max(0.,vFinish.y);
+bool lacquer = vFinish.y>1.5 && vFinish.y<2.5;
+float wear = lacquer ? 0. : vFinish.y>2.5 ? .2 : max(0.,vFinish.y);
+#ifndef INDOORS
+  // Rain and dust leave their marks on the best kept building.
+  if(coat>=${surfaces.indexOf("brick")} && coat<=${surfaces.indexOf("cladding")} && !lacquer && vFinish.y>=0.) wear = max(wear,.13);
+#endif
 vec4 entry = coatLayers[coat];
 vec2 st = vCoat.xy*entry.x, stx = dFdx(st), sty = dFdy(st);
 #if defined(INDOORS) && defined(BOX)
@@ -281,24 +397,53 @@ if(!glazed && blur<1.){
 vec2 field = mat2(.79,.61,-.61,.79)*vCoat.xy;
 float drift = (cloud(field*.17)-.5)*.8*(1.-smoothstep(.4,1.6,grain))+(haze(field*.063+9.)-.5)*.45;
 if(entry.w>1.5) drift += (haze(field.yx*.017)-.5)*.7;
-diffuseColor.rgb *= skin.rgb/coatAverage[coat].rgb*(1.+drift*(entry.w>1.5 ? .3 : .16));
-if(entry.w>2.5){
-  // No lawn is one green: clover grows in it, and some of it is dry.
-  float clover = smoothstep(.55,.68,cloud(field*.55+40.))*smoothstep(.35,.6,cloud(field*3.1+8.))*(1.-smoothstep(.08,.5,grain));
-  float dry = smoothstep(.42,.8,cloud(field.yx*.045+70.)*.75+cloud(field*.6+20.)*.25);
-  diffuseColor.rgb *= mix(vec3(1.),vec3(.66,.84,.86),clover*.7)*mix(vec3(.94,.97,1.),vec3(1.38,1.12,.86),dry*.75);
+diffuseColor.rgb *= skin.rgb/coatAverage[coat].rgb*(1.+drift*(entry.w>1.5 ? .22 : .16));
+// Small shapes that a pixel no longer resolves scatter light like roughness.
+float coatRough = max(skin.a+drift*.1,glazed ? 0. : .6*smoothstep(.02,.12,grain)), coatMetal = 0.;
+vec4 pieces = coatPieces[coat];
+if(pieces.w>0.){
+  // No two bricks, flags or tiles came out of the kiln or the quarry alike.
+  vec2 at = st*pieces.xy;
+  at.x += pieces.z*mod(floor(at.y),2.);
+  vec2 id = floor(at), size = 1./(entry.x*pieces.xy);
+  float seen = 1.-smoothstep(.25,.8,grain/min(size.x,size.y)), odd = speck(id+31.);
+  vec3 luck = vec3(speck(id),speck(id.yx+57.),speck(id+113.))-.5;
+  diffuseColor.rgb *= 1.+pieces.w*seen*(luck.x*1.3+(odd>.93 ? -.6 : odd<.06 ? .5 : 0.)+luck.yxz*vec3(.2,.06,-.26));
+  #ifdef PLAIN
+    // Without maps at least the joints show.
+    vec2 rim = (.5-abs(fract(at)-.5))*size;
+    diffuseColor.rgb *= 1.+(coat==${surfaces.indexOf("brick")} ? .7 : -.5)*max(stroke(rim.x,.006,grain),stroke(rim.y,.006,grain));
+  #endif
 }
+#ifndef INDOORS
+  if(coat==${surfaces.indexOf("asphalt")}) asphalt(diffuseColor.rgb,coatRough,vCoat.xy,grain);
+  if(entry.w>2.5) turf(diffuseColor.rgb,field,vCoat.xy,grain);
+  #if defined(BOX) && !defined(MARK)
+    if((entry.w>2.5 || coat==${surfaces.indexOf("paving")}) && vFinish.w<.35 && upright>.5){
+      // Grass stands against the cut edge of turf and paving, with some soil above it.
+      float reed = haze(vec2(vCoat.x*90.,3.)), top = vFinish.w-vCoat.w-.012-.03*reed-.03*haze(vec2(vCoat.x*9.,7.));
+      diffuseColor.rgb = mix(mix(diffuseColor.rgb,vec3(.09,.08,.055),.6),vec3(.13,.19,.058)*(.75+.5*reed),clamp(.5+top/max(grain,.004),0.,1.));
+    } else if(coat==${surfaces.indexOf("paving")}){
+      // Moss, soil and grass creep over the border of the flags.
+      vec2 rim = min(vCoat.zw,vFinish.zw-vCoat.zw);
+      float border = min(rim.x,rim.y), creep = border-.002-.03*pow(haze(field*2.3),3.)-(haze(field*37.)-.35)*.014-(haze(field*131.)-.5)*.008;
+      diffuseColor.rgb *= 1.-.35*exp(-border*26.)*min(1.,.05/grain);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.07,.075,.036)*(.7+.6*haze(field*83.)),.8*clamp(.5-creep/max(grain,.006),0.,1.)*min(1.,.03/grain));
+    }
+  #endif
+#endif
 #ifdef MARK
-  // Tyres rub the paint off the high grains of the road first.
-  float rubbed = cloud(field*1.3+3.)*.62+haze(field*23.)*.38*(1.-smoothstep(.01,.05,grain));
-  if(rubbed<wear*.72) discard;
+  if(coat==0){
+    // Tyres rub the paint off the high grains of the road first. It gets thin before it is gone.
+    float fine = 1.-smoothstep(.01,.05,grain), left = cloud(field*1.3+3.)*.5+.25+((haze(field*21.)-.5)*.34+(haze(field*67.)-.5)*.3)*fine-wear*.72;
+    if(left<0.) discard;
+    diffuseColor.rgb = mix(vec3(.13,.13,.125),diffuseColor.rgb,.35+.65*smoothstep(0.,.14,left));
+  }
   wear *= .35;
 #endif
 #ifdef LAND
   farmland(diffuseColor.rgb,vPlace.xz,grain);
 #endif
-// Small shapes that a pixel no longer resolves scatter light like roughness.
-float coatRough = max(skin.a+drift*.1,glazed ? 0. : .6*smoothstep(.02,.12,grain)), coatMetal = 0.;
 #ifdef USE_ENVMAP
   coatMetal = entry.z;
 #endif
@@ -324,7 +469,7 @@ ${indoorWear}
   coatRough = mix(coatRough,glazed ? .3 : .95,grime);
   #endif
   if(entry.w>2.5) diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.17,.16,.065)*(.7+hollow*.6),wear*smoothstep(.2,.8,cloud(field*.35)+(patchy-.5)*.5));
-  if(entry.z>.1){
+  if(entry.z>.1 && vFinish.y>0.){
     // Rust gathers in some places, first along the edges.
     float flakes = cloud(field.yx*4.3)+(cloud(field*.5+30.)-.5)*1.1+runs*.12+.1*exp(-max(0.,vPlace.w)*5.), from = .94-wear*.46;
     // From the air the flakes are smaller than a pixel and melt into a stain.
@@ -351,6 +496,11 @@ vec2 slope = (relief.rg*2.-1.)*entry.y*(1.-smoothstep(.04,.16,grain));
 if(glazed) slope = (vec2(speck(floor((vCoat.xy-vCoat.zw)*1.371+.213)),speck(floor((vCoat.yx-vCoat.wz)*1.371+7.213)))-.5)*.022
   +(vec2(haze(vCoat.xy*.8),haze(vCoat.yx*.8+31.))-.5)*.012;
 if(lacquer) slope *= .06;
+#if !defined(INDOORS) && !defined(BOX) && !defined(BLADES) && !defined(LAND)
+  // Cloth hangs in soft folds. The room has cloth with folds of its own.
+  if(coat==${surfaces.indexOf("fabric")} && grain<.02)
+    slope += (folds(vCoat.xy)-vec2(folds(vCoat.xy+vec2(.006,0.)),folds(vCoat.xy+vec2(0.,.006))))/.006*(1.-smoothstep(.006,.02,grain));
+#endif
 #ifdef BOX
   // No real edge is sharp: the last millimetres of a face turn to the next one and catch the light.
   float edge = min(coatRepeat[coat].z,.2*min(vFinish.z,vFinish.w));
@@ -417,6 +567,10 @@ const layerInfo = surfaces.map((name) => {
   return new T.Vector4(1 / metres, relief, metalness, lie ? ["grain", "ground", "turf"].indexOf(lie) + 1 : 0);
 });
 const averages = surfaces.map((name) => new T.Vector4(...layers[name].albedo, layers[name].roughness));
+const pieces = surfaces.map((name) => {
+  const { pieces = [1, 1, 0, 0] }: Layer = layers[name];
+  return new T.Vector4(...pieces);
+});
 const repeats = surfaces.map((name) => {
   const { repeat, edge = 0 }: Layer = layers[name];
   return new T.Vector3(...repeat, edge);
@@ -507,6 +661,7 @@ export function palette(budget: EstateBudget, changed: () => void) {
     coatLayers: { value: layerInfo },
     coatAverage: { value: averages },
     coatRepeat: { value: repeats },
+    coatPieces: { value: pieces },
     /** Strength of the lamps and of the daylight in the rooms behind windows, and of the lamps outside. */
     coatRooms: { value: new T.Vector3(0.15, 0.13, 0) },
   };
@@ -530,6 +685,7 @@ export function palette(budget: EstateBudget, changed: () => void) {
       [kind]: "",
       ...(kind === "MARK" && { BOX: "" }),
       ...(indoors && { INDOORS: "" }),
+      ...(!budget.maps && { PLAIN: "" }),
       ...(budget.blend && !indoors && { BLEND: "" }),
       ...(budget.rooms && !indoors && kind !== "BLADES" && { ROOMS: "" }),
     };
@@ -631,6 +787,8 @@ export function palette(budget: EstateBudget, changed: () => void) {
 
 /** Give this as `wear` to paint that has a clear coat, like that of a car. */
 export const lacquer = 2;
+/** Give this as `wear` to an asphalt box that is a road. It has two lanes along its longer side. */
+export const traffic = 3;
 
 /** Prepare a mesh for `palette.solid`. Its `uv` must be in metres, with `v` up the wall or along the grain. */
 export function coat(geometry: T.BufferGeometry, surface: Surface, colour: T.ColorRepresentation, wear = 0) {

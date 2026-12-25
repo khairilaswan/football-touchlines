@@ -49,7 +49,7 @@ function thrownBack(lamps: Glow[], faces: Glow[]) {
       return { ...face, tone };
     });
   // A little more than what is true: the eye gets used to a dim ceiling, a picture does not.
-  return faces.map((face, i) => ({ ...face, tone: total[i].multiplyScalar(1.6) }));
+  return faces.map((face, i) => ({ ...face, tone: total[i].multiplyScalar(1.9) }));
 }
 
 const gather = `

@@ -151,7 +151,7 @@ const painters: Record<Mapped, (m: Map) => void> = {
       m.put(i, peel[i] * 0.00022, c, c, c * (1 - w * 0.05), 0.46 + w * 0.34);
     });
   },
-  // Stretcher bond: 215 x 65 mm bricks, 10 mm recessed joints.
+  // Stretcher bond: 215 x 65 mm bricks, 10 mm joints struck nearly flush. The shader gives each brick its own tone.
   brick(m) {
     const edge = m.noise(56, 56, 3, 21, 0.6),
       grit = m.noise(180, 180, 2, 22, 0.8),
@@ -166,18 +166,19 @@ const painters: Record<Mapped, (m: Map) => void> = {
         fy = y - row;
       const g = grit[i],
         f = face[i];
-      const dx = max(0, 0.0165 - min(fx, 1 - fx) * 0.225),
-        dy = max(0, 0.0165 - min(fy, 1 - fy) * 0.075);
-      // Distance outside a slightly rounded brick outline with chipped edges.
-      const joint = step(-0.0012, 0.0022, hypot(dx, dy) - 0.0112 + edge[i] * 0.0085);
+      const dx = max(0, 0.0085 - min(fx, 1 - fx) * 0.225),
+        dy = max(0, 0.0085 - min(fy, 1 - fy) * 0.075);
+      // Distance outside the outline of a brick with chipped edges.
+      const joint = step(-0.0012, 0.0016, hypot(dx, dy) - 0.0036 + edge[i] * 0.0052);
       const tone = hash(col, row, 25),
         fire = hash(col, row, 26),
         lean = hash(col, row, 27) - 0.5,
         burnt = fire > 0.88 ? 1 : 0;
-      const c = (0.84 + tone * 0.3 + f * 0.75 + g * 0.5) * (burnt ? 0.68 : fire < 0.07 ? 1.2 : 1);
+      // Coal in the clay leaves dark specks.
+      const c = (0.84 + tone * 0.3 + f * 0.85 + g * 0.6 - max(0, g - 0.2) * 1.6) * (burnt ? 0.66 : fire < 0.07 ? 1.2 : 1);
       const lime = max(0, stain[i] - 0.13) * 0.9,
-        sand = 0.4 * (0.9 + g * 0.8 + stain[i] * 0.5);
-      const height = mix(0.0008 * lean + (fx - 0.5) * lean * 0.003 + g * 0.0013 + f * 0.0026, -0.0062 + g * 0.0018, joint);
+        sand = 0.36 * (0.9 + g * 0.9 + stain[i] * 0.9);
+      const height = mix(0.0008 * lean + (fx - 0.5) * lean * 0.003 + g * 0.0012 + f * 0.002, -0.0026 + fy * 0.0004 + g * 0.0016, joint);
       m.put(
         i,
         height,
@@ -273,31 +274,32 @@ const painters: Record<Mapped, (m: Map) => void> = {
       m.height[i] += 0.0006 * k;
     });
   },
-  // Rolled chippings in bitumen. Tar has bled up in places and fills the gaps.
+  // Broken stone in bitumen, rolled flat. Every stone has a grey of its own. Tar has bled up in places and fills the gaps.
   asphalt(m) {
-    const large = pebbles(205, 205, 61),
+    const large = pebbles(165, 165, 61),
       small = pebbles(390, 390, 62),
       grit = m.noise(240, 240, 2, 63, 0.8),
       bleed = m.noise(3, 3, 6, 64, 0.6);
     m.fill((u, v, i) => {
       const a = large(u, v),
         id = a.id,
-        stone = id > 0.36 ? step(0.06, 0.3, 1 - a.near * 1.7 - (1 - id) * 0.25) : 0;
+        stone = id > 0.4 ? step(0.04, 0.2, a.border) * (1 - step(0.4, 0.62, a.near)) : 0;
       const b = small(u, v),
-        chip = b.id > 0.4 ? step(0.3, 0.62, 1 - b.near) : 0;
+        chip = b.id > 0.35 ? step(0.05, 0.3, b.border) : 0;
       const g = grit[i],
-        t = step(0.02, 0.2, bleed[i]);
-      const base = 0.1 * (1 + g * 0.9) + chip * 0.035 * b.id;
-      const grey = 0.115 + ((id * 7) % 1) * 0.055 + g * 0.05,
-        tint = (((id * 31) % 1) - 0.5) * stone * 0.12;
-      const c = mix(base, grey, stone * (1 - t * 0.55)) * (1 - t * 0.12);
+        t = step(0.04, 0.22, bleed[i]);
+      const luck = (id * 97) % 1,
+        tint = (((id * 31) % 1) - 0.45) * stone * 0.16;
+      const grey = 0.075 + luck ** 1.7 * 0.15 + (luck > 0.95 ? 0.07 : 0) + g * 0.05,
+        base = 0.062 * (1 + g * 0.8) + chip * 0.085 * ((b.id * 53) % 1);
+      const c = mix(base, grey, stone * (1 - t * 0.5)) * (1 - t * 0.1);
       m.put(
         i,
-        (stone * 0.0016 + chip * 0.0007 + g * 0.0006) * (1 - t * 0.55),
+        (stone * 0.0015 + chip * 0.0006 + g * 0.0005) * (1 - t * 0.5),
         c * (1 + tint),
         c,
-        c * (1.02 - tint),
-        0.93 - t * 0.2 - stone * 0.08,
+        c * (1 - tint),
+        0.94 - t * 0.16 - stone * 0.1,
       );
     });
   },
@@ -407,12 +409,14 @@ const painters: Record<Mapped, (m: Map) => void> = {
       );
     });
   },
-  // Blades drawn one over the other, longest and lightest on top.
+  // Blades drawn one over the other, longest and lightest on top. They grow in clumps, and those of a clump lean the same way.
   lawn(m) {
     const n = m.size,
       scale = n / m.metres;
     const patch = m.noise(4, 4, 5, 111),
-      dry = m.noise(7, 7, 4, 112);
+      dry = m.noise(7, 7, 4, 112),
+      clump = m.noise(27, 27, 2, 114),
+      lay = m.noise(11, 11, 2, 115);
     m.fill((_u, _v, i) => m.put(i, 0, 0.05 + patch[i] * 0.03, 0.062 + patch[i] * 0.03, 0.024, 0.98));
     const count = 26000 * m.metres * m.metres;
     for (let k = 0; k < count; k++) {
@@ -423,10 +427,11 @@ const painters: Record<Mapped, (m: Map) => void> = {
       const id = hash(k, 3, 113),
         hue = hash(k, 4, 113),
         curl = (hash(k, 5, 113) - 0.5) * 1.6;
-      let angle = hash(k, 6, 113) * 2 * PI;
+      const tuft = clump[root];
+      let angle = (lay[root] * 3 + hash(k, 6, 113) * 0.55) * 2 * PI;
       const steps = max(3, Math.round((0.022 + id * 0.036) * (1 + patch[root] * 0.8) * scale));
       const straw = hue > 0.965 - max(0, dry[root]) * 0.4 ? 1 : 0;
-      const light = (0.72 + id * 0.36) * (0.7 + layer * 0.42) * (1 + patch[root] * 0.5);
+      const light = (0.72 + id * 0.36) * (0.62 + layer * 0.5) * (1 + patch[root] * 0.4 + tuft * 1.1);
       const r = mix(0.085 + hue * 0.05, 0.24, straw) * light,
         g = mix(0.17 + hue * 0.025, 0.225, straw) * light,
         b = mix(0.04 + hue * 0.012, 0.1, straw) * light;
@@ -435,7 +440,7 @@ const painters: Record<Mapped, (m: Map) => void> = {
         flat = abs(cos(angle)) > 0.7;
       for (let s = 0; s < steps; s++) {
         const t = s / steps,
-          height = layer * 0.009 + sin(t * PI * 0.8) * 0.007,
+          height = layer * 0.009 + tuft * 0.02 + sin(t * PI * 0.8) * 0.007,
           shade = 0.74 + t * 0.4;
         for (let w = 0; w < wide; w++) {
           const i = wrap(floor(y) + (flat ? w : 0), n) * n + wrap(floor(x) + (flat ? 0 : w), n);

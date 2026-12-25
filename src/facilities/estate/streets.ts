@@ -3,6 +3,7 @@ import { randomStream } from "../../screens/career/live/three/surfaces";
 import { Structure, asphalt, pale, warm, type Point } from "./architecture";
 import type { Rect } from "./layout";
 import { meadow } from "./grass";
+import { traffic } from "./materials";
 import type { Plan } from "./plan";
 import { banner, beacon, bench, bikeStands, bin, bollard, lampPost, roadSign } from "./props";
 
@@ -13,7 +14,7 @@ import { banner, beacon, bench, bikeStands, bin, bollard, lampPost, roadSign } f
 const level = 0.045;
 export const forecourt = 0.13;
 const kerb = 0xa9a9a3,
-  slabs = 0xb3b1a8;
+  slabs = 0xa3a198;
 
 interface Road {
   axis: "x" | "z";
@@ -85,8 +86,18 @@ export function streets(s: Structure, plan: Plan) {
 
   for (const r of roads) {
     const others = roads.filter((o) => o !== r);
+    // Wheels leave their tracks between the junctions, not across them. A road that ends here makes a junction too.
+    const met = others.map((o) => ({ ...o, from: o.from - r.half, to: o.to + r.half }));
     use("asphalt");
-    lay(r, (r.from + r.to) / 2, 0, level - 0.1, r.to - r.from, 0.2, r.half * 2, asphalt);
+    const { wear } = s;
+    s.wear = traffic;
+    for (const [from, to] of free(r, met, 0)) lay(r, (from + to) / 2, 0, level - 0.1, to - from, 0.2, r.half * 2, asphalt);
+    s.wear = wear;
+    if (r.axis === "x")
+      for (const o of met)
+        // It reaches a little into its neighbours, or light shows through the seams.
+        if (o.axis === "z" && within(r, o.at, o.half) && within(o, r.at))
+          s.box(o.at, level - 0.1, r.at, o.half * 2 + 0.02, 0.2, r.half * 2 + 0.02, asphalt);
     if (r.walk)
       for (const e of [-1, 1]) {
         const edge = e * (r.half + r.walk / 2);
@@ -102,12 +113,12 @@ export function streets(s: Structure, plan: Plan) {
           for (const u of gaps) {
             lay(r, u, e * (r.half + 0.065), level - 0.08, 3.2, 0.2, 0.15, kerb);
             use("paving");
-            lay(r, u, e * (r.half + 0.8), forecourt - 0.05, 3.2, 0.11, 1.25, 0xc59a5b);
+            lay(r, u, e * (r.half + 0.8), forecourt - 0.05, 3.2, 0.11, 1.25, 0xa8977a);
             s.near(() => {
               use("concrete");
               for (let i = 0; i < 24; i++)
                 for (let k = 0; k < 9; k++)
-                  lay(r, u - 1.53 + i * 0.133, e * (r.half + 0.27 + k * 0.133), forecourt + 0.008, 0.028, 0.006, 0.028, 0xcda262);
+                  lay(r, u - 1.53 + i * 0.133, e * (r.half + 0.27 + k * 0.133), forecourt + 0.008, 0.028, 0.006, 0.028, 0xb29f80);
             });
             use("concrete");
           }
@@ -132,10 +143,11 @@ export function streets(s: Structure, plan: Plan) {
         for (const ex of [-1, 1])
           for (const ez of [-1, 1]) {
             const px = o.at + ex * o.half,
-              pz = r.at + ez * r.half;
+              pz = r.at + ez * r.half,
+              reach = corner - 0.1;
             if (!within(r, px + ex * 6) || !within(o, pz + ez * 6)) continue;
             use("asphalt");
-            s.box(px + (ex * corner) / 2, level - 0.1, pz + (ez * corner) / 2, corner, 0.2, corner, asphalt);
+            s.box(px + (ex * reach) / 2, level - 0.1, pz + (ez * reach) / 2, reach, 0.2, reach, asphalt);
             disc(s, px + ex * corner, pz + ez * corner, ex, ez);
           }
       }
@@ -155,7 +167,7 @@ export function streets(s: Structure, plan: Plan) {
           [x, z] = spot(r, u, v);
         if (luck() < 0.5) {
           const [w, d] = spot({ ...r, at: 0 }, 1.5 + luck() * 6, 0.9 + luck() * 0.7);
-          s.patch(x, level + 0.003, z, Math.abs(w), Math.abs(d), luck() < 0.5 ? 0x3f464b : 0x646b70);
+          s.patch(x, level + 0.003, z, Math.abs(w), Math.abs(d), luck() < 0.5 ? 0x434341 : 0x6a6a67);
         }
         s.near(() => {
           use("steel");
@@ -227,13 +239,17 @@ function disc(s: Structure, x: number, z: number, ex: number, ez: number) {
   slab.setIndex(index);
   slab.computeVertexNormals();
   s.shape(slab, "paving", slabs, 0.2);
+  // The two straight sides, against the grass.
+  s.use("paving");
+  const side = corner - 0.02;
+  s.box(x - (ex * side) / 2, forecourt - 0.104, z - ez * 0.1, side, 0.2, 0.2, slabs);
+  s.box(x - ex * 0.1, forecourt - 0.104, z - (ez * side) / 2, 0.2, 0.2, side, slabs);
   s.use("concrete");
   for (let i = 0; i < n; i++) {
     const [a, b] = [points[i], points[i + 1]],
       mx = (a[0] + b[0]) / 2,
-      mz = (a[1] + b[1]) / 2,
-      r = corner - 0.02;
-    s.box(x + mx * r, forecourt - 0.094, z + mz * r, 0.73, 0.2, 0.15, kerb, Math.atan2(mx, mz));
+      mz = (a[1] + b[1]) / 2;
+    s.box(x + mx * side, forecourt - 0.094, z + mz * side, 0.73, 0.2, 0.15, kerb, Math.atan2(mx, mz));
   }
 }
 
@@ -259,9 +275,9 @@ export function precinct(s: Structure, plan: Plan, taken: Taken) {
   s.noShadow(() => {
     use("paving");
     // It reaches just under the pavement of the boulevard, or the ground shows through the seam.
-    b(-side * 102.23, forecourt - 0.1, 36, 191.54, 0.2, 132, 0xbab8ad);
+    b(-side * 102.23, forecourt - 0.1, 36, 191.54, 0.2, 132, 0xa9a69b);
     if (!taken({ x: 104 * side, z: -2, width: 192, depth: 5 })) b(side * 104, 0.02, -2, 192, 0.1, 5, slabs);
-    for (const path of pathsOf(plan)) if (!taken(path)) b(path.x, 0.035, path.z, path.width, 0.13, path.depth, 0xc4c0b5);
+    for (const path of pathsOf(plan)) if (!taken(path)) b(path.x, 0.035, path.z, path.width, 0.13, path.depth, 0xb2aea3);
     use("asphalt");
     if (plan.lots.some((p) => p.row.kind === "team_bus" && p.x === 91 * side && p.z === 83))
       b(side * 91, level - 0.095, 83, 52, 0.2, 12, asphalt);
@@ -280,6 +296,7 @@ export function precinct(s: Structure, plan: Plan, taken: Taken) {
       for (const z of [67, 78, 88, 99]) {
         s.mark(x, level + 0.012, z, 0.1, 4.8, pale, 0.4);
         if (i === 16) continue;
+        s.patch(x + 1.5 * side, level + 0.0105, z, 2.88, 4.8, asphalt, 0.25 + ((i * 7 + z * 3) % 11) * 0.075);
         // Wheel stops at the head of each bay.
         const head = z === 67 || z === 88 ? -2.15 : 2.15;
         use("rubber");

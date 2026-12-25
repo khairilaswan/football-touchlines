@@ -12,7 +12,7 @@ export const steel = 0x435461,
   pale = 0xe3e3db,
   trim = 0xb3b9b9,
   warm = 0xffd9a0,
-  asphalt = 0x545d64;
+  asphalt = 0x5b5d5e;
 
 /** How weathered a plot looks, 0 to 1. Repair brings the shine back. An empty plot has nothing to weather. */
 export const wearOf = ({ row }: Plot) => (row.level ? Math.max(0, 85 - row.condition) / 85 : 0);
@@ -256,9 +256,9 @@ export class Structure {
   mark(x: number, y: number, z: number, width: number, depth: number, colour: T.ColorRepresentation, worn = 0.3, yaw = 0) {
     this.lay("paint", worn, [x, y - 0.005, z, width, 0.01, depth, colour, yaw]);
   }
-  /** New asphalt over a hole in the old, at the height `y`. */
-  patch(x: number, y: number, z: number, width: number, depth: number, colour: T.ColorRepresentation) {
-    this.lay("asphalt", 0, [x, y - 0.005, z, width, 0.01, depth, colour]);
+  /** New asphalt over a hole in the old, at the height `y`. With `oil` it is a place in a car park where engines drip, 0 to 1. */
+  patch(x: number, y: number, z: number, width: number, depth: number, colour: T.ColorRepresentation, oil = 0) {
+    this.lay("asphalt", oil, [x, y - 0.005, z, width, 0.01, depth, colour]);
   }
   private lay(surface: Surface, worn: number, part: Part) {
     this.paint.add(...part);
@@ -311,7 +311,8 @@ export class Structure {
     for (const batch of this.small.values())
       for (const mesh of batch.build(this.root, this.palette)) mesh.userData.reach = this.palette.near;
     const paint = this.paint.build(this.root, true);
-    if (paint) dress(paint, this.paintWear, this.palette.marks);
+    // Only the upper face shows. It is the third of the six faces of a box.
+    if (paint) dress(paint, this.paintWear, this.palette.marks).geometry.setDrawRange(12, 6);
     parent.add(this.root);
   }
   sign(label: string, x: number, y: number, z: number, width: number, height: number, colour: string, yaw = 0) {

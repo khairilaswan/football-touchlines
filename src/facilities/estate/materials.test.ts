@@ -7,7 +7,7 @@ import { Structure } from "./architecture";
 import { budgets } from "./budget";
 import { paintLayer } from "./generator";
 import { landscape } from "./landscape";
-import { layers, mapped, surfaces, type Mapped } from "./layers";
+import { layers, type Layer, mapped, surfaces, type Mapped } from "./layers";
 import { coat, palette } from "./materials";
 import { estatePlan, type Identity } from "./plan";
 
@@ -92,6 +92,29 @@ test("every painted layer keeps the average of the table and joins at its edges"
       ),
     );
     for (const steps of [rows, columns]) expect(steps.pop()!).toBeLessThanOrEqual(Math.max(...steps) * 1.15);
+  }
+});
+
+test("the tones of bricks, flags and tiles change at the painted joints", () => {
+  const n = 256;
+  for (const name of mapped) {
+    const { pieces, repeat }: Layer = layers[name];
+    if (!pieces) continue;
+    const [across, up, shift] = pieces,
+      { relief } = paintLayer(name, n);
+    // Copies of a map move by whole pieces too, and keep the shift of the rows.
+    expect([name, repeat[0] % 1, (up / repeat[1]) % (shift ? 2 : 1), across / repeat[0] > 1]).toEqual([name, 0, 0, false]);
+    const depth = (u: number, v: number) => relief[(Math.floor(v * n) * n + (Math.floor(u * n) % n)) * 4 + 3];
+    let joint = 0,
+      middle = 0;
+    for (let row = 0; row < up; row++)
+      for (let k = 0; k < across; k++) {
+        const u = (k + 1 - shift * (row % 2)) / across;
+        joint += depth(u, (row + 0.5) / up);
+        middle += depth(u + 0.5 / across, (row + 0.5) / up);
+      }
+    // Sheets of cladding meet in a flat groove, where nothing is lower.
+    expect([name, joint < middle]).toEqual([name, name !== "cladding"]);
   }
 });
 

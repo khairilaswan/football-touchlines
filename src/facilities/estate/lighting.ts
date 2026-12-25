@@ -38,18 +38,18 @@ interface Look {
 const looks: Record<Sky, Look> = {
   Day: {
     sun: [144.8, 36, 36],
-    power: 4.9,
+    power: 5.2,
     murk: 1,
-    air: 1.6,
+    air: 1.35,
     clouds: { cover: 0.38, density: 9, base: 1.5, top: 2.9, size: [6.4, 5.2], fray: 0.5 },
     cloudSun: 1.9,
     cloudSky: [0x9db8dc, 0.62],
     ground: 0x7d8468,
-    haze: [2600, 260],
+    haze: [5200, 260],
     edge: [0.03, 0.0085],
     fill: [0xcfe2ff, 0x9a9880, 2.3],
     rooms: [0.15, 0.13, 0],
-    grade: { exposure: 1.05, saturation: 1.02, lift: [0.001, 0.002, 0.004], gain: [1.012, 1, 0.985] },
+    grade: { exposure: 1.05, saturation: 1.02, lift: [0.001, 0.002, 0.004], gain: [0.975, 1, 1.09] },
     glow: 0.025,
   },
   Dusk: {
@@ -79,11 +79,11 @@ const looks: Record<Sky, Look> = {
     cloudSun: 0.9,
     cloudSky: [0xa4b3c6, 0.8],
     ground: 0x5c6054,
-    haze: [1500, 260],
+    haze: [3000, 260],
     edge: [0.5, 0],
     fill: [0xdde6ee, 0x8f9088, 2.4],
     rooms: [0.3, 0.1, 0],
-    grade: { exposure: 1.3, saturation: 1, lift: [0.002, 0.004, 0.007], gain: [0.985, 1, 1.02] },
+    grade: { exposure: 1.4, saturation: 1, lift: [0.001, 0.002, 0.004], gain: [0.985, 1, 1.02] },
     glow: 0.02,
   },
 };
@@ -131,6 +131,7 @@ vec3 hazed(vec3 colour){
 const openCode = `
 uniform sampler2D openMap, lampMap;
 uniform vec2 siteLight; // size of the maps, strength of the lamps
+float beyond = 1.; // share of a place that no shadow map reaches
 // How much of the sky a place sees between buildings and under roofs.
 float openSky(vec3 p, vec3 n){
   vec2 at = (p.xz+n.xz*1.3)/siteLight.x;
@@ -208,6 +209,7 @@ float sunlight(vec3 p, vec3 n){
     left -= share;
   }`,
   ).join("")}
+  beyond = left;
   return lit;
 }
 `;
@@ -259,6 +261,8 @@ export function outdoors(shader: T.WebGLProgramParametersWithUniforms, budget: E
         // A crown has no side towards the sun: light reaches every leaf that no other one hides, also from behind.
         // The define says how many metres it gets in.
         ${budget.cascades ? "if(receiveShadow) directLight.color *= sunlight(place+sunWay*LEAFY,sunWay);" : ""}
+        // Without a map, the far side of a crown is dark, and a low sun reaches only the outer trees of a wood.
+        directLight.color *= mix(1.,(.3+.7*smoothstep(-.3,.7,dot(facing,sunWay)))*min(1.,.3+1.3*sunWay.y),beyond);
       #else
         ${budget.cascades ? "if(receiveShadow) directLight.color *= sunlight(place,facing);" : ""}
       #endif
@@ -270,7 +274,7 @@ export function outdoors(shader: T.WebGLProgramParametersWithUniforms, budget: E
     #if NUM_DIR_LIGHTS > 0
       float open = openSky(place,facing);
       #ifdef LEAFY
-        open = mix(open,1.,.5); // the map takes a crown for a roof
+        open = mix(open,1.,LEAFY<.1 ? .85 : .5); // the map takes a crown for a roof, and a hedge for a wall
       #endif
       irradiance = irradiance*open+lampLight(place,facing)*PI;
       iblIrradiance *= open;
@@ -289,6 +293,10 @@ export function outdoors(shader: T.WebGLProgramParametersWithUniforms, budget: E
       : `#include <opaque_fragment>
       gl_FragColor.rgb = hazed(gl_FragColor.rgb);`,
     fog_fragment: "",
+    tonemapping_fragment: `
+    #ifdef TONE_MAPPING
+      gl_FragColor.rgb = shown(gl_FragColor.rgb);
+    #endif`,
   });
 }
 

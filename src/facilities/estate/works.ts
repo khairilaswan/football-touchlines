@@ -371,7 +371,16 @@ export function infrastructure(scene: T.Scene, plan: Plan, palette: Palette) {
       for (const e of [-1, 1])
         part(0, top - (f === "path" ? 0.06 : 0.02), e * (across / 2 - 0.06), len, f === "path" ? 0.13 : 0.2, 0.13, 0xa9a9a3);
       if (f === "road") for (let d = 2; d < len - 1; d += 5) line(d, top + 0.004, 2, 0.12);
-      if (f === "parking") for (let d = 0; d <= len; d += 2.5) line(d, top + 0.004, 0.1, 10.6);
+      if (f === "parking")
+        for (let d = 0; d <= len; d += 2.5) {
+          line(d, top + 0.004, 0.1, 10.6);
+          for (const e of [-1, 1]) {
+            const [u, v] = [d + 1.25 - len / 2, e * 2.7],
+              oil = 0.2 + ((d * 2 + e + 5) % 9) * 0.08;
+            if (d + 2.5 <= len)
+              s.patch(x + (vertical ? v : u), top + 0.002, z + (vertical ? u : v), vertical ? 5 : 2.38, vertical ? 2.38 : 5, asphalt, oil);
+          }
+        }
     } else if (utility(f)) {
       use("paint");
       part(0, f === "power" ? 0.235 : 0.208, 0, len, 0.02, 0.33, f === "power" ? 0xffb432 : 0x41b3c5);

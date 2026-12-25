@@ -108,15 +108,15 @@ if(vLeaf.x>=0.){
   // Sun through the leaves: most when you look towards it.
   vec3 way = directionalLights[0].direction;
   float towards = pow(saturate(dot(-geometryViewDir,way)),2.5), behind = saturate(.35-dot(geometryNormal,way));
-  vec3 through = diffuseColor.rgb*vec3(1.3,1.22,.55);
-  reflectedLight.directDiffuse += directLight.color*through*(behind*.5+towards*.75)*vLeaf.x;
+  vec3 through = diffuseColor.rgb*vec3(1.2,1.15,.6);
+  reflectedLight.directDiffuse += directLight.color*through*(behind*.5+towards*.55)*vLeaf.x;
 }
 #endif
 `;
 const fragmentOpen = `
 if(vLeaf.x>=0.){
-  // Light of the sky comes through the leaves too, down to who stands below.
-  reflectedLight.indirectDiffuse *= vLeaf.x*(1.15+.95*saturate(-facing.y));
+  // Light of the sky comes through the leaves too, down to who stands below. A hedge also gets light from the ground beside it.
+  reflectedLight.indirectDiffuse *= vLeaf.x*((vLeaf.y<.1 ? 1.5 : 1.15)+.95*saturate(-facing.y));
   // A leaf that turns away from the eye would shine like a mirror in the formula.
   float glance = smoothstep(0.,.5,dot(geometryNormal,geometryViewDir));
   reflectedLight.indirectSpecular *= vLeaf.x*vLeaf.x*.7*glance;
@@ -412,7 +412,7 @@ export function hedgerows(site: T.Object3D, budget: EstateBudget, green: Greener
             leaves: "hedge",
             shade: () => shade,
             tint,
-            open: T.MathUtils.lerp(0.55, 1, T.MathUtils.smoothstep(level, 0, 0.8)),
+            open: T.MathUtils.lerp(0.7, 1, T.MathUtils.smoothstep(level, 0, 0.8)),
             sway: 0.12,
             flip: random() < 0.5,
           });
