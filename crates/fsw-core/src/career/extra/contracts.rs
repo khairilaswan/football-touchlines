@@ -79,7 +79,7 @@ pub fn monthly(world: &mut World, career: &mut Career) {
     let mut by_club: BTreeMap<Id, i64> = BTreeMap::new();
     let mut mine: Vec<(Id, i64)> = Vec::new();
     for p in &world.players {
-        let Some(club) = p.club_id else { continue };
+        let Some(club) = holder(p) else { continue };
         let pct = p.contract.as_ref().map(|c| c.terms.clauses.image_rights_pct).unwrap_or(0);
         if pct == 0 {
             continue;

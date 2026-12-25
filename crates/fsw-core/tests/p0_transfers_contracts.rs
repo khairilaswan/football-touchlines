@@ -785,3 +785,350 @@ fn loaned_in_and_pre_contract_clause_guards() {
         "add_option must be blocked when player has an agreed pre-contract"
     );
 }
+
+#[test]
+fn off_window_agreed_deals_reserve_budget_wages_and_block_shift() {
+    let (_pack, mut world, mut c) = setup(125, 2);
+    let me = c.club_id;
+    // Move outside the transfer window (October).
+    c.date = Date::new(c.season.year, 10, 10);
+    assert!(market::window_closes(c.date).is_none());
+
+    let (pw, sw) = market::weekly_wages(&world, me);
+    {
+        let cl = world.clubs.iter_mut().find(|x| x.id == me).unwrap();
+        cl.finances.balance = 10_000_000;
+        cl.finances.transfer_budget = 2_000_000;
+        cl.finances.wage_budget_weekly = pw + sw + 30_000;
+    }
+
+    // Pick two interested targets at tier-3 clubs.
+    let targets: Vec<Id> = world
+        .players
+        .iter()
+        .filter(|p| {
+            p.club_id.is_some_and(|cid| cid != me && world.club(cid).is_some_and(|cl| cl.tier == 3))
+                && p.squad == SquadRole::Senior
+                && p.loan.is_none()
+                && market::enquire(&world, &c, p.id).is_ok_and(|e| e.available && e.interested && e.kind == DealKind::Permanent)
+        })
+        .map(|p| p.id)
+        .take(2)
+        .collect();
+    assert!(targets.len() >= 2);
+
+    // Record a pending Stage::Agreed off-window permanent deal committing £1.8m budget and £25k/wk wages.
+    let first = targets[0];
+    let first_seller = world.player(first).unwrap().club_id;
+    let first_name = world.player(first).unwrap().person.full_name();
+    let committed_terms = market::Terms {
+        wage_weekly: 25_000,
+        years: 3,
+        signing_bonus: 200_000,
+        release_clause: None,
+        relegation_release: None,
+        appearance_bonus: 0,
+        goal_bonus: 0,
+        role: SquadStatus::Regular,
+    };
+    c.market.deals.push(Deal {
+        id: 9100,
+        player_id: first,
+        player_name: first_name,
+        from: first_seller,
+        to: me,
+        kind: DealKind::Permanent,
+        offer: Offer::fee(1_500_000),
+        counter: None,
+        demand: Some(committed_terms.clone()),
+        terms: Some(committed_terms),
+        agent_fee: 100_000,
+        stage: Stage::Agreed,
+        rounds: 0,
+        terms_rounds: 0,
+        created: c.date,
+        updated: c.date,
+        completes: Some(Date::new(c.season.year + 1, 1, 1)),
+        note: String::new(),
+        ai_next: None,
+        bonuses: None,
+        stalls: 0,
+        preagreed: false,
+    });
+
+    // MarketView & Prospect must reflect available budget (£200k) and wage room (£5k/wk).
+    let mv = market::view(&world, &c);
+    assert_eq!(mv.transfer_budget, 200_000);
+    assert_eq!(mv.wage_room, 5_000);
+    let pr = market::prospect(&world, &c, targets[1]).unwrap();
+    assert_eq!(pr.transfer_budget, 200_000);
+    assert_eq!(pr.wage_room, 5_000);
+
+    // Second offer exceeding remaining £200k available budget must fail.
+    assert!(
+        market::make_offer(&mut world, &mut c, targets[1], false, Offer::fee(500_000)).is_err(),
+        "second deal must not double-spend budget committed to pending agreed deal"
+    );
+
+    // Shifting reserved transfer budget or reserved wage room must fail.
+    assert!(
+        fsw_core::career::extra::clubhouse::shift_budget(&mut world, &mut c, true, 500_000).is_err(),
+        "shift_budget must not move transfer budget reserved for pending agreed deal"
+    );
+    assert!(
+        fsw_core::career::extra::clubhouse::shift_budget(&mut world, &mut c, false, 10_000).is_err(),
+        "shift_budget must not move wage room reserved for pending agreed deal"
+    );
+
+    // Renewal asking for more than the £5k/wk unreserved wage room must fail.
+    let own_pid = world.squad(me).find(|p| p.squad == SquadRole::Senior && p.loan.is_none()).unwrap().id;
+    let cur_wage = world.player(own_pid).unwrap().contract.as_ref().unwrap().wage_weekly;
+    let mut ren = market::renewal_demand(&world, &c, own_pid).unwrap();
+    ren.wage_weekly = cur_wage + 10_000;
+    ren.signing_bonus = 0;
+    assert!(
+        market::sign_renewal(&mut world, &mut c, own_pid, &ren, ContractTerms::default(), 0).is_err(),
+        "renewal must respect wage room reserved for pending agreed deal"
+    );
+}
+
+#[test]
+fn ai_buyer_does_not_evict_player_when_deal_fails_affordability() {
+    let (_pack, mut world, mut c) = setup(127, 2);
+    let me = c.club_id;
+    let buyer = world.clubs.iter().find(|x| x.id != me && x.tier == 2).unwrap().id;
+
+    // Fill `buyer` to MAX_SENIORS with non-loan senior players.
+    let need = market::MAX_SENIORS().saturating_sub(world.squad(buyer).filter(|p| p.squad == SquadRole::Senior).count());
+    let mut added = 0;
+    for p in world.players.iter_mut() {
+        if added >= need {
+            break;
+        }
+        if p.club_id.is_none() && p.squad == SquadRole::Senior {
+            p.club_id = Some(buyer);
+            p.contract = Some(Contract {
+                wage_weekly: 1_000,
+                expires: Date::new(c.season.year + 2, 6, 30),
+                squad_number: None,
+                release_clause: None,
+                terms: ContractTerms::default(),
+            });
+            added += 1;
+        }
+    }
+    let before_ids: std::collections::BTreeSet<Id> = world.squad(buyer).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
+    assert!(before_ids.len() >= market::MAX_SENIORS());
+
+    // Make `buyer` unable to afford a £5m bid.
+    world.clubs.iter_mut().find(|x| x.id == buyer).unwrap().finances.transfer_budget = 100_000;
+
+    let pid = world.squad(me).find(|p| p.squad == SquadRole::Senior && p.loan.is_none()).unwrap().id;
+    let pname = world.player(pid).unwrap().person.full_name();
+    c.market.listed.insert(pid); // skip pushback so Accept goes straight to ai_finish -> ai_terms
+
+    let deal_id = 9200;
+    c.market.deals.push(Deal {
+        id: deal_id,
+        player_id: pid,
+        player_name: pname,
+        from: Some(me),
+        to: buyer,
+        kind: DealKind::Permanent,
+        offer: Offer::fee(5_000_000),
+        counter: None,
+        demand: None,
+        terms: None,
+        agent_fee: 0,
+        stage: Stage::AwaitingUser,
+        rounds: 0,
+        terms_rounds: 0,
+        created: c.date,
+        updated: c.date,
+        completes: None,
+        note: String::new(),
+        ai_next: None,
+        bonuses: None,
+        stalls: 0,
+        preagreed: false,
+    });
+
+    market::answer_bid(&mut world, &mut c, deal_id, market::Answer::Accept, None).unwrap();
+    let d = c.market.deals.iter().find(|x| x.id == deal_id).unwrap();
+    assert_eq!(d.stage, Stage::Collapsed, "unaffordable AI bid must collapse");
+
+    let after_ids: std::collections::BTreeSet<Id> = world.squad(buyer).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
+    assert_eq!(after_ids, before_ids, "AI club must not evict any squad player when a deal collapses on affordability");
+}
+
+#[test]
+fn loan_obligation_settles_sell_on_budget_loyalty_and_clears_clauses() {
+    let (_pack, mut world, mut c) = setup(129, 2);
+    let me = c.club_id;
+    let parent = world.clubs.iter().find(|x| x.id != me && x.tier == 2).unwrap().id;
+    let third = world.clubs.iter().find(|x| x.id != me && x.id != parent).unwrap().id;
+    let pid = world.squad(parent).find(|p| p.squad == SquadRole::Senior && p.loan.is_none()).unwrap().id;
+    let fee = 1_000_000i64;
+    let today = c.date;
+
+    {
+        let p = world.players.iter_mut().find(|x| x.id == pid).unwrap();
+        p.club_id = Some(me);
+        let k = p.contract.as_mut().unwrap();
+        k.terms.started = Some(today.add_days(-365));
+        k.expires = today.add_days(365);
+        k.terms.loyalty_bonus = 200_000;
+        k.terms.clauses.live_release = Some(500_000);
+        k.terms.clauses.live_release_until = Some(today.add_days(30));
+        p.loan = Some(Loan {
+            parent_id: parent,
+            until: today.add_days(-1),
+            wage_pct: 100,
+            option_to_buy: None,
+            clauses: LoanClauses { mandatory_buy: Some(fee), ..Default::default() },
+        });
+    }
+    c.market.sell_on.insert(pid, (third, 20));
+    c.market.buy_back.insert(pid, (third, 750_000));
+    c.market.buy_back_until.insert(pid, today.add_days(365));
+    // Also add a competing open deal that must be collapsed.
+    let pname = world.player(pid).unwrap().person.full_name();
+    c.market.deals.push(Deal {
+        id: 9300,
+        player_id: pid,
+        player_name: pname,
+        from: Some(parent),
+        to: third,
+        kind: DealKind::Permanent,
+        offer: Offer::fee(1_200_000),
+        counter: None,
+        demand: None,
+        terms: None,
+        agent_fee: 0,
+        stage: Stage::ClubTalks,
+        rounds: 0,
+        terms_rounds: 0,
+        created: today,
+        updated: today,
+        completes: None,
+        note: String::new(),
+        ai_next: None,
+        bonuses: None,
+        stalls: 0,
+        preagreed: false,
+    });
+
+    let parent_tb_before = world.club(parent).unwrap().finances.transfer_budget;
+    let parent_bal_before = world.club(parent).unwrap().finances.balance;
+    let third_bal_before = world.club(third).unwrap().finances.balance;
+
+    market::daily(&mut world, &mut c);
+
+    // 20% sell-on (£200k) paid to `third`; parent's TB credit must be (fee - sell_on) / 2 = £400k.
+    assert_eq!(world.club(third).unwrap().finances.balance - third_bal_before, 200_000);
+    assert_eq!(world.club(parent).unwrap().finances.transfer_budget - parent_tb_before, 400_000);
+    // Parent also paid ~£100k pro-rata loyalty bonus (net balance delta = +1_000_000 - 200_000 - ~100_000 = ~700_000).
+    let parent_net = world.club(parent).unwrap().finances.balance - parent_bal_before;
+    assert!(
+        (690_000..=710_000).contains(&parent_net),
+        "parent must pay pro-rata loyalty bonus on loan obligation, net delta was {parent_net}"
+    );
+    let p = world.player(pid).unwrap();
+    assert!(p.loan.is_none());
+    assert_eq!(p.club_id, Some(me));
+    let k = p.contract.as_ref().unwrap();
+    assert_eq!(k.terms.loyalty_bonus, 0, "parent loyalty liability must be settled and cleared");
+    assert_eq!(k.terms.clauses.live_release, None);
+    assert_eq!(k.terms.clauses.live_release_until, None);
+    assert!(!c.market.buy_back.contains_key(&pid));
+    assert!(!c.market.buy_back_until.contains_key(&pid));
+    assert_eq!(c.market.deals.iter().find(|d| d.id == 9300).unwrap().stage, Stage::Collapsed);
+}
+
+#[test]
+fn monthly_image_rights_billed_to_parent_club_during_loan() {
+    let (_pack, mut world, mut c) = setup(131, 1);
+    let borrower = c.club_id;
+    let parent = world.clubs.iter().find(|x| x.id != borrower && x.tier == 1).unwrap().id;
+
+    // Clear all image_rights_pct across the world so only our loaned test player triggers image rights.
+    for p in world.players.iter_mut() {
+        if let Some(k) = p.contract.as_mut() {
+            k.terms.clauses.image_rights_pct = 0;
+        }
+    }
+    let pid = world.squad(parent).find(|p| p.squad == SquadRole::Senior && p.loan.is_none()).unwrap().id;
+    {
+        let p = world.players.iter_mut().find(|x| x.id == pid).unwrap();
+        p.reputation.current = 90;
+        p.reputation.world = 90;
+        p.club_id = Some(borrower);
+        p.contract.as_mut().unwrap().terms.clauses.image_rights_pct = 50;
+        p.loan = Some(Loan {
+            parent_id: parent,
+            until: Date::new(c.season.year + 1, 6, 30),
+            wage_pct: 0,
+            option_to_buy: None,
+            clauses: LoanClauses::default(),
+        });
+    }
+
+    let borrower_bal = world.club(borrower).unwrap().finances.balance;
+    let parent_bal = world.club(parent).unwrap().finances.balance;
+
+    fsw_core::career::extra::contracts::monthly(&mut world, &mut c);
+
+    assert_eq!(
+        world.club(borrower).unwrap().finances.balance,
+        borrower_bal,
+        "borrowing club must not be billed for loaned-in player's image rights"
+    );
+    assert!(
+        world.club(parent).unwrap().finances.balance < parent_bal,
+        "parent club holding the contract must pay the player's monthly image rights"
+    );
+    assert!(!c.extra.contracts.image_paid.contains_key(&pid));
+}
+
+#[test]
+fn negotiate_sign_marks_collapsed_when_deal_collapses_on_sign() {
+    let (_pack, mut world, mut c) = setup(133, 2);
+    let me = c.club_id;
+    world.clubs.iter_mut().find(|x| x.id == me).unwrap().finances.transfer_budget = 50_000_000;
+    world.clubs.iter_mut().find(|x| x.id == me).unwrap().finances.wage_budget_weekly += 500_000;
+
+    let target = world
+        .players
+        .iter()
+        .find(|p| {
+            p.club_id.is_some_and(|cid| cid != me && world.club(cid).is_some_and(|cl| cl.tier == 3))
+                && p.squad == SquadRole::Senior
+                && p.loan.is_none()
+                && market::enquire(&world, &c, p.id).is_ok_and(|e| e.available && e.interested && e.kind == DealKind::Permanent && e.asking_price > 50_000)
+        })
+        .unwrap()
+        .id;
+    let asking = market::enquire(&world, &c, target).unwrap().asking_price;
+
+    // Move deal into PersonalTerms and agree contract terms in negotiate.
+    let deal_id = market::make_offer(&mut world, &mut c, target, false, Offer::fee(asking)).unwrap();
+    assert_eq!(c.market.deals.iter().find(|d| d.id == deal_id).unwrap().stage, Stage::PersonalTerms);
+
+    let nid = negotiate::open(&world, &mut c, target, None).unwrap();
+    let ask = c.talk.negotiations.iter().find(|n| n.id == nid).unwrap().ask.clone();
+    let send_out = negotiate::send(&world, &mut c, nid, ask).unwrap();
+    assert_eq!(send_out.status, negotiate::Status::Agreed);
+
+    // An FFP embargo lands before signing so agree() collapses the deal when sign() runs.
+    c.extra.fairplay.embargo_until = Some(c.date.add_days(60));
+    let rep = c.talk.negotiations.iter().find(|n| n.id == nid).unwrap().rep;
+    let trust_before = fsw_core::talk::relations::get(&world, &c, rep, fsw_core::talk::Who::User).trust;
+
+    let sign_out = negotiate::sign(&mut world, &mut c, nid).unwrap();
+    assert_eq!(sign_out.status, negotiate::Status::Collapsed, "collapsed transfer must not mark talks Signed");
+    assert_eq!(c.talk.negotiations.iter().find(|n| n.id == nid).unwrap().status, negotiate::Status::Collapsed);
+    assert_eq!(c.market.deals.iter().find(|d| d.id == deal_id).unwrap().stage, Stage::Collapsed);
+    assert!(c.market.deals.iter().find(|d| d.id == deal_id).unwrap().bonuses.is_none());
+    let trust_after = fsw_core::talk::relations::get(&world, &c, rep, fsw_core::talk::Who::User).trust;
+    assert_eq!(trust_after, trust_before, "collapsed deal must not award signing trust boost");
+}

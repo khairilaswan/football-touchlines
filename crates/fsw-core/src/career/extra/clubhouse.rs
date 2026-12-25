@@ -307,12 +307,13 @@ pub fn shift_budget(world: &mut World, career: &mut Career, to_wages: bool, amou
     if amount <= 0 {
         return Err("Enter an amount to move.".into());
     }
-    let wages = market::weekly_wages(world, career.club_id);
+    let avail_tb = market::available_transfer_budget(world, career, career.club_id);
+    let avail_wage = market::available_wage_room(world, career, career.club_id);
     let c = world.clubs.iter_mut().find(|c| c.id == career.club_id).ok_or("No club.")?;
     if to_wages {
         // `amount` of transfer budget becomes weekly wage budget.
-        if amount > c.finances.transfer_budget {
-            return Err("That is more than the transfer budget.".into());
+        if amount > avail_tb {
+            return Err(format!("Only {} of the transfer budget is unspent.", market::money(avail_tb.max(0))));
         }
         let weekly = amount / WAGE_TO_TRANSFER();
         if weekly <= 0 {
@@ -323,9 +324,8 @@ pub fn shift_budget(world: &mut World, career: &mut Career, to_wages: bool, amou
         Ok(format!("{} of transfer budget is now {} a week of wage budget.", market::money(weekly * WAGE_TO_TRANSFER()), market::money(weekly)))
     } else {
         // `amount` a week of spare wage budget becomes transfer budget.
-        let spare = c.finances.wage_budget_weekly - wages.0 - wages.1;
-        if amount > spare {
-            return Err(format!("Only {} a week of the wage budget is unspent.", market::money(spare.max(0))));
+        if amount > avail_wage {
+            return Err(format!("Only {} a week of the wage budget is unspent.", market::money(avail_wage.max(0))));
         }
         c.finances.wage_budget_weekly -= amount;
         c.finances.transfer_budget += amount * WAGE_TO_TRANSFER();
