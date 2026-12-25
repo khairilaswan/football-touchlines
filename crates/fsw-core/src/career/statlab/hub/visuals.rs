@@ -572,7 +572,7 @@ pub fn money_flow(ctx: &Ctx) -> Panel {
         ("Players sold", l.transfers_in, "#7b8fd1"),
         ("Player fines", l.fines, "#a0a0a0"),
     ];
-    let outs: [(&str, i64, &str); 9] = [
+    let outs: [(&str, i64, &str); 10] = [
         ("Player wages", l.player_wages, "them"),
         ("Staff wages", l.staff_wages, "#d99a2c"),
         ("Players bought", l.transfers_out, "bad"),
@@ -581,6 +581,7 @@ pub fn money_flow(ctx: &Ctx) -> Panel {
         ("Facilities", l.facilities, "#8c8c6a"),
         ("Loan interest", l.loans, "#a0566e"),
         ("Scouting", l.scouting, "#6e8ca0"),
+        ("FFP fines", l.ffp_fines, "#8c3b3b"),
         ("Tax", l.tax, "#7a7a7a"),
     ];
     let item = |(label, v, c): &(&str, i64, &str)| FlowItem { label: (*label).into(), value: *v as f32, colour: (*c).into(), detail: money(*v) };

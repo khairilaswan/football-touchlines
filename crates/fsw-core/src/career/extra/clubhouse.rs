@@ -317,6 +317,7 @@ fn projection(world: &World, career: &Career) -> Projection {
         ("Facilities", -l.facilities, -weekly(l.facilities)),
         ("Loan interest and fees", -l.loans, -weekly(l.loans)),
         ("Loan principal repaid", -l.loan_principal, -(l.loan_principal + future_principal)),
+        ("Financial rules fines", -l.ffp_fines, -l.ffp_fines),
         ("Tax", -l.tax, -l.tax),
     ];
     let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);

@@ -238,6 +238,9 @@ pub struct Ledger {
     /// Fines the club took from its own players.
     #[serde(default)]
     pub fines: i64,
+    /// Financial rules (FFP/PSR) fines imposed by the league (non-tax-deductible).
+    #[serde(default)]
+    pub ffp_fines: i64,
     /// Corporation tax paid on the season's profit.
     #[serde(default)]
     pub tax: i64,
@@ -248,7 +251,16 @@ impl Ledger {
         self.gate + self.tv + self.commercial + self.sponsorship + self.prize + self.owner_funding + self.transfers_in + self.fines
     }
     pub fn expenses(&self) -> i64 {
-        self.player_wages + self.staff_wages + self.transfers_out + self.fees_and_bonuses + self.academy + self.facilities + self.loans + self.scouting + self.tax
+        self.player_wages
+            + self.staff_wages
+            + self.transfers_out
+            + self.fees_and_bonuses
+            + self.academy
+            + self.facilities
+            + self.loans
+            + self.scouting
+            + self.ffp_fines
+            + self.tax
     }
 }
 
@@ -2996,13 +3008,48 @@ pub fn invest(world: &mut World, career: &mut Career, amount: i64) -> Result<(),
 
 /// Sets the weekly wage budget (owner action).
 pub fn set_wage_budget(world: &mut World, career: &Career, weekly: i64) -> Result<(), String> {
-    if !career.seat.owner {
+    if !career.seat.owner || career.sacked {
         return Err("only the owner sets budgets".into());
     }
     if weekly < 0 {
         return Err("budget cannot be negative".into());
     }
-    let club = world.clubs.iter_mut().find(|c| c.id == career.club_id).ok_or("no club")?;
+    let club_id = career.club_id;
+    let (current_budget, balance, est_weekly) = world
+        .club(club_id)
+        .map(|c| {
+            let est = economy::tv_weekly(world, c.competition_id) + commercial::weekly_for_club(world, c);
+            (c.finances.wage_budget_weekly, c.finances.balance, est)
+        })
+        .ok_or("no club")?;
+    let (pw, sw) = market::weekly_wages(world, club_id);
+    let current_wages = pw + sw;
+    let reserved = market::reserved_wages(career, club_id);
+    if reserved > 0 && weekly < current_wages + reserved {
+        return Err(format!(
+            "Wage budget cannot drop below {} a week while agreed signings are pending.",
+            market::money(current_wages + reserved)
+        ));
+    }
+    if weekly > current_budget {
+        if let Some(b) = career.extra.clubhouse.takeover.as_ref() {
+            return Err(format!(
+                "Wage budget is frozen while takeover talks with {} continue (expected by {}).",
+                b.name, b.completes
+            ));
+        }
+        if balance < 0 {
+            return Err("The club is overdrawn. Clear the overdraft or invest personal wealth before raising the wage budget.".into());
+        }
+        let ceiling = (balance / 26).max(est_weekly).max(current_wages * 2).max(current_budget);
+        if weekly > ceiling {
+            return Err(format!(
+                "Wage budget cannot exceed {} a week on current club finances. Invest from personal wealth to raise it further.",
+                market::money(ceiling)
+            ));
+        }
+    }
+    let club = world.clubs.iter_mut().find(|c| c.id == club_id).ok_or("no club")?;
     club.finances.wage_budget_weekly = weekly;
     Ok(())
 }

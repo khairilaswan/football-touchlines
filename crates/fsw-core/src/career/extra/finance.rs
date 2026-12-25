@@ -368,7 +368,9 @@ pub fn corporation_tax(world: &mut World, career: &mut Career) {
     let mut due: Vec<(Id, i64, i64)> = Vec::new();
     for (&club, cs) in &career.clubs {
         let l = &cs.ledger;
-        let profit = l.income() - l.owner_funding - l.expenses();
+        // FFP/PSR fines are statutory penalties and are not tax-deductible.
+        let deductible_expenses = l.expenses() - l.tax - l.ffp_fines;
+        let profit = l.income() - l.owner_funding - deductible_expenses;
         let tax = ((profit.max(0) as f64 * rate) as i64) / 1000 * 1000;
         if tax >= 10_000 {
             due.push((club, tax, profit));
@@ -598,6 +600,7 @@ pub fn page(world: &World, career: &Career) -> Page {
                     bar("Loan interest and fees", l.loans as f64, market::money(l.loans)),
                     bar("Debt principal repaid", l.loan_principal as f64, market::money(l.loan_principal)),
                     bar("Scouting", l.scouting as f64, market::money(l.scouting)),
+                    bar("Financial rules fines", l.ffp_fines as f64, market::money(l.ffp_fines)),
                     bar("Tax", l.tax as f64, market::money(l.tax)),
                 ]
                 .into_iter()
