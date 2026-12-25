@@ -15,6 +15,7 @@ flat varying vec4 vFinish;
 #ifdef BOX
   uniform vec4 coatLayers[LAYERS];
   flat varying vec3 vAlong;
+  flat varying vec3 vAcross;
 #endif
 `;
 // The blades of grass find their root and wear themselves. They look like the lawn at that point.
@@ -32,6 +33,7 @@ const vertexBody = `
   vec2 span = vec2(dot(abs(across),size),dot(abs(upward),size));
   vec2 spot = vec2(dot(position,across),dot(position,upward));
   vec3 along = axes*across, rise = axes*upward;
+  vAcross = mat3(viewMatrix)*along;
   vec4 layer = coatLayers[int(finish.x+.5)];
   vPlace = vec4((place*vec4(position,1.)).xyz, axes[1].y>.9 ? (.5-position.y)*size.y : 99.);
   if(layer.w>1.5 && abs((axes*normal).y)>.999){
@@ -103,13 +105,14 @@ uniform highp sampler2DArray coatColour;
 uniform highp sampler2DArray coatRelief;
 uniform vec4 coatLayers[LAYERS];
 uniform vec4 coatAverage[LAYERS];
-uniform vec2 coatRepeat[LAYERS];
+uniform vec3 coatRepeat[LAYERS]; // z: radius of the edges
 uniform vec3 coatRooms;
 varying vec4 vPlace;
 varying vec4 vCoat;
 flat varying vec4 vFinish;
 #ifdef BOX
   flat varying vec3 vAlong;
+  flat varying vec3 vAcross;
 #endif
 float speck(vec2 p){
   vec3 q = fract(p.xyx*.1031);
@@ -184,7 +187,9 @@ vec3 lookInside(vec2 spot, vec2 span, vec3 ray, vec2 building, float pixel){
 const fragmentColour = `
 int coat = int(vFinish.x+.5);
 bool glazed = coat==LAYERS-1;
-float wear = max(0.,vFinish.y);
+// Car paint under a clear coat: wear has no other use for a 2.
+bool lacquer = vFinish.y>1.5;
+float wear = lacquer ? 0. : max(0.,vFinish.y);
 vec4 entry = coatLayers[coat];
 vec2 st = vCoat.xy*entry.x, stx = dFdx(st), sty = dFdy(st);
 // Metres in one pixel across the line of sight, and how far the maps have shrunk.
@@ -205,7 +210,7 @@ if(!glazed && blur<1.){
     // Change over between shifted copies along the contours of a slow noise.
     // The shifts are whole bricks or flags, so the joints stay in line.
     float zone = haze(st*.45+float(coat)*17.)*7., turn = floor(zone);
-    vec2 repeat = coatRepeat[coat];
+    vec2 repeat = coatRepeat[coat].xy;
     vec2 one = floor(vec2(speck(vec2(turn,3.)),speck(vec2(turn,5.)))*repeat)/repeat;
     vec2 two = floor(vec2(speck(vec2(turn+1.,3.)),speck(vec2(turn+1.,5.)))*repeat)/repeat;
     vec4 a = textureGrad(coatColour,vec3(st+one,coat),stx,sty), b = textureGrad(coatColour,vec3(st+two,coat),stx,sty);
@@ -230,6 +235,12 @@ if(entry.w>2.5){
   float dry = smoothstep(.42,.8,cloud(field.yx*.045+70.)*.75+cloud(field*.6+20.)*.25);
   diffuseColor.rgb *= mix(vec3(1.),vec3(.66,.84,.86),clover*.7)*mix(vec3(.94,.97,1.),vec3(1.38,1.12,.86),dry*.75);
 }
+#ifdef MARK
+  // Tyres rub the paint off the high grains of the road first.
+  float rubbed = cloud(field*1.3+3.)*.62+haze(field*23.)*.38*(1.-smoothstep(.01,.05,grain));
+  if(rubbed<wear*.72) discard;
+  wear *= .35;
+#endif
 #ifdef LAND
   farmland(diffuseColor.rgb,vPlace.xz,grain);
 #endif
@@ -238,6 +249,7 @@ float coatRough = max(skin.a+drift*.1,glazed ? 0. : .6*smoothstep(.02,.12,grain)
 #ifdef USE_ENVMAP
   coatMetal = entry.z;
 #endif
+if(lacquer) coatRough = .07+.35*smoothstep(.02,.2,grain);
 
 // Weather: splashed dirt near the ground, stains below the top edge, rust on
 // metal and bare patches in grass.
@@ -269,7 +281,14 @@ vec2 slope = (relief.rg*2.-1.)*entry.y*(1.-smoothstep(.04,.16,grain));
 // No two panes stand quite in one plane, and none is quite flat.
 if(glazed) slope = (vec2(speck(floor((vCoat.xy-vCoat.zw)*1.371+.213)),speck(floor((vCoat.yx-vCoat.wz)*1.371+7.213)))-.5)*.022
   +(vec2(haze(vCoat.xy*.8),haze(vCoat.yx*.8+31.))-.5)*.012;
+if(lacquer) slope *= .06;
 #ifdef BOX
+  // No real edge is sharp: the last millimetres of a face turn to the next one and catch the light.
+  float edge = min(coatRepeat[coat].z,.2*min(vFinish.z,vFinish.w));
+  if(edge>0. && grain<edge*2.5){
+    vec2 turn = (smoothstep(-edge,0.,vCoat.zw-vFinish.zw)+smoothstep(0.,edge,vCoat.zw)-1.)*.8*(1.-smoothstep(edge*.7,edge*2.5,grain));
+    normal = normalize(normal+vAcross*turn.x+cross(normal,vAcross)*turn.y);
+  }
   vec3 along = normalize(vAlong-normal*dot(vAlong,normal)), rise = cross(normal,along);
 #elif defined(BLADES)
   // The light on the ground is right for the grass that grows there.
@@ -324,7 +343,10 @@ const layerInfo = surfaces.map((name) => {
   return new T.Vector4(1 / metres, relief, metalness, lie ? ["grain", "ground", "turf"].indexOf(lie) + 1 : 0);
 });
 const averages = surfaces.map((name) => new T.Vector4(...layers[name].albedo, layers[name].roughness));
-const repeats = surfaces.map((name) => new T.Vector2(...layers[name].repeat));
+const repeats = surfaces.map((name) => {
+  const { repeat, edge = 0 }: Layer = layers[name];
+  return new T.Vector3(...repeat, edge);
+});
 
 function arrayTexture(data: Uint8Array, size: number, srgb: boolean, anisotropy: number) {
   const map = new T.DataArrayTexture(data, size, size, mapped.length);
@@ -416,17 +438,21 @@ export function palette(budget: EstateBudget, changed: () => void) {
   };
   /** `head` and `body` place the vertices of the blades of grass, and `own` are their uniforms. */
   function material(
-    kind: "BOX" | "SOLID" | "LAND" | "BLADES",
+    kind: "BOX" | "MARK" | "SOLID" | "LAND" | "BLADES",
     head = "",
     body = "#include <begin_vertex>",
     own: T.ShaderMaterialParameters["uniforms"] = {},
   ) {
-    const m = new T.MeshStandardMaterial({ vertexColors: kind !== "BOX", side: kind === "BLADES" ? T.DoubleSide : T.FrontSide });
+    const m = new T.MeshStandardMaterial({
+      vertexColors: kind !== "BOX" && kind !== "MARK",
+      side: kind === "BLADES" ? T.DoubleSide : T.FrontSide,
+    });
     const defines = {
       STANDARD: "",
       LAYERS: surfaces.length,
       GLAZED: "",
       [kind]: "",
+      ...(kind === "MARK" && { BOX: "" }),
       ...(budget.blend && { BLEND: "" }),
       ...(budget.rooms && kind !== "BLADES" && { ROOMS: "" }),
     };
@@ -467,7 +493,10 @@ export function palette(budget: EstateBudget, changed: () => void) {
   }
   const box = material("BOX"),
     solid = material("SOLID"),
-    land = material("LAND");
+    land = material("LAND"),
+    marks = material("MARK");
+  // Paint lies on the road, however far away the eye is.
+  Object.assign(marks, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
   function swap(next: typeof maps) {
     maps.colour.dispose();
     maps.relief.dispose();
@@ -487,6 +516,10 @@ export function palette(budget: EstateBudget, changed: () => void) {
   return {
     /** Instanced boxes of a `Structure`. */
     box,
+    /** The same for paint on a road, see `Structure.mark`. */
+    marks,
+    /** Metres to which small parts are drawn. */
+    near: budget.near,
     /** Any other geometry that went through `coat`. */
     solid,
     /** The ground of the whole country, prepared like any `solid`. */
@@ -499,11 +532,15 @@ export function palette(budget: EstateBudget, changed: () => void) {
       box.dispose();
       solid.dispose();
       land.dispose();
+      marks.dispose();
       maps.colour.dispose();
       maps.relief.dispose();
     },
   };
 }
+
+/** Give this as `wear` to paint that has a clear coat, like that of a car. */
+export const lacquer = 2;
 
 /** Prepare a mesh for `palette.solid`. Its `uv` must be in metres, with `v` up the wall or along the grain. */
 export function coat(geometry: T.BufferGeometry, surface: Surface, colour: T.ColorRepresentation, wear = 0) {

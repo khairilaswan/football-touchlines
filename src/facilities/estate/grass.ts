@@ -35,7 +35,7 @@ export function slabs(site: T.Object3D) {
       matrix.copy(o.matrixWorld).multiply(new T.Matrix4().makeScale(width, depth, 0.01));
       found.push({ inside: matrix.clone().invert(), bounds: unit.clone().applyMatrix4(matrix) });
     }
-    if (!(o instanceof T.InstancedMesh)) return;
+    if (!(o instanceof T.InstancedMesh) || o.userData.reach) return;
     const finish = o.geometry.getAttribute("finish") as T.BufferAttribute | undefined;
     if (!(finish instanceof T.InstancedBufferAttribute)) return;
     for (let i = 0; i < o.count; i++) {

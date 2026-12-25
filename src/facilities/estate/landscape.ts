@@ -1,13 +1,17 @@
 import * as T from "three";
 import { randomStream } from "../../screens/career/live/three/surfaces";
-import { Structure, asphalt, pale, trim, glass, steel, warm } from "./architecture";
+import { Structure, shadowsOf, trim, warm } from "./architecture";
 import { fieldAt, farm } from "./field";
 import { meadow } from "./grass";
+import { house } from "./houses";
 import { overlap, at } from "./layout";
 import { coat, type Palette } from "./materials";
 import type { Plan } from "./plan";
+import { lampPost } from "./props";
+import { forecourt, kerbside, lanes, lanesOf, precinct, streets } from "./streets";
 import type { Species } from "./treeShapes";
 import type { TreeSpot } from "./trees";
+import { carAt, park, type Car } from "./vehicles";
 
 // Flat playable land surrounded by rolling fields. Variation comes only
 // from club identity, independently of the current date and finances.
@@ -24,11 +28,12 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
   for (let i = 0; i < v.count; i++) {
     const x = v.getX(i),
       z = v.getZ(i),
-      r = Math.max(0, Math.hypot(x, z) - 340);
+      // Flat as far as the roads of the estate reach.
+      r = Math.max(0, Math.hypot(x, z) - 372);
     // The outer hills are pulled away and up, to fade in the haze at the horizon.
     const far = 1 + 3.6 * (Math.max(0, Math.max(Math.abs(x), Math.abs(z)) - 520) / 380) ** 2;
     land.attributes.uv.setXY(i, x * far, -z * far);
-    const y = Math.min(1, r / 280) * (29 + 21 * Math.sin(x / 74 + side) * Math.cos(z / 55) + rng() * 3);
+    const y = Math.min(1, r / 248) * (29 + 21 * Math.sin(x / 74 + side) * Math.cos(z / 55) + rng() * 3);
     v.setXYZ(i, x * far, y * (0.7 + 0.3 * far), z * far);
   }
   land.computeVertexNormals();
@@ -54,33 +59,12 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
     const { x, z, turn } = item.pose;
     for (let d = 2.5 - item.length / 2; d < item.length / 2; d += 5) tree(x + (turn ? 0 : d), z + (turn ? d : 0), ["birch"], 2.23, true);
   }
-  // Kerbs, a central boulevard and a perimeter road with lane markings.
+  // A central boulevard, perimeter roads and streets with houses.
   const crossings = plan.site === "home" ? [-210, 0, 210] : [-210, 210];
-  for (const x of crossings) {
-    use("paving");
-    b(x, -0.06, 0, 13, 0.17, 560, trim);
-    use("asphalt");
-    b(x, 0.01, 0, 9, 0.08, 560, asphalt);
-    use("paint");
-    for (let z = -276; z < 276; z += 8) b(x, 0.057, z, 0.16, 0.02, 3, pale);
-  }
-  use("asphalt");
-  for (const z of [-280, 280]) b(0, 0.016, z, 429, 0.08, 9, asphalt);
-  for (const z of [-111, 115]) {
-    use("paving");
-    b(0, 0.03, z, 642, 0.09, 13, trim);
-    use("asphalt");
-    b(0, 0.068, z, 642, 0.076, 9, asphalt);
-    use("paint");
-    for (let x = -279; x < 279; x += 8) b(x, 0.112, z, 3, 0.02, 0.14, pale);
-    for (let i = -4; i <= 4; i++) b(i, 0.113, z + 3, 0.47, 0.025, 2.4, pale);
-  }
+  town.noShadow(() => streets(town, plan));
   /** A street lamp with its arm over the road. */
   function lamp(x: number, z: number, armX: number, armZ: number) {
-    use("steel");
-    b(x, 3.9, z, 0.15, 7.8, 0.15, steel);
-    b(x + armX * 0.9, 7.8, z + armZ * 0.9, 0.09 + Math.abs(armX) * 1.8, 0.08, 0.09 + Math.abs(armZ) * 1.8, steel);
-    town.lamp(1, x + armX * 1.7, 7.72, z + armZ * 1.7, armX ? 0.95 : 0.34, 0.1, armX ? 0.34 : 0.95, warm);
+    lampPost(town, x, forecourt, z, 7.7, armX, armZ);
     town.pool({ x: x + armX * 1.7, z: z + armZ * 1.7, height: 7.7, reach: 21, colour: warm, power: 0.85 });
   }
   for (const z of [-111, 115])
@@ -95,69 +79,14 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
         edge = i % 2 ? 1 : -1;
       if (Math.abs(z + 111) > 9 && Math.abs(z - 115) > 9) lamp(x + edge * 5.4, z, -edge, 0);
     }
+  const cars: Car[] = [];
   if (plan.site === "home") {
-    use("paving");
-    b(-side * 103, 0.013, 36, 190, 0.072, 132, 0xbab8ad);
-    b(side * 103, 0.017, 53, 195, 0.083, 11, trim);
-    use("asphalt");
-    b(side * 103, 0.046, 53, 195, 0.065, 7, asphalt);
-    if (plan.lots.some((p) => p.row.kind === "team_bus" && p.x === 91 * side && p.z === 83))
-      b(side * 91, 0.017, 83, 52, 0.078, 12, asphalt);
-    b(side * 116, 0.023, 82, 9, 0.09, 55, asphalt);
-    use("paving");
-    if (!occupied.some((a) => overlap(a, { x: 104 * side, z: -2, width: 192, depth: 5 }))) b(side * 104, 0.014, -2, 192, 0.063, 5, trim);
-    for (const p of plan.lots) {
-      if (p.turn || p.x * side < 0 || (p.z !== 23 && p.z !== 83) || p.row.kind === "team_bus") continue;
-      const end = p.z === 23 ? 49 : 108,
-        start = p.z + p.depth / 2;
-      const path = { x: p.x, z: (start + end) / 2, width: 4, depth: end - start };
-      if (!occupied.some((a) => overlap(a, path))) b(path.x, 0.028, path.z, path.width, 0.067, path.depth, 0xc4c0b5);
-    }
-    for (let i = 0; i < 19; i++) {
-      const x = (11 + i * 10) * side;
-      use("paint");
-      b(x, 0.084, 53, 3, 0.015, 0.14, pale);
-      if (i % 2 === 0) {
-        town.wear = 0;
-        use("steel");
-        b(x, 3.64, 47, 0.15, 7.2, 0.15, steel);
-        town.lamp(1, x, 7.2, 47, 0.47, 0.24, 1.35, warm);
-        town.pool({ x, z: 47, height: 7.2, reach: 19, colour: warm, power: 0.9 });
-        use("fabric");
-        b(x + 0.87, 5.37, 47, 1.7, 2.4, 0.08, plan.primary);
-        b(x + 0.87, 4.47, 47, 1.7, 0.25, 0.1, plan.secondary);
-        town.wear = wear;
-      }
-    }
-    // Parking bays and access aisle.
-    use("asphalt");
-    b(side * 39, 0.006, 83, 52, 0.11, 40, asphalt);
-    town.wear = 0;
-    for (let i = 0; i <= 16; i++) {
-      const x = (15 + i * 3) * side;
+    precinct(town, plan, (rect) => occupied.some((a) => overlap(a, rect)));
+    for (let i = 0; i < 16; i++)
       for (const z of [67, 78, 88, 99]) {
-        use("paint");
-        b(x, 0.07, z, 0.11, 0.035, 5, pale);
-        if (i === 16 || rng() < 0.46) continue;
-        const car = [pale, 0x404655, 0x883f33, 0x22283b, 0xa5a9af, 0x315777][Math.floor(rng() * 6)];
-        b(x + 1.5 * side, 0.59, z, 1.93, 0.79, 4.25, car);
-        use("glass");
-        b(x + 1.5 * side, 1.14, z, 1.78, 0.52, 2.74, glass);
-        use("paint");
-        b(x + 1.5 * side, 1.44, z, 1.65, 0.14, 2.06, car);
+        if (rng() < 0.46) continue;
+        cars.push(carAt(plan, (16.5 + i * 3) * side, 0.045, z, Math.floor(rng() * 6)));
       }
-    }
-    // At the ends of the car park, and on the line between two bays.
-    for (const [x, z] of [
-      [12.4, 72.6],
-      [12.4, 93.4],
-      [39, 78],
-      [39, 88],
-      [65.6, 72.6],
-      [65.6, 93.4],
-    ])
-      lamp(side * x, z, 0, 0);
-    town.wear = wear;
     for (let x = 13; x < 196; x += 10) {
       tree(side * x, -100, ["lime", "birch"]);
       tree(-side * x, 104, ["lime"], 2.4);
@@ -187,15 +116,13 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
       tree(i, -104, ["poplar"]);
     }
   }
-  use("asphalt");
-  for (const z of [-200, -167, -129, 129, 166, 201]) {
-    b(0, 0.01, z, 415, 0.07, 6.5, asphalt);
-  }
-  for (const x of [-318, 318]) {
-    b(x, 0.015, 0, 7, 0.08, 225, asphalt);
-    for (let i = -100; i <= 100; i += 14) tree(x - 12, i, ["poplar"]);
+  for (const x of [-318, 318]) for (let i = -100; i <= 100; i += 14) tree(x - 12, i, ["poplar"]);
+  for (const { x, z, paint } of kerbside(plan)) {
+    const car = carAt(plan, x, 0.045, z, paint);
+    cars.push({ ...car, z, yaw: car.yaw + Math.PI / 2 });
   }
   // Houses show the scale of the ground and break up the horizon.
+  const homes: (Parameters<typeof house>[1] & { paint: number; row: number })[] = [];
   for (const end of [-1, 1]) {
     for (let row = 0; row < 3; row++) {
       for (let i = -13; i <= 13; i++) {
@@ -206,23 +133,13 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
           tree(x, z, ["plane", "oak"], 6);
           continue;
         }
-        const wall = rng() < 0.5 ? 0xbc9179 : 0xcfbca0,
-          masonry = wall === 0xbc9179 ? "brick" : "render";
-        const roof = rng() < 0.5 ? 0x665953 : 0x58606a;
-        use(masonry);
-        b(x, 3.5, z, 13, 7, 10, wall);
-        b(x + 4, 8.55, z, 1.15, 4, 1, wall);
-        town.hedge({ x, y: 0.4, z: z + end * 7, width: 14.9, height: 0.8, depth: 0.55, colour: 0x3a5528 });
-        use("paint");
-        b(x, 1.26, z - end * 5, 1.35, 2.52, 0.25, steel);
-        use("glass");
-        for (const j of [-1, 1]) b(x + j * 3.7, 1.6, z - end * 5, 2.66, 1.71, 0.28, glass);
-        for (const k of [-1, 1]) {
-          use("rooftile");
-          b(x, 8.19, z + 2.65 * k, 13.65, 0.32, 6.02, roof, 0, 0, 0.46 * k);
-          use("glass");
-          for (let n = -2; n <= 2; n++) b(x + n * 2.5, 4.92, z + 5 * k, 1.25, 1.67, 0.12, glass);
-        }
+        const brick = rng() < 0.5,
+          slate = rng() >= 0.5;
+        homes.push({
+          ...{ x, z, front: -end, brick, slate, row },
+          ...{ near: !row, garden: row ? 5.15 : 7.15, seed: plan.seed + i * 389 + z * 71, paint: Math.abs(i * 7 + row) % 6 },
+        });
+        town.hedge({ x, y: 0.4, z: z + end * 14.2, width: 14.9, height: 1.5, depth: 0.6, colour: 0x3a5528 });
         tree(x - 4, z - end * 11, ["birch", "lime", "lime"]);
       }
     }
@@ -234,16 +151,39 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
         3 + rng() * 5,
       );
   }
-  // Trees on the paved forecourt stand in open soil with a stone edge.
+  const terraces = new Structure(palette, wear);
+  for (const home of homes.sort((a, b) => a.row - b.row))
+    for (const { x, y, z } of house(terraces, home)) cars.push(carAt(plan, x, y, z, home.paint));
+  park(scene, palette, cars);
+  const ways = lanesOf(plan, trees);
+  const over = (x: number, z: number) => {
+    // The ground is a grid of triangles. A road has to lie on their very faces.
+    const gx = T.MathUtils.clamp((x + 900) / 18, 0, 99.999),
+      gz = T.MathUtils.clamp((z + 900) / 18, 0, 99.999);
+    const [i, j] = [Math.floor(gx), Math.floor(gz)],
+      [p, q] = [gx - i, gz - j],
+      corner = (a: number, c: number) => new T.Vector3().fromBufferAttribute(v as T.BufferAttribute, (j + c) * 101 + i + a);
+    const [near, east, south] = p + q <= 1 ? [corner(0, 0), corner(1, 0), corner(0, 1)] : [corner(1, 1), corner(0, 1), corner(1, 0)],
+      [k, l] = p + q <= 1 ? [p, q] : [1 - p, 1 - q];
+    return near.clone().addScaledVector(east.sub(near), k).addScaledVector(south.sub(near), l);
+  };
+  town.noShadow(() => lanes(town, ways, over));
+  // Trees on paving stand in open soil with a stone edge.
   town.wear = 0;
   for (const { x, z } of trees) {
-    if (plan.site !== "home" || !overlap({ x: -side * 103, z: 36, width: 188, depth: 130 }, { x, z, width: 1, depth: 1 })) continue;
+    const paved = [
+      { x: -side * 103, z: 36, width: 188, depth: 130 },
+      { x: side * 202, z: 53, width: 6, depth: 14 },
+    ];
+    if (plan.site !== "home" || !paved.some((a) => overlap(a, { x, z, width: 1, depth: 1 }))) continue;
     use("concrete");
-    b(x, 0.035, z, 2.1, 0.07, 2.1, trim);
+    b(x, forecourt - 0.02, z, 2.1, 0.07, 2.1, trim);
     use("soil");
-    b(x, 0.045, z, 1.86, 0.07, 1.86, 0x54452f);
+    b(x, forecourt - 0.01, z, 1.86, 0.07, 1.86, 0x54452f);
   }
   town.finish(scene);
+  terraces.finish(scene);
+  for (const mesh of terraces.root.children) if (mesh instanceof T.InstancedMesh && mesh.castShadow) shadowsOf(mesh, mesh.count);
   // Trees in the hedges and woods of the country around, on the grid of the ground.
   const luck = randomStream(plan.seed + 5),
     corner = [0, 1, 101, 102].map(() => new T.Vector3());
@@ -257,6 +197,7 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
     if (away < farm.start + 60 || away > 1000) continue;
     const { rim, wood } = fieldAt(x, z);
     if (!wood && rim > 3.5) continue;
+    if (ways.some((way) => way.some((p) => Math.hypot(p.x - x, p.y - z) < 7))) continue;
     room--;
     trees.push({ x, y: y - 0.4, z, r: 3 + luck() * 3.5, kind: wood || luck() < 0.7 ? (luck() < 0.6 ? "oak" : "plane") : "poplar" });
   }

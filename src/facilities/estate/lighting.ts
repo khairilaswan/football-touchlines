@@ -277,7 +277,7 @@ export function outdoors(shader: T.WebGLProgramParametersWithUniforms, budget: E
       #ifdef RE_IndirectSpecular
         radiance *= mix(1.,open,.8);
         #if defined(GLAZED) && defined(USE_ENVMAP)
-          if(glazed && mirrorAt.w>0.) radiance = mirrored(place,inverseTransformDirection(normal,viewMatrix))*mirrorAt.w;
+          if((glazed || lacquer) && mirrorAt.w>0.) radiance = mirrored(place,inverseTransformDirection(normal,viewMatrix))*mirrorAt.w;
         #endif
       #endif
     #endif`,

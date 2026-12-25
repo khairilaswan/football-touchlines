@@ -14,7 +14,8 @@ import { Settle } from "./settle";
 import { greenery, hedgerows, plant, type Greenery } from "./trees";
 import { infrastructure, workSite } from "./works";
 import type { Rect } from "./layout";
-import { asset, Structure, wearOf } from "./architecture";
+import { nearby, Structure, wearOf } from "./architecture";
+import { asset } from "./buildings";
 import { field, stadium } from "./grounds";
 import { landscape } from "./landscape";
 import type { Plan, Plot } from "./plan";
@@ -161,7 +162,8 @@ export function mountEstate(
     const light = exterior(renderer, scene, budget, surfaces.rooms);
     events.signal.addEventListener("abort", light.dispose);
     light.sky("Day");
-    let { targets, pins, replaceStadium, trees } = build(site, plan, quality, surfaces, green, turf);
+    let { targets, pins, replaceStadium, trees } = build(site, plan, quality, surfaces, green, turf),
+      close = nearby(site);
     function overlay() {
       if (!editor) return;
       const grid = new T.GridHelper(660, 132, 0x8dccdd, 0xb3daf3);
@@ -250,9 +252,19 @@ export function mountEstate(
     }
     function draw(still: number, dt: number) {
       renderer.info.reset();
+      // Nothing is higher than 60 m. From the air a near plane close to the eye would only waste depth, and thin layers would flicker.
+      const near = Math.max(
+        view === "Orbit" || view === "Cinema" || view === "Guided" || view === "Works" ? 0.6 : 0.09,
+        (camera.position.y - 60) * 0.7,
+      );
+      if (camera.near !== near) {
+        camera.near = near;
+        camera.updateProjectionMatrix();
+      }
       if (!room) {
         green.sway.set(breeze.time, breeze.strength * 0.16);
         trees.follow(camera.position);
+        close.follow(camera.position);
         turf.follow(camera, view === "Walk" || view === "Manager", green.sway);
       }
       // Shadows and occlusion turn their sample pattern in every frame that adds up.
@@ -311,6 +323,7 @@ export function mountEstate(
     /** The site looks different from now on, so the reflections need a new picture too. */
     function renew() {
       cut = true;
+      close = nearby(site);
       light.dress(site, plan.site === "home" ? new T.Vector3(0, 4.5, 62) : new T.Vector3(5, 4.5, 113));
       light.soon(redraw);
       request();

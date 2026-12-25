@@ -5,22 +5,22 @@ export const budgets = {
   low: {
     ...{ maps: 0, anisotropy: 1, reflections: false, blend: false, rooms: false, mirror: 0 },
     ...{ cascades: 0, shadowSize: 0, shadowTaps: 0, softShadows: false, clouds: 1536, bloom: false, settle: 0 },
-    ...{ trees: 0, cards: 0.08, leaves: 128, wind: false },
+    ...{ trees: 0, cards: 0.08, leaves: 128, wind: false, near: 0 },
   },
   medium: {
     ...{ maps: 512, anisotropy: 4, reflections: true, blend: false, rooms: false, mirror: 256 },
     ...{ cascades: 1, shadowSize: 2048, shadowTaps: 8, softShadows: false, clouds: 1536, bloom: false, settle: 8 },
-    ...{ trees: 12, cards: 0.13, leaves: 256, wind: false },
+    ...{ trees: 12, cards: 0.13, leaves: 256, wind: false, near: 40 },
   },
   high: {
     ...{ maps: 1024, anisotropy: 8, reflections: true, blend: true, rooms: true, mirror: 512 },
     ...{ cascades: 3, shadowSize: 2048, shadowTaps: 10, softShadows: false, clouds: 3072, bloom: true, settle: 12 },
-    ...{ trees: 40, cards: 0.18, leaves: 512, wind: true },
+    ...{ trees: 40, cards: 0.18, leaves: 512, wind: true, near: 55 },
   },
   ultra: {
     ...{ maps: 1024, anisotropy: 16, reflections: true, blend: true, rooms: true, mirror: 1024 },
     ...{ cascades: 4, shadowSize: 2048, shadowTaps: 16, softShadows: true, clouds: 3072, bloom: true, settle: 16 },
-    ...{ trees: 90, cards: 0.18, leaves: 512, wind: true },
+    ...{ trees: 90, cards: 0.18, leaves: 512, wind: true, near: 90 },
   },
 } satisfies Record<
   Quality,
@@ -56,6 +56,8 @@ export const budgets = {
     leaves: number;
     /** Leaves and grass that move while somebody walks or looks around. */
     wind: boolean;
+    /** Metres to which small parts are drawn: frames, gutters, handles, and the full shape of cars and people. 0 leaves them out. */
+    near: number;
   }
 >;
 export type EstateBudget = (typeof budgets)[Quality];
