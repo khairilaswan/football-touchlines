@@ -617,14 +617,21 @@ pub(crate) fn clauses(world: &World, career: &mut Career, deal_id: u32) -> Optio
 /// his contract is left to agree.
 pub fn buy_back(world: &mut World, career: &mut Career, player: Id) -> Result<String, String> {
     let b = career.duties.buy_backs.iter().find(|b| b.player_id == player).cloned().ok_or("there is no buy-back clause for him")?;
-    if world.player(player).and_then(|p| p.club_id) != Some(b.club_id) {
+    if career.date > b.until {
+        return Err("the buy-back clause has expired".into());
+    }
+    let p = world.player(player).ok_or("unknown player")?;
+    if p.club_id != Some(b.club_id) {
         return Err("he has moved on, so the clause has lapsed".into());
     }
-    let id = market::make_offer(world, career, player, false, Offer::fee(b.price))?;
-    if let Some(d) = career.market.deals.iter_mut().find(|d| d.id == id) {
-        d.counter = Some(Offer::fee(b.price));
+    if p.loan.is_some() {
+        return Err("he is out on loan and cannot move until the loan ends".into());
     }
-    market::accept_counter(world, career, id)?;
+    let id = market::make_offer(world, career, player, false, Offer::fee(b.price))?;
+    let d = career.market.deals.iter().find(|d| d.id == id).cloned().ok_or("unknown deal")?;
+    if d.stage != market::Stage::PersonalTerms {
+        return Err(if d.note.is_empty() { "the buy-back clause could not be triggered".into() } else { d.note });
+    }
     career.duties.buy_backs.retain(|x| x.player_id != player);
     Ok(format!("The buy-back clause is triggered: {} for {}. Now agree his contract on the Transfers screen.", market::money(b.price), b.name))
 }

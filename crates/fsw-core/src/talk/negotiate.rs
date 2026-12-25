@@ -847,6 +847,7 @@ fn send_offer(world: &World, career: &mut Career, id: u32, package: Package) -> 
         if package.wage_weekly - current > room {
             return Err(format!("That rise would break the wage budget ({} left).", market::money(room.max(0))));
         }
+        market::renewal_upfront_check(world, career.club_id, package.signing_bonus, package.agent_fee)?;
     }
     let today = career.date;
     let answer = judge(world, career, &neg, &package);
