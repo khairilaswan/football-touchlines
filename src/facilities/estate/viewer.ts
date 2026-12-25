@@ -13,6 +13,7 @@ import { palette, type Palette } from "./materials";
 import { Settle } from "./settle";
 import { greenery, hedgerows, plant, type Greenery } from "./trees";
 import { infrastructure, workSite } from "./works";
+import type { dressingRoom } from "./dressingRoom";
 import type { Rect } from "./layout";
 import { nearby, Structure, wearOf } from "./architecture";
 import { asset } from "./buildings";
@@ -85,9 +86,6 @@ function release(scene: T.Object3D) {
   scene.clear();
 }
 
-// The dressing room has lamps of its own.
-const indoors = { exposure: 0.92, saturation: 1, lift: [0.001, 0.002, 0.004], gain: [1.005, 1, 0.99] };
-
 // One renderer per open tab. Only render on camera changes or resize, plus
 // the few frames that smooth the picture once it stands still.
 // No idle animation loop, match state, live clock or extra WebGL canvas.
@@ -121,11 +119,14 @@ export function mountEstate(
   controls.zoomSpeed = 1.18;
   controls.maxTargetRadius = 240;
   const events = new AbortController();
-  let room: T.Scene | undefined,
+  let room: ReturnType<typeof dressingRoom> | undefined,
     roomToken = 0;
   function leaveRoom() {
     roomToken++;
-    if (room) release(room);
+    if (room) {
+      release(room.scene);
+      room.dispose();
+    }
     room = undefined;
   }
   let frame = 0,
@@ -216,7 +217,7 @@ export function mountEstate(
         import("./dressingRoom")
           .then(({ dressingRoom }) => {
             if (disposed || token !== roomToken) return;
-            room = dressingRoom(plan, surfaces);
+            room = dressingRoom(renderer, plan, surfaces, budget);
             controls.enabled = false;
             cut = true;
             walk.enter("Inside", plan);
@@ -269,9 +270,9 @@ export function mountEstate(
       }
       // Shadows and occlusion turn their sample pattern in every frame that adds up.
       if (!room) light.prepare(camera, still ? (still * 0.618) % 1 : (count++ % 4) / 4);
-      const { grade, glow } = room ? { grade: indoors, glow: 0.03 } : light.look();
+      const { grade, glow } = (room ?? light).look();
       lens.grade(grade, glow);
-      lens.render(room ?? scene, "broadcast", 20, cut ? -1 : dt, undefined, still);
+      lens.render(room?.scene ?? scene, "broadcast", 20, cut ? -1 : dt, undefined, still);
       cut = false;
     }
     function capture() {

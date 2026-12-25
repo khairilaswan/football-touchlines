@@ -16,6 +16,14 @@ flat varying vec4 vFinish;
   uniform vec4 coatLayers[LAYERS];
   flat varying vec3 vAlong;
   flat varying vec3 vAcross;
+  #ifdef INDOORS
+    flat varying vec2 vShift;
+  #endif
+#endif
+#ifdef PRINT
+  attribute vec3 print;
+  varying vec2 vPrint;
+  flat varying float vCell;
 #endif
 `;
 // The blades of grass find their root and wear themselves. They look like the lawn at that point.
@@ -53,6 +61,9 @@ const vertexBody = `
   vFinish = vec4(finish,span);
   vCoat = vec4(dot(vPlace.xyz,along),dot(vPlace.xyz,rise),(spot+.5)*span);
   vAlong = mat3(viewMatrix)*along;
+  #ifdef INDOORS
+    vShift = fract(sin(dot(place[3].xyz+axes*normal,vec3(12.9898,78.233,37.719)))*vec2(4375.85,2719.34));
+  #endif
 #elif defined(BLADES)
   vPlace = vec4(rootPlace,99.);
   vFinish = vec4(${lawnIndex}.,rootWear,0.,0.);
@@ -65,6 +76,10 @@ const vertexBody = `
   vPlace = vec4((modelMatrix*place).xyz,99.);
   vFinish = vec4(finish,0.,0.);
   vCoat = vec4(uv,0.,0.);
+#endif
+#ifdef PRINT
+  vPrint = print.xy;
+  vCell = print.z;
 #endif
 `;
 
@@ -113,6 +128,15 @@ flat varying vec4 vFinish;
 #ifdef BOX
   flat varying vec3 vAlong;
   flat varying vec3 vAcross;
+  #ifdef INDOORS
+    flat varying vec2 vShift;
+  #endif
+#endif
+#ifdef PRINT
+  uniform sampler2D printMap; // eight by four cells
+  uniform vec3 printTone;
+  varying vec2 vPrint;
+  flat varying float vCell;
 #endif
 float speck(vec2 p){
   vec3 q = fract(p.xyx*.1031);
@@ -184,6 +208,31 @@ vec3 lookInside(vec2 spot, vec2 span, vec3 ray, vec2 building, float pixel){
 }
 #endif
 `;
+/** Wear in a room where no rain falls. */
+const indoorWear = `
+  // Shoes and bags mark the foot of the walls, hands rub the paint, and the floor loses its shine.
+  vec3 sky = mat3(viewMatrix)[1];
+  float runs = 0., foot = upright*exp(-max(0.,vPlace.y)*3.6), level = 1.-upright;
+  float kicks = smoothstep(.66,.78,haze(vec2(vCoat.x*4.,vPlace.y*31.))*.5+haze(vec2(vCoat.x*11.+7.,vPlace.y*67.))*.5+foot*.14)*smoothstep(.02,.3,foot);
+  grime = clamp(wear*(foot*(.25+patchy*.8)+kicks*.55+smoothstep(.45,.85,patchy)*.3+hollow*.4),0.,.75);
+  diffuseColor.rgb *= mix(vec3(1.),vec3(.44,.4,.34),grime);
+  coatRough = mix(coatRough,.92,min(1.,grime+wear*level*smoothstep(.3,.6,patchy)*.7));
+  #ifdef BOX
+    if(coat==${surfaces.indexOf("paint")} && grain<.03){
+      // Paint chips off the edges first.
+      vec2 rim = min(vCoat.zw,vFinish.zw-vCoat.zw);
+      float chip = smoothstep(.0,.03,.62*wear-.35-min(rim.x,rim.y)*6.+(haze(field*47.)*.6+haze(field*113.)*.4)*.36);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.3,.27,.23),chip*.8);
+      coatRough = mix(coatRough,.95,chip);
+    }
+  #endif
+  if(vPlace.y>3.3 && dot(normalize(vNormal),sky)<-.9){
+    // Water from above has dried on the ceiling, and each time it left a rim.
+    float damp = cloud(field*.62+13.)+wear*.2-.2;
+    float rim = smoothstep(.56,.585,damp)*(.3+.7*(1.-smoothstep(.585,.63,damp)));
+    diffuseColor.rgb *= mix(vec3(1.),vec3(.72,.56,.34),rim*min(1.,wear*1.6));
+  }
+`;
 const fragmentColour = `
 int coat = int(vFinish.x+.5);
 bool glazed = coat==LAYERS-1;
@@ -192,6 +241,10 @@ bool lacquer = vFinish.y>1.5;
 float wear = lacquer ? 0. : max(0.,vFinish.y);
 vec4 entry = coatLayers[coat];
 vec2 st = vCoat.xy*entry.x, stx = dFdx(st), sty = dFdy(st);
+#if defined(INDOORS) && defined(BOX)
+  // Every board and panel is cut from another place of the material.
+  st += floor(vShift*coatRepeat[coat].xy)/coatRepeat[coat].xy;
+#endif
 // Metres in one pixel across the line of sight, and how far the maps have shrunk.
 float grain = min(length(dFdx(vCoat.xy)),length(dFdy(vCoat.xy)));
 #ifdef BLADES
@@ -250,18 +303,26 @@ float coatRough = max(skin.a+drift*.1,glazed ? 0. : .6*smoothstep(.02,.12,grain)
   coatMetal = entry.z;
 #endif
 if(lacquer) coatRough = .07+.35*smoothstep(.02,.2,grain);
+#ifdef INDOORS
+  // The floor is sealed, and somebody mops it.
+  if(coat==${surfaces.indexOf("rubber")}) coatRough = .2+.2*skin.a*smoothstep(.25,.75,cloud(field*1.1+4.));
+#endif
 
 // Weather: splashed dirt near the ground, stains below the top edge, rust on
 // metal and bare patches in grass.
 float grime = 0.;
 if(wear>0.){
   float patchy = cloud(field*1.7), hollow = 1.-relief.a;
+  #ifdef INDOORS
+${indoorWear}
+  #else
   float splash = upright*smoothstep(1.1,0.,vPlace.y+(patchy-.5)*1.8);
   float runs = upright*smoothstep(.5,.95,haze(vec2(vCoat.x*7.,vPlace.y*.3))*.55+haze(vec2(vCoat.x*19.,vPlace.y*.5))*.45)*exp(-max(0.,vPlace.w)*.6);
   grime = clamp(wear*(splash+runs*1.7+smoothstep(.45,.8,patchy)*.55+hollow*.35),0.,.85);
   if(glazed) grime *= .3;
   diffuseColor.rgb *= mix(vec3(1.),vec3(.36,.31,.23),grime);
   coatRough = mix(coatRough,glazed ? .3 : .95,grime);
+  #endif
   if(entry.w>2.5) diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.17,.16,.065)*(.7+hollow*.6),wear*smoothstep(.2,.8,cloud(field*.35)+(patchy-.5)*.5));
   if(entry.z>.1){
     // Rust gathers in some places, first along the edges.
@@ -273,6 +334,14 @@ if(wear>0.){
     coatMetal *= 1.-max(rust,grime);
   }
 }
+#ifdef PRINT
+  // Letters stay sharp up close although their map is small. The weave under them still shows.
+  vec2 cell = vec2(mod(vCell,8.),3.-floor(vCell/8.)), inCell = vPrint*vec2(.125,.25), ix = dFdx(inCell), iy = dFdy(inCell);
+  float ink = textureGrad(printMap,cell*vec2(.125,.25)+inCell,ix,iy).r;
+  ink = clamp((ink-.5)/max(fwidth(ink),.02)+.5,0.,1.)*step(max(abs(vPrint.x-.5),abs(vPrint.y-.5)),.5);
+  diffuseColor.rgb = mix(diffuseColor.rgb,printTone,ink);
+  coatRough = mix(coatRough,.5,ink);
+#endif
 diffuseColor.rgb = min(diffuseColor.rgb,vec3(.92));
 `;
 const fragmentNormal = `
@@ -307,6 +376,11 @@ normal = normalize(along*slope.x+rise*slope.y+normal*sqrt(max(.04,1.-dot(slope,s
 const fragmentGlass = `
 // A lamp carries its strength as negative wear.
 totalEmissiveRadiance += diffuseColor.rgb*max(0.,-vFinish.y)*coatRooms.z;
+#if defined(INDOORS) && defined(BOX)
+  // The plate in front of a lamp has fine prisms and gets darker towards its frame.
+  vec2 plate = min(vCoat.zw,vFinish.zw-vCoat.zw), prism = sin(vCoat.xy*420.);
+  totalEmissiveRadiance *= (.7+.3*smoothstep(0.,.07,min(plate.x,plate.y)))*(1.+.09*prism.x*prism.y*smoothstep(.012,.003,grain));
+#endif
 if(glazed){
   vec3 eye = normalize(vViewPosition);
   float mirror = .14+.86*pow(1.-saturate(dot(normal,eye)),5.);
@@ -436,12 +510,14 @@ export function palette(budget: EstateBudget, changed: () => void) {
     /** Strength of the lamps and of the daylight in the rooms behind windows, and of the lamps outside. */
     coatRooms: { value: new T.Vector3(0.15, 0.13, 0) },
   };
+  type Own = NonNullable<T.ShaderMaterialParameters["uniforms"]>;
   /** `head` and `body` place the vertices of the blades of grass, and `own` are their uniforms. */
   function material(
-    kind: "BOX" | "MARK" | "SOLID" | "LAND" | "BLADES",
+    kind: "BOX" | "MARK" | "SOLID" | "LAND" | "BLADES" | "PRINT",
     head = "",
     body = "#include <begin_vertex>",
-    own: T.ShaderMaterialParameters["uniforms"] = {},
+    own: Own = {},
+    indoors = false,
   ) {
     const m = new T.MeshStandardMaterial({
       vertexColors: kind !== "BOX" && kind !== "MARK",
@@ -453,8 +529,9 @@ export function palette(budget: EstateBudget, changed: () => void) {
       GLAZED: "",
       [kind]: "",
       ...(kind === "MARK" && { BOX: "" }),
-      ...(budget.blend && { BLEND: "" }),
-      ...(budget.rooms && kind !== "BLADES" && { ROOMS: "" }),
+      ...(indoors && { INDOORS: "" }),
+      ...(budget.blend && !indoors && { BLEND: "" }),
+      ...(budget.rooms && !indoors && kind !== "BLADES" && { ROOMS: "" }),
     };
     Object.assign(m, { defines });
     m.userData.shared = true;
@@ -525,7 +602,20 @@ export function palette(budget: EstateBudget, changed: () => void) {
     /** The ground of the whole country, prepared like any `solid`. */
     land,
     /** Grass that stands on the lawns. The caller disposes it. */
-    blades: (head: string, body: string, own: T.ShaderMaterialParameters["uniforms"]) => material("BLADES", head, body, own),
+    blades: (head: string, body: string, own: Own) => material("BLADES", head, body, own),
+    /**
+     * The same surfaces for a room that brings its own light. No rain falls in there, and the strength of its lamps is `coatRooms.z` of `own`.
+     * `print` is a `solid` with letters on it: `own.printMap` has eight by four cells, and the attribute `print` holds place and number of a cell.
+     * The caller disposes them.
+     */
+    indoors(own: Own) {
+      const [box, solid, print] = (["BOX", "SOLID", "PRINT"] as const).map((kind) => {
+        const m = material(kind, "", undefined, own, true);
+        m.userData.shared = false;
+        return m;
+      });
+      return { box, solid, print };
+    },
     rooms: uniforms.coatRooms.value,
     dispose() {
       disposed = true;
@@ -544,22 +634,19 @@ export const lacquer = 2;
 
 /** Prepare a mesh for `palette.solid`. Its `uv` must be in metres, with `v` up the wall or along the grain. */
 export function coat(geometry: T.BufferGeometry, surface: Surface, colour: T.ColorRepresentation, wear = 0) {
-  const count = geometry.attributes.position.count,
-    tone = new T.Color(colour).toArray(),
-    finish = [surfaces.indexOf(surface), wear];
-  geometry.setAttribute(
-    "color",
-    new T.BufferAttribute(
-      Float32Array.from({ length: count * 3 }, (_, i) => tone[i % 3]),
-      3,
-    ),
-  );
-  geometry.setAttribute(
-    "finish",
-    new T.BufferAttribute(
-      Float32Array.from({ length: count * 2 }, (_, i) => finish[i % 2]),
-      2,
-    ),
-  );
+  const { count } = geometry.attributes.position,
+    { r, g, b } = new T.Color(colour),
+    kind = surfaces.indexOf(surface),
+    tones = new Float32Array(count * 3),
+    finishes = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    tones[i * 3] = r;
+    tones[i * 3 + 1] = g;
+    tones[i * 3 + 2] = b;
+    finishes[i * 2] = kind;
+    finishes[i * 2 + 1] = wear;
+  }
+  geometry.setAttribute("color", new T.BufferAttribute(tones, 3));
+  geometry.setAttribute("finish", new T.BufferAttribute(finishes, 2));
   return geometry;
 }
