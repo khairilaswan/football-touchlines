@@ -478,6 +478,10 @@ crate::knobs! {
     /// A man on him adds to a scuff as this much of `(d / 60) ^ 1.6` per
     /// unit of pressure.
     SCUFF_PRESSURE: f32 = 0.09;
+    /// How far wrong the easiest scuffed pass goes, as a share of the worst
+    /// one: a short ball with nobody on him is only a little off, a long
+    /// one or one hit under pressure goes badly astray.
+    SCUFF_EASY: f32 = 0.5;
     /// Calibration: the direction error of the best finishers, in radians.
     SHOT_ERROR: f32 = 0.135;
     /// How much a shooter's angle of error shrinks with distance beyond
@@ -769,6 +773,10 @@ crate::knobs! {
     /// goes for a free ball. With more than that in hand he runs only as
     /// hard as he needs to; with less, it is a race and he goes flat out.
     CHASE_MARGIN: f32 = 0.8;
+    /// A pass is left to the man it is for until an opponent will be on it
+    /// this many seconds before him; then a team-mate who can get to it
+    /// sooner than he can goes as well.
+    BEATEN_BY: f32 = 0.1;
     /// How many of the other side can be goal-side of the ball when it is
     /// won for the forwards still to sprint on the break: with fewer back
     /// it is a counter, with more the side builds instead.
