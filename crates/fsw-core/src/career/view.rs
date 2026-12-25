@@ -877,7 +877,7 @@ pub fn squad(world: &World, career: &Career, club_id: Id) -> Vec<SquadRow> {
                 condition: s.condition,
                 freshness: super::training::Freshness::of(super::training::player_jaded(career, p.id)),
                 injury_days: s.injury_days,
-                suspended: s.bans_left(None),
+                suspended: s.any_bans_left(),
                 yellows: s.yellows,
                 apps: s.apps,
                 goals: s.goals,
@@ -1181,7 +1181,7 @@ fn squad_fit(
                     let d = dislikes(p);
                     d.contains(&plan.role) || d.contains(&oop_role)
                 },
-                available: super::sheets::available(career, p.id),
+                available: super::sheets::available_for_senior(career, p),
             }
         };
         let mut best: Vec<FitCandidate> = squad.iter().filter(|p| (p.position == Position::GK) == keeper).map(|p| candidate(p)).collect();
@@ -1548,6 +1548,8 @@ pub struct PlayerProfile {
     pub scout_ready: Option<Date>,
     /// True once the club has a completed scout report/opinion on this player.
     pub has_scout_report: bool,
+    /// True if this non-own player is on the user's recruitment shortlist.
+    pub shortlisted: bool,
     /// Recent per-attribute training trend (-2..=+2) for FM-style progress arrows.
     pub training_deltas: std::collections::BTreeMap<&'static str, i8>,
     /// Youth international caps earned in U17/U19/Spring tournaments.
@@ -1733,6 +1735,7 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         hidden_known,
         scout_ready,
         has_scout_report,
+        shortlisted: !own && career.market.shortlist.contains(&player_id),
         training_deltas,
         youth_caps: career.extra.develop.youth_caps.get(&player_id).copied().unwrap_or(0),
         awards_won: {
@@ -1764,7 +1767,7 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         own,
         condition: state.condition,
         injury_days: state.injury_days,
-        suspended: state.bans_left(None),
+        suspended: state.any_bans_left(),
         season,
         history,
         positions,

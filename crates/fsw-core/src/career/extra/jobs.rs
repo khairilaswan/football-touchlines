@@ -206,7 +206,7 @@ pub fn seed_initial_vacancies(world: &mut World, career: &mut Career) {
     let mut candidates: Vec<(Id, Id, u8, u8)> = world
         .clubs
         .iter()
-        .filter(|c| c.id != career.club_id && !c.is_reserve_team())
+        .filter(|c| c.id != career.club_id && !world.is_reserve_club(c.id))
         .filter_map(|c| {
             let comp = world.competition(c.competition_id)?;
             if !comp.playable {
@@ -383,7 +383,7 @@ pub fn job_security_view(world: &World, career: &Career) -> JobSecurityView {
     let mut under_pressure = 0usize;
 
     for c in &world.clubs {
-        if c.is_reserve_team() {
+        if world.is_reserve_club(c.id) {
             continue;
         }
         let Some(comp) = world.competition(c.competition_id).filter(|k| k.playable) else {
@@ -620,7 +620,7 @@ pub fn take_job(world: &mut World, career: &mut Career, pack: &Pack, club: Id) -
     }
     move_to(world, career, pack, club);
     career.profile.wage_weekly = o.wage;
-    career.profile.contract_until = Some(Date::new(today.year + i32::from(o.years.max(1)), 6, 30));
+    career.profile.contract_until = Some(super::super::recruit::staff_contract_end(today, o.years.max(1)));
     career.extra.jobs.spells.push(Spell { club, from: today, to: None, ended: String::new() });
     career.extra.jobs.openings.retain(|x| x.club != club);
     // Applications elsewhere are withdrawn.
@@ -673,6 +673,16 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     {
         career.extra.discipline.club_id = career.club_id;
     }
+    // Preserve the old club's active FFP embargo and strikes before switching clubs.
+    let old_club = career.club_id;
+    if let Some(until) = career.extra.fairplay.embargo_until.filter(|d| *d >= career.date) {
+        let entry = career.extra.fairplay.embargoes.entry(old_club).or_insert(until);
+        *entry = (*entry).max(until);
+    }
+    if career.extra.fairplay.strikes > 0 {
+        career.extra.fairplay.ai_strikes.insert(old_club, career.extra.fairplay.strikes);
+    }
+    crate::career::scouting::network::flush_spend(world, career);
     career.club_id = club;
     career.seat.manager = true;
     career.sacked = false;
@@ -683,12 +693,16 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     career.academy = Default::default();
     career.board = Default::default();
     career.recruit = Default::default();
-    career.staffing = Default::default();
+    career.scouting = Default::default();
+    // Keep `populated` and `auto_renew` across club switches; only clear failed renewal rounds.
+    career.staffing.rounds.clear();
     career.agenda = Default::default();
     career.tactics_lab = Default::default();
     career.diary = Default::default();
     career.last_match = None;
     career.market.shortlist.clear();
+    career.market.shortlists.clear();
+    career.market.scouting.clear();
     career.market.listed.clear();
     career.talk.promises.clear();
     career.talk.press_due = None;
@@ -698,6 +712,12 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
         c.open = false;
     }
     super::reset_club(career);
+    if let Some(until) = career.extra.fairplay.embargoes.get(&club).copied().filter(|d| *d >= career.date) {
+        career.extra.fairplay.embargo_until = Some(until);
+    }
+    if let Some(st) = career.extra.fairplay.ai_strikes.remove(&club) {
+        career.extra.fairplay.strikes = st;
+    }
     super::registration::take_over_club(world, career);
     if let Some(cs) = career.clubs.get_mut(&club) {
         cs.board_confidence = 60.0;
@@ -707,6 +727,7 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     crate::career::duties::ensure(world, career);
     crate::career::dynamics::ensure(world, career);
     crate::career::academy::ensure(world, career);
+    crate::career::scouting::network::ensure(world, career);
     crate::career::facilities::switch_club(world, career);
     crate::career::commercial::switch_club(world, career, pack);
     crate::career::board::new_season(world, career);
@@ -999,11 +1020,11 @@ pub fn page(world: &World, career: &Career) -> Page {
         let mut loyal_staff: Vec<(&crate::model::Staff, i8, bool)> = world
             .staff
             .iter()
-            .filter(|s| s.club_id != Some(career.club_id) && s.role != crate::model::StaffRole::Manager)
+            .filter(|s| s.club_id != Some(career.club_id) && s.role.is_backroom() && s.role != crate::model::StaffRole::Manager)
             .filter_map(|s| {
                 let rel = crate::talk::relations::get(world, career, crate::talk::Who::Staff(s.id), crate::talk::Who::User);
                 let former = s.club_id.is_some_and(|c| prev_clubs.contains(&c));
-                if former || rel.trust >= 25 || (s.club_id.is_none() && s.reputation >= 45) {
+                if former || rel.trust >= 25 {
                     Some((s, rel.trust, former))
                 } else {
                     None
@@ -1015,17 +1036,23 @@ pub fn page(world: &World, career: &Career) -> Page {
             let where_now = s.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "Free agent".into());
             let link_note = if former {
                 format!("Former colleague (trust {trust:+})")
-            } else if trust >= 25 {
-                format!("Loyal contact (trust {trust:+})")
             } else {
-                "Available coach".into()
+                format!("Loyal contact (trust {trust:+})")
+            };
+            let demand = super::super::recruit::staff_demand(world, career.club_id, s);
+            let wage = (((demand as f64 * 0.90) / 50.0).round() as i64 * 50).max(100);
+            let comp = super::super::recruit::compensation(career.date, s);
+            let terms = if comp > 0 {
+                format!("{}/wk ({} comp)", market::money(wage), market::money(comp))
+            } else {
+                format!("{}/wk", market::money(wage))
             };
             loyal_rows.push(
                 row(vec![
                     cell(s.person.full_name()),
-                    cell(format!("{:?}", s.role)),
+                    cell(s.role.title()),
                     cell(where_now),
-                    cell(link_note),
+                    cell(format!("{link_note} — {terms}")),
                 ])
                 .act(act("Invite to join", "invite_staff").arg("staff", s.id)),
             );
@@ -1034,7 +1061,7 @@ pub fn page(world: &World, career: &Career) -> Page {
             "loyalty",
             "Backroom loyalty",
             vec![
-                note("Trusted assistants and coaches from previous clubs (or high-trust contacts) who may follow you to your current club."),
+                note("Trusted assistants and coaches from previous clubs (or high-trust contacts) who may follow you at a 10% loyalty discount, subject to your wage budget and staff limits."),
                 table("Loyal backroom candidates", &["Name", "Role", "Current club", "Connection"], loyal_rows, "Build trust with your staff or move clubs to see loyal former colleagues here."),
             ],
         ));
@@ -1061,17 +1088,11 @@ pub fn run(world: &mut World, career: &mut Career, pack: &Pack, command: &str, a
                 return Err("You must be at a club to invite backroom staff.".into());
             }
             let sid = pages::arg_id(args, "staff")?;
-            let idx = world.staff.iter().position(|s| s.id == sid).ok_or("Staff member not found.")?;
-            let name = world.staff[idx].person.full_name();
+            let s = world.staff.iter().find(|s| s.id == sid).ok_or("Staff member not found.")?;
+            let prev_clubs: Vec<Id> = career.extra.jobs.spells.iter().map(|sp| sp.club).filter(|&c| c != career.club_id).collect();
+            let former = s.club_id.is_some_and(|c| prev_clubs.contains(&c));
             let rel = crate::talk::relations::get(world, career, crate::talk::Who::Staff(sid), crate::talk::Who::User);
-            let club_rep = world.club(career.club_id).map(|c| c.reputation).unwrap_or(50);
-            let cur_rep = world.staff[idx].club_id.and_then(|c| world.club(c)).map(|c| c.reputation).unwrap_or(0);
-            if world.staff[idx].club_id.is_some() && rel.trust < 15 && club_rep + 10 < cur_rep {
-                return Err(format!("{name} politely declined — they are settled at their current club."));
-            }
-            world.staff[idx].club_id = Some(career.club_id);
-            crate::talk::relations::adjust(career, crate::talk::Who::Staff(sid), crate::talk::Who::User, 6, 4, 0);
-            Ok(format!("{name} accepted your personal invitation and joined your backroom staff!"))
+            super::super::recruit::hire_loyal_staff(world, career, sid, former, rel.trust)
         }
         _ => Err("Unknown job centre command.".into()),
     }

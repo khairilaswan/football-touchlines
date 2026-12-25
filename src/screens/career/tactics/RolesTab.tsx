@@ -19,6 +19,17 @@ import { Familiarity, FitDots, fitWord } from "./controls";
 import { StarMeter } from "./TacticsV3Popovers";
 import { defaultPlayerInstructions, getPlayerInstructionItems } from "./instructionConflicts";
 import PlayerInstructionsModal from "./PlayerInstructionsModal";
+import {
+  dutyLabel,
+  getActiveIpDuty,
+  getActiveOopDuty,
+  getAllowedIpDuties,
+  getAllowedOopDuties,
+  getDefaultIpDuty,
+  getDefaultOopDuty,
+  getDutyDescription,
+  getDutyDisplay,
+} from "./roleDuties";
 import "./roles-fm.css";
 
 type Sub = "player" | "fit" | "guide";
@@ -332,8 +343,30 @@ export default function RolesTab({
   // Active instructions list (Selected vs Part of Role)
   const opponentName = (id: Id) => view.opponent?.players.find((o) => o.id === id)?.name ?? `#${id}`;
   const instrItems = useMemo(
-    () => getPlayerInstructionItems(activePlan, ipEntry, oopEntry, opponentName),
-    [activePlan, ipEntry, oopEntry, view.opponent],
+    () => getPlayerInstructionItems(activePlan, ipEntry, oopEntry, opponentName, view.tactic.instructions.mentality),
+    [activePlan, ipEntry, oopEntry, view.opponent, view.tactic.instructions.mentality],
+  );
+
+  const allowedIpDuties = useMemo(() => getAllowedIpDuties(ipEntry ?? activePlan.role), [ipEntry, activePlan.role]);
+  const activeIpDuty = useMemo(
+    () => getActiveIpDuty(activePlan, ipEntry ?? activePlan.role, slotPos),
+    [activePlan, ipEntry, slotPos],
+  );
+  const allowedOopDuties = useMemo(() => getAllowedOopDuties(oopEntry ?? effectiveOopRole), [oopEntry, effectiveOopRole]);
+  const activeOopDuty = useMemo(
+    () => getActiveOopDuty(activePlan, oopEntry ?? effectiveOopRole),
+    [activePlan, oopEntry, effectiveOopRole],
+  );
+  const ipDutyBlurb = useMemo(
+    () => getDutyDescription(activePlan.role, "ip", activeIpDuty, view.tactic.instructions.mentality),
+    [activePlan.role, activeIpDuty, view.tactic.instructions.mentality],
+  );
+  const oopDutyBlurb = useMemo(
+    () =>
+      activeOopDuty
+        ? getDutyDescription(effectiveOopRole, "oop", activeOopDuty, view.tactic.instructions.mentality)
+        : "",
+    [effectiveOopRole, activeOopDuty, view.tactic.instructions.mentality],
   );
 
   // Objections & chemistry links for the selected slot
@@ -797,7 +830,30 @@ export default function RolesTab({
                       aria-label="In-Possession Role"
                       disabled={disabled || !editable}
                       value={activePlan.role}
-                      onChange={(e) => savePlan({ ...activePlan, role: e.target.value as TacticalRole })}
+                      onChange={(e) => {
+                        const nextRole = e.target.value as TacticalRole;
+                        const nextEntry = catalogue.roles.find((r) => r.role === nextRole);
+                        const nextAllowed = getAllowedIpDuties(nextEntry ?? nextRole);
+                        const nextIpDuty =
+                          activePlan.ip_duty && nextAllowed.includes(activePlan.ip_duty)
+                            ? activePlan.ip_duty
+                            : getDefaultIpDuty(nextEntry ?? nextRole, slotPos);
+                        const nextOopAllowed = getAllowedOopDuties(
+                          activePlan.oop_role
+                            ? (catalogue.roles.find((r) => r.role === activePlan.oop_role) ?? activePlan.oop_role)
+                            : (nextEntry ?? nextRole),
+                        );
+                        const nextOopDuty =
+                          activePlan.oop_duty && nextOopAllowed.includes(activePlan.oop_duty)
+                            ? activePlan.oop_duty
+                            : undefined;
+                        savePlan({
+                          ...activePlan,
+                          role: nextRole,
+                          ip_duty: nextIpDuty,
+                          oop_duty: nextOopDuty,
+                        });
+                      }}
                     >
                       {ipRoles.map((r) => {
                         const fit = inspectedRatings?.[r.role];
@@ -815,14 +871,55 @@ export default function RolesTab({
                     </select>
                   </div>
 
-                  {slotPos !== "GK" && oopRoles.length > 0 && (
+                  {allowedIpDuties.length > 0 && (
+                    <div className="rf-duty-row" data-testid="rf-ip-duty-row">
+                      <span className="rf-duty-lbl">In-Possession Duty:</span>
+                      <div className="rf-duty-pills" role="group" aria-label="In-Possession Duty">
+                        {allowedIpDuties.map((d) => {
+                          const disp = getDutyDisplay(d, view.tactic.instructions.mentality);
+                          const isActive = activeIpDuty === d;
+                          return (
+                            <button
+                              key={d}
+                              type="button"
+                              disabled={disabled || !editable}
+                              aria-pressed={isActive}
+                              className={`rf-duty-pill tone-${disp.tone} ${isActive ? "active" : ""}`}
+                              title={disp.full}
+                              onClick={() => savePlan({ ...activePlan, ip_duty: d })}
+                            >
+                              {dutyLabel(d)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {ipDutyBlurb && <p className="rf-duty-blurb">{ipDutyBlurb}</p>}
+
+                  {oopRoles.length > 0 && (
                     <div className="rf-oop-row">
                       <span className="rf-oop-lbl">Without ball ({oopPos}):</span>
                       <select
                         aria-label="Out-of-Possession Role"
                         disabled={disabled || !editable}
                         value={effectiveOopRole}
-                        onChange={(e) => savePlan({ ...activePlan, oop_role: e.target.value as TacticalRole })}
+                        onChange={(e) => {
+                          const nextOopRole = e.target.value as TacticalRole;
+                          const nextEntry = catalogue.roles.find((r) => r.role === nextOopRole);
+                          const nextAllowed = getAllowedOopDuties(nextEntry ?? nextOopRole);
+                          const nextOopDuty =
+                            nextAllowed.length > 0
+                              ? (activePlan.oop_duty && nextAllowed.includes(activePlan.oop_duty)
+                                  ? activePlan.oop_duty
+                                  : (getDefaultOopDuty(nextEntry ?? nextOopRole) ?? nextAllowed[0]))
+                              : undefined;
+                          savePlan({
+                            ...activePlan,
+                            oop_role: nextOopRole,
+                            oop_duty: nextOopDuty,
+                          });
+                        }}
                       >
                         {oopRoles.map((r) => {
                           const fit = inspectedRatings?.[r.role];
@@ -836,6 +933,40 @@ export default function RolesTab({
                       </select>
                     </div>
                   )}
+
+                  {allowedOopDuties.length > 0 && (
+                    <div className="rf-duty-row is-oop" data-testid="rf-oop-duty-row">
+                      <span className="rf-duty-lbl">
+                        {slotPos === "CB" ? "Defensive Posture:" : "Sweeper Duty:"}
+                      </span>
+                      <div className="rf-duty-pills" role="group" aria-label="Out-of-Possession Duty">
+                        {allowedOopDuties.map((d) => {
+                          const disp = getDutyDisplay(d, view.tactic.instructions.mentality);
+                          const isActive = activeOopDuty === d;
+                          return (
+                            <button
+                              key={d}
+                              type="button"
+                              disabled={disabled || !editable}
+                              aria-pressed={isActive}
+                              className={`rf-duty-pill tone-${disp.tone} ${isActive ? "active" : ""}`}
+                              title={disp.full}
+                              onClick={() =>
+                                savePlan({
+                                  ...activePlan,
+                                  oop_role: activePlan.oop_role ?? effectiveOopRole,
+                                  oop_duty: d,
+                                })
+                              }
+                            >
+                              {dutyLabel(d)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {oopDutyBlurb && <p className="rf-duty-blurb is-oop">{oopDutyBlurb}</p>}
 
                   <div className="rf-role-meta-row">
                     {currentFit !== undefined && (

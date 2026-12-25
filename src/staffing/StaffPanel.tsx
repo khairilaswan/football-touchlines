@@ -454,8 +454,8 @@ function ProfileDialog({
             <>
               <p className="muted small">
                 Wants about {money(p.ask.wage)} a week for {p.ask.years}{" "}
-                {p.ask.years === 1 ? "year" : "years"}. A longer deal costs a
-                little more each year, a shorter one a little less.{" "}
+                {p.ask.years === 1 ? "year" : "years"}. A longer deal lowers the
+                weekly wage a little; a shorter one costs a little more a week.{" "}
                 {p.ask.rounds_left === 0
                   ? "He will not talk again this season."
                   : `${p.ask.rounds_left} offers left this season.`}

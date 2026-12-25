@@ -360,14 +360,99 @@ pub(crate) fn list(world: &World, career: &mut Career, player: Id) -> Result<Str
     Ok(format!("{name} is on the transfer list."))
 }
 
+/// Effective playing-time share below which a loanee should be recalled.
+/// Returns `None` when the user has explicitly set the threshold to 0%.
+pub fn effective_recall_threshold(world: &World, career: &Career, player: &Player, loan_club: Id) -> Option<f64> {
+    let raw = profile::opt(career, Duty::LoanListing, "recall_below");
+    if raw == 0 {
+        return None;
+    }
+    if raw > 0 {
+        return Some(raw as f64 / 100.0);
+    }
+    let age = player.person.birth_date.age_on(career.date);
+    let pot_gap = player.hidden.potential.saturating_sub(player.ability);
+    let base = if age <= 20 && pot_gap >= 8 {
+        0.38
+    } else if (age <= 22 && pot_gap >= 4) || age <= 20 {
+        0.30
+    } else if age <= 22 {
+        0.24
+    } else {
+        0.18
+    };
+    let parent_tier = world.club(career.club_id).map(|c| crate::worldgen::tier_index(c.tier)).unwrap_or(0) as i32;
+    let loan_tier = world.club(loan_club).map(|c| crate::worldgen::tier_index(c.tier)).unwrap_or(parent_tier as usize) as i32;
+    let tier_diff = loan_tier - parent_tier;
+    let tier_adj = if tier_diff > 0 {
+        (0.06 * f64::from(tier_diff)).min(0.12)
+    } else {
+        -0.05
+    };
+    let risk_adj = -0.05 * f64::from(profile::risk(career, Duty::LoanListing).sign());
+    Some((base + tier_adj + risk_adj).clamp(0.12, 0.55))
+}
+
+/// Effective minimum wage share (%) a borrowing club must cover for a loanee.
+/// When `Guardrails.loan_wage_pct` is `None` (Auto), adapts to player profile,
+/// loan-listed status and club finances.
+pub fn effective_loan_wage_pct(world: &World, career: &Career, player: Option<&Player>, loan_listed: bool, for_bid: bool) -> u8 {
+    if let Some(custom) = career.duties.rules.loan_wage_pct {
+        let clamped = custom.min(100);
+        return if for_bid && !loan_listed { clamped.max(75) } else { clamped };
+    }
+    let wage_room = market::wage_room(world, career.club_id);
+    let balance = world.club(career.club_id).map(|c| c.finances.balance).unwrap_or(0);
+    let tight = wage_room <= 0 || balance < 0;
+    let comfortable = wage_room > 50_000 && balance > 2_000_000;
+
+    let raw: u8 = if !loan_listed {
+        if tight {
+            90
+        } else if comfortable {
+            75
+        } else {
+            80
+        }
+    } else if let Some(p) = player {
+        let age = p.person.birth_date.age_on(career.date);
+        let pot_gap = p.hidden.potential.saturating_sub(p.ability);
+        let wage = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
+        if age <= 21 && pot_gap >= 8 {
+            if tight {
+                45
+            } else if comfortable && wage <= 25_000 {
+                10
+            } else {
+                25
+            }
+        } else if age <= 22 {
+            if tight {
+                60
+            } else if comfortable {
+                30
+            } else {
+                45
+            }
+        } else if tight || wage >= 60_000 {
+            85
+        } else if comfortable {
+            60
+        } else {
+            70
+        }
+    } else {
+        50
+    };
+    (((u16::from(raw) + 2) / 5) * 5).min(100) as u8
+}
+
 fn loan_watch(world: &mut World, career: &mut Career) {
     let club = career.club_id;
-    let line = profile::opt(career, Duty::LoanListing, "recall_below") as f64 / 100.0;
-    if line <= 0.0 {
-        return;
-    }
     let out: Vec<(Id, String, Id)> = extra::loans::out_on_loan(world, club).filter_map(|p| p.club_id.map(|c| (p.id, p.person.full_name(), c))).collect();
     for (id, name, at) in out {
+        let Some(player) = world.player(id) else { continue };
+        let Some(line) = effective_recall_threshold(world, career, player, at) else { continue };
         let games = career
             .season
             .fixtures
@@ -384,10 +469,14 @@ fn loan_watch(world: &mut World, career: &mut Career) {
         }
         career.duties.done.insert(format!("recall-{id}-{}", career.season.year));
         let club_name = world.club(at).map(|c| c.short_name.clone()).unwrap_or_default();
+        let target_pct = (line * 100.0).round() as u32;
+        let actual_pct = (share * 100.0).round() as u32;
         let job = Job::new(
             Duty::LoanListing,
             format!("Recall {name} from {club_name}"),
-            format!("{name} has played {apps} of {club_name}'s {games} games. He is not getting the football the loan was for."),
+            format!(
+                "{name} has played {apps} of {club_name}'s {games} games ({actual_pct}%, below our {target_pct}% target). He is not getting the football the loan was for."
+            ),
             Action::Recall { player_id: id },
         );
         super::act_job(world, career, job);
@@ -422,38 +511,54 @@ fn registration(world: &mut World, career: &mut Career) {
                 career.message(
                     &who,
                     &format!("Work permit: {name}"),
-                    format!("{name} would not get a work permit ({why}). We can appeal once we agree a deal."),
+                    format!("{name} would not get a work permit ({why}). You can appeal once a season on the Registration screen before making an offer."),
                 );
                 log(career, Duty::Registration, &who, format!("Warned you that {name} would need a work permit appeal."));
             }
         }
     }
-    // A better player left out while a weaker one holds a place.
+    // A better player left out while a weaker one holds a place (or an open slot exists).
     if !extra::registration::open(career) {
         return;
     }
-    let out: Vec<&Player> =
-        world.squad(club).filter(|p| career.extra.registration.left_out.contains(&p.id) && extra::registration::needs_place(world, p)).collect();
+    let out: Vec<&Player> = world
+        .squad(club)
+        .filter(|p| career.extra.registration.left_out.contains(&p.id) && extra::registration::needs_place_for_season(p, season))
+        .collect();
     let Some(best_out) = out.iter().max_by_key(|p| (p.ability, p.id)) else { return };
+    let (bid, bname) = (best_out.id, best_out.person.full_name());
+    if extra::registration::can_register_without_drop(world, career, bid) {
+        let job = Job::new(
+            Duty::Registration,
+            format!("Register {bname}"),
+            format!("{bname} is left out of the registered squad even though there is room to register him."),
+            Action::SwapRegistration { register: bid, drop: None },
+        );
+        super::act_job(world, career, job);
+        return;
+    }
+    let reg_gks = world
+        .squad(club)
+        .filter(|p| p.position == Position::GK && extra::registration::needs_place_for_season(p, season) && extra::registration::eligible(career, p.id))
+        .count();
     let weakest_in = world
         .squad(club)
-        .filter(|p| extra::registration::needs_place(world, p) && extra::registration::eligible(career, p.id))
+        .filter(|p| extra::registration::needs_place_for_season(p, season) && extra::registration::eligible(career, p.id))
+        .filter(|p| !(p.position == Position::GK && reg_gks <= 1 && best_out.position != Position::GK))
+        .filter(|p| extra::registration::can_swap(world, career, bid, p.id))
         .min_by_key(|p| (p.ability, p.id));
     let Some(w) = weakest_in else { return };
     if best_out.ability <= w.ability + 3 {
         return;
     }
-    let (bid, bname, wid, wname) = (best_out.id, best_out.person.full_name(), w.id, w.person.full_name());
+    let (wid, wname) = (w.id, w.person.full_name());
     let job = Job::new(
         Duty::Registration,
         format!("Register {bname} in place of {wname}"),
         format!("{bname} is left out of the registered squad while {wname}, a weaker player, holds a place."),
-        Action::Register { player_id: wid, on: false },
+        Action::SwapRegistration { register: bid, drop: Some(wid) },
     );
     super::act_job(world, career, job);
-    if !career.duties.proposals.iter().any(|p| p.action == (Action::Register { player_id: wid, on: false })) {
-        let _ = extra::registration::set(world, career, bid, true);
-    }
 }
 
 /// Default clauses when staff accept a bid: a sell-on share, a buy-back for
@@ -461,13 +566,23 @@ fn registration(world: &mut World, career: &mut Career) {
 pub(crate) fn clauses(world: &World, career: &mut Career, deal_id: u32) -> Option<String> {
     let r = career.duties.rules;
     let today = career.date;
+    let loan_min_pct = career
+        .market
+        .deals
+        .iter()
+        .find(|d| d.id == deal_id && d.kind == market::DealKind::Loan)
+        .map(|d| {
+            let loan_listed = career.market.loan_listed.contains(&d.player_id);
+            effective_loan_wage_pct(world, career, world.player(d.player_id), loan_listed, false)
+        });
     let d = career.market.deals.iter_mut().find(|d| d.id == deal_id)?;
     let mut said = Vec::new();
     match d.kind {
         market::DealKind::Loan => {
-            if d.offer.loan_wage_pct < r.loan_wage_pct {
-                d.offer.loan_wage_pct = r.loan_wage_pct;
-                said.push(format!("they pay {}% of his wage", r.loan_wage_pct));
+            let min_pct = loan_min_pct.unwrap_or(50);
+            if d.offer.loan_wage_pct < min_pct {
+                d.offer.loan_wage_pct = min_pct;
+                said.push(format!("they pay {min_pct}% of his wage"));
             }
             if !r.loan_option && d.offer.option_to_buy.is_some() {
                 d.offer.option_to_buy = None;
@@ -502,14 +617,21 @@ pub(crate) fn clauses(world: &World, career: &mut Career, deal_id: u32) -> Optio
 /// his contract is left to agree.
 pub fn buy_back(world: &mut World, career: &mut Career, player: Id) -> Result<String, String> {
     let b = career.duties.buy_backs.iter().find(|b| b.player_id == player).cloned().ok_or("there is no buy-back clause for him")?;
-    if world.player(player).and_then(|p| p.club_id) != Some(b.club_id) {
+    if career.date > b.until {
+        return Err("the buy-back clause has expired".into());
+    }
+    let p = world.player(player).ok_or("unknown player")?;
+    if p.club_id != Some(b.club_id) {
         return Err("he has moved on, so the clause has lapsed".into());
     }
-    let id = market::make_offer(world, career, player, false, Offer::fee(b.price))?;
-    if let Some(d) = career.market.deals.iter_mut().find(|d| d.id == id) {
-        d.counter = Some(Offer::fee(b.price));
+    if p.loan.is_some() {
+        return Err("he is out on loan and cannot move until the loan ends".into());
     }
-    market::accept_counter(world, career, id)?;
+    let id = market::make_offer(world, career, player, false, Offer::fee(b.price))?;
+    let d = career.market.deals.iter().find(|d| d.id == id).cloned().ok_or("unknown deal")?;
+    if d.stage != market::Stage::PersonalTerms {
+        return Err(if d.note.is_empty() { "the buy-back clause could not be triggered".into() } else { d.note });
+    }
     career.duties.buy_backs.retain(|x| x.player_id != player);
     Ok(format!("The buy-back clause is triggered: {} for {}. Now agree his contract on the Transfers screen.", market::money(b.price), b.name))
 }

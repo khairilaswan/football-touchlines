@@ -47,6 +47,17 @@ pub struct Verdict {
     pub sanction: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SeasonFinance {
+    pub year: i32,
+    pub revenue: i64,
+    /// Signed operating result counted by financial rules (`spend - revenue`;
+    /// negative means a profit that can offset losses in the rolling 3-year
+    /// PSR window).
+    pub net_loss: i64,
+    pub allowed: i64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct FairPlay {
     #[serde(default)]
@@ -78,18 +89,49 @@ pub struct FairPlay {
     /// The month of the last in-season warning.
     #[serde(default)]
     pub warned: i32,
+    /// Rolling 3-season financial ledger per club for multi-year PSR evaluation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rolling: BTreeMap<Id, Vec<SeasonFinance>>,
 }
 
-/// Wages may be this share of revenue: the league's own figure where its
-/// rules set one, else 70% in the top two divisions and 85% below.
+/// Wages may be this share of revenue: the league's own figure (or pack
+/// financial rules' `squad_cost_ratio_pct`) where set, else 70% in the top
+/// two divisions and 85% below.
 pub fn wage_limit(world: &World, club: Id) -> u32 {
     let c = world.club(club);
-    let set = c.and_then(|c| world.competition(c.competition_id)).and_then(|k| k.record.rules.registration.wage_ratio_pct);
+    let set = c.and_then(|c| world.competition(c.competition_id)).and_then(|k| {
+        k.record
+            .rules
+            .registration
+            .wage_ratio_pct
+            .or_else(|| k.record.financial_rules.as_ref().and_then(|f| f.squad_cost_ratio_pct))
+    });
     match set {
         Some(pct) => u32::from(pct),
         None if c.map(|c| c.tier).unwrap_or(3) <= 2 => 70,
         None => 85,
     }
+}
+
+/// Optional explicit 3-year PSR loss limit from the league's `PackFinancialRules`.
+pub fn three_year_loss_limit(world: &World, club: Id) -> Option<i64> {
+    world
+        .club(club)
+        .and_then(|c| world.competition(c.competition_id))
+        .and_then(|k| k.record.financial_rules.as_ref())
+        .and_then(|f| f.three_year_loss_limit_gbp)
+        .filter(|&v| v > 0)
+}
+
+/// Optional maximum points deduction cap from the league's `PackFinancialRules`.
+pub fn max_points_deduction(world: &World, club: Id) -> Option<u16> {
+    world
+        .club(club)
+        .and_then(|c| world.competition(c.competition_id))
+        .and_then(|k| k.record.financial_rules.as_ref())
+        .and_then(|f| f.max_points_deduction)
+        .filter(|&v| v > 0)
+        .map(u16::from)
 }
 
 /// Revenue the rules count: no owner money and no transfer fees.
@@ -101,17 +143,47 @@ pub fn wages(l: &Ledger) -> i64 {
     l.player_wages + l.staff_wages
 }
 
+/// Signed operating loss counted by the rules (`spend - revenue`; negative =
+/// operating profit). Youth and facilities spending is exempt, and transfer
+/// fees count at a third (spread over the contract).
+pub fn net_loss(l: &Ledger) -> i64 {
+    let spend = wages(l) + l.fees_and_bonuses + l.loans + (l.transfers_out - l.transfers_in) / 3;
+    spend - revenue(l)
+}
+
 /// The loss the rules count: youth and facilities spending is exempt, and
 /// transfer fees count at a third (spread over the contract).
 pub fn loss(l: &Ledger) -> i64 {
-    let spend = wages(l) + l.fees_and_bonuses + l.loans + (l.transfers_out - l.transfers_in) / 3;
-    (spend - revenue(l)).max(0)
+    net_loss(l).max(0)
 }
 
 /// A loss up to 15% of revenue is allowed, and the owner may cover as much again.
 pub fn allowed_loss(l: &Ledger) -> i64 {
     let base = revenue(l) * 15 / 100;
     base + l.owner_funding.min(base)
+}
+
+/// Computes the club's rolling 3-season PSR position: `(cumulative_loss,
+/// cumulative_allowance, seasons_counted)`. Profits in earlier seasons within
+/// the 3-year window offset later losses. If `current` is provided, it is
+/// combined with up to the 2 most recent completed seasons.
+pub fn rolling_psr(world: &World, career: &Career, club: Id, current: Option<&Ledger>) -> (i64, i64, usize) {
+    let hist = career.extra.fairplay.rolling.get(&club).map(Vec::as_slice).unwrap_or(&[]);
+    let take_prev = if current.is_some() { 2 } else { 3 };
+    let prev = &hist[hist.len().saturating_sub(take_prev)..];
+    let mut sum_net: i64 = prev.iter().map(|s| s.net_loss).sum();
+    let mut sum_allowed: i64 = prev.iter().map(|s| s.allowed).sum();
+    let mut seasons = prev.len();
+    if let Some(l) = current {
+        sum_net = sum_net.saturating_add(net_loss(l));
+        sum_allowed = sum_allowed.saturating_add(allowed_loss(l));
+        seasons += 1;
+    }
+    let eff_allowed = match three_year_loss_limit(world, club) {
+        Some(cap) => cap,
+        None => sum_allowed,
+    };
+    (sum_net.max(0), eff_allowed, seasons)
 }
 
 pub fn wage_pct(l: &Ledger) -> u32 {
@@ -139,7 +211,7 @@ pub fn classify_breach(rev: i64, w: u32, limit: u32, ls: i64, al: i64) -> Severi
 
 /// Computes the financial fine, optional transfer embargo end date, and points
 /// deduction for a breach given its severity, metrics and consecutive strikes.
-fn penalty_for(year: i32, rev: i64, w: u32, limit: u32, ls: i64, al: i64, sev: Severity, strikes: u8) -> (i64, Option<Date>, u16) {
+fn penalty_for(year: i32, rev: i64, w: u32, limit: u32, ls: i64, al: i64, sev: Severity, strikes: u8, max_pts: Option<u16>) -> (i64, Option<Date>, u16) {
     let excess_loss = (ls - al).max(0);
     let loss_excess_pct = ((excess_loss * 100) / rev.max(1)) as u32;
     let wage_excess = w.saturating_sub(limit);
@@ -167,7 +239,10 @@ fn penalty_for(year: i32, rev: i64, w: u32, limit: u32, ls: i64, al: i64, sev: S
             } else {
                 0
             };
-            let pts = (3 + extra_pts).clamp(3, 12) as u16;
+            let mut pts = (3 + extra_pts).clamp(3, 12) as u16;
+            if let Some(cap) = max_pts {
+                pts = pts.min(cap).max(1);
+            }
             (fine, Some(Date::new(year + 2, 6, 30)), pts)
         }
     }
@@ -200,13 +275,19 @@ pub fn status(world: &World, career: &Career, club: Id) -> Status {
     let early = wages(&l) == 0
         || rev == 0
         || career.season.fixtures.iter().filter(|f| f.result.is_some() && f.home == club && f.competition_id != 0).count() < 4;
-    let (w, ls, al) = (wage_pct(&l), loss(&l), allowed_loss(&l));
+    let w = wage_pct(&l);
+    let (ls, al, _) = rolling_psr(world, career, club, Some(&l));
     let severity = if early { Severity::None } else { classify_breach(rev, w, limit, ls, al) };
     Status { wage_pct: w, limit, loss: ls, allowed: al, breach: severity != Severity::None, severity, early }
 }
 
 pub fn embargo(career: &Career) -> Option<Date> {
-    career.extra.fairplay.embargo_until.filter(|d| *d >= career.date)
+    let own = career.extra.fairplay.embargo_until.filter(|d| *d >= career.date);
+    let club = career.extra.fairplay.embargoes.get(&career.club_id).copied().filter(|d| *d >= career.date);
+    match (own, club) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// Any club's embargo: the career club's, or one a club started under / earned via FFP.
@@ -278,12 +359,35 @@ pub fn monthly(world: &World, career: &mut Career) {
 
 /// A club is shielded from escalating into a transfer embargo or points
 /// deduction when either (a) it kept its loss within the allowance while
-/// holding healthy reserves, or (b) its liquid bank balance comfortably dwarfs
-/// its operating loss so it is nowhere near financial distress.
-fn is_cash_safe(balance: i64, rev: i64, ls: i64, al: i64) -> bool {
-    let within_loss = ls <= al && balance >= (rev / 2).max(25_000_000);
-    let deep_reserves = balance >= 150_000_000 && balance >= ls.max(0).saturating_mul(5);
+/// holding strong reserves relative to its annual revenue, or (b) its liquid
+/// bank balance comfortably dwarfs both its annual revenue and operating loss
+/// so it is nowhere near financial distress. Scales cleanly across every tier
+/// and currency without hardcoded pound floors.
+pub fn is_cash_safe(balance: i64, rev: i64, ls: i64, al: i64) -> bool {
+    if rev <= 0 || balance <= 0 {
+        return false;
+    }
+    let within_loss = ls <= al && balance >= rev.saturating_mul(2);
+    let deep_reserves = balance >= rev.saturating_mul(3) && balance >= ls.max(0).saturating_mul(5);
     within_loss || deep_reserves
+}
+
+fn push_rolling(career: &mut Career, club: Id, year: i32, l: &Ledger) {
+    let rev = revenue(l);
+    if rev <= 0 {
+        return;
+    }
+    let entry = career.extra.fairplay.rolling.entry(club).or_default();
+    let rec = SeasonFinance { year, revenue: rev, net_loss: net_loss(l), allowed: allowed_loss(l) };
+    if let Some(last) = entry.last_mut().filter(|e| e.year == year) {
+        *last = rec;
+    } else {
+        entry.push(rec);
+    }
+    if entry.len() > 3 {
+        let extra = entry.len() - 3;
+        entry.drain(..extra);
+    }
 }
 
 /// The end-of-season judgement, made before the ledgers are cleared.
@@ -297,8 +401,10 @@ pub fn season_end(world: &mut World, career: &mut Career) {
     if let Some(club) = user_club {
         let l = career.clubs.get(&club).map(|c| c.ledger.clone()).unwrap_or_default();
         let limit = wage_limit(world, club);
+        let max_pts = max_points_deduction(world, club);
         let rev = revenue(&l);
-        let (w, ls, al) = (wage_pct(&l), loss(&l), allowed_loss(&l));
+        let w = wage_pct(&l);
+        let (ls, al, _) = rolling_psr(world, career, club, Some(&l));
         let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
         let cash_safe = is_cash_safe(balance, rev, ls, al);
         let sev = match classify_breach(rev, w, limit, ls, al) {
@@ -315,7 +421,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
                 career.extra.fairplay.strikes = career.extra.fairplay.strikes.saturating_add(1);
                 career.extra.fairplay.strikes
             };
-            let (fine, emb, pts) = penalty_for(year, rev, w, limit, ls, al, sev, strikes);
+            let (fine, emb, pts) = penalty_for(year, rev, w, limit, ls, al, sev, strikes, max_pts);
             if let Some(until) = emb {
                 career.extra.fairplay.embargo_until = Some(career.extra.fairplay.embargo_until.map(|d| d.max(until)).unwrap_or(until));
             }
@@ -360,6 +466,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
             );
         }
         career.extra.fairplay.history.push(Verdict { year, club, wage_pct: w, loss: ls, allowed_loss: al, breach, severity: sev, sanction });
+        push_rolling(career, club, year, &l);
     }
 
     // 2. Judge AI clubs so extreme or repeated overspending brings real sanctions and stories.
@@ -377,7 +484,9 @@ pub fn season_end(world: &mut World, career: &mut Career) {
             continue;
         }
         let limit = wage_limit(world, club);
-        let (w, ls, al) = (wage_pct(&l), loss(&l), allowed_loss(&l));
+        let max_pts = max_points_deduction(world, club);
+        let w = wage_pct(&l);
+        let (ls, al, _) = rolling_psr(world, career, club, Some(&l));
         let cash_safe = is_cash_safe(balance, rev, ls, al);
         let sev = match classify_breach(rev, w, limit, ls, al) {
             Severity::None => Severity::None,
@@ -392,6 +501,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
                     *st -= 1;
                 }
             }
+            push_rolling(career, club, year, &l);
             continue;
         }
         let strikes = if cash_safe {
@@ -403,7 +513,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
         };
         // Only escalate AI clubs into embargoes/deductions on serious/extreme breaches
         // or repeat strikes, keeping minor accounting blips to fines.
-        let (fine, emb, pts) = penalty_for(year, rev, w, limit, ls, al, sev, strikes);
+        let (fine, emb, pts) = penalty_for(year, rev, w, limit, ls, al, sev, strikes, max_pts);
         if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
             c.finances.balance -= fine;
         }
@@ -437,6 +547,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
                 );
             }
         }
+        push_rolling(career, club, year, &l);
     }
 
     if career.extra.fairplay.history.len() > 30 {
@@ -457,21 +568,27 @@ pub fn page(world: &World, career: &Career) -> Page {
     let club = career.club_id;
     let s = status(world, career, club);
     let l = career.clubs.get(&club).map(|c| c.ledger.clone()).unwrap_or_default();
+    let (_, _, psr_seasons) = rolling_psr(world, career, club, Some(&l));
     let standing = if s.early {
         "Too early in the season to judge"
     } else {
         s.severity.label()
     };
+    let loss_label = if psr_seasons > 1 {
+        format!("Rolling {psr_seasons}-season loss")
+    } else {
+        "Loss counted".into()
+    };
     let mut first = vec![
-        note("Two tests are applied to every club's accounts when the season ends. Youth and facilities spending does not count, transfer fees count at a third, and the owner may cover part of a loss."),
+        note("Two tests are applied to every club's accounts when the season ends: wages against revenue and rolling three-season profit & sustainability (PSR). Youth and facilities spending does not count, transfer fees count at a third, and the owner may cover part of a loss."),
         meter("Wages against revenue", (100.0 - s.wage_pct as f32 * 100.0 / (s.limit as f32 * 1.5)).clamp(0.0, 100.0), format!("{}% (limit {}%)", s.wage_pct, s.limit)),
         facts(
             "This season so far",
             vec![
                 fact("Revenue counted", market::money(revenue(&l))).tip("Gate, television, commercial, sponsorship and prize money."),
                 fact("Wages", market::money(wages(&l))),
-                fact("Loss counted", market::money(s.loss)).tone(if s.loss > s.allowed { "bad" } else { "" }),
-                fact("Loss allowed", market::money(s.allowed)).tip("15% of revenue, and the owner's funding can cover as much again."),
+                fact(&loss_label, market::money(s.loss)).tone(if s.loss > s.allowed { "bad" } else { "" }),
+                fact("Loss allowed", market::money(s.allowed)).tip("Rolling 3-season allowance (15% of revenue plus owner coverage, or the league's PSR cap)."),
                 fact("Standing", standing).tone(if s.breach { "bad" } else if s.early { "" } else { "good" }),
                 fact("Earlier breaches on record", career.extra.fairplay.strikes.to_string()),
             ],

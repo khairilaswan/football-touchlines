@@ -71,6 +71,18 @@ import {
 import { squadHoursFromDayPlan } from "../../agenda/plannerHelpers";
 import TrainingPanel from "./TrainingPanel";
 import TacticsV4Screen from "./tactics/TacticsV4Screen";
+import BottomRightStack from "../../ui/BottomRightStack";
+import { useDraggablePhone } from "../../phone/useDraggablePhone";
+import "../../phone/phone.css";
+import {
+  EMPTY_TACTICS_HISTORY,
+  peekRedoLabel,
+  peekUndoLabel,
+  popTacticsRedo,
+  popTacticsUndo,
+  pushTacticsHistory,
+  type TacticsHistoryState,
+} from "./tactics/tacticsHistory";
 import {
   V4_PREVIEW_CATALOGUE,
   V4_PREVIEW_KIT,
@@ -653,11 +665,31 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   );
   const [jobSecurityData, setJobSecurityData] = useState(SAMPLE_JOB_SECURITY_VIEW);
   const [tacticsPreview, setTacticsPreview] = useState(() => createInitialV4TacticsPreviewState());
+  const [tacticsHistory, setTacticsHistory] = useState<TacticsHistoryState>(EMPTY_TACTICS_HISTORY);
+  const commitPreviewTactic = (next: Parameters<typeof applyPreviewTacticCommit>[1], label: string) => {
+    setTacticsPreview((cur) => {
+      setTacticsHistory((h) => pushTacticsHistory(h, cur.view.tactic, next, label));
+      return applyPreviewTacticCommit(cur, next);
+    });
+  };
+  const handlePreviewTacticsUndo = () => {
+    const res = popTacticsUndo(tacticsHistory, tacticsPreview.view.tactic);
+    if (!res) return;
+    setTacticsHistory(res.state);
+    setTacticsPreview((cur) => applyPreviewTacticCommit(cur, res.nextTactic));
+  };
+  const handlePreviewTacticsRedo = () => {
+    const res = popTacticsRedo(tacticsHistory, tacticsPreview.view.tactic);
+    if (!res) return;
+    setTacticsHistory(res.state);
+    setTacticsPreview((cur) => applyPreviewTacticCommit(cur, res.nextTactic));
+  };
   const [tacticsSubTab, setTacticsSubTab] = useState<string>("overview");
   const [locationPreview, setLocationPreview] = useState(() => createInitialLocationPreviewState());
   const [previewVipToast, setPreviewVipToast] = useState<{ arrival: VipArrival; seq: number } | null>(null);
   const [previewChatPerson, setPreviewChatPerson] = useState<PersonHere | null>(null);
   const [previewPhoneOpen, setPreviewPhoneOpen] = useState(false);
+  const phoneDrag = useDraggablePhone();
   const [previewPhoneUnread, setPreviewPhoneUnread] = useState(1);
   const [previewPhoneMessages, setPreviewPhoneMessages] = useState<
     { id: string; fromName: string; fromWho: { kind: "staff"; id: number }; role: string; clock: string; text: string; unread: boolean }[]
@@ -1612,6 +1644,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                       }}
                       onGoToMatch={() => handlePreviewContinue("matchday")}
                       onNotify={setToast}
+                      compact
                       previewView={locationPreview.view}
                       onPreviewAction={(act) =>
                         setLocationPreview((prev) => {
@@ -1627,105 +1660,6 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             </header>
 
             <main className="content">
-              {toast && (
-                <div key={toastSeq} className={`step-note${/warning:/i.test(toast) ? " is-warn" : ""}`} role="status">
-                  <div style={{ display: "grid", gap: 6, flex: 1 }}>
-                    <span>{toast}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="link small"
-                    onClick={() => setToast(null)}
-                    aria-label="Dismiss notification"
-                  >
-                    ×
-                  </button>
-                </div>
-              )}
-              {previewVipToast && (() => {
-                const vip = previewVipToast.arrival;
-                const copy = formatVipAlertCopy(vip);
-                return (
-                  <div
-                    key={`prev-vip-${previewVipToast.seq}`}
-                    className={`step-note is-vip${toast ? " is-stacked" : ""}`}
-                    role="status"
-                    aria-label={`VIP arrival notification: ${vip.name}`}
-                  >
-                    <ChatFace who={vip.who} name={vip.name} size={38} reaction={null} link={false} />
-                    <div style={{ display: "grid", gap: 5, flex: 1, minWidth: 0 }}>
-                      <span className="step-note-vip-kicker">Assistant · VIP Arrival</span>
-                      <strong>{copy.title}</strong>
-                      <span className="step-note-vip-sub">{copy.body}</span>
-                      <div className="row tight" style={{ flexWrap: "wrap", marginTop: 2 }}>
-                        {vip.same_place ? (
-                          <button
-                            type="button"
-                            className="small"
-                            onClick={() => {
-                              setPreviewVipToast(null);
-                              const person = locationPreview.view.here.find(
-                                (p) => p.who.kind === vip.who.kind && ("id" in p.who && "id" in vip.who ? p.who.id === vip.who.id : true),
-                              );
-                              setPreviewChatPerson(
-                                person ?? {
-                                  who: vip.who,
-                                  name: vip.name,
-                                  role: vip.role,
-                                  short_role: vip.role,
-                                  group: "Visitors at the training ground",
-                                  group_order: 0,
-                                  doing: vip.doing,
-                                  injured: false,
-                                  walk_in: true,
-                                  spoken: false,
-                                },
-                              );
-                            }}
-                          >
-                            {copy.primaryActionLabel}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="small"
-                            onClick={() => {
-                              setPreviewVipToast(null);
-                              setLocationPreview((prev) => applyLocationPreviewAction(prev, { kind: "go", place: vip.place }));
-                              setTab("location");
-                              setPreviewMode("location");
-                            }}
-                          >
-                            {copy.primaryActionLabel}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="secondary small"
-                          onClick={() => {
-                            setPreviewVipToast(null);
-                            setPreviewPhoneOpen(true);
-                            setPreviewPhoneUnread(0);
-                          }}
-                        >
-                          Open Phone
-                        </button>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="link small"
-                      aria-label="Dismiss VIP notification"
-                      onClick={() => {
-                        dismissVipArrival(vip.id);
-                        setPreviewVipToast(null);
-                      }}
-                    >
-                      ×
-                    </button>
-                  </div>
-                );
-              })()}
               {previewMode === "ft12" ? (
                 <Ft12PreviewDemo />
               ) : previewMode === "u21nav" ? (
@@ -1761,131 +1695,145 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                       editable={true}
                       nextFixtureLabel="vs Aston Villa (4-4-2)"
                       onPlayer={() => openEntityModal("player")}
-                      onCommit={(next) => setTacticsPreview((cur) => applyPreviewTacticCommit(cur, next))}
+                      onCommit={(next) => {
+                        const label =
+                          next.formation !== tacticsPreview.view.tactic.formation
+                            ? `Change formation to ${next.formation}`
+                            : next.lineup.length > 0 && next.lineup.every((id) => id === null)
+                              ? "Clear XI"
+                              : "Update tactic";
+                        commitPreviewTactic(next, label);
+                      }}
                       onSetInstructions={(nextInstr) =>
-                        setTacticsPreview((cur) =>
-                          applyPreviewTacticCommit(cur, {
-                            ...cur.view.tactic,
+                        commitPreviewTactic(
+                          {
+                            ...tacticsPreview.view.tactic,
                             instructions: nextInstr,
                             style: null,
-                          }),
+                          },
+                          "Update instructions",
                         )
                       }
                       onApplyStyle={(styleName) => {
                         const found = V4_PREVIEW_CATALOGUE.styles.find((s) => s.name === styleName);
                         if (!found) return;
-                        setTacticsPreview((cur) =>
-                          applyPreviewTacticCommit(cur, {
-                            ...cur.view.tactic,
+                        commitPreviewTactic(
+                          {
+                            ...tacticsPreview.view.tactic,
                             formation: found.tactic.formation,
                             instructions: found.tactic.instructions,
                             plans: found.tactic.plans,
                             style: found.name,
                             shape: [],
                             oop_shape: [],
-                            lineup: found.tactic.formation === cur.view.tactic.formation ? cur.view.lineup : [],
-                            auto_select: found.tactic.formation !== cur.view.tactic.formation,
-                          }),
+                            lineup: found.tactic.formation === tacticsPreview.view.tactic.formation ? tacticsPreview.view.lineup : [],
+                            auto_select: found.tactic.formation !== tacticsPreview.view.tactic.formation,
+                          },
+                          `Style: ${found.name}`,
                         );
                       }}
                       onSetSlot={(slotIdx, playerId) => {
-                        setTacticsPreview((cur) => {
-                          const nextLineup = [...cur.view.lineup];
-                          const nextBench = [...cur.view.bench];
-                          const prevInSlot = nextLineup[slotIdx] ?? null;
-                          if (playerId !== null) {
-                            const existingXi = nextLineup.indexOf(playerId);
-                            if (existingXi >= 0 && existingXi !== slotIdx) {
-                              nextLineup[existingXi] = prevInSlot;
-                            }
-                            const existingBench = nextBench.indexOf(playerId);
-                            if (existingBench >= 0) {
-                              if (prevInSlot !== null) nextBench[existingBench] = prevInSlot;
-                              else nextBench.splice(existingBench, 1);
-                            }
+                        const cur = tacticsPreview;
+                        const nextLineup = [...cur.view.lineup];
+                        const nextBench = [...cur.view.bench];
+                        const prevInSlot = nextLineup[slotIdx] ?? null;
+                        if (playerId !== null) {
+                          const existingXi = nextLineup.indexOf(playerId);
+                          if (existingXi >= 0 && existingXi !== slotIdx) {
+                            nextLineup[existingXi] = prevInSlot;
                           }
-                          nextLineup[slotIdx] = playerId;
-                          return applyPreviewTacticCommit(cur, {
+                          const existingBench = nextBench.indexOf(playerId);
+                          if (existingBench >= 0) {
+                            if (prevInSlot !== null) nextBench[existingBench] = prevInSlot;
+                            else nextBench.splice(existingBench, 1);
+                          }
+                        }
+                        nextLineup[slotIdx] = playerId;
+                        commitPreviewTactic(
+                          {
                             ...cur.view.tactic,
                             auto_select: false,
                             lineup: nextLineup,
                             bench: nextBench,
-                          });
-                        });
+                          },
+                          playerId === null ? "Clear slot" : "Change player",
+                        );
                       }}
                       onSwapSlots={(slotA, slotB) => {
-                        setTacticsPreview((cur) => {
-                          const nextLineup = [...cur.view.lineup];
-                          const tmp = nextLineup[slotA] ?? null;
-                          nextLineup[slotA] = nextLineup[slotB] ?? null;
-                          nextLineup[slotB] = tmp;
-                          return applyPreviewTacticCommit(cur, {
+                        const cur = tacticsPreview;
+                        const nextLineup = [...cur.view.lineup];
+                        const tmp = nextLineup[slotA] ?? null;
+                        nextLineup[slotA] = nextLineup[slotB] ?? null;
+                        nextLineup[slotB] = tmp;
+                        commitPreviewTactic(
+                          {
                             ...cur.view.tactic,
                             auto_select: false,
                             lineup: nextLineup,
-                          });
-                        });
+                          },
+                          "Swap players",
+                        );
                       }}
                       onMoveSlot={(targetPhase, slotIndex, x, y) => {
-                        setTacticsPreview((cur) => {
-                          const baseSlots = targetPhase === "ip" ? [...cur.view.slots] : [...cur.view.oop_slots];
-                          if (!baseSlots[slotIndex]) return cur;
-                          baseSlots[slotIndex] = { ...baseSlots[slotIndex], x, y };
-                          return applyPreviewTacticCommit(
-                            cur,
-                            targetPhase === "ip"
-                              ? { ...cur.view.tactic, shape: baseSlots }
-                              : { ...cur.view.tactic, oop_shape: baseSlots },
-                          );
-                        });
+                        const cur = tacticsPreview;
+                        const baseSlots = targetPhase === "ip" ? [...cur.view.slots] : [...cur.view.oop_slots];
+                        if (!baseSlots[slotIndex]) return;
+                        baseSlots[slotIndex] = { ...baseSlots[slotIndex], x, y };
+                        commitPreviewTactic(
+                          targetPhase === "ip"
+                            ? { ...cur.view.tactic, shape: baseSlots }
+                            : { ...cur.view.tactic, oop_shape: baseSlots },
+                          "Move position",
+                        );
                       }}
                       onAssignToEmptySpot={(targetPhase, x, y, playerId) => {
-                        setTacticsPreview((cur) => {
-                          const emptyIdx = cur.view.lineup.findIndex((id, k) => k !== 0 && id === null);
-                          if (emptyIdx < 0) return cur;
-                          const baseSlots = targetPhase === "ip" ? [...cur.view.slots] : [...cur.view.oop_slots];
-                          baseSlots[emptyIdx] = { ...baseSlots[emptyIdx], x, y };
-                          const nextLineup = [...cur.view.lineup];
-                          nextLineup[emptyIdx] = playerId;
-                          return applyPreviewTacticCommit(cur, {
+                        const cur = tacticsPreview;
+                        const emptyIdx = cur.view.lineup.findIndex((id, k) => k !== 0 && id === null);
+                        if (emptyIdx < 0) return;
+                        const baseSlots = targetPhase === "ip" ? [...cur.view.slots] : [...cur.view.oop_slots];
+                        baseSlots[emptyIdx] = { ...baseSlots[emptyIdx], x, y };
+                        const nextLineup = [...cur.view.lineup];
+                        nextLineup[emptyIdx] = playerId;
+                        commitPreviewTactic(
+                          {
                             ...cur.view.tactic,
                             auto_select: false,
                             lineup: nextLineup,
                             shape: targetPhase === "ip" ? baseSlots : cur.view.tactic.shape,
                             oop_shape: targetPhase === "oop" ? baseSlots : cur.view.tactic.oop_shape,
-                          });
-                        });
+                          },
+                          "Assign player",
+                        );
                       }}
                       onSetBench={(benchIdx, playerId) => {
-                        setTacticsPreview((cur) => {
-                          const nextBench = [...cur.view.bench];
-                          while (nextBench.length <= benchIdx) nextBench.push(-1);
-                          if (playerId === null) {
-                            nextBench.splice(benchIdx, 1);
-                          } else {
-                            const existing = nextBench.indexOf(playerId);
-                            if (existing >= 0) nextBench[existing] = nextBench[benchIdx];
-                            nextBench[benchIdx] = playerId;
-                          }
-                          return applyPreviewTacticCommit(cur, {
+                        const cur = tacticsPreview;
+                        const nextBench = [...cur.view.bench];
+                        while (nextBench.length <= benchIdx) nextBench.push(-1);
+                        if (playerId === null) {
+                          nextBench.splice(benchIdx, 1);
+                        } else {
+                          const existing = nextBench.indexOf(playerId);
+                          if (existing >= 0) nextBench[existing] = nextBench[benchIdx];
+                          nextBench[benchIdx] = playerId;
+                        }
+                        commitPreviewTactic(
+                          {
                             ...cur.view.tactic,
                             bench: nextBench.filter((id, i, arr) => id > 0 && arr.indexOf(id) === i),
-                          });
-                        });
+                          },
+                          "Update substitutes",
+                        );
                       }}
                       onSetPlan={(slotIndex, plan) => {
-                        setTacticsPreview((cur) => {
-                          const nextPlans = [...cur.view.tactic.plans];
-                          nextPlans[slotIndex] = plan;
-                          return applyPreviewTacticCommit(cur, { ...cur.view.tactic, plans: nextPlans });
-                        });
+                        const cur = tacticsPreview;
+                        const nextPlans = [...cur.view.tactic.plans];
+                        nextPlans[slotIndex] = plan;
+                        commitPreviewTactic({ ...cur.view.tactic, plans: nextPlans }, "Update role");
                       }}
                       onLoadSaved={(name) => {
-                        setTacticsPreview((cur) => {
-                          const found = cur.savedMap[name];
-                          if (!found) return cur;
-                          return applyPreviewTacticCommit(cur, found);
-                        });
+                        const found = tacticsPreview.savedMap[name];
+                        if (!found) return;
+                        commitPreviewTactic(found, `Load "${name}"`);
                       }}
                       onSaveNamed={(name) => {
                         setTacticsPreview((cur) => {
@@ -1907,6 +1855,12 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                         });
                       }}
                       onOpenAnalysis={() => setTacticsSubTab("lab")}
+                      canUndo={tacticsHistory.past.length > 0}
+                      canRedo={tacticsHistory.future.length > 0}
+                      undoLabel={peekUndoLabel(tacticsHistory)}
+                      redoLabel={peekRedoLabel(tacticsHistory)}
+                      onUndo={handlePreviewTacticsUndo}
+                      onRedo={handlePreviewTacticsRedo}
                     />
                   ) : (
                     <div className="v4-glass-panel" style={{ padding: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -2634,50 +2588,130 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
 
         {optionsOpen && <OptionsDialog onClose={() => setOptionsOpen(false)} />}
 
-        {/* Floating Phone dock button (matches PhoneDock look) */}
-        <button
-          type="button"
-          className="secondary small"
-          onClick={() => {
-            setPreviewPhoneOpen((o) => !o);
-            setPreviewPhoneUnread(0);
-          }}
-          aria-label={`Open Phone (${previewPhoneUnread} unread)`}
-          style={{
-            position: "fixed",
-            right: 18,
-            bottom: 18,
-            zIndex: 65,
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "8px 14px",
-            borderRadius: 999,
-            border: "1px solid var(--border)",
-            background: "var(--surface)",
-            boxShadow: "0 10px 26px rgba(0,0,0,0.45)",
-          }}
-        >
-          <span>Phone</span>
-          {previewPhoneUnread > 0 && (
-            <span
-              style={{
-                display: "inline-grid",
-                placeItems: "center",
-                minWidth: 18,
-                height: 18,
-                padding: "0 5px",
-                borderRadius: 999,
-                background: "#ef4444",
-                color: "#fff",
-                fontSize: 11,
-                fontWeight: 800,
-              }}
-            >
-              {previewPhoneUnread}
-            </span>
+        {/* Unified Bottom-Right Notification Stack (Option 1) */}
+        <BottomRightStack compactBottom>
+          {toast && (
+            <div key={toastSeq} className={`step-note${/warning:/i.test(toast) ? " is-warn" : ""}`} role="status">
+              <div style={{ display: "grid", gap: 6, flex: 1, minWidth: 0 }}>
+                <span>{toast}</span>
+              </div>
+              <button
+                type="button"
+                className="link small"
+                onClick={() => setToast(null)}
+                aria-label="Dismiss notification"
+              >
+                ×
+              </button>
+            </div>
           )}
-        </button>
+          {previewVipToast && (() => {
+            const vip = previewVipToast.arrival;
+            const copy = formatVipAlertCopy(vip);
+            return (
+              <div
+                key={`prev-vip-${previewVipToast.seq}`}
+                className="step-note is-vip"
+                role="status"
+                aria-label={`VIP arrival notification: ${vip.name}`}
+              >
+                <ChatFace who={vip.who} name={vip.name} size={38} reaction={null} link={false} />
+                <div style={{ display: "grid", gap: 5, flex: 1, minWidth: 0 }}>
+                  <span className="step-note-vip-kicker">Assistant · VIP Arrival</span>
+                  <strong>{copy.title}</strong>
+                  <span className="step-note-vip-sub">{copy.body}</span>
+                  <div className="row tight" style={{ flexWrap: "wrap", marginTop: 2 }}>
+                    {vip.same_place ? (
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={() => {
+                          setPreviewVipToast(null);
+                          const person = locationPreview.view.here.find(
+                            (p) => p.who.kind === vip.who.kind && ("id" in p.who && "id" in vip.who ? p.who.id === vip.who.id : true),
+                          );
+                          setPreviewChatPerson(
+                            person ?? {
+                              who: vip.who,
+                              name: vip.name,
+                              role: vip.role,
+                              short_role: vip.role,
+                              group: "Visitors at the training ground",
+                              group_order: 0,
+                              doing: vip.doing,
+                              injured: false,
+                              walk_in: true,
+                              spoken: false,
+                            },
+                          );
+                        }}
+                      >
+                        {copy.primaryActionLabel}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={() => {
+                          setPreviewVipToast(null);
+                          setLocationPreview((prev) => applyLocationPreviewAction(prev, { kind: "go", place: vip.place }));
+                          setTab("location");
+                          setPreviewMode("location");
+                        }}
+                      >
+                        {copy.primaryActionLabel}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="secondary small"
+                      onClick={() => {
+                        setPreviewVipToast(null);
+                        setPreviewPhoneOpen(true);
+                        setPreviewPhoneUnread(0);
+                      }}
+                    >
+                      Open Phone
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="link small"
+                  aria-label="Dismiss VIP notification"
+                  onClick={() => {
+                    dismissVipArrival(vip.id);
+                    setPreviewVipToast(null);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })()}
+          <button
+            ref={phoneDrag.ref}
+            type="button"
+            data-testid="phone-fab-button"
+            className={`phone-fab${phoneDrag.isFloating ? " is-floating" : ""}${phoneDrag.isDragging ? " is-dragging" : ""}`}
+            style={phoneDrag.style}
+            onPointerDown={phoneDrag.onPointerDown}
+            onPointerMove={phoneDrag.onPointerMove}
+            onPointerUp={phoneDrag.onPointerUp}
+            onPointerCancel={phoneDrag.onPointerCancel}
+            onClick={() => {
+              if (phoneDrag.consumeSuppressedClick()) return;
+              setPreviewPhoneOpen((o) => !o);
+              setPreviewPhoneUnread(0);
+            }}
+            aria-label={`Open Phone (${previewPhoneUnread} unread)`}
+            title="Open Phone · Drag to move anywhere on screen"
+          >
+            <span aria-hidden="true">📱</span>
+            <span>Phone</span>
+            {previewPhoneUnread > 0 && <span className="phone-badge">{previewPhoneUnread}</span>}
+          </button>
+        </BottomRightStack>
 
         {previewPhoneOpen && (
           <Modal title="Phone · KickChat" onClose={() => setPreviewPhoneOpen(false)}>

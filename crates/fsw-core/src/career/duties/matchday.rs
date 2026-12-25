@@ -140,9 +140,9 @@ pub(crate) fn set_lineup(world: &World, career: &mut Career, fixture: u32, rest:
 
 /// Applies the match-day changes to a selection: rested players out, the
 /// chosen keeper in goal, promised players in the side.
-pub fn apply_lineup(world: &World, career: &Career, club: Id, slots: &[crate::tactics::Slot], starters: &mut [Option<Id>], bench: &mut Vec<Id>) {
+pub fn apply_lineup(world: &World, career: &Career, club: Id, slots: &[crate::tactics::Slot], starters: &mut [Option<Id>], bench: &mut Vec<Id>, bench_limit: usize) {
     let Some(l) = lineup_today(career, club) else { return };
-    let ok = |id: Id| world.player(id).is_some_and(|p| p.club_id == Some(club)) && sheets::available(career, id);
+    let ok = |id: Id| world.player(id).is_some_and(|p| p.club_id == Some(club) && sheets::available_for_senior(career, p));
     let rating =
         |id: Id, pos: Position| world.player(id).map(|p| crate::tactics::slot_rating(p, pos) * (0.6 + 0.4 * sheets::condition(career, id))).unwrap_or(0.0);
     // Rested players out: the best one on the bench (or anyone free) takes the slot.
@@ -203,7 +203,7 @@ pub fn apply_lineup(world: &World, career: &Career, club: Id, slots: &[crate::ta
             starters[k] = Some(id);
         }
     }
-    bench.truncate(crate::tactics::BENCH_SIZE());
+    bench.truncate(bench_limit);
     // When team selection is delegated to a weak staff member, they can
     // misjudge close calls and swap a fringe squad member into one outfield spot.
     if delegated(career, Duty::TeamSelection) {
@@ -226,7 +226,7 @@ pub fn apply_lineup(world: &World, career: &Career, club: Id, slots: &[crate::ta
                                 starters[k] = Some(sub_id);
                                 bench.retain(|x| *x != sub_id);
                                 bench.insert(0, old);
-                                bench.truncate(crate::tactics::BENCH_SIZE());
+                                bench.truncate(bench_limit);
                             }
                         }
                     }
@@ -435,11 +435,22 @@ fn rotation(world: &mut World, career: &mut Career, f: &Fixture) {
     }
     let Some(tactic) = career.clubs.get(&club).map(|c| c.tactic.clone()) else { return };
     let squad: Vec<&Player> = world.squad(club).collect();
-    let sel = crate::tactics::auto_select_slots(&tactic.slots(), &squad, |id| sheets::available(career, id), |id| sheets::condition(career, id));
+    let sel = crate::tactics::auto_select_slots(
+        &tactic.slots(),
+        &squad,
+        |id| squad.iter().find(|p| p.id == id).is_some_and(|p| sheets::available_for_senior(career, p)),
+        |id| sheets::condition(career, id),
+    );
     let starters: Vec<Id> = if tactic.auto_select || tactic.lineup.len() != sel.starters.len() {
         sel.starters.iter().flatten().copied().collect()
     } else {
-        tactic.lineup.iter().flatten().copied().filter(|id| sheets::available(career, *id)).collect()
+        tactic
+            .lineup
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|id| squad.iter().find(|p| p.id == *id).is_some_and(|p| sheets::available_for_senior(career, p)))
+            .collect()
     };
     let shift = REST_SHIFT();
     let line = profile::opt(career, Duty::Rotation, "rest_below") as f32 / 100.0
@@ -513,7 +524,7 @@ fn goalkeeper(world: &mut World, career: &mut Career, f: &Fixture) {
     }
     let mut keepers: Vec<(Id, f32)> = world
         .squad(club)
-        .filter(|p| p.position == Position::GK && p.squad == SquadRole::Senior && sheets::available(career, p.id))
+        .filter(|p| p.position == Position::GK && p.squad == SquadRole::Senior && sheets::available_for_senior(career, p))
         .map(|p| {
             let form = crate::career::pds::has(career, p.id, crate::pds::Kind::OnSong) as u8 as f32 * 3.0
                 - crate::career::pds::has(career, p.id, crate::pds::Kind::Rattled) as u8 as f32 * 3.0;
@@ -529,7 +540,12 @@ fn goalkeeper(world: &mut World, career: &mut Career, f: &Fixture) {
     let slots = tactic.slots();
     let gk_slot = slots.iter().position(|s| s.position == Position::GK);
     let squad: Vec<&Player> = world.squad(club).collect();
-    let sel = crate::tactics::auto_select_slots(&slots, &squad, |id| sheets::available(career, id), |id| sheets::condition(career, id));
+    let sel = crate::tactics::auto_select_slots(
+        &slots,
+        &squad,
+        |id| squad.iter().find(|p| p.id == id).is_some_and(|p| sheets::available_for_senior(career, p)),
+        |id| sheets::condition(career, id),
+    );
     let playing = gk_slot.and_then(|k| if !tactic.auto_select && tactic.lineup.len() == slots.len() { tactic.lineup[k] } else { sel.starters[k] });
     let best = keepers[0].0;
     if playing == Some(best) {
@@ -577,7 +593,12 @@ pub(crate) fn routines_for(world: &World, career: &Career) -> Option<SetPieces> 
     let tactic = career.clubs.get(&club).map(|c| c.tactic.clone())?;
     let slots = tactic.slots();
     let squad: Vec<&Player> = world.squad(club).collect();
-    let sel = crate::tactics::auto_select_slots(&slots, &squad, |id| sheets::available(career, id), |id| sheets::condition(career, id));
+    let sel = crate::tactics::auto_select_slots(
+        &slots,
+        &squad,
+        |id| squad.iter().find(|p| p.id == id).is_some_and(|p| sheets::available_for_senior(career, p)),
+        |id| sheets::condition(career, id),
+    );
     let eleven: Vec<(crate::tactics::Slot, &Player)> =
         sel.starters.iter().zip(&slots).filter_map(|(id, s)| id.and_then(|i| world.player(i)).map(|p| (*s, p))).collect();
     let ids: Vec<Id> = eleven.iter().map(|(_, p)| p.id).collect();

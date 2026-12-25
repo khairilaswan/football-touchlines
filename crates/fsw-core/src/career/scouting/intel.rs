@@ -50,7 +50,8 @@ fn item(career: &Career, kind: IntelKind, title: String, text: String) -> Intel 
 pub fn daily(world: &mut World, career: &mut Career) {
     let today = career.date;
     career.scouting.heat.retain(|_, (_, until)| *until >= today);
-    career.scouting.decoys.retain(|(_, until)| *until >= today);
+    career.scouting.decoys.retain(|d| d.until >= today);
+    expire_open(world, career);
     if today.weekday() != 2 || !career.seat.trades() {
         return;
     }
@@ -67,6 +68,68 @@ pub fn daily(world: &mut World, career: &mut Career) {
     kickfeed_clues(world, career, &mut rng);
     stories(world, career, &mut rng);
     poach(world, career, &mut rng);
+}
+
+const POACH_EXPIRY_DAYS: i64 = 10;
+const AGENT_OFFER_EXPIRY_DAYS: i64 = 14;
+const TIP_EXPIRY_DAYS: i64 = 7;
+
+/// Closes unanswered time-limited intel items; unanswered poach offers let the scout walk.
+fn expire_open(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    let club = career.club_id;
+    let expired: Vec<(u32, IntelKind, Option<Id>, Option<Id>, i64, String)> = career
+        .scouting
+        .intel
+        .iter()
+        .filter(|i| {
+            if !i.open {
+                return false;
+            }
+            let age = i.date.days_until(today);
+            match i.kind {
+                IntelKind::Poach => age >= POACH_EXPIRY_DAYS,
+                IntelKind::AgentOffer => age >= AGENT_OFFER_EXPIRY_DAYS,
+                IntelKind::Tip => age >= TIP_EXPIRY_DAYS,
+                _ => false,
+            }
+        })
+        .map(|i| (i.id, i.kind, i.from, i.club, i.price, i.from_name.clone()))
+        .collect();
+    for (id, kind, from, to_club, price, from_name) in expired {
+        let outcome = match kind {
+            IntelKind::Poach => {
+                let still_here = from.and_then(|sid| world.staff.iter().find(|s| s.id == sid)).is_some_and(|s| s.club_id == Some(club));
+                if let (true, Some(sid), Some(to)) = (still_here, from, to_club) {
+                    let expires = super::super::recruit::staff_contract_end(career.date, 2);
+                    if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid) {
+                        s.club_id = Some(to);
+                        s.contract = Some(crate::model::Contract {
+                            wage_weekly: price,
+                            expires,
+                            squad_number: None,
+                            release_clause: None,
+                            terms: Default::default(),
+                        });
+                    }
+                    super::super::staffing::on_staff_departed(world, career, sid);
+                    let dest = world.club(to).map(|c| c.name.clone()).unwrap_or_default();
+                    let msg = format!("{from_name} heard nothing back on a counter-offer and left to join {dest}.");
+                    career.message("Club secretary", "Scout departed", msg.clone());
+                    msg
+                } else {
+                    format!("{from_name} is no longer at the club.")
+                }
+            }
+            IntelKind::AgentOffer => "The agent moved on after hearing nothing back.".into(),
+            IntelKind::Tip => "The tip went cold.".into(),
+            _ => continue,
+        };
+        if let Some(i) = career.scouting.intel.iter_mut().find(|i| i.id == id) {
+            i.open = false;
+            i.outcome = outcome;
+        }
+    }
 }
 
 /// Whether a player is near the squad's level (`lvl` from [`level`], worked
@@ -217,9 +280,10 @@ fn closeness(career: &Career, id: Id) -> u32 {
 }
 
 fn leaks(world: &World, career: &mut Career, rng: &mut Rng) {
-    let decoy_on = !career.scouting.decoys.is_empty();
+    let today = career.date;
     let targets: Vec<Id> = career.market.shortlist.clone();
     for id in targets {
+        let decoy_on = career.scouting.decoys.iter().any(|d| d.target == id && d.until >= today);
         let close = closeness(career, id);
         let chance = t::LEAK() * f64::from(close.min(6)) / 3.0 * if decoy_on { 0.3 } else { 1.0 };
         if !rng.chance(chance) {
@@ -468,30 +532,152 @@ fn outlet_name(world: &World, rng: &mut Rng) -> String {
     rng.pick(&world.media_outlets).name.clone()
 }
 
-/// Plants a story about interest in a decoy player, to draw the press and
-/// rivals away from the real targets.
-pub fn decoy(world: &World, career: &mut Career, player: Id) -> Result<String, String> {
+/// A plausible decoy player to leak to the press in place of a real target.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DecoyCandidate {
+    pub id: Id,
+    pub name: String,
+    pub position: crate::model::Position,
+    pub age: u32,
+    pub club: String,
+    pub value: i64,
+}
+
+/// Lists up to 5 plausible decoy players (same position, similar value and age,
+/// outside your squad and shortlist) to leak to the press to cool down `target`.
+pub fn decoy_candidates(world: &World, career: &Career, target: Id) -> Vec<DecoyCandidate> {
+    let Some(t_player) = world.player(target) else { return Vec::new() };
+    let club = career.club_id;
+    let t_age = world.age(&t_player.person) as i64;
+    let t_val = t_player.value.max(100_000) as f64;
+    let t_rep = t_player.club_id.and_then(|c| world.club(c)).map(|c| i32::from(c.reputation)).unwrap_or(50);
+    let mut scored: Vec<(f64, Id, &Player)> = world
+        .players
+        .iter()
+        .filter(|q| q.id != target && q.club_id.is_some() && q.club_id != Some(club))
+        .filter(|q| !career.market.shortlist.contains(&q.id))
+        .filter(|q| q.position == t_player.position || q.other_positions.contains(&t_player.position))
+        .map(|q| {
+            let pos_pen = if q.position == t_player.position { 0.0 } else { 1.5 };
+            let q_val = q.value.max(100_000) as f64;
+            let val_diff = (q_val.ln() - t_val.ln()).abs();
+            let age_diff = (world.age(&q.person) as i64 - t_age).abs() as f64 / 6.0;
+            let q_rep = q.club_id.and_then(|c| world.club(c)).map(|c| i32::from(c.reputation)).unwrap_or(50);
+            let rep_diff = (q_rep - t_rep).abs() as f64 / 20.0;
+            (pos_pen + val_diff * 2.0 + age_diff + rep_diff, q.id, q)
+        })
+        .collect();
+    scored.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+    scored
+        .into_iter()
+        .take(5)
+        .map(|(_, _, q)| DecoyCandidate {
+            id: q.id,
+            name: q.person.full_name(),
+            position: q.position,
+            age: world.age(&q.person),
+            club: q.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_default(),
+            value: (q.value as f64 * career.market.inflation) as i64,
+        })
+        .collect()
+}
+
+/// Plants a press story about interest in `decoy_player` (or the best plausible
+/// candidate when `None`) to draw press heat and rivals away from `target`.
+/// Enforces a single active decoy, a cooldown, and a real backfire risk.
+pub fn decoy(world: &World, career: &mut Career, target: Id, decoy_player: Option<Id>) -> Result<String, String> {
     super::can_act(career)?;
-    let p = world.player(player).ok_or("unknown player")?;
-    let their = p.club_id.ok_or("Pick a player at a club.")?;
-    if their == career.club_id {
+    let today = career.date;
+    let club = career.club_id;
+    let t_player = world.player(target).ok_or("unknown player")?.clone();
+    if t_player.club_id == Some(club) {
         return Err("He already plays for you.".into());
     }
-    if career.scouting.decoys.iter().any(|(id, _)| *id == player) {
-        return Err("That story is already out.".into());
+    if career.scouting.decoys.iter().any(|d| d.until >= today) {
+        return Err("You already have a decoy story running in the press. Wait for it to fade.".into());
     }
-    let mut rng = Rng::new(career.seed ^ hash_str(&format!("decoy-{player}-{}", career.date)));
+    if let Some(cd) = career.scouting.decoy_cooldown_until {
+        if cd > today {
+            return Err(format!("The press are still wary after your last leak. Wait until {}.", crate::talk::day_text(cd)));
+        }
+    }
+    let decoy_id = match decoy_player {
+        Some(id) => id,
+        None => decoy_candidates(world, career, target)
+            .first()
+            .map(|c| c.id)
+            .ok_or("No plausible decoy player is available in his position.")?,
+    };
+    if decoy_id == target {
+        return Err("Pick someone else as the decoy — leaking his own name raises his price.".into());
+    }
+    let d_player = world.player(decoy_id).ok_or("unknown decoy player")?.clone();
+    let decoy_club = d_player.club_id.ok_or("Pick a decoy player at a club.")?;
+    if decoy_club == club {
+        return Err("You cannot use one of your own players as a decoy.".into());
+    }
+
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("decoy-{target}-{decoy_id}-{today}")));
     let outlet = outlet_name(world, &mut rng);
-    let mine = world.club(career.club_id).map(|c| c.name.clone()).unwrap_or_default();
-    let name = p.person.full_name();
-    let text = format!("{mine} are said to be leading the race for {name}.");
-    super::super::news::press(world, career, &outlet, &text, vec![career.club_id, their], vec![player]);
-    let until = career.date.add_days(t::DECOY_DAYS());
-    career.scouting.decoys.push((player, until));
-    let heat = career.scouting.heat.get(&player).map(|h| h.0).unwrap_or(0);
-    career.scouting.heat.insert(player, ((heat + 1).min(t::HEAT_MAX()), until));
-    // Rivals on the real targets look elsewhere for a while.
-    for list in career.scouting.rivals.values_mut() {
+    let mine = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
+    let target_name = t_player.person.full_name();
+    let decoy_name = d_player.person.full_name();
+    let until = today.add_days(t::DECOY_DAYS());
+    career.scouting.decoy_cooldown_until = Some(until);
+
+    let target_heat = career.scouting.heat.get(&target).filter(|h| h.1 >= today).map(|h| h.0).unwrap_or(0);
+    // Backfire risk rises when the press is already onto your real target.
+    let backfire_chance = (0.25 + 0.12 * f64::from(target_heat)).min(0.65);
+    if rng.chance(backfire_chance) {
+        let new_heat = (target_heat + 2).min(t::HEAT_MAX());
+        let heat_until = today.add_days(t::HEAT_DAYS());
+        career.scouting.heat.insert(target, (new_heat, heat_until));
+        if let Some(list) = career.scouting.rivals.get_mut(&target) {
+            for r in list.iter_mut() {
+                r.weeks = r.weeks.saturating_add(1);
+            }
+        }
+        if let Some(their) = t_player.club_id {
+            if let Some(mgr) = world.club_staff(their).find(|s| s.role == crate::model::StaffRole::Manager) {
+                crate::talk::relations::adjust(career, crate::talk::Who::Staff(mgr.id), crate::talk::Who::User, -4, -2, 0);
+            }
+            let text = format!("{outlet} report {mine} tried to plant a {decoy_name} smokescreen while actively pursuing {target_name}.");
+            super::super::news::press(world, career, &outlet, &text, vec![club, their], vec![target, decoy_id]);
+        }
+        let mut x = item(
+            career,
+            IntelKind::Leak,
+            format!("Decoy backfired on {target_name}"),
+            format!(
+                "{outlet} saw through the {decoy_name} rumour and exposed your real interest in {target_name}. His asking price is up about {}%.",
+                (f64::from(new_heat) * t::HEAT_PRICE() * 100.0).round()
+            ),
+        );
+        x.player = Some(target);
+        x.club = t_player.club_id;
+        x.from_name = outlet.clone();
+        push(career, x);
+        return Ok(format!(
+            "It backfired! {outlet} saw straight through the {decoy_name} leak and linked you directly to {target_name}. His price has jumped."
+        ));
+    }
+
+    let text = format!("{mine} are said to be leading the race for {decoy_name}.");
+    super::super::news::press(world, career, &outlet, &text, vec![club, decoy_club], vec![decoy_id]);
+    career.scouting.decoys.push(super::Decoy { target, decoy: decoy_id, until });
+    // Press heat lands on the decoy player, NOT the real target.
+    let decoy_heat = career.scouting.heat.get(&decoy_id).filter(|h| h.1 >= today).map(|h| h.0).unwrap_or(0);
+    career.scouting.heat.insert(decoy_id, ((decoy_heat + 1).min(t::HEAT_MAX()), until));
+    // Cool existing press heat on the real target by 1 level.
+    if target_heat > 1 {
+        if let Some(h) = career.scouting.heat.get_mut(&target) {
+            h.0 = target_heat - 1;
+        }
+    } else if target_heat == 1 {
+        career.scouting.heat.remove(&target);
+    }
+    // Only rivals watching `target` are distracted, not the entire shortlist.
+    if let Some(list) = career.scouting.rivals.get_mut(&target) {
         for r in list.iter_mut() {
             r.weeks = r.weeks.saturating_sub(2);
         }
@@ -499,31 +685,35 @@ pub fn decoy(world: &World, career: &mut Career, player: Id) -> Result<String, S
     let mut x = item(
         career,
         IntelKind::Decoy,
-        format!("Decoy story: {name}"),
-        format!("{outlet} ran it. For the next month the press and rival clubs will be looking at {name}, not your real targets."),
+        format!("Decoy story: {decoy_name}"),
+        format!("{outlet} ran it. For the next month the press and rival scouts watching {target_name} should look at {decoy_name} instead."),
     );
-    x.player = Some(player);
+    x.player = Some(target);
     x.from_name = outlet.clone();
     push(career, x);
-    Ok(format!("The story is out: {outlet} say you are chasing {name}. Leaks about your real targets are much less likely for {} days.", t::DECOY_DAYS()))
+    Ok(format!(
+        "The story is out: {outlet} say you are chasing {decoy_name}. Press and rivals on {target_name} should cool off for {} days.",
+        t::DECOY_DAYS()
+    ))
 }
 
 fn rivals(world: &mut World, career: &mut Career, rng: &mut Rng) {
     let club = career.club_id;
-    let decoy_on = !career.scouting.decoys.is_empty();
-    let window = super::super::market::window_closes(career.date).is_some();
+    let today = career.date;
+    let window = super::super::market::window_closes(today).is_some();
     let targets: Vec<Id> = career.market.shortlist.clone();
     for id in targets {
         let Some(p) = world.player(id).cloned() else { continue };
         if p.club_id == Some(club) {
             continue;
         }
-        // Rivals already on him keep watching; one may bid.
+        let decoy_on = career.scouting.decoys.iter().any(|d| d.target == id && d.until >= today);
+        // Rivals already on him keep watching; a target-scoped decoy lowers (not freezes) bid odds.
         let mut bid_by = None;
         if let Some(list) = career.scouting.rivals.get_mut(&id) {
             for r in list.iter_mut() {
                 r.weeks = r.weeks.saturating_add(1);
-                if window && !r.bid && r.weeks >= t::RIVAL_WEEKS() && bid_by.is_none() && !decoy_on {
+                if window && !r.bid && r.weeks >= t::RIVAL_WEEKS() && bid_by.is_none() && (!decoy_on || rng.chance(0.35)) {
                     r.bid = true;
                     bid_by = Some(r.club);
                 }
@@ -750,7 +940,7 @@ pub fn answer(world: &mut World, career: &mut Career, id: u32, yes: bool) -> Res
             let p = world.player(x.player.ok_or("no player")?).ok_or("unknown player")?.clone();
             recruit::learn(career, p.id, 30);
             let o = opinion::form(world, career, None, &p, false, &[Tag::Tip]);
-            recruit::put_report(career, p.id, Some((x.from.unwrap_or(0), x.from_name.clone())), None);
+            recruit::put_report(career, p.id, None, None);
             format!(
                 "You paid {} for the name: {} ({}, {}). Get a scout on him before you trust it: the early view is {} now, {} later.",
                 super::market::money(x.price),
@@ -764,6 +954,21 @@ pub fn answer(world: &mut World, career: &mut Career, id: u32, yes: bool) -> Res
         (IntelKind::Tip, false) => "You told him to take his tip elsewhere.".into(),
         (IntelKind::Poach, true) => {
             let sid = x.from.ok_or("no scout")?;
+            let current_wage = {
+                let s = world.staff.iter().find(|s| s.id == sid).ok_or("unknown scout")?;
+                if s.club_id != Some(career.club_id) {
+                    return Err("He no longer works for the club.".into());
+                }
+                s.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0)
+            };
+            let extra = x.price.saturating_sub(current_wage);
+            let room = super::market::wage_room(world, career.club_id);
+            if extra > room {
+                return Err(format!(
+                    "That raise would break the wage budget: only {} a week is free.",
+                    super::market::money(room.max(0))
+                ));
+            }
             if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid) {
                 if let Some(c) = s.contract.as_mut() {
                     c.wage_weekly = x.price;
@@ -774,10 +979,18 @@ pub fn answer(world: &mut World, career: &mut Career, id: u32, yes: bool) -> Res
         (IntelKind::Poach, false) => {
             let sid = x.from.ok_or("no scout")?;
             let to = x.club.ok_or("no club")?;
-            if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid) {
+            let expires = super::super::recruit::staff_contract_end(career.date, 2);
+            if let Some(s) = world.staff.iter_mut().find(|s| s.id == sid && s.club_id == Some(career.club_id)) {
                 s.club_id = Some(to);
+                s.contract = Some(crate::model::Contract {
+                    wage_weekly: x.price,
+                    expires,
+                    squad_number: None,
+                    release_clause: None,
+                    terms: Default::default(),
+                });
             }
-            career.recruit.assignments.retain(|a| a.scout_id != sid);
+            super::super::staffing::on_staff_departed(world, career, sid);
             format!("{} has left to join {}.", x.from_name, world.club(to).map(|c| c.name.clone()).unwrap_or_default())
         }
         _ => return Err("Nothing to answer.".into()),

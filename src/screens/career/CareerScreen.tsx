@@ -63,6 +63,7 @@ import Tour from "../../intro/Tour";
 import LocationBar from "../../agenda/LocationBar";
 import OpenChatsPill from "../../talk/OpenChatsPill";
 import PhoneDock from "../../phone/PhoneDock";
+import BottomRightStack from "../../ui/BottomRightStack";
 import { openPhone } from "../../phone/api";
 import type { Opening } from "../../comms/types";
 import ChatFace from "../../ui/ChatFace";
@@ -187,6 +188,7 @@ export default function CareerScreen({
   const [scoutClub, setScoutClub] = useState<number | null>(null);
   const [clubStamp, setClubStamp] = useState(0);
   const [saved, setSaved] = useState(false);
+  const [phoneDrawerOpen, setPhoneDrawerOpen] = useState(false);
   const [pendingInboxKey, setPendingInboxKey] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [artOpen, setArtOpen] = useState(false);
@@ -1245,6 +1247,7 @@ export default function CareerScreen({
             onResetCompPage={() => setCompPage(null)}
             onProceed={proceed}
             agendaView={agendaView}
+            onAgendaViewUpdate={setAgendaView}
             continuePrefs={continuePrefs}
             onContinuePrefsChange={updateContinuePrefs}
             onWaitMinutes={waitMinutes}
@@ -1366,6 +1369,8 @@ export default function CareerScreen({
                 onOngoing={setOngoing}
                 onGoToMatch={proceed}
                 onNotify={setStepNote}
+                externalView={agendaView}
+                onViewUpdate={setAgendaView}
               />
             )}
           </div>
@@ -1373,9 +1378,80 @@ export default function CareerScreen({
         )}
         <HeaderSlotProvider value={tabSlot}>
         <main className="content" ref={contentRef}>
+          {knockChat && (
+            <ChatDialog
+              kind={knockChat}
+              hostedByCareer
+              onLiveChange={reload}
+              onClose={(changed) => {
+                setKnockChat(null);
+                setChatReturnTo(null);
+                if (changed) reload();
+              }}
+            />
+          )}
+          {(isV3Topbar || (activeHub?.item.subtabs && activeHub.item.subtabs.length > 1)) && (
+            <div className={`child-tabs-slot ${isV3Topbar ? "v3-screen-tabs" : ""}`} ref={setTabSlot} />
+          )}
+          <div className="career-content-inner">
+            <ErrorBoundary
+              scope="pane"
+              resetLabel="Back to the home screen"
+              resetKey={`${tab}|${fullPageEntity?.kind ?? ""}|${fullPageEntity?.id ?? ""}`}
+              onReset={() => {
+                setFullPageEntity(null);
+                setTab("home");
+              }}
+            >
+            {fullPageEntity?.kind === "player" ? (
+              <PlayerProfile
+                key={`fp-player-${fullPageEntity.id}`}
+                playerId={fullPageEntity.id}
+                fullPage
+                onClose={() => setFullPageEntity(null)}
+                onContact={talk || resume ? undefined : (k) => {
+                  setFullPageEntity(null);
+                  setTalk(k);
+                }}
+                onManage={
+                  trades
+                    ? (id) => {
+                        setFullPageEntity(null);
+                        setManage(id);
+                      }
+                    : undefined
+                }
+              />
+            ) : fullPageEntity?.kind === "club" ? (
+              <ClubPage
+                key={`fp-club-${fullPageEntity.id}-${clubStamp}`}
+                clubId={fullPageEntity.id}
+                fullPage
+                onClose={() => setFullPageEntity(null)}
+                onScout={trades ? (id) => setScoutClub(id) : undefined}
+              />
+            ) : isCustomPage ? (
+              <CustomPageView pageId={tab.slice("custom:".length)} liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
+            ) : isCustomHome ? (
+              <CustomPageView pageId="home" liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
+            ) : (
+              <ScreenRenderer screenKey={tab} />
+            )}
+            </ErrorBoundary>
+          </div>
+        </main>
+        </HeaderSlotProvider>
+        {!person && !header.sacked && <SituationAlert refresh={refresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
+        <OpenChatsPill
+          onResume={(c) => {
+            if (dockedChat?.id === c.id) setDockedChat(null);
+            setResume({ id: c.id, kind: c.kind });
+          }}
+        />
+        <BottomRightStack phoneOpen={phoneDrawerOpen}>
           {stepNote && (
             <div key={stepNoteSeq} className={`step-note${/warning:/i.test(stepNote) ? " is-warn" : ""}`} role="status">
-              <div style={{ display: "grid", gap: 8, flex: 1 }}>
+              <div style={{ display: "grid", gap: 8, flex: 1, minWidth: 0 }}>
                 <span>{stepNote}</span>
                 {stepKnock && (
                   <div className="row tight" style={{ flexWrap: "wrap" }}>
@@ -1432,6 +1508,7 @@ export default function CareerScreen({
               </button>
             </div>
           )}
+          {tour && overlay === null && <Tour header={header} onTab={(t) => setTab(t)} onDone={() => onTourDone?.()} />}
           {vipToast && (() => {
             const vip = vipToast.arrival;
             const copy = formatVipAlertCopy(vip);
@@ -1439,7 +1516,7 @@ export default function CareerScreen({
             return (
               <div
                 key={`vip-${vipToast.seq}`}
-                className={`step-note is-vip${stepNote ? " is-stacked" : ""}`}
+                className="step-note is-vip"
                 role="status"
                 aria-label={`VIP arrival: ${vip.name}`}
               >
@@ -1517,88 +1594,20 @@ export default function CareerScreen({
               </div>
             );
           })()}
-          {knockChat && (
-            <ChatDialog
-              kind={knockChat}
-              hostedByCareer
-              onLiveChange={reload}
-              onClose={(changed) => {
-                setKnockChat(null);
-                setChatReturnTo(null);
-                if (changed) reload();
-              }}
-            />
-          )}
-          {(isV3Topbar || (activeHub?.item.subtabs && activeHub.item.subtabs.length > 1)) && (
-            <div className={`child-tabs-slot ${isV3Topbar ? "v3-screen-tabs" : ""}`} ref={setTabSlot} />
-          )}
-          <div className="career-content-inner">
-            <ErrorBoundary
-              scope="pane"
-              resetLabel="Back to the home screen"
-              resetKey={`${tab}|${fullPageEntity?.kind ?? ""}|${fullPageEntity?.id ?? ""}`}
-              onReset={() => {
-                setFullPageEntity(null);
-                setTab("home");
-              }}
-            >
-            {fullPageEntity?.kind === "player" ? (
-              <PlayerProfile
-                key={`fp-player-${fullPageEntity.id}`}
-                playerId={fullPageEntity.id}
-                fullPage
-                onClose={() => setFullPageEntity(null)}
-                onContact={talk || resume ? undefined : (k) => {
-                  setFullPageEntity(null);
-                  setTalk(k);
-                }}
-                onManage={
-                  trades
-                    ? (id) => {
-                        setFullPageEntity(null);
-                        setManage(id);
-                      }
-                    : undefined
-                }
-              />
-            ) : fullPageEntity?.kind === "club" ? (
-              <ClubPage
-                key={`fp-club-${fullPageEntity.id}-${clubStamp}`}
-                clubId={fullPageEntity.id}
-                fullPage
-                onClose={() => setFullPageEntity(null)}
-                onScout={trades ? (id) => setScoutClub(id) : undefined}
-              />
-            ) : isCustomPage ? (
-              <CustomPageView pageId={tab.slice("custom:".length)} liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
-            ) : isCustomHome ? (
-              <CustomPageView pageId="home" liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
-            ) : (
-              <ScreenRenderer screenKey={tab} />
-            )}
-            </ErrorBoundary>
-          </div>
-        </main>
-        </HeaderSlotProvider>
-        {!person && !header.sacked && <SituationAlert refresh={refresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
-        <OpenChatsPill
-          onResume={(c) => {
-            if (dockedChat?.id === c.id) setDockedChat(null);
-            setResume({ id: c.id, kind: c.kind });
-          }}
-        />
-        <PhoneDock
-          refresh={refresh + phoneRefresh}
-          disabled={header.sacked}
-          onStartPhoneCall={(kind, opening) => setPhoneCall({ kind, opening })}
-          onResumeOpenChat={(c) => {
-            if (dockedChat?.id === c.id) setDockedChat(null);
-            setResume({ id: c.id, kind: c.kind });
-          }}
-          onExpandKickfeed={() => setTab("kickfeed")}
-          onExpandNews={() => setTab("news")}
-          onChanged={reload}
-        />
+          <PhoneDock
+            refresh={refresh + phoneRefresh}
+            disabled={header.sacked}
+            onStartPhoneCall={(kind, opening) => setPhoneCall({ kind, opening })}
+            onResumeOpenChat={(c) => {
+              if (dockedChat?.id === c.id) setDockedChat(null);
+              setResume({ id: c.id, kind: c.kind });
+            }}
+            onExpandKickfeed={() => setTab("kickfeed")}
+            onExpandNews={() => setTab("news")}
+            onChanged={reload}
+            onOpenChange={setPhoneDrawerOpen}
+          />
+        </BottomRightStack>
         <AssistantDock
           key={header.career_uid || `${header.club_id}-${header.seat_title}`}
           logKey={header.career_uid || `${header.club_id}-${header.seat_title}`}
@@ -1793,7 +1802,6 @@ export default function CareerScreen({
           </button>
         </div>
       )}
-      {tour && overlay === null && <Tour header={header} onTab={(t) => setTab(t)} onDone={() => onTourDone?.()} />}
       {studioOverlays}
       {goPending && <div className="go-pending">Go to… press a letter (? lists them)</div>}
       {npc && <NpcCardDialog key={`${npc.kind}:${"id" in npc ? npc.id : 0}`} who={npc} onClose={() => setNpc(null)} />}

@@ -43,6 +43,7 @@ pub mod profile;
 pub mod recruit;
 pub mod roles;
 pub mod saved_matches;
+pub mod shortlist;
 pub mod schedule;
 pub mod scouting;
 pub(crate) mod season_end;
@@ -266,16 +267,25 @@ pub struct ClubState {
 pub struct PlayerState {
     pub condition: f32,
     pub injury_days: u16,
+    /// Matches still to sit out in domestic competitions (league and domestic
+    /// cups) from domestic red cards; continental competitions ignore this and
+    /// use `competition_bans` instead.
     pub suspended: u8,
     /// Matches still to sit out in one competition, by competition id
-    /// (bans carried in from a pack, such as a European red card).
+    /// (continental red cards, yellow-card accumulation bans, or bans carried
+    /// in from a pack).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub competition_bans: BTreeMap<Id, u8>,
     /// Competitive matches still to sit out in every competition (a FIFA
     /// ban), apart from `suspended`, which the season start trims.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub global_ban: u8,
+    /// Total yellow cards across club competitions this season.
     pub yellows: u8,
+    /// Yellow cards accumulated per competition this season, tested against
+    /// each competition's own yellow-card threshold.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub comp_yellows: BTreeMap<Id, u8>,
     pub apps: u16,
     pub goals: u16,
     pub assists: u16,
@@ -301,6 +311,7 @@ impl Default for PlayerState {
             competition_bans: BTreeMap::new(),
             global_ban: 0,
             yellows: 0,
+            comp_yellows: BTreeMap::new(),
             apps: 0,
             goals: 0,
             assists: 0,
@@ -313,18 +324,103 @@ impl Default for PlayerState {
     }
 }
 
+/// Whether `competition_id` is a continental club competition (UEFA / Euro
+/// competitions and continental super cup), whose discipline is separate from
+/// domestic league/cup bans.
+pub fn is_continental_comp(world: &World, competition_id: Id) -> bool {
+    world.competition(competition_id).is_some_and(|c| c.is_continental() || c.is_continental_super() || c.nation == crate::model::CONTINENTAL)
+}
+
+/// Ticks down bans served by squad players sitting out a competitive club
+/// fixture in `competition_id`. Domestic `suspended` only ticks down on
+/// domestic fixtures; `global_ban` ticks down on every competitive fixture;
+/// `competition_bans[competition_id]` ticks down only in that competition.
+pub fn serve_club_bans(world: &World, career: &mut Career, competition_id: Id, squads: &[Vec<Id>; 2]) {
+    let continental = is_continental_comp(world, competition_id);
+    for id in squads.iter().flatten() {
+        if let Some(s) = career.players.get_mut(id) {
+            if !continental && s.suspended > 0 {
+                s.suspended -= 1;
+            }
+            if s.global_ban > 0 {
+                s.global_ban -= 1;
+            }
+            if let Some(n) = s.competition_bans.get_mut(&competition_id) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    s.competition_bans.remove(&competition_id);
+                }
+            }
+        }
+    }
+}
+
+/// Applies yellow/red card discipline for one player in a competitive club
+/// fixture, returning the number of ban matches issued.
+pub fn record_club_card(world: &World, career: &mut Career, competition_id: Id, player_id: Id, yellow: u8, red: bool) -> u8 {
+    let continental = is_continental_comp(world, competition_id);
+    let rules = world.competition(competition_id).map(|c| c.record.rules.clone()).unwrap_or_default();
+    let (yellow_limit, red_ban) = (rules.yellow_limit(), rules.red_ban());
+    let s = career.players.entry(player_id).or_default();
+    if red {
+        let ban = if yellow >= 2 { 1 } else { red_ban };
+        if continental {
+            let n = s.competition_bans.entry(competition_id).or_default();
+            *n = n.saturating_add(ban);
+        } else {
+            s.suspended = s.suspended.saturating_add(ban);
+        }
+        ban
+    } else if yellow > 0 {
+        s.yellows = s.yellows.saturating_add(1);
+        let cy = s.comp_yellows.entry(competition_id).or_default();
+        *cy = cy.saturating_add(1);
+        if (*cy).is_multiple_of(yellow_limit.max(1)) {
+            let n = s.competition_bans.entry(competition_id).or_default();
+            *n = n.saturating_add(1);
+            1
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
 impl PlayerState {
-    /// Banned from a match in this competition (`None`: a friendly).
+    /// Banned from a match in this competition (`None`: a friendly). Assumes
+    /// domestic scope; use [`banned_in_scope`] when a competition may be
+    /// continental.
     pub fn banned_in(&self, competition: Option<Id>) -> bool {
-        competition.is_some_and(|c| self.bans_left(Some(c)) > 0)
+        self.banned_in_scope(competition, false)
     }
 
-    /// Matches still to sit out: in every competition, or (with one given)
-    /// there.
+    /// Banned from a match in `competition`, respecting continental vs.
+    /// domestic discipline separation (`None`: a friendly).
+    pub fn banned_in_scope(&self, competition: Option<Id>, continental: bool) -> bool {
+        competition.is_some_and(|c| self.bans_left_in_scope(Some(c), continental) > 0)
+    }
+
+    /// Matches still to sit out in domestic/global scope, or in `competition`
+    /// if given.
     pub fn bans_left(&self, competition: Option<Id>) -> u8 {
-        let every = self.suspended.max(self.global_ban);
+        self.bans_left_in_scope(competition, false)
+    }
+
+    /// Matches still to sit out in `competition`, where continental fixtures
+    /// ignore domestic `suspended` bans and check only `global_ban` and
+    /// `competition_bans[competition]`.
+    pub fn bans_left_in_scope(&self, competition: Option<Id>, continental: bool) -> u8 {
+        let base = if continental { self.global_ban } else { self.suspended.max(self.global_ban) };
         let here = competition.and_then(|c| self.competition_bans.get(&c).copied()).unwrap_or(0);
-        every.max(here)
+        base.max(here)
+    }
+
+    /// Maximum matches left on any active suspension (domestic, global, or
+    /// competition-specific), for squad/profile UI summaries.
+    pub fn any_bans_left(&self) -> u8 {
+        let comp_max = self.competition_bans.values().copied().max().unwrap_or(0);
+        self.suspended.max(self.global_ban).max(comp_max)
     }
 }
 
@@ -463,6 +559,18 @@ pub struct SeasonRecord {
     pub positions: BTreeMap<Id, (Id, u8)>,
 }
 
+/// One real backroom staff member seated or stationed in the 3D dugout.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DugoutStaff {
+    pub id: Id,
+    pub name: String,
+    pub role: String,
+    /// Placement hint: "assistant", "physio", "analyst", or "coach".
+    pub station: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<crate::model::Appearance>,
+}
+
 /// Presentation data captured only for viewable matches. Keep it out of
 /// the simulation and the frame stream, including for older recordings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -474,6 +582,15 @@ pub struct MatchVisuals {
     pub surface: crate::model::Surface,
     pub kickoff: u16,
     pub looks: BTreeMap<Id, crate::model::Appearance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stadium_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stadium_asset: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stadium_source_ids: BTreeMap<String, String>,
+    /// Matchday dugout staff for `[home, away]` (absent in older recordings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bench_staff: Option<[Vec<DugoutStaff>; 2]>,
 }
 
 impl Prepared {
@@ -484,6 +601,21 @@ impl Prepared {
             .flat_map(|s| s.starters.iter().chain(&s.bench))
             .filter_map(|p| world.player(p.id).map(|player| (p.id, player.appearance.clone())))
             .collect();
+        let collect_staff = |club_id: Id| -> Vec<DugoutStaff> {
+            bench::staff_on_bench_for_club(world, club_id)
+                .into_iter()
+                .filter_map(|(id, role)| {
+                    let s = world.staff.iter().find(|st| st.id == id)?;
+                    Some(DugoutStaff {
+                        id,
+                        name: s.person.full_name(),
+                        role: role.title().to_string(),
+                        station: bench::staff_station(role).to_string(),
+                        look: Some(s.appearance.clone()),
+                    })
+                })
+                .collect()
+        };
         MatchVisuals {
             bowl: venue.map(crate::model::Stadium::bowl_view),
             capacity: venue.map_or(90_000, |v| v.available()),
@@ -491,6 +623,10 @@ impl Prepared {
             surface: venue.map_or(crate::model::Surface::Grass, |v| v.surface),
             kickoff: fixture.ko(),
             looks,
+            stadium_id: venue.map(|v| v.id),
+            stadium_asset: venue.and_then(|v| v.record.asset.clone()),
+            stadium_source_ids: venue.map(|v| v.record.source_ids.clone()).unwrap_or_default(),
+            bench_staff: Some([collect_staff(fixture.home), collect_staff(fixture.away)]),
         }
     }
 }
@@ -1140,6 +1276,7 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
     tv::pick(world, career);
     for p in career.players.values_mut() {
         p.yellows = 0;
+        p.comp_yellows.clear();
         p.suspended = p.suspended.min(1);
         p.apps = 0;
         p.goals = 0;
@@ -1888,27 +2025,11 @@ fn apply_result(
         return;
     }
 
-    // Suspended players sat this one out: a ban in this competition, or in
-    // every competition.
-    for id in squads.iter().flatten() {
-        if let Some(s) = career.players.get_mut(id) {
-            if s.suspended > 0 {
-                s.suspended -= 1;
-            }
-            if s.global_ban > 0 {
-                s.global_ban -= 1;
-            }
-            if let Some(n) = s.competition_bans.get_mut(&fixture.competition_id) {
-                *n = n.saturating_sub(1);
-                if *n == 0 {
-                    s.competition_bans.remove(&fixture.competition_id);
-                }
-            }
-        }
-    }
+    let continental = is_continental_comp(world, fixture.competition_id);
+    serve_club_bans(world, career, fixture.competition_id, squads);
     let competitive = true;
     let rules = world.competition(fixture.competition_id).map(|c| c.record.rules.clone()).unwrap_or_default();
-    let (yellow_limit, red_ban) = (rules.yellow_limit(), rules.red_ban());
+    let red_ban = rules.red_ban();
     let mut injured = Vec::new();
     // Match bonuses in the players' contracts, paid by the club each plays for.
     let mut bonuses: [i64; 2] = [0, 0];
@@ -1925,34 +2046,27 @@ fn apply_result(
                 }
             }
         }
-        let s = career.players.entry(line.id).or_default();
-        if line.minutes > 0 {
-            s.apps += 1;
-            s.minutes += u32::from(line.minutes);
-            s.rating_sum += line.rating;
-        }
-        s.goals += u16::from(line.goals);
-        s.assists += u16::from(line.assists);
-        s.condition = line.condition_after.clamp(0.2, 1.0);
-        if let Some(days) = line.injury_days {
-            s.injury_days = s.injury_days.max(days);
-            injured.push(line.id);
+        {
+            let s = career.players.entry(line.id).or_default();
+            if line.minutes > 0 {
+                s.apps += 1;
+                s.minutes += u32::from(line.minutes);
+                s.rating_sum += line.rating;
+            }
+            s.goals += u16::from(line.goals);
+            s.assists += u16::from(line.assists);
+            s.condition = line.condition_after.clamp(0.2, 1.0);
+            if let Some(days) = line.injury_days {
+                s.injury_days = s.injury_days.max(days);
+                injured.push(line.id);
+            }
         }
         let mut ban = 0;
         let club = if line.team == 0 { fixture.home } else { fixture.away };
-        if competitive {
-            if line.red {
-                ban = if line.yellow >= 2 { 1 } else { red_ban };
-                s.suspended += ban;
-                if line.yellow < 2 && user_active_club != Some(club) {
-                    ai_reds.push((club, line.id));
-                }
-            } else if line.yellow > 0 {
-                s.yellows += 1;
-                if s.yellows.is_multiple_of(yellow_limit.max(1)) {
-                    s.suspended += 1;
-                    ban = 1;
-                }
+        if competitive && (line.red || line.yellow > 0) {
+            ban = record_club_card(world, career, fixture.competition_id, line.id, line.yellow, line.red);
+            if line.red && line.yellow < 2 && user_active_club != Some(club) {
+                ai_reds.push((club, line.id));
             }
         }
         if line.injury_days.is_some() || line.red || line.yellow > 0 {
@@ -2125,11 +2239,14 @@ fn apply_result(
             }
             if line.red {
                 let name = sheet.starters.iter().chain(&sheet.bench).find(|p| p.id == line.id).map(|p| p.name.clone()).unwrap_or_default();
-                career.message(
-                    "Assistant manager",
-                    &format!("{name} suspended"),
-                    format!("{name} was sent off and is suspended for the next match{}.", if line.yellow >= 2 { "" } else { "es (three games)" }),
-                );
+                let ban = if line.yellow >= 2 { 1 } else { red_ban };
+                let where_note = if continental {
+                    world.competition(fixture.competition_id).map(|c| format!(" in the {}", c.name)).unwrap_or_else(|| " in European competition".into())
+                } else {
+                    String::new()
+                };
+                let span = if ban == 1 { "the next match".to_string() } else { format!("the next {ban} matches") };
+                career.message("Assistant manager", &format!("{name} suspended"), format!("{name} was sent off and is suspended for {span}{where_note}."));
             }
         }
     }
@@ -2340,6 +2457,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     span("market::daily", || market::daily(world, career));
     span("recruit::daily", || recruit::daily(world, career));
     span("scouting::daily", || scouting::daily(world, career));
+    span("shortlist::daily", || shortlist::daily(world, career));
     span("crate::talk::events::daily", || crate::talk::events::daily(world, career));
     span("commercial::daily", || commercial::daily(world, career, pack));
     span("news::daily", || news::daily(world, career));
@@ -2382,7 +2500,8 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
         span("monthly", || {
             // Other clubs fill staff jobs left empty (staff poached, retired
             // or moved on) during the season, not only when a game is loaded.
-            crate::worldgen::top_up_staff(pack, world, world.meta.seed, Some(career.club_id));
+            let vacant_managers: Vec<Id> = career.extra.jobs.openings.iter().map(|o| o.club).collect();
+            crate::worldgen::top_up_staff_with_vacancies(pack, world, world.meta.seed, Some(career.club_id), &vacant_managers);
             season_end::monthly_free_agents(world, career);
             extra::finance::owners_back_clubs(world, career);
             repay_loans(world, career);
@@ -2531,15 +2650,16 @@ pub fn replace_manager(world: &mut World, career: &mut Career, club: Id, pick: O
         Some(id) => world.staff.iter().find(|s| s.id == id && s.club_id.is_none() && s.role == StaffRole::Manager).map(|s| s.id),
         None => {
             let mut free: Vec<&crate::model::Staff> = world.staff.iter().filter(|s| s.club_id.is_none() && s.role == StaffRole::Manager).collect();
-            free.sort_by(|a, b| b.reputation.cmp(&a.reputation).then(a.id.cmp(&b.id)));
-            let target = [80u8, 65, 55, 45, 35][crate::worldgen::tier_index(tier)];
-            free.iter().find(|s| s.reputation <= target + 5).or(free.first()).map(|s| s.id)
+            let standing = |s: &&crate::model::Staff| u16::from(s.reputation) + u16::from(s.profile.badge.level()) * 2;
+            free.sort_by(|a, b| standing(b).cmp(&standing(a)).then(a.id.cmp(&b.id)));
+            let target = u16::from([80u8, 65, 55, 45, 35][crate::worldgen::tier_index(tier)]);
+            free.iter().find(|s| standing(s) <= target + 10).or(free.first()).map(|s| s.id)
         }
     }?;
     let wage = world.staff.iter().filter(|s| old.contains(&s.id)).filter_map(|s| s.contract.as_ref().map(|c| c.wage_weekly)).next().unwrap_or(1_000);
     let old_name = world.staff.iter().find(|s| old.contains(&s.id)).map(|s| s.person.full_name());
     let new_name = world.staff.iter().find(|s| s.id == candidate).map(|s| s.person.full_name());
-    let today = career.date;
+    let expires = recruit::staff_contract_end(career.date, 2);
     for s in world.staff.iter_mut() {
         if old.contains(&s.id) {
             s.club_id = None;
@@ -2548,7 +2668,7 @@ pub fn replace_manager(world: &mut World, career: &mut Career, club: Id, pick: O
             s.club_id = Some(club);
             s.contract = Some(crate::model::Contract {
                 wage_weekly: wage,
-                expires: Date::new(today.year + 2, 6, 30),
+                expires,
                 squad_number: None,
                 release_clause: None,
                 terms: Default::default(),
@@ -2757,7 +2877,7 @@ fn draw_cup_round(world: &World, career: &mut Career, ci: usize, ri: usize, pack
     }
     // B teams do not play in their nation's cup (as in Spain, Germany,
     // Portugal and the Netherlands).
-    let second_team = |id: Id| world.club(id).is_some_and(|c| c.is_reserve_team());
+    let second_team = |id: Id| world.is_reserve_club(id);
     if field.iter().filter(|c| !second_team(**c)).count() >= 2 {
         field.retain(|c| !second_team(*c));
     }

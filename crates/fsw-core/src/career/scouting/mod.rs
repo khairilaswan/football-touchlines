@@ -273,6 +273,9 @@ pub struct Checks {
     /// References asked for: ready on this date.
     #[serde(default)]
     pub references: Option<Date>,
+    /// True once the references reply has been delivered.
+    #[serde(default)]
+    pub references_done: bool,
 }
 
 /// Something heard: an offer, a tip, a leak, a rival, a clue.
@@ -381,6 +384,12 @@ pub struct Schools {
     pub level: u8,
     #[serde(default)]
     pub finds: Vec<SchoolFind>,
+    /// Season year for which `season_points` were funded.
+    #[serde(default)]
+    pub paid_year: i32,
+    /// Cumulative funded level-months in `paid_year` (caps intake bonus to paid funding).
+    #[serde(default)]
+    pub season_points: u16,
 }
 
 /// The season's money for scouting.
@@ -416,6 +425,36 @@ pub struct Story {
     pub date: Date,
     pub scout: Id,
     pub text: String,
+}
+
+/// An active decoy story planted in the press to distract rivals from `target`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Decoy {
+    /// The real target player you want to cool press and rival interest on.
+    pub target: Id,
+    /// The decoy player leaked to the press (takes the press heat instead).
+    pub decoy: Id,
+    pub until: Date,
+}
+
+fn deserialize_decoys<'de, D>(deserializer: D) -> Result<Vec<Decoy>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        New(Decoy),
+        Legacy(Id, Date),
+    }
+    let raw: Vec<Entry> = Vec::deserialize(deserializer)?;
+    Ok(raw
+        .into_iter()
+        .map(|e| match e {
+            Entry::New(d) => d,
+            Entry::Legacy(id, until) => Decoy { target: 0, decoy: id, until },
+        })
+        .collect())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -474,9 +513,12 @@ pub struct Scouting {
     pub heat: BTreeMap<Id, (u8, Date)>,
     #[serde(default)]
     pub rivals: BTreeMap<Id, Vec<Rival>>,
-    /// Decoy players and when the story fades.
+    /// Active decoy stories (target, decoy player, expiry).
+    #[serde(default, deserialize_with = "deserialize_decoys")]
+    pub decoys: Vec<Decoy>,
+    /// Cooldown date before another decoy story can be planted.
     #[serde(default)]
-    pub decoys: Vec<(Id, Date)>,
+    pub decoy_cooldown_until: Option<Date>,
     #[serde(default)]
     pub partners: Vec<Partner>,
     #[serde(default)]
@@ -491,6 +533,9 @@ pub struct Scouting {
     /// Scouts held up on the road until this date.
     #[serde(default)]
     pub stuck: BTreeMap<Id, Date>,
+    /// Scouting spend already charged to `budget` from `&World` paths, awaiting club-balance debit.
+    #[serde(default)]
+    pub unsettled_spend: i64,
 }
 
 // --------------------------------------------------------------- helpers
@@ -583,7 +628,10 @@ pub fn daily(world: &mut World, career: &mut Career) {
     if !career.seat.at_club() || career.sacked {
         return;
     }
-    crate::par::profile::span("scouting ensure", || network::ensure(world, career));
+    crate::par::profile::span("scouting ensure", || {
+        network::ensure(world, career);
+        network::flush_spend(world, career);
+    });
     crate::par::profile::span("scouting work", || work::daily(world, career));
     crate::par::profile::span("scouting intel", || intel::daily(world, career));
 }
@@ -597,6 +645,34 @@ pub fn after_fixture(world: &World, career: &mut Career, fixture: &super::Fixtur
 pub(crate) fn on_watch(world: &World, career: &mut Career, scout: Id, player: &Player, tags: &[Tag]) {
     opinion::form(world, career, Some(scout), player, false, tags);
     network::learn_area(world, career, scout, &nation_of(world, player), player);
+}
+
+/// Cleans up scouting state tied to a scout who has left the club or moved to a non-scouting role.
+pub(crate) fn on_scout_left(career: &mut Career, scout_id: Id) {
+    // Cancel pending solo scout watches; downgrade joint trips to manager-only.
+    career.scouting.watches.retain_mut(|w| {
+        if w.done {
+            return true;
+        }
+        match w.watcher {
+            Watcher::Scout { id } if id == scout_id => false,
+            Watcher::Together { id } if id == scout_id => {
+                w.watcher = Watcher::Me;
+                true
+            }
+            _ => true,
+        }
+    });
+    career.scouting.stuck.remove(&scout_id);
+    career.scouting.trusted.retain(|_, s| *s != scout_id);
+    for i in career.scouting.intel.iter_mut() {
+        if i.open && i.kind == IntelKind::Poach && i.from == Some(scout_id) {
+            i.open = false;
+            if i.outcome.is_empty() {
+                i.outcome = format!("{} has already left the club.", i.from_name);
+            }
+        }
+    }
 }
 
 /// Base knowledge of a player from what the club knows of where he plays.
@@ -625,6 +701,29 @@ pub(crate) fn area_base_for_nation(career: &Career, nation: &str) -> u8 {
     let n = career.scouting.areas.get(nation).copied().unwrap_or(0.0);
     let base = n * tune::area::PLAYER_BASE();
     base.clamp(0.0, 45.0) as u8
+}
+
+/// Removes references to retired or departed players from scouting state.
+pub(crate) fn prune_players(career: &mut Career, live: &std::collections::BTreeSet<Id>) {
+    let s = &mut career.scouting;
+    s.opinions.retain(|o| live.contains(&o.player));
+    s.trusted.retain(|id, _| live.contains(id));
+    s.ignored.retain(|id| live.contains(id));
+    s.seen_live.retain(|id, _| live.contains(id));
+    s.checks.retain(|id, _| live.contains(id));
+    s.watches.retain(|w| w.done || live.contains(&w.player));
+    s.trials.retain(|t| t.done || live.contains(&t.player));
+    s.heat.retain(|id, _| live.contains(id));
+    s.rivals.retain(|id, _| live.contains(id));
+    s.decoys.retain(|d| live.contains(&d.decoy) && (d.target == 0 || live.contains(&d.target)));
+    s.prices.retain(|id, _| live.contains(id));
+    for f in s.focuses.iter_mut() {
+        f.found.retain(|id| live.contains(id));
+        f.fresh.retain(|id| live.contains(id));
+    }
+    if let Some(m) = s.meeting.as_mut() {
+        m.items.retain(|i| live.contains(&i.player));
+    }
 }
 
 pub(crate) fn level(world: &World, career: &Career) -> f64 {

@@ -376,8 +376,8 @@ pub fn call_up(world: &World, career: &mut Career, id: Id) -> Result<String, Str
     if !setup::eligible(p, &code) {
         return Err(format!("{} cannot play for {}.", p.person.full_name(), nation_name(world, &code)));
     }
-    if p.club_id.is_none() {
-        return Err("Only players at a club can be called up.".into());
+    if career.players.get(&id).is_some_and(|s| s.global_ban > 0) {
+        return Err(format!("{} is serving a global FIFA ban and cannot be called up.", p.person.full_name()));
     }
     if career.intl.away.contains_key(&id) {
         return Err("He is already called up.".into());
@@ -449,8 +449,9 @@ pub fn play_match(world: &mut World, career: &mut Career, watch: bool) -> Result
         .position(|f| f.date == today && f.result.is_none() && (f.home == code || f.away == code))
         .ok_or("Your national team does not play today.")?;
     let f = career.intl.fixtures[i].clone();
-    let home = play::sheet_for(world, career, &f.home, f.date);
-    let away = play::sheet_for(world, career, &f.away, f.date);
+    let competitive = f.weight >= 15;
+    let home = play::sheet_for(world, career, &f.home, f.date, competitive);
+    let away = play::sheet_for(world, career, &f.away, f.date, competitive);
     let cond = play::conditions(&f, &career.intl);
     // A side that cannot field a team (a nation with too few players) is
     // beyond the full engine: the quick model settles it.

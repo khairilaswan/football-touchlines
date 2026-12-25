@@ -1,0 +1,76 @@
+/* Option 1: Single Unified Bottom-Right Flex Stack for all floating toasts, VIP arrivals, Tour card, Incoming Calls, and Phone FAB. */
+
+.br-notif-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 50px;
+  z-index: 640;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  max-height: calc(100vh - 110px);
+  pointer-events: none;
+  transition: right 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.br-notif-stack.is-compact-bottom {
+  bottom: 18px;
+}
+
+@media (min-width: 860px) {
+  .br-notif-stack.is-phone-open {
+    right: 424px;
+  }
+}
+
+.br-notif-stack > * {
+  pointer-events: auto;
+}
+
+/* Override legacy fixed offsets inside the unified stack so cards flow naturally with zero overlap. */
+.br-notif-stack .step-note,
+.br-notif-stack .step-note.is-vip,
+.br-notif-stack .step-note.is-vip.is-stacked {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  width: 344px;
+  max-width: calc(100vw - 36px);
+  box-sizing: border-box;
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52);
+}
+
+.br-notif-stack .step-note.is-vip {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface, #111827));
+}
+
+.br-notif-stack .tour-card {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  width: 344px;
+  max-width: calc(100vw - 36px);
+  box-sizing: border-box;
+}
+
+.br-notif-stack .phone-fab-wrap {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  gap: 10px;
+}
+
+.br-notif-stack .phone-incoming-toast {
+  width: 344px;
+  max-width: calc(100vw - 36px);
+  box-sizing: border-box;
+}
+
+[data-motion="reduce"] .br-notif-stack {
+  transition: none;
+}

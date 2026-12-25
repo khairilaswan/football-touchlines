@@ -34,7 +34,7 @@ pub fn pairs(world: &World) -> BTreeMap<Id, Id> {
     for c in &world.clubs {
         // Only real second teams (Jong Ajax, Benfica B), not feeder clubs
         // with a parent affiliation.
-        if !c.is_reserve_team() {
+        if !world.is_reserve_club(c.id) {
             continue;
         }
         if let Some(parent) = world.parent_club(c.id).filter(|p| world.club(*p).is_some_and(|pc| pc.tier < c.tier || pc.tier == 1)) {
@@ -101,6 +101,9 @@ pub fn send(world: &mut World, career: &Career, player: Id) -> Result<String, St
     let b = *career.youth.b_teams.get(&parent).ok_or("The club has no B team.")?;
     if p.loan.is_some() {
         return Err(format!("{} is out on loan.", p.person.full_name()));
+    }
+    if age_sept(p, career.date) > MAX_AGE {
+        return Err(format!("{} is too old for the B team (must be {MAX_AGE} or under on 1 September).", p.person.full_name()));
     }
     let name = p.person.full_name();
     let b_name = world.club(b).map(|c| c.name.clone()).unwrap_or_default();

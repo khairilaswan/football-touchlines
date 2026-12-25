@@ -728,6 +728,8 @@ export interface MatchPlan {
 
 export type TacticalRole = string;
 export type RolePhase = "both" | "in_possession" | "out_of_possession";
+export type IpDuty = "defend" | "support" | "attack" | "automatic";
+export type OopDuty = "defend" | "stopper" | "cover" | "support" | "attack";
 export type DribbleDirection = "standard" | "cut_inside" | "run_wide";
 export type CrossFrom = "standard" | "byline" | "deep";
 export type CrossTarget = "any" | "near_post" | "centre" | "far_post" | "target_forward";
@@ -781,6 +783,10 @@ export interface PlayerInstructions {
 export interface SlotPlan {
   role: TacticalRole;
   oop_role: TacticalRole | null;
+  /** Phase-specific in-possession duty (Defend / Support / Attack / Automatic). */
+  ip_duty?: IpDuty | null;
+  /** Targeted out-of-possession duty (CB: Defend / Stopper / Cover; Sweeper Keeper: Defend / Support / Attack). */
+  oop_duty?: OopDuty | null;
   instructions: PlayerInstructions;
   /** A custom or legend role on top of `role` (its base). */
   custom?: CustomRole | null;
@@ -867,6 +873,14 @@ export interface RoleEntry {
   arrows: [number, number, "ball" | "def"][];
   /** Built-in role tendencies per instruction key ("-1"/"0"/"1" or enum name). */
   defaults?: Record<string, string>;
+  /** Allowed in-possession duties for this role. */
+  ip_duties?: IpDuty[];
+  /** Default in-possession duty for this role (neutral baseline). */
+  default_ip_duty?: IpDuty | null;
+  /** Targeted out-of-possession duties (CB: Defend/Stopper/Cover; Sweeper Keeper: Defend/Support/Attack). */
+  oop_duties?: OopDuty[];
+  /** Default out-of-possession duty when oop_duties is non-empty. */
+  default_oop_duty?: OopDuty | null;
   positions: Position[];
 }
 
@@ -1359,6 +1373,16 @@ export interface MatchLook {
   tattoos?: { place: string; size: number }[];
 }
 
+export type DugoutStaffStation = "assistant" | "physio" | "analyst" | "coach";
+
+export interface DugoutStaff {
+  id: Id;
+  name: string;
+  role: string;
+  station: DugoutStaffStation;
+  look?: MatchLook;
+}
+
 /** Optional on matches recorded before the 3D viewer. */
 export interface MatchVisuals {
   bowl?: import("./facilities/estate/stadium").BowlView;
@@ -1368,6 +1392,37 @@ export interface MatchVisuals {
   /** Local kick-off time in minutes after midnight. */
   kickoff: number;
   looks: Record<Id, MatchLook>;
+  stadium_id?: Id;
+  stadium_asset?: string;
+  stadium_source_ids?: Record<string, string>;
+  bench_staff?: [DugoutStaff[], DugoutStaff[]];
+}
+
+export interface StadiumLookup {
+  stadium_id?: Id | null;
+  stadium_name: string;
+  stadium_asset?: string | null;
+  stadium_source_ids?: Record<string, string>;
+  world_seed?: number | null;
+}
+
+export interface ResolvedStadium {
+  source: "studio" | "pack" | "user" | "builtin";
+  pack_id?: string | null;
+  slug: string;
+  base_url: string;
+  version: string;
+}
+
+export interface StadiumPackInfo {
+  id: string;
+  name: string;
+  version: string;
+  priority: number;
+  enabled: boolean;
+  source: "pack" | "user" | "builtin";
+  stadium_count: number;
+  slugs: string[];
 }
 
 export interface PlayedMatch {
@@ -3120,6 +3175,7 @@ export interface PlayerProfile {
   own: boolean;
   scout_ready?: string | null;
   has_scout_report?: boolean;
+  shortlisted?: boolean;
   training_deltas?: Record<string, number>;
   youth_caps?: number;
   awards_won?: number;

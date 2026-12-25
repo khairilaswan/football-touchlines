@@ -73,6 +73,46 @@ pub struct Intl {
     /// match-day squad its real players cannot (`setup::supply`).
     #[serde(default)]
     pub stand_ins: BTreeMap<String, Vec<crate::model::Player>>,
+    /// Competitive international matches still to sit out, by player id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bans: BTreeMap<Id, u8>,
+    /// Yellow cards accumulated in competitive international editions,
+    /// keyed by `(edition_key, player_id)`. Saved as a list (see
+    /// `yellows_as_list`), because a save's JSON can't use a pair as a key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "yellows_as_list")]
+    pub yellows: BTreeMap<(String, Id), u8>,
+}
+
+/// JSON object keys must be text, so the `(edition, player)` yellow card map
+/// is stored as a list of `[edition, player, cards]` entries.
+mod yellows_as_list {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::model::Id;
+
+    pub fn serialize<S: Serializer>(map: &BTreeMap<(String, Id), u8>, s: S) -> Result<S::Ok, S::Error> {
+        let list: Vec<(&str, Id, u8)> = map.iter().map(|((edition, player), n)| (edition.as_str(), *player, *n)).collect();
+        list.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<(String, Id), u8>, D::Error> {
+        let list: Vec<(String, Id, u8)> = Vec::deserialize(d)?;
+        Ok(list.into_iter().map(|(edition, player, n)| ((edition, player), n)).collect())
+    }
+}
+
+impl Intl {
+    /// Whether `id` is suspended for the next competitive international match.
+    pub fn is_banned(&self, id: Id) -> bool {
+        self.bans_left(id) > 0
+    }
+
+    /// Competitive international matches still to sit out for `id`.
+    pub fn bans_left(&self, id: Id) -> u8 {
+        self.bans.get(&id).copied().unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

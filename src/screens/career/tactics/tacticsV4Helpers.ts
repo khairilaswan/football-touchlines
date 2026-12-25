@@ -1,15 +1,24 @@
 import type {
   Instructions,
   Position,
+  RoleEntry,
   Slot,
   SlotFit,
+  SlotPlan,
   SquadRow,
   TacticView,
   TacticalRole,
 } from "../../../types";
+import {
+  type DutyTone,
+  getActiveIpDuty,
+  getActiveOopDuty,
+  getAllowedOopDuties,
+  getDutyDisplay,
+} from "./roleDuties";
 
 export type V4Phase = "ip" | "oop" | "transition";
-export type V4DutyTone = "at" | "su" | "de";
+export type V4DutyTone = DutyTone;
 export type V4SuitabilityTier = "natural" | "accomplished" | "makeshift" | "mismatch";
 
 export interface V4SlotSuitability {
@@ -20,9 +29,18 @@ export interface V4SlotSuitability {
 }
 
 export interface V4DutyInfo {
-  code: "AT" | "SU" | "DE";
-  full: "Attack" | "Support" | "Defend";
+  code: "AT" | "SU" | "DE" | "AU" | "ST" | "CO";
+  full: string;
   tone: V4DutyTone;
+  /** False on non-CB/non-SK OOP roles so Option A keeps OOP cards uncluttered. */
+  showBadge: boolean;
+}
+
+export interface ComputeV4DutyOptions {
+  plan?: SlotPlan;
+  phase?: "ip" | "oop";
+  roleEntry?: RoleEntry;
+  mentality?: number;
 }
 
 export interface V4StyleProfileMetric {
@@ -121,7 +139,32 @@ export function intensityTier(score: number): { label: string; tone: "low" | "mi
   return { label: "Controlled", tone: "low" };
 }
 
-export function computeV4Duty(roleId: string | null | undefined, pos: Position): V4DutyInfo {
+export function computeV4Duty(
+  roleId: string | null | undefined,
+  pos: Position,
+  opts?: ComputeV4DutyOptions,
+): V4DutyInfo {
+  const phase = opts?.phase ?? "ip";
+  const roleTarget = opts?.roleEntry ?? roleId;
+
+  if (phase === "oop") {
+    const oopAllowed = getAllowedOopDuties(roleTarget);
+    if (oopAllowed.length > 0) {
+      const activeOop = getActiveOopDuty(opts?.plan, roleTarget);
+      if (activeOop) {
+        const disp = getDutyDisplay(activeOop, opts?.mentality);
+        return { code: disp.code, full: disp.full, tone: disp.tone, showBadge: true };
+      }
+    }
+    return { code: "DE", full: "Defend", tone: "de", showBadge: false };
+  }
+
+  if (roleTarget) {
+    const activeIp = getActiveIpDuty(opts?.plan, roleTarget, pos);
+    const disp = getDutyDisplay(activeIp, opts?.mentality);
+    return { code: disp.code, full: disp.full, tone: disp.tone, showBadge: true };
+  }
+
   const r = (roleId ?? "").toLowerCase();
   if (
     pos === "ST" ||
@@ -134,7 +177,7 @@ export function computeV4Duty(roleId: string | null | undefined, pos: Position):
     r.includes("complete_forward") ||
     r.includes("target")
   ) {
-    return { code: "AT", full: "Attack", tone: "at" };
+    return { code: "AT", full: "Attack", tone: "at", showBadge: true };
   }
   if (
     pos === "GK" ||
@@ -147,9 +190,9 @@ export function computeV4Duty(roleId: string | null | undefined, pos: Position):
     r.includes("no_nonsense") ||
     r.includes("libero")
   ) {
-    return { code: "DE", full: "Defend", tone: "de" };
+    return { code: "DE", full: "Defend", tone: "de", showBadge: true };
   }
-  return { code: "SU", full: "Support", tone: "su" };
+  return { code: "SU", full: "Support", tone: "su", showBadge: true };
 }
 
 export function lineToneForPosition(pos: Position): "gk" | "def" | "mid" | "am" | "att" {

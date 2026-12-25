@@ -64,6 +64,7 @@ button.resp-stat:hover { border-color: var(--accent); }
 .resp .pill.is-ask { background: #c9a22733; color: var(--text); }
 .resp .pill.is-suggest { background: #3b6fd422; color: var(--text); }
 .resp .pill.is-live { background: var(--accent); color: var(--accent-text); }
+.resp .pill.is-locked { background: var(--surface-2); color: var(--muted); border-color: var(--border); }
 .resp .pill.is-ok { background: #1f7a4a22; color: var(--accent); }
 .resp .pill.is-warn { background: #c9a22733; color: var(--text); }
 .resp .pill.is-bad { background: #b3261e22; color: var(--negative); }
@@ -90,6 +91,8 @@ button.resp-stat:hover { border-color: var(--accent); }
 .resp-field { display: grid; gap: 4px; }
 .resp-field label { display: grid; gap: 4px; }
 .resp-field .row, .resp-rules .row { margin-top: 0; align-items: center; }
+.resp-auto-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.resp-auto-note { line-height: 1.35; }
 .resp .resp-field input[type="number"], .resp .resp-rules input[type="number"] { width: 110px; flex: 0 0 110px; }
 .resp .resp-field label.check, .resp .resp-rules label.check { display: flex; }
 .resp-rules { border: none; padding: 0; margin: 4px 0 0; display: grid; gap: 8px; border-top: 1px dashed var(--border); padding-top: 8px; }

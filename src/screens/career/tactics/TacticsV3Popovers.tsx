@@ -3,7 +3,9 @@ import type {
   Catalogue,
   Id,
   Instructions,
+  IpDuty,
   KitView,
+  OopDuty,
   OpponentPlayer,
   Position,
   RoleEntry,
@@ -19,6 +21,22 @@ import { spotLabel } from "../../../ui/pitchSpots";
 import { roleShort } from "./controls";
 import { getPlayerInstructionItems } from "./instructionConflicts";
 import PlayerInstructionsModal from "./PlayerInstructionsModal";
+import {
+  type AnyDuty,
+  dutyLabel,
+  estimateDutyFit,
+  getActiveIpDuty,
+  getActiveOopDuty,
+  getAllowedIpDuties,
+  getAllowedOopDuties,
+  getDefaultIpDuty,
+  getDefaultOopDuty,
+  getDutyArrows,
+  getDutyDescription,
+  getDutyDisplay,
+  getDutyInstructions,
+} from "./roleDuties";
+import "./tactics-v3.css";
 
 /** Convert 0-100 role rating to 0-5 half-star display count (rounded to 0.5). */
 export function ratingToStars(rating: number | undefined): number {
@@ -174,19 +192,51 @@ function positionFullTitle(pos: Position, spotCode: string): string {
   return `${map[pos] ?? pos} (${spotCode})`;
 }
 
-/** Summarise active custom/role player instructions (includes Hit Early Crosses). */
-function summarisePlayerInstructions(plan: SlotPlan, ipEntry?: RoleEntry, oopEntry?: RoleEntry): string[] {
-  const items = getPlayerInstructionItems(plan, ipEntry, oopEntry);
-  if (items.length > 0) return items.map((i) => i.label);
-  if (ipEntry?.key?.length) {
-    return ipEntry.key.slice(0, 5).map((k) => k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()));
+/** Summarise active custom/role/duty player instructions for the popover strip. */
+function summarisePlayerInstructions(
+  plan: SlotPlan,
+  phase: "ip" | "oop",
+  previewRoleId: TacticalRole | undefined,
+  previewDuty: AnyDuty | null | undefined,
+  mentality: number | undefined,
+  ipEntry?: RoleEntry,
+  oopEntry?: RoleEntry,
+): { label: string; kind: "duty" | "custom" }[] {
+  const dutyLabels = getDutyInstructions(previewRoleId, phase, previewDuty, mentality);
+  const customItems = getPlayerInstructionItems(plan, ipEntry, oopEntry, undefined, mentality).filter(
+    (i) => i.kind === "selected",
+  );
+  const seen = new Set<string>();
+  const out: { label: string; kind: "duty" | "custom" }[] = [];
+  for (const label of dutyLabels) {
+    const key = label.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push({ label, kind: "duty" });
+    }
   }
-  return [];
+  for (const item of customItems) {
+    const key = item.label.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push({ label: item.label, kind: "custom" });
+    }
+  }
+  if (out.length === 0 && phase === "ip") {
+    const roleItems = getPlayerInstructionItems(plan, ipEntry, oopEntry, undefined, mentality);
+    for (const item of roleItems) {
+      out.push({ label: item.label, kind: "duty" });
+    }
+  }
+  return out;
 }
 
 /* =====================================================================
-   POPOVER 1: ROLE & PERSONALIZED INSTRUCTIONS
-   Opens when clicking on the player's role badge on the left pitch board.
+   POPOVER 1: ROLE, INLINE DUTIES & PERSONALIZED INSTRUCTIONS
+   Opens when clicking on the player's role badge on the pitch board.
+   Option A (Minimalist Hybrid):
+     - In-Possession roles show curated inline duties (Defend / Support / Attack / Automatic)
+     - Out-of-Possession roles stay clean EXCEPT CBs (Defend / Stopper / Cover) and Sweeper Keeper (Defend / Support / Attack)
    ===================================================================== */
 export function RolePopoverV3({
   slotIndex,
@@ -225,9 +275,11 @@ export function RolePopoverV3({
 }) {
   const [rolePhase, setRolePhase] = useState<"ip" | "oop">(initialPhase);
   const [editInstr, setEditInstr] = useState(false);
+  const [hovered, setHovered] = useState<{ role: TacticalRole; duty?: AnyDuty } | null>(null);
 
   useEffect(() => {
     setRolePhase(initialPhase);
+    setHovered(null);
   }, [slotIndex, initialPhase]);
 
   const activePos = rolePhase === "ip" ? slot.position : oopSlot.position;
@@ -238,27 +290,71 @@ export function RolePopoverV3({
   }, [catalogue.roles, activePos, rolePhase]);
 
   const currentRoleId = rolePhase === "ip" ? plan?.role : (plan?.oop_role ?? plan?.role);
-  const activeRoleEntry = catalogue.roles.find((r) => r.role === currentRoleId);
   const ipEntry = catalogue.roles.find((r) => r.role === plan?.role);
   const oopEntry = catalogue.roles.find((r) => r.role === (plan?.oop_role ?? plan?.role));
   const famPair = view?.role_familiarity?.[slotIndex];
   const famPct = famPair ? Math.round((rolePhase === "ip" ? famPair[0] : famPair[1]) * 100) : null;
   const ratings = player && view ? view.role_ratings[player.id] : undefined;
-  const instrSummary = plan ? summarisePlayerInstructions(plan, ipEntry, oopEntry) : [];
   const resolvedTeamInstr = teamInstructions ?? view?.tactic.instructions;
+  const mentality = resolvedTeamInstr?.mentality ?? 50;
+
+  const activeIpDuty = getActiveIpDuty(plan, ipEntry ?? plan?.role, slot.position);
+  const activeOopDuty = getActiveOopDuty(plan, oopEntry ?? (plan?.oop_role ?? plan?.role));
+  const currentDuty: AnyDuty | null = rolePhase === "ip" ? activeIpDuty : activeOopDuty;
+
+  const previewRoleId = hovered?.role ?? currentRoleId;
+  const previewRoleEntry = catalogue.roles.find((r) => r.role === previewRoleId);
+  const previewDuty: AnyDuty | null = useMemo(() => {
+    if (hovered) {
+      if (hovered.duty) return hovered.duty;
+      if (hovered.role === currentRoleId) return currentDuty;
+      return rolePhase === "ip"
+        ? getDefaultIpDuty(previewRoleEntry ?? hovered.role, activePos)
+        : getDefaultOopDuty(previewRoleEntry ?? hovered.role);
+    }
+    return currentDuty;
+  }, [hovered, currentRoleId, currentDuty, rolePhase, previewRoleEntry, activePos]);
+
+  const instrSummary = plan
+    ? summarisePlayerInstructions(plan, rolePhase, previewRoleId, previewDuty, mentality, ipEntry, oopEntry)
+    : [];
+  const dutyBlurb = getDutyDescription(previewRoleId, rolePhase, previewDuty, mentality);
+  const previewArrows = getDutyArrows(previewRoleEntry, rolePhase, previewDuty, mentality);
 
   const selectRole = (role: TacticalRole) => {
     if (!plan || disabled) return;
+    const entry = catalogue.roles.find((r) => r.role === role);
     if (rolePhase === "ip") {
-      onChangePlan({ ...plan, role });
+      const allowed = getAllowedIpDuties(entry ?? role);
+      const nextDuty: IpDuty =
+        plan.ip_duty && allowed.includes(plan.ip_duty)
+          ? plan.ip_duty
+          : getDefaultIpDuty(entry ?? role, slot.position);
+      onChangePlan({ ...plan, role, ip_duty: nextDuty });
     } else {
-      onChangePlan({ ...plan, oop_role: role });
+      const allowed = getAllowedOopDuties(entry ?? role);
+      const nextOopDuty: OopDuty | null =
+        allowed.length === 0
+          ? null
+          : plan.oop_duty && allowed.includes(plan.oop_duty)
+            ? plan.oop_duty
+            : getDefaultOopDuty(entry ?? role);
+      onChangePlan({ ...plan, oop_role: role, oop_duty: nextOopDuty });
+    }
+  };
+
+  const selectRoleAndDuty = (role: TacticalRole, duty: AnyDuty) => {
+    if (!plan || disabled) return;
+    if (rolePhase === "ip") {
+      onChangePlan({ ...plan, role, ip_duty: duty as IpDuty });
+    } else {
+      onChangePlan({ ...plan, oop_role: role, oop_duty: duty as OopDuty });
     }
   };
 
   return (
     <div className="v3t-pop-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="v3t-pop v3t-pop-role" role="dialog" aria-label="Player role and instructions">
+      <div className="v3t-pop v3t-pop-role" role="dialog" aria-label="Player role and duties">
         <header className="v3t-role-pop-head">
           <div className="v3t-role-pop-badges">
             <span className="v3t-pill-pos">Position</span>
@@ -296,73 +392,205 @@ export function RolePopoverV3({
 
         <div className="v3t-role-pop-sub">
           <span className="muted small">
-            {player ? `${player.name} will use this role whenever playing at ${spotCode}.` : `Assign a tactical role for ${spotCode}.`}
+            {player
+              ? `${player.name} will use this role and duty whenever playing at ${spotCode}.`
+              : `Assign a tactical role and duty for ${spotCode}.`}
           </span>
           <div className="v3t-phase-toggle" role="tablist">
-            <button type="button" className={rolePhase === "ip" ? "active" : ""} onClick={() => setRolePhase("ip")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rolePhase === "ip"}
+              className={rolePhase === "ip" ? "active" : ""}
+              onClick={() => {
+                setRolePhase("ip");
+                setHovered(null);
+              }}
+            >
               In Possession Role
             </button>
-            <button type="button" className={rolePhase === "oop" ? "active" : ""} onClick={() => setRolePhase("oop")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rolePhase === "oop"}
+              className={rolePhase === "oop" ? "active" : ""}
+              onClick={() => {
+                setRolePhase("oop");
+                setHovered(null);
+              }}
+            >
               Out of Possession Role
             </button>
           </div>
         </div>
 
-        {/* Role List with Gold Stars & Vivid Violet Selected Pill */}
-        <div className="v3t-role-list">
-          {validRoles.map((r) => {
-            const selected = r.role === currentRoleId;
-            const rRating = ratings?.[r.role];
-            const liked = player && view?.likes[player.id]?.includes(r.role);
-            const disliked = player && view?.dislikes[player.id]?.includes(r.role);
-            return (
-              <div key={r.role} className={`v3t-role-item-row ${selected ? "selected" : ""}`}>
+        {/* Two-column body: compact role+duty rows on left, live Instructions + Description + Mini-Pitch on right */}
+        <div className="v3t-role-body">
+          <div className="v3t-role-list" onMouseLeave={() => setHovered(null)}>
+            {validRoles.map((r) => {
+              const selected = r.role === currentRoleId;
+              const isHoveredRow = hovered?.role === r.role;
+              const showDuties = selected || isHoveredRow;
+              const rRating = ratings?.[r.role];
+              const liked = player && view?.likes[player.id]?.includes(r.role);
+              const disliked = player && view?.dislikes[player.id]?.includes(r.role);
+              const duties: AnyDuty[] = rolePhase === "ip" ? getAllowedIpDuties(r) : getAllowedOopDuties(r);
+
+              return (
+                <div
+                  key={r.role}
+                  className={`v3t-role-item-row ${selected ? "selected" : ""} ${isHoveredRow ? "is-hovered" : ""}`}
+                  onMouseEnter={() => setHovered({ role: r.role })}
+                >
+                  <button
+                    type="button"
+                    className={`v3t-role-pill-btn ${selected ? "selected" : ""}`}
+                    disabled={disabled}
+                    onClick={() => selectRole(r.role)}
+                  >
+                    <StarMeter rating={rRating ?? 65} size={10} />
+                    <span className="v3t-role-pill-name">{r.name}</span>
+                    {liked && <span className="v3t-role-tag like" title="Player prefers this role">♥</span>}
+                    {disliked && <span className="v3t-role-tag dislike" title="Player dislikes this role">!</span>}
+                  </button>
+
+                  {showDuties && duties.length > 0 && (
+                    <div className="v3t-duty-pills" role="group" aria-label={`${r.name} duties`}>
+                      {duties.map((d) => {
+                        const isDutySelected = selected && currentDuty === d;
+                        const isDutyHovered = isHoveredRow && hovered?.duty === d;
+                        const disp = getDutyDisplay(d, mentality);
+                        const dFit = estimateDutyFit(rRating ?? 72, r, rolePhase, d);
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            disabled={disabled}
+                            aria-pressed={isDutySelected}
+                            aria-label={`${r.name} ${dutyLabel(d)} duty`}
+                            title={disp.resolved ? `Automatic — resolves to ${disp.resolved} under current mentality` : `${r.name} (${disp.full})`}
+                            className={`v3t-duty-pill tone-${disp.tone} ${isDutySelected ? "active" : ""} ${isDutyHovered ? "is-hovered" : ""}`}
+                            onMouseEnter={(e) => {
+                              e.stopPropagation();
+                              setHovered({ role: r.role, duty: d });
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              selectRoleAndDuty(r.role, d);
+                            }}
+                          >
+                            <StarMeter rating={dFit} size={9} />
+                            <span>{dutyLabel(d)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {selected && duties.length === 0 && (
+                    <div className="v3t-duty-pills">
+                      <span className="v3t-duty-pill-static">
+                        <span>Out of Possession</span>
+                      </span>
+                      <span className="v3t-duty-meta">
+                        {rRating !== undefined ? `Fit ${rRating}` : roleShort(r.name)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Right Live Preview Pane: Instructions + Description + Mini Tactical Pitch */}
+          <aside className="v3t-role-detail-pane">
+            {previewRoleEntry && (
+              <div className="v3t-detail-banner">
+                <span className="v3t-preview-tag">
+                  {previewDuty
+                    ? `${previewRoleEntry.name} · ${getDutyDisplay(previewDuty, mentality).full}`
+                    : `${previewRoleEntry.name} · Out of Possession`}
+                </span>
+              </div>
+            )}
+
+            <div className="v3t-role-section">
+              <div className="v3t-role-sec-head">
                 <button
                   type="button"
-                  className={`v3t-role-pill-btn ${selected ? "selected" : ""}`}
-                  disabled={disabled}
-                  onClick={() => selectRole(r.role)}
+                  className="v3t-sec-link"
+                  onClick={() => setEditInstr(true)}
                 >
-                  <StarMeter rating={rRating ?? 65} />
-                  <span className="v3t-role-pill-name">{r.name}</span>
-                  {liked && <span className="v3t-role-tag like" title="Player prefers this role">♥</span>}
-                  {disliked && <span className="v3t-role-tag dislike" title="Player dislikes this role">!</span>}
+                  <span>INSTRUCTIONS</span>
+                  <span>✎ Edit</span>
                 </button>
-                {selected && (
-                  <div className="v3t-duty-pills">
-                    <span className="v3t-duty-pill active">
-                      <StarMeter rating={rRating ?? 75} size={11} />
-                      <span>{rolePhase === "ip" ? "In Possession" : "Out of Possession"}</span>
-                    </span>
-                    <span className="v3t-duty-meta">
-                      {rRating !== undefined ? `Fit ${rRating}` : roleShort(r.name)}
-                    </span>
-                  </div>
-                )}
               </div>
-            );
-          })}
-        </div>
+              <div className="v3t-instr-chips">
+                {instrSummary.map((item) => (
+                  <span key={`${item.kind}-${item.label}`} className={`v3t-instr-chip kind-${item.kind}`}>
+                    {item.label}
+                  </span>
+                ))}
+              </div>
+            </div>
 
-        {/* INSTRUCTIONS Summary + Launch FM-Style Player Instructions Modal */}
-        <div className="v3t-role-section">
-          <div className="v3t-role-sec-head">
-            <button
-              type="button"
-              className="v3t-sec-link"
-              onClick={() => setEditInstr(true)}
-            >
-              <span>INSTRUCTIONS</span>
-              <span>✎ Edit instructions</span>
-            </button>
-          </div>
-          <div className="v3t-instr-chips">
-            {instrSummary.map((txt) => (
-              <span key={txt} className="v3t-instr-chip">
-                {txt}
-              </span>
-            ))}
-          </div>
+            {previewRoleEntry && (
+              <div className="v3t-role-section v3t-role-desc-sec">
+                <div className="v3t-role-sec-head">
+                  <span className="v3t-sec-kicker">DESCRIPTION</span>
+                </div>
+                <div className="v3t-role-desc-stack">
+                  <div className="v3t-role-desc-top">
+                    <div className="v3t-role-mini-pitch" aria-hidden="true">
+                      <svg viewBox="0 0 100 100" width="96" height="96">
+                        <rect x="2" y="2" width="96" height="96" fill="#0d0a1a" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
+                        <rect x="24" y="2" width="52" height="18" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.2" />
+                        <line x1="2" y1="50" x2="98" y2="50" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+                        <circle cx="50" cy="50" r="14" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+                        {/* Player starting dot + duty-scaled movement arrows */}
+                        <circle cx={15 + slot.y * 70} cy={88 - slot.x * 78} r="5" fill="#ffffff" stroke="#7c3aed" strokeWidth="2" />
+                        {previewArrows.slice(0, 2).map(([fwd, out, kind], k) => {
+                          const x1 = 15 + slot.y * 70;
+                          const y1 = 88 - slot.x * 78;
+                          const side = slot.y < 0.5 ? -1 : 1;
+                          const x2 = Math.max(10, Math.min(90, x1 + out * side * 70));
+                          const y2 = Math.max(10, Math.min(90, y1 - fwd * 78));
+                          const strokeColor =
+                            previewDuty === "stopper"
+                              ? "#fb7185"
+                              : previewDuty === "cover"
+                                ? "#22d3ee"
+                                : kind === "ball"
+                                  ? "#22c55e"
+                                  : "#a855f7";
+                          return (
+                            <g key={k}>
+                              <line
+                                x1={x1}
+                                y1={y1}
+                                x2={x2}
+                                y2={y2}
+                                stroke={strokeColor}
+                                strokeWidth="2.4"
+                                strokeDasharray={kind === "def" ? "3 2" : undefined}
+                              />
+                              <circle cx={x2} cy={y2} r="3.5" fill={strokeColor} />
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+                    <p className="v3t-role-base-desc">{previewRoleEntry.description}</p>
+                  </div>
+                  {dutyBlurb ? (
+                    <p className="v3t-duty-blurb">{dutyBlurb}</p>
+                  ) : (
+                    previewRoleEntry.movement && <p className="v3t-duty-blurb">{previewRoleEntry.movement}</p>
+                  )}
+                </div>
+              </div>
+            )}
+          </aside>
         </div>
 
         {editInstr && plan && resolvedTeamInstr && (
@@ -383,52 +611,6 @@ export function RolePopoverV3({
             onSave={onChangePlan}
             onClose={() => setEditInstr(false)}
           />
-        )}
-
-        {/* DESCRIPTION & Mini Tactical Role Movement Pitch (image_6.png) */}
-        {activeRoleEntry && (
-          <div className="v3t-role-section">
-            <div className="v3t-role-sec-head">
-              <span className="v3t-sec-kicker">DESCRIPTION</span>
-            </div>
-            <div className="v3t-role-desc-grid">
-              <div className="v3t-role-mini-pitch" aria-hidden="true">
-                <svg viewBox="0 0 100 100" width="96" height="96">
-                  <rect x="2" y="2" width="96" height="96" fill="#0d0a1a" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
-                  <rect x="24" y="2" width="52" height="18" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.2" />
-                  <line x1="2" y1="50" x2="98" y2="50" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
-                  <circle cx="50" cy="50" r="14" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
-                  {/* Player starting dot + role movement arrows */}
-                  <circle cx={15 + slot.y * 70} cy={88 - slot.x * 78} r="5" fill="#ffffff" stroke="#7c3aed" strokeWidth="2" />
-                  {activeRoleEntry.arrows.slice(0, 2).map(([fwd, out, kind], k) => {
-                    const x1 = 15 + slot.y * 70;
-                    const y1 = 88 - slot.x * 78;
-                    const side = slot.y < 0.5 ? -1 : 1;
-                    const x2 = Math.max(10, Math.min(90, x1 + out * side * 70));
-                    const y2 = Math.max(10, Math.min(90, y1 - fwd * 78));
-                    return (
-                      <g key={k}>
-                        <line
-                          x1={x1}
-                          y1={y1}
-                          x2={x2}
-                          y2={y2}
-                          stroke={kind === "ball" ? "#22c55e" : "#a855f7"}
-                          strokeWidth="2.4"
-                          strokeDasharray={kind === "def" ? "3 2" : undefined}
-                        />
-                        <circle cx={x2} cy={y2} r="3.5" fill={kind === "ball" ? "#22c55e" : "#a855f7"} />
-                      </g>
-                    );
-                  })}
-                </svg>
-              </div>
-              <div className="v3t-role-desc-text">
-                <p>{activeRoleEntry.description}</p>
-                {activeRoleEntry.movement && <p className="muted small">{activeRoleEntry.movement}</p>}
-              </div>
-            </div>
-          </div>
         )}
       </div>
     </div>

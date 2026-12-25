@@ -89,10 +89,14 @@ pub fn ensure(world: &World, career: &mut Career) {
         career.scouting.budget = super::Budget { year, total, spent: 0, lines: Default::default() };
         career.scouting.packs.retain(|(_, y)| *y == year);
     }
+    if career.scouting.delegate {
+        super::super::duties::ensure(world, career);
+    }
 }
 
 /// Spends scouting money: out of the club's balance, against the budget.
 pub fn spend(world: &mut World, career: &mut Career, line: &str, amount: i64) {
+    flush_spend(world, career);
     if amount <= 0 {
         return;
     }
@@ -106,6 +110,34 @@ pub fn spend(world: &mut World, career: &mut Career, line: &str, amount: i64) {
     let b = &mut career.scouting.budget;
     b.spent += amount;
     *b.lines.entry(line.to_string()).or_insert(0) += amount;
+}
+
+/// Charges the season scouting budget immediately from `&World` paths and
+/// queues the matching club-balance/ledger debit for [`flush_spend`].
+pub fn spend_deferred(career: &mut Career, line: &str, amount: i64) {
+    if amount <= 0 {
+        return;
+    }
+    let b = &mut career.scouting.budget;
+    b.spent += amount;
+    *b.lines.entry(line.to_string()).or_insert(0) += amount;
+    career.scouting.unsettled_spend += amount;
+}
+
+/// Settles any deferred scouting spend against the club's cash balance and ledger.
+pub fn flush_spend(world: &mut World, career: &mut Career) {
+    let amount = career.scouting.unsettled_spend;
+    if amount <= 0 {
+        return;
+    }
+    career.scouting.unsettled_spend = 0;
+    let club = career.club_id;
+    if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+        c.finances.balance -= amount;
+    }
+    if let Some(cs) = career.clubs.get_mut(&club) {
+        cs.ledger.scouting += amount;
+    }
 }
 
 /// Money left this season.
@@ -209,10 +241,9 @@ pub fn set_philosophy(career: &mut Career, p: Philosophy) -> Result<(), String> 
     Ok(())
 }
 
-pub fn set_delegate(career: &mut Career, on: bool) -> Result<(), String> {
+pub fn set_delegate(world: &World, career: &mut Career, on: bool) -> Result<(), String> {
     super::can_act(career)?;
-    career.scouting.delegate = on;
-    Ok(())
+    super::super::duties::set_scouting_delegate(world, career, on)
 }
 
 // --------------------------------------------------------------- partners
@@ -291,10 +322,14 @@ pub fn set_schools(career: &mut Career, level: u8) -> Result<(), String> {
     Ok(())
 }
 
-/// Extra youngsters and potential the schools network gives the intake.
+/// Extra youngsters and potential the schools network gives the intake,
+/// prorated by months actually funded this season so toggling the level on
+/// intake day grants no free bonus.
 pub fn school_bonus(career: &Career) -> (i64, i32) {
-    let l = f64::from(career.scouting.schools.level);
-    let ready = career.scouting.schools.finds.iter().filter(|f| f.joined.is_none() && f.ready_for <= super::super::academy::intake_year(career)).count() as i64;
+    let s = &career.scouting.schools;
+    let funded = if s.paid_year == career.season.year { f64::from(s.season_points) / 6.0 } else { 0.0 };
+    let l = f64::from(s.level).min(funded);
+    let ready = s.finds.iter().filter(|f| f.joined.is_none() && f.ready_for <= super::super::academy::intake_year(career)).count() as i64;
     let extra = ((l * club::SCHOOL_INTAKE()).floor() as i64).max(ready).min(4);
     (extra, (l * club::SCHOOL_POTENTIAL()).round() as i32)
 }

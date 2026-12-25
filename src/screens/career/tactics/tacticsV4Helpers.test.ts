@@ -151,10 +151,55 @@ test("evaluateSlotSuitability flags out-of-position players as explicit mismatch
   assert.ok(cbEval.score >= 85);
 });
 
-test("computeV4Duty produces high-contrast AT, SU, DE classifications", () => {
+test("computeV4Duty produces high-contrast AT, SU, DE, AU, ST, CO classifications and minimalist OOP badges", () => {
   assert.equal(computeV4Duty("advanced_forward", "ST").code, "AT");
   assert.equal(computeV4Duty("central_defender", "CB").code, "DE");
   assert.equal(computeV4Duty("full_back", "LB").code, "SU");
+
+  const attackingFb = computeV4Duty("full_back", "LB", {
+    plan: { role: "full_back", oop_role: null, ip_duty: "attack", instructions: {} as never },
+    phase: "ip",
+  });
+  assert.equal(attackingFb.code, "AT");
+  assert.equal(attackingFb.showBadge, true);
+
+  const autoFb = computeV4Duty("full_back", "LB", {
+    plan: { role: "full_back", oop_role: null, ip_duty: "automatic", instructions: {} as never },
+    phase: "ip",
+    mentality: 78,
+  });
+  assert.equal(autoFb.code, "AU");
+  assert.equal(autoFb.full, "Automatic (Attack)");
+  assert.equal(autoFb.showBadge, true);
+
+  const stopperCb = computeV4Duty("central_defender", "CB", {
+    plan: { role: "central_defender", oop_role: null, oop_duty: "stopper", instructions: {} as never },
+    phase: "oop",
+  });
+  assert.equal(stopperCb.code, "ST");
+  assert.equal(stopperCb.tone, "st");
+  assert.equal(stopperCb.showBadge, true);
+
+  const coverCb = computeV4Duty("ball_playing_defender", "CB", {
+    plan: { role: "ball_playing_defender", oop_role: null, oop_duty: "cover", instructions: {} as never },
+    phase: "oop",
+  });
+  assert.equal(coverCb.code, "CO");
+  assert.equal(coverCb.showBadge, true);
+
+  const attackingSk = computeV4Duty("sweeper_keeper", "GK", {
+    plan: { role: "sweeper_keeper", oop_role: null, oop_duty: "attack", instructions: {} as never },
+    phase: "oop",
+  });
+  assert.equal(attackingSk.code, "AT");
+  assert.equal(attackingSk.showBadge, true);
+
+  // Non-CB / non-SK OOP roles stay uncluttered under Option A
+  const oopFb = computeV4Duty("full_back", "LB", {
+    plan: { role: "full_back", oop_role: null, instructions: {} as never },
+    phase: "oop",
+  });
+  assert.equal(oopFb.showBadge, false);
 });
 
 test("buildV4InstructionControls reflects active overrides and applies inline edits", () => {

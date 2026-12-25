@@ -7,7 +7,7 @@ import { PITCH_SPOTS, spotLabel } from "../../../ui/pitchSpots";
 import type { PitchSpot } from "../../../ui/pitchSpots";
 import { MENTALITIES, mentalityName, roleShort } from "./controls";
 import { LinkLines, RoleArrows } from "./BoardLayers";
-import { toBoard } from "./ShapeBoard";
+import { projectSpotToBoardPercent, resolvePitchTokenPositions } from "./pitchLayout";
 import TacticsV3Instructions from "./TacticsV3Instructions";
 import {
   FreshnessBadge,
@@ -43,6 +43,7 @@ import {
   scorePlayerForSlot,
   type V4Phase,
 } from "./tacticsV4Helpers";
+import { computeDutyBalance } from "./roleDuties";
 import "./tactics-v4.css";
 import "./roles-fm.css";
 
@@ -88,6 +89,12 @@ function ConditionRing({ condition }: { condition: number }) {
 
 export interface TacticsV4ScreenProps extends TacticsV3ScreenProps {
   nextFixtureLabel?: string | null;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoLabel?: string | null;
+  redoLabel?: string | null;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 /**
@@ -121,6 +128,12 @@ export default function TacticsV4Screen({
   onDeleteSaved,
   onOpenAnalysis,
   nextFixtureLabel,
+  canUndo = false,
+  canRedo = false,
+  undoLabel = null,
+  redoLabel = null,
+  onUndo,
+  onRedo,
 }: TacticsV4ScreenProps) {
   const { tactic } = view;
   const [activePhase, setActivePhase] = useState<V4Phase>("ip");
@@ -150,8 +163,33 @@ export default function TacticsV4Screen({
 
   const draggingRef = useRef(false);
   const squadScrollRef = useRef<HTMLDivElement | null>(null);
+  const pitchLayerRef = useRef<HTMLDivElement | null>(null);
+  const [pitchSize, setPitchSize] = useState<{ width: number; height: number }>({ width: 620, height: 580 });
   const cueTimerRef = useRef<number | null>(null);
   const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = pitchLayerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setPitchSize((prev) =>
+          Math.abs(prev.width - rect.width) > 1 || Math.abs(prev.height - rect.height) > 1
+            ? { width: rect.width, height: rect.height }
+            : prev,
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showVisualTiles]);
 
   useEffect(() => {
     return () => {
@@ -159,6 +197,34 @@ export default function TacticsV4Screen({
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!editable || (!onUndo && !onRedo)) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+        return;
+      }
+      if (document.querySelector(".modal-backdrop")) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) {
+        if (canUndo && !disabled && onUndo) {
+          e.preventDefault();
+          onUndo();
+        }
+      } else if ((key === "z" && e.shiftKey) || (key === "y" && !e.shiftKey)) {
+        if (canRedo && !disabled && onRedo) {
+          e.preventDefault();
+          onRedo();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editable, disabled, canUndo, canRedo, onUndo, onRedo]);
 
   const showCue = (msg: string) => {
     setActionCue(msg);
@@ -225,11 +291,42 @@ export default function TacticsV4Screen({
     [slotSuitabilities, lineup],
   );
 
+  const slotExtraHeights = useMemo(
+    () => slotSuitabilities.map((s, idx) => (lineup[idx] != null && s.tier === "mismatch" ? 18 : 0)),
+    [slotSuitabilities, lineup],
+  );
+
+  const resolvedPitch = useMemo(
+    () =>
+      resolvePitchTokenPositions(slots, {
+        width: pitchSize.width,
+        height: pitchSize.height,
+        extraHeights: slotExtraHeights,
+      }),
+    [slots, pitchSize.width, pitchSize.height, slotExtraHeights],
+  );
+
+  const resolvedIpPitch = useMemo(
+    () =>
+      pitchPhase === "oop"
+        ? resolvePitchTokenPositions(view.slots, {
+            width: pitchSize.width,
+            height: pitchSize.height,
+          })
+        : resolvedPitch,
+    [pitchPhase, view.slots, pitchSize.width, pitchSize.height, resolvedPitch],
+  );
+
   const avgFitPct = useMemo(() => {
     const filled = slotSuitabilities.filter((_, idx) => lineup[idx] != null);
     if (filled.length === 0) return 0;
     return Math.round(filled.reduce((acc, s) => acc + s.score, 0) / filled.length);
   }, [slotSuitabilities, lineup]);
+
+  const dutyBalance = useMemo(
+    () => computeDutyBalance(tactic.plans, view.slots, catalogue, tactic.instructions.mentality),
+    [tactic.plans, view.slots, catalogue, tactic.instructions.mentality],
+  );
 
   // Direct inline controls for left rail
   const phaseControls = useMemo(
@@ -791,6 +888,51 @@ export default function TacticsV4Screen({
                 Save
               </button>
             )}
+
+            {editable && (onUndo || onRedo) && (
+              <div className="v4t-history-group" role="group" aria-label="Tactics edit history">
+                <button
+                  type="button"
+                  className="v4t-history-btn"
+                  data-testid="v4t-undo-btn"
+                  disabled={disabled || !canUndo}
+                  onClick={() => {
+                    if (!canUndo || !onUndo) return;
+                    const label = undoLabel;
+                    onUndo();
+                    showCue(label ? `Undid: ${label}` : "Undid last change");
+                  }}
+                  aria-label={undoLabel ? `Undo: ${undoLabel}` : "Undo"}
+                  title={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : "Nothing to undo (Ctrl+Z)"}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M9 14L4 9l5-5" />
+                    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+                  </svg>
+                  <span>Undo</span>
+                </button>
+                <button
+                  type="button"
+                  className="v4t-history-btn"
+                  data-testid="v4t-redo-btn"
+                  disabled={disabled || !canRedo}
+                  onClick={() => {
+                    if (!canRedo || !onRedo) return;
+                    const label = redoLabel;
+                    onRedo();
+                    showCue(label ? `Redid: ${label}` : "Redid change");
+                  }}
+                  aria-label={redoLabel ? `Redo: ${redoLabel}` : "Redo"}
+                  title={redoLabel ? `Redo: ${redoLabel} (Ctrl+Shift+Z)` : "Nothing to redo (Ctrl+Shift+Z)"}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M15 14l5-5-5-5" />
+                    <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+                  </svg>
+                  <span>Redo</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1205,15 +1347,18 @@ export default function TacticsV4Screen({
                   </div>
                 )}
 
-                <div className="v4t-pitch-layer">
+                <div
+                  ref={pitchLayerRef}
+                  className="v4t-pitch-layer"
+                  style={{ ["--v4t-token-scale" as string]: resolvedPitch.tokenScale }}
+                >
                 {/* SVG Chemistry, Partnerships, Role Arrows & IP↔OOP Morph Trails */}
                 <svg className="v4t-pitch-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                   {pitchPhase === "oop" &&
-                    slots.map((oopS, idx) => {
-                      const ipS = view.slots[idx];
-                      if (!ipS) return null;
-                      const from = toBoard(ipS.x, ipS.y);
-                      const to = toBoard(oopS.x, oopS.y);
+                    slots.map((_, idx) => {
+                      const from = resolvedIpPitch.positions[idx];
+                      const to = resolvedPitch.positions[idx];
+                      if (!from || !to) return null;
                       const dist = Math.hypot(to.left - from.left, to.top - from.top);
                       if (dist < 2.2) return null;
                       return (
@@ -1237,6 +1382,7 @@ export default function TacticsV4Screen({
                     partnerships={partnerships}
                     showChemistry={showLinks}
                     showPartners={showLinks}
+                    positions={resolvedPitch.positions}
                   />
                   {showMoves && (
                     <RoleArrows
@@ -1244,6 +1390,7 @@ export default function TacticsV4Screen({
                       roles={boardRoles}
                       phase={pitchPhase === "ip" ? "ball" : "def"}
                       selected={selectedSlot ?? undefined}
+                      positions={resolvedPitch.positions}
                     />
                   )}
                 </svg>
@@ -1251,7 +1398,10 @@ export default function TacticsV4Screen({
                 {/* Drag-only Empty Pitch Spots */}
                 {showEmptySpots &&
                   emptySpots.map((spot) => {
-                    const spotPos = toBoard(spot.x, spot.y);
+                    const spotPos = projectSpotToBoardPercent(spot, slots, {
+                      width: pitchSize.width,
+                      height: pitchSize.height,
+                    });
                     const isHover = hoverSpotKey === spot.key;
                     return (
                       <div
@@ -1283,14 +1433,19 @@ export default function TacticsV4Screen({
 
                 {/* 11 Player Cards */}
                 {slots.map((s, i) => {
-                  const pos = toBoard(s.x, s.y);
+                  const pos = resolvedPitch.positions[i] ?? { left: 50, top: 50 };
                   const pid = lineup[i] ?? null;
                   const p = pid !== null ? byId.get(pid) : undefined;
                   const pl = tactic.plans[i];
                   const roleId = pitchPhase === "ip" ? pl?.role : oopRoleOf(i);
                   const rEntry = roleEntryOf(roleId);
                   const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
-                  const duty = computeV4Duty(roleId, s.position);
+                  const duty = computeV4Duty(roleId, s.position, {
+                    plan: pl,
+                    phase: pitchPhase,
+                    roleEntry: rEntry,
+                    mentality: tactic.instructions.mentality,
+                  });
                   const suit = slotSuitabilities[i];
                   const isMismatch = !!p && suit.tier === "mismatch";
                   const isSelected = selectedSlot === i;
@@ -1368,7 +1523,16 @@ export default function TacticsV4Screen({
                         <button
                           type="button"
                           className="v4t-role-btn"
-                          aria-label={`${shortName} role ${rCode} ${duty.full}`}
+                          aria-label={
+                            duty.showBadge
+                              ? `${shortName} role ${rCode} ${duty.full}`
+                              : `${shortName} role ${rCode}`
+                          }
+                          title={
+                            duty.showBadge
+                              ? `${rEntry?.name ?? rCode} — ${duty.full}`
+                              : (rEntry?.name ?? rCode)
+                          }
                           onClick={(e) => {
                             e.stopPropagation();
                             if (draggingRef.current) return;
@@ -1377,7 +1541,9 @@ export default function TacticsV4Screen({
                           }}
                         >
                           <span className="v4t-role-code">{rCode}</span>
-                          <span className={`v4t-duty-chip d-${duty.tone}`}>{duty.code}</span>
+                          {duty.showBadge && (
+                            <span className={`v4t-duty-chip d-${duty.tone}`}>{duty.code}</span>
+                          )}
                         </button>
 
                         <button
@@ -1409,6 +1575,18 @@ export default function TacticsV4Screen({
                   <span className="v4t-dot" aria-hidden="true">·</span>
                   <span>
                     Avg Role Fit <strong>{avgFitPct}%</strong>
+                  </span>
+                  <span className="v4t-dot" aria-hidden="true">·</span>
+                  <span
+                    className={`v4t-duty-balance tone-${dutyBalance.tone}`}
+                    data-testid="v4t-duty-balance"
+                    title={`In-Possession Outfield Duty Split: ${dutyBalance.defend} Defend, ${dutyBalance.support} Support, ${dutyBalance.attack} Attack${dutyBalance.automatic > 0 ? ` (${dutyBalance.automatic} Automatic)` : ""}`}
+                  >
+                    Duties{" "}
+                    <strong>
+                      {dutyBalance.defend}D · {dutyBalance.support}S · {dutyBalance.attack}A
+                    </strong>{" "}
+                    <em className="v4t-duty-bal-tag">{dutyBalance.label}</em>
                   </span>
                   {activePhase === "transition" && (
                     <>
@@ -1651,7 +1829,12 @@ export default function TacticsV4Screen({
                   const roleId = pitchPhase === "ip" ? pl?.role : oopRoleOf(idx);
                   const rEntry = roleEntryOf(roleId);
                   const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
-                  const duty = computeV4Duty(roleId, s.position);
+                  const duty = computeV4Duty(roleId, s.position, {
+                    plan: pl,
+                    phase: pitchPhase,
+                    roleEntry: rEntry,
+                    mentality: tactic.instructions.mentality,
+                  });
                   const suit = slotSuitabilities[idx];
                   const isMismatch = !!p && suit.tier === "mismatch";
                   const rRating = p && roleId ? view.role_ratings[p.id]?.[roleId] : p?.ability;
@@ -1707,7 +1890,11 @@ export default function TacticsV4Screen({
                             }}
                           >
                             <strong>{rCode}</strong>
-                            <small className={`d-${duty.tone}`}>{duty.code}</small>
+                            {duty.showBadge && (
+                              <small className={`d-${duty.tone}`} title={duty.full}>
+                                {duty.code}
+                              </small>
+                            )}
                           </button>
                         </div>
                       </td>
@@ -2111,6 +2298,7 @@ export default function TacticsV4Screen({
           plan={tactic.plans[popover.slot]}
           catalogue={catalogue}
           view={view}
+          teamInstructions={tactic.instructions}
           disabled={disabled}
           initialPhase={pitchPhase}
           teammates={view.slots

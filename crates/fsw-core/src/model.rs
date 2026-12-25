@@ -1099,10 +1099,14 @@ pub struct Player {
 }
 
 impl Player {
-    /// Homegrown status at a club, from where the player trained.
+    /// Homegrown status at a club, from where the player trained (static pack
+    /// records or dynamically accrued 3+ seasons between ages 15 and 21).
     pub fn homegrown_at(&self, club: &Club) -> Homegrown {
-        if self.record.youth_club == Some(club.id) {
+        if self.record.youth_club == Some(club.id) || self.record.club_training_seasons.get(&club.id).copied().unwrap_or(0) >= 3 {
             return Homegrown::ClubTrained;
+        }
+        if !club.nation.is_empty() && self.record.nation_training_seasons.get(&club.nation).copied().unwrap_or(0) >= 3 {
+            return Homegrown::NationTrained;
         }
         match &self.record.trained_in {
             Some(n) if *n == club.nation || club.nation.is_empty() => Homegrown::NationTrained,
@@ -1233,6 +1237,25 @@ impl StaffRole {
         Self::BOARD.contains(&self)
     }
 
+    /// A club backroom staff role (excludes board directors and national team coaches).
+    pub fn is_backroom(self) -> bool {
+        !self.is_board() && self != StaffRole::NationalCoach
+    }
+
+    /// Weekly wage share relative to the club's manager wage for this role.
+    pub fn wage_share(self) -> f64 {
+        use StaffRole::*;
+        match self {
+            Manager => 1.0,
+            DirectorOfFootball => 0.8,
+            TechnicalDirector => 0.6,
+            AssistantManager => 0.4,
+            HeadOfYouthDevelopment | ChiefScout | HeadOfSportsScience | HeadPerformanceAnalyst | HeadPhysio => 0.3,
+            Coach | Analyst | SetPieceCoach | LoanManager => 0.25,
+            _ => 0.2,
+        }
+    }
+
     /// The role whose day-to-day work this one does, for systems that only
     /// know the original nine roles (training, scouting, medical, duties).
     pub fn base(self) -> StaffRole {
@@ -1335,6 +1358,20 @@ pub enum Badge {
     B,
     A,
     Pro,
+}
+
+impl Badge {
+    /// Numeric qualification level from 0 (`None`) to 5 (`Pro`).
+    pub fn level(self) -> u8 {
+        match self {
+            Badge::None => 0,
+            Badge::National => 1,
+            Badge::C => 2,
+            Badge::B => 3,
+            Badge::A => 4,
+            Badge::Pro => 5,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]

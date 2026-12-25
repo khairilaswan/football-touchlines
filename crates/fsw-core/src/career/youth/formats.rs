@@ -148,7 +148,7 @@ pub fn fill_gaps(world: &mut World) -> usize {
         if world.youth_competitions.iter().any(|y| y.key == key) {
             return false;
         }
-        let ids: Vec<Id> = world.clubs.iter().filter(|c| c.competition_id == parent && !c.is_reserve_team()).map(|c| c.id).collect();
+        let ids: Vec<Id> = world.clubs.iter().filter(|c| c.competition_id == parent && !world.is_reserve_club(c.id)).map(|c| c.id).collect();
         if ids.len() < 4 {
             return false;
         }

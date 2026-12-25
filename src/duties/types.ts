@@ -22,7 +22,7 @@ export interface Guardrails {
   sell_on_pct: number;
   buy_back_age: number;
   buy_back_pct: number;
-  loan_wage_pct: number;
+  loan_wage_pct: number | null;
   loan_option: boolean;
 }
 
@@ -42,6 +42,9 @@ export interface Opt {
   unit: string;
   toggle: boolean;
   choices: string[];
+  supports_auto?: boolean;
+  custom_default?: number;
+  auto_help?: string;
 }
 
 export interface CandidateView {

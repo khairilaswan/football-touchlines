@@ -52,7 +52,8 @@ pub fn recall(world: &mut World, career: &mut Career, player: Id) -> Result<Stri
     if market::window_closes(today).is_none() {
         return Err(format!("A recalled player can only be registered again while the window is open; it opens on {}.", market::next_window_opens(today)));
     }
-    if world.squad(club).filter(|p| p.squad == SquadRole::Senior).count() >= market::MAX_SENIORS() {
+    let returning_senior = world.player(player).is_some_and(|p| p.squad == SquadRole::Senior);
+    if returning_senior && world.squad(club).filter(|p| p.squad == SquadRole::Senior).count() >= market::MAX_SENIORS() {
         return Err(format!("The squad is full ({} senior players). Make room before recalling him.", market::MAX_SENIORS()));
     }
     let games = world.player(player).and_then(|p| p.club_id).map(|c| club_games(career, c)).unwrap_or(0);
@@ -73,8 +74,23 @@ pub fn recall(world: &mut World, career: &mut Career, player: Id) -> Result<Stri
     p.loan = None;
     career.extra.registration.ai_left_out.remove(&player);
     career.extra.registration.ai_synced_day = None;
-    career.message("Club secretary", &format!("{name} recalled"), format!("{name} is back from his loan and available to you again."));
-    Ok(format!("{name} has been recalled."))
+    let unregistered = if super::registration::problem(world, career).is_some() {
+        career.extra.registration.left_out.insert(player);
+        true
+    } else {
+        false
+    };
+    let detail = if unregistered {
+        format!("{name} is back from his loan, but the registered squad is full — register him on the Registration screen before he can play.")
+    } else {
+        format!("{name} is back from his loan and available to you again.")
+    };
+    career.message("Club secretary", &format!("{name} recalled"), detail);
+    Ok(if unregistered {
+        format!("{name} has been recalled (left unregistered until a squad place is open).")
+    } else {
+        format!("{name} has been recalled.")
+    })
 }
 
 /// Clubs a level or two down where he would play, best first.

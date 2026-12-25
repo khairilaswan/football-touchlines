@@ -3,14 +3,15 @@ import { api, inDesktop } from "./api";
 import { refreshLayoutState, setLiveEdit } from "./layout/store";
 import type { CareerHeader, Loaded, WorldSummary } from "./types";
 import { usePrefs } from "./ui/prefs";
-import StartScreen from "./screens/StartScreen";
-import WorldScreen from "./screens/WorldScreen";
-import CareerScreen from "./screens/career/CareerScreen";
-import SceneLab from "./scenelab/SceneLab";
-import ThemeLab from "./themelab/ThemeLab";
-import V4GamePreview from "./screens/career/V4GamePreview";
+import TopBarStabilityPreview from "./themelab/TopBarStabilityPreview";
 import { installGlobalTableSort } from "./ui/tableSort";
 
+const StartScreen = lazy(() => import("./screens/StartScreen"));
+const WorldScreen = lazy(() => import("./screens/WorldScreen"));
+const CareerScreen = lazy(() => import("./screens/career/CareerScreen"));
+const SceneLab = lazy(() => import("./scenelab/SceneLab"));
+const ThemeLab = lazy(() => import("./themelab/ThemeLab"));
+const V4GamePreview = lazy(() => import("./screens/career/V4GamePreview"));
 const Match3DPreview = lazy(() => import("./screens/career/live/Match3DPreview"));
 
 export default function App() {
@@ -21,13 +22,15 @@ export default function App() {
   /** Show the first-day tour when the career opens. */
   const [tour, setTour] = useState(false);
   const [prefs] = usePrefs();
-  const initialLab: "theme" | "scene" | "v4" =
+  const initialLab: "theme" | "scene" | "v4" | "hud" =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("scene-lab") === "1"
       ? "scene"
       : typeof window !== "undefined" && new URLSearchParams(window.location.search).get("theme-lab") === "1"
         ? "theme"
-        : "v4";
-  const [browserLab, setBrowserLab] = useState<"theme" | "scene" | "v4">(initialLab);
+        : typeof window !== "undefined" && new URLSearchParams(window.location.search).get("v4-preview") === "1"
+          ? "v4"
+          : "hud";
+  const [browserLab, setBrowserLab] = useState<"theme" | "scene" | "v4" | "hud">(initialLab);
   const forceSceneLab =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("scene-lab") === "1";
   const forceThemeLab =
@@ -38,6 +41,7 @@ export default function App() {
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("match3d") === "1";
 
   useEffect(() => {
+    if (!inDesktop) return;
     void refreshLayoutState();
   }, [loads, career === null]);
 
@@ -84,17 +88,35 @@ export default function App() {
   }
 
   if (!inDesktop || forceSceneLab || forceThemeLab || forceV4Preview) {
+    if (browserLab === "hud") {
+      return (
+        <TopBarStabilityPreview
+          onOpenV4Preview={() => setBrowserLab("v4")}
+          onOpenThemeLab={() => setBrowserLab("theme")}
+        />
+      );
+    }
     if (browserLab === "scene") {
-      return <SceneLab standaloneBrowser={!inDesktop} onBack={() => setBrowserLab("theme")} />;
+      return (
+        <Suspense fallback={<div style={{ padding: 24, color: "#cbd5e1" }}>Loading Scene Lab…</div>}>
+          <SceneLab standaloneBrowser={!inDesktop} onBack={() => setBrowserLab("theme")} />
+        </Suspense>
+      );
     }
     if (browserLab === "v4") {
-      return <V4GamePreview onBackToThemeLab={() => setBrowserLab("theme")} />;
+      return (
+        <Suspense fallback={<div style={{ padding: 24, color: "#cbd5e1" }}>Loading V4 Preview…</div>}>
+          <V4GamePreview onBackToThemeLab={() => setBrowserLab("theme")} />
+        </Suspense>
+      );
     }
     return (
-      <ThemeLab
-        onOpenSceneLab={() => setBrowserLab("scene")}
-        onOpenV4Preview={() => setBrowserLab("v4")}
-      />
+      <Suspense fallback={<div style={{ padding: 24, color: "#cbd5e1" }}>Loading Theme Lab…</div>}>
+        <ThemeLab
+          onOpenSceneLab={() => setBrowserLab("scene")}
+          onOpenV4Preview={() => setBrowserLab("v4")}
+        />
+      </Suspense>
     );
   }
   const exit = () => {
@@ -104,32 +126,40 @@ export default function App() {
   };
   if (career)
     return (
-      <CareerScreen
-        key={loads}
-        initial={career}
-        tour={tour}
-        onTourDone={() => setTour(false)}
-        onExit={exit}
-        onLoaded={(l: Loaded) => {
-          setWorld(l.summary);
-          setCareer(l.career);
-          setLoads((n) => n + 1);
-        }}
-      />
+      <Suspense fallback={null}>
+        <CareerScreen
+          key={loads}
+          initial={career}
+          tour={tour}
+          onTourDone={() => setTour(false)}
+          onExit={exit}
+          onLoaded={(l: Loaded) => {
+            setWorld(l.summary);
+            setCareer(l.career);
+            setLoads((n) => n + 1);
+          }}
+        />
+      </Suspense>
     );
   if (!world)
     return (
-      <StartScreen
-        onReady={(l: Loaded) => {
-          setWorld(l.summary);
-          setCareer(l.career);
-        }}
-        onStarted={(h, summary, showTour) => {
-          setWorld(summary);
-          setTour(showTour);
-          setCareer(h);
-        }}
-      />
+      <Suspense fallback={null}>
+        <StartScreen
+          onReady={(l: Loaded) => {
+            setWorld(l.summary);
+            setCareer(l.career);
+          }}
+          onStarted={(h, summary, showTour) => {
+            setWorld(summary);
+            setTour(showTour);
+            setCareer(h);
+          }}
+        />
+      </Suspense>
     );
-  return <WorldScreen summary={world} onExit={exit} onCareer={setCareer} />;
+  return (
+    <Suspense fallback={null}>
+      <WorldScreen summary={world} onExit={exit} onCareer={setCareer} />
+    </Suspense>
+  );
 }

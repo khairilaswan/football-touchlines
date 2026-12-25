@@ -14,6 +14,30 @@ export function substituteSeat(team: number, index: number, count: number) {
   return (slot - 7.5) * pitch;
 }
 
+/**
+ * Returns local X offsets for seated dugout staff in seats not occupied by
+ * the manager's reserved seat or any of the `subCount` substitutes.
+ * Prioritises seats closest to the manager's end so coaches sit near the head coach.
+ */
+export function dugoutStaffSeats(team: number, subCount: number, staffCount: number): number[] {
+  const clampedSubs = Math.max(0, Math.min(15, subCount));
+  const reservedSlot = team ? 2 : 13;
+  const occupied = new Set<number>([reservedSlot]);
+  const first = Math.min(15 - clampedSubs, Math.floor((16 - clampedSubs) / 2));
+  for (let i = 0; i < clampedSubs; i++) {
+    let slot = first + i;
+    if (slot >= reservedSlot) slot++;
+    occupied.add(slot);
+  }
+  const free: number[] = [];
+  for (let slot = 0; slot < 16; slot++) {
+    if (!occupied.has(slot)) free.push(slot);
+  }
+  // Prefer seats closest to the manager's reserved seat (inward end of the shelter)
+  free.sort((a, b) => Math.abs(a - reservedSlot) - Math.abs(b - reservedSlot) || a - b);
+  return free.slice(0, Math.max(0, staffCount)).map((slot) => (slot - 7.5) * pitch);
+}
+
 interface Club {
   short_name: string;
   kit_primary: string;

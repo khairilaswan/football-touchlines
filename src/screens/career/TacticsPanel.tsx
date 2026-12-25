@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import type { Catalogue, Id, Instructions, KitView, LabView, PartnerKind, Partnership, Slot, SlotPlan, SquadRow, Tactic, TacticView } from "../../types";
 import { LinkLines, RoleArrows } from "./tactics/BoardLayers";
@@ -18,6 +18,15 @@ import TacticsV3Instructions from "./tactics/TacticsV3Instructions";
 import TacticsV3Screen from "./tactics/TacticsV3Screen";
 import TacticsV4Screen from "./tactics/TacticsV4Screen";
 import { applyTeamInstructionChange } from "./tactics/instructionConflicts";
+import {
+  EMPTY_TACTICS_HISTORY,
+  peekRedoLabel,
+  peekUndoLabel,
+  popTacticsRedo,
+  popTacticsUndo,
+  pushTacticsHistory,
+  type TacticsHistoryState,
+} from "./tactics/tacticsHistory";
 import { usePrefs } from "../../ui/prefs";
 
 const BENCH_SIZE = 7;
@@ -73,7 +82,14 @@ export default function TacticsPanel({
   const [note, setNote] = useState<string | null>(null);
   const [competition, setCompetition] = useState<Id | undefined>(undefined);
   const [kit, setKit] = useState<KitView | null>(null);
+  const [history, setHistory] = useState<TacticsHistoryState>(EMPTY_TACTICS_HISTORY);
+  const instrBaseRef = useRef<Tactic | null>(null);
   const reloadView = () => api.tacticView(team).then(setView).catch((e) => setError(String(e)));
+
+  useEffect(() => {
+    setHistory(EMPTY_TACTICS_HISTORY);
+    instrBaseRef.current = null;
+  }, [team]);
 
   useEffect(() => {
     api.tacticView(team).then(setView).catch((e) => setError(String(e)));
@@ -114,14 +130,72 @@ export default function TacticsPanel({
       setPending(false);
     }
   }
-  const commit = (next: Tactic) => run(api.setTactic(next, team));
+  const commitWithLabel = (next: Tactic, label: string, baseOverride?: Tactic) => {
+    const prev = baseOverride ?? tactic;
+    setHistory((h) => pushTacticsHistory(h, prev, next, label));
+    return run(api.setTactic(next, team));
+  };
+  const commit = (next: Tactic) => {
+    const label =
+      next.formation !== tactic.formation
+        ? `Change formation to ${next.formation}`
+        : next.lineup.length > 0 && next.lineup.every((id) => id === null) && tactic.lineup.some((id) => id !== null)
+          ? "Clear XI"
+          : next.shape.length === 0 && tactic.shape.length > 0
+            ? "Reset shape"
+            : "Update tactic";
+    return commitWithLabel(next, label);
+  };
+
+  const handleUndo = () => {
+    instrBaseRef.current = null;
+    const res = popTacticsUndo(history, tactic);
+    if (!res) return;
+    setHistory(res.state);
+    setNote(`Undid: ${res.label}`);
+    void run(api.setTactic(res.nextTactic, team));
+  };
+
+  const handleRedo = () => {
+    instrBaseRef.current = null;
+    const res = popTacticsRedo(history, tactic);
+    if (!res) return;
+    setHistory(res.state);
+    setNote(`Redid: ${res.label}`);
+    void run(api.setTactic(res.nextTactic, team));
+  };
+
+  const loadSavedWithHistory = (name: string) => {
+    const prev = tactic;
+    setPending(true);
+    setError(null);
+    api
+      .savedTactic("load", name, team)
+      .then((nextView) => {
+        setHistory((h) => pushTacticsHistory(h, prev, nextView.tactic, `Load "${name}"`));
+        setView(nextView);
+      })
+      .catch((e) => setError(String(e)))
+      .finally(() => setPending(false));
+  };
 
   const setInstructions = (candidate: Instructions, now: boolean) => {
+    if (!now && instrBaseRef.current === null) {
+      instrBaseRef.current = tactic;
+    }
     const { next, cleared } = applyTeamInstructionChange(tactic.instructions, candidate);
     if (cleared.length > 0) setNote(`Replaced conflicting instruction: ${cleared.join(" & ")}.`);
     const t = { ...tactic, instructions: next, style: null };
     setView({ ...view, tactic: t });
-    if (now) commit(t);
+    if (now) {
+      const prev = instrBaseRef.current ?? tactic;
+      instrBaseRef.current = null;
+      const label =
+        prev.instructions.mentality !== next.mentality
+          ? `Mentality: ${mentalityName(next.mentality)}`
+          : "Update instructions";
+      void commitWithLabel(t, label, prev);
+    }
   };
 
   const unavailable = (p: SquadRow) => p.injury_days > 0 || p.suspended > 0;
@@ -133,7 +207,10 @@ export default function TacticsPanel({
     const j = id === null ? -1 : next.indexOf(id);
     if (j >= 0) next[j] = next[i];
     next[i] = id;
-    commit({ ...tactic, auto_select: false, lineup: next, bench: bench.filter((b) => b !== id) });
+    void commitWithLabel(
+      { ...tactic, auto_select: false, lineup: next, bench: bench.filter((b) => b !== id) },
+      id === null ? `Clear ${short(lineup[i])}` : `Pick ${short(id)}`,
+    );
   }
 
   function swapSlots(a: number, b: number) {
@@ -142,20 +219,23 @@ export default function TacticsPanel({
     const tmp = next[a];
     next[a] = next[b];
     next[b] = tmp;
-    commit({ ...tactic, auto_select: false, lineup: next, bench });
+    void commitWithLabel({ ...tactic, auto_select: false, lineup: next, bench }, `Swap ${short(lineup[a])} & ${short(lineup[b])}`);
   }
 
   function setBench(i: number, id: Id | null) {
     const next = [...bench];
     while (next.length < BENCH_SIZE) next.push(-1);
     next[i] = id ?? -1;
-    commit({ ...tactic, auto_select: false, lineup, bench: next.filter((b, k) => b >= 0 && next.indexOf(b) === k) });
+    void commitWithLabel(
+      { ...tactic, auto_select: false, lineup, bench: next.filter((b, k) => b >= 0 && next.indexOf(b) === k) },
+      "Update substitutes",
+    );
   }
 
   function setPlan(i: number, plan: SlotPlan) {
     const plans = view!.slots.map((_, k) => tactic.plans[k] ?? plan);
     plans[i] = plan;
-    commit({ ...tactic, plans, style: null });
+    void commitWithLabel({ ...tactic, plans, style: null }, "Update player role");
   }
 
   /** Compute updated tactic after dragging slot `i` to `(x, y)` in the given phase. */
@@ -248,7 +328,7 @@ export default function TacticsPanel({
   function moveSlotFor(targetPhase: Phase, i: number, x: number, y: number) {
     const { next, note: msg } = computeMovedTactic(targetPhase, i, x, y);
     if (msg) setNote(msg);
-    commit(next);
+    void commitWithLabel(next, "Move position");
   }
 
   /** Drop a squad player onto an empty pitch spot by moving the nearest vacant outfield slot there and assigning them. */
@@ -274,30 +354,36 @@ export default function TacticsPanel({
     if (prevIdx >= 0) nextLineup[prevIdx] = null;
     nextLineup[vacantIdx] = playerId;
     if (msg) setNote(msg);
-    commit({
-      ...next,
-      auto_select: false,
-      lineup: nextLineup,
-      bench: bench.filter((b) => b !== playerId),
-    });
+    void commitWithLabel(
+      {
+        ...next,
+        auto_select: false,
+        lineup: nextLineup,
+        bench: bench.filter((b) => b !== playerId),
+      },
+      `Assign ${short(playerId)}`,
+    );
   }
 
   function applyStyle(styleName: string) {
     const s = catalogue!.styles.find((x) => x.name === styleName);
     if (!s) return;
     const sameShape = s.tactic.formation === tactic.formation;
-    commit({
-      ...tactic,
-      formation: s.tactic.formation,
-      oop_formation: s.tactic.oop_formation,
-      shape: [],
-      oop_shape: [],
-      instructions: s.tactic.instructions,
-      plans: s.tactic.plans,
-      style: s.name,
-      lineup: sameShape ? tactic.lineup : [],
-      auto_select: sameShape ? tactic.auto_select : true,
-    });
+    void commitWithLabel(
+      {
+        ...tactic,
+        formation: s.tactic.formation,
+        oop_formation: s.tactic.oop_formation,
+        shape: [],
+        oop_shape: [],
+        instructions: s.tactic.instructions,
+        plans: s.tactic.plans,
+        style: s.name,
+        lineup: sameShape ? tactic.lineup : [],
+        auto_select: sameShape ? tactic.auto_select : true,
+      },
+      `Style: ${s.name}`,
+    );
   }
 
   const slots = view.slots;
@@ -481,10 +567,16 @@ export default function TacticsPanel({
             onAssignToEmptySpot={assignPlayerToEmptySpot}
             onSetBench={setBench}
             onSetPlan={setPlan}
-            onLoadSaved={(n) => run(api.savedTactic("load", n, team))}
+            onLoadSaved={loadSavedWithHistory}
             onSaveNamed={(n) => run(api.savedTactic("save", n, team))}
             onDeleteSaved={(n) => run(api.savedTactic("delete", n, team))}
             onOpenAnalysis={() => setTab("lab")}
+            canUndo={history.past.length > 0}
+            canRedo={history.future.length > 0}
+            undoLabel={peekUndoLabel(history)}
+            redoLabel={peekRedoLabel(history)}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
           />
         </>
       )}

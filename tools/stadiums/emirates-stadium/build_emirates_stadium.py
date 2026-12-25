@@ -1527,15 +1527,183 @@ def build_stadium(twilight: bool = False):
     print(f"[Emirates Stadium] Built {total_objs} meshes | {total_verts:,} verts | {total_polys:,} polys")
 
 
+def run_game_export(out_dir: str):
+    """Export pitch-stripped, merged, yaw-normalized fsw.stadium.v1 bundle for the game runtime."""
+    tools_root = os.path.dirname(BASE_DIR)
+    if tools_root not in sys.path:
+        sys.path.insert(0, tools_root)
+    from export_game_bundle import SeatCollector, export_game_bundle
+
+    seats = SeatCollector()
+    # Emirates away fans sit in SE lower quadrant (Clock End -Y to East +X: theta in [275 deg, 345 deg]), cup overflow in Clock End Upper
+    def away_se_lower(th: float, r: int, tier: int):
+        deg = math.degrees(th) % 360.0
+        return (275.0 <= deg <= 345.0, 250.0 <= deg < 275.0)
+
+    def away_se_upper(th: float, r: int, tier: int):
+        deg = math.degrees(th) % 360.0
+        return (False, 255.0 <= deg <= 350.0)
+
+    sec = 0
+    sec = seats.add_oval_tier(
+        rx_in=41.8, ry_in=60.5, rx_out=63.2, ry_out=81.8, p_in=3.5, p_out=3.0,
+        z_front=1.15, z_back_fn=lambda a: 10.6, tier=0, n_sections=16, section_base=sec,
+        oval_pt_fn=oval_pt, oval_normal_fn=oval_outward_normal,
+        row_pitch=0.98, seat_pitch=0.74, away_fn=away_se_lower,
+    )
+    sec = seats.add_oval_tier(
+        rx_in=60.4, ry_in=79.0, rx_out=71.8, ry_out=90.2, p_in=2.9, p_out=2.65,
+        z_front=12.6, z_back_fn=lambda a: 17.8, tier=1, n_sections=16, section_base=sec,
+        oval_pt_fn=oval_pt, oval_normal_fn=oval_outward_normal,
+        row_pitch=1.02, seat_pitch=0.78,
+    )
+    sec = seats.add_oval_tier(
+        rx_in=66.5, ry_in=85.0, rx_out=89.6, ry_out=108.0, p_in=2.7, p_out=2.25,
+        z_front=22.0, z_back_fn=upper_tier_top_z, tier=2, n_sections=16, section_base=sec,
+        oval_pt_fn=oval_pt, oval_normal_fn=oval_outward_normal,
+        row_pitch=1.05, seat_pitch=0.80, away_fn=away_se_upper,
+    )
+
+    # Replace rounded showcase LED ring with corner-flag-safe superellipse perimeter ring for game mode
+    old_led = bpy.data.objects.get("LED_Perimeter_Ring")
+    if old_led:
+        led_col = old_led.users_collection[0] if old_led.users_collection else bpy.context.scene.collection
+        bpy.data.objects.remove(old_led, do_unlink=True)
+        build_oval_ring_band(
+            "LED_Perimeter_Ring",
+            rx_in=38.8, ry_in=56.2,
+            rx_out=39.2, ry_out=56.6,
+            p_in=7.5, p_out=7.5,
+            z_bot_fn=lambda a: 0.0,
+            z_top_fn=lambda a: 1.05,
+            n_seg=72,
+            mat=MATS["LED_Perimeter"],
+            col=led_col,
+            u_repeat=12.0,
+            face_inward=True,
+        )
+
+    config = {
+        "slug": "emirates-stadium",
+        "version": "1.0.0",
+        "name": "Emirates Stadium",
+        "aliases": ["Ashburton Grove", "Arsenal Stadium"],
+        "source_ids": {"main_db": "stadium:emirates-stadium"},
+        "author": "Football Touchlines",
+        "license": "CC-BY-4.0",
+        "yaw_deg": 90.0,
+        "xy_scale": 1.07,
+        "pitch": {"length": 105.0, "width": 68.0, "clearance_x": 6.5, "clearance_z": 6.0},
+        "capacity": 60704,
+        "strip_patterns": [
+            "Pitch_Surface",
+            "Pitch_Perimeter_Track",
+            "*_Goal_*",
+            "CornerFlag_*",
+            "Dugout_*",
+            "London_Horizon_Ground",
+        ],
+        "ground_slabs_under_pitch": [],
+        "split_roof_meshes": [
+            "Roof_Inner_Polycarbonate",
+            "Roof_Metallic_TopDeck",
+            "Roof_Metallic_Soffit",
+            "Roof_Elliptical_EdgeTrim",
+            "Roof_White_SpaceTrusses",
+            "Roof_Floodlight_Ring",
+        ],
+        "split_roof_aspect": (62.0, 44.0),
+        "hook_renames": {
+            "Scoreboard_NW_LED": "Hook_Scoreboard_NW",
+            "Scoreboard_SE_LED": "Hook_Scoreboard_SE",
+            "LED_Perimeter_Ring": "Hook_LED_Ring",
+        },
+        "bucket_rules": [
+            ("ClockEnd_Arsenal_Clock", "Cutaway_Right_Roof"),
+            ("ClockEnd_Clock_Mount", "Cutaway_Right_Roof"),
+            ("Islington_Street_Base", "Site_Exterior_Context"),
+            ("Railway_*", "Site_Exterior_Context"),
+            ("Ken_Friar_Bridge_*", "Site_Exterior_Context"),
+            ("Danny_Fiszman_Bridge_*", "Site_Exterior_Context"),
+            ("Queensland_Tower*", "Site_Exterior_Context"),
+            ("East_Green_Embankment", "Site_Exterior_Context"),
+            ("Site_Tree_*", "Site_Exterior_Context"),
+            ("Podium_LampPosts", "Site_Exterior_Context"),
+            ("Podium_Cannon_*", "Site_Exterior_Context"),
+            ("Henry_Plinth", "Site_Exterior_Context"),
+            ("Statue_Thierry_Henry", "Site_Exterior_Context"),
+            ("Spirit_Of_Highbury_*", "Site_Exterior_Context"),
+        ],
+        "lod_low_drop_patterns": [
+            "Exterior_Glass_MullionsAndSlabs",
+            "Exterior_White_TripodPiers",
+            "Emirates_Elevated_Podium",
+            "Podium_Parapet_Rail",
+            "Arsenal_*",
+        ],
+        "scoreboards_meta": [
+            {"node": "Hook_Scoreboard_NW", "aspect": 2.0},
+            {"node": "Hook_Scoreboard_SE", "aspect": 2.0},
+        ],
+        "led_boards_meta": [
+            {"node": "Hook_LED_Ring", "repeat_x": 12.0},
+        ],
+        "emissive_night": [
+            {"material": "Floodlight_Emissive", "day": 0.12, "night": 4.5},
+            {"material": "Glass_Exec_Box", "day": 0.10, "night": 0.9},
+            {"material": "Club_Fascia_Lower", "day": 0.25, "night": 0.85},
+            {"material": "Club_Fascia_Upper", "day": 0.25, "night": 0.85},
+            {"material": "Arsenal_Red_Glow", "day": 0.20, "night": 1.4},
+        ],
+        "no_shadow_cast": [
+            "Roof_Polycarb",
+            "Glass_Exec_Box",
+            "Glass_Green_Concourse",
+            "Glass_Sky_Drum",
+            "Floodlight_Emissive",
+            "Site_Exterior_Context",
+        ],
+        "floodlights_blender": [
+            (-42.0, -36.0, 35.5),
+            (-42.0, 36.0, 35.5),
+            (42.0, -36.0, 35.5),
+            (42.0, 36.0, 35.5),
+        ],
+        "cameras": {
+            "stadium_pan": {
+                "orbit_radius": 152.0,
+                "height_y": 68.0,
+                "target_y": 14.0,
+                "start_angle_deg": 40.0,
+                "sweep_deg": 34.0,
+            },
+            "crowd_home": {"pos": [0.0, 2.8, -24.0], "aim": [0.0, 7.5, -52.0]},
+            "crowd_away": {"pos": [44.0, 2.8, -16.0], "aim": [64.0, 6.0, -36.0]},
+        },
+        "preview_source": os.path.join(RENDER_DIR, "01_aerial_hero_se.png"),
+    }
+    export_game_bundle(config, seats, out_dir)
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     do_render = "--render" in argv
     do_twilight = "--twilight" in argv
+    do_game_export = "--game-export" in argv
     samples = 36
     if "--samples" in argv:
         samples = int(argv[argv.index("--samples") + 1])
 
     build_stadium(twilight=False)
+
+    if do_game_export:
+        out_dir = (
+            argv[argv.index("--out") + 1]
+            if "--out" in argv
+            else os.path.abspath(os.path.join(BASE_DIR, "..", "..", "..", "assets", "stadiums", "emirates-stadium"))
+        )
+        run_game_export(out_dir)
+        return
 
     blend_path = os.path.join(BASE_DIR, "emirates_stadium.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)

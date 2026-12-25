@@ -154,6 +154,14 @@ pub struct PlayerRecord {
     /// The nation he was trained in between 15 and 21 (nation code).
     #[serde(default)]
     pub trained_in: Option<String>,
+    /// Seasons completed at each club between ages 15 and 21 (dynamic 3-year
+    /// club-trained homegrown accrual).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub club_training_seasons: std::collections::BTreeMap<Id, u8>,
+    /// Seasons completed at clubs in each nation between ages 15 and 21
+    /// (dynamic 3-year nation-trained homegrown accrual).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub nation_training_seasons: std::collections::BTreeMap<String, u8>,
     /// Senior international goals (`caps` holds the appearances).
     #[serde(default)]
     pub international_goals: u16,
@@ -360,6 +368,9 @@ pub struct StadiumRecord {
     /// Ids in outside databases, by source, for matching a newer pack.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub source_ids: std::collections::BTreeMap<String, String>,
+    /// Optional 3D stadium bundle slug (e.g. `"old-trafford"`) overriding automatic lookup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
     #[serde(default)]
     pub owner: Option<StadiumOwnerKind>,
     /// Seats; the rest of `capacity` is standing room.

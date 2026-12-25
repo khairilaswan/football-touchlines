@@ -37,6 +37,56 @@ impl Duty {
     }
 }
 
+/// Phase-specific in-possession duty: tunes attacking posture, forward runs,
+/// and rest-defence discipline without altering the out-of-possession shape.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum IpDuty {
+    Defend,
+    Support,
+    Attack,
+    Automatic,
+}
+
+impl IpDuty {
+    /// Resolves `Automatic` against Team Mentality (0..=100).
+    pub fn resolve(self, mentality: u8) -> IpDuty {
+        match self {
+            IpDuty::Automatic => {
+                if mentality < 40 {
+                    IpDuty::Defend
+                } else if mentality > 60 {
+                    IpDuty::Attack
+                } else {
+                    IpDuty::Support
+                }
+            }
+            other => other,
+        }
+    }
+
+    fn step(self) -> i8 {
+        match self {
+            IpDuty::Defend => 0,
+            IpDuty::Support | IpDuty::Automatic => 1,
+            IpDuty::Attack => 2,
+        }
+    }
+}
+
+/// Targeted out-of-possession duty for roles where defensive posture naturally
+/// splits inside the role (centre-backs: Defend / Stopper / Cover; sweeper
+/// keeper: Defend / Support / Attack).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum OopDuty {
+    Defend,
+    Stopper,
+    Cover,
+    Support,
+    Attack,
+}
+
 /// Which phase of play a role is for.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -167,6 +217,14 @@ pub struct RoleInfo {
     /// Built-in role tendencies per instruction key ("-1"/"0"/"1" or enum name)
     /// so the tactics UI can outline which option is the role's default.
     pub defaults: std::collections::BTreeMap<&'static str, String>,
+    /// Allowed in-possession duties for this role.
+    pub ip_duties: Vec<IpDuty>,
+    /// Default in-possession duty (neutral baseline for the role).
+    pub default_ip_duty: Option<IpDuty>,
+    /// Targeted out-of-possession duties (CBs and Sweeper Keeper only).
+    pub oop_duties: Vec<OopDuty>,
+    /// Default out-of-possession duty when `oop_duties` is non-empty.
+    pub default_oop_duty: Option<OopDuty>,
 }
 
 /// Which family of slot a position belongs to.
@@ -313,6 +371,87 @@ impl Role {
             || matches!((self, position), (Trequartista | Enganche, ST))
             || matches!((self, position), (Raumdeuter | WideTargetForward, ST))
             || matches!((self, position), (Fluidificante, LW | RW))
+    }
+
+    /// Curated in-possession duties available for this role.
+    pub fn allowed_ip_duties(self) -> Vec<IpDuty> {
+        use IpDuty::*;
+        use Role::*;
+        if !self.in_possession() {
+            return Vec::new();
+        }
+        match self {
+            Goalkeeper | NoNonsenseKeeper => vec![Defend],
+            PlaymakingKeeper => vec![Defend, Support],
+            CentreBack | NoNonsenseDefender | InsideFullBack | DroppingPivot => vec![Defend],
+            BallPlayingDefender | Libero | DefensiveMidfielder | DeepPlaymaker | BallWinner => vec![Defend, Support],
+            WideCentreBack | OverlappingCentreBack | PressingForward => vec![Defend, Support, Attack],
+            FullBack | WingBack | InvertedFullBack | CentralMidfielder => vec![Defend, Support, Attack, Automatic],
+            Regista | Carrilero | BoxToBox | Enganche | FalseNine => vec![Support],
+            SecondStriker | Roamer | Trequartista | Raumdeuter | AdvancedForward | Poacher | PontaDeLanca => vec![Attack],
+            _ => vec![Support, Attack],
+        }
+    }
+
+    /// Default in-possession duty matching this role's neutral baseline.
+    pub fn default_ip_duty(self) -> Option<IpDuty> {
+        use IpDuty::*;
+        use Role::*;
+        if !self.in_possession() {
+            return None;
+        }
+        let duty = match self {
+            Goalkeeper
+            | NoNonsenseKeeper
+            | PlaymakingKeeper
+            | CentreBack
+            | BallPlayingDefender
+            | NoNonsenseDefender
+            | WideCentreBack
+            | Libero
+            | InsideFullBack
+            | DefensiveMidfielder
+            | DeepPlaymaker
+            | BallWinner
+            | DroppingPivot => Defend,
+            OverlappingCentreBack
+            | AdvancedWingBack
+            | Fluidificante
+            | BoxMidfielder
+            | SecondStriker
+            | Roamer
+            | Trequartista
+            | InsideForward
+            | WideForward
+            | Raumdeuter
+            | Striker
+            | AdvancedForward
+            | Poacher
+            | ChannelForward
+            | PontaDeLanca => Attack,
+            _ => Support,
+        };
+        Some(duty)
+    }
+
+    /// Targeted out-of-possession duties (only where defensive posture splits
+    /// cleanly inside a single role: centre-backs and sweeper keepers).
+    pub fn allowed_oop_duties(self) -> Vec<OopDuty> {
+        use OopDuty::*;
+        match self {
+            Role::CentreBack | Role::Libero => vec![Defend, Stopper, Cover],
+            Role::SweeperKeeper => vec![Defend, Support, Attack],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Default out-of-possession duty when `allowed_oop_duties` is non-empty.
+    pub fn default_oop_duty(self) -> Option<OopDuty> {
+        match self {
+            Role::CentreBack | Role::Libero => Some(OopDuty::Defend),
+            Role::SweeperKeeper => Some(OopDuty::Support),
+            _ => None,
+        }
     }
 
     pub fn info(self) -> RoleInfo {
@@ -635,6 +774,10 @@ impl Role {
             movement: self.movement_text(),
             arrows: self.arrows(),
             defaults: self.instruction_defaults(),
+            ip_duties: self.allowed_ip_duties(),
+            default_ip_duty: self.default_ip_duty(),
+            oop_duties: self.allowed_oop_duties(),
+            default_oop_duty: self.default_oop_duty(),
         }
     }
 
@@ -1161,6 +1304,12 @@ pub struct SlotPlan {
     /// it works in both phases, else the position's standard role.
     #[serde(default)]
     pub oop_role: Option<Role>,
+    /// Phase-specific in-possession duty; `None` uses the role's default duty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip_duty: Option<IpDuty>,
+    /// Targeted out-of-possession duty (CBs and Sweeper Keeper); `None` uses default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oop_duty: Option<OopDuty>,
     /// Only in saves from before duties were dropped; folded into the roles.
     #[serde(default, skip_serializing)]
     pub duty: Option<Duty>,
@@ -1173,11 +1322,27 @@ pub struct SlotPlan {
 
 impl SlotPlan {
     pub fn default_for(position: Position) -> Self {
-        SlotPlan { role: default_role(position), oop_role: None, duty: None, instructions: PlayerInstructions::default(), custom: None }
+        SlotPlan {
+            role: default_role(position),
+            oop_role: None,
+            ip_duty: None,
+            oop_duty: None,
+            duty: None,
+            instructions: PlayerInstructions::default(),
+            custom: None,
+        }
     }
 
     pub fn new(role: Role, oop_role: Option<Role>) -> Self {
-        SlotPlan { role, oop_role, duty: None, instructions: PlayerInstructions::default(), custom: None }
+        SlotPlan {
+            role,
+            oop_role,
+            ip_duty: None,
+            oop_duty: None,
+            duty: None,
+            instructions: PlayerInstructions::default(),
+            custom: None,
+        }
     }
 
     /// The role played out of possession in a slot.
@@ -1187,6 +1352,23 @@ impl SlotPlan {
             None if self.role.out_of_possession() && self.role.fits(oop_position) => self.role,
             None => default_role(oop_position),
         }
+    }
+
+    /// Effective in-possession duty for this slot (resolving `Automatic` via mentality).
+    pub fn effective_ip_duty(&self, mentality: u8) -> Option<IpDuty> {
+        let allowed = self.role.allowed_ip_duties();
+        let chosen = self.ip_duty.filter(|d| allowed.contains(d)).or_else(|| self.role.default_ip_duty())?;
+        Some(chosen.resolve(mentality))
+    }
+
+    /// Effective out-of-possession duty for this slot when the OOP role supports duties.
+    pub fn effective_oop_duty(&self, oop_position: Position) -> Option<OopDuty> {
+        let oop = self.oop(oop_position);
+        let allowed = oop.allowed_oop_duties();
+        if allowed.is_empty() {
+            return None;
+        }
+        self.oop_duty.filter(|d| allowed.contains(d)).or_else(|| oop.default_oop_duty())
     }
 
     /// This plan if it suits the slot, else the nearest plan that does.
@@ -1210,6 +1392,17 @@ impl SlotPlan {
         if let Some(r) = plan.oop_role {
             if !r.fits(oop_position) || !r.out_of_possession() {
                 plan.oop_role = None;
+            }
+        }
+        if let Some(d) = plan.ip_duty {
+            if !plan.role.allowed_ip_duties().contains(&d) {
+                plan.ip_duty = None;
+            }
+        }
+        if let Some(d) = plan.oop_duty {
+            let oop = plan.oop(oop_position);
+            if !oop.allowed_oop_duties().contains(&d) {
+                plan.oop_duty = None;
             }
         }
         let pi = &mut plan.instructions;
@@ -1438,8 +1631,19 @@ impl Behaviour {
     /// The behaviour of a slot at `position` in possession and at
     /// `oop_position` out of possession.
     pub fn for_shape(position: Position, oop_position: Position, plan: &SlotPlan) -> Self {
+        Behaviour::for_shape_with_mentality(position, oop_position, plan, 50)
+    }
+
+    /// As [`for_shape`](Self::for_shape), resolving `IpDuty::Automatic` against
+    /// the team's mentality (0..=100).
+    pub fn for_shape_with_mentality(position: Position, oop_position: Position, plan: &SlotPlan, mentality: u8) -> Self {
         let mut b = Behaviour::neutral(position);
         in_possession(plan.role, &mut b);
+        if let Some(duty) = plan.ip_duty {
+            if plan.role.allowed_ip_duties().contains(&duty) {
+                apply_ip_duty(plan.role, duty.resolve(mentality), &mut b);
+            }
+        }
         if let Some(c) = plan.custom.as_ref().filter(|c| c.base == plan.role) {
             c.tweaks.apply(&mut b);
         }
@@ -1447,6 +1651,11 @@ impl Behaviour {
         out_of_possession(oop, &mut b);
         b.movement = plan.role.movement();
         b.def_movement = oop.def_movement();
+        if let Some(duty) = plan.oop_duty {
+            if oop.allowed_oop_duties().contains(&duty) {
+                apply_oop_duty(oop, duty, &mut b);
+            }
+        }
         b.apply(&plan.instructions);
         b
     }
@@ -1905,6 +2114,74 @@ fn out_of_possession(role: Role, b: &mut Behaviour) {
     }
 }
 
+/// Applies an explicit in-possession duty delta relative to the role's default
+/// duty. Selecting the role's default duty leaves `Behaviour` untouched.
+fn apply_ip_duty(role: Role, duty: IpDuty, b: &mut Behaviour) {
+    let Some(base) = role.default_ip_duty() else { return };
+    let delta = duty.step() - base.step();
+    if delta == 0 {
+        return;
+    }
+    let up = delta > 0;
+    let mag = delta.unsigned_abs() as f32;
+    if up {
+        b.advance += 0.04 * mag;
+        b.runs += 0.35 * mag;
+        b.risk *= 1.0 + 0.08 * mag;
+        b.shoot *= 1.0 + 0.07 * mag;
+        b.dribble *= 1.0 + 0.06 * mag;
+        if matches!(role.family(), 2 | 6) || matches!(role, Role::WideCentreBack | Role::OverlappingCentreBack) {
+            b.cross *= 1.0 + 0.08 * mag;
+            b.cross_from += 0.05 * mag;
+        }
+    } else {
+        b.advance -= 0.04 * mag;
+        b.runs = (b.runs - 0.35 * mag).max(0.0);
+        b.risk *= 1.0 - 0.08 * mag;
+        b.short *= 1.0 + 0.08 * mag;
+        if duty == IpDuty::Defend && matches!(role.family(), 1 | 2 | 3 | 4) {
+            b.stay_back = true;
+            b.max_x = b.max_x.min(if role.family() <= 2 { 0.52 } else { 0.62 });
+        }
+        if matches!(role.family(), 2) {
+            b.cross_from -= 0.06 * mag;
+        }
+        if role.family() == 7 {
+            b.hold_up = true;
+        }
+    }
+}
+
+/// Applies targeted out-of-possession duties (CB: Defend / Stopper / Cover;
+/// Sweeper Keeper: Defend / Support / Attack).
+fn apply_oop_duty(oop_role: Role, duty: OopDuty, b: &mut Behaviour) {
+    if Some(duty) == oop_role.default_oop_duty() {
+        return;
+    }
+    match (oop_role, duty) {
+        (Role::CentreBack | Role::Libero, OopDuty::Stopper) => {
+            b.defend_x += 0.03;
+            b.tackle *= 1.25;
+            b.mark_tight = true;
+            b.press += 0.15;
+        }
+        (Role::CentreBack | Role::Libero, OopDuty::Cover) => {
+            b.defend_x -= 0.035;
+            b.tackle *= 0.85;
+            b.def_movement = DefMovement::Sweep;
+        }
+        (Role::SweeperKeeper, OopDuty::Defend) => {
+            b.sweep = 0.3;
+        }
+        (Role::SweeperKeeper, OopDuty::Attack) => {
+            b.sweep = 0.85;
+            b.advance += 0.03;
+            b.risk *= 1.1;
+        }
+        _ => {}
+    }
+}
+
 /// Roles a player does not like to play, from personality and attributes:
 /// a player with flair and ambition hates being told to stand still and
 /// screen, a player who will not run hates the pressing and shuttling
@@ -2020,5 +2297,31 @@ mod tests {
         assert_eq!(alone.press, 0.0, "the default out-of-possession role is neutral");
         let bw = Behaviour::from_plan(CM, &SlotPlan::new(Role::BallWinner, None));
         assert!(bw.press > 0.0, "a role for both phases keeps its pressing");
+    }
+
+    #[test]
+    fn hybrid_ip_and_targeted_oop_duties() {
+        // General IP roles expose Defend / Support / Attack / Automatic.
+        assert_eq!(Role::FullBack.allowed_ip_duties(), vec![IpDuty::Defend, IpDuty::Support, IpDuty::Attack, IpDuty::Automatic]);
+        assert_eq!(Role::Poacher.allowed_ip_duties(), vec![IpDuty::Attack]);
+        // Only CB and SweeperKeeper expose targeted OOP duties.
+        assert_eq!(Role::CentreBack.allowed_oop_duties(), vec![OopDuty::Defend, OopDuty::Stopper, OopDuty::Cover]);
+        assert_eq!(Role::SweeperKeeper.allowed_oop_duties(), vec![OopDuty::Defend, OopDuty::Support, OopDuty::Attack]);
+        assert!(Role::WideWorker.allowed_oop_duties().is_empty());
+
+        let mut fb_atk = SlotPlan::new(Role::FullBack, None);
+        fb_atk.ip_duty = Some(IpDuty::Attack);
+        let mut fb_def = SlotPlan::new(Role::FullBack, None);
+        fb_def.ip_duty = Some(IpDuty::Defend);
+        let b_atk = Behaviour::from_plan(LB, &fb_atk);
+        let b_def = Behaviour::from_plan(LB, &fb_def);
+        assert!(b_atk.advance > b_def.advance && b_atk.runs > b_def.runs);
+        assert!(b_def.stay_back);
+
+        let mut cb_cover = SlotPlan::new(Role::CentreBack, None);
+        cb_cover.oop_duty = Some(OopDuty::Cover);
+        let b_cov = Behaviour::from_plan(CB, &cb_cover);
+        assert_eq!(b_cov.def_movement, DefMovement::Sweep);
+        assert!(b_cov.defend_x < 0.0);
     }
 }

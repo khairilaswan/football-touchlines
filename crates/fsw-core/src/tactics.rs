@@ -29,8 +29,8 @@ pub use custom::{CustomRole, CustomRun, RoleTweaks, RunWhen};
 pub use orders::PlayerOrder;
 pub use phases::{AttackPhase, PhasePlans, PhaseSetup};
 pub use roles::{
-    AttackSpace, Behaviour, CrossFrom, CrossTarget, DefMovement, DribbleDirection, Duty, Lean, MoveZone, Movement, Phase, PlayerInstructions, Role, RoleInfo,
-    SlotPlan,
+    AttackSpace, Behaviour, CrossFrom, CrossTarget, DefMovement, DribbleDirection, Duty, IpDuty, Lean, MoveZone, Movement, OopDuty, Phase, PlayerInstructions,
+    Role, RoleInfo, SlotPlan,
 };
 pub use setpieces::{Delivery, FreeKickChoice, Job, MarkJob, Marking, Routine, RoutineKind, SetPieceTakers, SetPieces, Task, ThrowStyle};
 pub use styles::{Preset, Style};
@@ -1138,6 +1138,18 @@ pub fn auto_select(formation: &str, squad: &[&Player], available: impl Fn(Id) ->
 
 /// As [`auto_select`] for any shape, solved globally via Hungarian matching.
 pub fn auto_select_slots(slots: &[Slot], squad: &[&Player], available: impl Fn(Id) -> bool, fitness: impl Fn(Id) -> f32) -> Selection {
+    auto_select_slots_with_bench(slots, squad, available, fitness, BENCH_SIZE())
+}
+
+/// As [`auto_select_slots`], with an explicit bench size cap (for competitions
+/// that specify `CompetitionRules::matchday_squad`).
+pub fn auto_select_slots_with_bench(
+    slots: &[Slot],
+    squad: &[&Player],
+    available: impl Fn(Id) -> bool,
+    fitness: impl Fn(Id) -> f32,
+    bench_size: usize,
+) -> Selection {
     let pool: Vec<&Player> = squad.iter().copied().filter(|p| available(p.id)).collect();
     let mut starters: Vec<Option<Id>> = vec![None; slots.len()];
     if pool.is_empty() || slots.is_empty() {
@@ -1181,10 +1193,12 @@ pub fn auto_select_slots(slots: &[Slot], squad: &[&Player], available: impl Fn(I
         .collect();
     rem.sort_by_key(|p| std::cmp::Reverse(p.ability));
     let mut bench: Vec<Id> = Vec::new();
-    if let Some(gk) = rem.iter().position(|p| p.position == GK) {
-        bench.push(rem.remove(gk).id);
+    if bench_size > 0 {
+        if let Some(gk) = rem.iter().position(|p| p.position == GK) {
+            bench.push(rem.remove(gk).id);
+        }
+        bench.extend(rem.iter().take(bench_size.saturating_sub(bench.len())).map(|p| p.id));
     }
-    bench.extend(rem.iter().take(BENCH_SIZE() - bench.len()).map(|p| p.id));
     Selection { starters, bench }
 }
 

@@ -440,12 +440,12 @@ fn briefing(world: &World, career: &Career) -> Vec<Block> {
                 cell(s.map(|s| s.apps.to_string()).unwrap_or_else(|| "0".into())),
                 cell(s.map(|s| s.goals.to_string()).unwrap_or_else(|| "0".into())),
                 cell(s.map(|s| s.assists.to_string()).unwrap_or_else(|| "0".into())),
-                cell(if sheets::available(career, p.id) { "Available" } else { "Out" }).tone(if sheets::available(career, p.id) { "" } else { "good" }),
+                cell(if sheets::available_for_senior(career, p) { "Available" } else { "Out" }).tone(if sheets::available_for_senior(career, p) { "" } else { "good" }),
             ])
         })
         .collect();
     out.push(table("Their best players", &["Player", "Pos", "Games", "Goals", "Assists", "Status"], danger, "No players known."));
-    let missing: Vec<String> = players.iter().filter(|p| !sheets::available(career, p.id)).take(8).map(|p| p.person.full_name()).collect();
+    let missing: Vec<String> = players.iter().filter(|p| !sheets::available_for_senior(career, p)).take(8).map(|p| p.person.full_name()).collect();
     out.push(note(if missing.is_empty() {
         "They have nobody injured or suspended.".to_string()
     } else {

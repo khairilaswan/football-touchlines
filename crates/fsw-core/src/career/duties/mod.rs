@@ -171,7 +171,7 @@ impl Duty {
             Duty::FacilityUpkeep => "Keep the facilities in repair",
             Duty::Community => "Run community and charity work",
             Duty::Media => "Run the club's media",
-            Duty::BoardReports => "Send monthly reports to the board",
+            Duty::BoardReports => "Monthly board report",
         }
     }
 
@@ -179,7 +179,7 @@ impl Duty {
         match self {
             Duty::TeamSelection => "Chooses the starting eleven and bench for each match from fitness and form, using your formation and roles.",
             Duty::Training => "Plans the weekly first-team training schedule, session intensity, and matchday microcycle and recovery rules around fixtures: fitness in preseason, recovery in busy weeks, shape work after a change of formation.",
-            Duty::Scouting => "Gives every idle scout an assignment aimed at the squad's weakest position, within the transfer budget.",
+            Duty::Scouting => "Gives every idle scout an assignment aimed at the squad's weakest position (within the transfer budget and scouting philosophy) and shortlists top finds at the weekly meeting.",
             Duty::IncomingBids => {
                 "Accepts, rejects or counters bids from other clubs by your guardrails. Key players can be kept off the table."
             }
@@ -442,7 +442,9 @@ pub struct Guardrails {
     /// The buy-back price, in percent of the fee.
     pub buy_back_pct: u16,
     /// Least share of the wage a club borrowing one of our players pays.
-    pub loan_wage_pct: u8,
+    /// `None` lets staff choose automatically by player profile and club finances.
+    #[serde(default)]
+    pub loan_wage_pct: Option<u8>,
     /// Let clubs borrowing our players have an option to buy.
     pub loan_option: bool,
 }
@@ -460,7 +462,7 @@ impl Default for Guardrails {
             sell_on_pct: 15,
             buy_back_age: 21,
             buy_back_pct: 175,
-            loan_wage_pct: 50,
+            loan_wage_pct: None,
             loan_option: false,
         }
     }
@@ -581,6 +583,10 @@ pub enum Action {
     Register {
         player_id: Id,
         on: bool,
+    },
+    SwapRegistration {
+        register: Id,
+        drop: Option<Id>,
     },
     Camp {
         option: usize,
@@ -848,6 +854,21 @@ pub fn ensure(world: &World, career: &mut Career) {
             career.duties.assigned.get_mut(&Duty::TeamSelection).unwrap().holder = holder;
         }
     }
+    // Legacy save migration: fold the old `scouting.delegate` flag into
+    // `Duty::Scouting` as the single source of truth, then clear the old flag.
+    if career.scouting.delegate {
+        if sets(career, Duty::Scouting) && !delegated(career, Duty::Scouting) {
+            if let Some(picked) = best_scouting_holder(world, career) {
+                let entry = career.duties.assigned.entry(Duty::Scouting).or_insert(Assignment {
+                    holder: picked,
+                    mode: Mode::Tell,
+                    limits: Default::default(),
+                });
+                entry.holder = picked;
+            }
+        }
+        career.scouting.delegate = false;
+    }
 }
 
 pub fn holder(career: &Career, duty: Duty) -> Holder {
@@ -858,6 +879,56 @@ pub fn holder(career: &Career, duty: Duty) -> Holder {
 /// player, and not by another seat).
 pub fn delegated(career: &Career, duty: Duty) -> bool {
     sets(career, duty) && holder(career, duty) != Holder::Me
+}
+
+fn best_scouting_holder(world: &World, career: &Career) -> Option<Holder> {
+    let eligible = candidates(world, career, Duty::Scouting);
+    if let Some((id, _)) = super::scouting::head(world, career) {
+        let preferred = Holder::Staff { id };
+        if eligible.contains(&preferred) {
+            return Some(preferred);
+        }
+    }
+    let mut best_staff: Option<(u8, Holder)> = None;
+    for h in eligible {
+        if let Holder::Staff { .. } = h {
+            let score = competence(world, career, Duty::Scouting, h).unwrap_or(1);
+            if best_staff.map(|(s, _)| score > s).unwrap_or(true) {
+                best_staff = Some((score, h));
+            }
+        }
+    }
+    best_staff.map(|(_, h)| h)
+}
+
+/// Toggles delegation of `Duty::Scouting` between the user and the head of
+/// recruitment (or best eligible staff member).
+pub fn set_scouting_delegate(world: &World, career: &mut Career, on: bool) -> Result<(), String> {
+    ensure(world, career);
+    if !sets(career, Duty::Scouting) {
+        return Err("Your role does not control scouting responsibilities.".into());
+    }
+    career.scouting.delegate = false;
+    if on {
+        let Some(picked) = best_scouting_holder(world, career) else {
+            return Err("No eligible scouting staff available to take over scouting.".into());
+        };
+        let entry = career.duties.assigned.entry(Duty::Scouting).or_insert(Assignment {
+            holder: picked,
+            mode: Mode::Tell,
+            limits: Default::default(),
+        });
+        entry.holder = picked;
+        entry.mode = Mode::Tell;
+    } else {
+        let entry = career.duties.assigned.entry(Duty::Scouting).or_insert(Assignment {
+            holder: Holder::Me,
+            mode: Mode::default(),
+            limits: Default::default(),
+        });
+        entry.holder = Holder::Me;
+    }
+    Ok(())
 }
 
 /// Returns whether mentoring is currently delegated to staff and the assigned staff label.
@@ -940,15 +1011,15 @@ fn skill(s: &Staff, duty: Duty) -> u8 {
         Duty::Rotation => avg(&[or(a.sports_science, a.fitness), a.fitness, a.judging_ability]),
         Duty::Goalkeeper => avg(&[or(a.gk_shot_stopping, a.coaching), or(a.gk_handling, a.coaching), a.judging_ability]),
         Duty::MatchSubs => avg(&[a.tactical, a.judging_ability, or(a.fitness, a.tactical)]),
-        Duty::Shouts | Duty::TeamTalks => avg(&[a.man_management, a.motivation, s.personality.temperament]),
+        Duty::Shouts | Duty::TeamTalks => avg(&[a.man_management, a.motivation, or(a.authority, a.man_management), s.personality.temperament]),
         Duty::PressConferences => avg(&[a.man_management, s.personality.temperament, s.personality.professionalism]),
         Duty::MatchReview => avg(&[or(a.analysing_data, a.tactical), a.tactical, a.judging_ability]),
         Duty::IndividualTraining => avg(&[a.coaching, a.judging_ability, a.tactical]),
         Duty::Mentoring => avg(&[a.man_management, a.youth_development, a.judging_potential]),
         Duty::ReturnFromInjury => avg(&[a.medical, or(a.sports_science, a.fitness), a.fitness]),
         Duty::Welfare => avg(&[a.man_management, a.man_management, s.personality.adaptability]),
-        Duty::Discipline => avg(&[a.discipline, a.man_management, s.personality.temperament]),
-        Duty::Captain | Duty::TeamBonding => avg(&[a.man_management, a.motivation, s.personality.adaptability]),
+        Duty::Discipline => avg(&[a.discipline, or(a.authority, a.discipline), a.man_management, s.personality.temperament]),
+        Duty::Captain | Duty::TeamBonding => avg(&[a.man_management, or(a.authority, a.man_management), a.motivation, s.personality.adaptability]),
         Duty::Promises => avg(&[a.man_management, s.personality.professionalism, a.judging_ability]),
         Duty::TransferBids => avg(&[a.judging_ability, a.judging_potential, neg]),
         Duty::SquadPlan => avg(&[a.judging_ability, a.judging_potential, a.tactical]),
@@ -1096,14 +1167,18 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
             limits.opts.retain(|k, _| specs.iter().any(|o| o.key == k));
             for o in &specs {
                 if let Some(v) = limits.opts.get_mut(o.key) {
-                    *v = (*v).clamp(o.min, o.max);
+                    if o.supports_auto && *v < 0 {
+                        *v = profile::AUTO;
+                    } else {
+                        *v = (*v).clamp(o.min, o.max);
+                    }
                 }
             }
             career.duties.assigned.get_mut(&duty).unwrap().limits = limits;
             matchday::sync_settings(world, career);
             Ok("Limits saved.".into())
         }
-        Change::Rules { rules } => {
+        Change::Rules { mut rules } => {
             if !(career.seat.trades()) {
                 return Err("the guardrails cover contracts, bids and scouting, which the manager or director runs".into());
             }
@@ -1116,6 +1191,7 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
             if rules.renew_max_rise > 200 || rules.bid_accept < 50 {
                 return Err("those limits are out of range".into());
             }
+            rules.loan_wage_pct = rules.loan_wage_pct.map(|p| p.min(100));
             career.duties.rules = rules;
             Ok("Guardrails saved.".into())
         }
@@ -1311,6 +1387,7 @@ fn run(world: &mut World, career: &mut Career, action: &Action) -> Result<String
         Action::Recall { player_id } => super::extra::loans::recall(world, career, *player_id),
         Action::Need { position, max_age, max_fee } => super::extra::deals::add_need(career, *position, *max_age, *max_fee),
         Action::Register { player_id, on } => super::extra::registration::set(world, career, *player_id, *on),
+        Action::SwapRegistration { register, drop } => super::extra::registration::swap(world, career, *register, *drop),
         Action::Camp { option } => super::extra::preseason::book_camp(world, career, *option),
         Action::Repair { facility, .. } => {
             super::facilities::apply(world, career, super::facilities::Change::Act { facility: *facility, action: super::facilities::Action::Repair })
@@ -1496,6 +1573,11 @@ pub(crate) fn daily(world: &mut World, career: &mut Career) {
                     | Action::Grievance { player_id }
                     | Action::List { player_id }
                     | Action::Register { player_id, .. } => !world.player(*player_id).is_some_and(|p| p.club_id == Some(career.club_id)),
+                    Action::SwapRegistration { register, drop } => {
+                        !world.player(*register).is_some_and(|p| p.club_id == Some(career.club_id))
+                            || drop.is_some_and(|d| !world.player(d).is_some_and(|p| p.club_id == Some(career.club_id)))
+                            || super::extra::registration::eligible(career, *register)
+                    }
                     Action::Bid { player_id, .. } => world.player(*player_id).is_some_and(|p| p.club_id == Some(career.club_id)),
                     _ => false,
                 }
@@ -1600,11 +1682,12 @@ fn bids(world: &mut World, career: &mut Career) {
                 continue;
             }
             let loan_listed = career.market.loan_listed.contains(&p.id);
-            let min_pct = if loan_listed { 50 } else { 75 };
+            let min_pct = squad::effective_loan_wage_pct(world, career, Some(&p), loan_listed, true);
+            let mode_note = if r.loan_wage_pct.is_none() { " auto" } else { "" };
             let (answer, why) = if pct >= min_pct {
-                (Answer::Accept, format!("they cover {pct}% of his wages (meeting our {min_pct}% threshold)"))
+                (Answer::Accept, format!("they cover {pct}% of his wages (meeting our {min_pct}%{mode_note} threshold)"))
             } else {
-                (Answer::Reject, format!("they only cover {pct}% of his wages (below our {min_pct}% threshold)"))
+                (Answer::Reject, format!("they only cover {pct}% of his wages (below our {min_pct}%{mode_note} threshold)"))
             };
             let verb = if answer == Answer::Accept { "Accept" } else { "Reject" };
             let title = format!("{verb} {buyer}'s {offer_desc} for {}", d.player_name);
@@ -1793,7 +1876,9 @@ fn renewals(world: &mut World, career: &mut Career) {
             market::money(current),
             market::money(cost)
         );
-        act(world, career, Duty::Renewals, title, detail, Action::Renew { player_id: id, terms, package: Some(pkg) });
+        let wage_weekly = terms.wage_weekly;
+        let job = Job::new(Duty::Renewals, title, detail, Action::Renew { player_id: id, terms, package: Some(pkg) }).cost(wage_weekly);
+        act_job(world, career, job);
     }
 }
 
@@ -1801,23 +1886,24 @@ fn scouting(world: &mut World, career: &mut Career) {
     let club = career.club_id;
     let busy: Vec<Id> = career.recruit.assignments.iter().map(|a| a.scout_id).collect();
     let idle: Vec<(Id, String)> =
-        world.club_staff(club).filter(|s| s.role.base() == StaffRole::Scout && !busy.contains(&s.id)).map(|s| (s.id, s.person.full_name())).collect();
+        world.club_staff(club).filter(|s| super::scouting::people::is_scout(s) && !busy.contains(&s.id)).map(|s| (s.id, s.person.full_name())).collect();
     if idle.is_empty() {
         return;
     }
     let position = market::squad_need(world, club);
     let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0);
     let comp = world.club(club).map(|c| c.competition_id);
-    let target = career.duties.rules.scout_target;
+    let youth = career.scouting.philosophy == super::scouting::Philosophy::Youth;
+    let target = if youth { super::recruit::Target::Prospect } else { career.duties.rules.scout_target };
     let who = holder_name(world, career, holder(career, Duty::Scouting));
     for (i, (scout, name)) in idle.into_iter().enumerate() {
         let focus = match (i, comp) {
-            (0, Some(id)) => Focus::Competition { id },
+            (0, Some(id)) if !youth => Focus::Competition { id },
+            (0, _) | (2, _) => Focus::Youth,
             (1, _) => Focus::FreeAgents,
-            (2, _) => Focus::Youth,
             _ => Focus::Everywhere,
         };
-        let brief = Brief { position, min_age: None, max_age: None, max_value: (budget > 0).then_some(budget), max_wage: None, target };
+        let brief = Brief { position, min_age: None, max_age: youth.then_some(21), max_value: (budget > 0).then_some(budget), max_wage: None, target };
         let pos = position.map(|p| format!("someone to play {}", super::training::pos_name(p))).unwrap_or_else(|| "players in any position".into());
         let where_ = match &focus {
             Focus::Competition { id } => world.competition(*id).map(|c| c.name.clone()).unwrap_or_default(),
@@ -2170,12 +2256,14 @@ fn hiring(world: &mut World, career: &mut Career) {
     let club = career.club_id;
     let Some(rep) = world.club(club).map(|c| c.reputation) else { return };
     let room = market::wage_room(world, club);
+    let cap = profile::spend(world, career, Duty::StaffHiring);
     let me = match career.seat.person {
         Some(super::roles::PersonSeat::Staff { id, .. }) => Some(id),
         _ => None,
     };
+    let mut over_limit_fallback: Option<(StaffRole, usize, usize, Id, String, u8, i64)> = None;
     for (role, want) in crate::worldgen::staff_plan(world, club) {
-        if role == StaffRole::Manager || want == 0 {
+        if role == StaffRole::Manager || !role.is_backroom() || want == 0 {
             continue;
         }
         let have = world.club_staff(club).filter(|s| s.role == role).count();
@@ -2188,24 +2276,53 @@ fn hiring(world: &mut World, career: &mut Career) {
         {
             continue;
         }
-        let pick = world
+        let badge_counts = super::extra::staffroom::is_coaching_role(role);
+        let score = |s: &Staff| {
+            let rating = u16::from(recruit::role_rating(role, &s.attributes));
+            let badge_edge = if badge_counts { u16::from(s.profile.badge.level()) * 2 } else { 0 };
+            (rating + badge_edge, std::cmp::Reverse(s.id))
+        };
+        let eligible: Vec<(&Staff, i64)> = world
             .staff
             .iter()
             .filter(|s| s.club_id.is_none() && s.role == role && Some(s.id) != me && i32::from(s.reputation) <= i32::from(rep) + 25)
             .map(|s| (s, recruit::staff_demand(world, club, s)))
             .filter(|(_, wage)| *wage <= room)
-            .max_by_key(|(s, _)| (recruit::role_rating(role, &s.attributes), std::cmp::Reverse(s.id)))
+            .collect();
+        // Prefer the best candidate within the user's weekly wage cap before escalating an over-limit proposal.
+        let within_cap = eligible
+            .iter()
+            .copied()
+            .filter(|(_, wage)| cap.is_none_or(|limit| *wage <= limit))
+            .max_by_key(|(s, _)| score(s))
             .map(|(s, wage)| (s.id, s.person.full_name(), recruit::role_rating(role, &s.attributes), wage));
-        let Some((id, name, rating, wage)) = pick else { continue };
-        let job = role.title().to_lowercase();
-        let title = format!("Hire {name} as {job}");
+        if let Some((id, name, rating, wage)) = within_cap {
+            let job_name = role.title().to_lowercase();
+            let title = format!("Hire {name} as {job_name}");
+            let detail = format!(
+                "We have {have} {job_name} where a club like ours keeps {want}. {name} is the best one free (rating {rating}) and would join for {} a week on a two-year deal.",
+                market::money(wage)
+            );
+            let job = Job::new(Duty::StaffHiring, title, detail, Action::HireStaff { staff_id: id, wage, years: 2 }).cost(wage);
+            act_job(world, career, job);
+            // One appointment a week is plenty.
+            return;
+        }
+        if over_limit_fallback.is_none() {
+            if let Some((s, wage)) = eligible.into_iter().max_by_key(|(s, _)| score(s)) {
+                over_limit_fallback = Some((role, have, want, s.id, s.person.full_name(), recruit::role_rating(role, &s.attributes), wage));
+            }
+        }
+    }
+    if let Some((role, have, want, id, name, rating, wage)) = over_limit_fallback {
+        let job_name = role.title().to_lowercase();
+        let title = format!("Hire {name} as {job_name}");
         let detail = format!(
-            "We have {have} {job} where a club like ours keeps {want}. {name} is the best one free (rating {rating}) and would join for {} a week on a two-year deal.",
+            "We have {have} {job_name} where a club like ours keeps {want}. {name} is the best one free (rating {rating}) and would join for {} a week on a two-year deal.",
             market::money(wage)
         );
-        act(world, career, Duty::StaffHiring, title, detail, Action::HireStaff { staff_id: id, wage, years: 2 });
-        // One appointment a week is plenty.
-        break;
+        let job = Job::new(Duty::StaffHiring, title, detail, Action::HireStaff { staff_id: id, wage, years: 2 }).cost(wage);
+        act_job(world, career, job);
     }
 }
 

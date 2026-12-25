@@ -81,6 +81,9 @@ pub struct Limits {
     pub opts: BTreeMap<String, i64>,
 }
 
+/// Sentinel value for duty options running in automatic mode.
+pub const AUTO: i64 = -1;
+
 /// A setting of one duty, shown in its profile.
 #[derive(Debug, Clone, Serialize)]
 pub struct Opt {
@@ -96,18 +99,89 @@ pub struct Opt {
     pub toggle: bool,
     /// Names for each value from `min`, when the setting is a choice.
     pub choices: &'static [&'static str],
+    /// Whether the setting can run in Auto mode (`AUTO`, i.e. `-1`).
+    pub supports_auto: bool,
+    /// Value pre-filled when switching from Auto to Custom.
+    pub custom_default: i64,
+    /// Explanation shown when Auto mode is selected.
+    pub auto_help: &'static str,
 }
 
 const fn num(key: &'static str, label: &'static str, help: &'static str, min: i64, max: i64, default: i64, unit: &'static str) -> Opt {
-    Opt { key, label, help, min, max, default, unit, toggle: false, choices: &[] }
+    Opt {
+        key,
+        label,
+        help,
+        min,
+        max,
+        default,
+        unit,
+        toggle: false,
+        choices: &[],
+        supports_auto: false,
+        custom_default: default,
+        auto_help: "",
+    }
+}
+
+const fn num_auto(
+    key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    auto_help: &'static str,
+    min: i64,
+    max: i64,
+    custom_default: i64,
+    unit: &'static str,
+) -> Opt {
+    Opt {
+        key,
+        label,
+        help,
+        min,
+        max,
+        default: AUTO,
+        unit,
+        toggle: false,
+        choices: &[],
+        supports_auto: true,
+        custom_default,
+        auto_help,
+    }
 }
 
 const fn toggle(key: &'static str, label: &'static str, help: &'static str, on: bool) -> Opt {
-    Opt { key, label, help, min: 0, max: 1, default: on as i64, unit: "", toggle: true, choices: &[] }
+    Opt {
+        key,
+        label,
+        help,
+        min: 0,
+        max: 1,
+        default: on as i64,
+        unit: "",
+        toggle: true,
+        choices: &[],
+        supports_auto: false,
+        custom_default: on as i64,
+        auto_help: "",
+    }
 }
 
 const fn choice(key: &'static str, label: &'static str, help: &'static str, default: i64, choices: &'static [&'static str]) -> Opt {
-    Opt { key, label, help, min: 0, max: choices.len() as i64 - 1, default, unit: "", toggle: false, choices }
+    Opt {
+        key,
+        label,
+        help,
+        min: 0,
+        max: choices.len() as i64 - 1,
+        default,
+        unit: "",
+        toggle: false,
+        choices,
+        supports_auto: false,
+        custom_default: default,
+        auto_help: "",
+    }
 }
 
 /// The settings each duty has.
@@ -166,10 +240,11 @@ pub fn options(duty: Duty) -> Vec<Opt> {
             false,
         )],
         Duty::YouthPromotion => vec![num("quota", "Promotions a season", "Most academy players moved up to the senior squad each season.", 0, 8, 3, "players")],
-        Duty::LoanListing => vec![num(
+        Duty::LoanListing => vec![num_auto(
             "recall_below",
             "Recall loanees playing under",
-            "A player out on loan who plays less than this share of his club's minutes is brought back.",
+            "A player out on loan who plays less than this share of his club's games is brought back.",
+            "Auto sets the playing-time floor per loanee from his age, potential and the loan club's level.",
             0,
             60,
             25,
@@ -304,6 +379,7 @@ pub fn opt(career: &Career, duty: Duty, key: &str) -> i64 {
     let default = spec.as_ref().map(|o| o.default).unwrap_or(0);
     let v = career.duties.assigned.get(&duty).and_then(|a| a.limits.opts.get(key)).copied().unwrap_or(default);
     match spec {
+        Some(o) if o.supports_auto && v < 0 => AUTO,
         Some(o) => v.clamp(o.min, o.max),
         None => v,
     }

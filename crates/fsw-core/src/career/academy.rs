@@ -669,12 +669,19 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
         }
         // The schools network adds youngsters to the career club's intake.
         let (extra, school_lift) = if club == user { super::scouting::network::school_bonus(career) } else { (0, 0) };
+        let school_positions = if club == user { super::scouting::work::due_school_positions(career, year) } else { Vec::new() };
         let count = (count + extra).clamp(2, 8);
         let mut ids = Vec::new();
         let first_new = next_id;
         let mut intake_gks = 0usize;
-        for _ in 0..count {
-            let pos = if intake_gks >= 1 { random_outfield_position(&mut rng) } else { random_position(&mut rng) };
+        for slot in 0..count as usize {
+            let pos = if let Some(&school_pos) = school_positions.get(slot) {
+                school_pos
+            } else if intake_gks >= 1 {
+                random_outfield_position(&mut rng)
+            } else {
+                random_position(&mut rng)
+            };
             if pos == Position::GK {
                 intake_gks += 1;
             }
@@ -690,6 +697,7 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
             world.players.push(p);
             next_id += 1;
         }
+        let domestic_ids = ids.clone();
         // Named like the club's nation when it has a name pool (satellite
         // prospects below keep their own nation's names).
         crate::tidy::localise_new_people(world, first_new, Id::MAX);
@@ -727,7 +735,7 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
             }
         }
         if club == user {
-            super::scouting::work::intake_names(world, career, year, &ids);
+            super::scouting::work::intake_names(world, career, year, &domestic_ids, club_rep);
             mine = ids;
         }
     }
@@ -1031,7 +1039,7 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
 /// and triggers morale / trust / initiative reactions when a senior regular is
 /// demoted.
 pub fn move_player_squad(world: &mut World, career: &mut Career, player_id: Id, target: SquadRole) -> Result<String, String> {
-    if !career.seat.manager && !career.seat.trades() {
+    if (!career.seat.manager && !career.seat.trades()) || career.sacked {
         return Err("Only the manager or director can move players between squads.".into());
     }
     let club = career.club_id;
@@ -1060,6 +1068,25 @@ pub fn move_player_squad(world: &mut World, career: &mut Career, player_id: Id, 
     let ability = world.players[idx].ability;
     world.players[idx].squad = target;
     career.academy.with_first_team.remove(&player_id);
+
+    // Keep squad registration consistent:
+    // - Demoting out of Senior clears stale left_out membership (over-21 Reserve/Youth players
+    //   remain ineligible for senior matches via `registration::senior_match_eligible`).
+    // - Promoting an over-21 player into Senior while registration is closed (or when adding
+    //   them would breach the club's quota) places them in `left_out` instead of letting
+    //   them sneak onto the registered list or auto-dropping a registered senior.
+    let mut left_unregistered = false;
+    if prev == SquadRole::Senior && target != SquadRole::Senior {
+        career.extra.registration.left_out.remove(&player_id);
+        career.extra.registration.ai_left_out.remove(&player_id);
+    } else if prev != SquadRole::Senior && target == SquadRole::Senior {
+        if crate::career::extra::registration::needs_place_for_season(&world.players[idx], career.season.year) {
+            if !crate::career::extra::registration::open(career) || crate::career::extra::registration::problem(world, career).is_some() {
+                career.extra.registration.left_out.insert(player_id);
+                left_unregistered = true;
+            }
+        }
+    }
 
     // Clear the player from any stale lineup/bench on the tactic of the squad they are leaving.
     let strip_from = |t: &mut crate::tactics::Tactic| {
@@ -1106,7 +1133,11 @@ pub fn move_player_squad(world: &mut World, career: &mut Career, player_id: Id, 
             6,
         );
         note(career, format!("{name} was moved up to the {label}."));
-        Ok(format!("{name} moved to the {label}. He is delighted with the call-up."))
+        if left_unregistered {
+            Ok(format!("{name} moved to the {label} (unregistered until a squad place is open)."))
+        } else {
+            Ok(format!("{name} moved to the {label}. He is delighted with the call-up."))
+        }
     } else if prev == SquadRole::Senior && (ability >= 62 || age >= 21) {
         let drop = if target == SquadRole::Youth { -14 } else { -10 };
         career.talk.shift_mood(player_id, drop);

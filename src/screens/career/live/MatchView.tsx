@@ -90,6 +90,7 @@ export function useMatchView(
   const [managerZone, setManagerZone] = useState<ManagerZoneStatus | null>(null);
   const [ballDistance, setBallDistance] = useState<number>(0);
   const [shoutToast, setShoutToast] = useState<{ title: string; text: string } | null>(null);
+  const [showControlsHelp, setShowControlsHelp] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<Awaited<ReturnType<typeof createStadium>> | null>(null);
   const controlRef = useRef(createCameraControlInput());
@@ -168,6 +169,7 @@ export function useMatchView(
     ctrl.isLooking = false;
     ctrl.binoculars = false;
     setBinoculars(false);
+    setShowControlsHelp(false);
     if (mode !== "managerPov") {
       setActiveNpc(null);
       setFocusedNpc(null);
@@ -777,38 +779,51 @@ export function useMatchView(
           : "is-ok";
 
   const showReturnHud = returnToManager && mode !== "managerPov";
+  const isManagerHud = interactiveKind === "manager";
   const camHud =
     enabled && stadium && (interactiveKind || mode === "dugoutSeat" || showReturnHud) ? (
-      <div className="match-cam-hud" role="region" aria-label="Interactive camera controls">
-        <span className="match-cam-hud-label">
-          {interactiveKind === "player" ? `Player POV · ${povTargetLabel}` : descriptor?.label.replace(/^3D · /, "")}
-        </span>
-        {interactiveKind === "manager" && managerZone && (
-          <span className={`mgr-zone-pill ${zonePillClass}`} role="status">
-            {managerZone.label}
+      <div className="match-cam-hud" data-testid="match-cam-hud" role="region" aria-label="Interactive camera controls">
+        <div className="match-cam-hud-zone">
+          <span className="match-cam-hud-label">
+            {interactiveKind === "player" ? `Player POV · ${povTargetLabel}` : descriptor?.label.replace(/^3D · /, "")}
           </span>
-        )}
-        <span className="match-cam-hud-hint">
-          {mode === "dugoutSeat"
-            ? "Seated in the technical area"
-            : showReturnHud
-              ? "Viewing dugout feed"
-              : descriptor?.hint}
-        </span>
-        <div className="match-cam-hud-actions">
-          {(mode === "dugoutSeat" || showReturnHud) && (
-            <button
-              type="button"
-              className="match-cam-btn is-active"
-              onClick={() => {
-                setReturnToManager(false);
-                setMode("managerPov");
-              }}
-            >
-              {mode === "dugoutSeat" ? "Stand up (Manager POV)" : "Return to Manager POV"}
-            </button>
+          {isManagerHud && managerZone && (
+            <span className={`mgr-zone-pill ${zonePillClass}`} role="status">
+              {managerZone.label}
+            </span>
           )}
-          {interactiveKind === "manager" && managerInteraction && !managerInteraction.disabled && (
+          {!isManagerHud && (
+            <span className="match-cam-hud-hint">
+              {mode === "dugoutSeat"
+                ? "Seated in the technical area"
+                : showReturnHud
+                  ? "Viewing dugout feed"
+                  : descriptor?.hint}
+            </span>
+          )}
+        </div>
+
+        {(mode === "dugoutSeat" || showReturnHud) && (
+          <>
+            <span className="match-cam-hud-sep" aria-hidden="true" />
+            <div className="match-cam-hud-actions">
+              <button
+                type="button"
+                className="match-cam-btn is-active"
+                onClick={() => {
+                  setReturnToManager(false);
+                  setMode("managerPov");
+                }}
+              >
+                {mode === "dugoutSeat" ? "Stand up (Manager POV)" : "Return to Manager POV"}
+              </button>
+            </div>
+          </>
+        )}
+
+        {isManagerHud && managerInteraction && !managerInteraction.disabled && (
+          <>
+            <span className="match-cam-hud-sep" aria-hidden="true" />
             <span className="mgr-quick-shouts" role="group" aria-label="Quick touchline shouts">
               {MANAGER_QUICK_SHOUTS.map((q) => (
                 <button
@@ -818,53 +833,89 @@ export function useMatchView(
                   title={`Quick touchline shout (${q.num}): ${q.label}`}
                   onClick={() => void triggerQuickShout(q.shout, q.label)}
                 >
-                  {q.num} {q.label}
+                  <span className="mgr-keycap" aria-hidden="true">{q.num}</span>
+                  <span>{q.label}</span>
                 </button>
               ))}
             </span>
-          )}
-          {interactiveKind === "manager" && (
-            <button
-              type="button"
-              className={`match-cam-btn${binoculars ? " is-active" : ""}`}
-              onClick={toggleBinoculars}
-              aria-pressed={binoculars}
-              title="Toggle touchline binoculars zoom (B)"
-            >
-              Binoculars
-            </button>
-          )}
-          {(interactiveKind === "manager" || interactiveKind === "drone") && (
-            <button type="button" className="match-cam-btn" onClick={requestLock}>
-              {pointerLocked ? "Unlock mouse (Esc)" : "Lock mouse"}
-            </button>
-          )}
-          {interactiveKind === "manager" && (
-            <button
-              type="button"
-              className={`match-cam-btn${autoLook ? " is-active" : ""}`}
-              onClick={toggleAutoLook}
-              aria-pressed={autoLook}
-            >
-              Auto-look: {autoLook ? "On" : "Off"}
-            </button>
-          )}
-          {interactiveKind === "player" && (
-            <>
-              <button type="button" className="match-cam-btn" onClick={() => stepPovPlayer(-1)} aria-label="Previous player POV">
-                ◀ Prev
+          </>
+        )}
+
+        {interactiveKind && (
+          <>
+            <span className="match-cam-hud-sep" aria-hidden="true" />
+            <div className="match-cam-hud-actions">
+              {isManagerHud && (
+                <button
+                  type="button"
+                  className={`match-cam-btn${binoculars ? " is-active" : ""}`}
+                  onClick={toggleBinoculars}
+                  aria-pressed={binoculars}
+                  title="Toggle touchline binoculars zoom (B)"
+                >
+                  Binoculars
+                </button>
+              )}
+              {(isManagerHud || interactiveKind === "drone") && (
+                <button
+                  type="button"
+                  className={`match-cam-btn${pointerLocked ? " is-active" : ""}`}
+                  onClick={requestLock}
+                  title={pointerLocked ? "Unlock mouse (Esc)" : "Lock mouse for free look"}
+                >
+                  {pointerLocked ? "Unlock" : "Lock"}
+                </button>
+              )}
+              {isManagerHud && (
+                <button
+                  type="button"
+                  className={`match-cam-btn${autoLook ? " is-active" : ""}`}
+                  onClick={toggleAutoLook}
+                  aria-pressed={autoLook}
+                  title={`Auto-look at ball: ${autoLook ? "On" : "Off"}`}
+                >
+                  Auto-look
+                </button>
+              )}
+              {interactiveKind === "player" && (
+                <>
+                  <button type="button" className="match-cam-btn" onClick={() => stepPovPlayer(-1)} aria-label="Previous player POV">
+                    ◀ Prev
+                  </button>
+                  <button type="button" className="match-cam-btn" onClick={() => stepPovPlayer(1)} aria-label="Next player POV">
+                    Next ▶
+                  </button>
+                </>
+              )}
+              <button type="button" className="match-cam-btn" onClick={resetRig} title="Reset camera position (R)">
+                {interactiveKind === "player" ? "Auto" : "Reset"}
               </button>
-              <button type="button" className="match-cam-btn" onClick={() => stepPovPlayer(1)} aria-label="Next player POV">
-                Next ▶
-              </button>
-            </>
-          )}
-          {interactiveKind && (
-            <button type="button" className="match-cam-btn" onClick={resetRig}>
-              {interactiveKind === "player" ? "Auto" : "Reset"}
-            </button>
-          )}
-        </div>
+              {isManagerHud && (
+                <button
+                  type="button"
+                  className={`match-cam-btn match-cam-help-btn${showControlsHelp ? " is-active" : ""}`}
+                  onClick={() => setShowControlsHelp((v) => !v)}
+                  aria-expanded={showControlsHelp}
+                  aria-label="Toggle Manager POV keyboard controls"
+                  title="Manager POV controls"
+                >
+                  ?
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {isManagerHud && showControlsHelp && (
+          <div className="match-cam-help-popover" role="region" aria-label="Manager POV keyboard shortcuts">
+            <span className="match-cam-help-item"><kbd>WASD</kbd> Move</span>
+            <span className="match-cam-help-item"><kbd>Drag</kbd> Look</span>
+            <span className="match-cam-help-item"><kbd>E</kbd> Interact</span>
+            <span className="match-cam-help-item"><kbd>B</kbd> Binoculars</span>
+            <span className="match-cam-help-item"><kbd>1–4</kbd> Shouts</span>
+            <span className="match-cam-help-item"><kbd>R</kbd> Reset</span>
+          </div>
+        )}
       </div>
     ) : null;
 

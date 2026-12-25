@@ -1,4 +1,5 @@
 import type { Instructions, PlayerInstructions, RoleEntry, SlotPlan, TacticView } from "../../../types";
+import { getActiveIpDuty, getActiveOopDuty, getDutyInstructions } from "./roleDuties";
 
 export interface TeamWarning {
   id: string;
@@ -460,6 +461,7 @@ export function getPlayerInstructionItems(
   ipRole?: RoleEntry,
   oopRole?: RoleEntry,
   opponentName?: (id: number) => string,
+  mentality?: number,
 ): ActiveInstructionItem[] {
   const pi = plan.instructions;
   const defs: Record<string, string> = { ...(ipRole?.defaults ?? {}), ...(oopRole?.defaults ?? {}) };
@@ -580,6 +582,32 @@ export function getPlayerInstructionItems(
   else if (defs.pressing === "-1") addRole("pressing", "Trigger Press Less Often");
   if (defs.tackling === "1") addRole("tackling", "Tackle Harder");
   else if (defs.tackling === "-1") addRole("tackling", "Ease Off Tackles");
+
+  // Append active IP duty & targeted OOP duty built-in instructions (Option A hybrid)
+  const existingLabels = new Set(
+    [...selected, ...roleItems].map((item) => item.label.trim().toLowerCase()),
+  );
+  const addDutyTag = (prefix: string, label: string, idx: number) => {
+    const key = label.trim().toLowerCase();
+    if (!key || existingLabels.has(key)) return;
+    existingLabels.add(key);
+    roleItems.push({ id: `duty_${prefix}_${idx}`, label, kind: "role" });
+  };
+
+  const ipRoleId = ipRole?.role ?? plan.role;
+  const activeIpDuty = getActiveIpDuty(plan, ipRole ?? ipRoleId);
+  getDutyInstructions(ipRoleId, "ip", activeIpDuty, mentality).forEach((lbl, idx) =>
+    addDutyTag("ip", lbl, idx),
+  );
+
+  const oopTarget = oopRole ?? (plan.oop_role ?? plan.role);
+  const activeOopDuty = getActiveOopDuty(plan, oopTarget);
+  if (activeOopDuty) {
+    const oopRoleId = typeof oopTarget === "string" ? oopTarget : oopTarget.role;
+    getDutyInstructions(oopRoleId, "oop", activeOopDuty, mentality).forEach((lbl, idx) =>
+      addDutyTag("oop", lbl, idx),
+    );
+  }
 
   return [...selected, ...roleItems];
 }

@@ -30,6 +30,7 @@ import type { MatchActors, MatchFrame, Pitch } from "../matchFrame";
 import { resolveAwayKit } from "../kitColors";
 import { buildPitch, ballMesh } from "./pitch";
 import { buildStands } from "./stands";
+import { loadStadiumModel, mountStadiumModel } from "./stadiumModel";
 import { buildPlayers } from "./players";
 import { drawOverlays, heatLayer, type ViewOptions } from "./overlays";
 import { loadStadiumArt } from "./art";
@@ -616,7 +617,9 @@ export async function createStadium(
         const materials = Array.isArray(object.material) ? object.material : [object.material];
         for (const material of materials) {
           resources.add(material);
-          if (material.map) resources.add(material.map);
+          for (const key of ["map", "emissiveMap", "normalMap", "roughnessMap", "metalnessMap", "aoMap"] as const) {
+            if (material[key]) resources.add(material[key]);
+          }
           if (material.userData.prints) resources.add(material.userData.prints);
         }
       }
@@ -628,12 +631,18 @@ export async function createStadium(
     canvas.remove();
   }
   try {
-    // The MakeHuman athlete; on any failure the code-built body stands in.
-    const [art, modelled] = await Promise.all([
+    // The MakeHuman athlete and optional 3D stadium bundle; on any failure the
+    // procedural body / procedural stands take over seamlessly.
+    const [art, modelled, stadiumAsset] = await Promise.all([
       loadStadiumArt(renderer, signal),
       loadAthlete(signal).catch((error) => {
         signal.throwIfAborted();
         console.warn("Using the code-built athlete", error);
+        return undefined;
+      }),
+      loadStadiumModel(match, L, W, quality, signal).catch((error) => {
+        signal.throwIfAborted();
+        console.warn("Using procedural stadium stands", error);
         return undefined;
       }),
     ]);
@@ -643,14 +652,44 @@ export async function createStadium(
     if (art.fans) resources.add(art.fans);
     signal.throwIfAborted();
     canvas.dataset.texture = art.turf instanceof T.CompressedTexture ? "ktx2" : "webp";
+    canvas.dataset.stadium = stadiumAsset ? stadiumAsset.slug : "procedural";
     const people = new Map([...home.starters, ...away.starters, ...home.bench, ...away.bench].map((p) => [p.id, p]));
     const colours = [home.kit_primary, resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary).primary];
     const weatherFx = precipitation(scene, L, W, weather, budget.detail);
-    const sun = lights(scene, L, W, night, weather, visuals?.kickoff ?? 900, budget, renderer);
-    const crowd = buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans);
+    const floodlightsWorld = stadiumAsset?.meta.lighting?.floodlights?.map(
+      ([fx, fy, fz]): [number, number, number] => [fx + L * 0.5, fy, fz + W * 0.5],
+    );
+    const sun = lights(scene, L, W, night, weather, visuals?.kickoff ?? 900, budget, renderer, floodlightsWorld);
+    const crowd: (
+      time: number,
+      team: number,
+      age: number,
+      camera: T.PerspectiveCamera,
+      height: number,
+      minute: number,
+      score: string,
+      pulse: ReturnType<typeof matchPulse>,
+      angle?: Angle,
+    ) => number = stadiumAsset
+      ? mountStadiumModel(scene, stadiumAsset, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans)
+      : buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans);
     const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain", athlete);
     shared = players.geometries;
-    const staff = touchline(scene, L, W, [home, away], colours, art.faces, visuals?.looks, players.geometry, budget, weather === "rain", athlete, players.outfits);
+    const staff = touchline(
+      scene,
+      L,
+      W,
+      [home, away],
+      colours,
+      art.faces,
+      visuals?.looks,
+      players.geometry,
+      budget,
+      weather === "rain",
+      athlete,
+      players.outfits,
+      visuals?.bench_staff,
+    );
     const pitchFx = buildPitch(
       scene,
       L,
@@ -774,7 +813,7 @@ export async function createStadium(
           lineUp(players.models, players.profiles, L, W, opts.intro!);
         }
         wasIntro = intro;
-        const special = specialShot(camera, angle, f, opts, pulse, players.models);
+        const special = specialShot(camera, angle, f, opts, pulse, players.models, stadiumAsset?.meta.cameras);
         const op =
           special == null
             ? follow(angle, f, actors, players.models, width / height, cut ? -1 : dt, realDt, wallTime, mode === "director", opts, cameraControl)
@@ -834,7 +873,7 @@ export async function createStadium(
         if (op?.hidden.hidePlayerSlot != null && players.models[op.hidden.hidePlayerSlot]) {
           players.models[op.hidden.hidePlayerSlot].visible = false;
         }
-        metrics.nearFans = crowd(time, pulse.reaction, pulse.age, camera, canvas.height, minute + extra, pulse.score.join(" – "), pulse);
+        metrics.nearFans = crowd(time, pulse.reaction, pulse.age, camera, canvas.height, minute + extra, pulse.score.join(" – "), pulse, angle);
         staff.detail(camera, canvas.height);
         const close = CLOSE_GRASS_ANGLES.has(angle);
         // Put the fine shadow map and the patch of individual blades in

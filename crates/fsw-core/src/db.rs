@@ -10,7 +10,70 @@ use serde::{de::DeserializeOwned, Serialize};
 
 use crate::model::*;
 
+/// The save format this build writes. Raise it only together with an
+/// [`Upgrade`] that brings every older save up to it.
 pub const SCHEMA_VERSION: u32 = 1;
+
+/// One step that brings saves up by one format version while they load.
+///
+/// Loading never writes to the file: each stored record is read as JSON,
+/// passed through every step newer than the save, and only then parsed, so
+/// a save of the current version pays nothing. The next save is written in
+/// the current format.
+pub struct Upgrade {
+    /// The version a save has after this step.
+    pub to: u32,
+    /// Changes one stored record in place. `kind` is where it was stored:
+    /// a table such as "players" or "clubs", "career", "history" or "meta".
+    pub record: fn(kind: &str, record: &mut serde_json::Value),
+}
+
+/// Every upgrade step, oldest first. When the format changes: raise
+/// [`SCHEMA_VERSION`], add a step with `to` set to it, and add a save made by
+/// the old build to `tests/fixtures/saves/` so the step is tested for good.
+pub const UPGRADES: &[Upgrade] = &[];
+
+/// The steps a save of `version` needs, oldest first.
+fn steps_for(version: u32) -> Result<Vec<&'static Upgrade>, DbError> {
+    if version > SCHEMA_VERSION {
+        return Err(DbError::TooNew { found: version, reads: SCHEMA_VERSION });
+    }
+    let steps: Vec<&'static Upgrade> = UPGRADES.iter().filter(|u| u.to > version && u.to <= SCHEMA_VERSION).collect();
+    // Every version between the save and this build needs its own step.
+    let covered = steps.iter().map(|u| u.to).eq(version + 1..=SCHEMA_VERSION);
+    if !covered {
+        return Err(DbError::Schema { found: version, expected: SCHEMA_VERSION });
+    }
+    Ok(steps)
+}
+
+/// Parses one stored record, upgrading it first when the save is older.
+fn parse<T: DeserializeOwned>(text: &str, kind: &str, steps: &[&Upgrade]) -> Result<T, DbError> {
+    if steps.is_empty() {
+        return Ok(serde_json::from_str(text)?);
+    }
+    let mut v: serde_json::Value = serde_json::from_str(text)?;
+    for s in steps {
+        (s.record)(kind, &mut v);
+    }
+    Ok(serde_json::from_value(v)?)
+}
+
+/// Parses a stored pack (a JSON list of records), upgrading each record.
+fn parse_many<T: DeserializeOwned>(text: &str, kind: &str, steps: &[&Upgrade]) -> Result<Vec<T>, DbError> {
+    if steps.is_empty() {
+        return Ok(serde_json::from_str(text)?);
+    }
+    let list: Vec<serde_json::Value> = serde_json::from_str(text)?;
+    list.into_iter()
+        .map(|mut v| {
+            for s in steps {
+                (s.record)(kind, &mut v);
+            }
+            Ok(serde_json::from_value(v)?)
+        })
+        .collect()
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -18,8 +81,10 @@ pub enum DbError {
     Sql(#[from] rusqlite::Error),
     #[error("data error: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("save file uses schema {found}, this build reads {expected}")]
+    #[error("this save uses format {found} and this version of the game has no way to bring it up to format {expected}")]
     Schema { found: u32, expected: u32 },
+    #[error("this save was made by a newer version of the game (save format {found}, this version reads up to {reads}). Update the game to load it")]
+    TooNew { found: u32, reads: u32 },
     #[error("save file is missing its world metadata")]
     MissingMeta,
 }
@@ -271,7 +336,7 @@ pub fn forget(path: &Path) {
 
 /// One kind of record: from its packs (current saves) or one row per
 /// record in its own table (older saves). Parsed on all cores, in order.
-fn load_table<T: DeserializeOwned + Send>(conn: &Connection, table: &str) -> Result<Vec<T>, DbError> {
+fn load_table<T: DeserializeOwned + Send>(conn: &Connection, table: &str, steps: &[&Upgrade]) -> Result<Vec<T>, DbError> {
     let packed: bool = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'packs'", [], |r| r.get::<_, i64>(0))? > 0;
     if packed {
         let mut stmt = conn.prepare("SELECT data FROM packs WHERE kind = ?1 ORDER BY n")?;
@@ -282,7 +347,7 @@ fn load_table<T: DeserializeOwned + Send>(conn: &Connection, table: &str) -> Res
         }
         let parts: Vec<Result<Vec<T>, DbError>> = crate::par::map(&raw, 2, |b| {
             let text = unpack(rusqlite::types::ValueRef::Blob(b))?;
-            Ok(serde_json::from_str::<Vec<T>>(&text)?)
+            parse_many::<T>(&text, table, steps)
         });
         let mut out = Vec::new();
         for p in parts {
@@ -296,7 +361,7 @@ fn load_table<T: DeserializeOwned + Send>(conn: &Connection, table: &str) -> Res
     while let Some(row) = rows.next()? {
         raw.push(unpack(row.get_ref(0)?)?);
     }
-    crate::par::map(&raw, 64, |j| serde_json::from_str::<T>(j)).into_iter().map(|r| r.map_err(DbError::from)).collect()
+    crate::par::map(&raw, 64, |j| parse::<T>(j, table, steps)).into_iter().collect()
 }
 
 /// Write a world with a running career. The career is one JSON document.
@@ -314,13 +379,23 @@ pub fn load_career(path: &Path) -> Result<(World, Option<crate::career::Career>)
     if !has_table {
         return Ok((world, None));
     }
+    let steps = steps_for(save_version(&conn)?)?;
     let mut stmt = conn.prepare("SELECT data FROM career WHERE id = 1")?;
     let mut rows = stmt.query([])?;
     let career = match rows.next()? {
-        Some(row) => Some(serde_json::from_str(&unpack(row.get_ref(0)?)?)?),
+        Some(row) => Some(parse(&unpack(row.get_ref(0)?)?, "career", &steps)?),
         None => None,
     };
     Ok((world, career))
+}
+
+/// The save format version stored in a save file.
+fn save_version(conn: &Connection) -> Result<u32, DbError> {
+    let v: Option<String> = conn
+        .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0))
+        .map(Some)
+        .or_else(|e| if matches!(e, rusqlite::Error::QueryReturnedNoRows) { Ok(None) } else { Err(e) })?;
+    v.and_then(|v| v.parse().ok()).ok_or(DbError::MissingMeta)
 }
 
 /// Read a whole world back from a save file.
@@ -335,17 +410,15 @@ pub fn load_world(path: &Path) -> Result<World, DbError> {
         })
     };
     let version: u32 = meta_value("schema_version")?.and_then(|v| v.parse().ok()).ok_or(DbError::MissingMeta)?;
-    if version != SCHEMA_VERSION {
-        return Err(DbError::Schema { found: version, expected: SCHEMA_VERSION });
-    }
-    let meta: WorldMeta = serde_json::from_str(&meta_value("world")?.ok_or(DbError::MissingMeta)?)?;
+    let steps = steps_for(version)?;
+    let meta: WorldMeta = parse(&meta_value("world")?.ok_or(DbError::MissingMeta)?, "meta", &steps)?;
     let has_table = |name: &str| -> Result<bool, DbError> {
         Ok(conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", params![name], |r| r.get::<_, i64>(0))? > 0)
     };
     let packed = has_table("packs")?;
     // Saves from before the expanded database keep only code and name.
     let nations = if packed {
-        load_table(&conn, "nations")?
+        load_table(&conn, "nations", &steps)?
     } else {
         match conn.prepare("SELECT code, name, data FROM nations ORDER BY rowid") {
             Ok(mut stmt) => {
@@ -373,23 +446,23 @@ pub fn load_world(path: &Path) -> Result<World, DbError> {
             }
         }
     };
-    let regions = if has_table("regions")? { load_table(&conn, "regions")? } else { Vec::new() };
-    let cities = if has_table("cities")? { load_table(&conn, "cities")? } else { Vec::new() };
-    let associations = if has_table("associations")? { load_table(&conn, "associations")? } else { Vec::new() };
+    let regions = if has_table("regions")? { load_table(&conn, "regions", &steps)? } else { Vec::new() };
+    let cities = if has_table("cities")? { load_table(&conn, "cities", &steps)? } else { Vec::new() };
+    let associations = if has_table("associations")? { load_table(&conn, "associations", &steps)? } else { Vec::new() };
     let mut world = World {
         meta,
         nations,
-        competitions: load_table(&conn, "competitions")?,
-        clubs: load_table(&conn, "clubs")?,
-        stadiums: load_table(&conn, "stadiums")?,
-        players: load_table(&conn, "players")?,
-        staff: load_table(&conn, "staff")?,
-        owners: load_table(&conn, "owners")?,
-        referees: load_table(&conn, "referees")?,
-        agencies: load_table(&conn, "agencies")?,
-        agents: load_table(&conn, "agents")?,
-        media_outlets: load_table(&conn, "media_outlets")?,
-        journalists: load_table(&conn, "journalists")?,
+        competitions: load_table(&conn, "competitions", &steps)?,
+        clubs: load_table(&conn, "clubs", &steps)?,
+        stadiums: load_table(&conn, "stadiums", &steps)?,
+        players: load_table(&conn, "players", &steps)?,
+        staff: load_table(&conn, "staff", &steps)?,
+        owners: load_table(&conn, "owners", &steps)?,
+        referees: load_table(&conn, "referees", &steps)?,
+        agencies: load_table(&conn, "agencies", &steps)?,
+        agents: load_table(&conn, "agents", &steps)?,
+        media_outlets: load_table(&conn, "media_outlets", &steps)?,
+        journalists: load_table(&conn, "journalists", &steps)?,
         regions,
         cities,
         associations,
@@ -408,7 +481,7 @@ pub fn load_world(path: &Path) -> Result<World, DbError> {
     };
     // History and opening-day sections of a real-data world: one record.
     if packed {
-        if let Some(h) = load_table::<HistoryOwned>(&conn, "history")?.pop() {
+        if let Some(h) = load_table::<HistoryOwned>(&conn, "history", &steps)?.pop() {
             world.set_history(h);
         }
     }

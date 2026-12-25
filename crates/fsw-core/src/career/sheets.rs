@@ -291,6 +291,38 @@ pub fn available(career: &Career, id: Id) -> bool {
         && !career.intl.is_away(id, career.date)
 }
 
+/// Whether a player can be picked for a senior matchday sheet today: checks
+/// fitness, bans, leave, international duty, and senior squad registration
+/// (so over-21 Reserve/Youth players cannot bypass registration limits).
+pub fn available_for_senior(career: &Career, p: &Player) -> bool {
+    available(career, p.id) && super::extra::registration::senior_match_eligible(career, p)
+}
+
+/// Whether a player can be picked for a senior competitive fixture in `comp`:
+/// checks fitness, competition-scoped bans (so domestic bans do not block
+/// continental fixtures and vice versa), leave, international duty, and senior
+/// registration.
+pub fn available_for_senior_in_comp(world: &World, career: &Career, p: &Player, comp: Id) -> bool {
+    let continental = super::is_continental_comp(world, comp);
+    career
+        .players
+        .get(&p.id)
+        .map(|s| s.injury_days == 0 && !s.banned_in_scope(Some(comp), continental))
+        .unwrap_or(true)
+        && !crate::talk::comms::on_leave(career, p.id)
+        && super::extra::registration::eligible(career, p.id)
+        && super::extra::registration::senior_match_eligible(career, p)
+        && !career.intl.is_away(p.id, career.date)
+}
+
+/// Whether a player can play for a youth/reserve side today (senior squad
+/// registration omissions do not bar overage players from U21 fixtures).
+pub fn available_for_youth(career: &Career, id: Id) -> bool {
+    career.players.get(&id).map(|s| s.injury_days == 0 && s.suspended == 0 && s.global_ban == 0).unwrap_or(true)
+        && !crate::talk::comms::on_leave(career, id)
+        && !career.intl.is_away(id, career.date)
+}
+
 pub fn condition(career: &Career, id: Id) -> f32 {
     career.players.get(&id).map(|s| s.condition).unwrap_or(1.0)
 }
@@ -332,21 +364,28 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
     let squad: Vec<&Player> = world.squad(club_id).collect();
     let user_fixed = career.manages(club_id) && !tactic.auto_select;
     let barred: Vec<Id> = match vs {
-        Some((opp, league, comp)) => squad
-            .iter()
-            .filter(|p| barred_vs_parent(world, career, club_id, p, opp, league) || career.players.get(&p.id).is_some_and(|s| s.banned_in(Some(comp))))
-            .map(|p| p.id)
-            .collect(),
+        Some((opp, league, _)) => squad.iter().filter(|p| barred_vs_parent(world, career, club_id, p, opp, league)).map(|p| p.id).collect(),
         None => Vec::new(),
     };
-    let available = |id: Id| available(career, id) && !barred.contains(&id);
+    let comp = vs.map(|(_, _, c)| c);
+    let available = |id: Id| {
+        squad
+            .iter()
+            .find(|p| p.id == id)
+            .is_some_and(|p| match comp {
+                Some(c) => available_for_senior_in_comp(world, career, p, c),
+                None => available_for_senior(career, p),
+            })
+            && !barred.contains(&id)
+    };
 
+    let bench_limit = bench_size_for(world, vs.map(|(_, _, c)| c));
     let readiness = |id: Id| {
         let cond = condition(career, id);
         let excess = super::training::jaded_excess_of(super::training::player_jaded(career, id));
         (cond - excess * 0.25).clamp(0.1, 1.0)
     };
-    let auto = auto_select_slots(&slots, &squad, &available, readiness);
+    let auto = crate::tactics::auto_select_slots_with_bench(&slots, &squad, &available, readiness, bench_limit);
     let mut starters: Vec<Option<Id>> = auto.starters.clone();
     let mut bench: Vec<Id> = auto.bench.clone();
     if user_fixed && tactic.lineup.len() == slots.len() {
@@ -371,9 +410,9 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
             }
         }
         starters = chosen;
-        let mut b: Vec<Id> = tactic.bench.iter().copied().filter(|id| ok(id) && !used.contains(id)).collect();
+        let mut b: Vec<Id> = tactic.bench.iter().copied().filter(|id| ok(id) && !used.contains(id)).take(bench_limit).collect();
         for id in auto.starters.iter().flatten().chain(auto.bench.iter()) {
-            if b.len() >= crate::tactics::BENCH_SIZE() {
+            if b.len() >= bench_limit {
                 break;
             }
             if !used.contains(id) && !b.contains(id) {
@@ -385,7 +424,7 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
     // Staff match-day calls for the player's side: rested players, the
     // chosen goalkeeper, promised starts.
     if career.manages(club_id) {
-        super::duties::matchday::apply_lineup(world, career, club_id, &slots, &mut starters, &mut bench);
+        super::duties::matchday::apply_lineup(world, career, club_id, &slots, &mut starters, &mut bench, bench_limit);
     }
 
     let by_id = |id: Id| squad.iter().find(|p| p.id == id).copied();
@@ -698,7 +737,7 @@ pub(crate) fn squad_sheet(
     let slots = tactic.slots();
     let oop = tactic.oop_slots();
     let squad: Vec<&Player> = squad_ids.iter().filter_map(|id| world.player(*id).or_else(|| extra.iter().find(|p| p.id == *id))).collect();
-    let fit = |id: Id| career.players.get(&id).map(|s| s.injury_days == 0).unwrap_or(true);
+    let fit = |id: Id| career.players.get(&id).map(|s| s.injury_days == 0 && s.global_ban == 0).unwrap_or(true);
     let auto = auto_select_slots(&slots, &squad, fit, |id| condition(career, id));
     let by_id = |id: Id| squad.iter().find(|p| p.id == id).copied();
     let mut plans = tactic.slot_plans();
@@ -752,4 +791,15 @@ pub(crate) fn squad_sheet(
         p.number = squad_ids.iter().position(|id| *id == p.id).map(|k| k as u8 + 1).unwrap_or(p.number);
     }
     sheet
+}
+
+/// Matchday bench size for a competition: derived from
+/// `CompetitionRules::matchday_squad` minus 11 starters when configured,
+/// otherwise the standard `tactics::BENCH_SIZE()`.
+pub fn bench_size_for(world: &World, comp: Option<Id>) -> usize {
+    comp.and_then(|cid| world.competition(cid))
+        .and_then(|c| c.record.rules.matchday_squad)
+        .filter(|&n| n > 11)
+        .map(|n| usize::from(n - 11).clamp(1, 15))
+        .unwrap_or_else(crate::tactics::BENCH_SIZE)
 }

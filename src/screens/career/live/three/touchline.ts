@@ -1,5 +1,5 @@
 import * as T from "three";
-import type { MatchPlayer, MatchVisuals, TeamSheet } from "../../../../types";
+import type { DugoutStaff, MatchLook, MatchPlayer, MatchVisuals, TeamSheet } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
 import { playerLevel, type Budget } from "./quality";
 import type { Pulse } from "./atmosphere";
@@ -12,8 +12,8 @@ import { reachHand, shrug } from "./ik";
 import { benchPose, holdBoard } from "./touchlinePose";
 import { followPath } from "./procession";
 import { Blocks } from "./surfaces";
-import type { TouchlineNpcSnapshot } from "./managerInteract";
-import { substituteSeat } from "./dugout";
+import type { TouchlineNpcSnapshot, TouchlineStaffNpc } from "./managerInteract";
+import { dugoutStaffSeats, substituteSeat } from "./dugout";
 import { createDugoutProps } from "./dugoutProps";
 import { computeNpcLookYaw, type ManagerZone } from "./touchlinePresence";
 
@@ -34,6 +34,64 @@ export function fourthOfficialPosition(L: number, W: number) {
 export function assistantPosition(L: number, W: number, team: number) {
   return { x: L * 0.5 + (team === 1 ? 1 : -1) * 12.6, z: W + 2.95 };
 }
+export function ballBoyPositions(L: number, W: number) {
+  return [L * 0.24, L * 0.76].map((x) => ({ x, z: W + 4.25, stoolTopY: 0.46 }));
+}
+
+function defaultBenchStaff(team: number): DugoutStaff[] {
+  const base = -(2000 + team * 20);
+  return [
+    { id: base - 1, name: "Assistant Manager", role: "Assistant manager", station: "assistant" },
+    { id: base - 2, name: "Head Physio", role: "Head physio", station: "physio" },
+    { id: base - 3, name: "Performance Analyst", role: "Head performance analyst", station: "analyst" },
+  ];
+}
+
+function createBallBoyStool(x: number, z: number, accentColour: string) {
+  const group = new T.Group();
+  const seatMat = new T.MeshStandardMaterial({ color: 0x1b2432, roughness: 0.78 });
+  const trimMat = new T.MeshStandardMaterial({ color: new T.Color(accentColour), roughness: 0.55 });
+  const frameMat = new T.MeshStandardMaterial({ color: 0x5c6878, metalness: 0.55, roughness: 0.36 });
+  const footMat = new T.MeshStandardMaterial({ color: 0x11161e, roughness: 0.88 });
+
+  // Cushioned folding-stool seat pad positioned flush with seated hip height (0.46m)
+  const pad = new T.Mesh(new T.BoxGeometry(0.42, 0.065, 0.36), seatMat);
+  pad.position.y = 0.43;
+  const trimBand = new T.Mesh(new T.BoxGeometry(0.43, 0.022, 0.37), trimMat);
+  trimBand.position.y = 0.405;
+  group.add(pad, trimBand);
+
+  // Crossed tubular steel folding legs (left & right X-frames) + crossbar + rubber feet
+  const legGeo = new T.CylinderGeometry(0.015, 0.015, 0.5, 8);
+  for (const sx of [-0.17, 0.17]) {
+    const legA = new T.Mesh(legGeo, frameMat);
+    legA.position.set(sx, 0.21, 0);
+    legA.rotation.x = 0.46;
+    const legB = new T.Mesh(legGeo, frameMat);
+    legB.position.set(sx, 0.21, 0);
+    legB.rotation.x = -0.46;
+    group.add(legA, legB);
+    for (const sz of [-0.13, 0.13]) {
+      const foot = new T.Mesh(new T.CylinderGeometry(0.02, 0.022, 0.025, 8), footMat);
+      foot.position.set(sx, 0.0125, sz);
+      group.add(foot);
+    }
+  }
+  const crossbar = new T.Mesh(new T.CylinderGeometry(0.013, 0.013, 0.36, 8), frameMat);
+  crossbar.rotation.z = PI / 2;
+  crossbar.position.y = 0.16;
+  group.add(crossbar);
+
+  group.position.set(x, 0, z);
+  group.traverse((part) => {
+    if (part instanceof T.Mesh) {
+      part.receiveShadow = true;
+      part.castShadow = part === pad;
+    }
+  });
+  return group;
+}
+
 export function touchline(
   scene: T.Scene,
   L: number,
@@ -47,6 +105,7 @@ export function touchline(
   wet: boolean,
   modelled?: AthleteArt,
   outfits?: Outfit[],
+  benchStaff?: [DugoutStaff[], DugoutStaff[]],
 ) {
   const updates: ((f: MatchFrame, pulse: Pulse, time: number, warming?: number[], mgr?: ManagerTouchlineContext) => void)[] = [];
   const dark = "#162234",
@@ -82,6 +141,7 @@ export function touchline(
     ballBoys: [],
     fourthOfficial: { x: L * 0.5, y: 1.55, z: W + 2.85 },
     assistants: [],
+    staff: [],
     dugoutProps: props.byTeam,
   };
   // The code-built body is the fallback when the MakeHuman athlete did not load.
@@ -119,8 +179,18 @@ export function touchline(
       style: -1,
     };
   }
-  function person(shirt: string, edge: string, player?: MatchPlayer, coach = false, team?: number) {
-    const profile = identity(player?.id ?? seed--, player, player && looks?.[player.id], modelled?.meta);
+  function person(
+    shirt: string,
+    edge: string,
+    player?: MatchPlayer,
+    coach = false,
+    team?: number,
+    explicitId?: number,
+    explicitLook?: MatchLook | null,
+  ) {
+    const resolvedId = player?.id ?? explicitId ?? seed--;
+    const resolvedLook = player ? looks?.[player.id] : (explicitLook ?? undefined);
+    const profile = identity(resolvedId, player, resolvedLook, modelled?.meta);
     const { surface, geometry: shape, rig, style } = body(profile, player, coach, clothes(shirt, edge, player, team));
     const { material, animate } = surface;
     const mesh = new T.SkinnedMesh(shape, material);
@@ -167,7 +237,7 @@ export function touchline(
         b[i + 4].rotation.set(-0.25 - 0.65 * seat - 0.89 * hold - 0.82 * cheer, 0, -side * cheer * 0.36);
         if (cheer > 0) shrug(clavicle, b[i + 3], side);
       }
-      if (player && seat > 0) benchPose(b, profile, seat, t);
+      if ((player || seat > 0.5) && seat > 0) benchPose(b, profile, seat, t);
       animate(t, profile.offset, 0, 0, 0, lift > 0.5, false, 0);
     }
     return { mesh, pose, profile, animate };
@@ -258,6 +328,12 @@ export function touchline(
   });
 
   teams.forEach((team, i) => {
+    const cx = L / 2 + (i ? 1 : -1) * 9.5;
+    const inward = i === 1 ? -1 : 1;
+    const outward = -inward;
+    const teamProps = props.byTeam[i];
+    const subCount = Math.min(15, team.bench.length);
+
     const coach = person(dark, colours[i], undefined, true, i);
     coaches[i] = coach.mesh;
     updates.push((f, p, t, _warming, mgr) => {
@@ -268,31 +344,195 @@ export function touchline(
       coach.pose(x, z, PI, t, 0, isRivalTrespass ? Math.max(reacts, 0.25) : reacts, lookYaw, 0.23 + 0.22 * sin(t * 0.64));
     });
 
-    // Assistant Manager beside the technical area with a tactics clipboard
-    const asst = person("#223247", colours[i], undefined, true, i);
-    const asstBase = assistantPosition(L, W, i);
-    const clipBoard = new T.Mesh(new T.BoxGeometry(0.24, 0.31, 0.024), new T.MeshLambertMaterial({ color: 0xe6edf5 }));
-    clipBoard.position.set(asstBase.x + (i ? -0.18 : 0.18), 1.12, asstBase.z - 0.3);
-    clipBoard.rotation.set(-0.55, 0, 0);
-    scene.add(clipBoard);
-    const grip = new T.Vector3();
-    const asstEntry = { team: i, x: asstBase.x, y: 1.55, z: asstBase.z };
-    npcs.assistants.push(asstEntry);
-    updates.push((f, p, t, _warming, mgr) => {
-      const ax = asstBase.x + 0.22 * sin(0.4 * t + i * 2);
-      const az = asstBase.z;
-      const reacts = p.reaction === i ? p.energy * 0.6 : 0.06 * p.energy;
-      const lookYaw = computeNpcLookYaw(ax, az, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 7.5);
-      asst.pose(ax, az, PI, t, 0, reacts, lookYaw, 0.52);
-      clipBoard.position.set(ax + (i ? -0.18 : 0.18), 1.14, az - 0.3);
-      const hand = i ? 12 : 6;
-      const bones = asst.mesh.skeleton.bones;
-      grip.set(i ? -0.12 : 0.12, -0.11, 0.025);
-      clipBoard.localToWorld(grip);
-      reachHand(bones[hand], bones[hand + 1], bones[hand + 2], grip, i ? 1 : -1, 1, true);
-      asstEntry.x = ax;
-      asstEntry.y = 1.55;
-      asstEntry.z = az;
+    // Resolve real matchday backroom staff for this dugout (fallback to core trio for legacy replays)
+    const roster = benchStaff?.[i] && benchStaff[i].length > 0 ? benchStaff[i] : defaultBenchStaff(i);
+    const assistantMember = roster.find((s) => s.station === "assistant") ?? roster[0];
+    const physioMember = roster.find((s) => s.station === "physio" && s !== assistantMember) ?? null;
+    const analystMember = roster.find((s) => s.station === "analyst" && s !== assistantMember && s !== physioMember) ?? null;
+    const extraCoaches = roster.filter((s) => s !== assistantMember && s !== physioMember && s !== analystMember);
+
+    // 1. Assistant Manager beside the technical area with a tactics clipboard
+    if (assistantMember) {
+      const asst = person("#223247", colours[i], undefined, true, i, assistantMember.id, assistantMember.look);
+      const asstBase = assistantPosition(L, W, i);
+      const clipBoard = new T.Mesh(new T.BoxGeometry(0.24, 0.31, 0.024), new T.MeshLambertMaterial({ color: 0xe6edf5 }));
+      clipBoard.position.set(asstBase.x + (i ? -0.18 : 0.18), 1.12, asstBase.z - 0.3);
+      clipBoard.rotation.set(-0.55, 0, 0);
+      scene.add(clipBoard);
+      const grip = new T.Vector3();
+      const asstEntry = { team: i, x: asstBase.x, y: 1.55, z: asstBase.z };
+      npcs.assistants.push(asstEntry);
+      const staffEntry: TouchlineStaffNpc = {
+        team: i,
+        staffId: assistantMember.id,
+        name: assistantMember.name,
+        role: assistantMember.role,
+        station: "assistant",
+        x: asstBase.x,
+        y: 1.55,
+        z: asstBase.z,
+        seated: false,
+      };
+      npcs.staff!.push(staffEntry);
+      updates.push((f, p, t, _warming, mgr) => {
+        const ax = asstBase.x + 0.22 * sin(0.4 * t + i * 2);
+        const az = asstBase.z;
+        const reacts = p.reaction === i ? p.energy * 0.6 : 0.06 * p.energy;
+        const lookYaw = computeNpcLookYaw(ax, az, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 7.5);
+        asst.pose(ax, az, PI, t, 0, reacts, lookYaw, 0.52);
+        clipBoard.position.set(ax + (i ? -0.18 : 0.18), 1.14, az - 0.3);
+        const hand = i ? 12 : 6;
+        const bones = asst.mesh.skeleton.bones;
+        grip.set(i ? -0.12 : 0.12, -0.11, 0.025);
+        clipBoard.localToWorld(grip);
+        reachHand(bones[hand], bones[hand + 1], bones[hand + 2], grip, i ? 1 : -1, 1, true);
+        asstEntry.x = ax;
+        asstEntry.y = 1.55;
+        asstEntry.z = az;
+        staffEntry.x = ax;
+        staffEntry.y = 1.55;
+        staffEntry.z = az;
+      });
+    }
+
+    // 2. Real Human Head Physio / Medic stationed beside the medical cooler box
+    if (physioMember) {
+      const physio = person("#dbe4ef", "#dc2626", undefined, true, i, physioMember.id, physioMember.look);
+      const medBaseX = teamProps.physioBag.x + outward * 1.32;
+      const medBaseZ = teamProps.physioBag.z - 0.14;
+      const medPouch = new T.Group();
+      const pouchBody = new T.Mesh(new T.BoxGeometry(0.24, 0.19, 0.11), new T.MeshLambertMaterial({ color: 0xb91c1c }));
+      const pouchCrossV = new T.Mesh(new T.BoxGeometry(0.035, 0.1, 0.015), new T.MeshLambertMaterial({ color: 0xf8fafc }));
+      pouchCrossV.position.z = -0.058;
+      const pouchCrossH = new T.Mesh(new T.BoxGeometry(0.1, 0.035, 0.015), new T.MeshLambertMaterial({ color: 0xf8fafc }));
+      pouchCrossH.position.z = -0.058;
+      medPouch.add(pouchBody, pouchCrossV, pouchCrossH);
+      medPouch.position.set(medBaseX + (i ? 0.24 : -0.24), 0.94, medBaseZ - 0.1);
+      scene.add(medPouch);
+      const medGrip = new T.Vector3();
+      const staffEntry: TouchlineStaffNpc = {
+        team: i,
+        staffId: physioMember.id,
+        name: physioMember.name,
+        role: physioMember.role,
+        station: "physio",
+        x: medBaseX,
+        y: 1.54,
+        z: medBaseZ,
+        seated: false,
+      };
+      npcs.staff!.push(staffEntry);
+      updates.push((f, p, t, _warming, mgr) => {
+        const px = medBaseX + 0.1 * sin(0.32 * t + 1.1 + i);
+        const pz = medBaseZ;
+        const reacts = p.reaction === i ? p.energy * 0.35 : 0.03 * p.energy;
+        const lookYaw = computeNpcLookYaw(px, pz, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 7.0);
+        physio.pose(px, pz, PI, t, 0, reacts, lookYaw, 0.18);
+        medPouch.position.set(px + (i ? 0.23 : -0.23), 0.92 + 0.012 * sin(1.63 * t), pz - 0.12);
+        const hand = i ? 6 : 12;
+        const bones = physio.mesh.skeleton.bones;
+        medGrip.set(0, 0.09, 0);
+        medPouch.localToWorld(medGrip);
+        reachHand(bones[hand], bones[hand + 1], bones[hand + 2], medGrip, i ? -1 : 1, 0.72, false);
+        staffEntry.x = px;
+        staffEntry.y = 1.54;
+        staffEntry.z = pz;
+      });
+    }
+
+    // 3. Real Human Performance Analyst stationed beside the live analyst monitor with a tablet
+    if (analystMember) {
+      const analyst = person("#1e293b", "#38bdf8", undefined, true, i, analystMember.id, analystMember.look);
+      const anBaseX = teamProps.dugoutTablet.x + inward * 0.94;
+      const anBaseZ = teamProps.dugoutTablet.z + 0.12;
+      const handheld = new T.Group();
+      const tabFrame = new T.Mesh(new T.BoxGeometry(0.25, 0.18, 0.018), new T.MeshLambertMaterial({ color: 0x0f172a }));
+      const tabGlow = new T.Mesh(
+        new T.PlaneGeometry(0.22, 0.15),
+        new T.MeshBasicMaterial({ color: 0x38bdf8, toneMapped: false }),
+      );
+      tabGlow.position.z = 0.011;
+      handheld.add(tabFrame, tabGlow);
+      handheld.rotation.set(-0.72, inward * -0.25, 0);
+      scene.add(handheld);
+      const tabGrip = new T.Vector3();
+      const staffEntry: TouchlineStaffNpc = {
+        team: i,
+        staffId: analystMember.id,
+        name: analystMember.name,
+        role: analystMember.role,
+        station: "analyst",
+        x: anBaseX,
+        y: 1.54,
+        z: anBaseZ,
+        seated: false,
+      };
+      npcs.staff!.push(staffEntry);
+      updates.push((f, p, t, _warming, mgr) => {
+        const ax = anBaseX + 0.08 * sin(0.28 * t + 2.4 + i);
+        const az = anBaseZ;
+        const reacts = p.reaction === i ? p.energy * 0.35 : 0.02 * p.energy;
+        const lookYaw = computeNpcLookYaw(ax, az, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 7.0);
+        analyst.pose(ax, az, PI + inward * 0.18, t, 0, reacts, lookYaw, 0.48);
+        handheld.position.set(ax + (i ? 0.16 : -0.16), 1.15, az - 0.32);
+        const hand = i ? 6 : 12;
+        const bones = analyst.mesh.skeleton.bones;
+        tabGrip.set(0, -0.05, 0.015);
+        handheld.localToWorld(tabGrip);
+        reachHand(bones[hand], bones[hand + 1], bones[hand + 2], tabGrip, i ? -1 : 1, 0.9, true);
+        staffEntry.x = ax;
+        staffEntry.y = 1.54;
+        staffEntry.z = az;
+      });
+    }
+
+    // 4. Remaining Bench Coaches (First-team Coach, Set-piece, GK, Fitness) seated in spare dugout seats
+    const freeSeatOffsets = dugoutStaffSeats(i, subCount, extraCoaches.length);
+    extraCoaches.forEach((member, idx) => {
+      const isGkCoach = /goalkeep/i.test(member.role);
+      const jacket = isGkCoach ? "#143528" : "#1b2a3e";
+      const accent = isGkCoach ? "#4ade80" : colours[i];
+      const staffNpc = person(jacket, accent, undefined, true, i, member.id, member.look);
+      const seatOffset = freeSeatOffsets[idx];
+      const isSeated = seatOffset !== undefined;
+      const baseX = isSeated ? cx + seatOffset : cx + outward * (5.55 + (idx - freeSeatOffsets.length) * 0.72);
+      const baseZ = isSeated ? W + 4.34 : W + 3.85;
+      const staffEntry: TouchlineStaffNpc = {
+        team: i,
+        staffId: member.id,
+        name: member.name,
+        role: member.role,
+        station: "coach",
+        x: baseX,
+        y: isSeated ? 1.2 : 1.54,
+        z: baseZ,
+        seated: isSeated,
+      };
+      npcs.staff!.push(staffEntry);
+      updates.push((f, p, t, _warming, mgr) => {
+        if (isSeated) {
+          const stand = p.reaction === i ? T.MathUtils.smoothstep(p.energy, 0.25, 0.85) : 0;
+          const sz = baseZ - stand * 0.42;
+          const watch = Math.atan2(baseX - f.bm, sz - f.bym);
+          const glance = computeNpcLookYaw(baseX, sz, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 4.8);
+          const interest = T.MathUtils.smoothstep(sin(t * 0.62 + staffNpc.profile.offset * 3.1), -0.45, 0.48);
+          const lookYaw = T.MathUtils.lerp(watch, glance, interest);
+          const distance = mgr && mgr.side === i ? Math.hypot(baseX - mgr.x, sz - mgr.z) : Infinity;
+          const lookUp = interest * (1 - T.MathUtils.smoothstep(distance, 2, 4.6)) * Math.atan2(0.4, Math.max(distance, 1));
+          staffNpc.pose(baseX, sz, PI, t, 1 - stand, stand * 0.48, lookYaw, 0, lookUp);
+          staffEntry.x = baseX;
+          staffEntry.y = 1.18 + stand * 0.34;
+          staffEntry.z = sz;
+        } else {
+          const sx = baseX + 0.08 * sin(0.35 * t + idx);
+          const reacts = p.reaction === i ? p.energy * 0.4 : 0.04 * p.energy;
+          const lookYaw = computeNpcLookYaw(sx, baseZ, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 6.5);
+          staffNpc.pose(sx, baseZ, PI, t, 0, reacts, lookYaw, 0.14);
+          staffEntry.x = sx;
+          staffEntry.y = 1.54;
+          staffEntry.z = baseZ;
+        }
+      });
     });
 
     // Never infer a future substitution from a saved replay.
@@ -342,7 +582,7 @@ export function touchline(
         } else {
           const enthusiasm = 0.5 + 0.5 * sin(player.id * 3.81);
           const stand = p.reaction === i ? T.MathUtils.smoothstep(p.energy, 0.1 + 0.38 * enthusiasm, 0.82 + 0.19 * enthusiasm) : 0;
-          const x = L / 2 + (i ? 1 : -1) * 9.5 + substituteSeat(i, index, Math.min(15, team.bench.length));
+          const x = L / 2 + (i ? 1 : -1) * 9.5 + substituteSeat(i, index, subCount);
           const sz = W + 4.34 - stand * 0.44;
           const watch = Math.atan2(x - f.bm, sz - f.bym);
           const glance = computeNpcLookYaw(x, sz, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 4.3);
@@ -370,10 +610,12 @@ export function touchline(
     });
   });
 
-  // Near-side ball attendants positioned along the touchline apron outside the dugout shelters
-  for (const bx of [L * 0.24, L * 0.76]) {
-    const bz = W + 4.25;
+  // Near-side ball attendants positioned along the touchline apron on pitchside folding stools
+  for (const bb of ballBoyPositions(L, W)) {
+    const { x: bx, z: bz } = bb;
     const nearBallBoy = person("#15949c", trim);
+    const stool = createBallBoyStool(bx, bz + 0.04, colours[0] ?? "#15949c");
+    scene.add(stool);
     const spareBall = new T.Mesh(new T.SphereGeometry(0.112, 12, 8), new T.MeshLambertMaterial({ color: 0xfafaf2 }));
     spareBall.position.set(bx + 0.38, 0.112, bz - 0.25);
     scene.add(spareBall);

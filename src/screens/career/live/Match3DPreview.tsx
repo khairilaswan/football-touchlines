@@ -13,7 +13,8 @@ import type {
 import { sampleMatch, stageMatch } from "./matchFrame";
 import { createOfficialsState } from "./pitchDraw";
 import { useMatchView } from "./MatchView";
-import type { ManagerInteractionBridge } from "./ManagerInteractPanel";
+import { ManagerInteractPanel, type ManagerInteractionBridge } from "./ManagerInteractPanel";
+import type { WorldInteractable } from "./three/managerInteract";
 
 function makePlayer(id: number, num: number, name: string, pos: MatchPlayer["natural_position"]): MatchPlayer {
   return {
@@ -146,7 +147,28 @@ export default function Match3DPreview() {
       slot_players,
       others: [],
       snapshot: {} as LiveStart["snapshot"],
-      visuals: { capacity: 42000, covered_pct: 100, kickoff: 15 * 60 } as LiveStart["visuals"],
+      visuals: {
+        capacity: 42000,
+        covered_pct: 100,
+        kickoff: 15 * 60,
+        bench_staff: [
+          [
+            { id: 901, name: "Sebastián Parrilla", role: "Assistant manager", station: "assistant" },
+            { id: 902, name: "Austin MacPhee", role: "Coach", station: "coach" },
+            { id: 903, name: "Daniel Nembhard", role: "Set-piece coach", station: "coach" },
+            { id: 904, name: "Ben Roberts", role: "Goalkeeping coach", station: "coach" },
+            { id: 905, name: "Marcos Camenforte", role: "Fitness coach", station: "coach" },
+            { id: 906, name: "Dr. Samira Chadwick", role: "Head physio", station: "physio" },
+            { id: 907, name: "Callum Mellor", role: "Head performance analyst", station: "analyst" },
+          ],
+          [
+            { id: 951, name: "Matteo Conti", role: "Assistant manager", station: "assistant" },
+            { id: 952, name: "Luca Ferrari", role: "Coach", station: "coach" },
+            { id: 953, name: "Elena Rossi", role: "Head physio", station: "physio" },
+            { id: 954, name: "Davide Greco", role: "Head performance analyst", station: "analyst" },
+          ],
+        ],
+      } as LiveStart["visuals"],
     };
     const evs: MatchEvent[] = [{ frame: 0, team: 0, minute: 0, stoppage: 0, kind: { type: "kickoff" } }];
     return {
@@ -162,8 +184,13 @@ export default function Match3DPreview() {
   const [delegated, setDelegated] = useState(false);
   const [touchView, setTouchView] = useState<ConfrontView>(() => makePreviewConfrontView());
   const benchPeopleRef = useRef<BenchPerson[]>([
-    { who: { kind: "staff", id: 901 }, name: "Liam Gallagher", role: "Assistant Manager", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
-    { who: { kind: "staff", id: 902 }, name: "Dr. Samira Patel", role: "Head Physio", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
+    { who: { kind: "staff", id: 901 }, name: "Sebastián Parrilla", role: "Assistant manager", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
+    { who: { kind: "staff", id: 902 }, name: "Austin MacPhee", role: "Coach", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
+    { who: { kind: "staff", id: 903 }, name: "Daniel Nembhard", role: "Set-piece coach", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
+    { who: { kind: "staff", id: 904 }, name: "Ben Roberts", role: "Goalkeeping coach", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
+    { who: { kind: "staff", id: 905 }, name: "Marcos Camenforte", role: "Fitness coach", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
+    { who: { kind: "staff", id: 906 }, name: "Dr. Samira Chadwick", role: "Head physio", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
+    { who: { kind: "staff", id: 907 }, name: "Callum Mellor", role: "Head performance analyst", position: null, number: null, condition: null, warming: null, ready: false, briefed: false, mood: null },
     ...match.home.bench.map((p) => ({
       who: { kind: "player" as const, id: p.id },
       name: p.name,
@@ -354,6 +381,65 @@ export default function Match3DPreview() {
     };
   }, [playing]);
 
+  const studioCardParam =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("mgr-card") : null;
+  const [studioCard, setStudioCard] = useState<string | null>(studioCardParam);
+  const studioTarget: WorldInteractable | null = useMemo(() => {
+    if (studioCard === "physio_bag") {
+      return {
+        id: "prop:physio_bag",
+        kind: "physio_bag",
+        label: "Medical Cooler",
+        role: "Squad Fitness & Physio",
+        x: 0,
+        y: 0,
+        z: 0,
+        maxDist: 6,
+      };
+    }
+    if (studioCard === "tactics_board") {
+      return {
+        id: "prop:tactics_board",
+        kind: "tactics_board",
+        label: "Tactics Board",
+        role: "Tactics & Shape",
+        x: 0,
+        y: 0,
+        z: 0,
+        maxDist: 6,
+      };
+    }
+    if (studioCard === "sub") {
+      return {
+        id: "sub:120",
+        kind: "sub",
+        label: "Roméo Lavia",
+        role: "Substitute",
+        playerId: 120,
+        warming: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        maxDist: 6,
+      };
+    }
+    if (studioCard === "staff") {
+      return {
+        id: "staff:901",
+        kind: "staff",
+        label: "Sebastián Parrilla",
+        role: "Assistant manager",
+        staffId: 901,
+        staffStation: "assistant",
+        x: 0,
+        y: 0,
+        z: 0,
+        maxDist: 6,
+      };
+    }
+    return null;
+  }, [studioCard]);
+
   return (
     <div style={{ display: "grid", gridTemplateRows: "auto 1fr", height: "100vh", background: "#09121e", color: "#f1f5f9" }}>
       <header
@@ -378,8 +464,15 @@ export default function Match3DPreview() {
         </button>
       </header>
       <main style={{ position: "relative", minHeight: 0, overflow: "hidden" }}>
-        <div ref={wrapRef} style={{ position: "relative", width: "100%", height: "100%" }}>
+        <div ref={wrapRef} className="canvas-wrap" style={{ position: "relative", width: "100%", height: "100%" }}>
           {layer}
+          {studioTarget && (
+            <ManagerInteractPanel
+              target={studioTarget}
+              bridge={managerInteraction}
+              onClose={() => setStudioCard(null)}
+            />
+          )}
           <canvas ref={canvasRef} aria-label="3D Match camera preview" style={{ width: "100%", height: "100%", display: "block" }} />
         </div>
       </main>
