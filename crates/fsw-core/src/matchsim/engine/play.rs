@@ -3515,9 +3515,14 @@ impl Engine {
         // steer cleanly either: the odds he weighed (`first_time_look`).
         let scuff = scuff || (first_time && self.rng.chance(f64::from(self.first_look.map_or(0.0, |f| f.miss))));
         let weight = if scuff {
-            let off = self.rng.uniform(0.25, 0.6) as f32;
+            // How badly depends on what made it hard: the length, and a man
+            // on him, a 30 m ball going as wrong as any. Hit first time it can
+            // go anywhere.
+            let hard = if first_time { 1.0 } else { (((d / 60.0).powf(1.6) + SCUFF_PRESSURE() * self.pressure(c, 2.5)) / (0.5f32).powf(1.6)).min(1.0) };
+            let size = SCUFF_EASY() + (1.0 - SCUFF_EASY()) * hard;
+            let off = self.rng.uniform(0.25, 0.6) as f32 * size;
             err += if self.rng.chance(0.5) { off } else { -off };
-            self.rng.uniform(0.5, 1.5) as f32
+            1.0 + (self.rng.uniform(0.5, 1.5) as f32 - 1.0) * size
         } else {
             1.0
         };
@@ -5230,13 +5235,19 @@ impl Engine {
             out.push((m, p));
         }
         for (team, b) in best.iter().enumerate() {
-            let Some((i, _, p, ok)) = *b else { continue };
+            let Some((i, t, p, ok)) = *b else { continue };
             if out.iter().any(|x| x.0 == i) {
                 continue;
             }
             if team == k.team && receiver.is_some() && !k.settled {
-                // The pass is for someone: leave it to him unless it has gone astray.
-                let astray = receiver.is_some_and(|m| !self.intercept(m, self.head_reach(m)).2);
+                // The pass is for someone: leave it to him unless it has gone
+                // astray, or one of theirs will be there before him and this
+                // man is nearer to it than he is.
+                let astray = receiver.is_some_and(|m| {
+                    let (his, _, reach) = self.intercept(m, self.head_reach(m));
+                    let theirs = first[1 - team];
+                    !reach || (ok && theirs < his - BEATEN_BY() && t < his && k.offside & (1 << i) == 0)
+                });
                 if !astray {
                     continue;
                 }
@@ -5398,10 +5409,11 @@ impl Engine {
                 return (urgency * 1.4).clamp(jog.min(urgency), top.max(hurry));
             }
         }
-        // A run: the third man going beyond, or a forward attacking the
+        // A run: the third man going beyond, a full-back going past the man
+        // on the ball, or a forward attacking the
         // space on the last defender's shoulder.
         let fwd = (self.to_frac(team, target.0) - self.to_frac(team, p.0)) * self.length();
-        let third_man = self.runner[team].is_some_and(|(r, until)| r == i && self.clock < until);
+        let third_man = self.runner[team].is_some_and(|(r, until)| r == i && self.clock < until) || self.overlap.is_some_and(|(r, _)| r == i);
         let on_line = self.to_frac(team, target.0) > self.offside_line(team) - 0.04 - 0.3 * (graft - 1.0);
         if fwd > 4.0 && (third_man || (on_line && self.pass_on(i, target))) {
             let sprint = max * (0.85 * graft).min(0.95);
@@ -6204,6 +6216,12 @@ impl Engine {
         self.plan_support(carrier, dead);
         let channel = carrier.filter(|&c| self.guard != Some(c) && self.agents[c].slot.position != GK && self.restart.is_none())
             .and_then(|c| self.channel_run(c, breakout || (self.just_won(attacking) && self.instr(attacking).on_win == OnWin::Counter)));
+        // While a pass is on its way he carries on with the run he is on.
+        self.overlap = match carrier {
+            Some(c) if self.guard != Some(c) && self.agents[c].slot.position != GK && self.restart.is_none() => self.overlap_run(c),
+            None if !dead => self.overlap.filter(|&(i, _)| self.agents[i].on_pitch),
+            _ => None,
+        };
         let chase: Vec<(usize, (f32, f32), f32)> = if self.ball == Ball::Free { self.pick_chasers() } else { Vec::new() };
         self.chasers = chase.iter().map(|c| c.0).collect();
 
@@ -6571,6 +6589,8 @@ impl Engine {
                 } else if let Some((_, spot)) = channel.filter(|&(r, _)| r == i) {
                     target = spot;
                     showing = true;
+                } else if let Some((_, spot)) = self.overlap.filter(|&(r, _)| r == i) {
+                    target = spot;
                 }
             }
             let urgency = dist(self.pos(i), target);
@@ -7450,6 +7470,31 @@ mod contact_tests {
                 .unwrap()
         };
         assert!(needs((41., 21.)) < needs((31., 19.)));
+    }
+
+    #[test]
+    fn a_nearer_team_mate_goes_when_the_receiver_will_be_beaten_to_it() {
+        // A pass rolling along y = 20 for player 9 at the far end, with 7
+        // beside its way. `them` is an opponent's place.
+        let goes = |them: (f32, f32)| {
+            let mut e = setup();
+            e.guard = None;
+            for a in &mut e.agents {
+                (a.x, a.y, a.vx, a.vy, a.react_at) = (5., 60., 0., 0., 0.);
+            }
+            (e.agents[9].x, e.agents[9].y) = (70., 20.);
+            (e.agents[7].x, e.agents[7].y) = (52., 24.);
+            (e.agents[14].x, e.agents[14].y) = them;
+            (e.agents[6].x, e.agents[6].y) = (35., 20.);
+            e.possession_team = 0;
+            e.launch(6, (9., 0., 0.), KickKind::Pass, Some(9), (70., 20.));
+            e.kick.offside = 0;
+            e.clock += 0.3;
+            e.refresh_path();
+            e.pick_chasers().iter().any(|c| c.0 == 7)
+        };
+        assert!(!goes((5., 60.)), "nobody near: it is the receiver's ball");
+        assert!(goes((55., 14.)), "one of theirs gets there first");
     }
 
     #[test]

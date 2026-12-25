@@ -1,6 +1,7 @@
 //! A side can break a press without winning possession again. Compare
 //! the current pitch with a recent observation, never with a future play.
 use super::*;
+use crate::tactics::{Movement, PartnerKind};
 
 #[derive(Clone, Copy)]
 pub(super) struct PressPicture {
@@ -36,6 +37,7 @@ impl Engine {
         self.possession_team = team;
         self.press_picture = None;
         self.runner = [None; 2];
+        self.overlap = None;
         self.support.clear();
         self.support_for = None;
         for a in &mut self.agents {
@@ -106,6 +108,7 @@ impl Engine {
                 if self.covering_attack(i) {
                     Duty::Cover
                 } else if self.runner[team].is_some_and(|(r, until)| r == i && self.clock < until)
+                    || self.overlap.is_some_and(|(r, _)| r == i)
                     || (high == Some(i) && mates.len() > SUPPORT_N() && (self.pressure(i, HOLD_ROOM()) > 0. || a.vx * (self.attack_goal_x(team) - a.x) > 0.))
                 {
                     Duty::Stretch
@@ -181,6 +184,83 @@ impl Engine {
             }
         }
         best.map(|(_, i, spot)| (i, spot))
+    }
+
+    /// A full-back running past a team-mate who has the ball on his flank:
+    /// outside him when there is room to the touchline, else inside him. He
+    /// goes when a pass to him up there is worth enough more than staying
+    /// (`OVERLAP_GAIN`) and the men left behind the ball still outnumber the
+    /// opponents there. Once he has gone he sees it through, also when the
+    /// ball goes inside, until it is over on the other flank or he is worth
+    /// more where he is.
+    pub(super) fn overlap_run(&self, c: usize) -> Option<(usize, (f32, f32))> {
+        let team = self.agents[c].team;
+        let cp = self.pos(c);
+        let (l, w) = (self.length(), self.width());
+        let mid = w / 2.;
+        let wide = w * (0.5 - OUTLET_WIDTH());
+        let instr = self.instr(team);
+        let dir = if team == 0 { 1. } else { -1. };
+        let depth = |p: (f32, f32)| self.to_frac(team, p.0);
+        let ball = depth(cp);
+        let line = self.offside_line(team).max(ball);
+        let theirs = self.agents.iter().filter(|o| o.on_pitch && o.team != team && o.slot.position != GK && depth((o.x, o.y)) < ball).count();
+        let mut best: Option<(f32, usize, (f32, f32))> = None;
+        for i in self.on_pitch(team) {
+            let a = &self.agents[i];
+            let p = self.pos(i);
+            let b = self.beh(i);
+            let running = self.overlap.is_some_and(|(r, _)| r == i);
+            let side = if a.slot.y < 0.5 { -1. } else { 1. } * dir;
+            let near = (cp.1 - mid) * side;
+            if near < if running { -wide } else { wide } || i == c || !matches!(a.slot.position, LB | RB) || a.busy > 0. || (p.1 - mid) * side <= 0.
+                || self.covering_attack(i) || b.weak_side
+                || (!running && (depth(p) > ball || self.support.iter().any(|&(m, _)| m == i)))
+            {
+                continue;
+            }
+            let cover = self.on_pitch(team).into_iter().filter(|&m| m != i && m != c && self.agents[m].slot.position != GK && depth(self.pos(m)) < ball).count();
+            if !running && cover <= theirs {
+                continue;
+            }
+            let right = a.slot.position == RB;
+            let paired = instr.advanced.partnerships.iter().any(|x| x.kind == PartnerKind::Overlap && usize::from(x.a) == a.k);
+            let (over, under) = (instr.overlaps(right) || b.movement == Movement::Overlap || paired, instr.underlaps(right));
+            let told = if over || under { OVERLAP_TOLD() } else { 1. };
+            let keen = self.graft(i) * (0.5 + f32::from(instr.mentality) / 100.) * (1. + b.runs);
+            let need = OVERLAP_GAIN() * told / keen.max(0.2) * if running { 0. } else { 1. };
+            // Either way the ball comes when he is there to meet it.
+            let worth = |s: (f32, f32)| self.pass_read_timed(c, cp, i, s, true).odds * (self.threat(team, s) + KEEP_VALUE);
+            let here = worth(p);
+            let up = (ball + OVERLAP_AHEAD() / l).min(line - 1. / l).min(b.max_x);
+            if up <= ball + 0.02 {
+                continue;
+            }
+            let x = cp.0 + dir * (up - ball) * l;
+            let outside = mid + side * (mid - 3.);
+            let mut ways = Vec::with_capacity(2);
+            if (outside - cp.1).abs() >= OFFER_SPACE() && !under {
+                ways.push(outside);
+            } else if !over && near >= wide {
+                ways.push(cp.1 - side * 2. * OFFER_SPACE());
+            }
+            for y in ways {
+                let s = (x, y);
+                if b.zone.is_some_and(|z| !(z.x0..=z.x1).contains(&up) || !(z.y0..=z.y1).contains(&self.y_frac(team, y)))
+                    || (!running
+                        && (self.reach_time(i, s, 0.) > OVERLAP_TIME()
+                            || self.pressure_at(team, s, HOLD_ROOM()) > 0.
+                            || self.on_pitch(team).into_iter().any(|m| m != i && m != c && dist(self.pos(m), s) < 1.5 * OFFER_SPACE())))
+                {
+                    continue;
+                }
+                let gain = worth(s) - here;
+                if gain > need && best.is_none_or(|v| gain > v.0) {
+                    best = Some((gain, i, s));
+                }
+            }
+        }
+        best.map(|(_, i, s)| (i, s))
     }
 
     pub(super) fn can_show(&self, c: usize, i: usize, s: (f32, f32), duty: Duty) -> bool {
@@ -342,6 +422,61 @@ mod tests {
         assert!(e.channel_run(6, true).is_none());
         e.sheets[0].instructions.on_win = OnWin::Counter;
         assert_eq!(e.channel_run(6, true).unwrap().0, 9);
+    }
+
+    /// A man has the ball out on the left at (70, 12), the full-back is six
+    /// metres behind him and told to overlap, three men cover and one of
+    /// theirs is up.
+    fn flank() -> Engine {
+        let mut e = setup();
+        e.sheets[0].instructions.advanced.rest_defence = 0;
+        let left = (0..11).find(|&i| e.agents[i].slot.position == LB).unwrap();
+        for (n, i) in (1..11).filter(|&i| i != left && i != 6).enumerate() {
+            (e.agents[i].x, e.agents[i].y) = if n < 3 { (45., 25. + 9. * n as f32) } else { (72., 40. + 3. * n as f32) };
+        }
+        let b = &mut e.agents[left].behaviour;
+        (b.stay_back, b.weak_side, b.zone, b.max_x) = (false, false, None, 1.);
+        (e.agents[left].x, e.agents[left].y) = (64., 12.);
+        e.sheets[0].instructions.support_runs = crate::tactics::SupportRuns::OverlapBoth;
+        (e.agents[6].x, e.agents[6].y, e.bx, e.by) = (70., 12., 70., 12.);
+        for a in &mut e.agents[11..22] {
+            (a.x, a.y) = (92., 45.);
+        }
+        (e.agents[21].x, e.agents[21].y) = (50., 40.);
+        e
+    }
+
+    #[test]
+    fn a_full_back_goes_past_the_man_on_the_ball_when_he_is_covered() {
+        let mut e = flank();
+        let left = (0..11).find(|&i| e.agents[i].slot.position == LB).unwrap();
+        let (r, s) = e.overlap_run(6).unwrap();
+        assert_eq!(r, left);
+        assert!(s.0 > 74. && s.1 < 12., "outside him and beyond: {s:?}");
+        // Told to stay he stays.
+        e.agents[left].behaviour.stay_back = true;
+        assert!(e.overlap_run(6).is_none());
+        e.agents[left].behaviour.stay_back = false;
+        // Nor does he leave his side outnumbered behind the ball.
+        for i in 18..22 {
+            (e.agents[i].x, e.agents[i].y) = (50., 40.);
+        }
+        assert!(e.overlap_run(6).is_none());
+        // Already on his way he sees it through.
+        e.overlap = Some((left, s));
+        assert_eq!(e.overlap_run(6).unwrap().0, left);
+        // The ball over on the other flank ends it.
+        e.agents[6].y = 60.;
+        assert!(e.overlap_run(6).is_none());
+    }
+
+    #[test]
+    fn a_change_of_possession_calls_the_overlap_off() {
+        let mut e = flank();
+        e.overlap = e.overlap_run(6);
+        assert!(e.overlap.is_some());
+        e.set_possession(1);
+        assert!(e.overlap.is_none());
     }
 
     #[test]

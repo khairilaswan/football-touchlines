@@ -478,6 +478,10 @@ crate::knobs! {
     /// A man on him adds to a scuff as this much of `(d / 60) ^ 1.6` per
     /// unit of pressure.
     SCUFF_PRESSURE: f32 = 0.09;
+    /// How far wrong the easiest scuffed pass goes, as a share of the worst
+    /// one: a short ball with nobody on him is only a little off, a long
+    /// one or one hit under pressure goes badly astray.
+    SCUFF_EASY: f32 = 0.5;
     /// Calibration: the direction error of the best finishers, in radians.
     SHOT_ERROR: f32 = 0.135;
     /// How much a shooter's angle of error shrinks with distance beyond
@@ -769,6 +773,10 @@ crate::knobs! {
     /// goes for a free ball. With more than that in hand he runs only as
     /// hard as he needs to; with less, it is a race and he goes flat out.
     CHASE_MARGIN: f32 = 0.8;
+    /// A pass is left to the man it is for until an opponent will be on it
+    /// this many seconds before him; then a team-mate who can get to it
+    /// sooner than he can goes as well.
+    BEATEN_BY: f32 = 0.1;
     /// How many of the other side can be goal-side of the ball when it is
     /// won for the forwards still to sprint on the break: with fewer back
     /// it is a counter, with more the side builds instead.
@@ -821,6 +829,21 @@ crate::knobs! {
     SUPPORT_LOOK: f32 = 1.0;
     /// Metres within which a team-mate comes to show for the carrier.
     SUPPORT_RANGE: f32 = 25.0;
+    /// How far behind the ball, in metres, the full-back on its side of the
+    /// pitch follows an attack up his flank.
+    FULL_BACK_FOLLOW: f32 = 14.0;
+    /// A full-back runs past a team-mate who has the ball on his flank when
+    /// being found up there is worth this much more than where he is (in
+    /// scoring chance, see `threat`). A harder worker, a more attacking
+    /// side and a player told to overlap go for less.
+    OVERLAP_GAIN: f32 = 0.01;
+    /// Share of that a full-back told to overlap or underlap needs.
+    OVERLAP_TOLD: f32 = 0.4;
+    /// Metres past the man on the ball an overlapping run is aimed.
+    OVERLAP_AHEAD: f32 = 10.0;
+    /// Seconds within which he has to be able to get there to set off: the
+    /// man on the ball will not wait longer.
+    OVERLAP_TIME: f32 = 4.0;
     /// Seconds over which a side can compare the space it has now to
     /// the press it just faced, including a short pass and first touch.
     PRESS_MEMORY: f32 = 3.0;
@@ -1494,6 +1517,9 @@ struct Engine {
     shot_header: bool,
     /// A third-man runner per side, and the clock when the run ends.
     runner: [Option<(usize, f32)>; 2],
+    /// The full-back of the side with the ball who is running past the man
+    /// on it, and where to.
+    overlap: Option<(usize, (f32, f32))>,
     /// When the ball carrier received the ball, and whether the pass went backwards.
     received_at: f32,
     received_back: bool,
@@ -1789,6 +1815,7 @@ impl Engine {
             sp_record: None,
             shot_header: false,
             runner: [None; 2],
+            overlap: None,
             received_at: -100.0,
             received_back: false,
             received_weak: false,
@@ -3636,6 +3663,12 @@ impl Engine {
 
     /// `pass_success_from`, with the chance of the second ball.
     fn pass_read(&self, c: usize, from: (f32, f32), m: usize, target: (f32, f32)) -> PassRead {
+        self.pass_read_timed(c, from, m, target, false)
+    }
+
+    /// `pass_read`, or with `timed` the same pass held until the receiver
+    /// is there to meet it, so that he has no race to win for it.
+    fn pass_read_timed(&self, c: usize, from: (f32, f32), m: usize, target: (f32, f32), timed: bool) -> PassRead {
         let team = self.agents[c].team;
         let d = dist(from, target);
         let long = d > 30.0;
@@ -3704,7 +3737,7 @@ impl Engine {
         }
         // A ball into space is a race: if a defender will get to it before
         // the receiver, it is his.
-        if dist(target, self.pos(m)) > RACE_LEAD() {
+        if !timed && dist(target, self.pos(m)) > RACE_LEAD() {
             let margin = self.race_margin(m, from, target);
             let lose = clamp01(0.5 - margin / 0.5) * RACE_READ();
             keep *= 1.0 - lose.min(0.95);
@@ -4353,6 +4386,11 @@ impl Engine {
         }
         if in_possession && ball_frac < 0.5 && matches!(pos, LB | RB) && !hold_back && (slot.y - 0.5) * (ball_yfrac - 0.5) < 0.0 && (ball_yfrac - 0.5).abs() > 0.15 {
             fx = fx.max(ball_frac);
+        }
+        // Further up, the full-back on the ball's side follows the play up
+        // his flank, near enough to be used and to go past the man on it.
+        if in_possession && matches!(pos, LB | RB) && !hold_back && (slot.y - 0.5) * (ball_yfrac - 0.5) > 0.0 && (ball_yfrac - 0.5).abs() > 0.15 {
+            fx = fx.max(ball_frac - FULL_BACK_FOLLOW() / self.length());
         }
         if in_possession && slot.position != GK {
             if let Some(z) = b.zone {

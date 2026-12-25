@@ -182,6 +182,9 @@ bug back.
 | Use the farther forward of the ball and the second-last opponent for the short support limit. Recheck cached destinations if that limit drops. | `plan_support` | Rejecting an onside cutback once the ball has passed the defence |
 | Let one unreserved player take a free channel on a break or pull a marker away from the direct route while teammates offer short passes. Keep cover, width, zone and hold-up assignments. | `channel_run`, `plan_moves` | Calling every option into the same corridor and waiting for a turnover to attack open space |
 | Use the ground-roll estimate for leading, interception races, pressure and time left after receiving. Only long backward balls to the keeper stay on the ground unless blocked; other deliveries beyond 28 m are lofted, and direct/risk long-ball preferences do not apply to backward passes. Keep `PASS_PACE` for estimated airborne travel. | `pass_lofted`, `pass_time`, `receive_drift`, `decide` | An extra half-second of apparent space for the receiver on a typical 15 m pass, and attacking-half players aborting moves with 30–40 m ground back-passes |
+| The full-back on the ball's side follows an attack 14 m behind it (`FULL_BACK_FOLLOW`) and runs past the man on the ball when being found up there is worth enough more than where he is, with the men behind the ball still outnumbering the opponents there. Once off he sees it through. `OVERLAP_GAIN`, `OVERLAP_TOLD` | `overlap_run`, `shape_target`, `plan_moves` | 1.7 overlaps a match for both sides together; full-backs stood near halfway with the ball in the final third, and the overlap instruction only moved that spot |
+| A pass is left to its receiver until an opponent will be on it before him; then a nearer team-mate goes too (`BEATEN_BY`) | `pick_chasers` | 18 lost passes a match with an idle team-mate half a second nearer |
+| How far a scuffed ground pass goes wrong depends on its length and the pressure (`SCUFF_EASY`) | `pass()` | A free man's 10 m pass going up to 34 degrees off line |
 | Reserve third-man and marked high runs, keep the weak-side outlet wide, and give short support distinct passing lanes within role constraints. | `plan_support`, `support_duties`, `can_show` | Calling the runner short, or letting a single presser screen both short options |
 | Weigh up to two observed onward passes against carrying or shooting, including the receiver's technique, time to turn, pressure, offside and the second turnover risk. | `scan_pitch`, `link_value`, `decide` | Missing a useful lay-off because the first receiver has little space to advance |
 | A shoulder check remembers an active blind-side marker and two forward options. A beaten opponent cannot displace a live threat. A slow carrier can turn toward the chosen exit at the same rate used to evaluate the next pass. The role directs the second look. Recall fades with time, movement and the observer’s judgement. The cover reads visible runs over a bounded part of the ball flight. | `scan_pitch`, `recalls_marker`, `arrival`, `read_cover_run` | Treating a spotted defender behind the carrier like an unseen one and covering only the runner’s old position |
@@ -340,6 +343,13 @@ Presser within 5 m goal-side in the carrier's own third: 46% to 61%. Spells
 of 4+ alternating passes went up from 6.2 to 7.9 a match, 6+ from 0.50 to
 0.85: that is the price of not sending the presser round without cover.
 
+After overlapping runs, the nearer man going for a pass its receiver will be
+beaten to, and smaller errors on easy passes (25 Dec, 576 matches): 25 of 32
+gates (main 8a18b88: 23). Goals 2.45 and shots 22.3 did not move. Crosses
+25.7 and high turnovers 19.1 came into band. Pass completion is 86.7% (top
+86), and running above 14.4 km/h sits on its limit at 3.10 km. Overlaps and
+underlaps 1.7 to 7.4 a match. Spells of 4+ alternating passes 7.9 to 8.7.
+
 Open problems, and the direction agreed for each:
 
 - **Running and sprinting over band.** Next planned topic. Look at why
@@ -401,6 +411,10 @@ Open problems, and the direction agreed for each:
   first choices, but 6+ passing spells 0.99 to 1.33 a match (cover 18 m).
 - Presser never going round level with the carrier: 4+ passing spells 11.4 a
   match, 6+ 2.1.
+- Full-back following the ball at 10 m: 4+ passing spells 9.8 a match, he and
+  the winger swap it. Judging an overlap as if the pass were played now: he
+  is never there yet, so almost no run starts.
+- `SCUFF_EASY` 0.25: completion 86.9% and the middle third out of band.
 - Raising `HURRY_SETOFF` to reduce hurry: a higher value means **more** hurry.
 
 ---
