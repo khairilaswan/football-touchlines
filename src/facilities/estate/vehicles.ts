@@ -4,7 +4,7 @@ import { randomStream } from "../../screens/career/live/three/surfaces";
 import { Structure, asphalt, flock, pale, shadowsOf, trim, type Point } from "./architecture";
 import type { Surface } from "./layers";
 import { coat, lacquer, type Palette } from "./materials";
-import type { Plan, Plot } from "./plan";
+import type { Club, Plot } from "./plan";
 
 // Cars and the team bus. All shapes are generic. They drive towards +z, and
 // stand on y = 0. Sheets of points describe the body, and every window, lamp
@@ -498,7 +498,7 @@ const carPaints = [0xe9eae8, 0x2b2f35, 0x7c1a1c, 0x1d2a44, 0x9ca2a7, 0x24507e];
 const rare = [0x5b6166, 0xd8d3c4, 0x2f4a3a, 0xb5551f, 0x101215, 0x6f8aa0];
 
 /** The car for a colour of `carPaints`. The same place always gets the same car. */
-export function carAt(plan: Plan, x: number, y: number, z: number, paint: number): Car {
+export function carAt(plan: Club, x: number, y: number, z: number, paint: number): Car {
   const luck = randomStream((plan.seed + Math.round(x * 5171 + z * 911)) >>> 0);
   luck();
   const kinds: Kind[] = ["hatchback", "hatchback", "hatchback", "saloon", "estate", "suv", "suv", "van"],
@@ -567,7 +567,7 @@ export function park(parent: T.Object3D, palette: Palette, cars: Car[]) {
 }
 
 /** The bay of the team bus. */
-export function coach(s: Structure, p: Plot, plan: Plan) {
+export function coach(s: Structure, p: Plot, plan: Club) {
   const { box: b, use } = s,
     { level } = p.row,
     l = 6 + level * 1.55;
@@ -579,7 +579,7 @@ export function coach(s: Structure, p: Plot, plan: Plan) {
 }
 
 /** A coach in the colours of the club, longer and higher with each level. It drives towards +x and stands on `ground`. */
-export function bus(s: Structure, level: number, ground: number, plan: Plan) {
+export function bus(s: Structure, level: number, ground: number, plan: Club) {
   const { box: b, use } = s,
     l = 6 + level * 1.55,
     h = 2.1 + level * 0.31;

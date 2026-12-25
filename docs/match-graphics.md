@@ -133,6 +133,110 @@ renderer reports draw calls, triangle and texture counts, nearby spectators
 and resolution scale in `metrics`. Measure frame times on the target GPU after
 warm-up, including a sustained session to check for memory growth.
 
+## Club Estate and Club tour
+
+The Club Estate, the Club tour, the Masterplan and the Stadium designer use one
+3D viewer. It follows the quality preset that the match saves. To change the
+preset, open a match and use the quality menu there.
+
+The viewer draws only when something changes. After a change it draws some more
+frames to smooth the picture, then it stops. Wind in leaves and grass runs only
+while you walk or look around, and the reduced motion setting turns it off.
+
+| Part of the picture | Low | Medium | High | Ultra |
+| --- | ---: | ---: | ---: | ---: |
+| Surface maps, 16 in one array | Plain colours | 512² | 1,024² | 1,024² |
+| Sun shadow maps, 2,048² each | 0 | 1 | 3 | 4 |
+| Samples per shadow | 0 | 8 | 10 | 16, soft edges |
+| Reflections of the surroundings | Off | 256² | 512² | 1,024² |
+| Furnished rooms behind windows | Off | Off | On | On |
+| Trees with all their leaves | 0 | 12 | 40 | 90 |
+| Picture of one spray of leaves | 128² | 256² | 512² | 512² |
+| Small parts, cars and people in full, up to | Off | 40 m | 55 m | 90 m |
+| Tufts of grass near the feet | 0 | 0 | 15,000 | 38,000 |
+| Wind, and glow around lamps | Off | Off | On | On |
+| Width of the cloud map | 1,536 | 1,536 | 3,072 | 3,072 |
+| Extra frames for a still picture | 0 | 8 | 12 | 16 |
+
+The render pixels, the ambient occlusion and the lower resolution of a slow
+view come from the match presets above.
+
+### Surfaces and memory
+
+Code paints every surface of the estate, such as brick, paving, timber, cloth
+and leaves. The estate needs no download and no picture files of its own. On
+Medium and above the pitches also read the turf map of the match. Workers paint
+the surfaces on the first visit after the game starts. Until they are ready, the
+view shows plain colours and small leaves. The painted pixels stay in main
+memory, so the next visit only uploads them. They take 32 MiB on Medium and
+128 MiB on High and Ultra. If no worker can start, the plain colours stay.
+
+| Texture memory at 1280 × 720 | Low | Medium | High | Ultra |
+| --- | ---: | ---: | ---: | ---: |
+| Walk, in front of the stadium | 42 MB | 178 MB | 376 MB | 480 MB |
+| Orbit, the whole estate | 44 MB | 178 MB | 336 MB | 416 MB |
+
+These numbers add up the textures and render targets of a top-tier club. They
+leave out geometry, the multisampled buffers and what the driver adds. The turf
+map counts uncompressed here. A compressed map takes less. A larger window needs
+more memory for the picture itself. The dressing room adds 3 MB on Low, 18 MB on
+Medium, 23 MB on High and 32 MB on Ultra.
+
+On High the two arrays of surface maps take 171 MB. Each shadow map takes 16 MB
+for depth and 4 MB for colour. A shadow map that would cover the whole estate
+shares the last map, so High draws one map in the overview and Ultra draws two.
+
+### If the estate is slow
+
+1. Choose the next lower preset. Medium needs about half of the texture memory of
+   High, and one shadow map instead of three.
+2. Make the window smaller. The cost of the lens and the lighting grows with the
+   number of pixels.
+3. To find the cause, choose **Render stats** in the Club tour. It shows draw
+   calls, geometries and textures.
+4. In the code, change one number in `budget.ts` and compare. Start with
+   `cascades`, then `maps`, then `trees` and `near`. On Low, try `antialias` in
+   `viewer.ts` first.
+
+### Where the code lives
+
+All files are in `src/facilities/estate`.
+
+| File | What it does |
+| --- | --- |
+| `viewer.ts` | Opens the view, draws frames, moves the camera and takes edits |
+| `budget.ts` | What each preset spends |
+| `parts.ts` | Keeps the groups of the site that an edit does not change |
+| `plan.ts`, `layout.ts` | Where everything stands, without any 3D code |
+| `architecture.ts` | `Structure`, which collects boxes, pipes and shapes into few draws |
+| `buildings.ts`, `houses.ts`, `grounds.ts`, `training.ts`, `works.ts` | Buildings, pitches and building sites |
+| `landscape.ts`, `streets.ts`, `trees.ts`, `treeShapes.ts`, `grass.ts` | Land, roads and plants |
+| `vehicles.ts`, `people.ts`, `props.ts` | Cars, people and small things |
+| `layers.ts`, `generator.ts`, `leaves.ts`, `generator.worker.ts` | Table of the surfaces, and the code that paints them |
+| `materials.ts` | The shared materials that read those maps |
+| `lighting.ts`, `cascades.ts`, `atmosphere.ts` | Sun, shadows, reflections, sky and clouds |
+| `dressingRoom.ts`, `locker.ts`, `kit.ts`, `roomLight.ts` | The dressing room and its light |
+
+Keep these rules when you change the code:
+
+- **Edits.** `update(plan)` keeps the canvas and the camera. A plan with the same
+  content changes nothing. A plot keeps its group while the plot and
+  `clubOf(plan)` stay the same. If a builder needs more from the plan, add it to
+  `Club` in `plan.ts`. Then it becomes part of the key.
+- **Freeing.** Each viewer owns its geometry, textures and materials. Never share
+  them between two viewers. A viewer may keep painted pixels and plain templates
+  in a module, and must clone a template before it draws it. Materials with
+  `userData.shared` live as long as the viewer.
+- **Replaced groups.** The viewer frees them after the next frame, so that new
+  materials can take over the compiled shaders.
+- **Surfaces.** Give every new mesh its surface and colour with `Structure` or
+  `coat`. The order in `layers.ts` is the order of the layers in the texture
+  arrays.
+- **Low.** Low has no shadow map, no reflections and no lens. Look at each change
+  there too.
+- **Match files.** The estate uses the lens, the turf, the stands and the bodies
+  of the match. The match view must look the same after any change to them.
+
 ## Simulation and replay timing
 
 Both views use one match simulation. Physics rates stay the same across

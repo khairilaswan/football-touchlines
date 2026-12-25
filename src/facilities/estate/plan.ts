@@ -16,6 +16,12 @@ export interface Plot {
 }
 export type Identity = Pick<ClubInfo, "id" | "kit" | "town" | "tier">;
 export type Plan = ReturnType<typeof estatePlan>;
+/** What the buildings on the plots depend on, besides their own plot. An edit of the site leaves it as it is. */
+export type Club = ReturnType<typeof clubOf>;
+export function clubOf(plan: Plan) {
+  const { lots, improvements, parcels, land, frame, reserved, ...club } = plan;
+  return club;
+}
 
 function seedFor(key: string) {
   let hash = 2166136261;

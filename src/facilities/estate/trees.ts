@@ -142,7 +142,7 @@ function pictures({ width, height, levels }: Sheet) {
 
 // The painted pixels outlive a viewer, like those of the surfaces.
 const painted = new Map<number, Promise<Sheet>>();
-/** The sheet of leaf clusters. A scanned one belongs here: same places, `middle` as the mean of each, `solid` in the corner. */
+/** The sheet of leaf clusters. */
 function leafSheet(size: number) {
   if (!painted.has(size))
     painted.set(
@@ -355,17 +355,18 @@ export interface Hedge {
   colour: T.ColorRepresentation;
 }
 
-/** All hedges of a site in one mesh: sprays of small leaves that stand out of dark boxes. */
-export function hedgerows(site: T.Object3D, budget: EstateBudget, green: Greenery) {
+/** The hedges of `roots` in one mesh for `parent`: sprays of small leaves that stand out of dark boxes. */
+export function hedgerows(parent: T.Object3D, roots: T.Object3D[], budget: EstateBudget, green: Greenery) {
   const leaves = new Foliage(),
     dense = budget.cards < 0.1 ? 0.45 : 1;
-  site.updateMatrixWorld();
-  site.traverse((o) => {
-    for (const hedge of (o.userData.hedges ?? []) as Hedge[]) grow(hedge, o.matrixWorld);
-  });
+  for (const root of roots) {
+    root.updateMatrixWorld();
+    root.traverse((o) => {
+      for (const hedge of (o.userData.hedges ?? []) as Hedge[]) grow(hedge, o.matrixWorld);
+    });
+  }
   if (!leaves.index.length) return;
-  const mesh = new T.Mesh(leaves.build(), green.material);
-  site.add(mesh);
+  parent.add(new T.Mesh(leaves.build(), green.material));
 
   function grow({ x, y, z, width, height, depth, colour }: Hedge, place: T.Matrix4) {
     const random = randomStream(Math.round(x * 911 + z * 3571 + width * 77) >>> 0),

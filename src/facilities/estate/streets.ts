@@ -1,6 +1,6 @@
 import * as T from "three";
 import { randomStream } from "../../screens/career/live/three/surfaces";
-import { Structure, asphalt, pale, warm, type Point } from "./architecture";
+import { Structure, asphalt, pale, warm } from "./architecture";
 import type { Rect } from "./layout";
 import { meadow } from "./grass";
 import { traffic } from "./materials";
@@ -136,7 +136,7 @@ export function streets(s: Structure, plan: Plan) {
           });
         }
       }
-    // Rounded corners: asphalt reaches out to a quarter disc of pavement.
+    // Rounded corners: asphalt reaches out below a bend of pavement, but not to the grass inside it.
     if (r.axis === "x")
       for (const o of others) {
         if (o.axis !== "z" || !r.walk || !o.walk || !within(r, o.at, 0.1) || !within(o, r.at, 0.1)) continue;
@@ -147,8 +147,13 @@ export function streets(s: Structure, plan: Plan) {
               reach = corner - 0.1;
             if (!within(r, px + ex * 6) || !within(o, pz + ez * 6)) continue;
             use("asphalt");
-            s.box(px + (ex * reach) / 2, level - 0.1, pz + (ez * reach) / 2, reach, 0.2, reach, asphalt);
-            disc(s, px + ex * corner, pz + ez * corner, ex, ez);
+            for (const [w, d] of [
+              [o.walk, reach],
+              [reach, r.walk],
+              [o.walk + 0.5, r.walk + 0.5],
+            ])
+              s.box(px + (ex * w) / 2, level - 0.1, pz + (ez * d) / 2, w, 0.2, d, asphalt);
+            bend(s, px + ex * corner, pz + ez * corner, ex, ez, [o.walk, r.walk]);
           }
       }
     surface(r, others);
@@ -216,41 +221,59 @@ function zebras(plan: Plan) {
   return [104, 62, -98].map((u) => ({ road: boulevard, u }));
 }
 
-/** A quarter of a round slab with its kerb, around (x, z). The curve looks back at the junction. */
-function disc(s: Structure, x: number, z: number, ex: number, ez: number) {
+/** The pavement around the corner of a junction, with its kerb. The middle of the curve is (x, z), and the grass is as far inside as `walks`. */
+function bend(s: Structure, x: number, z: number, ex: number, ez: number, walks: [number, number]) {
   const n = 9,
-    top: Point[] = [[x, forecourt, z]],
-    points = Array.from({ length: n + 1 }, (_, i) => {
-      const a = (i / n) * (Math.PI / 2);
-      return [-ex * Math.cos(a), -ez * Math.sin(a)] as const;
+    turn = ex * ez,
+    /** A quarter of an ellipse that looks back at the junction. */
+    curve = (width: number, depth: number) =>
+      Array.from({ length: n + 1 }, (_, i): [number, number] => {
+        const a = (i / n) * (Math.PI / 2);
+        return [x - ex * Math.cos(a) * width, z - ez * Math.sin(a) * depth];
+      }),
+    inner = curve(corner - walks[0], corner - walks[1]),
+    points = [...curve(corner, corner), ...inner],
+    index = Array.from({ length: n }, (_, i) => {
+      const [a, b, c, d] = [i, i + 1, i + n + 1, i + n + 2];
+      return turn > 0 ? [c, b, a, c, d, b] : [c, a, b, c, b, d];
     });
-  for (const [a, b] of points) top.push([x + a * corner, forecourt, z + b * corner]);
-  const slab = new T.BufferGeometry(),
-    index: number[] = [];
-  for (let i = 1; i <= n; i++) index.push(...(ex * ez > 0 ? [0, i + 1, i] : [0, i, i + 1]));
-  slab.setAttribute("position", new T.Float32BufferAttribute(top.flat(), 3));
+  const slab = new T.BufferGeometry();
+  slab.setAttribute(
+    "position",
+    new T.Float32BufferAttribute(
+      points.flatMap(([px, pz]) => [px, forecourt, pz]),
+      3,
+    ),
+  );
   slab.setAttribute(
     "uv",
     new T.Float32BufferAttribute(
-      top.flatMap(([px, , pz]) => [px, -pz]),
+      points.flatMap(([px, pz]) => [px, -pz]),
       2,
     ),
   );
-  slab.setIndex(index);
+  slab.setIndex(index.flat());
   slab.computeVertexNormals();
   s.shape(slab, "paving", slabs, 0.2);
-  // The two straight sides, against the grass.
+  /** Stones along a curve. */
+  const border = (line: [number, number][], y: number, width: number, colour: number) =>
+    line.slice(1).forEach(([bx, bz], i) => {
+      const [ax, az] = line[i];
+      s.box(
+        (ax + bx) / 2,
+        y,
+        (az + bz) / 2,
+        Math.hypot(bx - ax, bz - az) + 0.036,
+        0.2,
+        width,
+        colour,
+        Math.atan2(turn * (bz - az), turn * (ax - bx)),
+      );
+    });
   s.use("paving");
-  const side = corner - 0.02;
-  s.box(x - (ex * side) / 2, forecourt - 0.104, z - ez * 0.1, side, 0.2, 0.2, slabs);
-  s.box(x - ex * 0.1, forecourt - 0.104, z - (ez * side) / 2, 0.2, 0.2, side, slabs);
+  border(inner, forecourt - 0.104, 0.1, slabs);
   s.use("concrete");
-  for (let i = 0; i < n; i++) {
-    const [a, b] = [points[i], points[i + 1]],
-      mx = (a[0] + b[0]) / 2,
-      mz = (a[1] + b[1]) / 2;
-    s.box(x + mx * side, forecourt - 0.094, z + mz * side, 0.73, 0.2, 0.15, kerb, Math.atan2(mx, mz));
-  }
+  border(curve(corner - 0.02, corner - 0.02), forecourt - 0.094, 0.15, kerb);
 }
 
 /** Lamps with banners along the inner road of the home site. */

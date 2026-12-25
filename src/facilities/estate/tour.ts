@@ -175,7 +175,7 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
 
 // Small groups at the turnstiles and warm-up drills. They have no
 // connection to a match simulation.
-export function activity(scene: T.Scene, plan: Plan, detail: number, palette: Palette) {
+export function activity(scene: T.Object3D, plan: Plan, detail: number, palette: Palette) {
   const { visitors, players } = peopleOf(plan, detail, forecourt);
   crowd(scene, palette, visitors);
   crowd(scene, palette, players);

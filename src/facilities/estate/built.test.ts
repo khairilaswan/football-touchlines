@@ -7,6 +7,7 @@ import { asset } from "./buildings";
 import { landscape } from "./landscape";
 import { coat, palette } from "./materials";
 import { peopleOf } from "./people";
+import { Parts } from "./parts";
 import { estatePlan, type Identity } from "./plan";
 import { forecourt, free, kerbside, lanesOf, roadsOf, streets } from "./streets";
 import { carAt } from "./vehicles";
@@ -156,6 +157,8 @@ test("pavements stop at the roads that cross them, and every road leads somewher
           new T.Scene(),
           plan,
           palette(budgets.low, () => {}),
+          new Parts(new T.Scene()).group,
+          () => {},
         ).filter(({ y }) => y === undefined),
         lanes = lanesOf(plan, trees);
       for (const road of roads)
@@ -189,6 +192,8 @@ test("the ground is flat under all roads of the estate", () => {
     scene,
     plan,
     palette(budgets.low, () => {}),
+    new Parts(scene).group,
+    () => {},
   );
   const land = scene.children.find(
     (o): o is T.Mesh => o instanceof T.Mesh && !(o instanceof T.InstancedMesh) && o.geometry.attributes.position.count === 101 * 101,

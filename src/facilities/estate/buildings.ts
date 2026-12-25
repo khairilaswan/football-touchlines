@@ -1,7 +1,7 @@
 import * as T from "three";
 import { Structure, glass, pale, steel, trim, warm, type Point } from "./architecture";
 import type { Surface } from "./layers";
-import type { Plan, Plot } from "./plan";
+import type { Club, Plot } from "./plan";
 import { coach } from "./vehicles";
 import { drills } from "./training";
 
@@ -364,7 +364,7 @@ function pitchedRoof(s: Structure, w: number, d: number, height: number, tiled: 
 }
 
 /** Glass doors in a deep portal, under a canopy that carries the name. */
-function entrance(s: Structure, front: Wall, u: number, label: string, signWidth: number, plan: Plan, shop: boolean, shopWidth: number) {
+function entrance(s: Structure, front: Wall, u: number, label: string, signWidth: number, plan: Club, shop: boolean, shopWidth: number) {
   const { use } = s,
     { b, at, pipe } = front,
     wide = shop ? 4.4 : 3.3,
@@ -466,7 +466,7 @@ function terrace(s: Structure, x: number, y: number, z: number, turn: number, co
   }
 }
 
-function building(s: Structure, p: Plot, plan: Plan) {
+function building(s: Structure, p: Plot, plan: Club) {
   const { kind, level, name } = p.row,
     { box: b, use } = s;
   const colour = plan.primary;
@@ -676,7 +676,7 @@ function building(s: Structure, p: Plot, plan: Plan) {
   }
 }
 
-export function asset(s: Structure, p: Plot, plan: Plan) {
+export function asset(s: Structure, p: Plot, plan: Club) {
   if (!p.row.level) {
     // Empty, selectable land. No speculative building or equipment.
     s.use("lawn");

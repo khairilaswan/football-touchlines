@@ -327,8 +327,8 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
     siteLight: { value: new T.Vector2(ground, 0) },
     sunDepth: { value: [] as T.Texture[] },
     sunGap: { value: [] as T.Texture[] },
-    sunMatrix: { value: Array.from({ length: count }, () => new T.Matrix4()) },
-    sunCell: { value: Array.from({ length: count }, () => new T.Vector4()) },
+    sunMatrix: { value: [] as T.Matrix4[] },
+    sunCell: { value: [] as T.Vector4[] },
     sunRight: { value: new T.Vector3() },
     sunUp: { value: new T.Vector3() },
     sunEdge: { value: new T.Vector3() },
@@ -340,7 +340,8 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
 
   // Lamps for three.js. The first is the sun, and each one brings a shadow map.
   const sun = Array.from({ length: Math.max(1, count) }, () => new T.DirectionalLight(0, 0));
-  const patches: (Patch | undefined)[] = [];
+  const patches: (Patch | undefined)[] = [],
+    cells = sun.map(() => new T.Vector4());
   for (const lamp of sun) {
     scene.add(lamp, lamp.target);
     if (!count) break;
@@ -358,8 +359,6 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
       minFilter: T.NearestFilter,
       magFilter: T.NearestFilter,
     });
-    uniforms.sunDepth.value.push(depth);
-    uniforms.sunGap.value.push(shadow.map.texture);
   }
   const hemisphere = new T.HemisphereLight(0, 0, 0);
   scene.add(hemisphere);
@@ -387,10 +386,17 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
     lamp.updateMatrixWorld();
     lamp.target.updateMatrixWorld();
     shadow.updateMatrices(lamp);
-    shadow.needsUpdate = renderer.shadowMap.needsUpdate = true;
-    uniforms.sunMatrix.value[index].copy(shadow.matrix);
-    uniforms.sunCell.value[index].set(texel[0], texel[1], back + front, mapSize.x);
+    cells[index].set(texel[0], texel[1], back + front, mapSize.x);
     patches[index] = patch;
+    // The last map always covers the whole estate. Any other that should do so shares it and is not drawn.
+    const drawn = patch ? index : count - 1,
+      { matrix, map } = sun[drawn].shadow;
+    shadow.needsUpdate = drawn === index;
+    renderer.shadowMap.needsUpdate = true;
+    uniforms.sunMatrix.value[index] = matrix;
+    uniforms.sunCell.value[index] = cells[drawn];
+    uniforms.sunDepth.value[index] = map!.depthTexture!;
+    uniforms.sunGap.value[index] = map!.texture;
   }
 
   // Maps of the ground from above: what stands there, how open the sky is, and the lamps.
@@ -399,7 +405,7 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
   above.up.set(0, 0, -1);
   above.lookAt(0, 0, 0);
   const sheet = { minFilter: T.LinearFilter, magFilter: T.LinearFilter };
-  const heights = new T.WebGLRenderTarget(1024, 1024, sheet),
+  const heights = new T.WebGLRenderTarget(1024, 1024, { ...sheet, format: T.RedFormat }),
     openness = new T.WebGLRenderTarget(1024, 1024, { ...sheet, depthBuffer: false }),
     lamps = new T.WebGLRenderTarget(1024, 1024, { ...sheet, depthBuffer: false, type: float ? T.HalfFloatType : T.UnsignedByteType });
   uniforms.openMap.value = openness.texture;
@@ -663,7 +669,7 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
       camera.updateMatrixWorld();
       moving.forEach((reach, i) => {
         const wanted = patchFor(camera, reach);
-        // From high above one map of the whole estate does the job of all.
+        // From high above the map of the whole estate does the job of all.
         const all = wanted.radius > 300 ? undefined : wanted;
         if (fresh || (all ? !serves(patches[i], all) : patches[i])) aim(i, all);
       });

@@ -91,7 +91,7 @@ test("nothing sticks out of the walls", () => {
     }
 });
 
-test("the room frees what it made for its light", () => {
+test("the room frees what it made for its light", async () => {
   const open = new Set<T.WebGLRenderTarget>();
   let target: T.WebGLRenderTarget | null = null;
   const renderer = {
@@ -104,8 +104,9 @@ test("the room frees what it made for its light", () => {
       next.addEventListener("dispose", () => open.delete(next));
     },
     render() {},
+    compile: () => new Set(),
   };
-  const room = dressingRoom(renderer as unknown as T.WebGLRenderer, planOf(5), low, budgets.low);
+  const room = await dressingRoom(renderer as unknown as T.WebGLRenderer, planOf(5), low, budgets.low, () => true);
   expect(target).toBe(null);
   expect(renderer.autoClear).toBe(true);
   // The shadow maps are gone by now. Only the light itself stays.

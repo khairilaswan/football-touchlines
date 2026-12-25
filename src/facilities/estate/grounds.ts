@@ -8,9 +8,9 @@ import { group, shade } from "./people";
 import { dugout, fence, turnstiles } from "./props";
 import { buildStands } from "../../screens/career/live/three/stands";
 import type { Budget } from "../../screens/career/live/three/quality";
-import type { Plan, Plot } from "./plan";
+import type { Club, Plot } from "./plan";
 
-export function field(s: Structure, p: Plot, plan: Plan, resolution: number, lawns: Lawns) {
+export function field(s: Structure, p: Plot, plan: Club, resolution: number, lawns: Lawns) {
   const match = p.row.kind === "pitch",
     { box: b } = s;
   const l = match ? plan.length : 100,
@@ -126,7 +126,7 @@ function outerWall(walls: T.Matrix4[], middle: T.Vector3, out: T.Vector3, width:
   return wall;
 }
 
-export function stadium(s: Structure, p: Plot, plan: Plan, budget: Budget) {
+export function stadium(s: Structure, p: Plot, plan: Club, budget: Budget) {
   const { length: l, width: w, ground: g } = plan,
     { box: b, use } = s;
   if (plan.bowl) {

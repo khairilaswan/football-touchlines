@@ -3,8 +3,13 @@
 // Row 0 is the lower edge, as in generator.ts.
 
 const { floor, ceil, min, max, abs, sin, cos, sqrt, hypot, PI } = Math;
-const clamp = (x: number, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+export const clamp = (x: number, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
+export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+/** A linear colour from 0 to 4096 as an sRGB byte. */
+export const encode = Uint8Array.from({ length: 4097 }, (_, i) => {
+  const c = i / 4096;
+  return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055));
+});
 
 /** Places on the sheet, four in a row from the lower left. */
 export const clusters = ["lime", "maple", "oak", "beech", "birch", "poplar", "pine", "hedge"] as const;
@@ -185,11 +190,6 @@ function paintCluster(name: Cluster, n: number): Picture {
   }
   return { colour, slope };
 }
-
-const encode = Uint8Array.from({ length: 4097 }, (_, i) => {
-  const c = i / 4096;
-  return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055));
-});
 
 /** The next smaller picture. Clear texels lend no colour to the leaves beside them. */
 function halve({ colour, slope }: Picture, n: number): Picture {

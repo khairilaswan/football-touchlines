@@ -9,6 +9,7 @@ import { paintLayer } from "./generator";
 import { landscape } from "./landscape";
 import { layers, type Layer, mapped, surfaces, type Mapped } from "./layers";
 import { coat, palette } from "./materials";
+import { Parts } from "./parts";
 import { estatePlan, type Identity } from "./plan";
 
 const plain = () => palette(budgets.low, () => {});
@@ -126,7 +127,7 @@ test("the same club always gets the same town", () => {
   const town = (id: number) => {
     const scene = new T.Scene(),
       batches: number[][] = [];
-    const trees = landscape(scene, estatePlan(view, { id } as Identity), plain());
+    const trees = landscape(scene, estatePlan(view, { id } as Identity), plain(), new Parts(scene).group, () => {});
     // Without those of the country around.
     batches.push(trees.filter(({ y }) => y === undefined).flatMap(({ x, z, r }) => [x, z, r]));
     scene.traverse((o) => {

@@ -621,7 +621,7 @@ async function paint(size: number): Promise<Pixels> {
   return { colour, relief };
 }
 
-/** The two texture arrays for one renderer. Bundled map files belong here, with the painted maps behind them. */
+/** The two texture arrays for one renderer. */
 async function loadMaps({ maps: size, anisotropy }: EstateBudget) {
   if (!painted.has(size)) painted.set(size, paint(size));
   try {

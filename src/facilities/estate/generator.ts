@@ -1,11 +1,10 @@
+import { clamp, encode, mix } from "./leaves";
 import { layers, type Mapped } from "./layers";
 
 // Paints one square, seamless map per surface from a relief in metres. Slopes
 // and occlusion come from that relief, so light and colour always agree.
 // `u` runs to the right and `v` up. Both are 0 to 1 and wrap.
 const { floor, min, max, abs, sin, cos, sqrt, hypot, PI } = Math;
-const clamp = (x: number, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 function step(a: number, b: number, x: number) {
   const t = clamp((x - a) / (b - a));
   return t * t * (3 - 2 * t);
@@ -568,11 +567,6 @@ function blur(source: Float32Array, n: number, r: number) {
   };
   return pass(pass(source));
 }
-
-const encode = Uint8Array.from({ length: 4097 }, (_, i) => {
-  const c = i / 4096;
-  return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055));
-});
 
 /** `colour`: sRGB albedo and roughness. `relief`: slope x, slope y, occlusion and height. Row 0 is the lower edge. */
 export function paintLayer(surface: Mapped, size: number) {

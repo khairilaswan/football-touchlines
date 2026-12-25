@@ -325,7 +325,7 @@ export function workSite(s: Structure, p: Plot) {
 
 // Small improvements share one batch per site, including the engraved
 // utility routes. They have no implicit effect on match or training odds.
-export function infrastructure(scene: T.Scene, plan: Plan, palette: Palette) {
+export function infrastructure(scene: T.Object3D, plan: Plan, palette: Palette) {
   const s = new Structure(palette),
     { box: b, use } = s;
   use("concrete");

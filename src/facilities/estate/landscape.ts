@@ -6,6 +6,7 @@ import { meadow } from "./grass";
 import { house } from "./houses";
 import { overlap, at } from "./layout";
 import { coat, type Palette } from "./materials";
+import type { Parts } from "./parts";
 import type { Plan } from "./plan";
 import { lampPost } from "./props";
 import { forecourt, kerbside, lanes, lanesOf, precinct, streets } from "./streets";
@@ -15,8 +16,8 @@ import { carAt, park, type Car } from "./vehicles";
 
 // Flat playable land surrounded by rolling fields. Variation comes only
 // from club identity, independently of the current date and finances.
-// Returns where the trees stand.
-export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
+// Returns where the trees stand. `hedges` adds the leaves to the hedges of a group.
+export function landscape(scene: T.Object3D, plan: Plan, palette: Palette, group: Parts["group"], hedges: (root: T.Object3D) => void) {
   const rng = randomStream(plan.seed),
     side = plan.side;
   // The painted ground of earlier versions took these numbers. Without the
@@ -140,7 +141,6 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
           ...{ x, z, front: -end, brick, slate, row },
           ...{ near: !row, garden: row ? 5.15 : 7.15, seed: plan.seed + i * 389 + z * 71, paint: Math.abs(i * 7 + row) % 6 },
         });
-        town.hedge({ x, y: 0.4, z: z + end * 14.2, width: 14.9, height: 1.5, depth: 0.6, colour: 0x3a5528 });
         tree(x - 4, z - end * 11, ["birch", "lime", "lime"]);
       }
     }
@@ -152,10 +152,22 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
         3 + rng() * 5,
       );
   }
-  const terraces = new Structure(palette, wear);
-  for (const home of homes.sort((a, b) => a.row - b.row))
-    for (const { x, y, z } of house(terraces, home)) cars.push(carAt(plan, x, y, z, home.paint));
-  park(scene, palette, cars);
+  // They look the same after most edits, and so do the cars.
+  const terraces = group("houses", JSON.stringify(homes), (root) => {
+    const rows = new Structure(palette, wear);
+    root.userData.cars = homes
+      .sort((a, b) => a.row - b.row)
+      .flatMap((home) => {
+        const { x, z, front, paint } = home;
+        rows.hedge({ x, y: 0.4, z: z - front * 14.2, width: 14.9, height: 1.5, depth: 0.6, colour: 0x3a5528 });
+        return house(rows, home).map((at) => carAt(plan, at.x, at.y, at.z, paint));
+      });
+    rows.finish(root);
+    for (const mesh of rows.root.children) if (mesh instanceof T.InstancedMesh && mesh.castShadow) shadowsOf(mesh, mesh.count);
+    hedges(root);
+  });
+  cars.push(...(terraces.userData.cars as Car[]));
+  group("cars", JSON.stringify(cars), (root) => park(root, palette, cars));
   const ways = lanesOf(plan, trees);
   const over = (x: number, z: number) => {
     // The ground is a grid of triangles. A road has to lie on their very faces.
@@ -183,8 +195,6 @@ export function landscape(scene: T.Scene, plan: Plan, palette: Palette) {
     b(x, forecourt - 0.01, z, 1.86, 0.07, 1.86, 0x54452f);
   }
   town.finish(scene);
-  terraces.finish(scene);
-  for (const mesh of terraces.root.children) if (mesh instanceof T.InstancedMesh && mesh.castShadow) shadowsOf(mesh, mesh.count);
   // Trees in the hedges and woods of the country around, on the grid of the ground.
   const luck = randomStream(plan.seed + 5),
     corner = [0, 1, 101, 102].map(() => new T.Vector3());

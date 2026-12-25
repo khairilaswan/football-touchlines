@@ -19,40 +19,53 @@ import { nearby, Structure, wearOf } from "./architecture";
 import { asset } from "./buildings";
 import { field, stadium } from "./grounds";
 import { landscape } from "./landscape";
-import type { Plan, Plot } from "./plan";
+import { Parts } from "./parts";
+import { clubOf, type Plan, type Plot } from "./plan";
 import type { FacilityKind } from "../types";
 
 export type Viewer = ReturnType<typeof mountEstate>;
 
-function build(scene: T.Scene, plan: Plan, quality: Quality, surfaces: Palette, green: Greenery, turf: Lawns) {
-  const budget = presets[quality];
-  const trees = plant(scene, landscape(scene, plan, surfaces), budgets[quality], surfaces, green);
-  infrastructure(scene, plan, surfaces);
-  activity(scene, plan, budget.detail, surfaces);
+function build(parts: Parts, plan: Plan, quality: Quality, surfaces: Palette, green: Greenery, turf: Lawns) {
+  const budget = presets[quality],
+    hedges = (root: T.Object3D, plots: T.Object3D[] = []) => hedgerows(root, [root, ...plots], budgets[quality], green);
+  parts.only(["ground", "houses", "cars", ...plan.lots.map((p) => p.row.kind)]);
+  let trees!: ReturnType<typeof plant>;
+  // Roads, trees and people depend on where everything stands, so this group is always new.
+  const land = parts.group("ground", {}, (root) => {
+    trees = plant(root, landscape(root, plan, surfaces, parts.group, hedges), budgets[quality], surfaces, green);
+    infrastructure(root, plan, surfaces);
+    activity(root, plan, budget.detail, surfaces);
+  });
   const targets = new Map<T.Object3D, Plot>();
   const pins = new Map<FacilityKind, T.Vector3>();
   let ground: T.Group | undefined;
   function place(p: Plot, plan: Plan) {
-    const s = new Structure(surfaces, wearOf(p)),
-      kind = p.row.kind;
-    s.root.position.set(p.x, 0, p.z);
-    if (!p.row.level) asset(s, p, plan);
-    else if (kind === "pitch" || kind === "training_ground") field(s, p, plan, Math.min(2048, budget.turf), turf);
-    else if (kind === "stadium") stadium(s, p, plan, budget);
-    else asset(s, p, plan);
-    workSite(s, p);
-    s.root.rotation.y = (p.turn * Math.PI) / 2;
-    s.finish(scene);
-    if (kind === "stadium") ground = s.root;
-    s.root.traverse((o) => {
+    const kind = p.row.kind,
+      club = clubOf(plan);
+    const root = parts.group(kind, JSON.stringify([p, club]), (root) => {
+      const s = new Structure(surfaces, wearOf(p));
+      s.root.position.set(p.x, 0, p.z);
+      if (!p.row.level) asset(s, p, club);
+      else if (kind === "pitch" || kind === "training_ground") field(s, p, club, Math.min(2048, budget.turf), turf);
+      else if (kind === "stadium") stadium(s, p, club, budget);
+      else asset(s, p, club);
+      workSite(s, p);
+      s.root.rotation.y = (p.turn * Math.PI) / 2;
+      s.finish(root);
+    });
+    if (kind === "stadium") ground = root;
+    root.traverse((o) => {
       if (o instanceof T.Mesh) targets.set(o, p);
     });
-    const bounds = new T.Box3().setFromObject(s.root);
+    const bounds = new T.Box3().setFromObject(root);
     const height = kind === "training_ground" || kind === "pitch" ? 0 : bounds.max.y;
     pins.set(kind, new T.Vector3(p.x, height + 2, p.z + (kind === "stadium" ? plan.width / 2 + 14 : 0)));
+    return root;
   }
-  for (const p of plan.lots) place(p, plan);
-  hedgerows(scene, budgets[quality], green);
+  hedges(
+    land,
+    plan.lots.map((p) => place(p, plan)),
+  );
   // Reuse terrain, pitch maps, buildings and their GPU uploads during
   // stadium edits. Only the stand group and its picking targets change.
   function replaceStadium(next: Plan) {
@@ -61,16 +74,15 @@ function build(scene: T.Scene, plan: Plan, quality: Quality, surfaces: Palette, 
     ground.traverse((o) => {
       targets.delete(o);
     });
-    ground.removeFromParent();
-    release(ground);
     place(p, next);
-    turf.survey(scene);
+    turf.survey(parts.site);
   }
-  turf.survey(scene);
+  turf.survey(parts.site);
   return { targets, pins, replaceStadium, trees };
 }
 
-function release(scene: T.Object3D) {
+/** Free what `scene` holds. Materials go to `spent` instead, if given. */
+function release(scene: T.Object3D, spent?: Set<T.Material>) {
   const gpu = new Set<{ dispose: () => void }>();
   scene.traverse((o) => {
     if (!(o instanceof T.Mesh || o instanceof T.Line)) return;
@@ -79,7 +91,7 @@ function release(scene: T.Object3D) {
     for (const material of [o.material].flat() as T.Material[]) {
       if (material.userData.shared) continue;
       for (const slot of Object.values(material)) if (slot instanceof T.Texture) gpu.add(slot);
-      gpu.add(material);
+      (spent ?? gpu).add(material);
     }
   });
   gpu.forEach((resource) => resource.dispose());
@@ -120,12 +132,17 @@ export function mountEstate(
   controls.zoomSpeed = 1.18;
   controls.maxTargetRadius = 240;
   const events = new AbortController();
-  let room: ReturnType<typeof dressingRoom> | undefined,
+  let room: Awaited<ReturnType<typeof dressingRoom>> | undefined,
     roomToken = 0;
+  // The materials of the last visit to the dressing room, which keep its shaders for the next one.
+  const spent = new Set<T.Material>();
   function leaveRoom() {
     roomToken++;
     if (room) {
-      release(room.scene);
+      const last = [...spent];
+      spent.clear();
+      release(room.scene, spent);
+      last.forEach((material) => material.dispose());
       room.dispose();
     }
     room = undefined;
@@ -137,6 +154,7 @@ export function mountEstate(
     if (disposed) return;
     disposed = true;
     leaveRoom();
+    spent.forEach((material) => material.dispose());
     cancelAnimationFrame(frame);
     observer?.disconnect();
     events.abort();
@@ -164,7 +182,9 @@ export function mountEstate(
     const light = exterior(renderer, scene, budget, surfaces.rooms);
     events.signal.addEventListener("abort", light.dispose);
     light.sky("Day");
-    let { targets, pins, replaceStadium, trees } = build(site, plan, quality, surfaces, green, turf),
+    const parts = new Parts(site);
+    events.signal.addEventListener("abort", () => release(parts.old));
+    let { targets, pins, replaceStadium, trees } = build(parts, plan, quality, surfaces, green, turf),
       close = nearby(site);
     function overlay() {
       if (!editor) return;
@@ -183,7 +203,6 @@ export function mountEstate(
       return ghost;
     }
     const ghost = overlay();
-    const buttons = Array.from(markers.querySelectorAll<HTMLElement>("[data-plot]"));
     let selectable = Array.from(targets.keys());
     const ray = new T.Raycaster();
     let width = 0,
@@ -192,8 +211,10 @@ export function mountEstate(
     const pos = new T.Vector3();
     function mark() {
       if (editor) return;
-      for (const button of buttons) {
-        const pin = pins.get(button.dataset.plot as FacilityKind)!;
+      // React may add or remove a button before `update` gets the plan that goes with it.
+      for (const button of markers.querySelectorAll<HTMLElement>("[data-plot]")) {
+        const pin = pins.get(button.dataset.plot as FacilityKind);
+        if (!pin) continue;
         pos.copy(pin).project(camera);
         button.hidden = Math.abs(pos.x) > 0.963 || Math.abs(pos.y) > 0.92 || Math.abs(pos.z) > 1;
         button.style.left = (pos.x + 1) * 50 + "%";
@@ -212,25 +233,34 @@ export function mountEstate(
       stop();
       leaveRoom();
       cut = true;
-      view = mode;
       if (mode === "Inside") {
-        const token = roomToken;
+        const token = roomToken,
+          wanted = () => token === roomToken;
+        // The view outside stays until the room is ready.
         import("./dressingRoom")
-          .then(({ dressingRoom }) => {
-            if (disposed || token !== roomToken) return;
-            room = dressingRoom(renderer, plan, surfaces, budget);
+          .then(async ({ dressingRoom }) => {
+            if (!wanted()) return;
+            const next = await dressingRoom(renderer, plan, surfaces, budget, wanted);
+            if (!wanted()) {
+              release(next.scene);
+              next.dispose();
+              return;
+            }
+            room = next;
+            view = mode;
             controls.enabled = false;
             cut = true;
             walk.enter("Inside", plan);
           })
           .catch(() => {
-            if (token === roomToken) {
+            if (wanted()) {
               dispose();
               lost();
             }
           });
         return;
       }
+      view = mode;
       controls.enabled = mode === "Orbit";
       walk.enter(mode, plan, plot);
       if (controls.enabled) focus(plot, false);
@@ -274,6 +304,7 @@ export function mountEstate(
       const { grade, glow } = (room ?? light).look();
       lens.grade(grade, glow);
       lens.render(room?.scene ?? scene, "broadcast", 20, cut ? -1 : dt, undefined, still);
+      release(parts.old);
       cut = false;
     }
     function capture() {
@@ -469,13 +500,12 @@ export function mountEstate(
       if (plan === next || disposed) return;
       const reframe = next.site !== plan.site || next.frame.width !== plan.frame.width;
       const standsOnly = plan.lots === next.lots;
+      const same = JSON.stringify(plan) === JSON.stringify(next);
       plan = next;
+      if (same) return;
       try {
         if (standsOnly) replaceStadium(next);
-        else {
-          release(site);
-          ({ targets, pins, replaceStadium, trees } = build(site, plan, quality, surfaces, green, turf));
-        }
+        else ({ targets, pins, replaceStadium, trees } = build(parts, plan, quality, surfaces, green, turf));
         selectable = Array.from(targets.keys());
         if (reframe && !walk.active()) focus(undefined, false);
         renew();

@@ -561,8 +561,9 @@ function corners(s: Structure, { level, primary }: Style, foot: (x: number, z: n
 
 const indoors = { exposure: 1.85, saturation: 1, lift: [0.001, 0.002, 0.004], gain: [0.99, 1, 1.03] };
 
-/** Light for the furnished room. The caller releases the scene, and `dispose` frees the rest. */
-export function dressingRoom(renderer: T.WebGLRenderer, plan: Plan, palette: Palette, budget: EstateBudget) {
+/** The furnished room with its light. The caller releases the scene, and `dispose` frees the rest.
+ * It waits for the graphics card twice, and does no more work once the room is not `wanted`. */
+export async function dressingRoom(renderer: T.WebGLRenderer, plan: Plan, palette: Palette, budget: EstateBudget, wanted: () => boolean) {
   const { scene, lamps, shade, style, power, printMap } = furnish(plan, palette),
     light = roomLight(renderer, budget, new T.Vector3(2 * W, H, 2 * D));
   const materials = new Set<T.Material>();
@@ -587,15 +588,20 @@ export function dressingRoom(renderer: T.WebGLRenderer, plan: Plan, palette: Pal
   for (let i = 0; i < 4; i++) faces.push(face((i - 1.5) * 2.9, 1.5, D - 0.1, [0, 0, -1], 2.9 * 2.8, 0x77827f));
   for (const e of [-1, 1]) for (let j = 0; j < 3; j++) faces.push(face(e * (W - 0.8), 1.45, (j - 1) * 2, [-e, 0, 0], 2 * 2.4, middle));
 
-  shade.layers.set(casts);
-  scene.add(shade);
-  light.light(scene, lamps, faces, style.level >= 3 ? 2.66 : 2.3);
-  shade.removeFromParent();
+  // Once for the picture that surfaces mirror, and again with the shaders that show it.
+  await light.compiled(scene);
+  if (wanted()) {
+    shade.layers.set(casts);
+    scene.add(shade);
+    light.light(scene, lamps, faces, style.level >= 3 ? 2.66 : 2.3);
+    shade.removeFromParent();
+    // In the reflections the lamps are as strong as they are. To the eye they are only white.
+    power.z = 26;
+    light.mirror(scene);
+    power.z = 1.35;
+    await light.compiled(scene);
+  }
   shade.geometry.dispose();
-  // In the reflections the lamps are as strong as they are. To the eye they are only white.
-  power.z = 26;
-  light.mirror(scene);
-  power.z = 1.35;
   return {
     scene,
     look: () => ({ grade: indoors, glow: 0.03 }),

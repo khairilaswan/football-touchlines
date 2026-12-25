@@ -9,6 +9,7 @@ import { LawnMap, slabs } from "./grass";
 import { landscape } from "./landscape";
 import { clusters, middle, paintLeaves, solid } from "./leaves";
 import { palette } from "./materials";
+import { Parts } from "./parts";
 import { estatePlan, type Identity } from "./plan";
 import { nearest } from "./trees";
 import { growth, growTree, sizeOf, species } from "./treeShapes";
@@ -35,8 +36,9 @@ test("every club keeps its trees where they stood as round balls", () => {
   ];
   for (const [id, site, count, sums] of before) {
     const plan = estatePlan(view, { id } as Identity, site),
-      trees = landscape(new T.Scene(), plan, plain());
-    expect(landscape(new T.Scene(), plan, plain())).toEqual(trees);
+      plant = () => landscape(new T.Scene(), plan, plain(), new Parts(new T.Scene()).group, () => {}),
+      trees = plant();
+    expect(plant()).toEqual(trees);
     // Trees of the country around are new and stand on the slopes.
     const old = trees.filter((tree) => tree.y === undefined);
     expect(old.length).toBe(count);

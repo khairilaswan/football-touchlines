@@ -226,8 +226,21 @@ export function roomLight(renderer: T.WebGLRenderer, budget: EstateBudget, size:
     for (const thing of [maps, depth, glows, solid, sum, quad.geometry]) thing.dispose();
   }
 
+  /** Wait for the shaders of `scene`. The graphics card can compile them while the page goes on. */
+  async function compiled(scene: T.Scene) {
+    const before = renderer.getRenderTarget();
+    // Where a picture goes decides how its shaders write colours. Only Low draws straight to the screen.
+    renderer.setRenderTarget(budget.reflections ? air : null);
+    const materials = [...renderer.compile(scene, new T.Camera())];
+    renderer.setRenderTarget(before);
+    const busy = (material: T.Material) =>
+      (renderer.properties.get(material) as { currentProgram?: { isReady(): boolean } }).currentProgram?.isReady() === false;
+    while (materials.some(busy)) await new Promise((done) => setTimeout(done, 10));
+  }
+
   return {
     light,
+    compiled,
     /** What metal, tiles and the floor mirror. */
     mirror(scene: T.Scene) {
       if (!budget.reflections) return;
