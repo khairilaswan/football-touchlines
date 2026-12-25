@@ -1,23 +1,318 @@
 import * as T from "three";
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { Blocks, texture, randomStream } from "../../screens/career/live/three/surfaces";
-import type { Plan, Plot } from "./plan";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { Blocks, texture } from "../../screens/career/live/three/surfaces";
+import { surfaces, type Surface } from "./layers";
+import type { Pool } from "./lighting";
+import { coat, type Palette } from "./materials";
+import type { Plot } from "./plan";
+import type { Hedge } from "./trees";
 
 export const steel = 0x435461,
   glass = 0x274659,
   pale = 0xe3e3db,
   trim = 0xb3b9b9,
-  asphalt = 0x545d64;
+  warm = 0xffd9a0,
+  asphalt = 0x5b5d5e;
+
+/** How weathered a plot looks, 0 to 1. Repair brings the shine back. An empty plot has nothing to weather. */
+export const wearOf = ({ row }: Plot) => (row.level ? Math.max(0, 85 - row.condition) / 85 : 0);
+
+export type Point = [x: number, y: number, z: number];
+type Part = Parameters<Blocks["add"]>;
+
+// Small parts are drawn in squares of this side, so that only those around the eye cost anything.
+const square = 64;
+
+/** Everything that one draw call can hold, for each kind of shape. */
+class Batch {
+  private readonly boxes = new Blocks();
+  private readonly pipes = new Blocks();
+  private readonly shapes: T.BufferGeometry[] = [];
+  private readonly finishes: [boxes: number[], pipes: number[]] = [[], []];
+  add(pipe: boolean, part: Part, surface: Surface, wear: number) {
+    (pipe ? this.pipes : this.boxes).add(...part);
+    this.finishes[pipe ? 1 : 0].push(surfaces.indexOf(surface), wear);
+  }
+  shape(geometry: T.BufferGeometry) {
+    this.shapes.push(geometry);
+  }
+  build(root: T.Object3D, palette: Palette) {
+    const [boxes, pipes] = [this.boxes, this.pipes].map((parts) => parts.build(new T.Group(), true) as T.InstancedMesh | undefined);
+    const found: T.Mesh[] = [];
+    if (boxes) found.push(dress(boxes, this.finishes[0], palette.box));
+    if (pipes) {
+      const bar = coat(new T.CylinderGeometry(0.5, 0.5, 1, 8, 1), "steel", 0xffffff);
+      (bar.attributes.uv as T.BufferAttribute).applyMatrix3(new T.Matrix3().makeScale(0.3, 2));
+      pipes.geometry.dispose();
+      pipes.geometry = bar;
+      // Many bars are one draw of their own. A few go in with the free shapes.
+      if (pipes.count > 600) found.push(dress(pipes, this.finishes[1], palette.solid));
+      else {
+        const place = new T.Matrix4(),
+          tone = new T.Color();
+        for (let i = 0; i < pipes.count; i++) {
+          pipes.getMatrixAt(i, place);
+          pipes.getColorAt(i, tone);
+          const own = bar.clone().applyMatrix4(place),
+            { color, finish } = own.attributes;
+          for (let k = 0; k < color.count; k++) {
+            color.setXYZ(k, tone.r, tone.g, tone.b);
+            finish.setXY(k, this.finishes[1][i * 2], this.finishes[1][i * 2 + 1]);
+          }
+          this.shapes.push(own);
+        }
+        bar.dispose();
+        pipes.dispose();
+      }
+    }
+    if (this.shapes.length) found.push(new T.Mesh(mergeGeometries(this.shapes), palette.solid));
+    this.shapes.forEach((geometry) => geometry.dispose());
+    for (const mesh of found) root.add(mesh);
+    return found;
+  }
+}
+
+function dress(mesh: T.InstancedMesh, finishes: ArrayLike<number>, material: T.Material) {
+  mesh.geometry.setAttribute("finish", new T.InstancedBufferAttribute(new Float32Array(finishes), 2));
+  mesh.material = material;
+  return mesh;
+}
+
+/** One of many like things. `plain` takes the place of `light` more than 45 m away. */
+interface Member {
+  x: number;
+  z: number;
+  light: T.BufferGeometry;
+  plain?: T.BufferGeometry;
+}
+/**
+ * Many like things in one draw. `full` gets the numbers of those that are nearer to the eye than `reach` metres,
+ * and draws them better. They are then missing from the common draw.
+ */
+export function flock(parent: T.Object3D, palette: Palette, members: Member[], reach: number, full: (near: number[]) => void) {
+  const parts = members.flatMap(({ light, plain }) => (plain ? [light, plain] : [light])),
+    all = mergeGeometries(parts),
+    mesh = new T.Mesh(all, palette.solid),
+    // Where each shape starts in the index.
+    order = Uint32Array.from(all.index!.array),
+    shapes = new Map<T.BufferGeometry, Uint32Array>();
+  let start = 0;
+  for (const part of parts) shapes.set(part, order.subarray(start, (start += part.index!.count)));
+  all.setIndex(new T.BufferAttribute(order.slice(), 1));
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  let last = "";
+  mesh.userData.follow = (eye: T.Vector3) => {
+    const levels = members.map(({ x, z, plain }) => {
+      const away = Math.hypot(x - eye.x, eye.y, z - eye.z);
+      return away < reach ? 2 : plain && away > 45 ? 0 : 1;
+    });
+    if (levels.join() === last) return;
+    last = levels.join();
+    let count = 0;
+    levels.forEach((level, i) => {
+      if (level === 2) return;
+      const part = shapes.get(level ? members[i].light : members[i].plain!)!;
+      all.index!.array.set(part, count);
+      count += part.length;
+    });
+    all.setDrawRange(0, count);
+    all.index!.needsUpdate = true;
+    full(levels.flatMap((level, i) => (level === 2 ? [i] : [])));
+  };
+}
+
+const frustum = new T.Frustum(),
+  view = new T.Matrix4();
+/**
+ * `mesh` throws shadows. Its first `shown` instances are in the picture too. Each map stops after the last instance
+ * that it holds, so put those in the middle of the site first. Maps wider than `widest` metres are too coarse for it.
+ */
+export function shadowsOf(mesh: T.InstancedMesh, shown: number, widest = Infinity) {
+  mesh.computeBoundingSphere();
+  mesh.geometry.computeBoundingSphere();
+  const all = mesh.count,
+    place = new T.Matrix4();
+  let spheres: T.Sphere[] | undefined;
+  mesh.castShadow = true;
+  mesh.count = shown;
+  mesh.onBeforeShadow = (_renderer, _object, _camera, sun) => {
+    spheres ??= Array.from({ length: all }, (_, i) => {
+      mesh.getMatrixAt(i, place);
+      return mesh.geometry.boundingSphere!.clone().applyMatrix4(place.premultiply(mesh.matrixWorld));
+    });
+    frustum.setFromProjectionMatrix(view.multiplyMatrices(sun.projectionMatrix, sun.matrixWorldInverse));
+    const { right, left } = sun as T.OrthographicCamera;
+    mesh.count = right - left > widest ? 0 : all;
+    while (mesh.count && !frustum.intersectsSphere(spheres[mesh.count - 1])) mesh.count--;
+  };
+  mesh.onAfterShadow = () => (mesh.count = shown);
+}
+
+/** Everything in `site` that depends on the distance to the eye. Call `follow` before each picture. */
+export function nearby(site: T.Object3D) {
+  const small: { mesh: T.Mesh; bounds: T.Box3 }[] = [],
+    flocks: ((eye: T.Vector3) => void)[] = [];
+  site.updateMatrixWorld();
+  site.traverse((o) => {
+    if (o instanceof T.Mesh && o.userData.reach) small.push({ mesh: o, bounds: new T.Box3().setFromObject(o) });
+    if (o.userData.follow) flocks.push(o.userData.follow);
+  });
+  return {
+    follow(eye: T.Vector3) {
+      for (const { mesh, bounds } of small) mesh.visible = bounds.distanceToPoint(eye) < mesh.userData.reach;
+      for (const follow of flocks) follow(eye);
+    },
+  };
+}
 
 // Local coordinates in metres, with the entrance facing positive Z.
 // Every structural part of a building shares one instanced draw.
 export class Structure {
   readonly root = new T.Group();
-  readonly parts = new Blocks();
-  readonly box = this.parts.add.bind(this.parts);
+  private readonly main = new Batch();
+  private readonly flat = new Batch();
+  private readonly small = new Map<string, Batch>();
+  private readonly paint = new Blocks();
+  private readonly paintWear: number[] = [];
+  private surface: Surface = "paint";
+  private close = false;
+  private lit = true;
+  /** Where the origin of the following parts lies, see `turned`. */
+  private frame = { x: 0, z: 0, yaw: 0 };
+  constructor(
+    readonly palette: Palette,
+    /** Dirt, stains and rust on the following boxes, 0 to 1. */
+    public wear = 0,
+  ) {}
+  /** What the following boxes are made of. */
+  readonly use = (surface: Surface) => {
+    this.surface = surface;
+  };
+  private batch(x: number, z: number) {
+    if (!this.close) return this.lit ? this.main : this.flat;
+    const key = Math.round(x / square) + "," + Math.round(z / square);
+    let batch = this.small.get(key);
+    if (!batch) this.small.set(key, (batch = new Batch()));
+    return batch;
+  }
+  private readonly place = ([x, y, z]: Point): Point => {
+    const { frame } = this,
+      [sin, cos] = [Math.sin(frame.yaw), Math.cos(frame.yaw)];
+    return [frame.x + x * cos + z * sin, y, frame.z - x * sin + z * cos];
+  };
+  readonly box = (...part: Part) => {
+    const [x, y, z, w, h, d, colour, yaw = 0, roll, pitch] = part,
+      at = this.place([x, y, z]);
+    this.batch(at[0], at[2]).add(false, [...at, w, h, d, colour, yaw + this.frame.yaw, roll, pitch], this.surface, this.wear);
+  };
+  /** A round bar between two points. */
+  readonly pipe = (start: Point, end: Point, radius: number, colour: T.ColorRepresentation) => {
+    const [from, to] = [start, end].map(this.place);
+    const [dx, dy, dz] = to.map((v, i) => v - from[i]),
+      [x, y, z] = from.map((v, i) => (v + to[i]) / 2);
+    const part: Part = [
+      x,
+      y,
+      z,
+      radius * 2,
+      Math.hypot(dx, dy, dz),
+      radius * 2,
+      colour,
+      Math.atan2(dx, dz),
+      0,
+      Math.atan2(Math.hypot(dx, dz), dy),
+    ];
+    this.batch(x, z).add(true, part, this.surface, this.wear);
+  };
+  /** A free shape, already in its place, that shares a draw call with the others. See `coat` about its `uv`. */
+  shape(geometry: T.BufferGeometry, surface: Surface, colour: T.ColorRepresentation, wear = this.wear) {
+    geometry.rotateY(this.frame.yaw).translate(this.frame.x, 0, this.frame.z);
+    const { position } = geometry.attributes;
+    if (!geometry.index) geometry.setIndex(Array.from({ length: position.count }, (_, i) => i));
+    this.batch(position.getX(0), position.getZ(0)).shape(coat(geometry, surface, colour, wear));
+  }
+  /** Small parts. Only somebody near them sees them. They throw no shadow, and Low does without. */
+  near(build: () => void) {
+    if (!this.palette.near) return;
+    this.close = true;
+    build();
+    this.close = false;
+  }
+  /** Parts whose shadow nobody would miss: slabs on the ground, frames, gutters. */
+  noShadow(build: () => void) {
+    this.lit = false;
+    build();
+    this.lit = true;
+  }
+  /** Boxes, pipes and shapes of `build` around another origin, turned by `yaw`. */
+  turned(x: number, z: number, yaw: number, build: () => void) {
+    const { frame } = this;
+    this.frame = { x, z, yaw };
+    build();
+    this.frame = frame;
+  }
+  /** Paint on a road or floor at the height `y`. `worn` is the share that traffic has rubbed off, at most 1. */
+  mark(x: number, y: number, z: number, width: number, depth: number, colour: T.ColorRepresentation, worn = 0.3, yaw = 0) {
+    this.lay("paint", worn, [x, y - 0.005, z, width, 0.01, depth, colour, yaw]);
+  }
+  /** New asphalt over a hole in the old, at the height `y`. With `oil` it is a place in a car park where engines drip, 0 to 1. */
+  patch(x: number, y: number, z: number, width: number, depth: number, colour: T.ColorRepresentation, oil = 0) {
+    this.lay("asphalt", oil, [x, y - 0.005, z, width, 0.01, depth, colour]);
+  }
+  private lay(surface: Surface, worn: number, part: Part) {
+    this.paint.add(...part);
+    this.paintWear.push(surfaces.indexOf(surface), worn);
+  }
+  /** A box that shines at dusk. A `power` of 1 is a street lamp. */
+  lamp(power: number, ...part: Part) {
+    const { surface, wear } = this;
+    this.surface = "paint";
+    this.wear = -power;
+    this.box(...part);
+    Object.assign(this, { surface, wear });
+  }
+  /** Light on the ground and on whatever stands there. It needs no real lamp, see `Pool`. */
+  pool(pool: Pool) {
+    (this.root.userData.pools ??= []).push(pool);
+  }
+  /** Clipped plants: a dark core, and leaves that `hedgerows` adds for the whole site. */
+  hedge(hedge: Hedge) {
+    const { x, y, z, width, height, depth, colour } = hedge,
+      { surface } = this;
+    this.surface = "soil";
+    this.box(x, y - 0.12, z, width - 0.4, height - 0.24, depth - 0.4, new T.Color(colour).multiplyScalar(0.55));
+    this.surface = surface;
+    (this.root.userData.hedges ??= []).push(hedge);
+  }
+  /** A mesh of its own for a rounded or free shape. See `coat` about its `uv`. */
+  solid(geometry: T.BufferGeometry, surface: Surface, colour: T.ColorRepresentation) {
+    const mesh = new T.Mesh(coat(geometry, surface, colour, this.wear), this.palette.solid);
+    mesh.castShadow = mesh.receiveShadow = true;
+    this.root.add(mesh);
+    return mesh;
+  }
+  /** Take over boxes that other code has batched, and tell the surface of each from its colour. Those without one vanish. */
+  adopt(mesh: T.InstancedMesh, surfaceOf: (colour: number, i: number) => Surface | null) {
+    const tone = new T.Color(),
+      nothing = new T.Matrix4().makeScale(0, 0, 0),
+      finishes = new Float32Array(mesh.count * 2);
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getColorAt(i, tone);
+      const surface = surfaceOf(tone.getHex(), i);
+      if (surface) finishes.set([surfaces.indexOf(surface), this.wear], i * 2);
+      else mesh.setMatrixAt(i, nothing);
+    }
+    dress(mesh, finishes, this.palette.box);
+  }
   finish(parent: T.Object3D) {
-    const mesh = this.parts.build(this.root, true);
-    if (mesh) mesh.castShadow = mesh.receiveShadow = true;
+    for (const mesh of this.main.build(this.root, this.palette)) mesh.castShadow = mesh.receiveShadow = true;
+    for (const mesh of this.flat.build(this.root, this.palette)) mesh.receiveShadow = true;
+    for (const batch of this.small.values())
+      for (const mesh of batch.build(this.root, this.palette)) mesh.userData.reach = this.palette.near;
+    const paint = this.paint.build(this.root, true);
+    // Only the upper face shows. It is the third of the six faces of a box.
+    if (paint) dress(paint, this.paintWear, this.palette.marks).geometry.setDrawRange(12, 6);
     parent.add(this.root);
   }
   sign(label: string, x: number, y: number, z: number, width: number, height: number, colour: string, yaw = 0) {
@@ -31,240 +326,11 @@ export class Structure {
       g.font = "bold 43px sans-serif";
       g.fillText(label.toUpperCase(), 256, 34, 472);
     });
-    const panel = new T.Mesh(new T.PlaneGeometry(width, height), new T.MeshLambertMaterial({ map }));
+    const material = new T.MeshStandardMaterial({ map, roughness: 0.5, emissive: 0xffffff, emissiveMap: map });
+    material.userData.glow = [0, 0.75];
+    const panel = new T.Mesh(new T.PlaneGeometry(width, height), material);
     panel.position.set(x, y, z);
     panel.rotation.y = yaw;
     this.root.add(panel);
   }
-}
-
-export function weathered(c: T.ColorRepresentation, plot: Plot) {
-  return new T.Color(c).lerp(new T.Color(0x86765c), Math.max(0, 85 - plot.row.condition) * 0.008);
-}
-
-export function building(s: Structure, p: Plot, plan: Plan) {
-  const { kind, level, name } = p.row,
-    b = s.box;
-  const colour = weathered(plan.primary, p);
-  const guest = kind === "guest_house",
-    office = kind === "office",
-    medical = kind === "medical_centre",
-    gym = kind === "gym";
-  const cafe = kind === "canteen",
-    shop = kind === "club_shop";
-  const floors = 1 + (guest || office ? Math.floor(level / 2) : medical && level >= 4 ? 1 : 0);
-  const h = gym ? 6 + level * 0.65 : shop ? 5.6 : 4.5,
-    height = h * floors;
-  const w = p.width * (0.45 + 0.076 * level),
-    d = p.depth * (0.46 + 0.057 * level);
-  const wall = weathered(level < 3 ? 0x9c6451 : medical ? 0xf2f5ef : 0xcac9c0, p);
-  const roof = weathered(level > 3 ? 0xd5d6d2 : 0x7a838c, p);
-  b(0, 0.07, 0, w + 3, 0.18, d + 3, 0xb8b7ae);
-  b(0, 0.06, (p.depth + d) / 4, 5, 0.14, (p.depth - d) / 2, trim);
-  b(0, height / 2, 0, w, height, d, wall);
-  b(0, 0.45, 0, w + 0.18, 0.65, d + 0.18, steel);
-  // Pale sky over a dark tree line, with a row of interior ceiling lights.
-  const pane = texture(256, 128, (g) => {
-    const sky = g.createLinearGradient(0, 0, 0, 128);
-    sky.addColorStop(0, "#314654");
-    sky.addColorStop(0.41, "#7294a2");
-    sky.addColorStop(0.62, "#395462");
-    sky.addColorStop(1, "#182b32");
-    g.fillStyle = sky;
-    g.fillRect(0, 0, 256, 128);
-    g.fillStyle = "#ffefc58c";
-    g.fillRect(20, 14, 62, 2);
-    g.fillRect(163, 14, 62, 2);
-    g.fillStyle = "#23434c7c";
-    for (let x = 0; x < 260; x += 6) g.fillRect(x, 62 + 12 * Math.sin(x * 0.04) + 4 * Math.cos(x), 6, 83);
-    g.fillStyle = "#d7e7f223";
-    for (let i = 4; i <= 24; i += 4) g.fillRect(0, i, 256, 1);
-  });
-  const windows = new Blocks();
-  // Ribbon glazing, mullions and recessed balcony railings.
-  const bays = Math.max(3, Math.floor(w / 3));
-  for (let f = 0; f < floors; f++) {
-    const y = f * h;
-    for (const end of [-1, 1]) {
-      const z = end * d * 0.5;
-      for (let k = 0; k < bays; k++) {
-        const x = w * ((k + 0.5) / bays - 0.5);
-        windows.add(x, y + h * 0.5, z, w / bays - (level < 3 ? 0.8 : 0.18), h * 0.55, 0.16, k % 3 ? 0xffffff : 0xcacfd1);
-        b(x, y + h * 0.5, z, 0.08, h * 0.55, 0.22, trim);
-        if (guest && f > 0) {
-          b(x, y + 0.13, z + 0.7 * end, w / bays - 0.12, 0.22, 1.6, pale);
-          b(x, y + 0.65, z + end * 1.46, w / bays - 0.12, 0.8, 0.1, 0x627583);
-        }
-      }
-      windows.add(end * w * 0.5, y + h * 0.5, 0, 0.14, h * 0.47, d * 0.76, 0xdddddd);
-      for (let z = -d * 0.38; z <= d * 0.38; z += 2) b(end * w * 0.5, y + h * 0.5, z, 0.34, h * 0.63, 0.18, wall);
-    }
-    b(0, y + h - 0.33, 0, w + 0.4, 0.48, d + 0.4, f === floors - 1 ? colour : trim);
-  }
-  const glazing = windows.build(s.root, true)!;
-  glazing.material.map = pane;
-  glazing.receiveShadow = true;
-  b(0, height, 0, w + 0.9, 0.32, d + 0.9, roof);
-  for (let x = -w * 0.48; x < w * 0.49; x += 1.55) b(x, height + 0.19, 0, 0.052, 0.07, d + 0.9, trim);
-  if (gym || (level >= 4 && kind !== "locker_room" && !guest)) {
-    for (let i = 0; i < 4; i++)
-      b((i - 1.5) * w * 0.215, height + 0.62, -d * 0.17, w * 0.205, 0.16, d * 0.43, gym ? 0x77969f : 0x334e63, 0, 0, -0.05);
-  }
-  for (let n = 0; n < level && kind !== "locker_room" && !guest; n++) {
-    b(-w * 0.37 + n * 1.6, height + 0.5, d * 0.28, 1.35, 0.7, 1.35, trim);
-    b(-w * 0.37 + n * 1.6, height + 0.861, d * 0.28, 1, 0.04, 1, steel);
-  }
-  if (kind === "locker_room" || guest) {
-    for (const end of [-1, 1]) b(0, height + d * 0.054 + 0.4, end * d * 0.255, w + 1, 0.23, d * 0.542, steel, 0, 0, 0.21 * end);
-    b(0, height + d * 0.108 + 0.48, 0, w + 1, 0.22, 0.52, trim);
-  }
-  if (shop) {
-    b(0, 4.18, d * 0.5 + 1.51, w, 0.24, 3.56, colour);
-    for (const end of [-1, 1]) {
-      b(end * w * 0.455, 2.1, d * 0.5 + 2.93, 0.2, 4.1, 0.2, steel);
-      b(end * w * 0.29, 1.1, d * 0.5 + 1, 2.25, 1.9, 0.43, colour);
-    }
-  }
-  // Repair removes the damp patches and rust streaks as condition rises.
-  const worn = Math.max(0, 65 - p.row.condition) / 65;
-  const weather = randomStream(p.row.built + name.length);
-  for (let n = 0; n < Math.floor(worn * 34); n++) {
-    const x = (weather() - 0.5) * w * 0.91;
-    const streak = 0.1 + weather() * 0.56;
-    b(x, height - 0.59 - streak * 0.5, d * 0.5 + 0.03, 0.08 + weather() * 0.15, streak, 0.025, 0x866749);
-    b(x, 0.83, d * 0.5 + 0.03, 0.12 + weather() * 0.8, 0.12 + weather() * 0.24, 0.036, 0x60613c);
-    if (!guest && kind !== "locker_room")
-      b(x, height + 0.245, (weather() - 0.5) * d * 0.8, 0.14 + weather() * 0.7, 0.02, 0.3 + weather() * 1.3, 0x777160);
-  }
-  // Offset entrance, timber fins and cantilevered canopy.
-  const entry = shop ? 0 : -w * 0.17;
-  b(entry * 0.5, 0.077, d * 0.5 + 2.1, Math.abs(entry) + 5, 0.19, 4.5, trim);
-  if (!cafe)
-    for (const end of [-1, 1]) {
-      b(end * w * 0.36, 0.5, d * 0.5 + 2, w * 0.19, 0.83, 1.25, steel);
-      b(end * w * 0.36, 1.17, d * 0.5 + 2, w * 0.18, 0.74, 1.11, 0x436340);
-    }
-  b(entry, 1.88, d / 2, 5, 3.7, 1.5, steel);
-  b(entry, 1.55, d / 2 + 0.8, 3.3, 2.95, 0.2, glass);
-  b(entry, 1.55, d / 2 + 0.93, 0.08, 2.95, 0.07, trim);
-  b(entry, 3.45, d / 2 + 1.65, 6, 0.23, 3.5, pale);
-  for (let i = 0; i < 6; i++)
-    b(w * 0.37 + i * 0.37, height * 0.49, d / 2 + 0.18, 0.17, height * 0.92, 0.51, level >= 3 ? 0xac805a : colour);
-  s.sign(shop ? plan.club : name, entry, 3.97, d / 2 + 0.82, Math.min(w * 0.7, 9), 1.06, plan.primary);
-  if (medical) {
-    b(w * 0.22, height * 0.55, d / 2 + 0.15, 3, 3, 0.3, pale);
-    for (const k of [0, 1]) b(w * 0.22, height * 0.55, d / 2 + 0.33, k ? 0.7 : 2.2, k ? 2.2 : 0.7, 0.14, 0x158564);
-  }
-  if (cafe) {
-    b(0, 0.13, d / 2 + 3, w, 0.16, 5.5, 0xb18d67);
-    for (let x = 2; x < w * 0.47; x += 4) {
-      b(x, 0.68, d / 2 + 3.5, 2.1, 0.17, 1.25, steel);
-      b(x, 1.41, d / 2 + 3.5, 0.13, 2.55, 0.13, steel);
-      b(x, 2.7, d / 2 + 3.5, 2.8, 0.18, 2.8, pale);
-    }
-  }
-  if (office && level > 2) {
-    b(w * 0.38, height * 0.56, 0, w * 0.25, height * 1.1, d + 0.92, glass);
-    for (let i = 0; i < 6; i++) b(w * (0.26 + 0.048 * i), height * 0.56, d / 2 + 0.5, 0.13, height * 1.12, 0.28, pale);
-  }
-}
-
-function coach(s: Structure, p: Plot, plan: Plan) {
-  const b = s.box,
-    l = 6 + p.row.level * 1.55,
-    h = 2.1 + p.row.level * 0.31;
-  b(0, 0.05, 0, p.width, 0.12, p.depth, asphalt);
-  for (let i = 0; i < Math.floor((60 - p.row.condition) / 6); i++)
-    b(-7 + i * 0.54, 0.122, 4 + Math.sin(i) * 0.38, 1, 0.02, 0.071, 0x333539, i % 2 ? 0.61 : -0.61);
-  for (const z of [-2, 2]) b(0, 0.13, z, 18, 0.035, 0.12, pale);
-  function shell(length: number, height: number, depth: number, y: number, colour: T.ColorRepresentation) {
-    const body = new T.Mesh(
-      new RoundedBoxGeometry(length, height, depth, 2, 0.26),
-      new T.MeshStandardMaterial({ color: colour, roughness: 0.35 }),
-    );
-    body.position.y = y;
-    body.castShadow = body.receiveShadow = true;
-    s.root.add(body);
-  }
-  shell(l, h, 2.65, h * 0.5 + 0.4, weathered(plan.primary, p));
-  shell(l + 0.12, h * 0.56, 2.74, h * 0.71 + 0.38, 0x192b38);
-  shell(l - 0.25, 0.4, 2.56, h + 0.31, pale);
-  b(0, h + 0.61, 0, l * 0.45, 0.26, 1.7, trim);
-  b(0, h * 0.46 + 0.36, 0, l - 0.08, 0.11, 2.73, plan.secondary);
-  b(l / 2, 0.87, 0, 0.14, 0.63, 1.12, steel);
-  b(l / 2 + 0.08, 0.67, 0, 0.04, 0.16, 0.68, 0xffda6b);
-  for (let i = 0; i < 3; i++) b(l / 2 + 0.08, 0.88 + i * 0.1, 0, 0.03, 0.04, 1, pale);
-  b(l / 2, 1.69, 0, 0.13, 1.03, 2.18, 0x182739);
-  for (let i = 0; i < 5; i++) b(-l / 2 + 0.69 + i * 0.15, 1.02, 0, 0.07, 0.52, 2.68, steel);
-  b(l / 2 - 0.63, 1.78, -1.33, 0.88, 2.6, 0.1, 0x142433);
-  b(l / 2 - 0.62, 1.81, -1.39, 0.06, 2.67, 0.06, steel);
-  for (let x = 1 - l / 2; x < l * 0.5; x += 1.45) b(x, h * 0.75 + 0.34, 0, 0.09, h * 0.46, 2.78, steel);
-  for (const e of [-1, 1]) {
-    b(l / 2 - 0.33, h + 0.01, e * 1.52, 0.13, 0.14, 0.65, steel);
-    b(l / 2 - 0.33, h - 0.27, e * 1.79, 0.17, 0.59, 0.26, 0x1e3038);
-    b(-l / 2, 0.94, e * 0.94, 0.12, 0.6, 0.21, 0xc13128);
-    b(0, 0.47, e * 1.26, l - 0.51, 0.12, 0.11, steel);
-    b(l * 0.5, 0.94, e * 0.92, 0.1, 0.25, 0.5, 0xfff6d5);
-    s.sign(plan.club, 0, h * 0.26 + 0.38, e * 1.34, l * 0.46, 0.74, plan.primary, e === 1 ? 0 : Math.PI);
-    for (const x of p.row.level >= 4 ? [l * 0.34, -l * 0.31, -l * 0.31 + 1.29] : [l * 0.34, -l * 0.31]) {
-      for (const hub of [false, true]) {
-        const r = hub ? 0.28 : 0.53;
-        const tire = new T.Mesh(
-          new T.CylinderGeometry(r, r, hub ? 0.44 : 0.4, 16),
-          new T.MeshLambertMaterial({ color: hub ? trim : 0x242834 }),
-        );
-        tire.rotation.x = Math.PI / 2;
-        tire.position.set(x, 0.66, e * 1.2);
-        s.root.add(tire);
-      }
-    }
-  }
-}
-
-function drills(s: Structure, p: Plot) {
-  const b = s.box;
-  for (let i = 0; i < 10; i++) b(i * 4.1 - 18.45, 0.06, 0, 4.1, 0.15, 49, weathered(i % 2 ? 0x428050 : 0x4d8954, p));
-  for (const end of [-1, 1]) {
-    b(end * 19.5, 0.155, 0, 0.13, 0.025, 46, pale);
-    b(0, 0.155, end * 23, 39, 0.025, 0.13, pale);
-    b(end * 13, 0.155, -11, 0.13, 0.025, 16, pale);
-    for (let z = -24; z <= 24; z += 6) b(end * 21, 1.3, z, 0.11, 2.6, 0.11, steel);
-    b(end * 21, 2.6, 0, 0.08, 0.08, 48, steel);
-  }
-  b(0, 0.155, -3, 26, 0.025, 0.13, pale);
-  b(0, 0.155, -19, 26, 0.025, 0.13, pale);
-  if (p.row.level > 2) {
-    for (let i = 0; i < 3; i++) {
-      const z = 5 + i * 6;
-      b(16, 0.59, z, 1.8, 0.16, 0.12, 0xffb12b);
-      for (const x of [15.18, 16.82]) b(x, 0.36, z, 0.12, 0.52, 0.12, 0xffb12b);
-    }
-  }
-  for (let i = 0; i < p.row.level + 2; i++) {
-    const x = i * 4 - 12;
-    b(x, 1, -7, 0.61, 1.7, 0.23, 0xf0c134);
-    b(x, 1.99, -7, 0.4, 0.38, 0.25, 0xf0c134);
-    for (const z of [5, 10, 15]) {
-      b(x, 0.28, z, 0.55, 0.18, 0.55, 0xff7f23);
-      b(x, 0.49, z, 0.24, 0.39, 0.24, 0xff7f23);
-    }
-  }
-  for (const e of [-1, 1]) {
-    b(e * 3.66, 1.34, -19, 0.15, 2.44, 0.15, pale);
-    b(0, 2.56, e === 1 ? -19 : -21, 7.47, 0.15, 0.15, pale);
-    b(e * 3.66, 2.56, -20, 0.15, 0.15, 2, pale);
-    b(e * 18, 1.67, 2, 0.2, 3, 0.2, 0xe7b232);
-  }
-  for (let x = -3.66; x <= 3.66; x += 0.32) b(x, 1.34, -21, 0.032, 2.44, 0.032, pale);
-  for (let y = 0.2; y < 2.55; y += 0.32) b(0, y, -21, 7.32, 0.032, 0.032, pale);
-}
-
-export function asset(s: Structure, p: Plot, plan: Plan) {
-  if (!p.row.level) {
-    // Empty, selectable land. No speculative building or equipment.
-    s.box(0, 0.04, 0, p.width * 0.91, 0.1, p.depth * 0.91, 0x959762);
-    for (const x of [-1, 1]) for (const z of [-1, 1]) s.box(x * p.width * 0.45, 0.57, z * p.depth * 0.45, 0.22, 1.1, 0.22, trim);
-  } else if (p.row.kind === "team_bus") coach(s, p, plan);
-  else if (p.row.kind === "training_equipment") drills(s, p);
-  else building(s, p, plan);
 }

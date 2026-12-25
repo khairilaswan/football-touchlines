@@ -1,61 +1,71 @@
 import * as T from "three";
 import { activity, tourControls } from "./tour";
+import { Breeze } from "./breeze";
 import type { CameraMode, Sky } from "./cameras";
-import { skyMap } from "../../screens/career/live/three/lighting";
+import { broadcastLens } from "../../screens/career/live/three/lens";
 import { motionReduced } from "../../ui/prefs";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { presets, pixelRatio, type Quality } from "../../screens/career/live/three/quality";
+import { presets, pixelRatio, ResolutionGovernor, type Quality } from "../../screens/career/live/three/quality";
+import { budgets } from "./budget";
+import { lawns, type Lawns } from "./grass";
+import { exterior } from "./lighting";
+import { palette, type Palette } from "./materials";
+import { Settle } from "./settle";
+import { greenery, hedgerows, plant, type Greenery } from "./trees";
 import { infrastructure, workSite } from "./works";
+import type { dressingRoom } from "./dressingRoom";
 import type { Rect } from "./layout";
-import { asset, Structure } from "./architecture";
+import { nearby, Structure, wearOf } from "./architecture";
+import { asset } from "./buildings";
 import { field, stadium } from "./grounds";
 import { landscape } from "./landscape";
-import type { Plan, Plot } from "./plan";
+import { Parts } from "./parts";
+import { clubOf, type Plan, type Plot } from "./plan";
 import type { FacilityKind } from "../types";
 
 export type Viewer = ReturnType<typeof mountEstate>;
 
-function build(scene: T.Scene, plan: Plan, quality: Quality) {
-  const budget = presets[quality];
-  scene.background = new T.Color(0xdce8ed);
-  scene.fog = new T.Fog(0xdbe5e4, 555, 1150);
-  const sun = new T.DirectionalLight(0xffedd3, 2.45);
-  sun.position.set(-230, 220, 162);
-  if (budget.shadow) {
-    sun.castShadow = true;
-    sun.shadow.mapSize.setScalar(Math.min(2048, budget.shadow));
-    Object.assign(sun.shadow.camera, { left: -245, right: 245, top: 245, bottom: -245, near: 1, far: 685 });
-    sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.bias = -0.00028;
-    sun.shadow.normalBias = 0.13;
-  }
-  scene.add(sun, new T.HemisphereLight(0xe6f2ff, 0x9f997a, 1.5));
-  landscape(scene, plan, budget.detail);
-  infrastructure(scene, plan);
-  activity(scene, plan, budget.detail);
+function build(parts: Parts, plan: Plan, quality: Quality, surfaces: Palette, green: Greenery, turf: Lawns) {
+  const budget = presets[quality],
+    hedges = (root: T.Object3D, plots: T.Object3D[] = []) => hedgerows(root, [root, ...plots], budgets[quality], green);
+  parts.only(["ground", "houses", "cars", ...plan.lots.map((p) => p.row.kind)]);
+  let trees!: ReturnType<typeof plant>;
+  // Roads, trees and people depend on where everything stands, so this group is always new.
+  const land = parts.group("ground", {}, (root) => {
+    trees = plant(root, landscape(root, plan, surfaces, parts.group, hedges), budgets[quality], surfaces, green);
+    infrastructure(root, plan, surfaces);
+    activity(root, plan, budget.detail, surfaces);
+  });
   const targets = new Map<T.Object3D, Plot>();
   const pins = new Map<FacilityKind, T.Vector3>();
   let ground: T.Group | undefined;
   function place(p: Plot, plan: Plan) {
-    const s = new Structure(),
-      kind = p.row.kind;
-    s.root.position.set(p.x, 0, p.z);
-    if (!p.row.level) asset(s, p, plan);
-    else if (kind === "pitch" || kind === "training_ground") field(s, p, plan, Math.min(2048, budget.turf));
-    else if (kind === "stadium") stadium(s, p, plan, budget);
-    else asset(s, p, plan);
-    workSite(s, p);
-    s.root.rotation.y = (p.turn * Math.PI) / 2;
-    s.finish(scene);
-    if (kind === "stadium") ground = s.root;
-    s.root.traverse((o) => {
+    const kind = p.row.kind,
+      club = clubOf(plan);
+    const root = parts.group(kind, JSON.stringify([p, club]), (root) => {
+      const s = new Structure(surfaces, wearOf(p));
+      s.root.position.set(p.x, 0, p.z);
+      if (!p.row.level) asset(s, p, club);
+      else if (kind === "pitch" || kind === "training_ground") field(s, p, club, Math.min(2048, budget.turf), turf);
+      else if (kind === "stadium") stadium(s, p, club, budget);
+      else asset(s, p, club);
+      workSite(s, p);
+      s.root.rotation.y = (p.turn * Math.PI) / 2;
+      s.finish(root);
+    });
+    if (kind === "stadium") ground = root;
+    root.traverse((o) => {
       if (o instanceof T.Mesh) targets.set(o, p);
     });
-    const bounds = new T.Box3().setFromObject(s.root);
+    const bounds = new T.Box3().setFromObject(root);
     const height = kind === "training_ground" || kind === "pitch" ? 0 : bounds.max.y;
     pins.set(kind, new T.Vector3(p.x, height + 2, p.z + (kind === "stadium" ? plan.width / 2 + 14 : 0)));
+    return root;
   }
-  for (const p of plan.lots) place(p, plan);
+  hedges(
+    land,
+    plan.lots.map((p) => place(p, plan)),
+  );
   // Reuse terrain, pitch maps, buildings and their GPU uploads during
   // stadium edits. Only the stand group and its picking targets change.
   function replaceStadium(next: Plan) {
@@ -64,31 +74,32 @@ function build(scene: T.Scene, plan: Plan, quality: Quality) {
     ground.traverse((o) => {
       targets.delete(o);
     });
-    ground.removeFromParent();
-    release(ground);
     place(p, next);
+    turf.survey(parts.site);
   }
-  return { targets, pins, replaceStadium };
+  turf.survey(parts.site);
+  return { targets, pins, replaceStadium, trees };
 }
 
-function release(scene: T.Object3D) {
+/** Free what `scene` holds. Materials go to `spent` instead, if given. */
+function release(scene: T.Object3D, spent?: Set<T.Material>) {
   const gpu = new Set<{ dispose: () => void }>();
-  if (scene instanceof T.Scene && scene.background instanceof T.Texture) scene.background.dispose();
   scene.traverse((o) => {
-    if (o instanceof T.Light) gpu.add(o);
     if (!(o instanceof T.Mesh || o instanceof T.Line)) return;
     if (o instanceof T.InstancedMesh) gpu.add(o);
     gpu.add(o.geometry);
-    for (const material of [o.material].flat()) {
-      if (material.map) gpu.add(material.map);
-      gpu.add(material);
+    for (const material of [o.material].flat() as T.Material[]) {
+      if (material.userData.shared) continue;
+      for (const slot of Object.values(material)) if (slot instanceof T.Texture) gpu.add(slot);
+      (spent ?? gpu).add(material);
     }
   });
   gpu.forEach((resource) => resource.dispose());
   scene.clear();
 }
 
-// One renderer per open tab. Only render on camera changes or resize.
+// One renderer per open tab. Only render on camera changes or resize, plus
+// the few frames that smooth the picture once it stands still.
 // No idle animation loop, match state, live clock or extra WebGL canvas.
 export function mountEstate(
   canvas: HTMLCanvasElement,
@@ -99,14 +110,19 @@ export function mountEstate(
   lost: () => void,
   editor?: (x: number, z: number, apply: boolean) => { box: Rect; invalid: boolean } | undefined,
 ) {
+  // Light and sky stay for as long as the view is open. The site is built again after an edit.
   const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(40, 1, 0.6, 1500);
-  const q = presets[quality];
-  const renderer = new T.WebGLRenderer({ canvas, antialias: q.msaa > 0, alpha: false });
-  renderer.shadowMap.enabled = q.shadow > 0;
-  renderer.shadowMap.type = T.PCFSoftShadowMap;
+    site = new T.Scene(),
+    camera = new T.PerspectiveCamera(40, 1, 0.6, 9000);
+  scene.add(site);
+  const q = presets[quality],
+    budget = budgets[quality];
+  // Low adds up no still frames. There the card smooths thin lines, which would break up into dots.
+  const renderer = new T.WebGLRenderer({ canvas, antialias: !budget.settle, alpha: false });
+  renderer.shadowMap.enabled = budget.cascades > 0;
   renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
+  // One picture takes several passes. `stats` counts them all.
+  renderer.info.autoReset = false;
   const controls = new OrbitControls(camera, canvas);
   controls.screenSpacePanning = false;
   controls.minDistance = 13;
@@ -116,11 +132,19 @@ export function mountEstate(
   controls.zoomSpeed = 1.18;
   controls.maxTargetRadius = 240;
   const events = new AbortController();
-  let room: T.Scene | undefined,
+  let room: Awaited<ReturnType<typeof dressingRoom>> | undefined,
     roomToken = 0;
+  // The materials of the last visit to the dressing room, which keep its shaders for the next one.
+  const spent = new Set<T.Material>();
   function leaveRoom() {
     roomToken++;
-    if (room) release(room);
+    if (room) {
+      const last = [...spent];
+      spent.clear();
+      release(room.scene, spent);
+      last.forEach((material) => material.dispose());
+      room.dispose();
+    }
     room = undefined;
   }
   let frame = 0,
@@ -130,16 +154,38 @@ export function mountEstate(
     if (disposed) return;
     disposed = true;
     leaveRoom();
+    spent.forEach((material) => material.dispose());
     cancelAnimationFrame(frame);
     observer?.disconnect();
     events.abort();
     controls.dispose();
-    release(scene);
+    release(site);
     renderer.dispose();
     if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
   try {
-    let { targets, pins, replaceStadium } = build(scene, plan, quality);
+    const surfaces = palette(budget, renew);
+    events.signal.addEventListener("abort", surfaces.dispose);
+    const green = greenery(budget, renew);
+    events.signal.addEventListener("abort", green.dispose);
+    const turf = lawns(renderer, surfaces, q.blades, budget.maps > 0, events.signal, renew);
+    events.signal.addEventListener("abort", turf.dispose);
+    // The blades of grass, which nothing else has to see.
+    camera.layers.enable(1);
+    const lens = broadcastLens(renderer, camera, q, undefined, {
+      bloom: budget.bloom,
+      // Cars, sills and wall bases up close, whole buildings from the air.
+      reach: [0.55, 3, 0.011, 64],
+      frames: budget.settle,
+    });
+    events.signal.addEventListener("abort", lens.dispose);
+    const light = exterior(renderer, scene, budget, surfaces.rooms);
+    events.signal.addEventListener("abort", light.dispose);
+    light.sky("Day");
+    const parts = new Parts(site);
+    events.signal.addEventListener("abort", () => release(parts.old));
+    let { targets, pins, replaceStadium, trees } = build(parts, plan, quality, surfaces, green, turf),
+      close = nearby(site);
     function overlay() {
       if (!editor) return;
       const grid = new T.GridHelper(660, 132, 0x8dccdd, 0xb3daf3);
@@ -156,8 +202,7 @@ export function mountEstate(
       scene.add(ghost);
       return ghost;
     }
-    let ghost = overlay();
-    const buttons = Array.from(markers.querySelectorAll<HTMLElement>("[data-plot]"));
+    const ghost = overlay();
     let selectable = Array.from(targets.keys());
     const ray = new T.Raycaster();
     let width = 0,
@@ -166,8 +211,10 @@ export function mountEstate(
     const pos = new T.Vector3();
     function mark() {
       if (editor) return;
-      for (const button of buttons) {
-        const pin = pins.get(button.dataset.plot as FacilityKind)!;
+      // React may add or remove a button before `update` gets the plan that goes with it.
+      for (const button of markers.querySelectorAll<HTMLElement>("[data-plot]")) {
+        const pin = pins.get(button.dataset.plot as FacilityKind);
+        if (!pin) continue;
         pos.copy(pin).project(camera);
         button.hidden = Math.abs(pos.x) > 0.963 || Math.abs(pos.y) > 0.92 || Math.abs(pos.z) > 1;
         button.style.left = (pos.x + 1) * 50 + "%";
@@ -175,54 +222,97 @@ export function mountEstate(
       }
     }
     const offset = new T.Vector3();
-    const walk = tourControls(canvas, camera, events.signal, request);
+    const breeze = new Breeze();
+    let view: CameraMode = "Orbit";
+    const windy = () => budget.wind && !motionReduced() && (view === "Walk" || view === "Manager" || view === "Drone");
+    const walk = tourControls(canvas, camera, events.signal, () => {
+      breeze.stir();
+      request();
+    });
     const angle = (mode: CameraMode, plot?: Plot) => {
       stop();
       leaveRoom();
+      cut = true;
       if (mode === "Inside") {
-        const token = roomToken;
+        const token = roomToken,
+          wanted = () => token === roomToken;
+        // The view outside stays until the room is ready.
         import("./dressingRoom")
-          .then(({ dressingRoom }) => {
-            if (disposed || token !== roomToken) return;
-            room = dressingRoom(plan);
+          .then(async ({ dressingRoom }) => {
+            if (!wanted()) return;
+            const next = await dressingRoom(renderer, plan, surfaces, budget, wanted);
+            if (!wanted()) {
+              release(next.scene);
+              next.dispose();
+              return;
+            }
+            room = next;
+            view = mode;
             controls.enabled = false;
+            cut = true;
             walk.enter("Inside", plan);
           })
           .catch(() => {
-            if (token === roomToken) {
+            if (wanted()) {
               dispose();
               lost();
             }
           });
         return;
       }
+      view = mode;
       controls.enabled = mode === "Orbit";
       walk.enter(mode, plan, plot);
       if (controls.enabled) focus(plot, false);
     };
-    let lighting: Sky | undefined;
     function sky(mode: Sky) {
-      if (lighting === mode && scene.background instanceof T.Texture) return;
-      lighting = mode;
-      const dusk = mode === "Dusk",
-        cloud = mode === "Overcast";
-      const colour = dusk ? 0x454463 : cloud ? 0xbac6ca : 0xdce8ed;
-      if (scene.background instanceof T.Texture) scene.background.dispose();
-      scene.background = skyMap(dusk, cloud, new T.Vector3(-230, dusk ? 74 : 220, 162).normalize());
-      scene.fog = new T.Fog(colour, cloud ? 100 : 555, cloud ? 690 : 1150);
-      for (const o of scene.children) {
-        if (o instanceof T.DirectionalLight) {
-          o.position.set(-230, dusk ? 74 : 220, 162);
-          o.color.setHex(dusk ? 0xff9e5a : cloud ? 0xeaf3ff : 0xffedd3);
-          o.intensity = dusk ? 1.64 : cloud ? 0.79 : 2.45;
-        }
-        if (o instanceof T.HemisphereLight) o.intensity = dusk ? 0.86 : cloud ? 1.92 : 1.5;
-      }
-      renderer.shadowMap.needsUpdate = true;
+      if (!light.sky(mode)) return;
+      cut = true;
       request();
     }
+    const settle = new Settle(budget.settle),
+      governor = new ResolutionGovernor();
+    // `cut` drops the history of the last frames, `sharp` ends the lower resolution of a slow moving view.
+    let cut = true,
+      sharp = false,
+      last = 0,
+      count = 0;
+    function resolution() {
+      const ratio = pixelRatio(q, width, height, window.devicePixelRatio, renderer.capabilities.maxTextureSize);
+      const wanted = ratio * (sharp ? 1 : governor.scale);
+      if (renderer.getPixelRatio() !== wanted) renderer.setPixelRatio(wanted);
+    }
+    function draw(still: number, dt: number) {
+      renderer.info.reset();
+      // Nothing is higher than 60 m. From the air a near plane close to the eye would only waste depth, and thin layers would flicker.
+      const near = Math.max(
+        view === "Orbit" || view === "Cinema" || view === "Guided" || view === "Works" ? 0.6 : 0.09,
+        (camera.position.y - 60) * 0.7,
+      );
+      if (camera.near !== near) {
+        camera.near = near;
+        camera.updateProjectionMatrix();
+      }
+      if (!room) {
+        green.sway.set(breeze.time, breeze.strength * 0.16);
+        trees.follow(camera.position);
+        close.follow(camera.position);
+        turf.follow(camera, view === "Walk" || view === "Manager", green.sway);
+      }
+      // Shadows and occlusion turn their sample pattern in every frame that adds up.
+      if (!room) light.prepare(camera, still ? (still * 0.618) % 1 : (count++ % 4) / 4);
+      const { grade, glow } = (room ?? light).look();
+      lens.grade(grade, glow);
+      lens.render(room?.scene ?? scene, "broadcast", 20, cut ? -1 : dt, undefined, still);
+      release(parts.old);
+      cut = false;
+    }
     function capture() {
-      renderer.render(room ?? scene, camera);
+      sharp = true;
+      resolution();
+      cut = true;
+      // Without a preserved buffer the picture must be read before the browser shows it.
+      for (let still = 0; still <= settle.limit; still++) draw(still, 0.016);
       canvas.toBlob((blob) => {
         if (!blob || disposed) return;
         const link = document.createElement("a");
@@ -237,17 +327,43 @@ export function mountEstate(
       if (disposed) return;
       try {
         if (flight && !flight(now)) flight = null;
-        const moving = walk.tick(plan, now);
-        renderer.render(room ?? scene, camera);
+        const steps = walk.tick(plan, now);
+        if (steps) breeze.stir();
+        if (!windy()) breeze.stop();
+        const moving = breeze.next((now - last) / 1000) || steps || !!flight;
+        let still = settle.next(moving);
+        governor.observe(now, !still);
+        if (!moving && still >= Math.min(3, settle.limit) && !sharp && governor.scale < 1) {
+          sharp = true;
+          settle.restart();
+          still = settle.next(false);
+        }
+        resolution();
+        draw(still, (now - last) / 1000);
+        last = now;
         mark();
-        frame = moving || flight ? requestAnimationFrame(render) : 0;
+        frame = moving || !settle.done ? requestAnimationFrame(render) : 0;
       } catch {
         dispose();
         lost();
       }
     }
     function request() {
+      settle.restart();
+      sharp = false;
       if (!frame && !disposed) frame = requestAnimationFrame(render);
+    }
+    /** The site looks different from now on, so the reflections need a new picture too. */
+    function renew() {
+      cut = true;
+      close = nearby(site);
+      light.dress(site, plan.site === "home" ? new T.Vector3(0, 4.5, 62) : new T.Vector3(5, 4.5, 113));
+      light.soon(redraw);
+      request();
+    }
+    function redraw() {
+      cut = true;
+      request();
     }
     function stop() {
       flight = null;
@@ -292,8 +408,8 @@ export function mountEstate(
       height = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(pixelRatio(q, w, h, window.devicePixelRatio, renderer.capabilities.maxTextureSize));
       renderer.setSize(w, h, false);
+      resolution();
       if (!walk.active()) focus(active, false);
       else request();
     }
@@ -366,6 +482,7 @@ export function mountEstate(
       },
       opts,
     );
+    renew();
     observer = new ResizeObserver(resize);
     observer.observe(canvas);
     resize();
@@ -383,18 +500,15 @@ export function mountEstate(
       if (plan === next || disposed) return;
       const reframe = next.site !== plan.site || next.frame.width !== plan.frame.width;
       const standsOnly = plan.lots === next.lots;
+      const same = JSON.stringify(plan) === JSON.stringify(next);
       plan = next;
+      if (same) return;
       try {
         if (standsOnly) replaceStadium(next);
-        else {
-          release(scene);
-          ({ targets, pins, replaceStadium } = build(scene, plan, quality));
-          ghost = overlay();
-        }
+        else ({ targets, pins, replaceStadium, trees } = build(parts, plan, quality, surfaces, green, turf));
         selectable = Array.from(targets.keys());
-        renderer.shadowMap.needsUpdate = true;
         if (reframe && !walk.active()) focus(undefined, false);
-        request();
+        renew();
       } catch {
         dispose();
         lost();

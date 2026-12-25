@@ -122,7 +122,7 @@ export function grass(L: number, W: number, weather: string, condition: number, 
   });
 }
 
-function goal(scene: T.Scene, x: number, z: number, sign: number) {
+export function goal(scene: T.Scene, x: number, z: number, sign: number) {
   const frame = new Blocks();
   const bars: T.Mesh[] = [];
   const enamel = new T.MeshStandardMaterial({ color: 0xf9faf4, metalness: 0.15, roughness: 0.26 });
@@ -200,37 +200,31 @@ function goal(scene: T.Scene, x: number, z: number, sign: number) {
   };
 }
 
-export function buildPitch(
-  scene: T.Scene,
+/**
+ * Turf with visible blades, for a plane of `L + 16` by `W + 16`. `paint` comes from `grass`,
+ * `blades` holds the picture of the blades, and `traffic` shows where the ground is worn.
+ */
+export function turfMaterial(
+  paint: T.Texture,
+  blades: T.IUniform<T.Texture>,
+  traffic: T.Texture,
   L: number,
   W: number,
   weather: string,
-  condition: number,
-  night: boolean,
-  blades: T.Texture,
-  budget: Budget,
-  width: number,
   surface?: string,
 ) {
   const wet = weather === "rain";
   const snow = weather === "snow";
-  const paint = grass(L, W, weather, condition, !night && budget.detail < 2, width, surface);
   const material = new T.MeshStandardMaterial({
     map: paint,
     metalness: 0,
     roughness: wet ? 0.52 : surface === "artificial" ? 0.66 : 0.85,
     envMapIntensity: wet ? 0.87 : 0.65,
   });
-  const turf = new T.Mesh(new T.PlaneGeometry(L + 16, W + 16), material);
-  blades.wrapS = blades.wrapT = T.MirroredRepeatWrapping;
-  blades.anisotropy = budget.detail >= 2 ? 8 : 2;
-  const traffic = trafficMap(L, W);
-  const spray = groundSpray(scene, wet, snow, budget.detail > 0 && (wet || snow || surface !== "artificial"));
-  material.addEventListener("dispose", () => traffic.map.dispose());
   material.onBeforeCompile = (s) => {
-    s.uniforms.trafficMap = { value: traffic.map };
+    s.uniforms.trafficMap = { value: traffic };
     s.uniforms.scuff = { value: surface === "artificial" ? 0.055 : snow ? 0.12 : wet ? 0.58 : 0.38 };
-    s.uniforms.blades = { value: blades };
+    s.uniforms.blades = blades;
     s.uniforms.turfSize = { value: new T.Vector2(L + 16, W + 16) };
     s.uniforms.pitchWet = { value: wet ? 1 : 0 };
     s.fragmentShader =
@@ -286,6 +280,31 @@ export function buildPitch(
           material.specularColor*=mix(.65,.34,pitchWet)+pool*.16;`,
         );
   };
+  return material;
+}
+
+export function buildPitch(
+  scene: T.Scene,
+  L: number,
+  W: number,
+  weather: string,
+  condition: number,
+  night: boolean,
+  blades: T.Texture,
+  budget: Budget,
+  width: number,
+  surface?: string,
+) {
+  const wet = weather === "rain";
+  const snow = weather === "snow";
+  const paint = grass(L, W, weather, condition, !night && budget.detail < 2, width, surface);
+  blades.wrapS = blades.wrapT = T.MirroredRepeatWrapping;
+  blades.anisotropy = budget.detail >= 2 ? 8 : 2;
+  const traffic = trafficMap(L, W);
+  const material = turfMaterial(paint, { value: blades }, traffic.map, L, W, weather, surface);
+  const turf = new T.Mesh(new T.PlaneGeometry(L + 16, W + 16), material);
+  const spray = groundSpray(scene, wet, snow, budget.detail > 0 && (wet || snow || surface !== "artificial"));
+  material.addEventListener("dispose", () => traffic.map.dispose());
   const tuft = grassBlades(scene, material, L, W, snow ? 0 : budget.blades, weather === "wind");
   turf.rotation.x = -Math.PI / 2;
   turf.position.set(L / 2, 0, W / 2);

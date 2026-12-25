@@ -1,9 +1,11 @@
 import * as T from "three";
+import type { Palette } from "./materials";
 import type { Plan, Plot } from "./plan";
 import { motionReduced } from "../../ui/prefs";
-import { Structure, steel } from "./architecture";
-import { randomStream } from "../../screens/career/live/three/surfaces";
-
+import { Structure } from "./architecture";
+import { crowd, peopleOf } from "./people";
+import { bannersOf, forecourt } from "./streets";
+import { bus } from "./vehicles";
 import { walkingSpace, type CameraMode } from "./cameras";
 export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCamera, signal: AbortSignal, request: () => void) {
   const keys = new Set<string>();
@@ -89,7 +91,8 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
       yaw = a;
       tilt = -0.04;
     } else if (mode === "Walk") {
-      camera.position.set(0, 1.72, plan.site === "home" ? 72 : 108);
+      // On the lawn, clear of the trees that line the road.
+      camera.position.set(0, 1.72, plan.site === "home" ? 72 : 96);
       yaw = Math.atan2(-x, camera.position.z - z);
       tilt = 0.06;
     } else if (mode === "Drone") {
@@ -104,11 +107,27 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
       camera.lookAt(x + Math.sin(a) * (d + 15), 7, z + Math.cos(a) * (d + 15));
     } else if (mode !== "Orbit") {
       const distance = mode === "Works" ? Math.max(18, (focus?.depth ?? 50) * 0.5 + 19) : radius;
-      const a = turn + 0.27;
+      // The works stay clear of the banners between them and the eye.
+      const free = (a: number) =>
+        Math.min(
+          1,
+          ...bannersOf(plan).map((lamp) => {
+            const [dx, dz] = [x + Math.sin(a) * distance - lamp.x, z + Math.cos(a) * distance - lamp.z];
+            return dx * Math.sin(a) + dz * Math.cos(a) < 0
+              ? 1
+              : Math.abs(Math.atan2(dx * Math.cos(a) - dz * Math.sin(a), dx * Math.sin(a) + dz * Math.cos(a)));
+          }),
+        );
+      const a =
+        turn +
+        (mode === "Works"
+          ? [0.27, -0.27, 0.12, -0.12, 0.4, -0.4, 0.55, -0.55].reduce((best, next) =>
+              free(turn + next) > free(turn + best) + 0.05 ? next : best,
+            )
+          : 0.27);
       camera.position.set(x + Math.sin(a) * distance, mode === "Works" ? 9 : radius * 0.52, z + Math.cos(a) * distance);
       camera.lookAt(centre);
     }
-    camera.near = manual() ? 0.09 : 0.6;
     camera.fov = manual() ? 68 : mode === "Orbit" ? 40 : 54;
     camera.updateProjectionMatrix();
     if (manual()) canvas.focus({ preventScroll: true });
@@ -154,34 +173,18 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
   return { enter, tick, active: () => mode !== "Orbit" };
 }
 
-// Small groups at the turnstiles and warm-up drills. All figures share
-// one instanced batch and have no connection to a match simulation.
-export function activity(scene: T.Scene, plan: Plan, detail: number) {
-  const random = randomStream(plan.seed),
-    s = new Structure(),
-    b = s.box;
-  const ground = plan.lots.find((p) => p.row.kind === "stadium");
-  const training = plan.lots.find((p) => p.row.kind === "training_ground" && p.row.level);
-  const count = plan.matchday ? 36 + detail * 26 : 4 + detail * 2;
-  function person(x: number, z: number, i: number, kit: boolean) {
-    const skin = [0xb48262, 0x7e4e36, 0xe2b28b, 0x623924][i % 4];
-    const colour = kit ? plan.primary : [plan.primary, steel, 0x293648, 0x7c8892][i % 4];
-    const y = kit ? 0.23 : 0;
-    b(x, y + 1.57, z, 0.22, 0.27, 0.22, skin);
-    b(x, y + 1.73, z, 0.24, 0.08, 0.24, 0x30241e);
-    b(x, y + 1.12, z, 0.42, 0.63, 0.25, colour);
-    for (const e of [-1, 1]) {
-      b(x + 0.111 * e, y + 0.45, z + 0.06 * e, 0.17, 0.84, 0.18, 0x233449);
-      b(x + 0.262 * e, y + 1.09, z, 0.105, 0.54, 0.166, colour);
-    }
+// Small groups at the turnstiles and warm-up drills. They have no
+// connection to a match simulation.
+export function activity(scene: T.Object3D, plan: Plan, detail: number, palette: Palette) {
+  const { visitors, players } = peopleOf(plan, detail, forecourt);
+  crowd(scene, palette, visitors);
+  crowd(scene, palette, players);
+  if (plan.matchday && plan.lots.some((p) => p.row.kind === "stadium")) {
+    // The team comes by coach.
+    const s = new Structure(palette);
+    bus(s, 4, 0.045, plan);
+    s.root.position.set(-2.2 * plan.side, 0, -67);
+    s.root.rotation.y = Math.PI / 2;
+    s.finish(scene);
   }
-  if (ground) for (let i = 0; i < count; i++) person(ground.x + (random() - 0.5) * 120, ground.z + 72 + random() * 5, i, false);
-  if (training && !plan.matchday)
-    for (let i = 0; i < 10; i++) person(training.x + random() * 36 - 18, training.z + random() * 27 - 13, i, true);
-  if (ground && plan.matchday) {
-    b(0, 1.55, -67, 2.6, 2.92, 11, plan.primary);
-    b(0, 2.14, -67, 2.68, 1.12, 10.6, 0x25364b);
-    b(0, 3.09, -67, 2.68, 0.16, 11, 0xd6dadb);
-  }
-  s.finish(scene);
 }

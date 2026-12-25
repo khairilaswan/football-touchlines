@@ -80,14 +80,15 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
     return (designWorks ? showStadium : preview) && future ? { ...p, bowl: { design: future, closed: [false, false, false, false] } } : p;
   }, [view, identity, site, layout, designWorks, request, preview, showStadium]);
   const selected = plan.lots.find((p) => p.row.kind === key);
-  const latest = useRef(selected);
-  useEffect(() => {
-    latest.current = selected;
-    viewer.current?.focus(selected);
-  }, [selected]);
+  const latest = useRef({ plan, selected });
+  latest.current = { plan, selected };
+  // The view stays open when the club changes. First the new site, then the way to the chosen facility.
+  useEffect(() => viewer.current?.update(plan), [plan]);
+  useEffect(() => viewer.current?.focus(selected), [selected]);
 
+  const known = identity !== undefined;
   useEffect(() => {
-    if (planning || studio || map || identity === undefined) return;
+    if (planning || studio || map || !known) return;
     let live = true;
     function fallback() {
       if (live) {
@@ -98,12 +99,13 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
     import("./viewer")
       .then(({ mountEstate }) => {
         if (!live) return;
-        // A released WebGL context cannot be reused on a refreshed save.
+        // A released WebGL context cannot be used again.
         const canvas = document.createElement("canvas");
         canvas.setAttribute("aria-label", "3D club estate. Drag to orbit, right-drag to pan, scroll to zoom or choose a facility.");
         surface.current!.replaceChildren(canvas);
+        const { plan, selected } = latest.current;
         viewer.current = mountEstate(canvas, markers.current!, plan, quality, select, fallback);
-        viewer.current.focus(latest.current, false);
+        viewer.current.focus(selected, false);
       })
       .catch(fallback);
     return () => {
@@ -111,7 +113,7 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
       viewer.current?.dispose();
       viewer.current = undefined;
     };
-  }, [planning, studio, map, plan, quality, identity]);
+  }, [planning, studio, map, quality, known]);
 
   useEffect(() => {
     if (!wide || planning || studio) return;
