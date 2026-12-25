@@ -13,9 +13,12 @@ import Tooltips from "./ui/Tooltips";
 import ErrorBoundary from "./ui/ErrorBoundary";
 import DownloadsCard from "./ui/DownloadsCard";
 import { initPerfInstrumentation } from "./speed/perf";
+import { installUiErrorLog } from "./ui/diagnostics";
+import "./ui/colour-vision.css";
 import PerfOverlay from "./speed/PerfOverlay";
 
 initPerfInstrumentation();
+installUiErrorLog();
 
 const initialPrefs = loadPrefs();
 applyPrefs(initialPrefs);

@@ -308,7 +308,7 @@
 }
 
 .v4t-meter-head strong.tone-low {
-  color: #34d399;
+  color: var(--cv-34d399, #34d399);
 }
 
 .v4t-meter-head strong.tone-mid {
@@ -334,11 +334,11 @@
 }
 
 .v4t-meter-fill.is-fam {
-  background: linear-gradient(90deg, #10b981, #34d399);
+  background: linear-gradient(90deg, var(--cv-10b981, #10b981), var(--cv-34d399, #34d399));
 }
 
 .v4t-meter-fill.is-int-low {
-  background: #34d399;
+  background: var(--cv-34d399, #34d399);
 }
 
 .v4t-meter-fill.is-int-mid {
@@ -346,7 +346,7 @@
 }
 
 .v4t-meter-fill.is-int-high {
-  background: #f43f5e;
+  background: var(--cv-f43f5e, #f43f5e);
 }
 
 .v4t-status-btn {
@@ -1105,7 +1105,7 @@
 }
 
 .v4t-fit-badge.tier-natural {
-  color: #34d399;
+  color: var(--cv-34d399, #34d399);
   border-color: rgba(52, 211, 153, 0.55);
 }
 
@@ -1774,7 +1774,7 @@
 }
 
 .v4t-fit-num.tier-natural {
-  color: #34d399;
+  color: var(--cv-34d399, #34d399);
 }
 
 .v4t-fit-num.tier-accomplished {
@@ -1836,7 +1836,7 @@
 }
 
 .v4t-con-cell.tone-good {
-  color: #34d399;
+  color: var(--cv-34d399, #34d399);
 }
 
 .v4t-con-cell.tone-mid {
