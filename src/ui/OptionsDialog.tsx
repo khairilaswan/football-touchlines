@@ -23,11 +23,12 @@ import {
 import { applyDisplayMode, useDisplayZoomState } from "./displayController";
 import AiSetup from "../intro/AiSetup";
 import VoiceSettings from "../voice/VoiceSettings";
+import BugReportSettings from "./BugReportSettings";
 
 export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose: () => void; onShortcuts?: () => void; name?: string }) {
   const [prefs, save] = usePrefs();
   const zoomState = useDisplayZoomState();
-  const [tab, setTab] = useState<"look" | "ai" | "voice">("look");
+  const [tab, setTab] = useState<"look" | "ai" | "voice" | "bugs">("look");
   const [saved, setSaved] = useState(0);
   const motionNote =
     prefs.motion === "reduce"
@@ -39,11 +40,12 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
           : "Animations are on. They turn off if the computer's \"reduce motion\" setting is switched on.";
   return (
     <Modal title="Options" onClose={onClose} size="wide">
-      <Tabs<"look" | "ai" | "voice">
+      <Tabs<"look" | "ai" | "voice" | "bugs">
         tabs={[
           ["look", "Look and feel", undefined, "Themes, layouts, animations and help tips"],
           ["ai", "AI", undefined, "How people talk to you: no AI, a model on this PC or an online service, plus advanced settings"],
           ["voice", "Voice and sound", undefined, "People read their lines aloud (a voice engine on this PC), the match crowd and voice input"],
+          ["bugs", "Bug reports", undefined, "Copy a report or open the log and saves folders. Nothing is sent anywhere"],
         ]}
         value={tab}
         onChange={setTab}
@@ -55,6 +57,7 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
         </>
       )}
       {tab === "voice" && <VoiceSettings />}
+      {tab === "bugs" && <BugReportSettings />}
       {tab === "look" && (
       <>
       <section className="v3-display-section">
@@ -493,6 +496,26 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
           <input type="checkbox" checked={prefs.undo} onChange={(e) => save({ ...prefs, undo: e.target.checked })} />
           Offer Undo for a few seconds after leaving a screen (Back always works: Alt+← or Backspace)
         </label>
+      </section>
+      <section>
+        <h3>Colours</h3>
+        <div className="row tight" role="radiogroup" aria-label="Colours">
+          {(
+            [
+              ["standard", "Standard", "Green for good and red for bad"],
+              ["red-green", "Red-green safe", "Blue for good and orange for bad, easier to tell apart with red-green colour blindness"],
+            ] as const
+          ).map(([id, label, tip]) => (
+            <button key={id} className={prefs.colourVision === id ? "" : "secondary"} aria-pressed={prefs.colourVision === id} onClick={() => save({ ...prefs, colourVision: id })} data-tip={tip}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="small muted">
+          {prefs.colourVision === "red-green"
+            ? "Good shows in blue and bad in orange across menus, tables and attribute bars. Club kits, crests and the match pitch keep their own colours."
+            : "Good shows in green and bad in red. Choose Red-green safe if those are hard to tell apart."}
+        </p>
       </section>
       <section>
         <h3>Animations</h3>

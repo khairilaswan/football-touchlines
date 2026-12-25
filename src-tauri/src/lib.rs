@@ -9,6 +9,7 @@ mod board;
 mod comms;
 mod confront;
 mod devstudio;
+mod diagnostics;
 mod duties;
 mod dynamics;
 mod facilities;
@@ -102,6 +103,10 @@ struct Advanced {
     header: view::CareerHeader,
 }
 
+/// The app id of the build that used the Football Universe name (Dec 23).
+/// Its data folder is brought across when this build's folder is empty.
+const OLD_APP_ID: &str = "com.kamifc.footballuniverse";
+
 fn data_dir(app: &tauri::AppHandle, sub: &str) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join(sub);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -125,7 +130,10 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 /// Opens a save and brings an older one up to date. Loading must not change
 /// the game, so every pass here only fills what an older save lacks.
 pub(crate) fn open_save(path: &std::path::Path, pack: &Pack) -> Result<(World, Option<Career>), String> {
-    let (mut world, mut career) = db::load_career(path).map_err(|e| e.to_string())?;
+    let (mut world, mut career) = db::load_career(path).map_err(|e| {
+        diagnostics::log("error", &format!("could not load {}: {e}", path.display()));
+        e.to_string()
+    })?;
     // Older worlds: the two continental cups become the three European ones.
     career::euro::upgrade(&mut world);
     // Older worlds: populate U21 / Reserve squads for playable clubs if none exist yet.
@@ -1644,6 +1652,10 @@ pub fn run() {
             phone::phone_check_contact,
             perf::perf_snapshot,
             perf::perf_reset,
+            diagnostics::diagnostics_report,
+            diagnostics::diagnostics_folder,
+            diagnostics::diagnostics_open_folder,
+            diagnostics::diagnostics_log,
             stadiums::resolve_stadium_asset,
             stadiums::list_stadium_packs,
             shortlist::shortlist_view,
@@ -1659,7 +1671,14 @@ pub fn run() {
         .register_uri_scheme_protocol("studio", |ctx, req| studio::handle_protocol(ctx.app_handle(), req.uri().path()))
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
+            // Bring the data folder (saves, settings, models) of the other app id
+            // across when this one is empty, so a change of id loses nothing.
+            let moved = diagnostics::adopt_old_data_dir(&dir, OLD_APP_ID);
             std::fs::create_dir_all(&dir)?;
+            diagnostics::init(&dir, &app.package_info().version.to_string());
+            if let Some(note) = moved {
+                diagnostics::log("info", &note);
+            }
             app.manage(ai::AiState::new(dir.clone()));
             app.manage(voice::VoiceState::new(dir.clone()));
             app.manage(portraits::PortraitState::new(dir));

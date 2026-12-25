@@ -77,9 +77,30 @@ pub struct Intl {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bans: BTreeMap<Id, u8>,
     /// Yellow cards accumulated in competitive international editions,
-    /// keyed by `(edition_key, player_id)`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// keyed by `(edition_key, player_id)`. Saved as a list (see
+    /// `yellows_as_list`), because a save's JSON can't use a pair as a key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "yellows_as_list")]
     pub yellows: BTreeMap<(String, Id), u8>,
+}
+
+/// JSON object keys must be text, so the `(edition, player)` yellow card map
+/// is stored as a list of `[edition, player, cards]` entries.
+mod yellows_as_list {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::model::Id;
+
+    pub fn serialize<S: Serializer>(map: &BTreeMap<(String, Id), u8>, s: S) -> Result<S::Ok, S::Error> {
+        let list: Vec<(&str, Id, u8)> = map.iter().map(|((edition, player), n)| (edition.as_str(), *player, *n)).collect();
+        list.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<(String, Id), u8>, D::Error> {
+        let list: Vec<(String, Id, u8)> = Vec::deserialize(d)?;
+        Ok(list.into_iter().map(|(edition, player, n)| ((edition, player), n)).collect())
+    }
 }
 
 impl Intl {

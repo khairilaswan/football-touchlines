@@ -272,7 +272,7 @@
 }
 
 .v3p-status-sub.warn {
-  color: #f87171;
+  color: var(--cv-f87171, #f87171);
   font-weight: 600;
 }
 
@@ -297,7 +297,7 @@
 }
 
 .v3p-badge-icon.mint {
-  background: #86efac;
+  background: var(--cv-86efac, #86efac);
   color: #13251a;
   box-shadow: 0 0 0 2px rgba(134, 239, 172, 0.18);
 }
@@ -450,7 +450,7 @@
 }
 
 .v3p-pitch-dot.accomplished {
-  background: #22c55e;
+  background: var(--cv-22c55e, #22c55e);
   border: 2px solid #0f1612;
   box-shadow: 0 0 6px rgba(34, 197, 94, 0.4);
   width: 13px;
@@ -709,17 +709,17 @@
 
 /* PDS override colors preserved */
 .v3p-attr-val.pds-gold { color: #fbbf24; }
-.v3p-attr-val.pds-up   { color: #34d399; }
-.v3p-attr-val.pds-down { color: #f87171; }
+.v3p-attr-val.pds-up   { color: var(--cv-34d399, #34d399); }
+.v3p-attr-val.pds-down { color: var(--cv-f87171, #f87171); }
 
 .v3p-trend {
   font-size: 9px;
   line-height: 1;
 }
-.v3p-trend.strong-up   { color: #22c55e; }
+.v3p-trend.strong-up   { color: var(--cv-22c55e, #22c55e); }
 .v3p-trend.up          { color: #d8e63d; }
 .v3p-trend.down        { color: #fb923c; }
-.v3p-trend.strong-down { color: #ef4444; }
+.v3p-trend.strong-down { color: var(--cv-ef4444, #ef4444); }
 
 /* Height & Weight rows under Physical */
 .v3p-phys-facts {
@@ -791,7 +791,7 @@
 
 .v3p-sw-pill.bad {
   background: rgba(248, 113, 113, 0.12);
-  color: #fca5a5;
+  color: var(--cv-fca5a5, #fca5a5);
   border: 1px solid rgba(248, 113, 113, 0.22);
 }
 
@@ -890,7 +890,7 @@
 
 .v3p-card-headline.good { color: #eef2fa; }
 .v3p-card-headline.warn { color: #fbbf24; }
-.v3p-card-headline.bad  { color: #f87171; }
+.v3p-card-headline.bad  { color: var(--cv-f87171, #f87171); }
 
 /* Fitness mini grid */
 .v3p-fit-grid {
@@ -950,8 +950,8 @@
   color: #7c8499;
 }
 
-.v3p-dyn-counts .pos { color: #4ade80; }
-.v3p-dyn-counts .neg { color: #f87171; }
+.v3p-dyn-counts .pos { color: var(--cv-4ade80, #4ade80); }
+.v3p-dyn-counts .neg { color: var(--cv-f87171, #f87171); }
 
 /* Plans body */
 .v3p-plans-body {
@@ -1005,7 +1005,7 @@
 }
 
 .v3p-card-seg.red {
-  background: #ef4444;
+  background: var(--cv-ef4444, #ef4444);
 }
 
 .v3p-susp-comp {
@@ -1022,7 +1022,7 @@
   border-radius: 4px;
   background: rgba(239, 68, 68, 0.18);
   border: 1px solid rgba(239, 68, 68, 0.36);
-  color: #fca5a5;
+  color: var(--cv-fca5a5, #fca5a5);
   font-size: 10.5px;
   font-weight: 700;
   align-self: flex-start;
@@ -1171,10 +1171,10 @@
   color: #0b190f;
 }
 
-.v3p-rat-pill.elite { background: #22c55e; color: #06180d; }
+.v3p-rat-pill.elite { background: var(--cv-22c55e, #22c55e); color: #06180d; }
 .v3p-rat-pill.good  { background: #65a30d; color: #f6fee7; }
 .v3p-rat-pill.mid   { background: #ca8a04; color: #191303; }
-.v3p-rat-pill.low   { background: #dc2626; color: #fff5f5; }
+.v3p-rat-pill.low   { background: var(--cv-dc2626, #dc2626); color: #fff5f5; }
 .v3p-rat-pill.none  { background: rgba(255, 255, 255, 0.08); color: #8c94a8; }
 
 .v3p-career-club {
