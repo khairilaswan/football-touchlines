@@ -22,6 +22,7 @@ pub mod confront;
 pub mod continental;
 pub mod duties;
 pub mod dynamics;
+pub mod elo;
 pub mod euro;
 pub mod extra;
 pub mod hydrate;
@@ -687,6 +688,9 @@ pub struct Career {
     /// Club coefficient points from European seasons.
     #[serde(default)]
     pub euro_record: euro::EuroRecord,
+    /// Global match-by-match Club Elo ratings.
+    #[serde(default)]
+    pub club_elo: elo::ClubEloBook,
     /// National teams: fixtures, competitions, squads and rankings.
     #[serde(default)]
     pub intl: intl::Intl,
@@ -1018,6 +1022,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         next_message_id: 1,
         sacked: false,
         euro_record: Default::default(),
+        club_elo: Default::default(),
         intl: Default::default(),
         youth: Default::default(),
         pending_prizes: Vec::new(),
@@ -1089,6 +1094,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
     let shields = initial_shields(world);
     let entries = euro::initial_entries(world);
     start_season(world, &mut career, date.year, shields, entries);
+    elo::ensure(world, &mut career);
     world.meta.current_date = Some(career.date);
     training::ensure(world, &mut career);
     duties::ensure(world, &mut career);
@@ -2119,6 +2125,7 @@ fn apply_result(
         extra::discipline::ai_sent_off(world, career, club, player);
     }
     chronicle::record_book(career, &fixture, outcome.home_goals, outcome.away_goals, attendance);
+    elo::on_result(world, career, &fixture, outcome.home_goals, outcome.away_goals, outcome.penalties);
 
     // A loanee who faced his parent club under a ban lifted for a fee: the
     // borrower pays it to the parent.
@@ -2551,6 +2558,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
             monthly_board(world, career);
             chronicle::fan_mood(world, career);
             chronicle::track_attributes(world, career);
+            elo::monthly_snapshot(world, career);
         });
     }
     if career.season.league_end == today {

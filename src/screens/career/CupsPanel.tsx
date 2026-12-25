@@ -160,6 +160,47 @@ function Ranking({ cup }: { cup: CupView }) {
   );
 }
 
+/** The UEFA-style five-season club coefficient leaderboard. */
+function ClubRanking({ cup, clubId }: { cup: CupView; clubId: Id }) {
+  const rows = cup.club_ranking ?? [];
+  return (
+    <section className="euro-ranking">
+      <h3>Club coefficient ranking</h3>
+      <p className="muted small">Five seasons of European match points and stage bonuses (with a 20% association-coefficient floor). Seeds qualifying draws and league-phase pots.</p>
+      <table className="league">
+        <thead>
+          <tr>
+            <th className="num">#</th>
+            <th>Club</th>
+            <th>Nation</th>
+            <th className="num">Coefficient</th>
+            <th>Basis</th>
+            <th className="num">Proj. Pot</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((c) => (
+            <tr key={c.club_id} className={c.club_id === clubId ? "me" : ""}>
+              <td className="num">{c.rank}</td>
+              <td>
+                <ClubLink id={c.club_id} name={c.name} />
+              </td>
+              <td className="small">
+                <NationLink code={c.nation} name={c.nation} />
+              </td>
+              <td className="num" title={c.seasons.length ? `Seasons: ${c.seasons.map((x) => x.toFixed(2)).join(", ")}` : "Starting coefficient"}>
+                {c.coefficient.toFixed(3)}
+              </td>
+              <td className="small muted">{c.floor_active ? "20% assoc floor" : "Club points"}</td>
+              <td className="num small">{c.pot ? `Pot ${c.pot}` : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 export default function CupsPanel({ refresh, clubId }: { refresh: number; clubId: Id }) {
   const [cups, setCups] = useState<CupView[]>([]);
   const [sel, setSel] = useState(0);
@@ -179,7 +220,7 @@ export default function CupsPanel({ refresh, clubId }: { refresh: number; clubId
   const latest = cup ? Math.max(0, cup.rounds.map((r) => r.fixtures.length > 0).lastIndexOf(true)) : 0;
   const nextDraw = cup?.rounds.find((rd) => rd.fixtures.length === 0);
   const r = cup?.rounds[round ?? latest];
-  const [euroTab, setEuroTab] = useState<"rounds" | "league" | "ranking">("rounds");
+  const [euroTab, setEuroTab] = useState<"rounds" | "league" | "ranking" | "club_ranking">("rounds");
   return (
     <>
       <header className="page-head spread">
@@ -232,15 +273,16 @@ export default function CupsPanel({ refresh, clubId }: { refresh: number; clubId
           )}
           {cup.level > 0 && (
             <div className="tabs">
-              {(["rounds", "league", "ranking"] as const).map((t) => (
+              {(["rounds", "league", "ranking", "club_ranking"] as const).map((t) => (
                 <button key={t} className={euroTab === t ? "active" : ""} onClick={() => setEuroTab(t)}>
-                  {t === "rounds" ? "Matches" : t === "league" ? "League phase" : "Association ranking"}
+                  {t === "rounds" ? "Matches" : t === "league" ? "League phase" : t === "ranking" ? "Association ranking" : "Club ranking"}
                 </button>
               ))}
             </div>
           )}
           {cup.level > 0 && euroTab === "league" && (cup.league.length > 0 ? <LeaguePhase cup={cup} clubId={clubId} /> : <p className="muted">The league phase is drawn once the play-off round is over.</p>)}
           {cup.level > 0 && euroTab === "ranking" && <Ranking cup={cup} />}
+          {cup.level > 0 && euroTab === "club_ranking" && <ClubRanking cup={cup} clubId={clubId} />}
           {(cup.level === 0 || euroTab === "rounds") && (<>
           {!cup.winner && nextDraw && cup.rounds.every((rd) => rd.fixtures.length === 0) && (
             <p className="muted">First round played on {niceDate(nextDraw.date)}.</p>

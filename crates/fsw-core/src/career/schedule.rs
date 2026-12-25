@@ -160,6 +160,18 @@ pub fn events(world: &World, career: &Career, from: Date, to: Date) -> Vec<Calen
                 "The head of youth development says what he expects from this year's intake.".to_string(),
             ),
             (super::academy::intake_date(y + 1), EventKind::Season, "Youth intake day".to_string(), "New youngsters join the academy.".to_string()),
+            (
+                super::extra::gala::shortlist_date(y + 1),
+                EventKind::Award,
+                format!("{} Ballon d'Or shortlist", y + 1),
+                "The 30 nominees for the Ballon d'Or are announced.".to_string(),
+            ),
+            (
+                super::extra::gala::ceremony_date(y + 1),
+                EventKind::Award,
+                format!("{} Ballon d'Or Gala", y + 1),
+                "Ballon d'Or, Kopa, Yashin, Gerd Müller, Johan Cruyff, Club of the Year and FIFPRO World XI.".to_string(),
+            ),
         ];
         for (date, kind, title, detail) in key {
             if in_range(date) && !(title == "Season Shield" && out.iter().any(|e| e.date == date && e.kind == EventKind::Match)) {
