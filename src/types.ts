@@ -2049,6 +2049,7 @@ export interface ScreenContext {
   offer_draft?: OfferDraft | null;
   user_showing?: boolean;
   film_moment?: FilmMomentRef | null;
+  focused_slot?: number | null;
 }
 
 export interface Turn {

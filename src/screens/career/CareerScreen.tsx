@@ -162,6 +162,8 @@ export default function CareerScreen({
     prospect_name: null,
     offer_draft: null,
   });
+  /** Selected/edited pitch slot on the Tactics board (0..10), shared with docked conversations. */
+  const [tacticsFocusSlot, setTacticsFocusSlot] = useState<number | null>(null);
   /** The screen the user was on before an NPC switched screens during a conversation. */
   const [chatReturnTo, setChatReturnTo] = useState<Tab | null>(null);
   /** True while any ChatDialog is pinned as a side drawer so the career shell reflows beside it. */
@@ -176,6 +178,7 @@ export default function CareerScreen({
   }, [chatDockedLayout]);
   useEffect(() => {
     setFullPageEntity(null);
+    if (tab !== "tactics") setTacticsFocusSlot(null);
   }, [tab]);
   useEffect(() => {
     if (player !== null) perf.beginPageLoad("modal:player_profile", "nav");
@@ -919,6 +922,7 @@ export default function CareerScreen({
     compare_b: comparePair?.b ?? null,
     prospect_id: transferCtx.prospect_id ?? manage,
     offer_draft: transferCtx.offer_draft ?? null,
+    focused_slot: tab === "tactics" ? tacticsFocusSlot : null,
   };
 
   const activeScreenLabel = transferCtx.prospect_id !== null
@@ -993,6 +997,7 @@ export default function CareerScreen({
         return ctx;
       });
     },
+    setTacticsFocusSlot,
     applySuggestedOffer: (offer: SuggestedOffer) => {
       (window as unknown as { __fswPendingOffer?: SuggestedOffer }).__fswPendingOffer = offer;
       if (transferCtx.prospect_id !== offer.player_id && manage !== offer.player_id) {

@@ -47,6 +47,8 @@ export interface GameNav {
   chatDocked?: boolean;
   /** Keeps the open Transfer Room player & live offer draft visible to docked conversations. */
   setTransferContext?: (ctx: { prospect_id: Id | null; prospect_name?: string | null; offer_draft?: OfferDraft | null }) => void;
+  /** Keeps the selected/edited pitch slot on the Tactics board visible to docked conversations. */
+  setTacticsFocusSlot?: (slot: number | null) => void;
   /** Loads a chat-suggested transfer or loan offer straight into the Transfer Room OfferForm. */
   applySuggestedOffer?: (offer: SuggestedOffer) => void;
   /** Jumps straight to today's match or next due scheduled event (same flow as Continue). */

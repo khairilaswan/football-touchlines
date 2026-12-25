@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Catalogue,
   Id,
@@ -12,6 +12,7 @@ import type {
 } from "../../../types";
 import { PITCH_SPOTS, spotLabel } from "../../../ui/pitchSpots";
 import type { PitchSpot } from "../../../ui/pitchSpots";
+import { useGameNav } from "../../../ui/GameNav";
 import { MENTALITIES, mentalityName, roleShort } from "./controls";
 import { LinkLines, RoleArrows } from "./BoardLayers";
 import { toBoard } from "./ShapeBoard";
@@ -338,6 +339,15 @@ export default function TacticsV3Screen({
   const [showMoves, setShowMoves] = useState(false);
   const [showChem, setShowChem] = useState(true);
   const [popover, setPopover] = useState<PopoverState>(null);
+  const nav = useGameNav();
+  const setFocusSlot = nav?.setTacticsFocusSlot;
+  const focusedPitchSlot = popover?.slot ?? null;
+  useEffect(() => {
+    setFocusSlot?.(focusedPitchSlot);
+  }, [setFocusSlot, focusedPitchSlot]);
+  useEffect(() => () => {
+    setFocusSlot?.(null);
+  }, [setFocusSlot]);
   const [dragSrc, setDragSrc] = useState<DragSource>(null);
   const [hoverSlot, setHoverSlot] = useState<number | null>(null);
   const [hoverSpotKey, setHoverSpotKey] = useState<string | null>(null);

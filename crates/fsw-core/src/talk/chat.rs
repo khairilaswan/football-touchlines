@@ -1795,6 +1795,20 @@ fn staff_report(world: &World, career: &Career, s: &crate::model::Staff, m: &Men
     }
     let st = career.players.get(&p.id);
     let mut parts: Vec<String> = Vec::new();
+    let tactical_staff = matches!(
+        s.role,
+        crate::model::StaffRole::Manager
+            | crate::model::StaffRole::AssistantManager
+            | crate::model::StaffRole::Coach
+            | crate::model::StaffRole::Analyst
+            | crate::model::StaffRole::HeadPerformanceAnalyst
+            | crate::model::StaffRole::TechnicalDirector
+    );
+    if tactical_staff {
+        if let Some(fit) = super::screen::player_tactic_fit_note(world, career, p, None) {
+            parts.push(format!("{first} is {fit}"));
+        }
+    }
     if let Some(st) = st {
         if st.injury_days > 0 {
             parts.push(format!("{first} is still injured, about {} more days", st.injury_days));
@@ -1837,9 +1851,10 @@ fn staff_report(world: &World, career: &Career, s: &crate::model::Staff, m: &Men
     if parts.is_empty() {
         parts.push(format!("{first} is ticking along, nothing to worry about"));
     }
-    let _ = s;
     let mut text = parts.join(", ");
-    if let Some(c) = text.get(0..1) {
+    if !text.contains(&first) {
+        text = format!("On {first}: {text}");
+    } else if let Some(c) = text.get(0..1) {
         text = c.to_uppercase() + &text[1..];
     }
     format!("{text}.")
@@ -2455,7 +2470,8 @@ pub fn prepare_led_with_context(
     let o = resolve(world, career, conv, a);
     let said = user_line(conv, clean_text, a);
     let mut fallback = template_reply(world, career, conv, &o);
-    let mut extra = turn_extra(world, career, conv, clean_text, &o);
+    let focused_slot = screen_ctx.and_then(|c| c.focused_slot);
+    let mut extra = turn_extra(world, career, conv, clean_text, &o, focused_slot);
     if let Some(t) = tone {
         extra.push_str(&format!("\nThe manager spoke in a {t} tone."));
     }
@@ -2514,7 +2530,8 @@ fn prepare_ai_led(
     let said = user_line(conv, text, a);
     // Only used if the model fails: then the game's own rules run instead.
     let mut fallback = template_reply(world, career, conv, &resolve(world, career, conv, resolve_approach(conv, text, approach)));
-    let mut extra = led_extra(world, career, conv, text, approach, user_tone);
+    let focused_slot = screen_ctx.and_then(|c| c.focused_slot);
+    let mut extra = led_extra(world, career, conv, text, approach, user_tone, focused_slot);
     if let Some(fa) = super::film::analyze_turn(world, career, conv, text, user_tone, screen_ctx.and_then(|c| c.film_moment.as_ref())) {
         fallback = fa.classic_reply;
         extra.push('\n');
@@ -2557,7 +2574,15 @@ fn prepare_ai_led(
 /// The per-turn context for an AI-led reply: what the manager chose, who
 /// was mentioned (with staff reports on them), the setting and the mood of
 /// the talk. Nothing here decides the outcome.
-fn led_extra(world: &World, career: &Career, conv: &Conversation, text: &str, approach: Option<Approach>, user_tone: Option<&str>) -> String {
+fn led_extra(
+    world: &World,
+    career: &Career,
+    conv: &Conversation,
+    text: &str,
+    approach: Option<Approach>,
+    user_tone: Option<&str>,
+    focused_slot: Option<usize>,
+) -> String {
     let mut extra = String::new();
     if let Some(a) = approach.filter(|a| *a != Approach::Other) {
         extra.push_str(&format!("The manager chose to: {}.", a.label_for(conv.kind).to_lowercase()));
@@ -2573,9 +2598,29 @@ fn led_extra(world: &World, career: &Career, conv: &Conversation, text: &str, ap
     }
     let now: Vec<Mention> = mentions::parse(world, career, text);
     if !now.is_empty() {
-        let lines: Vec<String> = now.iter().take(3).map(|m| mentions::briefing(world, career, m)).filter(|s| !s.is_empty()).collect();
+        let lines: Vec<String> = now
+            .iter()
+            .take(3)
+            .map(|m| mentions::briefing_for_slot(world, career, m, focused_slot))
+            .filter(|s| !s.is_empty())
+            .collect();
         if !lines.is_empty() {
             extra.push_str(&format!("\nMentioned: {}", lines.join(" | ")));
+        }
+    } else if !conv.mentions.is_empty() {
+        let lines: Vec<String> = conv
+            .mentions
+            .iter()
+            .rev()
+            .take(2)
+            .map(|m| mentions::briefing_for_slot(world, career, m, focused_slot))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !lines.is_empty() {
+            extra.push_str(&format!(
+                "\nStill in focus from earlier in this chat (if the manager says \"he\"/\"him\"/\"there\"): {}",
+                lines.join(" | ")
+            ));
         }
     }
     if let Kind::Staff { staff } = conv.kind {
@@ -2644,7 +2689,7 @@ fn with_mentions(world: &World, career: &Career, conv: &Conversation, text: &str
 
 /// The per-turn instructions for a model: what the rules decided, what was
 /// mentioned, and whether patience is running out.
-fn turn_extra(world: &World, career: &Career, conv: &Conversation, text: &str, o: &Outcome) -> String {
+fn turn_extra(world: &World, career: &Career, conv: &Conversation, text: &str, o: &Outcome, focused_slot: Option<usize>) -> String {
     let mut extra = match conv.kind {
         Kind::Press { .. } => match conv.questions.first() {
             Some(q) => format!("React briefly to the answer, then ask: \"{q}\""),
@@ -2654,9 +2699,29 @@ fn turn_extra(world: &World, career: &Career, conv: &Conversation, text: &str, o
     };
     let now: Vec<Mention> = mentions::parse(world, career, text);
     if !now.is_empty() {
-        let lines: Vec<String> = now.iter().take(3).map(|m| mentions::briefing(world, career, m)).filter(|s| !s.is_empty()).collect();
+        let lines: Vec<String> = now
+            .iter()
+            .take(3)
+            .map(|m| mentions::briefing_for_slot(world, career, m, focused_slot))
+            .filter(|s| !s.is_empty())
+            .collect();
         if !lines.is_empty() {
             extra.push_str(&format!("\nMentioned: {}", lines.join(" | ")));
+        }
+    } else if !conv.mentions.is_empty() {
+        let lines: Vec<String> = conv
+            .mentions
+            .iter()
+            .rev()
+            .take(2)
+            .map(|m| mentions::briefing_for_slot(world, career, m, focused_slot))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !lines.is_empty() {
+            extra.push_str(&format!(
+                "\nStill in focus from earlier in this chat (if the manager says \"he\"/\"him\"/\"there\"): {}",
+                lines.join(" | ")
+            ));
         }
     }
     if !o.subject.is_empty() && matches!(o.key, "report" | "scout_player" | "scout_club") {

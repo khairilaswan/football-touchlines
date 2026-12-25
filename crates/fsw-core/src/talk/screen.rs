@@ -17,7 +17,8 @@ use super::comms::Method;
 use super::mentions::MentionKind;
 use crate::career::agenda;
 use crate::career::Career;
-use crate::model::{Id, StaffRole, World};
+use crate::model::{Id, Player, Position, StaffRole, World};
+use crate::tactics::{Role, Slot, SlotPlan, Tactic};
 
 /// A screen, profile, or comparison that an NPC (or manager) puts up during a talk.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -217,6 +218,192 @@ pub struct ScreenContext {
     /// Optional match-film moment attached from Coach's Tape or the 2D Telestrator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub film_moment: Option<super::film::FilmMomentRef>,
+    /// Currently selected / focused slot index (0..11) on the Tactics pitch, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused_slot: Option<usize>,
+}
+
+const PITCH_SPOTS: [(&str, Position, f32, f32); 25] = [
+    ("GK", Position::GK, 0.04, 0.50),
+    ("LB", Position::LB, 0.22, 0.10),
+    ("LCB", Position::CB, 0.20, 0.30),
+    ("CB", Position::CB, 0.20, 0.50),
+    ("RCB", Position::CB, 0.20, 0.70),
+    ("RB", Position::RB, 0.22, 0.90),
+    ("LWB", Position::LB, 0.35, 0.10),
+    ("LDM", Position::DM, 0.33, 0.30),
+    ("CDM", Position::DM, 0.33, 0.50),
+    ("RDM", Position::DM, 0.33, 0.70),
+    ("RWB", Position::RB, 0.35, 0.90),
+    ("LM", Position::LW, 0.45, 0.10),
+    ("LCM", Position::CM, 0.43, 0.30),
+    ("CM", Position::CM, 0.43, 0.50),
+    ("RCM", Position::CM, 0.43, 0.70),
+    ("RM", Position::RW, 0.45, 0.90),
+    ("LW", Position::LW, 0.58, 0.10),
+    ("LAM", Position::AM, 0.54, 0.30),
+    ("CAM", Position::AM, 0.54, 0.50),
+    ("RAM", Position::AM, 0.54, 0.70),
+    ("RW", Position::RW, 0.58, 0.90),
+    ("SS", Position::ST, 0.62, 0.50),
+    ("LCF", Position::ST, 0.69, 0.38),
+    ("ST", Position::ST, 0.73, 0.50),
+    ("RCF", Position::ST, 0.69, 0.62),
+];
+
+/// Matches `spotLabel` in `src/ui/pitchSpots.ts` so NPC prompts use the exact
+/// slot labels visible on the tactics board (e.g. `CAM`, `LCF`, `LCM`, `CDM`).
+pub(crate) fn spot_label(slot: &Slot) -> &'static str {
+    let dist = |sx: f32, sy: f32| ((slot.x - sx) / 0.82).hypot(slot.y - sy);
+    PITCH_SPOTS
+        .iter()
+        .filter(|(_, pos, _, _)| *pos == slot.position)
+        .min_by(|a, b| dist(a.2, a.3).total_cmp(&dist(b.2, b.3)))
+        .map(|(lbl, _, _, _)| *lbl)
+        .unwrap_or(match slot.position {
+            Position::GK => "GK",
+            Position::LB => "LB",
+            Position::CB => "CB",
+            Position::RB => "RB",
+            Position::DM => "CDM",
+            Position::CM => "CM",
+            Position::LW => "LW",
+            Position::AM => "CAM",
+            Position::RW => "RW",
+            Position::ST => "ST",
+        })
+}
+
+/// Mirrors `evaluateSlotSuitability` in `src/screens/career/tactics/tacticsV4Helpers.ts`
+/// so staff see the exact same fit percentage and tier shown on the tactics board.
+pub(crate) fn slot_suitability(player: &Player, slot_pos: Position, role: Role) -> (u8, &'static str) {
+    let is_natural = player.position == slot_pos;
+    let is_secondary = !is_natural && player.other_positions.contains(&slot_pos);
+    let is_gk_mismatch = (player.position == Position::GK) != (slot_pos == Position::GK);
+
+    let role_rating = crate::tactics::roles::role_rating(player, role);
+    let peak_role = Role::ALL
+        .iter()
+        .map(|&r| crate::tactics::roles::role_rating(player, r))
+        .max()
+        .unwrap_or(player.ability)
+        .max(player.ability);
+
+    let likes = player.record.preferred_roles.contains(&role);
+    let dislikes = !likes && crate::tactics::roles::dislikes(player).contains(&role);
+    let likes_bonus: f32 = if likes { 5.0 } else if dislikes { -8.0 } else { 0.0 };
+
+    let baseline = f32::from(peak_role.max(45));
+    let ratio = f32::from(role_rating) / baseline;
+
+    let raw_fit: f32 = if is_gk_mismatch {
+        18.0
+    } else if is_natural {
+        89.0 + ((ratio - 0.92) * 85.0).clamp(-9.0, 9.0) + likes_bonus
+    } else if is_secondary {
+        77.0 + ((ratio - 0.90) * 75.0).clamp(-10.0, 9.0) + likes_bonus
+    } else {
+        48.0 + ((ratio - 0.85) * 65.0).clamp(-18.0, 12.0) + likes_bonus
+    };
+
+    let score = (raw_fit.round() as i32).clamp(12, 99) as u8;
+    if !is_natural && !is_secondary {
+        let cap = if is_gk_mismatch { 22 } else { 62 };
+        return (score.min(cap), "out of position");
+    }
+    if score >= 82 && is_natural {
+        return (score, "natural");
+    }
+    if score >= 70 {
+        return (score, if is_natural { "strong fit" } else { "accomplished secondary" });
+    }
+    if score >= 56 {
+        return (score, "makeshift");
+    }
+    (score, "poor fit")
+}
+
+/// Concise summary of a player's natural and secondary positions (e.g. `natural LW, secondary AM`).
+pub(crate) fn positions_summary(player: &Player) -> String {
+    if player.other_positions.is_empty() {
+        format!("natural {:?}", player.position)
+    } else {
+        let sec: Vec<String> = player.other_positions.iter().map(|p| format!("{p:?}")).collect();
+        format!("natural {:?}, secondary {}", player.position, sec.join("/"))
+    }
+}
+
+/// Resolves the user club's displayed Starting XI, slots, and effective plans —
+/// matching `career::view::tactic_for(..., None)` even when `auto_select` is enabled.
+pub(crate) fn resolved_tactic_board(world: &World, career: &Career) -> Option<(Tactic, Vec<Slot>, Vec<SlotPlan>, Vec<Option<Id>>)> {
+    world.club(career.club_id)?;
+    let tactic = crate::career::sheets::club_tactic(world, career, career.club_id);
+    let sheet = crate::career::sheets::build_sheet(world, career, career.club_id, false);
+    let slots = tactic.slots();
+    let mut lineup: Vec<Option<Id>> = vec![None; slots.len()];
+    let mut used = vec![false; sheet.slots.len()];
+    for (i, slot) in slots.iter().enumerate() {
+        if let Some(k) = (0..sheet.slots.len()).find(|&k| !used[k] && sheet.slots[k] == *slot) {
+            used[k] = true;
+            lineup[i] = Some(sheet.starters[k].id);
+        }
+    }
+    let plans = tactic.effective_plans(&lineup);
+    Some((tactic, slots, plans, lineup))
+}
+
+/// Concise tactical-fit line for an own-club player relative to the current formation,
+/// their current XI slot (if picked), and an optional selected/focused slot on the board.
+pub(crate) fn player_tactic_fit_note(world: &World, career: &Career, player: &Player, focused_slot: Option<usize>) -> Option<String> {
+    if player.club_id != Some(career.club_id) {
+        return None;
+    }
+    let (tactic, slots, plans, lineup) = resolved_tactic_board(world, career)?;
+    let pos_text = positions_summary(player);
+    let current_idx = lineup.iter().position(|id| *id == Some(player.id));
+
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(idx) = current_idx {
+        if let (Some(slot), Some(plan)) = (slots.get(idx), plans.get(idx)) {
+            let spot = spot_label(slot);
+            let role_name = plan.role.info().name;
+            let (score, tier) = slot_suitability(player, slot.position, plan.role);
+            let dislikes = !player.record.preferred_roles.contains(&plan.role) && crate::tactics::roles::dislikes(player).contains(&plan.role);
+            let dis_txt = if dislikes { ", dislikes this role" } else { "" };
+            parts.push(format!(
+                "currently picked at {spot} as {role_name} ({score}% {tier}{dis_txt}; {pos_text})"
+            ));
+        }
+    } else {
+        // Not in current XI: report their best slot/fit in the active formation.
+        let best = slots
+            .iter()
+            .zip(plans.iter())
+            .map(|(slot, plan)| {
+                let (score, tier) = slot_suitability(player, slot.position, plan.role);
+                (score, tier, spot_label(slot), plan.role.info().name)
+            })
+            .max_by_key(|(score, _, _, _)| *score);
+        if let Some((score, tier, spot, role_name)) = best {
+            parts.push(format!(
+                "not in current {} XI ({pos_text}; best fit here is {spot} as {role_name} at {score}% {tier})",
+                tactic.formation
+            ));
+        } else {
+            parts.push(format!("not in current {} XI ({pos_text})", tactic.formation));
+        }
+    }
+
+    if let Some(fidx) = focused_slot.filter(|&f| Some(f) != current_idx) {
+        if let (Some(slot), Some(plan)) = (slots.get(fidx), plans.get(fidx)) {
+            let spot = spot_label(slot);
+            let role_name = plan.role.info().name;
+            let (score, tier) = slot_suitability(player, slot.position, plan.role);
+            parts.push(format!("fit at selected slot {spot} ({role_name}): {score}% {tier}"));
+        }
+    }
+
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 /// Lightweight snapshot of live tactical & training board settings taken between
@@ -231,6 +418,8 @@ pub struct BoardSnapshot {
     pub width: u8,
     pub directness: u8,
     pub lineup: Vec<Option<Id>>,
+    #[serde(default)]
+    pub slot_labels: Vec<String>,
     pub tomorrow_sessions: Vec<String>,
     pub light_load_count: usize,
 }
@@ -238,7 +427,21 @@ pub struct BoardSnapshot {
 impl BoardSnapshot {
     pub fn capture(world: &World, career: &Career) -> Self {
         let mut snap = BoardSnapshot::default();
-        if let Some(cs) = career.clubs.get(&career.club_id) {
+        if let Some((t, slots, plans, resolved)) = resolved_tactic_board(world, career) {
+            snap.formation = t.formation.clone();
+            snap.mentality = t.instructions.mentality;
+            snap.pressing = t.instructions.pressing;
+            snap.line_height = t.instructions.line_height;
+            snap.tempo = t.instructions.tempo;
+            snap.width = t.instructions.width;
+            snap.directness = t.instructions.directness;
+            snap.lineup = resolved;
+            snap.slot_labels = slots
+                .iter()
+                .zip(plans.iter())
+                .map(|(slot, plan)| format!("{} ({})", spot_label(slot), plan.role.info().name))
+                .collect();
+        } else if let Some(cs) = career.clubs.get(&career.club_id) {
             let t = &cs.tactic;
             snap.formation = t.formation.clone();
             snap.mentality = t.instructions.mentality;
@@ -287,9 +490,15 @@ impl BoardSnapshot {
             let mut swaps = Vec::new();
             for (idx, (old, new)) in prev.lineup.iter().zip(self.lineup.iter()).enumerate() {
                 if old != new {
-                    let old_n = old.and_then(|id| world.player(id)).map(|p| p.person.full_name()).unwrap_or_else(|| "auto".into());
-                    let new_n = new.and_then(|id| world.player(id)).map(|p| p.person.full_name()).unwrap_or_else(|| "auto".into());
-                    swaps.push(format!("slot {}: {} -> {}", idx + 1, old_n, new_n));
+                    let old_n = old.and_then(|id| world.player(id)).map(|p| p.person.full_name()).unwrap_or_else(|| "empty".into());
+                    let new_n = new.and_then(|id| world.player(id)).map(|p| p.person.full_name()).unwrap_or_else(|| "empty".into());
+                    let where_lbl = self
+                        .slot_labels
+                        .get(idx)
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| format!("slot {}", idx + 1));
+                    swaps.push(format!("{where_lbl}: {old_n} -> {new_n}"));
                     if swaps.len() >= 2 {
                         break;
                     }
@@ -1027,6 +1236,7 @@ pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Op
     if screen.is_empty() {
         return lines.join("\n");
     }
+    let mut focused_note: Option<String> = None;
     let detail: Option<String> = match screen {
         "tactics" | "page:prep" | "page:style" | "page:roles" => career.clubs.get(&career.club_id).map(|cs| {
             let t = &cs.tactic;
@@ -1034,6 +1244,62 @@ pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Op
                 "formation {}, mentality {}, pressing {}, line height {}, tempo {}, width {}",
                 t.formation, t.instructions.mentality, t.instructions.pressing, t.instructions.line_height, t.instructions.tempo, t.instructions.width
             );
+            // Include the resolved Starting XI (handles Auto-pick too) so own-club staff can see
+            // every player on the pitch, spotlighting non-natural / lower-fit / focused slots.
+            let is_insider = match conv.kind {
+                Kind::Staff { staff } => world.staff.iter().any(|st| st.id == staff && st.club_id == Some(career.club_id)),
+                Kind::Player { player } => world.player(player).is_some_and(|p| p.club_id == Some(career.club_id)),
+                Kind::Team => true,
+                _ => false,
+            };
+            if is_insider {
+                if let Some((_, slots, plans, lineup)) = resolved_tactic_board(world, career) {
+                    let xi_parts: Vec<String> = slots
+                        .iter()
+                        .zip(plans.iter())
+                        .enumerate()
+                        .map(|(idx, (slot, plan))| {
+                            let spot = spot_label(slot);
+                            let role_name = plan.role.info().name;
+                            match lineup.get(idx).and_then(|id| *id).and_then(|pid| world.player(pid)) {
+                                Some(p) => {
+                                    let (score, tier) = slot_suitability(p, slot.position, plan.role);
+                                    let spotlight = score < 82 || p.position != slot.position || ctx.focused_slot == Some(idx);
+                                    if spotlight {
+                                        format!(
+                                            "{spot} {} [{role_name}, {score}% {tier}, {}]",
+                                            p.person.full_name(),
+                                            positions_summary(p)
+                                        )
+                                    } else {
+                                        format!("{spot} {} ({score}%)", p.person.last_name)
+                                    }
+                                }
+                                None => format!("{spot} EMPTY ({role_name})"),
+                            }
+                        })
+                        .collect();
+                    if !xi_parts.is_empty() {
+                        s.push_str(&format!("; current XI: {}", xi_parts.join(", ")));
+                    }
+                    if let Some(fidx) = ctx.focused_slot {
+                        if let (Some(slot), Some(plan)) = (slots.get(fidx), plans.get(fidx)) {
+                            let spot = spot_label(slot);
+                            let role_name = plan.role.info().name;
+                            let who_here = match lineup.get(fidx).and_then(|id| *id).and_then(|pid| world.player(pid)) {
+                                Some(p) => {
+                                    let (score, tier) = slot_suitability(p, slot.position, plan.role);
+                                    format!("{} ({score}% {tier}; {})", p.person.full_name(), positions_summary(p))
+                                }
+                                None => "empty".into(),
+                            };
+                            focused_note = Some(format!(
+                                "Manager currently has pitch slot selected: {spot} ({role_name}) — currently {who_here}."
+                            ));
+                        }
+                    }
+                }
+            }
             // If pitching tactics to an external transfer target or his camp, show his exact TAC1 role fit.
             let target_pid = match conv.kind {
                 Kind::Player { player } | Kind::Agent { player } | Kind::Guardian { player } => Some(player),
@@ -1115,6 +1381,9 @@ pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Op
             Some(d) => lines.push(format!("{verb}: {} ({d}).", screen_label(screen))),
             None => lines.push(format!("{verb}: {}.", screen_label(screen))),
         }
+    }
+    if let Some(fnote) = focused_note {
+        lines.push(fnote);
     }
     lines.join("\n")
 }
@@ -1198,5 +1467,26 @@ mod tests {
         assert_eq!(cue_for_topic(agenda::Topic::TrainingReview).map(|q| q.target), Some("training".into()));
         assert_eq!(cue_for_topic(agenda::Topic::Recruitment).map(|q| q.target), Some("recruitment".into()));
         assert_eq!(cue_for_topic(agenda::Topic::Facilities).map(|q| q.target), Some("facilities".into()));
+    }
+
+    #[test]
+    fn tactics_context_includes_resolved_xi_and_focused_slot() {
+        let (w, mut c) = fixture();
+        let staff = w
+            .staff
+            .iter()
+            .find(|s| s.club_id == Some(c.club_id))
+            .expect("club staff")
+            .id;
+        let id = chat::start(&w, &mut c, Kind::Staff { staff }).unwrap();
+        let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap();
+        let ctx = ScreenContext {
+            screen: "tactics".into(),
+            focused_slot: Some(0),
+            ..Default::default()
+        };
+        let note = context_note(&w, &c, conv, Some(&ctx));
+        assert!(note.contains("current XI:"), "expected resolved XI in tactics context: {note}");
+        assert!(note.contains("Manager currently has pitch slot selected: GK"), "expected focused slot note: {note}");
     }
 }

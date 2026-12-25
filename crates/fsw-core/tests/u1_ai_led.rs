@@ -407,4 +407,64 @@ fn tactical_role_pitch_in_external_player_chat_boosts_transfer_interest() {
     assert!(v.conv.turns.last().unwrap().deltas.iter().any(|(k, val)| k == "Interest" && *val == 5));
 }
 
+#[test]
+fn assistant_manager_sees_xi_and_carries_player_focus_on_pronoun_followup() {
+    use fsw_core::model::StaffRole;
+    use fsw_core::talk::screen::ScreenContext;
+
+    let (world, mut c, _) = setup(5111);
+    let staff = world
+        .staff
+        .iter()
+        .find(|s| s.club_id == Some(c.club_id) && s.role == StaffRole::AssistantManager)
+        .or_else(|| world.staff.iter().find(|s| s.club_id == Some(c.club_id)))
+        .expect("club staff")
+        .id;
+    let starter = world.squad(c.club_id).next().expect("own player");
+    let pname = starter.person.full_name();
+    let pid = starter.id;
+
+    let conv_id = chat::start(&world, &mut c, Kind::Staff { staff }).unwrap();
+    let ctx = ScreenContext {
+        screen: "tactics".into(),
+        focused_slot: Some(5),
+        ..ScreenContext::default()
+    };
+
+    // Turn 1: explicit @mention while docked on Tactics.
+    let msg1 = format!("can @[{pname}](player:{pid}) play there?");
+    let plan1 = chat::prepare_led_with_context(&world, &c, conv_id, &msg1, None, 1, true, None, Some(&ctx)).unwrap();
+    assert!(plan1.prompt.system.contains("current XI:"), "tactics prompt includes resolved XI");
+    assert!(plan1.prompt.system.contains("Manager currently has pitch slot selected:"), "tactics prompt includes focused slot");
+    assert!(plan1.prompt.system.contains(&pname), "Turn 1 prompt includes mentioned player");
+    assert!(plan1.prompt.system.contains("natural "), "Turn 1 prompt includes positional info");
+
+    let ai1 = NpcReply {
+        reply: "He's sharp and can cover that spot if needed.".into(),
+        ..NpcReply::default()
+    };
+    chat::apply_led_with_context(&world, &mut c, conv_id, &msg1, None, Some(ai1), true, None, Some(&ctx)).unwrap();
+
+    // Turn 2: pronoun-only follow-up ("he", "that position") with no @mention.
+    let plan2 = chat::prepare_led_with_context(
+        &world,
+        &c,
+        conv_id,
+        "i mean, at that position. can he play there?",
+        None,
+        1,
+        true,
+        None,
+        Some(&ctx),
+    )
+    .unwrap();
+    assert!(
+        plan2.prompt.system.contains("Still in focus from earlier in this chat"),
+        "Turn 2 carries over previously mentioned player for pronouns"
+    );
+    assert!(plan2.prompt.system.contains(&pname), "Turn 2 keeps the player's name in focus");
+    assert!(plan2.prompt.system.contains("current XI:"), "Turn 2 still sees the resolved XI");
+}
+
+
 

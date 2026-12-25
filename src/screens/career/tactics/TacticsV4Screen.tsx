@@ -5,6 +5,7 @@ import type {
 } from "../../../types";
 import { PITCH_SPOTS, spotLabel } from "../../../ui/pitchSpots";
 import type { PitchSpot } from "../../../ui/pitchSpots";
+import { useGameNav } from "../../../ui/GameNav";
 import { MENTALITIES, mentalityName, roleShort } from "./controls";
 import { LinkLines, RoleArrows } from "./BoardLayers";
 import { projectSpotToBoardPercent, resolvePitchTokenPositions } from "./pitchLayout";
@@ -146,6 +147,15 @@ export default function TacticsV4Screen({
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [sortBySlotFit, setSortBySlotFit] = useState(true);
   const [popover, setPopover] = useState<PopoverState>(null);
+  const nav = useGameNav();
+  const setFocusSlot = nav?.setTacticsFocusSlot;
+  const focusedPitchSlot = popover?.slot ?? selectedSlot;
+  useEffect(() => {
+    setFocusSlot?.(focusedPitchSlot ?? null);
+  }, [setFocusSlot, focusedPitchSlot]);
+  useEffect(() => () => {
+    setFocusSlot?.(null);
+  }, [setFocusSlot]);
   const [dragSrc, setDragSrc] = useState<DragSource>(null);
   const [hoverSlot, setHoverSlot] = useState<number | null>(null);
   const [hoverSpotKey, setHoverSpotKey] = useState<string | null>(null);

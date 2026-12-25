@@ -350,11 +350,22 @@ pub fn plain(text: &str) -> String {
 /// Short lines about what was mentioned, for the NPC's prompt and for
 /// staff reports.
 pub fn briefing(world: &World, career: &Career, m: &Mention) -> String {
+    briefing_for_slot(world, career, m, None)
+}
+
+/// Like [`briefing`], optionally including the player's fit for a currently
+/// selected slot on the Tactics board.
+pub fn briefing_for_slot(world: &World, career: &Career, m: &Mention, focused_slot: Option<usize>) -> String {
     match m.kind {
         MentionKind::Player => {
             let Some(p) = world.player(m.id) else { return String::new() };
             let mut s = format!("{}: {}, {}", p.person.full_name(), world.age(&p.person), role_text(world, career, Who::Player(p.id)));
             if p.club_id == Some(career.club_id) {
+                if let Some(fit) = super::screen::player_tactic_fit_note(world, career, p, focused_slot) {
+                    s.push_str(&format!("; {fit}"));
+                } else {
+                    s.push_str(&format!("; {}", super::screen::positions_summary(p)));
+                }
                 let st = career.players.get(&p.id);
                 if let Some(st) = st {
                     if st.apps > 0 {
@@ -374,6 +385,8 @@ pub fn briefing(world: &World, career: &Career, m: &Mention) -> String {
                         _ => {}
                     }
                 }
+            } else if !p.other_positions.is_empty() {
+                s.push_str(&format!("; {}", super::screen::positions_summary(p)));
             }
             s
         }

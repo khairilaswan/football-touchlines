@@ -17,7 +17,7 @@ use crate::model::{Id, World};
 crate::knobs! {
     KNOBS in "prompt", group "ai", section "Prompt size";
     /// Context budget for one NPC reply, in tokens: everything the model is told (who they are, the scene, what they know, the chat so far). Trimmed to fit.
-    pub MAX_TOKENS: u32 = 2000 => [600, 4000];
+    pub MAX_TOKENS: u32 = 2400 => [600, 4000];
     /// Most facts the person is reminded of in one reply.
     MAX_FACTS: usize = 12;
     /// Longest line from the manager sent to the model, in characters.
