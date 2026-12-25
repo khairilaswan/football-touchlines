@@ -536,6 +536,7 @@ fn role_ratings_wages_authority_department_adaptability_and_tier1_offers() {
         cup_winners: vec![],
         promoted: vec![],
         relegated: vec![],
+        user_club: 0,
         user_competition: w3.club(small_t1).unwrap().competition_id,
         user_position: 10,
         positions: Default::default(),

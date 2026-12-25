@@ -171,6 +171,9 @@ pub struct Fixture {
     /// picks); 0 while still to be confirmed. Read it with `ko()`.
     #[serde(default, skip_serializing_if = "is_zero16")]
     pub kickoff: u16,
+    /// Picked for live television broadcast by `tv::pick()` (earns a TV facility fee).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub televised: bool,
 }
 
 /// A match minute as printed: "57", or "90+3" in added time.
@@ -759,6 +762,7 @@ pub fn league_fixtures(world: &World, dates: &SeasonDates, rng: &mut Rng, next_i
                     leg: 0,
                     venue: None,
                     kickoff: 0,
+                    televised: false,
                 });
                 *next_id += 1;
             }

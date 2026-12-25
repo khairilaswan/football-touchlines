@@ -1242,7 +1242,11 @@ pub fn finances(world: &World, career: &Career) -> FinanceView {
         owner_name: owner.map(|o| o.person.full_name()).unwrap_or_default(),
         owner_wealth: owner.map(|o| o.wealth).unwrap_or(0),
         season: cs.ledger.clone(),
-        last_season: career.history.last().map(|h| h.ledger.clone()),
+        last_season: career
+            .history
+            .last()
+            .filter(|h| h.user_club == club.id || (h.user_club == 0 && career.extra.jobs.spells.len() <= 1))
+            .map(|h| h.ledger.clone()),
         manager,
         available_managers: available,
         board_confidence: cs.board_confidence,

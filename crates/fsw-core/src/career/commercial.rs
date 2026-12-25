@@ -565,6 +565,14 @@ pub fn remove_ai_naming_slot(career: &mut Career, club: Id) {
     }
 }
 
+/// Removes any active `Slot::StadiumNaming` deal and open offers for the user's
+/// club when an explicit stadium renaming deal is signed via `clubhouse`,
+/// avoiding double-collection of stadium naming rights.
+pub fn remove_user_naming_slot(career: &mut Career) {
+    career.commercial.deals.retain(|d| d.slot != Slot::StadiumNaming);
+    career.commercial.offers.retain(|o| o.slot != Slot::StadiumNaming);
+}
+
 /// Sets up the department for a career: invented sponsors, the deals already
 /// in place and the staff already employed. Safe to call more than once.
 pub fn setup(world: &World, career: &mut Career, pack: &Pack) {
@@ -576,8 +584,10 @@ pub fn setup(world: &World, career: &mut Career, pack: &Pack) {
     if career.commercial.ready && career.commercial.club_id != 0 && career.commercial.club_id != club {
         archive_user_deals_to_ai(career);
     }
-    // Staff are drawn from the club's own nation.
-    let pack = pack.for_nation(world.club_nation(club));
+    // Staff are drawn from the club's own nation and paid on its economy scale.
+    let nation = world.club_nation(club);
+    let wage_factor = super::economy::Scales::new(world).wage_factor(nation);
+    let pack = pack.for_nation(nation);
     let tier = tier_of(world, club);
     let today = career.date;
     let mut rng = Rng::new(career.seed).fork("commercial-setup");
@@ -588,10 +598,10 @@ pub fn setup(world: &World, career: &mut Career, pack: &Pack) {
     };
     let mut ai_deals = std::mem::take(&mut career.commercial.ai_deals);
     let next_id = career.commercial.next_id.max(1000);
+    let has_clubhouse_naming = career.extra.clubhouse.naming.is_some();
     let mut c = Commercial { club_id: club, sponsors, next_id, ..Commercial::default() };
-    let wage_factor = super::economy::Scales::new(world).wage_factor(world.club_nation(club));
     if let Some(carried) = ai_deals.remove(&club).filter(|v| !v.is_empty()) {
-        c.deals = carried.into_iter().filter(|d| d.ends >= today).collect();
+        c.deals = carried.into_iter().filter(|d| d.ends >= today && (!has_clubhouse_naming || d.slot != Slot::StadiumNaming)).collect();
     } else {
         let pot = pot(world, club) as f64;
         // Deals in place end over the next three summers, two each summer, so
@@ -599,6 +609,9 @@ pub fn setup(world: &World, career: &mut Career, pack: &Pack) {
         let mut lengths: Vec<u8> = vec![1, 1, 2, 2, 3, 3];
         rng.shuffle(&mut lengths);
         for (i, slot) in Slot::ALL.into_iter().enumerate() {
+            if slot == Slot::StadiumNaming && has_clubhouse_naming {
+                continue;
+            }
             let choices = suitable(&c, tier, slot);
             if choices.is_empty() {
                 continue;
@@ -621,7 +634,7 @@ pub fn setup(world: &World, career: &mut Career, pack: &Pack) {
     c.ai_deals = ai_deals;
     c.ready = true;
     career.commercial = c;
-    refresh_candidates(career, tier, wage_factor, pack);
+    refresh_candidates(world, career, tier, pack);
 }
 
 /// Moves the commercial department to the newly joined club, archiving the
@@ -639,8 +652,9 @@ pub fn switch_club(world: &World, career: &mut Career, pack: &Pack) {
 }
 
 /// New people looking for work in commercial jobs (monthly).
-fn refresh_candidates(career: &mut Career, tier: u8, wage_factor: f64, pack: &Pack) {
+fn refresh_candidates(world: &World, career: &mut Career, tier: u8, pack: &Pack) {
     let today = career.date;
+    let wage_factor = super::economy::Scales::new(world).wage_factor(world.club_nation(career.club_id));
     let mut rng = Rng::new(career.seed).fork(&format!("commercial-candidates-{today}"));
     let mut list = Vec::new();
     for role in CommercialRole::ALL {
@@ -811,8 +825,7 @@ pub fn daily(world: &World, career: &mut Career, pack: &Pack) {
         }
 
         if today.day == 1 {
-            let wage_factor = super::economy::Scales::new(world).wage_factor(world.club_nation(career.club_id));
-            refresh_candidates(career, tier, wage_factor, pack);
+            refresh_candidates(world, career, tier, pack);
         }
         if !career.seat.owner && today.weekday() == 0 {
             board_decides(world, career);
@@ -1473,11 +1486,18 @@ pub fn companies(world: &World, career: &Career) -> Companies {
         .map(|s| {
             let mut clubs = by.remove(&s.id).unwrap_or_default();
             clubs.sort_by(|a, b| a.slot.cmp(&b.slot).then(a.club.cmp(&b.club)));
-            let yours = if user_active {
+            let mut yours: Vec<String> = if user_active {
                 c.deals.iter().filter(|d| d.sponsor_id == s.id && d.ends >= today).map(|d| format!("{} until {}", d.slot.title(), d.ends)).collect()
             } else {
                 Vec::new()
             };
+            if user_active {
+                if let Some(n) = career.extra.clubhouse.naming.as_ref() {
+                    if n.sponsor == s.name && !c.deals.iter().any(|d| d.slot == Slot::StadiumNaming && d.ends >= today) {
+                        yours.push(format!("{} until {}", Slot::StadiumNaming.title(), Date::new(n.until, 6, 30)));
+                    }
+                }
+            }
             CompanyView { sponsor: s.clone(), stars: s.size.stars(), size_title: s.size.title().into(), kit_maker: s.industry == "Sportswear", clubs, yours }
         })
         .collect();

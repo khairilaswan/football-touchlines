@@ -368,22 +368,21 @@ fn naming_yearly_for(world: &World, club: Id) -> i64 {
     let cap = world.club(club).and_then(|c| world.stadium(c.stadium_id)).map(|s| i64::from(s.capacity)).unwrap_or(5_000);
     let per_seat = [45, 18, 8, 4, 2][t];
     let rep = i64::from(world.club(club).map(|c| c.reputation).unwrap_or(40));
-    market::round_fee((cap * per_seat * (50 + rep) / 100) as f64)
+    let factor = world.club(club).map(|c| crate::career::economy::commercial_factor(world, c)).unwrap_or(1.0);
+    market::round_fee((cap * per_seat * (50 + rep) / 100) as f64 * factor).max(1_000)
 }
 
-fn naming_offer(world: &World, career: &Career) -> (String, i64) {
-    let club = career.club_id;
-    let yearly = naming_yearly_for(world, club);
-    let k = (hash_str(&format!("naming-{club}-{}", career.season.year)) % SPONSORS.len() as u64) as usize;
-    (SPONSORS[k].to_string(), yearly)
-}
-
-fn ai_naming_sponsor(world: &World, career: &Career, club: Id) -> String {
+fn pick_naming_sponsor(world: &World, career: &Career, club: Id, salt: &str) -> String {
     let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
     let shirt_sponsor = crate::career::commercial::sponsor_of(world, career, club, crate::career::commercial::Slot::ShirtFront, career.date);
-    let mut pool: Vec<&str> = career
-        .commercial
-        .sponsors
+    let fallback;
+    let sponsors: &[crate::career::commercial::Sponsor] = if career.commercial.sponsors.is_empty() {
+        fallback = crate::career::brands::catalogue();
+        &fallback
+    } else {
+        &career.commercial.sponsors
+    };
+    let mut pool: Vec<&str> = sponsors
         .iter()
         .filter(|s| !s.deleted && s.industry != "Sportswear" && Some(s.id) != shirt_sponsor)
         .filter(|s| match s.size {
@@ -396,11 +395,22 @@ fn ai_naming_sponsor(world: &World, career: &Career, club: Id) -> String {
         .collect();
     if !pool.is_empty() {
         pool.sort();
-        let k = (hash_str(&format!("{}-ai-naming-brand-{club}-{}", career.seed, career.season.year)) % pool.len() as u64) as usize;
+        let k = (hash_str(&format!("{}-{salt}-{club}-{}", career.seed, career.season.year)) % pool.len() as u64) as usize;
         return pool[k].to_string();
     }
     let k = (hash_str(&format!("naming-{club}-{}", career.season.year)) % SPONSORS.len() as u64) as usize;
     SPONSORS[k].to_string()
+}
+
+fn naming_offer(world: &World, career: &Career) -> (String, i64) {
+    let club = career.club_id;
+    let yearly = naming_yearly_for(world, club);
+    let sponsor = pick_naming_sponsor(world, career, club, "user-naming-brand");
+    (sponsor, yearly)
+}
+
+fn ai_naming_sponsor(world: &World, career: &Career, club: Id) -> String {
+    pick_naming_sponsor(world, career, club, "ai-naming-brand")
 }
 
 /// Signs a stadium naming-rights contract for an AI-controlled club: renames
@@ -411,6 +421,7 @@ pub fn sell_ai_naming(world: &mut World, career: &mut Career, club: Id, years: i
     if career.extra.clubhouse.ai_naming.contains_key(&club) {
         return None;
     }
+    crate::career::commercial::ensure_companies(career);
     let years = years.clamp(3, 10);
     let sid = world.club(club).map(|c| c.stadium_id)?;
     let old = world.stadiums.iter().find(|s| s.id == sid).map(|s| s.name.clone())?;
@@ -526,6 +537,7 @@ pub fn sell_naming(world: &mut World, career: &mut Career, years: i64) -> Result
     if career.extra.clubhouse.naming.is_some() {
         return Err("The stadium's name is already sold.".into());
     }
+    crate::career::commercial::ensure_companies(career);
     let years = years.clamp(3, 10) as i32;
     let (sponsor, yearly) = naming_offer(world, career);
     let club = career.club_id;
@@ -547,7 +559,7 @@ pub fn sell_naming(world: &mut World, career: &mut Career, years: i64) -> Result
     }
     career.extra.clubhouse.naming = Some(Naming { sponsor: sponsor.clone(), old_name: old.clone(), yearly, until: career.season.year + years });
     career.extra.clubhouse.naming_club = club;
-    career.commercial.offers.retain(|o| o.slot != crate::career::commercial::Slot::StadiumNaming);
+    crate::career::commercial::remove_user_naming_slot(career);
     crate::career::supporters::remember(
         career,
         club,
@@ -571,7 +583,9 @@ pub fn sell_naming(world: &mut World, career: &mut Career, years: i64) -> Result
 // ------------------------------------------------------------ affiliates
 
 fn affiliate_fee(world: &World, club: Id) -> i64 {
-    [60_000, 25_000, 10_000, 5_000, 2_000][tier_of(world, club)]
+    let base = [60_000, 25_000, 10_000, 5_000, 2_000][tier_of(world, club)] as f64;
+    let factor = world.club(club).map(|c| crate::career::economy::commercial_factor(world, c)).unwrap_or(1.0);
+    market::round_fee(base * factor).max(1_000)
 }
 
 fn suitable(world: &World, career: &Career, other: Id) -> bool {

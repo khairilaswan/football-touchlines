@@ -53,6 +53,7 @@ fn dummy_fixture(club: Id, opp: Id, date: Date) -> Fixture {
         leg: 0,
         venue: None,
         kickoff: 900,
+        televised: false,
     }
 }
 

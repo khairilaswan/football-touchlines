@@ -410,7 +410,7 @@ fn push_rolling(career: &mut Career, club: Id, year: i32, l: &Ledger) {
 pub fn season_end(world: &mut World, career: &mut Career) {
     career.extra.fairplay.next_deductions.clear();
     let year = career.season.year;
-    let user_club = if career.seat.at_club() { Some(career.club_id) } else { None };
+    let user_club = if career.seat.at_club() && !career.sacked { Some(career.club_id) } else { None };
     let user_comp = user_club.and_then(|id| world.club(id)).map(|c| c.competition_id);
 
     // 1. Judge the career's club.

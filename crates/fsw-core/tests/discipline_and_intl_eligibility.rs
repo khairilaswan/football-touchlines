@@ -124,6 +124,7 @@ fn continental_and_domestic_bans_are_isolated() {
         leg: 0,
         venue: None,
         kickoff: 0,
+        televised: false,
         result: None,
     });
     let info = matchinfo::details(&world, &c, next_id).expect("euro match details");
