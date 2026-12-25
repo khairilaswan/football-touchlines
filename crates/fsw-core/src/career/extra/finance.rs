@@ -115,16 +115,10 @@ fn weekly_full(world: &World, club: Id) -> i64 {
     crate::career::economy::tv_weekly(world, c.competition_id)
 }
 
-/// Whether a league match is one of the matchday's live television picks.
-pub fn televised(world: &World, career: &Career, f: &Fixture) -> bool {
-    if f.kind != FixtureKind::League {
-        return false;
-    }
-    let rep = |id: Id| world.club(id).map(|c| u32::from(c.reputation)).unwrap_or(0);
-    let mut day: Vec<&Fixture> =
-        career.season.fixtures.iter().filter(|x| x.kind == FixtureKind::League && x.competition_id == f.competition_id && x.date == f.date).collect();
-    day.sort_by(|a, b| (rep(b.home) + rep(b.away)).cmp(&(rep(a.home) + rep(a.away))).then(a.id.cmp(&b.id)));
-    day.iter().take(TV_PICKS()).any(|x| x.id == f.id)
+/// Whether a league match is one of the round's live television picks
+/// (set by `tv::pick()`).
+pub fn televised(_world: &World, _career: &Career, f: &Fixture) -> bool {
+    f.kind == FixtureKind::League && f.televised
 }
 
 /// European prize money for a club (also counted on the career club's
@@ -209,6 +203,9 @@ pub fn after_fixture(world: &mut World, career: &mut Career, f: &Fixture, o: &Ma
 /// Merit payments by final position from what is left of the held-back
 /// television money, league by league. Called on the season's last day.
 pub fn season_end(world: &mut World, career: &mut Career) {
+    if career.extra.finance.held.is_empty() {
+        return;
+    }
     let leagues: Vec<Id> = career.season.leagues.keys().copied().collect();
     let me = career.club_id;
     for comp in leagues {
@@ -365,7 +362,9 @@ pub fn corporation_tax(world: &mut World, career: &mut Career) {
     let mut due: Vec<(Id, i64, i64)> = Vec::new();
     for (&club, cs) in &career.clubs {
         let l = &cs.ledger;
-        let profit = l.income() - l.owner_funding - l.expenses();
+        // FFP/PSR fines are statutory penalties and are not tax-deductible.
+        let deductible_expenses = l.expenses() - l.tax - l.ffp_fines;
+        let profit = l.income() - l.owner_funding - deductible_expenses;
         let tax = ((profit.max(0) as f64 * rate) as i64) / 1000 * 1000;
         if tax >= 10_000 {
             due.push((club, tax, profit));
@@ -424,7 +423,15 @@ fn season_revenue(world: &World, career: &Career, club: Id) -> i64 {
     let start = Date::new(career.season.year, 7, 1);
     let weeks = (start.days_until(career.date) / 7).clamp(4, 52);
     let so_far = fairplay::revenue(&l);
-    let last = career.history.last().map(|h| fairplay::revenue(&h.ledger)).unwrap_or(0);
+    let last = career
+        .extra
+        .fairplay
+        .rolling
+        .get(&club)
+        .and_then(|v| v.last())
+        .map(|s| s.revenue)
+        .or_else(|| career.history.last().filter(|h| h.user_club == club).map(|h| fairplay::revenue(&h.ledger)))
+        .unwrap_or(0);
     let projected = so_far * 52 / weeks;
     // Early in a first season there is little to go on: estimate a year from
     // the central TV money, commercial income and what the club pays out.
@@ -592,8 +599,10 @@ pub fn page(world: &World, career: &Career) -> Page {
                     bar("Fees and bonuses", l.fees_and_bonuses as f64, market::money(l.fees_and_bonuses)),
                     bar("Academy", l.academy as f64, market::money(l.academy)),
                     bar("Facilities", l.facilities as f64, market::money(l.facilities)),
-                    bar("Loans and interest", l.loans as f64, market::money(l.loans)),
+                    bar("Loan interest and fees", l.loans as f64, market::money(l.loans)),
+                    bar("Debt principal repaid", l.loan_principal as f64, market::money(l.loan_principal)),
                     bar("Scouting", l.scouting as f64, market::money(l.scouting)),
+                    bar("Financial rules fines", l.ffp_fines as f64, market::money(l.ffp_fines)),
                     bar("Tax", l.tax as f64, market::money(l.tax)),
                 ]
                 .into_iter()
@@ -626,11 +635,18 @@ pub fn page(world: &World, career: &Career) -> Page {
         .take(10)
         .map(|f| {
             let tv = televised(world, career, f);
+            let label = if f.kickoff == 0 {
+                "TBC"
+            } else if tv {
+                "Live on television"
+            } else {
+                "-"
+            };
             row(vec![
                 cell(crate::talk::day_text(f.date)),
                 ccell(world, if f.home == club { f.away } else { f.home }),
                 cell(if f.home == club { "Home" } else { "Away" }),
-                cell(if tv { "Live on television" } else { "-" }).tone(if tv { "good" } else { "" }),
+                cell(label).tone(if tv { "good" } else { "" }),
             ])
         })
         .collect();
@@ -862,7 +878,8 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
             c.finances.balance -= ln.remaining + fee;
             c.finances.loans.remove(i);
             if let Some(cs) = career.clubs.get_mut(&club) {
-                cs.ledger.loans += ln.remaining + fee;
+                cs.ledger.loans += fee;
+                cs.ledger.loan_principal += ln.remaining;
             }
             Ok(format!("The loan from {} is paid off ({} with the fee).", ln.lender, market::money(ln.remaining + fee)))
         }
@@ -876,7 +893,7 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
             c.finances.balance -= amount;
             c.finances.debt -= amount;
             if let Some(cs) = career.clubs.get_mut(&club) {
-                cs.ledger.loans += amount;
+                cs.ledger.loan_principal += amount;
             }
             Ok(format!("{} of the club's debt is paid.", market::money(amount)))
         }

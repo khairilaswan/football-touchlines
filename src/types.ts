@@ -1101,7 +1101,15 @@ export interface Ledger {
   fees_and_bonuses: number;
   /** Youth academy building work and running costs. */
   academy: number;
+  /** Scouting trips and recruitment expenses. */
+  scouting?: number;
   facilities: number;
+  /** Bank loan interest, early-payoff fees, and overdraft interest. */
+  loans?: number;
+  /** Bank loan principal repaid (cash flow only; excluded from operating net). */
+  loan_principal?: number;
+  /** Financial rules (FFP/PSR) fines. */
+  ffp_fines?: number;
   /** Fines the club took from its own players. */
   fines: number;
   /** Corporation tax paid on the season's profit. */
@@ -1123,6 +1131,7 @@ export interface FinanceView {
   transfer_budget: number;
   player_wages_weekly: number;
   staff_wages_weekly: number;
+  commercial_wages_weekly?: number;
   ticket_price: number;
   normal_ticket_price: number;
   stadium: string;

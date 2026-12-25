@@ -298,11 +298,16 @@ fn ai_commercial_deals_seed_pay_weekly_split_renew_and_award_bonuses() {
     c.date = next_monday(c.date);
     commercial::daily(&world, &mut c, &pack);
 
-    let renewed = c.commercial.ai_deals[&ai_club].iter().find(|d| d.slot == Slot::ShirtFront).expect("renewed shirt deal");
+    let (renewed_annual, ai_shirt_id) = c
+        .commercial
+        .ai_deals[&ai_club]
+        .iter()
+        .find(|d| d.slot == Slot::ShirtFront)
+        .map(|d| (d.annual, d.sponsor_id))
+        .expect("renewed shirt deal");
     assert!(
-        renewed.annual > old_annual,
-        "promoted AI club should negotiate a richer shirt deal on renewal ({old_annual} -> {})",
-        renewed.annual
+        renewed_annual > old_annual,
+        "promoted AI club should negotiate a richer shirt deal on renewal ({old_annual} -> {renewed_annual})",
     );
 
     // Test AI seasonal performance bonuses.
@@ -322,7 +327,6 @@ fn ai_commercial_deals_seed_pay_weekly_split_renew_and_award_bonuses() {
 
     // Test club switching archives outgoing deals and promotes incoming AI deals.
     let old_club = c.club_id;
-    let ai_shirt_id = renewed.sponsor_id;
     c.club_id = ai_club;
     commercial::switch_club(&world, &mut c, &pack);
     assert_eq!(c.commercial.club_id, ai_club);
@@ -357,15 +361,16 @@ fn ai_stadium_naming_rights_rename_avoid_double_count_expire_and_carry_over() {
         "Slot::StadiumNaming should be cleared from commercial.ai_deals to prevent double-counting"
     );
 
-    // Season 1 end: deal still active -> pays year-2 installment and keeps sponsored name.
+    // Season 2 start: deal still active -> pays year-2 installment into the new season's ledger and keeps sponsored name.
     let bal_mid = world.club(ai_club).unwrap().finances.balance;
-    clubhouse::season_end(&mut world, &mut c);
+    c.season.year += 1;
+    clubhouse::new_season(&mut world, &mut c);
     assert_eq!(world.club(ai_club).unwrap().finances.balance, bal_mid + naming.yearly);
     assert_eq!(world.stadium(sid).unwrap().name, format!("{} Stadium", naming.sponsor));
 
     // Fast-forward season year to expiry: ground name reverts and ai_naming entry clears.
-    c.season.year = naming.until - 1;
-    clubhouse::season_end(&mut world, &mut c);
+    c.season.year = naming.until;
+    clubhouse::new_season(&mut world, &mut c);
     assert_eq!(world.stadium(sid).unwrap().name, original_name, "stadium name must revert when AI naming rights expire");
     assert!(!c.extra.clubhouse.ai_naming.contains_key(&ai_club));
 
@@ -469,12 +474,13 @@ fn promoted_ai_naming_blocks_duplicate_commercial_slot_and_handles_reset_and_sac
     assert_eq!(c.extra.clubhouse.naming.as_ref().map(|n| n.sponsor.as_str()), Some(naming.sponsor.as_str()));
     assert_eq!(c.extra.clubhouse.naming_club, ai_club);
 
-    // Sacking immediately before season_end archives naming into ai_naming and pays the former club
-    // cleanly without sending user inbox messages.
+    // Sacking immediately before rollover archives naming into ai_naming and pays the former club
+    // cleanly on new_season without sending user inbox messages.
     let inbox_before = c.inbox.len();
     let bal_before = world.club(ai_club).unwrap().finances.balance;
     c.sacked = true;
-    clubhouse::season_end(&mut world, &mut c);
+    c.season.year += 1;
+    clubhouse::new_season(&mut world, &mut c);
     assert!(c.extra.clubhouse.naming.is_none());
     assert!(c.extra.clubhouse.ai_naming.contains_key(&ai_club));
     assert_eq!(world.club(ai_club).unwrap().finances.balance, bal_before + naming.yearly);

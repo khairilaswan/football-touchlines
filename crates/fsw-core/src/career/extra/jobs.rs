@@ -103,6 +103,25 @@ fn ensure_spell(career: &mut Career) {
     }
 }
 
+/// Archives the outgoing club's active FFP strikes and embargo into the
+/// per-club maps so leaving, resigning or being sacked never drops sanctions
+/// on the departed club or leaks them onto an unemployed manager.
+fn archive_outgoing_fairplay(career: &mut Career, old_club: Id) {
+    if old_club == 0 {
+        return;
+    }
+    if let Some(until) = career.extra.fairplay.embargo_until.take().filter(|d| *d >= career.date) {
+        let entry = career.extra.fairplay.embargoes.entry(old_club).or_insert(until);
+        *entry = (*entry).max(until);
+    }
+    let strikes = std::mem::take(&mut career.extra.fairplay.strikes);
+    if strikes > 0 {
+        let entry = career.extra.fairplay.ai_strikes.entry(old_club).or_insert(0);
+        *entry = (*entry).max(strikes);
+    }
+    career.extra.fairplay.warned = 0;
+}
+
 /// Called by the board in place of ending the career: the manager is out
 /// of work and the old club appoints someone else.
 pub fn dismissed(world: &mut World, career: &mut Career) {
@@ -118,6 +137,7 @@ pub fn dismissed(world: &mut World, career: &mut Career) {
     career.extra.jobs.out_of_work_since = Some(today);
     shift_standing(career, -6.0);
     let old = career.club_id;
+    archive_outgoing_fairplay(career, old);
     // The seat is empty from now on, so the old club hires as any other.
     career.seat.manager = false;
     super::super::replace_manager(world, career, old, None);
@@ -145,6 +165,7 @@ pub fn resign(world: &mut World, career: &mut Career) -> Result<String, String> 
     career.board.ultimatum = None;
     shift_standing(career, -2.0);
     let old = career.club_id;
+    archive_outgoing_fairplay(career, old);
     career.seat.manager = false;
     super::super::replace_manager(world, career, old, None);
     career.seat.manager = true;
@@ -675,13 +696,7 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     }
     // Preserve the old club's active FFP embargo and strikes before switching clubs.
     let old_club = career.club_id;
-    if let Some(until) = career.extra.fairplay.embargo_until.filter(|d| *d >= career.date) {
-        let entry = career.extra.fairplay.embargoes.entry(old_club).or_insert(until);
-        *entry = (*entry).max(until);
-    }
-    if career.extra.fairplay.strikes > 0 {
-        career.extra.fairplay.ai_strikes.insert(old_club, career.extra.fairplay.strikes);
-    }
+    archive_outgoing_fairplay(career, old_club);
     crate::career::scouting::network::flush_spend(world, career);
     career.club_id = club;
     career.seat.manager = true;

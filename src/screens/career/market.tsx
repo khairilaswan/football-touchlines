@@ -183,7 +183,8 @@ function OfferForm({
   const step = stepForFee(askingPrice ?? Math.max(f ?? 0, start.fee));
   const upfront = f !== null ? Math.round(f / (kind === "fee" ? parts : 1)) : 0;
   const futureYearly = f !== null && kind === "fee" && parts > 1 ? Math.round((f - upfront) / (parts - 1)) : 0;
-  const overBudget = transferBudget !== undefined && f !== null && upfront > transferBudget;
+  const budgetCommit = f !== null ? f + (kind === "loan" ? (mb ?? 0) : 0) : 0;
+  const overBudget = transferBudget !== undefined && f !== null && budgetCommit > transferBudget;
   const lowball = askingPrice && askingPrice > 0 ? roundNiceFee(askingPrice * 0.8) : null;
   const opening = askingPrice && askingPrice > 0 ? roundNiceFee(askingPrice * 0.9) : null;
   const asking = askingPrice && askingPrice > 0 ? roundNiceFee(askingPrice) : null;
@@ -318,7 +319,7 @@ function OfferForm({
 
       {overBudget && (
         <p className="small error" style={{ margin: 0 }}>
-          Upfront cost ({money(upfront)}) exceeds transfer budget ({money(transferBudget ?? 0)}) by {money(upfront - (transferBudget ?? 0))}.
+          Committed fee ({money(budgetCommit)}) exceeds transfer budget ({money(transferBudget ?? 0)}) by {money(budgetCommit - (transferBudget ?? 0))}.
         </p>
       )}
 
@@ -692,12 +693,12 @@ export function ProspectDialog({
   const docked = !!nav?.chatDocked;
   const budgetNow = p?.transfer_budget;
   const wageRoomNow = p?.wage_room;
-  const upfrontImpact = mode && draft ? Math.round(draft.fee / Math.max(1, draft.loan ? 1 : draft.installments)) : 0;
+  const budgetImpact = mode && draft ? draft.fee + (draft.loan ? (draft.mandatory_buy ?? 0) : 0) : 0;
   const wageImpact =
     mode === "loan" && draft && p
       ? Math.round((p.player.wage * draft.loan_wage_pct) / 100)
       : (p?.enquiry?.expected_wage ?? 0);
-  const budgetAfter = budgetNow !== undefined ? budgetNow - upfrontImpact : null;
+  const budgetAfter = budgetNow !== undefined ? budgetNow - budgetImpact : null;
   const wageAfter = wageRoomNow !== undefined ? wageRoomNow - wageImpact : null;
 
   return (
@@ -859,7 +860,7 @@ export function ProspectDialog({
                           <small className="muted">Transfer budget</small>
                           <div className="small">
                             {money(budgetNow)}
-                            {mode && upfrontImpact > 0 && budgetAfter !== null && (
+                            {mode && budgetImpact > 0 && budgetAfter !== null && (
                               <strong className={budgetAfter < 0 ? " negative" : " good"}> → {money(budgetAfter)}</strong>
                             )}
                           </div>

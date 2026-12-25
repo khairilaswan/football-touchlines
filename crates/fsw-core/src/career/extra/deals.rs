@@ -94,6 +94,9 @@ pub fn offer_round(world: &mut World, career: &mut Career, player: Id) -> Result
     if market::window_closes(career.date).is_none() {
         return Err("Clubs can only bid while the transfer window is open.".into());
     }
+    if market::busy(career, player) {
+        return Err(format!("{name} already has a move agreed."));
+    }
     let today = career.date;
     if career.extra.deals.offered.iter().any(|(id, d)| *id == player && d.days_until(today) < 7) {
         return Err(format!("{name} was offered round less than a week ago. Give the clubs time."));
@@ -199,7 +202,12 @@ fn candidates(world: &World, career: &Career, n: &Need, count: usize) -> Vec<Id>
         .filter(|p| p.club_id != Some(career.club_id) && (p.position == n.position || p.other_positions.contains(&n.position)))
         .filter(|p| world.age(&p.person) <= u32::from(n.max_age) && !n.suggested.contains(&p.id))
         .filter(|p| p.loan.is_none() && f64::from(p.ability) >= level - 6.0)
-        .filter(|p| p.club_id.is_none() || market::asking_price(world, career, p) <= n.max_fee)
+        .filter(|p| {
+            p.club_id.is_none()
+                || market::asking_price_for(world, career, p, career.club_id)
+                    .min(market::binding_fee(world, career, p, career.club_id).unwrap_or(i64::MAX))
+                    <= n.max_fee
+        })
         // Players far above the club would not come.
         .filter(|p| f64::from(p.ability) <= level + 12.0)
         .map(|p| (-(i64::from(p.ability) * 10 + i64::from(p.hidden.potential)), p.id))

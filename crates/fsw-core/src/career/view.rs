@@ -362,6 +362,7 @@ pub struct FinanceView {
     pub transfer_budget: i64,
     pub player_wages_weekly: i64,
     pub staff_wages_weekly: i64,
+    pub commercial_wages_weekly: i64,
     pub ticket_price: i64,
     pub normal_ticket_price: i64,
     pub stadium: String,
@@ -1232,7 +1233,8 @@ pub fn finances(world: &World, career: &Career) -> FinanceView {
         wage_budget_weekly: club.finances.wage_budget_weekly,
         transfer_budget: club.finances.transfer_budget,
         player_wages_weekly: player_wages,
-        staff_wages_weekly: staff_wages + super::commercial::wages(career),
+        staff_wages_weekly: staff_wages,
+        commercial_wages_weekly: super::commercial::wages(career),
         ticket_price: cs.ticket_price,
         normal_ticket_price: super::economy::normal_ticket(world, club.id),
         stadium: stadium.map(|s| s.name.clone()).unwrap_or_default(),
@@ -1240,7 +1242,11 @@ pub fn finances(world: &World, career: &Career) -> FinanceView {
         owner_name: owner.map(|o| o.person.full_name()).unwrap_or_default(),
         owner_wealth: owner.map(|o| o.wealth).unwrap_or(0),
         season: cs.ledger.clone(),
-        last_season: career.history.last().map(|h| h.ledger.clone()),
+        last_season: career
+            .history
+            .last()
+            .filter(|h| h.user_club == club.id || (h.user_club == 0 && career.extra.jobs.spells.len() <= 1))
+            .map(|h| h.ledger.clone()),
         manager,
         available_managers: available,
         board_confidence: cs.board_confidence,

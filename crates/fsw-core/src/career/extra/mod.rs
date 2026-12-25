@@ -99,6 +99,9 @@ pub fn reset_club(career: &mut Career) {
     e.loans = Default::default();
     e.fairplay.strikes = 0;
     e.fairplay.embargo_until = None;
+    e.fairplay.warned = 0;
+    e.finance.mine = Default::default();
+    e.finance.past.clear();
     e.matchday = Default::default();
     e.develop = Default::default();
     e.deals = Default::default();
@@ -351,27 +354,27 @@ pub fn daily(world: &mut World, career: &mut Career, pack: &Pack) {
     if career.date.day == 1 {
         loans::monthly(world, career);
         fairplay::monthly(world, career);
-        finance::monthly(world, career);
         contracts::monthly(world, career);
         analytics::monthly(world, career);
     }
 }
 
-/// Runs once the new season's fixtures exist.
+/// Runs once the new season's fixtures exist and ledgers have been reset.
 pub fn new_season(world: &mut World, career: &mut Career) {
     career.extra.preseason.camp = None;
     career.extra.registration.ai_synced_day = None;
+    clubhouse::new_season(world, career);
     vision::new_season(world, career);
 }
 
-/// Runs on the last day of a season, before the books are closed.
+/// Runs on the last day of a season, once final prizes and sponsor bonuses are
+/// booked and before the books are closed.
 pub fn season_end(world: &mut World, career: &mut Career) {
     crate::talk::memory::fold(world, career);
     finance::season_end(world, career);
     fairplay::season_end(world, career);
     finance::check_insolvency(world, career);
     finance::corporation_tax(world, career);
-    jobs::season_end(world, career);
     clubhouse::season_end(world, career);
     vision::season_end(world, career);
     staffroom::season_end(world, career);

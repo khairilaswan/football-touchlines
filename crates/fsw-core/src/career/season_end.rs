@@ -26,17 +26,28 @@ crate::knobs! {
     FREE_AGENT_DROP: f64 = 0.6;
 }
 
-pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
-    let year = career.season.year;
-    let mut rng = Rng::new(career.seed).fork(&format!("rollover-{year}"));
+pub(super) struct SettledSeason {
+    tables: BTreeMap<Id, Vec<Id>>,
+    champions: Vec<(Id, Id)>,
+    cup_winners: Vec<(Id, Id)>,
+    leagues: Vec<(Id, u8, String)>,
+    projected_comp: std::collections::HashMap<Id, Id>,
+    projected_tier: std::collections::HashMap<Id, u8>,
+    promoted: Vec<Id>,
+    relegated: Vec<Id>,
+    old_user_comp: Id,
+    user_position: u8,
+}
+
+/// Settles closing-season tables, TV merit, league prizes, promotion/relegation
+/// outcomes (without mutating `world.clubs` divisions yet), and commercial
+/// season bonuses so FFP/PSR, insolvency, corporation tax and board grading
+/// run against complete closing-season accounts in the closing division.
+pub(super) fn settle_prizes_and_bonuses(world: &mut World, career: &mut Career) -> SettledSeason {
     let user = career.club_id;
-    let mut notes: Vec<String> = Vec::new();
-    // Going wages are in each club's nation's money.
-    let scales = super::economy::Scales::new(world);
-    let nation_of: BTreeMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
-    let going_wage = |club: Id, tier: u8, ability: u8| -> i64 {
-        super::economy::going_wage_with(&scales, nation_of.get(&club).map(String::as_str).unwrap_or(""), tier, ability)
-    };
+
+    // Pay held-back TV merit before closing accounts.
+    super::extra::finance::season_end(world, career);
 
     // Final tables, prize money and champions.
     let mut tables: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
@@ -63,8 +74,9 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     cup_winners.extend(super::euro::winners(career));
 
     // Promotion and relegation between neighbouring tiers of each nation.
-    // Process top-down (tier 1 -> 2 -> 3 ...) and track projected tiers so a
-    // B-team cannot promote into a division its parent is being relegated into
+    // Process top-down (tier 1 -> 2 -> 3 ...) on projected maps so clubs stay
+    // in their closing-season divisions during FFP/tax/board judgement, and so
+    // a B-team cannot promote into a division its parent is being relegated into
     // in the same summer.
     let mut leagues: Vec<(Id, u8, String)> =
         world.competitions.iter().filter(|c| c.kind == CompetitionKind::League).filter_map(|c| c.tier.map(|t| (c.id, t, c.nation.clone()))).collect();
@@ -76,7 +88,9 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     let reserve_clubs: std::collections::HashSet<Id> = world.clubs.iter().filter(|c| world.is_reserve_club(c.id)).map(|c| c.id).collect();
     let reserve_parents: std::collections::HashMap<Id, Id> =
         reserve_clubs.iter().filter_map(|&id| world.parent_club(id).map(|pid| (id, pid))).collect();
+    let mut projected_comp: std::collections::HashMap<Id, Id> = world.clubs.iter().map(|c| (c.id, c.competition_id)).collect();
     let mut projected_tier: std::collections::HashMap<Id, u8> = world.clubs.iter().map(|c| (c.id, c.tier)).collect();
+    let club_nation: std::collections::HashMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
 
     let mut moves: Vec<(Id, Id, u8)> = Vec::new(); // club, new competition, new tier
     let mut promoted = Vec::new();
@@ -199,26 +213,24 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             promoted.push(c);
         }
     }
-    let club_idx: std::collections::HashMap<Id, usize> = world.clubs.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
     for &(club, comp, tier) in &moves {
-        if let Some(&ci) = club_idx.get(&club) {
-            world.clubs[ci].competition_id = comp;
-            world.clubs[ci].tier = tier;
-        }
+        projected_comp.insert(club, comp);
+        projected_tier.insert(club, tier);
     }
-    // Forced B-team relegation cascade: if a parent club was relegated into (or
-    // below) its reserve/B-team's tier, force-relegate the B-team one tier down
-    // (when a lower league exists in that nation) and reprieve the highest-placed
-    // relegated club from the B-team's league so league sizes stay balanced.
+    // Forced B-team relegation cascade on the projected division maps: if a
+    // parent club was relegated into (or below) its reserve/B-team's tier,
+    // force-relegate the B-team one tier down (when a lower league exists in
+    // that nation) and reprieve the highest-placed relegated club from the
+    // B-team's league so league sizes stay balanced.
     for _ in 0..8 {
         let mut clashes: Vec<(Id, Id, u8, String)> = reserve_parents
             .iter()
             .filter_map(|(&b_id, &p_id)| {
-                let &bi = club_idx.get(&b_id)?;
-                let &pi = club_idx.get(&p_id)?;
-                let b = &world.clubs[bi];
-                let p = &world.clubs[pi];
-                (b.tier <= p.tier && !lower_leagues(&b.nation, b.tier + 1).is_empty()).then(|| (b_id, b.competition_id, b.tier, b.nation.clone()))
+                let &b_comp = projected_comp.get(&b_id)?;
+                let &b_tier = projected_tier.get(&b_id)?;
+                let &p_tier = projected_tier.get(&p_id)?;
+                let nation = club_nation.get(&b_id)?;
+                (b_tier <= p_tier && !lower_leagues(nation, b_tier + 1).is_empty()).then(|| (b_id, b_comp, b_tier, nation.clone()))
             })
             .collect();
         if clashes.is_empty() {
@@ -231,17 +243,14 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             if lowers.is_empty() {
                 continue;
             }
-            let legal_at_tier = |cid: Id, t: u8, clubs: &[crate::model::Club]| -> bool {
+            let legal_at_tier = |cid: Id, t: u8, proj_tier: &std::collections::HashMap<Id, u8>| -> bool {
                 if !reserve_clubs.contains(&cid) {
                     return true;
                 }
                 if t <= 1 {
                     return false;
                 }
-                reserve_parents
-                    .get(&cid)
-                    .and_then(|pid| club_idx.get(pid))
-                    .is_none_or(|&pi| clubs[pi].tier < t)
+                reserve_parents.get(&cid).and_then(|pid| proj_tier.get(pid)).is_none_or(|&pt| pt < t)
             };
             // Prefer reprieving the highest-placed club just relegated from `b_comp`
             // into one of `lowers`.
@@ -249,8 +258,8 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 ord.iter().copied().find(|&cid| {
                     cid != b_id
                         && relegated.contains(&cid)
-                        && club_idx.get(&cid).is_some_and(|&ci| lowers.contains(&world.clubs[ci].competition_id))
-                        && legal_at_tier(cid, b_tier, &world.clubs)
+                        && projected_comp.get(&cid).is_some_and(|c| lowers.contains(c))
+                        && legal_at_tier(cid, b_tier, &projected_tier)
                 })
             });
             // Fallback: if no relegated club from `b_comp` is eligible, promote the
@@ -261,30 +270,23 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                     .filter_map(|l| {
                         tables.get(l).and_then(|ord| {
                             ord.iter().enumerate().find_map(|(pos, &cid)| {
-                                (cid != b_id
-                                    && club_idx.get(&cid).is_some_and(|&ci| world.clubs[ci].competition_id == *l)
-                                    && legal_at_tier(cid, b_tier, &world.clubs))
-                                .then_some((pos, cid))
+                                (cid != b_id && projected_comp.get(&cid) == Some(l) && legal_at_tier(cid, b_tier, &projected_tier)).then_some((pos, cid))
                             })
                         })
                     })
                     .min_by_key(|&(pos, cid)| (pos, cid))
                     .map(|(_, cid)| cid)
             });
-            let target_lower = swap_up
-                .and_then(|cid| club_idx.get(&cid).map(|&ci| world.clubs[ci].competition_id))
-                .unwrap_or(lowers[0]);
-            let &bi = club_idx.get(&b_id).unwrap();
-            world.clubs[bi].competition_id = target_lower;
-            world.clubs[bi].tier = b_tier + 1;
+            let target_lower = swap_up.and_then(|cid| projected_comp.get(&cid).copied()).unwrap_or(lowers[0]);
+            projected_comp.insert(b_id, target_lower);
+            projected_tier.insert(b_id, b_tier + 1);
             promoted.retain(|&id| id != b_id);
             if !relegated.contains(&b_id) {
                 relegated.push(b_id);
             }
             if let Some(up_id) = swap_up {
-                let &ui = club_idx.get(&up_id).unwrap();
-                world.clubs[ui].competition_id = b_comp;
-                world.clubs[ui].tier = b_tier;
+                projected_comp.insert(up_id, b_comp);
+                projected_tier.insert(up_id, b_tier);
                 if let Some(pos) = relegated.iter().position(|&id| id == up_id) {
                     relegated.remove(pos);
                 } else if !promoted.contains(&up_id) {
@@ -295,6 +297,53 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         }
         if !changed {
             break;
+        }
+    }
+
+    let current_user_comp = world.club(user).map(|c| c.competition_id).unwrap_or(0);
+    let old_user_comp = career.season.leagues.iter().find(|(_, clubs)| clubs.contains(&user)).map(|(id, _)| *id).unwrap_or(current_user_comp);
+    let user_position = tables.get(&old_user_comp).and_then(|o| o.iter().position(|&c| c == user)).map(|p| p as u8 + 1).unwrap_or(0);
+
+    // Pay commercial performance bonuses into closing-season accounts before
+    // FFP/PSR and corporation tax run.
+    if career.seat.at_club() && !career.sacked {
+        let league_size = tables.get(&old_user_comp).map(|o| o.len()).unwrap_or(0);
+        let got = super::commercial::Achieved {
+            champion: champions.iter().any(|(_, c)| *c == user),
+            promoted: promoted.contains(&user),
+            relegated: relegated.contains(&user),
+            top_half: user_position > 0 && usize::from(user_position) * 2 <= league_size,
+            cups_won: cup_winners.iter().filter(|(_, w)| *w == user).count(),
+        };
+        super::commercial::season_bonuses(world, career, &got);
+    }
+    super::commercial::ai_season_bonuses(world, career, &champions, &promoted, &relegated, &cup_winners, &tables);
+
+    SettledSeason { tables, champions, cup_winners, leagues, projected_comp, projected_tier, promoted, relegated, old_user_comp, user_position }
+}
+
+pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack, settled: SettledSeason) {
+    let SettledSeason { tables, champions, cup_winners, leagues, projected_comp, projected_tier, promoted, relegated, old_user_comp, user_position } = settled;
+    let year = career.season.year;
+    let mut rng = Rng::new(career.seed).fork(&format!("rollover-{year}"));
+    let user = career.club_id;
+    let mut notes: Vec<String> = Vec::new();
+    // Going wages are in each club's nation's money.
+    let scales = super::economy::Scales::new(world);
+    let nation_of: BTreeMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
+    let going_wage = |club: Id, tier: u8, ability: u8| -> i64 {
+        super::economy::going_wage_with(&scales, nation_of.get(&club).map(String::as_str).unwrap_or(""), tier, ability)
+    };
+    let lower_leagues = |nation: &str, t: u8| -> Vec<Id> { leagues.iter().filter(|(_, tier, n)| *tier == t && n == nation).map(|(id, _, _)| *id).collect() };
+
+    // Apply promotion/relegation moves now that closing-season FFP, tax and
+    // board reviews are complete.
+    for c in world.clubs.iter_mut() {
+        if let Some(&comp) = projected_comp.get(&c.id) {
+            c.competition_id = comp;
+        }
+        if let Some(&tier) = projected_tier.get(&c.id) {
+            c.tier = tier;
         }
     }
     let league_set: std::collections::HashSet<Id> = leagues.iter().map(|(id, _, _)| *id).collect();
@@ -322,8 +371,6 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     }
 
     let user_comp = world.club(user).map(|c| c.competition_id).unwrap_or(0);
-    let old_user_comp = career.season.leagues.iter().find(|(_, clubs)| clubs.contains(&user)).map(|(id, _)| *id).unwrap_or(user_comp);
-    let user_position = tables.get(&old_user_comp).and_then(|o| o.iter().position(|&c| c == user)).map(|p| p as u8 + 1).unwrap_or(0);
     let comp_name = |id: Id| world.competition(id).map(|c| c.name.clone()).unwrap_or_default();
     if champions.iter().any(|(_, c)| *c == user) {
         super::supporters::remember(
@@ -380,18 +427,6 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             }
         }
     }
-    if career.seat.at_club() && !career.sacked {
-        let league_size = tables.get(&old_user_comp).map(|o| o.len()).unwrap_or(0);
-        let got = super::commercial::Achieved {
-            champion: champions.iter().any(|(_, c)| *c == user),
-            promoted: promoted.contains(&user),
-            relegated: relegated.contains(&user),
-            top_half: user_position > 0 && usize::from(user_position) * 2 <= league_size,
-            cups_won: cup_winners.iter().filter(|(_, w)| *w == user).count(),
-        };
-        super::commercial::season_bonuses(world, career, &got);
-    }
-    super::commercial::ai_season_bonuses(world, career, &champions, &promoted, &relegated, &cup_winners, &tables);
     super::news::season_honours(world, career, &champions, &promoted, &relegated);
     career.history.push(SeasonRecord {
         year,
@@ -399,6 +434,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         cup_winners: cup_winners.clone(),
         promoted: promoted.clone(),
         relegated: relegated.clone(),
+        user_club: if career.seat.at_club() && !career.sacked { user } else { 0 },
         user_competition: old_user_comp,
         user_position,
         ledger: career.clubs.get(&user).map(|c| c.ledger.clone()).unwrap_or_default(),
@@ -408,6 +444,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     super::roles::season_closed(world, career, &record);
     super::chronicle::season_end(world, career, &record);
     super::extra::awards::season_closed(world, career, &record);
+    super::extra::jobs::season_end(world, career);
 
     // Next season's super cups: each nation's champion against its cup
     // winner (the runner-up when the champion won both).

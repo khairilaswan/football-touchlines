@@ -273,6 +273,32 @@ fn projection(world: &World, career: &Career) -> Projection {
     let home_left = career.season.fixtures.iter().filter(|f| f.home == club && f.result.is_none() && f.kind != FixtureKind::Friendly).count() as i64;
     let weekly = |v: i64| v + v * weeks_left / weeks_done;
     let gate = if home_played > 0 { l.gate + l.gate / home_played * home_left } else { l.gate };
+    let months_left = (career.date.days_until(career.season.rollover) / 30).max(0);
+    let future_principal: i64 = world
+        .club(club)
+        .map(|c| {
+            c.finances
+                .loans
+                .iter()
+                .filter(|ln| ln.remaining > 0)
+                .map(|ln| {
+                    let monthly_interest = (ln.remaining as f64 * f64::from(ln.interest_pct.max(0.0)) / 1200.0).round() as i64;
+                    let monthly_principal = if ln.monthly_repayment <= monthly_interest {
+                        let days_left = career.date.days_until(ln.ends);
+                        if days_left > 0 {
+                            let months = (days_left / 30).clamp(1, 360);
+                            (ln.remaining / months).max(1)
+                        } else {
+                            (ln.borrowed.max(ln.remaining) / 12).max(1)
+                        }
+                    } else {
+                        ln.monthly_repayment - monthly_interest
+                    };
+                    (monthly_principal * months_left).min(ln.remaining)
+                })
+                .sum()
+        })
+        .unwrap_or(0);
     let rows = vec![
         ("Gate", l.gate, gate),
         ("Television", l.tv, weekly(l.tv)),
@@ -289,7 +315,9 @@ fn projection(world: &World, career: &Career) -> Projection {
         ("Academy", -l.academy, -weekly(l.academy)),
         ("Scouting", -l.scouting, -weekly(l.scouting)),
         ("Facilities", -l.facilities, -weekly(l.facilities)),
-        ("Loan repayments", -l.loans, -weekly(l.loans)),
+        ("Loan interest and fees", -l.loans, -weekly(l.loans)),
+        ("Loan principal repaid", -l.loan_principal, -(l.loan_principal + future_principal)),
+        ("Financial rules fines", -l.ffp_fines, -l.ffp_fines),
         ("Tax", -l.tax, -l.tax),
     ];
     let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
@@ -340,22 +368,21 @@ fn naming_yearly_for(world: &World, club: Id) -> i64 {
     let cap = world.club(club).and_then(|c| world.stadium(c.stadium_id)).map(|s| i64::from(s.capacity)).unwrap_or(5_000);
     let per_seat = [45, 18, 8, 4, 2][t];
     let rep = i64::from(world.club(club).map(|c| c.reputation).unwrap_or(40));
-    market::round_fee((cap * per_seat * (50 + rep) / 100) as f64)
+    let factor = world.club(club).map(|c| crate::career::economy::commercial_factor(world, c)).unwrap_or(1.0);
+    market::round_fee((cap * per_seat * (50 + rep) / 100) as f64 * factor).max(1_000)
 }
 
-fn naming_offer(world: &World, career: &Career) -> (String, i64) {
-    let club = career.club_id;
-    let yearly = naming_yearly_for(world, club);
-    let k = (hash_str(&format!("naming-{club}-{}", career.season.year)) % SPONSORS.len() as u64) as usize;
-    (SPONSORS[k].to_string(), yearly)
-}
-
-fn ai_naming_sponsor(world: &World, career: &Career, club: Id) -> String {
+fn pick_naming_sponsor(world: &World, career: &Career, club: Id, salt: &str) -> String {
     let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
     let shirt_sponsor = crate::career::commercial::sponsor_of(world, career, club, crate::career::commercial::Slot::ShirtFront, career.date);
-    let mut pool: Vec<&str> = career
-        .commercial
-        .sponsors
+    let fallback;
+    let sponsors: &[crate::career::commercial::Sponsor] = if career.commercial.sponsors.is_empty() {
+        fallback = crate::career::brands::catalogue();
+        &fallback
+    } else {
+        &career.commercial.sponsors
+    };
+    let mut pool: Vec<&str> = sponsors
         .iter()
         .filter(|s| !s.deleted && s.industry != "Sportswear" && Some(s.id) != shirt_sponsor)
         .filter(|s| match s.size {
@@ -368,11 +395,22 @@ fn ai_naming_sponsor(world: &World, career: &Career, club: Id) -> String {
         .collect();
     if !pool.is_empty() {
         pool.sort();
-        let k = (hash_str(&format!("{}-ai-naming-brand-{club}-{}", career.seed, career.season.year)) % pool.len() as u64) as usize;
+        let k = (hash_str(&format!("{}-{salt}-{club}-{}", career.seed, career.season.year)) % pool.len() as u64) as usize;
         return pool[k].to_string();
     }
     let k = (hash_str(&format!("naming-{club}-{}", career.season.year)) % SPONSORS.len() as u64) as usize;
     SPONSORS[k].to_string()
+}
+
+fn naming_offer(world: &World, career: &Career) -> (String, i64) {
+    let club = career.club_id;
+    let yearly = naming_yearly_for(world, club);
+    let sponsor = pick_naming_sponsor(world, career, club, "user-naming-brand");
+    (sponsor, yearly)
+}
+
+fn ai_naming_sponsor(world: &World, career: &Career, club: Id) -> String {
+    pick_naming_sponsor(world, career, club, "ai-naming-brand")
 }
 
 /// Signs a stadium naming-rights contract for an AI-controlled club: renames
@@ -383,6 +421,7 @@ pub fn sell_ai_naming(world: &mut World, career: &mut Career, club: Id, years: i
     if career.extra.clubhouse.ai_naming.contains_key(&club) {
         return None;
     }
+    crate::career::commercial::ensure_companies(career);
     let years = years.clamp(3, 10);
     let sid = world.club(club).map(|c| c.stadium_id)?;
     let old = world.stadiums.iter().find(|s| s.id == sid).map(|s| s.name.clone())?;
@@ -498,6 +537,7 @@ pub fn sell_naming(world: &mut World, career: &mut Career, years: i64) -> Result
     if career.extra.clubhouse.naming.is_some() {
         return Err("The stadium's name is already sold.".into());
     }
+    crate::career::commercial::ensure_companies(career);
     let years = years.clamp(3, 10) as i32;
     let (sponsor, yearly) = naming_offer(world, career);
     let club = career.club_id;
@@ -519,7 +559,7 @@ pub fn sell_naming(world: &mut World, career: &mut Career, years: i64) -> Result
     }
     career.extra.clubhouse.naming = Some(Naming { sponsor: sponsor.clone(), old_name: old.clone(), yearly, until: career.season.year + years });
     career.extra.clubhouse.naming_club = club;
-    career.commercial.offers.retain(|o| o.slot != crate::career::commercial::Slot::StadiumNaming);
+    crate::career::commercial::remove_user_naming_slot(career);
     crate::career::supporters::remember(
         career,
         club,
@@ -543,7 +583,9 @@ pub fn sell_naming(world: &mut World, career: &mut Career, years: i64) -> Result
 // ------------------------------------------------------------ affiliates
 
 fn affiliate_fee(world: &World, club: Id) -> i64 {
-    [60_000, 25_000, 10_000, 5_000, 2_000][tier_of(world, club)]
+    let base = [60_000, 25_000, 10_000, 5_000, 2_000][tier_of(world, club)] as f64;
+    let factor = world.club(club).map(|c| crate::career::economy::commercial_factor(world, c)).unwrap_or(1.0);
+    market::round_fee(base * factor).max(1_000)
 }
 
 fn suitable(world: &World, career: &Career, other: Id) -> bool {
@@ -602,6 +644,9 @@ pub fn link(world: &mut World, career: &mut Career, other: Id) -> Result<String,
     }
     if let Some(cs) = career.clubs.get_mut(&club) {
         cs.ledger.fees_and_bonuses += yearly;
+    }
+    if let Some(cs) = career.clubs.get_mut(&other) {
+        cs.ledger.commercial += yearly;
     }
     career.extra.clubhouse.affiliates.push(Affiliate { club: other, since: today, yearly });
     let name = world.club(other).map(|c| c.name.clone()).unwrap_or_default();
@@ -1764,34 +1809,11 @@ fn capital(s: &str) -> String {
     }
 }
 
-/// The season's end: the vision is judged and the naming deals move on a year.
+/// The season's end: resolve probation and archive inactive user naming.
+/// Next season's naming-rights installments and affiliate fees run in
+/// [`new_season`] once the new season's ledgers have been reset.
 pub fn season_end(world: &mut World, career: &mut Career) {
     archive_user_naming_if_inactive(career);
-    let year = career.season.year;
-    let user_active = (career.seat.at_club() && !career.sacked).then_some(career.club_id);
-
-    // AI stadium naming-rights contracts: pay next year's fee, or revert the ground's name.
-    let ai_entries: Vec<(Id, Naming)> = career.extra.clubhouse.ai_naming.iter().map(|(&c, n)| (c, n.clone())).collect();
-    for (ai_club, n) in ai_entries {
-        if Some(ai_club) == user_active {
-            continue;
-        }
-        if year + 1 >= n.until {
-            let sid = world.club(ai_club).map(|c| c.stadium_id).unwrap_or(0);
-            if let Some(s) = world.stadiums.iter_mut().find(|s| s.id == sid) {
-                s.name = n.old_name.clone();
-            }
-            career.extra.clubhouse.ai_naming.remove(&ai_club);
-        } else {
-            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == ai_club) {
-                c.finances.balance += n.yearly;
-            }
-            if let Some(cs) = career.clubs.get_mut(&ai_club) {
-                cs.ledger.sponsorship += n.yearly;
-            }
-        }
-    }
-
     if !career.seat.at_club() {
         return;
     }
@@ -1808,9 +1830,45 @@ pub fn season_end(world: &mut World, career: &mut Career) {
             }
         }
     }
-    // Naming rights: next year's payment, or the name comes back.
+}
+
+/// Start of the new season (after ledgers are cleared and `career.season.year`
+/// has advanced): pay the new season's stadium naming-rights installments (or
+/// revert expired grounds) and renew affiliate fees into the new season's books.
+pub fn new_season(world: &mut World, career: &mut Career) {
+    archive_user_naming_if_inactive(career);
+    let year = career.season.year;
+    let user_active = (career.seat.at_club() && !career.sacked).then_some(career.club_id);
+
+    // AI stadium naming-rights contracts: pay this season's fee, or revert the ground's name.
+    let ai_entries: Vec<(Id, Naming)> = career.extra.clubhouse.ai_naming.iter().map(|(&c, n)| (c, n.clone())).collect();
+    for (ai_club, n) in ai_entries {
+        if Some(ai_club) == user_active {
+            continue;
+        }
+        if year >= n.until {
+            let sid = world.club(ai_club).map(|c| c.stadium_id).unwrap_or(0);
+            if let Some(s) = world.stadiums.iter_mut().find(|s| s.id == sid) {
+                s.name = n.old_name.clone();
+            }
+            career.extra.clubhouse.ai_naming.remove(&ai_club);
+        } else {
+            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == ai_club) {
+                c.finances.balance += n.yearly;
+            }
+            if let Some(cs) = career.clubs.get_mut(&ai_club) {
+                cs.ledger.sponsorship += n.yearly;
+            }
+        }
+    }
+
+    if !career.seat.at_club() || career.sacked {
+        return;
+    }
+    let club = career.club_id;
+    // Naming rights: this season's payment, or the name comes back.
     if let Some(n) = career.extra.clubhouse.naming.clone() {
-        if year + 1 >= n.until {
+        if year >= n.until {
             let sid = world.club(club).map(|c| c.stadium_id).unwrap_or(0);
             if let Some(s) = world.stadiums.iter_mut().find(|s| s.id == sid) {
                 s.name = n.old_name.clone();
@@ -1844,6 +1902,12 @@ pub fn season_end(world: &mut World, career: &mut Career) {
         }
         if let Some(c) = world.clubs.iter_mut().find(|c| c.id == a.club) {
             c.finances.balance += a.yearly;
+        }
+        if let Some(cs) = career.clubs.get_mut(&club) {
+            cs.ledger.fees_and_bonuses += a.yearly;
+        }
+        if let Some(cs) = career.clubs.get_mut(&a.club) {
+            cs.ledger.commercial += a.yearly;
         }
     }
 }

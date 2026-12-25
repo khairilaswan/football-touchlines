@@ -650,6 +650,7 @@ mod tests {
             cup_winners: vec![],
             promoted: vec![parent],
             relegated: vec![borrower],
+            user_club: 0,
             user_competition: 0,
             user_position: 1,
             ledger: Default::default(),
