@@ -1132,3 +1132,339 @@ fn negotiate_sign_marks_collapsed_when_deal_collapses_on_sign() {
     let trust_after = fsw_core::talk::relations::get(&world, &c, rep, fsw_core::talk::Who::User).trust;
     assert_eq!(trust_after, trust_before, "collapsed deal must not award signing trust boost");
 }
+
+#[test]
+fn exercise_option_requires_open_window_and_records_value_rep() {
+    let (_pack, mut world, mut c) = setup(135, 2);
+    let me = c.club_id;
+    let seller = world.clubs.iter().find(|x| x.id != me && x.tier == 1).unwrap().id;
+    let third = world.clubs.iter().find(|x| x.id != me && x.id != seller).unwrap().id;
+    let seller_rep = world.club(seller).unwrap().reputation;
+    let pid = world.squad(seller).find(|p| p.squad == SquadRole::Senior && p.loan.is_none()).unwrap().id;
+
+    let fee = 500_000i64;
+    {
+        let p = world.players.iter_mut().find(|x| x.id == pid).unwrap();
+        p.club_id = Some(me);
+        p.loan = Some(Loan {
+            parent_id: seller,
+            until: Date::new(c.season.year + 1, 6, 30),
+            wage_pct: 50,
+            option_to_buy: Some(fee),
+            clauses: LoanClauses::default(),
+        });
+    }
+    world.clubs.iter_mut().find(|x| x.id == me).unwrap().finances.transfer_budget = 20_000_000;
+    world.clubs.iter_mut().find(|x| x.id == me).unwrap().finances.wage_budget_weekly += 200_000;
+
+    // Closed window (October): exercise_option must be rejected.
+    let orig_date = c.date;
+    c.date = Date::new(c.season.year, 10, 15);
+    assert!(
+        market::exercise_option(&mut world, &mut c, pid).is_err(),
+        "exercise_option must fail while the transfer window is shut"
+    );
+
+    // Open window: succeeds, records seller value_rep, and clears counter on competing open deals.
+    c.date = orig_date;
+    let pname = world.player(pid).unwrap().person.full_name();
+    c.market.deals.push(Deal {
+        id: 9400,
+        player_id: pid,
+        player_name: pname,
+        from: Some(seller),
+        to: third,
+        kind: DealKind::Permanent,
+        offer: Offer::fee(600_000),
+        counter: Some(Offer::fee(700_000)),
+        demand: None,
+        terms: None,
+        agent_fee: 0,
+        stage: Stage::ClubTalks,
+        rounds: 1,
+        terms_rounds: 0,
+        created: c.date,
+        updated: c.date,
+        completes: None,
+        note: String::new(),
+        ai_next: None,
+        bonuses: None,
+        stalls: 0,
+        preagreed: false,
+    });
+
+    market::exercise_option(&mut world, &mut c, pid).unwrap();
+    assert_eq!(c.market.value_rep.get(&pid).copied(), Some(seller_rep));
+    let other = c.market.deals.iter().find(|d| d.id == 9400).unwrap();
+    assert_eq!(other.stage, Stage::Collapsed);
+    assert!(other.counter.is_none(), "collapsed competing deal must clear stale counter");
+}
+
+#[test]
+fn contracts_page_filters_loaned_in_and_displays_all_clauses_and_deals_guards() {
+    let (_pack, mut world, mut c) = setup(137, 1);
+    let me = c.club_id;
+    let other = world.clubs.iter().find(|x| x.id != me && x.tier == 1).unwrap().id;
+
+    let owned_pid = world.squad(me).find(|p| p.squad == SquadRole::Senior && p.loan.is_none()).unwrap().id;
+    let loan_out_pid = world
+        .squad(me)
+        .find(|p| p.id != owned_pid && p.squad == SquadRole::Senior && p.loan.is_none())
+        .unwrap()
+        .id;
+    let loan_in_pid = world.squad(other).find(|p| p.squad == SquadRole::Senior && p.loan.is_none()).unwrap().id;
+
+    let owned_name = world.player(owned_pid).unwrap().person.full_name();
+    let loan_out_name = world.player(loan_out_pid).unwrap().person.full_name();
+    let loan_in_name = world.player(loan_in_pid).unwrap().person.full_name();
+
+    // Put all release clauses onto `owned_pid`.
+    {
+        let p = world.players.iter_mut().find(|x| x.id == owned_pid).unwrap();
+        let k = p.contract.as_mut().unwrap();
+        k.terms.clauses.release_on_relegation = Some(4_000_000);
+        k.terms.clauses.release_non_promotion = Some(3_000_000);
+        k.terms.clauses.release_international = Some(5_000_000);
+        k.terms.clauses.live_release = Some(2_500_000);
+        k.terms.clauses.live_release_until = Some(c.date.add_days(30));
+    }
+    // Loan `loan_out_pid` out to `other` with image rights.
+    {
+        let p = world.players.iter_mut().find(|x| x.id == loan_out_pid).unwrap();
+        p.club_id = Some(other);
+        p.reputation.current = 90;
+        p.reputation.world = 90;
+        p.contract.as_mut().unwrap().terms.clauses.image_rights_pct = 40;
+        p.loan = Some(Loan {
+            parent_id: me,
+            until: Date::new(c.season.year + 1, 6, 30),
+            wage_pct: 50,
+            option_to_buy: None,
+            clauses: LoanClauses::default(),
+        });
+    }
+    // Loan `loan_in_pid` in from `other` with image rights and expiring contract.
+    {
+        let p = world.players.iter_mut().find(|x| x.id == loan_in_pid).unwrap();
+        p.club_id = Some(me);
+        p.reputation.current = 90;
+        p.reputation.world = 90;
+        let k = p.contract.as_mut().unwrap();
+        k.expires = c.season.rollover;
+        k.terms.clauses.image_rights_pct = 50;
+        p.loan = Some(Loan {
+            parent_id: other,
+            until: Date::new(c.season.year + 1, 6, 30),
+            wage_pct: 50,
+            option_to_buy: None,
+            clauses: LoanClauses::default(),
+        });
+    }
+
+    let page = fsw_core::career::extra::contracts::page(&world, &c);
+    let tab_json = |key: &str| {
+        let t = page.tabs.iter().find(|t| t.key == key).expect("tab exists");
+        serde_json::to_string(t).unwrap()
+    };
+
+    let all_json = tab_json("all");
+    assert!(all_json.contains(&owned_name));
+    assert!(!all_json.contains(&loan_in_name), "Squad contracts tab must exclude loaned-in players");
+    assert!(all_json.contains("Relegation release"), "clauses must show release_on_relegation");
+    assert!(all_json.contains("Non-promotion release"), "clauses must show release_non_promotion");
+    assert!(all_json.contains("International release"), "clauses must show release_international");
+    assert!(all_json.contains("Active release"), "clauses must show active live_release");
+
+    let ending_json = tab_json("ending");
+    assert!(!ending_json.contains(&loan_in_name), "Ending soon tab must exclude loaned-in players");
+
+    let money_json = tab_json("money");
+    assert!(money_json.contains(&loan_out_name), "Image rights tab must include loaned-out owned players");
+    assert!(!money_json.contains(&loan_in_name), "Image rights tab must exclude loaned-in players");
+
+    // deals::offer_round must reject players who already have an Agreed move.
+    c.market.deals.push(Deal {
+        id: 9401,
+        player_id: owned_pid,
+        player_name: owned_name,
+        from: Some(me),
+        to: other,
+        kind: DealKind::Permanent,
+        offer: Offer::fee(1_000_000),
+        counter: None,
+        demand: None,
+        terms: None,
+        agent_fee: 0,
+        stage: Stage::Agreed,
+        rounds: 1,
+        terms_rounds: 1,
+        created: c.date,
+        updated: c.date,
+        completes: Some(c.date.add_days(3)),
+        note: String::new(),
+        ai_next: None,
+        bonuses: None,
+        stalls: 0,
+        preagreed: false,
+    });
+    let err = fsw_core::career::extra::deals::offer_round(&mut world, &mut c, owned_pid).unwrap_err();
+    assert!(err.contains("already has a move agreed"), "expected busy rejection in offer_round, got: {err}");
+}
+
+#[test]
+fn ai_bid_respects_rivalry_wage_floor_and_u24_precontract_embargo() {
+    let (_pack, mut world, mut c) = setup(211, 2);
+    let me = c.club_id;
+    let seller = world.clubs.iter().find(|x| x.id != me && x.tier == 2).unwrap().id;
+    let buyer = world.clubs.iter().find(|x| x.id != me && x.id != seller && x.tier == 1).unwrap().id;
+    let pid = world
+        .squad(seller)
+        .find(|p| p.squad == SquadRole::Senior && p.loan.is_none() && p.contract.is_some())
+        .unwrap()
+        .id;
+
+    // 1. Wage floor: current wage * 110% exceeds buyer's wage room even when going_wage and current wage fit.
+    let high_cur = 200_000i64;
+    world.players.iter_mut().find(|p| p.id == pid).unwrap().contract.as_mut().unwrap().wage_weekly = high_cur;
+    let (pw, sw) = market::weekly_wages(&world, buyer);
+    {
+        let bc = world.clubs.iter_mut().find(|x| x.id == buyer).unwrap();
+        bc.finances.transfer_budget = 200_000_000;
+        bc.finances.wage_budget_weekly = pw + sw + high_cur;
+    }
+    let err = market::ai_bid(&mut world, &mut c, buyer, pid).unwrap_err();
+    assert!(err.contains("wage"), "expected wage budget rejection, got: {err}");
+
+    // Restore comfortable wage room for subsequent checks.
+    world.clubs.iter_mut().find(|x| x.id == buyer).unwrap().finances.wage_budget_weekly = pw + sw + high_cur * 5;
+
+    // 2. Rivalry markup: budget covers base asking_price but not rival asking_price_for.
+    {
+        let sc = world.clubs.iter_mut().find(|x| x.id == seller).unwrap();
+        if !sc.rival_ids.contains(&buyer) {
+            sc.rival_ids.push(buyer);
+        }
+    }
+    let p_snap = world.player(pid).unwrap().clone();
+    let base_ask = market::asking_price(&world, &c, &p_snap);
+    let rival_ask = market::asking_price_for(&world, &c, &p_snap, buyer);
+    assert!(rival_ask > base_ask, "rival asking price must exceed base asking price");
+    world.clubs.iter_mut().find(|x| x.id == buyer).unwrap().finances.transfer_budget = base_ask;
+    let err = market::ai_bid(&mut world, &mut c, buyer, pid).unwrap_err();
+    assert!(err.contains("budget"), "expected rivalry budget rejection, got: {err}");
+
+    // 3. U24 PreContract training compensation blocked by club embargo.
+    c.date = Date::new(c.season.year + 1, 6, 5); // domestic English pre-contract window open, transfer window shut
+    assert!(market::window_closes(c.date).is_none());
+    world.meta.current_date = Some(c.date);
+    {
+        let p = world.players.iter_mut().find(|x| x.id == pid).unwrap();
+        p.person.birth_date = Date::new(c.date.year - 20, 1, 1);
+        p.ability = 75;
+        p.hidden.potential = 82;
+        let k = p.contract.as_mut().unwrap();
+        k.expires = Date::new(c.date.year, 6, 30);
+        k.wage_weekly = 5_000;
+    }
+    world.clubs.iter_mut().find(|x| x.id == buyer).unwrap().finances.transfer_budget = 50_000_000;
+    c.extra.fairplay.embargoes.insert(buyer, c.date.add_days(60));
+    let err = market::ai_bid(&mut world, &mut c, buyer, pid).unwrap_err();
+    assert!(err.contains("transfer fees"), "expected embargo rejection on paid U24 pre-contract, got: {err}");
+}
+
+#[test]
+fn ai_trigger_buy_back_submits_exact_clause_even_above_buyer_limit() {
+    let (_pack, mut world, mut c) = setup(213, 1);
+    let me = c.club_id;
+    let seller = world.clubs.iter().find(|x| x.id != me && x.tier == 2).unwrap().id;
+    let holder = world.clubs.iter().find(|x| x.id != me && x.id != seller && x.tier == 1).unwrap().id;
+    let holder_nation = world.club(holder).unwrap().nation.clone();
+    let pid = world
+        .squad(seller)
+        .find(|p| p.squad == SquadRole::Senior && p.loan.is_none() && p.contract.is_some())
+        .unwrap()
+        .id;
+
+    // Player is worth £4m; buy-back clause is £2m (worth >= 1.25x fee).
+    // Holder's budget is exactly £2m, so buyer_limit (88% cap -> £1.76m) is BELOW the £2m clause.
+    let fee = 2_000_000i64;
+    {
+        let p = world.players.iter_mut().find(|x| x.id == pid).unwrap();
+        p.value = 4_000_000;
+        p.ability = 76;
+        p.person.nationality = holder_nation;
+        if let Some(k) = p.contract.as_mut() {
+            k.wage_weekly = 5_000;
+            k.terms.started = Some(c.date.add_days(-400));
+        }
+    }
+    {
+        let (pw, sw) = market::weekly_wages(&world, holder);
+        let hc = world.clubs.iter_mut().find(|x| x.id == holder).unwrap();
+        hc.finances.transfer_budget = fee;
+        hc.finances.balance = 50_000_000;
+        hc.finances.wage_budget_weekly = pw + sw + 200_000;
+    }
+    c.market.buy_back.insert(pid, (holder, fee));
+
+    market::ai_trigger_buy_back(&mut world, &mut c, holder, pid, fee).unwrap();
+    let deal = c.market.deals.iter().find(|d| d.player_id == pid && d.to == holder).expect("buy-back deal created");
+    assert_eq!(deal.offer.fee, fee, "ai_trigger_buy_back must submit the exact buy-back fee");
+    assert_eq!(deal.offer.installments, 1, "buy-back clause must be triggered in one payment");
+}
+
+#[test]
+fn gazump_rival_fee_checks_positional_need_clause_cap_and_buyer_limit() {
+    use fsw_core::model::Position;
+    let (_pack, mut world, mut c) = setup(215, 2);
+    let me = c.club_id;
+    let seller = world.clubs.iter().find(|x| x.id != me && x.tier == 3).unwrap().id;
+    let rival = world.clubs.iter().find(|x| x.id != me && x.id != seller && x.tier == 1).unwrap().id;
+    let rival_nation = world.club(rival).unwrap().nation.clone();
+    let pid = world
+        .squad(seller)
+        .find(|p| p.squad == SquadRole::Senior && p.loan.is_none() && p.contract.is_some() && p.position != Position::GK)
+        .unwrap()
+        .id;
+
+    let target_pos = world.player(pid).unwrap().position;
+    let other_pos = if target_pos == Position::CB { Position::ST } else { Position::CB };
+    {
+        let p = world.players.iter_mut().find(|x| x.id == pid).unwrap();
+        p.other_positions.clear();
+        p.ability = 72;
+        p.value = 1_500_000;
+        p.person.nationality = rival_nation;
+        let k = p.contract.as_mut().unwrap();
+        k.wage_weekly = 4_000;
+        k.release_clause = None;
+        k.terms.started = Some(c.date.add_days(-400));
+    }
+    {
+        let (pw, sw) = market::weekly_wages(&world, rival);
+        let rc = world.clubs.iter_mut().find(|x| x.id == rival).unwrap();
+        rc.finances.transfer_budget = 50_000_000;
+        rc.finances.balance = 80_000_000;
+        rc.finances.wage_budget_weekly = pw + sw + 300_000;
+    }
+
+    // 1. Rival has positional need for a different position -> cannot gazump.
+    c.market.pending_needs.insert(rival, vec![(other_pos, c.date.add_days(14))]);
+    let p_snap = world.player(pid).unwrap().clone();
+    let ask = market::asking_price_for(&world, &c, &p_snap, rival);
+    assert_eq!(market::gazump_rival_fee(&world, &c, &p_snap, rival, ask), None, "rival without matching positional need must not gazump");
+
+    // 2. Give rival matching positional need and a release clause lower than user_fee -> fee capped at release clause.
+    c.market.pending_needs.insert(rival, vec![(target_pos, c.date.add_days(14))]);
+    let clause = 1_200_000i64;
+    world.players.iter_mut().find(|x| x.id == pid).unwrap().contract.as_mut().unwrap().release_clause = Some(clause);
+    let p_clause = world.player(pid).unwrap().clone();
+    let got = market::gazump_rival_fee(&world, &c, &p_clause, rival, clause + 800_000);
+    assert_eq!(got, Some(clause), "gazump fee must be capped by the rival's binding release clause");
+
+    // 3. Budget below clause -> cannot gazump.
+    world.clubs.iter_mut().find(|x| x.id == rival).unwrap().finances.transfer_budget = clause - 100_000;
+    assert_eq!(market::gazump_rival_fee(&world, &c, &p_clause, rival, clause), None, "rival cannot gazump above its available budget");
+}
+
+
