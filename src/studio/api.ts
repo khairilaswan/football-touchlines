@@ -7,6 +7,8 @@ export const studioApi = {
   image: (target: Target, id: string) => invoke<string>("studio_image", { target, id }),
   job: () => invoke<StudioJob | null>("studio_job"),
   art: (target: Target, slot: string, full = false) => invoke<{ url: string; focus: [number, number] } | null>("studio_art", { target, slot, full }),
+  /** A crest or logo cut out of its white background, for shirts and boards in 3D. */
+  logo: (target: Target, slot: string) => invoke<string | null>("studio_logo", { target, slot }),
   generate: (
     target: Target,
     kind: string,

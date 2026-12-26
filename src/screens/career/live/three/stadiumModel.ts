@@ -2,6 +2,7 @@ import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { LiveStart, PlayedMatch, ResolvedStadium, StadiumLookup } from "../../../../types";
 import type { Pulse } from "./atmosphere";
+import { paintAdvert, perimeter, type Mark, type TeamBrand } from "./brand";
 import type { Angle } from "./cameras";
 import { dugouts } from "./dugout";
 import type { Budget, Quality } from "./quality";
@@ -472,6 +473,20 @@ function createLedRibbonTexture(home: Team, stadium: string): T.CanvasTexture {
   return map;
 }
 
+function sponsorRibbon(adverts: Mark[]) {
+  const map = texture(512 * adverts.length, 96, (g) => {
+    adverts.forEach((mark, i) => {
+      g.save();
+      g.translate(512 * i, 0);
+      paintAdvert(g, 512, 96, mark, true, 1);
+      g.restore();
+    });
+  });
+  map.flipY = false;
+  map.wrapS = T.RepeatWrapping;
+  return map;
+}
+
 function meshMaxU(mesh: T.Mesh): number {
   const uv = mesh.geometry?.attributes?.uv;
   if (!uv) return 1;
@@ -498,6 +513,7 @@ export function mountStadiumModel(
   crowdMap: T.Texture,
   budget: Budget,
   fansSheet?: T.Texture,
+  brands?: [TeamBrand, TeamBrand],
 ) {
   const { meta, root } = loaded;
   const { home, away, stadium, attendance, away_attendance } = venue;
@@ -576,14 +592,17 @@ export function mountStadiumModel(
 
   // Live club/venue LED perimeter board texture bound onto declared `Hook_LED_*` meshes.
   if (meta.surfaces?.led_boards?.length) {
-    const baseLedTex = createLedRibbonTexture(home, stadium);
+    const adverts = perimeter([home, away], brands).slice(0, 4);
+    const baseLedTex = adverts.length ? sponsorRibbon(adverts) : createLedRibbonTexture(home, stadium);
+    // The club's own ribbon holds two boards. One with more covers as many metres for each.
+    const share = adverts.length ? 2 / adverts.length : 1;
     for (const entry of meta.surfaces.led_boards) {
       const node = root.getObjectByName(entry.node);
       if (!node) continue;
       node.traverse((child) => {
         if (!(child instanceof T.Mesh)) return;
         const alreadyTiled = meshMaxU(child) > 1.5;
-        const repeatX = alreadyTiled ? 1 : (entry.repeat_x ?? 2);
+        const repeatX = (alreadyTiled ? 1 : (entry.repeat_x ?? 2)) * share;
         const tex = repeatX === 1 ? baseLedTex : baseLedTex.clone();
         if (tex !== baseLedTex) {
           tex.repeat.set(repeatX, 1);

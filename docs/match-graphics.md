@@ -90,6 +90,24 @@ setting a minimum GPU or system memory requirement.
   High and Ultra (about 20 MB). Low keeps flat colours and loads no maps.
 - The stands write their depth before the crowd and their surfaces after it, so
   that hidden steps and walls cost no shading.
+- Shirts, boards and the scoreboard show each club's crest, kit maker and
+  sponsors. The simulation sends the names with the match (`MatchBrand`), so a
+  replay keeps the sponsors of its day. Matches saved without them have plain
+  shirts and the old boards. `brandArt.ts` asks the image studio for the
+  pictures through `studio_logo`, which cuts out their background, and waits
+  four seconds at most. A club without a studio crest
+  gets its drawn one, and a company without a logo its name in letters. A
+  replay shows the pictures the studio has today.
+- `brand.ts` paints one picture for each kit and shares it between the players:
+  1024² on High and Ultra, 512² on Medium and 256² on Low. It holds the chest
+  and the sleeve badge. Each player keeps a small picture of their own for the
+  name and numbers. The number on the front is on the shorts. Logos that would
+  melt into the shirt get an outline, and lettering on stripes and hoops a
+  plain panel. Keepers wear the same marks, and substitutes and staff the
+  training sponsor.
+- The boards round the pitch show the home club and its sponsors, or both
+  clubs' sponsors on neutral ground. Uploaded stadiums show up to four of them
+  on their LED boards. A club with fewer than two sponsors keeps the old boards.
 - Occupied seats use an animated texture atlas in the distance. Visible lower
   sections switch to animated bodies as they fill more of the screen. The
   closest eligible sections get priority. Both representations use the same

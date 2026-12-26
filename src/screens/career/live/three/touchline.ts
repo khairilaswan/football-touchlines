@@ -7,6 +7,7 @@ import { fitRig, identity } from "./identity";
 import { athleteGeometry, skeleton, uniform } from "./athlete";
 import { playerSurface } from "./playerSurface";
 import { athleteSurface, type Outfit } from "./athleteSurface";
+import type { ShirtFronts } from "./brand";
 import type { AthleteArt } from "./athleteModel";
 import { reachHand, shrug } from "./ik";
 import { benchPose, holdBoard } from "./touchlinePose";
@@ -106,6 +107,7 @@ export function touchline(
   modelled?: AthleteArt,
   outfits?: Outfit[],
   benchStaff?: [DugoutStaff[], DugoutStaff[]],
+  fronts?: ShirtFronts,
 ) {
   const updates: ((f: MatchFrame, pulse: Pulse, time: number, warming?: number[], mgr?: ManagerTouchlineContext) => void)[] = [];
   const dark = "#162234",
@@ -152,7 +154,7 @@ export function touchline(
   // warm-up top in the club shirt, the staff a plain jacket.
   function clothes(shirt: string, edge: string, player?: MatchPlayer, team?: number): Outfit {
     const club = team === undefined ? undefined : outfits?.[team];
-    return {
+    const outfit: Outfit = {
       shirt,
       trim: edge,
       pattern: player ? (club?.pattern ?? "plain") : "plain",
@@ -163,6 +165,8 @@ export function touchline(
       official: false,
       tracksuit: true,
     };
+    if (team !== undefined) outfit.front = fronts?.of(team, outfit, true);
+    return outfit;
   }
   function body(profile: ReturnType<typeof identity>, player: MatchPlayer | undefined, coach: boolean, outfit: Outfit) {
     if (modelled) {

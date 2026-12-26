@@ -1537,6 +1537,7 @@ pub fn run() {
             studio::studio_improve,
             studio::studio_image,
             studio::studio_art,
+            studio::studio_logo,
             studio::studio_generate,
             studio::studio_edit,
             studio::studio_upload,

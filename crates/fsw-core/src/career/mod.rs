@@ -590,6 +590,60 @@ pub struct DugoutStaff {
     pub look: Option<crate::model::Appearance>,
 }
 
+/// A company on a shirt or a board: whose logo it is, and the name and
+/// colours to draw when the image studio has no picture of it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchLogo {
+    pub id: u32,
+    pub name: String,
+    #[serde(default)]
+    pub colours: Vec<String>,
+}
+
+/// What a club wears and shows on the day of a match. Kept with the match,
+/// so a replay keeps the sponsors of its day.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchBrand {
+    /// The club's own code and colours, which its drawn crest keeps in any kit.
+    pub code: String,
+    pub primary: String,
+    pub secondary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<MatchLogo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shirt: Option<MatchLogo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleeve: Option<MatchLogo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub training: Option<MatchLogo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub naming: Option<MatchLogo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partner: Option<MatchLogo>,
+}
+
+impl MatchBrand {
+    fn of(world: &World, career: &Career, club: Id, day: Date) -> Option<MatchBrand> {
+        use commercial::Slot;
+        let c = world.club(club)?;
+        let logo = |slot| {
+            let s = career.commercial.sponsor(commercial::sponsor_of(world, career, club, slot, day)?)?;
+            Some(MatchLogo { id: s.id, name: s.name.clone(), colours: s.colours.clone() })
+        };
+        Some(MatchBrand {
+            code: c.code.clone(),
+            primary: c.home_kit.primary.clone(),
+            secondary: c.home_kit.secondary.clone(),
+            maker: logo(Slot::KitSupplier),
+            shirt: logo(Slot::ShirtFront),
+            sleeve: logo(Slot::ShirtSleeve),
+            training: logo(Slot::TrainingWear),
+            naming: logo(Slot::StadiumNaming),
+            partner: logo(Slot::OfficialPartner),
+        })
+    }
+}
+
 /// Presentation data captured only for viewable matches. Keep it out of
 /// the simulation and the frame stream, including for older recordings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -613,10 +667,13 @@ pub struct MatchVisuals {
     /// Matchday dugout staff for `[home, away]` (absent in older recordings).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bench_staff: Option<[Vec<DugoutStaff>; 2]>,
+    /// Kit makers and sponsors of `[home, away]` (absent in older recordings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brands: Option<[MatchBrand; 2]>,
 }
 
 impl Prepared {
-    fn visuals(&self, world: &World, fixture: &Fixture) -> MatchVisuals {
+    fn visuals(&self, world: &World, career: &Career, fixture: &Fixture) -> MatchVisuals {
         let venue = world.club(fixture.home).and_then(|c| world.stadium(c.stadium_id)).filter(|_| !fixture.neutral);
         let looks = [&self.home, &self.away]
             .into_iter()
@@ -657,6 +714,7 @@ impl Prepared {
             stadium_asset: venue.and_then(|v| v.record.asset.clone()),
             stadium_source_ids: venue.map(|v| v.record.source_ids.clone()).unwrap_or_default(),
             bench_staff: Some([collect_staff(fixture.home), collect_staff(fixture.away)]),
+            brands: MatchBrand::of(world, career, fixture.home, fixture.date).zip(MatchBrand::of(world, career, fixture.away, fixture.date)).map(|(home, away)| [home, away]),
         }
     }
 }
@@ -1914,7 +1972,7 @@ fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -
 }
 
 pub(crate) fn conclude_fixture(world: &mut World, career: &mut Career, prep: Prepared, outcome: MatchOutcome) -> PlayedMatch {
-    let visuals = outcome.replay.as_ref().map(|_| prep.visuals(world, &career.season.fixtures[prep.idx]));
+    let visuals = outcome.replay.as_ref().map(|_| prep.visuals(world, career, &career.season.fixtures[prep.idx]));
     let Prepared { idx, home, away, stadium, attendance, away_attendance, weather, conditions, squads, .. } = prep;
     let fixture = career.season.fixtures[idx].clone();
     apply_result(world, career, idx, &home, &away, &outcome, attendance, away_attendance, &squads);

@@ -1,9 +1,8 @@
 import * as T from "three";
 import type { MatchPlayer } from "../../../../types";
 import type { KitPattern } from "../../../../components/Kit";
-import { CHARGE_KEYS, CHARGES, DIVISIONS, SHAPES } from "../../../../components/crestShapes";
-import { pick, rng, shade } from "../../../../components/art";
 import { hairCut, type AthleteArt } from "./athleteModel";
+import { CHEST, readable, SLEEVE } from "./brand";
 import type { Identity } from "./identity";
 import type { Budget } from "./quality";
 import { headwear, MARKS, markShader, paintMarks, planMarks } from "./skinMarks";
@@ -21,6 +20,8 @@ export interface Outfit {
   official: boolean;
   /** Touchline staff: long sleeves in the shirt colour, trousers in the shorts colour. */
   tracksuit?: boolean;
+  /** Crest, kit maker and sponsors, shared by everybody in this kit (see brand.ts). */
+  front?: T.Texture;
 }
 
 const PATTERNS: KitPattern[] = ["plain", "stripes", "hoops", "halves", "sash", "chevron", "pinstripes", "contrast_sleeves"];
@@ -34,10 +35,13 @@ const EYES: Record<string, string> = {
   grey: "#727d84",
 };
 const BEARDS: Record<string, number> = { stubble: 1, beard: 2, chin_strap: 2, goatee: 3, moustache: 4 };
-// The decal canvas: back print on the left, front print on the right, each
-// 0.4 m wide and 0.5 m tall (pelvis-relative 0 to 0.5 m) at 640 px a metre.
-const DECAL_W = 512,
-  DECAL_H = 320;
+// Each player's own prints at 640 px a metre: name and number on the back,
+// 0.4 m wide and 0.5 m tall from the pelvis, and below them the small number
+// on the right leg of the shorts.
+const DECAL_W = 256,
+  BACK = 320,
+  LEG = 64,
+  DECAL_H = BACK + LEG;
 
 // One material per player for the MakeHuman body: the kit, its pattern and
 // prints, skin, hair and boots are all chosen per fragment by `part`. Kit
@@ -63,6 +67,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const prints = new T.CanvasTexture(decals);
   prints.colorSpace = T.SRGBColorSpace;
   prints.anisotropy = 4;
+  const front: { value: T.Texture } = { value: prints },
+    fronted = { value: 0 };
   const skinMap = { value: art.skins[0] };
   // Painted for the first player who has any, then reused by substitutes.
   const marks: { value: T.CanvasTexture | null } = { value: null };
@@ -99,6 +105,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       skinMap,
       features: { value: art.features },
       prints: { value: prints },
+      front,
+      fronted,
       marks,
       marked,
       headwear: { value: band },
@@ -202,7 +210,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       `
       uniform vec3 kitColours[8];
       uniform vec3 eyeColour, hairColour, beardColour, skinTint, skinMean;
-      uniform sampler2D skinMap, features, prints;
+      uniform sampler2D skinMap, features, prints, front;
+      uniform float fronted;
       uniform vec2 headwear;
       ${markShader}
       float lum(vec3 c){return dot(c,vec3(.3,.59,.11));}
@@ -322,12 +331,24 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           col=mix(col,kitColours[2],side*max(stripe(seam,.006),stripe(seam+.014,.0018)));
           col=mix(col,kitColours[2],stripe(b.y+.313,.0025)*smoothstep(.067,.156,ax));
         }
-        if(p<1.5&&sleeve<.5&&abs(bindFacing)>.15){
-          float front=step(0.,bindFacing);
-          vec2 at=vec2(mix(.5*(.5-b.x/.4),.5+.5*(.5+b.x/.4),front),clamp(b.y/.5,0.,1.));
-          float inside=step(abs(b.x),.2);
+        if(p<1.5&&sleeve<.5&&bindFacing<-.15){
+          vec2 at=vec2(.5-b.x/.4,mix(${(LEG / DECAL_H).toFixed(4)},1.,clamp(b.y/.5,0.,1.)));
           vec4 print=texture2D(prints,at);
-          col=mix(col,print.rgb,inside*print.a*smoothstep(.15,.35,abs(bindFacing)));
+          col=mix(col,print.rgb,step(abs(b.x),.2)*print.a*smoothstep(.15,.35,-bindFacing));
+        }else if(p<1.5&&fronted>.5){
+          // The kit's shared picture: the chest, and the badge on the left sleeve below it.
+          vec2 chest=vec2(b.x/${CHEST.width.toFixed(4)}+.5,(b.y-${CHEST.bottom.toFixed(4)})/${CHEST.height.toFixed(4)});
+          vec2 badge=vec2(.5-(b.z-${SLEEVE.z.toFixed(4)})/${SLEEVE.width.toFixed(4)},(b.y-${SLEEVE.y.toFixed(4)})/${SLEEVE.height.toFixed(4)}+.5);
+          vec2 at=clamp(sleeve>.5?badge:chest,0.,1.);
+          vec2 inside=step(abs((sleeve>.5?badge:chest)-.5),vec2(.499));
+          float shown=inside.x*inside.y*(sleeve>.5?step(.2,b.x):smoothstep(.15,.35,bindFacing));
+          vec4 print=texture2D(front,sleeve>.5?at*vec2(${(SLEEVE.width / CHEST.width).toFixed(4)},${(SLEEVE.height / CHEST.width).toFixed(4)}):vec2(at.x,mix(${(1 - CHEST.height / CHEST.width).toFixed(4)},1.,at.y)));
+          col=mix(col,print.rgb,shown*print.a);
+        }else if(p>1.5&&tracksuit<.5&&bindFacing>.15){
+          vec2 at=vec2(b.x+.105,b.y+.235)/vec2(.4,.1)+.5;
+          vec2 inside=step(abs(at-.5),vec2(.499));
+          vec4 print=texture2D(prints,vec2(at.x,at.y*${(LEG / DECAL_H).toFixed(4)}));
+          col=mix(col,print.rgb,inside.x*inside.y*print.a*smoothstep(.15,.35,bindFacing));
         }
       }else if(p<3.5){
         cloth=1.;
@@ -511,6 +532,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       const beardStyle = BEARDS[profile.a.facial_hair ?? ""] ?? (profile.a.moustache && profile.a.moustache !== "none" ? 4 : 0);
       look.set(cut.style >= 0 ? meta.features[2 + cut.style] : 0.15, beardStyle, cut.scalp, meta.features[1]);
       paintPrints(decals, person, outfit);
+      front.value = outfit.front ?? prints;
+      fronted.value = Number(!!outfit.front);
       prints.needsUpdate = true;
       band.set(...headwear(dna));
       const strokes = closeUps ? planMarks(profile) : [];
@@ -556,83 +579,31 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
 }
 export type AthleteSurface = ReturnType<typeof athleteSurface>;
 
-// Back: surname and number. Front: the club crest on the left chest.
+// Surname and number on the back, and the number again on the shorts.
 function paintPrints(canvas: HTMLCanvasElement, person: MatchPlayer | undefined, outfit: Outfit) {
   const g = canvas.getContext("2d")!;
   g.clearRect(0, 0, DECAL_W, DECAL_H);
-  const c = new T.Color(outfit.shirt);
-  const t = new T.Color(outfit.trim);
-  // Numbers sit on the shirt colour; pick the trim if it reads, else black or white.
-  const contrast = (a: T.Color, b: T.Color) => Math.abs(a.r * 0.3 + a.g * 0.59 + a.b * 0.11 - (b.r * 0.3 + b.g * 0.59 + b.b * 0.11));
-  const ink = contrast(c, t) > 0.3 ? outfit.trim : c.r * 0.3 + c.g * 0.59 + c.b * 0.11 > 0.35 ? "#111824" : "#faf9f2";
+  if (!person || outfit.official) return;
   const m = 640; // pixels a metre
-  if (person && !outfit.official) {
-    g.fillStyle = ink;
-    g.textAlign = "center";
-    g.textBaseline = "alphabetic";
-    g.font = "900 29px sans-serif";
-    g.letterSpacing = "2px";
-    g.fillText(person.name.split(" ").pop()!.toUpperCase(), 128, (0.5 - 0.395) * m, 0.3 * m);
-    g.letterSpacing = "0px";
-    g.save();
-    g.translate(128, (0.5 - 0.098) * m);
-    g.scale(0.82, 1);
-    g.font = "900 198px sans-serif";
-    const number = String(person.number);
-    const max = 0.33 * m;
-    g.strokeStyle = outfit.shirt;
-    g.lineWidth = 6;
-    g.strokeText(number, 0, 0, max);
-    g.fillText(number, 0, 0, max);
-    g.restore();
-    g.font = "900 44px sans-serif";
-    g.fillText(String(person.number), 256 + 128, (0.5 - 0.26) * m, 0.1 * m);
-  }
-  if (outfit.crest !== null && !outfit.official) {
-    // A woven crest, opposite a small two-tone pennant on the right chest.
-    crest(g, 384 + 0.085 * m, 0.135 * m, 0.065 * m, outfit);
-    g.save();
-    g.translate(384 - 0.085 * m, 0.135 * m);
-    g.fillStyle = ink;
-    g.fill(new Path2D("M-16 -7 L14 -7 L7 -2 L-7 -2 L-2 2 L-7 7 Z M-4 1 L7 1 L-2 8 Z"));
-    g.restore();
-    g.fillStyle = ink;
-    g.fillRect(384 - 0.119 * m, 0.44 * m, 26, 12);
-    g.fillStyle = outfit.shirt;
-    g.fillRect(384 - 0.119 * m + 2, 0.44 * m + 2, 22, 8);
-    g.fillStyle = ink;
-    g.fillRect(384 - 0.119 * m + 4, 0.44 * m + 5, 12, 2);
-  }
-}
-
-function crest(g: CanvasRenderingContext2D, x: number, y: number, width: number, outfit: Outfit) {
-  const r = rng(outfit.crest!);
-  const shapeIndex = Math.floor(r() * SHAPES.length);
-  const division = pick(r, DIVISIONS);
-  const charge = pick(r, CHARGE_KEYS);
-  const a = outfit.shirt,
-    b = outfit.trim.toLowerCase() === a.toLowerCase() ? shade(a, -0.4) : outfit.trim;
+  const number = String(person.number);
+  g.fillStyle = readable(outfit.trim, outfit.shirt);
+  g.textAlign = "center";
+  g.textBaseline = "alphabetic";
+  g.font = "900 29px sans-serif";
+  g.letterSpacing = "2px";
+  g.fillText(person.name.split(" ").pop()!.toUpperCase(), 128, (0.5 - 0.395) * m, 0.3 * m);
+  g.letterSpacing = "0px";
   g.save();
-  g.translate(x - width / 2, y - (width * 1.2) / 2);
-  g.scale(width / 100, width / 100);
-  const shield = new Path2D(SHAPES[shapeIndex]);
-  g.fillStyle = b;
-  g.fill(shield);
-  g.save();
-  g.clip(shield);
-  g.fillStyle = a;
-  if (division === "pale") g.fillRect(50, 0, 50, 120);
-  else if (division === "fess") g.fillRect(0, 60, 100, 60);
-  else if (division === "quarterly") {
-    g.fillRect(50, 0, 50, 60);
-    g.fillRect(0, 60, 50, 60);
-  } else if (division === "stripes") for (let i = 0; i < 5; i++) g.fillRect(10 + i * 20, 0, 10, 120);
-  else g.fillRect(12, 12, 76, 96);
+  g.translate(128, (0.5 - 0.098) * m);
+  g.scale(0.82, 1);
+  g.font = "900 198px sans-serif";
+  const max = 0.33 * m;
+  g.strokeStyle = outfit.shirt;
+  g.lineWidth = 6;
+  g.strokeText(number, 0, 0, max);
+  g.fillText(number, 0, 0, max);
   g.restore();
-  g.fillStyle = shade(b, 0.2);
-  g.fill(new Path2D(CHARGES[charge]));
-  g.lineWidth = 5;
-  g.strokeStyle = shade(b, -0.5);
-  g.stroke(shield);
-  g.restore();
+  g.fillStyle = readable(outfit.trim, outfit.shorts);
+  g.font = "900 60px sans-serif";
+  g.fillText(number, 128, DECAL_H - 10, 0.12 * m);
 }

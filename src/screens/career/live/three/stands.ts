@@ -4,6 +4,7 @@ import { Blocks, Panels, randomStream, texture } from "./surfaces";
 import { dugouts } from "./dugout";
 import { hybridCrowd, seats, type Seats } from "./supporters";
 import type { Budget } from "./quality";
+import { advert, perimeter, stamp, type TeamBrand } from "./brand";
 import { bank, seatMaterial, skylight, step, type StandFinish } from "./standSurfaces";
 import type { LiveStart, PlayedMatch } from "../../../../types";
 
@@ -117,6 +118,7 @@ export function buildStands(
   budget: Budget,
   fans?: T.Texture,
   finish?: StandFinish,
+  brands?: [TeamBrand, TeamBrand],
 ) {
   const { home, away, stadium, attendance, away_attendance } = venue;
   const random = randomStream(home.club_id + 29);
@@ -169,7 +171,9 @@ export function buildStands(
       g.fillRect(x - 115, 85, 230, 128);
       g.font = "bold 48px sans-serif";
       g.fillStyle = contrast(team.kit_primary);
-      g.fillText(team.short_name.toUpperCase(), x, 149, 211);
+      const crest = brands?.[team === home ? 0 : 1].crest;
+      if (crest) stamp(g, crest, x - 66, 149, 82, 98, [team.kit_primary]);
+      g.fillText(team.short_name.toUpperCase(), crest ? x + 42 : x, 149, crest ? 132 : 211);
     }
     screen.needsUpdate = true;
   }
@@ -184,8 +188,11 @@ export function buildStands(
     sign(home.short_name, "#f3f5ee", "#111b30"),
     sign(away.short_name, away.kit_primary, contrast(away.kit_primary)),
   ];
-  const ads =
-    design && !design.digital
+  // Clubs without sponsors, and matches recorded before brands were kept, show the club and the ground.
+  const adverts = perimeter([home, away], brands, !bowl);
+  const ads = adverts.length
+    ? adverts.map((mark) => advert(mark, !design || design.digital))
+    : design && !design.digital
       ? [ribbons[0], ribbons[1], ribbons[2], ribbons[0]]
       : [
           sign("TOUCHLINES", "#182455", "#c2fc51", true),
@@ -565,7 +572,7 @@ export function buildStands(
     if (!curve || span(-3.55) > 2) {
       const board = -3.55;
       block(0, 0.48, board, span(board), 0.99, 0.24, "#15171e");
-      if (!curve) boards.add(ads[i % 4], width - 0.03, 0.9, ...pos(0, 0.51, board - 0.17), yaw + Math.PI);
+      if (!curve) boards.add(ads[i % ads.length], width - 0.03, 0.9, ...pos(0, 0.51, board - 0.17), yaw + Math.PI);
     }
   });
   // Open grounds use freestanding corner towers. Larger bowls carry

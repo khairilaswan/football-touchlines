@@ -16,12 +16,14 @@ fn match_visuals_deserializes_legacy_payload_without_stadium_keys() {
     assert_eq!(parsed.stadium_id, None);
     assert_eq!(parsed.stadium_asset, None);
     assert!(parsed.stadium_source_ids.is_empty());
+    assert_eq!(parsed.brands, None);
 
     // Optional fields stay omitted when unset so older consumers stay clean
     let encoded = serde_json::to_string(&parsed).unwrap();
     assert!(!encoded.contains("stadium_id"));
     assert!(!encoded.contains("stadium_asset"));
     assert!(!encoded.contains("stadium_source_ids"));
+    assert!(!encoded.contains("brands"));
 }
 
 #[test]
