@@ -448,6 +448,9 @@ pub struct Opening {
     /// Why they called or approached us, carried from the incoming call when available.
     #[serde(default)]
     pub incoming_reason: Option<String>,
+    /// Explicit press conference occasion (e.g. "New appointment", "Signing unveiling", "Pre-match").
+    #[serde(default)]
+    pub occasion: Option<String>,
 }
 
 impl Opening {
@@ -458,7 +461,7 @@ impl Opening {
             Kind::Press { .. } => (Method::Media, Subject::Performance),
             _ => (Method::FaceToFace, Subject::General),
         };
-        Opening { method, subject, urgent: false, initiated_by_them: false, incoming_reason: None }
+        Opening { method, subject, urgent: false, initiated_by_them: false, incoming_reason: None, occasion: None }
     }
 }
 
@@ -834,14 +837,37 @@ pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result
     {
         ctx_bits.push("Today is a squad rest day (no team training).".into());
     }
-    if let Some(m) = super::relative_match_line(world, career) {
-        ctx_bits.push(m);
+    let suppress_friendly_match = conv.presser.as_ref().is_some_and(|p| {
+        let next_is_friendly = career.next_fixture().is_some_and(|f| f.kind == crate::career::FixtureKind::Friendly);
+        let q_about_match = p
+            .current
+            .as_ref()
+            .is_some_and(|q| matches!(q.angle, super::press::Angle::Fixture | super::press::Angle::Rivalry | super::press::Angle::Result));
+        next_is_friendly && !q_about_match
+    });
+    if !suppress_friendly_match {
+        if let Some(m) = super::relative_match_line(world, career) {
+            ctx_bits.push(m);
+        }
     }
+    let scene_line = if let Some(p) = &conv.presser {
+        let mut bits = vec![format!("Press conference ({})", p.occasion)];
+        if let Some(q) = &p.current {
+            bits.push(format!("topic: {}", q.angle.label()));
+            if let Some(Who::Player(pid)) = q.about {
+                if let Some(pl) = world.player(pid) {
+                    bits.push(format!("about player: {}", pl.person.full_name()));
+                }
+            }
+        }
+        bits.join(" · ")
+    } else {
+        format!("Conversation with {} ({:?})", conv.with_name, conv.kind)
+    };
     let user = format!(
-        "Context: {}\nConversation with {} ({:?}).\nRecent lines:\n{}\n\nSuggest 3 distinct manager replies with varied tones as a JSON array.",
+        "Context: {}\n{}.\nRecent lines:\n{}\n\nSuggest 3 distinct manager replies with varied tones as a JSON array.",
         ctx_bits.join(" "),
-        conv.with_name,
-        conv.kind,
+        scene_line,
         recent.join("\n")
     );
     Ok((system, user, fallback))
@@ -1342,7 +1368,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
 
     // A press conference: a room of reporters.
     if let Kind::Press { fixture } = kind {
-        if let Some(p) = super::press::open(world, career, fixture, id) {
+        if let Some(p) = super::press::open_with_occasion(world, career, fixture, id, opening.occasion.as_deref()) {
             if let Some(fid) = career.talk.press_due.take() {
                 crate::career::agenda::clear_post_match_press(career, fid);
             }
@@ -2458,7 +2484,12 @@ pub fn prepare_led_with_context(
     if career.talk.conversations[i].presser.is_some() {
         let conv = &career.talk.conversations[i];
         if led && super::press::ai_decides() && approach.is_none_or(|a| a != Approach::Goodbye) {
-            return super::press::led_plan(world, career, conv, clean_text, level).ok_or_else(|| "The press conference is over.".to_string());
+            let expanded = if clean_text.trim().is_empty() {
+                approach.map(|a| press_line("", a)).unwrap_or_default()
+            } else {
+                clean_text.to_string()
+            };
+            return super::press::led_plan(world, career, conv, &expanded, level).ok_or_else(|| "The press conference is over.".to_string());
         }
         let a = approach.unwrap_or_else(|| if clean_text.trim().is_empty() { Approach::Calm } else { classify(conv.kind, clean_text) });
         return super::press::plan(world, career, conv, clean_text, a, level).ok_or_else(|| "The press conference is over.".to_string());
@@ -2850,7 +2881,9 @@ pub fn parse_reply(raw: &str) -> Option<NpcReply> {
     use super::model_text::{find_json, looks_like_json_answer, strip_thinking};
     let s = strip_thinking(raw);
     let s = s.trim();
-    if let Some(r) = find_json::<NpcReply>(s, |r| !r.reply.trim().is_empty()) {
+    if let Some(r) = find_json::<NpcReply>(s, |r| {
+        !r.reply.trim().is_empty() || r.question.as_deref().is_some_and(|q| !q.trim().is_empty())
+    }) {
         return Some(r);
     }
     if looks_like_json_answer(s) {
@@ -4817,7 +4850,13 @@ fn apply_verdict(
 /// Whether a verdict from the model can be read for this chat (a broken
 /// one changes nothing).
 pub fn verdict_readable(_world: &World, career: &Career, conv_id: u32, changes: &serde_json::Value) -> bool {
-    career.talk.conversations.iter().find(|c| c.id == conv_id).is_none_or(|c| super::verdict::read(changes, c.kind).is_some())
+    career.talk.conversations.iter().find(|c| c.id == conv_id).is_none_or(|c| {
+        if c.presser.is_some() {
+            super::press::read_verdict(changes).is_some()
+        } else {
+            super::verdict::read(changes, c.kind).is_some()
+        }
+    })
 }
 
 /// Ends a conversation and remembers it as a one-line fact. Face to face,
@@ -4892,9 +4931,51 @@ fn close(world: &World, career: &mut Career, conv_id: u32, cut_short: bool) -> R
     let result = if result.is_empty() { "nothing changed".to_string() } else { result.join(", ") };
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let when = format!("{} {}", c.date.day, MONTHS[usize::from(c.date.month.clamp(1, 12)) - 1]);
-    let summary = match &c.room {
-        Some(r) => format!("On {when} {user_name} held a {} with {}; {result}.", r.title.to_lowercase(), names_list(&r.members)),
-        None => format!("On {when} {user_name} and {} talked about {topic}; {result}.", c.with_name),
+    let summary = if let Some(p) = &c.presser {
+        let mut bits: Vec<String> = Vec::new();
+        if c.walked_out || p.asked < p.planned {
+            bits.push("walked out early".into());
+        } else {
+            bits.push(format!("the room ended {}", p.mood().to_lowercase()));
+        }
+        if p.caught_out > 0 {
+            bits.push(if p.caught_out == 1 { "caught contradicting yourself once".into() } else { format!("caught contradicting yourself {} times", p.caught_out) });
+        }
+        if c.mood_moved > 0 {
+            bits.push("lifted the dressing room".into());
+        } else if c.mood_moved < 0 {
+            bits.push("upset the dressing room".into());
+        }
+        for &(pid, delta) in p.player_moved.iter().take(2) {
+            if let Some(pl) = world.player(pid) {
+                if delta > 0 {
+                    bits.push(format!("boosted {}'s morale", pl.person.last_name));
+                } else if delta < 0 {
+                    bits.push(format!("upset {}", pl.person.last_name));
+                }
+            }
+        }
+        if p.board_moved >= 0.5 {
+            bits.push("pleased the board".into());
+        } else if p.board_moved <= -0.5 {
+            bits.push("concerned the board".into());
+        }
+        let occ = p.occasion.trim();
+        let occ_label = if occ.to_lowercase().contains("press conference") {
+            occ.to_lowercase()
+        } else {
+            format!("{} press conference", occ.to_lowercase())
+        };
+        format!(
+            "On {when} {user_name} held a {occ_label} with {} reporter{}; {}.",
+            p.reporters.len(),
+            if p.reporters.len() == 1 { "" } else { "s" },
+            bits.join(", ")
+        )
+    } else if let Some(r) = &c.room {
+        format!("On {when} {user_name} held a {} with {}; {result}.", r.title.to_lowercase(), names_list(&r.members))
+    } else {
+        format!("On {when} {user_name} and {} talked about {topic}; {result}.", c.with_name)
     };
     let mut d = Draft::new(Topic::Conversation, Scope::Private, 2, summary.clone())
         .about(c.with)

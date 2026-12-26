@@ -4564,6 +4564,38 @@ pub fn hold(world: &mut World, career: &mut Career, id: u32, topic: Topic) -> Re
     Ok(Held { text, open_press })
 }
 
+fn press_occasion_for_entry(e: &Entry) -> Option<String> {
+    if let Some(lbl) = e.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let low = lbl.to_lowercase();
+        if low.contains("new appointment") {
+            return Some("New appointment".into());
+        }
+        if low.contains("signing unveiling") {
+            return Some("Signing unveiling".into());
+        }
+        if low.contains("start-of-season") || low.contains("start of season") {
+            return Some("Start of season".into());
+        }
+        if low.contains("end-of-season") || low.contains("end of season") {
+            return Some("End of season".into());
+        }
+        if low.contains("deadline day") {
+            return Some("Transfer deadline day".into());
+        }
+        if low.contains("post-match") {
+            return Some("Post-match".into());
+        }
+        if low.contains("pre-match") {
+            return Some("Pre-match".into());
+        }
+        return Some(lbl.trim_end_matches(" press conference").trim().to_string());
+    }
+    if e.routine_key.as_deref() == Some("press_pre_match") {
+        return Some("Pre-match".into());
+    }
+    None
+}
+
 /// The player opens a meeting as a conversation with everyone there (it
 /// takes an hour: half now, half when it ends). Returns the conversation.
 /// Press conferences still go through [`hold`].
@@ -4580,9 +4612,12 @@ pub fn open_meeting(world: &mut World, career: &mut Career, id: u32) -> Result<u
         if !held.open_press {
             return Err(held.text);
         }
-        let fixture = if e.routine_key.is_none() { e.fixture.or(career.talk.press_due) } else { None };
+        let fixture = if e.routine_key.is_none() { e.fixture.or(career.talk.press_due) } else { e.fixture };
+        let occasion = press_occasion_for_entry(&e);
         let kind = talk::chat::Kind::Press { fixture };
-        return talk::chat::start(world, career, kind);
+        let mut opening = talk::chat::Opening::default_for(kind);
+        opening.occasion = occasion;
+        return talk::chat::start_with(world, career, kind, opening);
     }
     if let Some(c) = e.conv.filter(|c| career.talk.conversations.iter().any(|x| x.id == *c && x.open)) {
         return Ok(c);

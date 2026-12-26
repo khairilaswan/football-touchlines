@@ -543,18 +543,25 @@ pub async fn talk_say(
                         })?;
                         let (mut r, bad) = grounded(&state, &ai, &req, r, text_of, chat::parse_reply, &earlier).await;
                         // Sentences that only repeat an earlier line go; nothing new left means the game's own words.
-                        r.reply = fsw_core::talk::fresh::new_part(&r.reply, &earlier);
-                        if r.reply.is_empty() {
-                            r.reply = plan.fallback.clone();
+                        // Keep an intentionally empty `reply` when `question` carries a press follow-up.
+                        let had_reply = !r.reply.trim().is_empty();
+                        let has_question = r.question.as_deref().is_some_and(|q| !q.trim().is_empty());
+                        if had_reply {
+                            r.reply = fsw_core::talk::fresh::new_part(&r.reply, &earlier);
+                            if r.reply.is_empty() && !has_question {
+                                r.reply = plan.fallback.clone();
+                            }
                         }
                         if !bad.is_empty() {
                             use fsw_core::talk::grounding::strip;
-                            r.reply = strip(&r.reply, &bad);
-                            if r.reply.is_empty() {
-                                r.reply = plan.fallback.clone();
+                            if !r.reply.is_empty() {
+                                r.reply = strip(&r.reply, &bad);
                             }
                             r.aside = r.aside.map(|a| strip(&a, &bad)).filter(|a| !a.is_empty());
                             r.question = r.question.map(|q| strip(&q, &bad)).filter(|q| !q.is_empty());
+                            if r.reply.is_empty() && r.question.as_deref().is_none_or(|q| q.trim().is_empty()) {
+                                r.reply = plan.fallback.clone();
+                            }
                         }
                         if plan.led
                             && r.changes.is_some()
@@ -590,11 +597,11 @@ pub async fn talk_say(
                 use tauri::Manager;
                 let ai = app.state::<AiState>();
                 if let Ok(done) = ask_background(&ai, &req).await {
-                    let lines = fsw_core::talk::press::parse_headlines(&done.text);
-                    if !lines.is_empty() {
+                    let items = fsw_core::talk::press::parse_headlines_structured(&done.text);
+                    if !items.is_empty() {
                         let state = app.state::<AppState>();
-                        let _ = with_career(&state, |_, c, _| {
-                            fsw_core::talk::press::reword_headlines(c, id, lines);
+                        let _ = with_career(&state, |w, c, _| {
+                            fsw_core::talk::press::reword_headlines_structured(w, c, id, items);
                             Ok(())
                         });
                         let _ = app.emit("talk-changed", id);
