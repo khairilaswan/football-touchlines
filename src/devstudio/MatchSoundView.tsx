@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clearCustomAudioCache, matchSoundTakes, previewMatchSound, previewSupporters, stopMatchPreview } from "../voice/crowd";
+import { clearCustomAudioCache, matchSoundTakes, previewAttendance, previewMatchSound, previewSupporters, stopMatchPreview } from "../voice/crowd";
 import { styles, neutralStyle } from "../voice/supporters";
 import type { WhistleCall } from "../voice/pitchSounds";
 import {
@@ -243,6 +243,20 @@ export default function MatchSoundView() {
           Each end uses its club’s league country and attendance. Preview the two layers in isolation here.
           Older matches without country data use mixed stands.
         </p>
+        <h3 style={{ margin: "14px 0 6px" }}>Compare attendance</h3>
+        <p className="muted small" style={{ margin: "0 0 10px" }}>
+          Hear a near pass, a far pass and a home goal. Each occupied ground is 80% full.
+          Choose an empty ground to isolate pitch sounds.
+        </p>
+        <div className="row tight" style={{ flexWrap: "wrap" }}>
+          {[0, 40, 400, 3000, 20000, 80000].map((count) => (
+            <button key={count} type="button" className="secondary small" onClick={() => {
+              setLastTest(null);
+              previewAttendance(count, STANDS[stand]);
+            }}>{count ? count.toLocaleString() + " fans" : "Empty ground"}</button>
+          ))}
+          <button type="button" className="secondary small" onClick={stopMatchPreview}>Stop</button>
+        </div>
       </section>
 
       <section className="card" style={{ padding: 14 }}>

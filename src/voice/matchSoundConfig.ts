@@ -49,14 +49,14 @@ export interface SoundSlotInfo {
 }
 
 export const SOUND_SLOTS: SoundSlotInfo[] = [
-  { id: "ambient", label: "Stadium ambient bed", group: "Atmosphere", description: "Crossfaded crowd murmur with occasional swells and applause" },
+  { id: "ambient", label: "Stadium ambient bed", group: "Atmosphere", description: "Individual calls, local crowds and stadium ambience by attendance" },
   { id: "kickoff", label: "Kick-off", group: "Atmosphere", description: "Opening whistle & crowd buzz" },
   { id: "half_time", label: "Half-time", group: "Atmosphere", description: "Half-time whistle & applause" },
   { id: "full_time", label: "Full-time", group: "Atmosphere", description: "Final whistle & stadium reaction" },
   { id: "sub", label: "Substitution", group: "Atmosphere", description: "Applause for players coming on/off" },
   { id: "injury", label: "Injury stoppage", group: "Atmosphere", description: "Concerned murmur / hush" },
 
-  { id: "goal_home", label: "Home goal", group: "Goals & Chances", description: "Full stadium eruption for a home goal" },
+  { id: "goal_home", label: "Home goal", group: "Goals & Chances", description: "Home supporters celebrate according to their numbers" },
   { id: "goal_away", label: "Away goal", group: "Goals & Chances", description: "Home hush + travelling supporters cheer" },
   { id: "chance_home", label: "Home chance", group: "Goals & Chances", description: "Oohs and gasps on a home shot" },
   { id: "chance_away", label: "Away chance", group: "Goals & Chances", description: "Nervous gasp on an away chance" },
@@ -80,7 +80,7 @@ export const SOUND_SLOTS: SoundSlotInfo[] = [
   { id: "var_roar", label: "VAR decision (for home)", group: "Set Pieces & VAR", description: "Relief / roar after favourable VAR call" },
   { id: "var_boo", label: "VAR decision (against home)", group: "Set Pieces & VAR", description: "Boos after unfavourable VAR call" },
 
-  { id: "sfx_kick", label: "Ball kick thud", group: "On-Pitch Micro-SFX", description: "Subtle leather strike on passes & shots" },
+  { id: "sfx_kick", label: "Ball contacts", group: "On-Pitch Micro-SFX", description: "Recorded foot touches, passes and drives, selected by ball speed" },
   { id: "sfx_header", label: "Header", group: "On-Pitch Micro-SFX", description: "Muffled impact in the air" },
   { id: "sfx_glove", label: "Keeper gloves", group: "On-Pitch Micro-SFX", description: "Glove slap on catches, tips and parries" },
   { id: "sfx_bounce", label: "Ball bounce", group: "On-Pitch Micro-SFX", description: "Ball landing on the turf" },

@@ -24,6 +24,7 @@ export function useCrowd({
   speed,
   stadium,
   pitchLength = 105,
+  pitchWidth = 68,
   stride = 47,
   periods,
   atmosphere = 1.0,
@@ -44,6 +45,7 @@ export function useCrowd({
   speed: number;
   stadium?: StadiumSound;
   pitchLength?: number;
+  pitchWidth?: number;
   stride?: number;
   periods?: PeriodMark[];
   atmosphere?: number;
@@ -118,8 +120,8 @@ export function useCrowd({
     if (!c || from < 0 || frame <= from || (!playing && !reachedEnd) || quiet || frame - from > fps * 6) return;
     const fast = c.isFast(speed);
     c.setPressure(fast ? 0 : pressureAt(track, frame, pitchLength, stride));
-    playMatchInterval(c, { track, events, notes, from, frame, lastFrame, fps, fast, pitchLength, stride, periods });
-  }, [events, notes, frame, lastFrame, speed, quiet, playing, fps, track, pitchLength, stride, periods]);
+    playMatchInterval(c, { track, events, notes, from, frame, lastFrame, fps, fast, pitchLength, pitchWidth, stride, periods });
+  }, [events, notes, frame, lastFrame, speed, quiet, playing, fps, track, pitchLength, pitchWidth, stride, periods]);
 
   const trigger = useCallback(
     (m: CrowdMoment) => {

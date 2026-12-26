@@ -7,7 +7,7 @@ import type { End } from "./supporters";
 
 export interface MatchAudio {
   sfx(kind: PitchSfx, impact?: Impact): void;
-  whistle(call: WhistleCall): void;
+  whistle(call: WhistleCall, impact?: Impact): void;
   moment(id: CrowdMoment, fast: boolean, team?: End, strength?: number): void;
 }
 interface Interval {
@@ -21,35 +21,54 @@ interface Interval {
   fast: boolean;
   periods?: PeriodMark[];
   pitchLength?: number;
+  pitchWidth?: number;
   stride?: number;
 }
 
+/** Pitch-side microphone at halfway, eight metres behind the near line.
+ * Both axes reverse after each period, just as in the match renderer. */
+export function pitchLocation(data: Interval, frame: number, point?: MatchMove["contact"]): Impact {
+  const { track, pitchLength = 105, pitchWidth = 68, stride = 47, periods } = data;
+  const i = frame * stride;
+  const coord = (k: number) => (point ? point[k] / 100 : (track?.frames[i + k] ?? NaN) / 10);
+  const x = coord(0),
+    y = coord(1),
+    z = coord(2);
+  if (![x, y, z].every(Number.isFinite) || pitchLength <= 0 || pitchWidth <= 0) return {};
+  const flip = periodIndexAt(periods, frame) % 2 === 1;
+  const lateral = (flip ? -1 : 1) * (x - pitchLength / 2);
+  const depth = 8 + (flip ? y : pitchWidth - y);
+  const distance = Math.hypot(lateral, depth, z - 4);
+  return { distance, pan: (0.81 * lateral) / Math.max(1, distance) };
+}
+
 function contact(c: MatchAudio, m: MatchMove, data: Interval) {
-  const { track, pitchLength = 105, stride = 47, periods } = data;
-  // Contact coordinates are cm, legacy frames are dm. Match the end
-  // change used by the broadcast camera. Centre unlocated impacts.
-  const x = m.contact ? m.contact[0] / 100 : (track?.frames[m.frame * stride] ?? NaN) / 10;
-  const sign = periodIndexAt(periods, m.frame) % 2 ? -1 : 1;
-  const pan = Number.isFinite(x) ? sign * Math.max(-0.64, Math.min(0.64, (x / pitchLength - 0.5) * 1.28)) : 0;
-  const speed = m.speed ?? (m.kind === "shot" ? 26 : 15);
-  const power = Math.min(1, speed / 30);
+  const location = pitchLocation(data, m.frame, m.contact);
+  const speed = m.speed ?? (m.kind === "shot" || m.kind === "clear" ? 26 : 15);
+  const power = Math.max(0, Math.min(1, speed / 30));
   if (isStrike(m)) {
-    c.sfx("kick", { pan, gain: 0.36 + power * 0.86, pitch: 1.09 - power * 0.17 });
+    const strike = speed < 7 ? "touch" : speed >= 21 || (m.surface === "instep" && speed >= 17) ? "drive" : "pass";
+    c.sfx("kick", { ...location, strike, gain: 0.32 + power * 0.88, pitch: 1.025 - power * 0.06 });
   } else if (m.kind === "woodwork") {
-    c.sfx("post", { pan, gain: 0.66 + power * 0.55, surface: m.surface === "bar" ? "bar" : "post" });
+    c.sfx("post", { ...location, gain: 0.66 + power * 0.55, surface: m.surface === "bar" ? "bar" : "post" });
   } else if (m.kind === "net") {
-    c.sfx("net", { pan, gain: 0.7 + power * 0.58 });
+    c.sfx("net", { ...location, gain: 0.7 + power * 0.58 });
   } else if (m.kind === "keeper_touch") {
     const firm = m.save === "parry" || m.save === "punch" || m.save === "tip";
-    c.sfx("glove", { pan, gain: firm ? 1.15 : 0.75, pitch: firm ? 1.12 : 0.93 });
+    c.sfx("glove", { ...location, gain: firm ? 1.15 : 0.75, pitch: firm ? 1.12 : 0.93 });
   } else if (m.kind === "header") {
-    c.sfx("header", { pan });
+    c.sfx("header", location);
   } else if (m.kind === "bounce" && speed >= 6) {
-    c.sfx("bounce", { pan, gain: 0.25 + power * 0.68 });
+    c.sfx("bounce", { ...location, gain: 0.25 + power * 0.68 });
   } else if (m.kind === "tackle") {
-    c.sfx("tackle", { pan });
-  } else if (m.kind === "control" && m.slot % 11 !== 0 && m.frame > 0) {
-    const states = track?.ball_state;
+    c.sfx("tackle", location);
+  } else if (m.kind === "control" || m.kind === "carry" || m.kind === "touch") {
+    // Older recordings include possession changes without physical touches.
+    if (m.speed && m.contact && m.surface !== "glove" && m.surface !== "head" && m.surface !== "chest") {
+      c.sfx("kick", { ...location, strike: "touch", gain: 0.12 + Math.min(0.26, m.speed * 0.024) });
+    }
+    if (m.kind !== "control" || m.slot % 11 === 0 || m.frame <= 0) return;
+    const states = data.track?.ball_state;
     const team = m.slot < 11 ? 0 : 1;
     if (states && (states[m.frame - 1] & 6) === (1 - team) * 4 && states[m.frame] >> 3 === m.slot + 1) {
       c.moment(team ? "steal_away" : "steal_home", false, team);
@@ -72,20 +91,18 @@ export function playMatchInterval(c: MatchAudio, data: Interval) {
   for (const e of events) {
     const k = e.kind;
     const at =
-      k.type === "half_time" || (k.type === "full_time" && lastFrame !== undefined && e.frame === lastFrame + 1)
-        ? e.frame - 1
-        : e.frame;
+      k.type === "half_time" || (k.type === "full_time" && lastFrame !== undefined && e.frame === lastFrame + 1) ? e.frame - 1 : e.frame;
     const opening = k.type === "kickoff" && at === 0 && from === 0;
     if ((!opening && at <= from) || at > frame) continue;
     const team = e.team === 1 ? 1 : 0;
     switch (k.type) {
       case "goal":
-        if (fast || !hasContact(at, "net", fps)) c.sfx("net");
+        if (fast || !hasContact(at, "net", fps)) c.sfx("net", pitchLocation(data, at));
         c.moment(team ? "goal_away" : "goal_home", fast, team);
         break;
       case "shot": {
         if (fast) break;
-        if (!track?.moves?.length) c.sfx("kick");
+        if (!track?.moves?.length) c.sfx("kick", { ...pitchLocation(data, at), strike: "drive" });
         // A strike and its outcome can arrive together at higher speeds.
         if (
           events.some(
@@ -93,21 +110,18 @@ export function playMatchInterval(c: MatchAudio, data: Interval) {
           )
         )
           break;
-        if (
-          !k.on_target &&
-          notes.some((n) => n.kind.type === "woodwork" && n.team === team && n.frame >= at && n.frame <= at + fps * 2)
-        )
+        if (!k.on_target && notes.some((n) => n.kind.type === "woodwork" && n.team === team && n.frame >= at && n.frame <= at + fps * 2))
           break;
         if (!k.on_target && k.xg >= 0.18) c.moment("miss", false, team, 0.72 + Math.min(k.xg, 0.55));
         else if (k.on_target || k.xg >= 0.12) c.moment(team ? "chance_away" : "chance_home", false, team, 0.64 + Math.min(k.xg, 0.55));
         break;
       }
       case "save":
-        if (!fast && !hasContact(at, "keeper_touch")) c.sfx("glove");
+        if (!fast && !hasContact(at, "keeper_touch")) c.sfx("glove", pitchLocation(data, at));
         if (!notes.some((n) => n.frame === at && n.kind.type === "double_save")) c.moment("save", fast, team);
         break;
       case "yellow":
-        if (!fast) c.whistle("booking");
+        if (!fast) c.whistle("booking", pitchLocation(data, at));
         c.moment("card", fast, team);
         break;
       case "red":
@@ -134,7 +148,7 @@ export function playMatchInterval(c: MatchAudio, data: Interval) {
     const decision = team ? "decision_against_away" : "decision_against_home";
     switch (k.type) {
       case "woodwork":
-        if (!hasContact(n.frame, "woodwork")) c.sfx("post", { surface: k.bar ? "bar" : "post" });
+        if (!hasContact(n.frame, "woodwork")) c.sfx("post", { ...pitchLocation(data, n.frame), surface: k.bar ? "bar" : "post" });
         c.moment("woodwork", false, team);
         break;
       case "penalty_waved":
@@ -148,19 +162,19 @@ export function playMatchInterval(c: MatchAudio, data: Interval) {
           !events.some((e) => e.frame === n.frame && (e.kind.type === "yellow" || e.kind.type === "red")) &&
           !notes.some((v) => v.frame === n.frame && v.kind.type === "penalty")
         ) {
-          c.whistle("foul");
+          c.whistle("foul", pitchLocation(data, n.frame));
           c.moment(decision, false, team, k.type === "foul" ? 0.68 : 1);
         }
         break;
       case "simulation":
-        if (k.booked) c.whistle("booking");
+        if (k.booked) c.whistle("booking", pitchLocation(data, n.frame));
         break;
       case "offside":
-        c.whistle("offside");
+        c.whistle("offside", pitchLocation(data, n.frame));
         if (k.chance) c.moment(decision, false, team);
         break;
       case "kick_off":
-        c.whistle("restart");
+        c.whistle("restart", pitchLocation(data, n.frame));
         break;
       case "throw_in":
         if (k.long) c.moment(team ? "set_piece_away" : "set_piece_home", false, team, 0.75);

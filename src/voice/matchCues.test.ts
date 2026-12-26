@@ -141,3 +141,76 @@ test("a tactical foul, regular foul and resulting card share a single whistle", 
   const events = [event({ type: "yellow", player: 4 }, 1)];
   assert.deepEqual(run({ events, notes }).calls, ["booking", "card/1"]);
 });
+
+test("same occupancy, different populations and travelling sections", () => {
+  const village = supportLevels({ attendance: 400, capacity: 500 });
+  const city = supportLevels({ attendance: 20000, capacity: 25000, awayAttendance: 400 });
+  assert.ok(city.crowd > 3 * village.crowd);
+  assert.equal(village.ground.banks.local, 1);
+  assert.equal(city.ground.banks.stadium, 1);
+  assert.equal(city.ends[1].banks.local, 1);
+  assert.equal(city.ends[0].banks.stadium, 1);
+  assert.equal(supportLevels({ attendance: 3000 }).ground.banks.stand, 1);
+  assert.equal(supportLevels({ attendance: 5 }).ground.banks.sideline, 1);
+  assert.equal(supportLevels({ attendance: 80000 }).ground.density, 1);
+  assert.ok(village.ground.gap > city.ground.gap);
+  assert.ok(village.ground.interval > city.ground.interval);
+  assert.ok(supportLevels({ attendance: 400, capacity: 25000 }).crowd < village.crowd);
+  assert.equal(supportLevels({ capacity: 500 }).crowd, village.crowd);
+  const empty = supportLevels({ attendance: 0, capacity: 50000, awayAttendance: 42 });
+  assert.deepEqual(empty.levels, [0, 0]);
+  assert.deepEqual(Object.values(empty.ground.banks), [0, 0, 0, 0]);
+});
+
+test("population fades conserve power without sharp jumps at bank boundaries", () => {
+  let previous = Object.values(supportLevels({ attendance: 1 }).ground.banks);
+  for (let attendance = 2; attendance <= 15001; attendance++) {
+    const weights = Object.values(supportLevels({ attendance }).ground.banks);
+    assert.ok(Math.abs(weights.reduce((v, w) => v + w * w, 0) - 1) < 1e-8);
+    assert.ok(weights.every((w, i) => Math.abs(w - previous[i]) < 0.015));
+    previous = weights;
+  }
+});
+
+test("depth, height and both pitch axes follow contact coordinates and legacy frames", () => {
+  const move: MatchMove = { kind: "pass", slot: 5, frame: 5, speed: 12, contact: [3000, 6000, 0] };
+  const t = track([move]);
+  const sample = (periods = [0]) =>
+    run({
+      track: t,
+      pitchWidth: 60,
+      pitchLength: 100,
+      periods: periods.map((frame) => ({ frame, start_minute: 0, length_minutes: 45 })),
+    }).impacts[0];
+  const near = sample();
+  const far = sample([0, 5]);
+  assert.equal(near.distance, Math.hypot(20, 8, 4));
+  assert.equal(far.distance, Math.hypot(20, 68, 4));
+  assert.ok(near.pan! < 0 && far.pan! > 0 && Math.abs(far.pan!) < Math.abs(near.pan!));
+  assert.equal(near.strike, far.strike);
+  t.frames.set([300, 600, 0], 5 * 47);
+  delete move.contact;
+  assert.deepEqual(sample(), near);
+  t.frames[5 * 47 + 2] = 40;
+  assert.equal(sample().distance, Math.hypot(20, 8, 0));
+  assert.equal(run({ events: [goal] }).impacts[0].distance, undefined);
+});
+
+test("recorded foot contacts use separate pools without duplicating throws, headers or non-foot control", () => {
+  const trackWithTouches = track([
+    { kind: "control", speed: 3, surface: "inside", frame: 5, slot: 4, contact: [140, 120, 0] },
+    { kind: "carry", speed: 6, frame: 6, slot: 4, contact: [300, 140, 0] },
+    { kind: "pass", speed: 16, frame: 7, slot: 4 },
+    { kind: "shot", speed: 24, frame: 8, slot: 8 },
+    { kind: "clear", frame: 9, slot: 19 },
+    { kind: "throw", frame: 10, slot: 13 },
+    { kind: "control", speed: 3, surface: "chest", frame: 11, slot: 8, contact: [400, 160, 120] },
+    { kind: "header", frame: 12, slot: 4 },
+  ]);
+  const { calls, impacts } = run({ frame: 12, track: trackWithTouches });
+  assert.deepEqual(calls, ["kick", "kick", "kick", "kick", "kick", "header"]);
+  assert.deepEqual(
+    impacts.map((i) => i.strike),
+    ["touch", "touch", "pass", "drive", "drive", undefined],
+  );
+});
