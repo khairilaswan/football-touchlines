@@ -25,7 +25,8 @@ import { buildMatchInteractables, findFocusedInteractable, type FocusedInteracta
 import { evaluateManagerZone, type ManagerZoneStatus } from "./touchlinePresence";
 import { ballResponse } from "../impacts";
 import * as T from "three";
-import { broadcastLens } from "./lens";
+import { daylight } from "./daylight";
+import { broadcastLens, gradeFor, mixGrades } from "./lens";
 import type { LiveStart, MatchEvent, PlayedMatch } from "../../../../types";
 import type { MatchActors, MatchFrame, Pitch } from "../matchFrame";
 import { resolveAwayKit } from "../kitColors";
@@ -478,7 +479,7 @@ function contactShadows(
   boots: T.Bone[],
   centres: T.Vector3[],
   sideline: T.SkinnedMesh[],
-  sun: { direction: T.Vector3; night: boolean },
+  light: ReturnType<typeof lights>["state"],
   mapped: boolean,
 ) {
   // A dark core for the turf right under a boot, and a wide soft falloff
@@ -506,8 +507,14 @@ function contactShadows(
   // Without a shadow map the painted shadows carry all of the grounding.
   const shadows = layer(blob("#000e09d8", "#0012066a", 0.42), mapped ? 0.78 : 1, 26 + sideline.length);
   const contacts = layer(blob("#000a06f2", "#000e0880", 0.36), mapped ? 0.9 : 1, boots.length + sideline.length * 2);
-  // Long soft shadows towards the low side of the sun on Low, in daylight.
-  const cast = !mapped && !sun.night ? layer(blob("#00100895", "#0012064a", 0.5), 1, 25) : null;
+  // Long soft shadows on Low: one away from the sun, and a faint one away from each bank of lamps.
+  const long = blob("#00100895", "#0012064a", 0.5);
+  const casts = mapped
+    ? []
+    : [
+        { mesh: layer(long, 1, 25), from: [undefined], strength: () => light.sun },
+        { mesh: layer(long, 0, 100), from: light.places, strength: () => 0.42 * light.lamps },
+      ];
   const m = new T.Matrix4(),
     q = new T.Quaternion(),
     up = new T.Vector3(0, 1, 0),
@@ -516,17 +523,28 @@ function contactShadows(
     at = new T.Vector3();
   return (f: MatchFrame, actors: MatchActors, intro: boolean) => {
     shadows.count = contacts.count = 0;
-    if (cast) cast.count = 0;
+    // Right under a player none of the four banks reaches the grass.
+    if (mapped) (shadows.material as T.MeshBasicMaterial).opacity = 0.78 + 0.22 * light.lamps;
+    for (const { mesh, strength } of casts) {
+      mesh.count = 0;
+      mesh.visible = strength() > 0;
+      (mesh.material as T.MeshBasicMaterial).opacity = strength();
+    }
     const add = (x: number, z: number, r: number) => shadows.setMatrixAt(shadows.count++, m.makeScale(r, 1, r * 0.76).setPosition(x, 0.018, z));
-    // Ground projection of a 1.8 m body, clamped for a low winter sun.
-    const d = sun.direction;
-    const reach = Math.min(3.2, 1.8 / Math.max(0.45, d.y / Math.max(0.05, Math.hypot(d.x, d.z))));
-    const heading = Math.atan2(-d.x, -d.z);
+    const d = new T.Vector3();
     const throwShadow = (x: number, z: number) => {
-      if (!cast) return;
-      q.setFromAxisAngle(up, heading);
-      at.set(x - (d.x / Math.hypot(d.x, d.z)) * reach * 0.5, 0.017, z - (d.z / Math.hypot(d.x, d.z)) * reach * 0.5);
-      cast.setMatrixAt(cast.count++, m.compose(at, q, stretch.set(0.62, 1, reach + 0.5)));
+      for (const { mesh, from } of casts)
+        if (mesh.visible)
+          for (const lamp of from) {
+            if (lamp) d.set(lamp[0] - x, lamp[1], lamp[2] - z);
+            else d.copy(light.direction);
+            // Ground projection of a 1.8 m body, clamped for a low winter sun.
+            const flat = Math.max(0.05, Math.hypot(d.x, d.z));
+            const reach = Math.min(3.2, 1.8 / Math.max(0.45, d.y / flat));
+            q.setFromAxisAngle(up, Math.atan2(-d.x, -d.z));
+            at.set(x - (d.x / flat) * reach * 0.5, 0.017, z - (d.z / flat) * reach * 0.5);
+            mesh.setMatrixAt(mesh.count++, m.compose(at, q, stretch.set(0.62, 1, reach + 0.5)));
+          }
     };
     function plantShadow(boot: T.Bone) {
       boot.localToWorld(foot.set(0, -0.078, 0.06));
@@ -565,7 +583,7 @@ function contactShadows(
       add(f.bm, f.bym, 0.44 + Math.min(1, f.bz * 0.23));
     }
     shadows.instanceMatrix.needsUpdate = contacts.instanceMatrix.needsUpdate = true;
-    if (cast) cast.instanceMatrix.needsUpdate = true;
+    for (const { mesh } of casts) mesh.instanceMatrix.needsUpdate = true;
   };
 }
 
@@ -580,11 +598,10 @@ export async function createStadium(
   const { pitch_length: L, pitch_width: W } = pitch;
   const { home, away } = match;
   const { visuals } = match;
-  const night = visuals
-    ? visuals.kickoff >= 18 * 60
-    : "atmosphere" in match && (match.atmosphere === "electric" || match.atmosphere === "cauldron");
   const attendance = "fixture" in match ? match.fixture?.result : match;
   const weather = String(match.weather).toLowerCase();
+  const day = daylight(match, weather);
+  const night = day.floodlit;
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(36, 1, 0.15, 420);
   const renderer = new T.WebGLRenderer({ antialias: false, powerPreference: quality === "low" ? "low-power" : "high-performance" });
@@ -599,7 +616,8 @@ export async function createStadium(
   renderer.shadowMap.enabled = !!budget.shadow;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   canvas.addEventListener("webglcontextlost", onError);
-  const lens = broadcastLens(renderer, camera, budget, { night, weather });
+  const lens = broadcastLens(renderer, camera, budget, { night, weather, glow: night });
+  const grades = [gradeFor(true, weather), gradeFor(false, weather)];
   const resources = new Set<{ dispose(): void }>();
   let shared: Map<number, T.BufferGeometry> | undefined;
   let athlete: AthleteArt | undefined;
@@ -668,7 +686,7 @@ export async function createStadium(
       ([fx, fy, fz]): [number, number, number] => [fx + L * 0.5, fy, fz + W * 0.5],
     );
     const lampTops = masts(visuals?.bowl?.design, visuals?.capacity ?? attendance?.attendance ?? 32000, L, W);
-    const sun = lights(scene, L, W, night, weather, visuals?.kickoff ?? 900, budget, renderer, floodlightsWorld, stadiumAsset ? undefined : lampTops);
+    const sun = lights(scene, L, W, day, weather, budget, renderer, floodlightsWorld, stadiumAsset ? undefined : lampTops);
     const finish = stadiumAsset ? undefined : standFinish(quality, { night, wet: weather === "rain" });
     if (finish) resources.add(finish);
     const crowd: (
@@ -718,9 +736,10 @@ export async function createStadium(
     );
     const heat = heatLayer(scene, L, W);
     const follow = cameraOperator(camera);
-    const foreground = new T.Vector3();
+    const foreground = new T.Vector3(),
+      shown = { x: 0, z: 0, half: 0 };
     const dynamicDirector = createDynamicDirectorState();
-    const shadow = contactShadows(scene, players.boots, players.centres, staff.models, sun, !!budget.shadow);
+    const shadow = contactShadows(scene, players.boots, players.centres, staff.models, sun.state, !!budget.shadow);
     const ball = new T.Group();
     // One ball design per competition; mud in the rain or on a poor pitch.
     const competition = "fixture" in match ? match.fixture.competition_id : match.competition_id;
@@ -894,9 +913,17 @@ export async function createStadium(
         // Put the fine shadow map and the patch of individual blades in
         // front of low cameras, even when the ball is on the other wing.
         if (close && camera.position.y < 5) {
-          camera.getWorldDirection(foreground).multiplyScalar(3.5).add(camera.position);
-        } else foreground.set(f.bm, 0, f.bym);
-        sun(time, foreground.x, foreground.z);
+          const { x, z } = camera.getWorldDirection(foreground);
+          foreground.multiplyScalar(3.5).add(camera.position);
+          // The lamps throw shadows on all of the pitch that such a camera has in front of it.
+          Object.assign(shown, { x: camera.position.x + x * 20, z: camera.position.z + z * 20, half: 26 });
+        } else {
+          foreground.set(f.bm, 0, f.bym);
+          const wide = Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * Math.max(1, camera.aspect);
+          Object.assign(shown, { x: f.bm, z: f.bym, half: foreground.distanceTo(camera.position) * wide });
+        }
+        sun(day.clock(f.periods, f.fps, f.viewFrame), foreground.x, foreground.z, shown);
+        if (night) lens.grade(mixGrades(grades[0], grades[1], sun.state.air), 0.07 * sun.state.lamps);
         pitchFx(f, close, players.boots, foreground);
         shadow(f, actors, intro);
         heat(special ? null : opts.heat, f.flip);

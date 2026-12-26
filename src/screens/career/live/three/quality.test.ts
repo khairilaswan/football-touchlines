@@ -131,8 +131,8 @@ test("seating sections swap whole groups without exceeding the 3D crowd limit", 
 });
 
 test("daylight and floodlight maps supply distinct finite linear HDR radiance", () => {
-  const radiance = (night: boolean) => {
-    const map = skyMap(night, false, new T.Vector3(0, 1, 0));
+  const radiance = (dark: number) => {
+    const map = skyMap(dark, false, new T.Vector3(0, 1, 0));
     assert.equal(map.mapping, T.EquirectangularReflectionMapping);
     assert.equal(map.colorSpace, T.LinearSRGBColorSpace);
     let peak = 0;
@@ -144,7 +144,8 @@ test("daylight and floodlight maps supply distinct finite linear HDR radiance", 
     assert.ok(peak > 1);
     return peak;
   };
-  assert.notEqual(radiance(true), radiance(false));
+  assert.notEqual(radiance(1), radiance(0));
+  radiance(0.4);
 });
 
 test("both stadium maps contain a complete BasisLZ mip chain", () => {

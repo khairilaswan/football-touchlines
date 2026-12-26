@@ -156,6 +156,12 @@ fn region_centre(region: &str) -> Option<(f64, f64)> {
     REGIONS.iter().find(|(r, _, _)| *r == region).map(|(_, a, b)| (*a, *b))
 }
 
+/// Where a town is, if the game has its region or the capital of its nation.
+pub fn known(spot: &Spot) -> Option<(f64, f64)> {
+    let mapped = region_centre(&spot.region).is_some() || matches!(spot.nation.as_str(), "ENG" | "ITA" | "ESP" | "GER" | "FRA");
+    mapped.then(|| point(spot))
+}
+
 /// Where a town is: its region's centre plus a fixed nudge from its name.
 pub fn point(spot: &Spot) -> (f64, f64) {
     let (lat, lon) = region_centre(&spot.region).or_else(|| region_centre(capital_region(&spot.nation))).unwrap_or((52.0, -1.0));

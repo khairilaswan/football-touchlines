@@ -51,6 +51,11 @@ fn ft14_1_bench_staff_stations_and_match_visuals() {
     let (_, start) = live::start(&world, &c).unwrap();
     let visuals = start.visuals.expect("live::start should populate MatchVisuals");
     assert!(visuals.returning.contains(&old_boy));
+    // The daylight of the match follows from its day and its place.
+    assert_eq!(visuals.date, Some(c.date));
+    let place = visuals.place.as_ref().expect("an English ground is on the map");
+    assert_eq!(place.nation, "ENG");
+    assert!((49.0..56.5).contains(&place.latitude) && (-6.5..2.5).contains(&place.longitude));
     assert_eq!(visuals.supporter_nations, Some([start.home.club_id, start.away.club_id].map(|id| world.club_nation(id).to_owned())));
     let mut old = serde_json::to_value(&visuals).unwrap();
     old.as_object_mut().unwrap().remove("supporter_nations");

@@ -600,6 +600,8 @@ export function buildStands(
     wear = old ? 0.34 : design?.style === "arena" ? 0.05 : 0.1;
   const trimmings = details.build(scene, true);
   finish?.dress(trimmings, wear);
+  // Under the lamps no roof throws a shadow, so the stands need not look for one.
+  const shaded = quality >= 1 && !night;
   const terraces = structure.build(scene, true);
   finish?.dress(terraces, wear);
   const seating = banks.build(scene, true);
@@ -608,9 +610,9 @@ export function buildStands(
       (seating.material as T.Material).dispose();
       seating.material = seatMaterial();
     }
-    seating.receiveShadow = quality >= 1;
+    seating.receiveShadow = shaded;
   }
-  if (terraces) terraces.receiveShadow = quality >= 1;
+  if (terraces) terraces.receiveShadow = shaded;
   boards.build(scene, night && quality > 0 ? lamp : undefined);
   const roof = canopies.build(scene, true);
   finish?.dress(roof, 0);
