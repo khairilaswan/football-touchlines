@@ -5,7 +5,7 @@ dressed by script. Everything here runs headless; nothing is hand-edited.
 
 ```
 python3 tools/makehuman/install.py   # once: bpy 5.3.1, MPFB 2.0.18, CC0 asset packs
-python3 tools/makehuman/make.py      # ~40 s: writes src/screens/career/live/three/maps/athlete/
+python3 tools/makehuman/make.py      # ~75 s: writes src/screens/career/live/three/maps/athlete/
 python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/three/maps/fans.webp
 ```
 
@@ -24,7 +24,8 @@ python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/th
   same names as `identity.ts` morphs), then runs `fit.py`.
 - `fit.py` maps the MakeHuman bones onto our 23-bone rig (legs keep the
   0.435 m thigh and shin the gait is tuned for), and builds:
-  - the kit: shirt and shorts are smoothed shells of the body that hang
+  - a first kit, which `kit.py` takes weights and morphs from: shirt and
+    shorts are smoothed shells of the body that hang
     from the widest point (`hang`), with a turned-in lip at each opening;
     socks are the lower leg pushed out 4 mm; boots are lofted from slices of
     the foot outline, with a flat sole;
@@ -36,12 +37,31 @@ python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/th
     brows, eight hair styles).
 
 - `finish.py` runs inside Blender on the fresh fit. It shapes the neck,
-  waist, shorts, swept hair and sole. It re-computes normals across UV
-  seams and converts bevelled curves into laces. The laces and studs add
-  912 shared vertices and 1,184 triangles to the nearest level only. Their
-  `detail.y` bytes are 200 and 100 respectively. They use the existing
-  foot and toe bones. To redo just this step, run `make.py --skip-build`
-  with the cached builds so that `fit.py` first restores the original fit.
+  waist, shorts and swept hair, and re-computes normals across UV seams.
+  To redo just this step, run `make.py --skip-build` with the cached builds
+  so that `fit.py` first restores the original fit.
+- `kit.py` (numpy, scipy and Pillow, no Blender) then swaps the fitted kit
+  for one that is cut and sewn, like real clothes:
+  - every garment is a few rectangular patches: front, back, shoulders and
+    sleeves for the shirt; hips and legs for the shorts; one wrap per sock;
+    an upper, sole plate, tongue, laces and studs for each boot. A detail
+    level is every second or fourth row and column of the same vertices;
+  - patches lie on smooth distance shapes (`shirt_shape`, `shorts_shape`,
+    `last_shape`), are relaxed until the cells are even, and borrow bone
+    weights and body morphs from the fitted shells (`wear`). The shirt is
+    cut with the arms a little out, then taken back to the bind pose;
+  - skin under the kit is drawn in or left out (`tuck`), so none shows
+    through on heavy bodies or in the simpler levels;
+  - creases, seams, padding and eyelets are worked out in 3D and drawn into
+    one shared picture, `kit.webp`: slope in red and green, depth in blue,
+    1.52 m across. The fine knit is added by the shader;
+  - `detail` on the kit: x is the distance from the hem or cuff over 5 cm
+    (on boots: the dark inside), y the sleeve (on boots: 13 tongue, 30
+    plate, 100 studs, 200 laces, 0 upper), z on boots the distance from the
+    opening over 4 cm, w a soft shadow in tight corners.
+
+  It takes the output of `finish.py`. To run it alone on the files of an
+  earlier commit, put those in a folder and pass `--from <folder>`.
 
 The game draws it with `athleteModel.ts` (loading, per-player hair style)
 and `athleteSurface.ts` (one material per player: kit pattern, trim, name,

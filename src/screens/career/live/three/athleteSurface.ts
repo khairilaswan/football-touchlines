@@ -119,8 +119,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       marks,
       marked,
       headwear: { value: band },
+      kitRelief: { value: art.kit },
     });
     const varyings = `${budget.detail > 0 ? "#define FOLDS" : ""}
+      #define KIT_SPAN ${meta.kit.toFixed(4)}
       varying float vPart;
       varying vec4 vDetail;
       varying vec3 bindPoint;
@@ -189,37 +191,34 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       float ripple=sin(pulse+position.x*21.)*.004+cos(pulse*1.36+position.z*47.)*.002;
       // objectNormal has already been skinned. Displace along the bind
       // normal here or turning to face the pitch turns the garment inside out.
-      transformed+=normal*cloth*ripple*(.18+motionState.y);
+      transformed+=normal*cloth*ripple*(.1+.6*motionState.y);
       // Tracksuit sleeves and trousers sit a little off the skin and socks.
       // Trousers hang loose from the shorts hem and narrow to the ankle;
-      // sleeves stay on the skin under the shirt's own short sleeve.
+      // a long sleeve carries on from inside the shirt's own short one.
       float suitPart=suitOn(position,part,detail.y);
       float loose=mix(.012,.024,smoothstep(-.83,-.34,position.y));
       float socks=step(2.5,part)*step(part,3.5);
-      // Socks already sit about 6 mm proud of the skin.
-      float suit=suitPart<.5?tracksuit*socks*max(loose-.006,.003):
-        suitPart<1.5?mix(.013,.021,longSleeves*smoothstep(.12,.26,position.y))*(1.-smoothstep(.24,.33,position.y))*(1.-smoothstep(.08,.48,detail.y)):loose;
+      // Socks already sit about 7 mm proud of the skin.
+      float suit=suitPart<.5?tracksuit*socks*max(loose-.0075,.003):
+        suitPart<1.5?mix(.006,.0095,smoothstep(-.03,.10,position.y))*(1.-smoothstep(.292,.318,position.y)):loose;
       transformed+=normal*suit;
-      // A long sleeve has no hem above the elbow: draw the short one in to meet it.
-      float hem=longSleeves*step(.5,part)*step(part,1.5)*smoothstep(.45,.55,detail.y)*(1.-smoothstep(.27,.35,position.y));
-      transformed-=normal*.011*hem;
+      // No cuff above the elbow: draw the short sleeve in, until the long one comes out of it.
+      float hem=max(tracksuit,longSleeves)*step(.5,part)*step(part,1.5)*smoothstep(.45,.55,detail.y)*(1.-smoothstep(.272,.312,position.y));
+      transformed-=normal*.010*hem;
       transformed+=normal*.004*bandOn(position,part,detail.y)*step(abs(position.y-.335),.024);
-      if(suitPart>1.5||tracksuit*socks>.5){
-        // Carry the fabric across the knee, then taper into the trainer.
+      // Trousers are the shorts, the thighs and the socks in one: draw all three
+      // to one round leg, and let each go under the next where they meet.
+      if(tracksuit>.5&&(suitPart>1.5||socks>.5||(part>1.5&&part<2.5))){
         float calf=1.-smoothstep(-.78,-.46,position.y);
-        vec2 centre=vec2(sign(position.x)*(.11+.01*calf),-.022*calf);
-        vec2 dir=transformed.xz-centre;
+        float seat=smoothstep(-.45,-.29,position.y); // as wide as the shorts at the top
+        vec2 centre=vec2(sign(position.x)*(.11+.01*calf-.018*seat),.014*seat-.022*calf);
+        vec2 dir=normalize(transformed.xz-centre+vec2(.0001));
         float ankle=1.-smoothstep(-.87,-.64,position.y);
-        vec2 radius=mix(vec2(.084,.096),vec2(.053,.056),ankle);
-        vec2 silhouette=centre+normalize(dir+vec2(.0001))*radius;
-        transformed.xz=mix(transformed.xz,silhouette,.76*smoothstep(-.91,-.84,position.y));
-      }
-      // Under a tracksuit the roomy shorts legs taper in towards each thigh,
-      // so the flared hem tucks inside the trousers instead of sticking out.
-      if(tracksuit>.5&&part>1.5&&part<2.5){
-        vec2 axis=vec2(sign(position.x)*.11,.02);
-        // Only below where the trousers begin, and most at the front flap.
-        transformed.xz=axis+(transformed.xz-axis)*(1.-vec2(.24,.34)*(1.-smoothstep(-.32,-.14,position.y)));
+        vec2 radius=mix(vec2(.084,.096)+.010*seat,vec2(.053,.056),ankle);
+        float under=part>1.5&&part<2.5?smoothstep(-.268,-.298,position.y):
+          socks>.5?smoothstep(-.505,-.480,position.y):max(smoothstep(-.505,-.525,position.y),smoothstep(-.285,-.262,position.y));
+        float amount=socks>.5||suitPart>1.5?.80*smoothstep(-.91,-.84,position.y):smoothstep(-.20,-.29,position.y);
+        transformed.xz=mix(transformed.xz,centre+dir*radius,amount)-dir*.007*under;
       }
     `,
         );
@@ -228,7 +227,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       `
       uniform vec3 kitColours[8];
       uniform vec3 eyeColour, hairColour, beardColour, skinTint, skinMean, armbandCloth, armbandInk;
-      uniform sampler2D skinMap, features, prints, front;
+      uniform sampler2D skinMap, features, prints, front, kitRelief;
       uniform float fronted;
       uniform vec2 headwear;
       ${markShader}
@@ -268,6 +267,11 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       float ax=abs(b.x);
       float texel=length(fwidth(b));
       float closeUp=1.-smoothstep(.0015,.006,texel);
+      // The kit's shared picture: slope along its two axes, and how deep the spot lies.
+      vec3 relief=vec3(.5,.5,.75);
+      #ifdef FOLDS
+      if(p>.5&&p<4.5&&!(tracksuit>.5&&p>2.5&&p<3.5))relief=texture2D(kitRelief,vSurfaceUv).rgb; // socks inside trousers
+      #endif
       float noise=closeUp<.001?0.:(grain(floor((b.xy+b.z*vec2(.64,.29))*1120.))-.5)*closeUp;
       vec3 col;
       if(p<.5){
@@ -329,27 +333,14 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         // Collar and cuff bands in the trim colour.
         float band=(1.-smoothstep(.22,.28,vDetail.x))*(1.-max(tracksuit,longSleeves)*sleeve);
         if(p<1.5){
-          // Raglan seams, shaded side panels and knitted double-edge trim.
-          float line=ax-.080-(.538-b.y)*.66;
-          float raglan=1.-smoothstep(.15,.19,ax);
-          float shoulder=smoothstep(.32,.46,b.y)*raglan;
-          float side=smoothstep(.120,.169,ax+.019*sin(b.y*8.))*(1.-sleeve);
-          col*=1.-.23*side-.18*smoothstep(-.003,.006,line)*shoulder;
-          float tape=stripe(line,.0017)*shoulder*smoothstep(.36,.44,vDetail.x);
-          float piping=stripe(ax-.142+.014*sin(8.*b.y),.002)*(1.-smoothstep(.25,.35,b.y))*(1.-sleeve);
+          // A knitted double edge at the cuffs.
           float rib=stripe(vDetail.x-.374,.034)*(1.-max(tracksuit,longSleeves)*sleeve);
-          col=mix(col,kitColours[2],max(max(tape*.85,piping),max(band,rib)));
-          float hem=stripe(b.y-.001,.0012);
-          col*=1.-.24*hem;
-          // Tonal chevrons knitted into the chest and carried around the back.
-          float weave=sin(226.*(b.y+.36*ax));
-          col*=1.+.07*weave*(1.-smoothstep(.003,.012,texel))*(1.-sleeve)*(1.-band);
+          col=mix(col,kitColours[2],max(band,rib));
         }else if(tracksuit<.5){
           float seam=b.z-.016-.024*sin(b.y*8.);
           float side=smoothstep(.135,.168,ax);
-          col*=1.-.21*side;
           col=mix(col,kitColours[2],side*max(stripe(seam,.006),stripe(seam+.014,.0018)));
-          col=mix(col,kitColours[2],stripe(b.y+.313,.0025)*smoothstep(.067,.156,ax));
+          col=mix(col,kitColours[2],stripe(vDetail.x-.36,.05)*smoothstep(.067,.156,ax));
         }
         if(p<1.5&&sleeve<.5&&bindFacing<-.15){
           vec2 at=vec2(.5-b.x/.4,mix(${(LEG / DECAL_H).toFixed(4)},1.,clamp(b.y/.5,0.,1.)));
@@ -381,25 +372,22 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         }
       }else if(p<3.5){
         cloth=1.;
-        float welt=max(stripe(b.y+.54,.009),stripe(b.y+.561,.0035));
+        float welt=max(stripe(b.y+.490,.0055),stripe(b.y+.509,.0055));
         col=tracksuit>.5?kitColours[3]:mix(kitColours[4],kitColours[2],welt);
-        col*=1.-.20*smoothstep(-.541,-.513,b.y)*(1.-tracksuit);
       }else if(p<4.5){
         boot=1.;
-        // Moulded outsole, reinforced heel and a pair of swept side stripes.
-        float u=b.z, h=b.y+.967-.006*smoothstep(.168,.21,u);
-        float seam=h-.012-.005*smoothstep(.108,.18,u);
-        float outsole=1.-smoothstep(.014,.019,h);
-        float edge=smoothstep(.023,.037,abs(ax-.115));
-        float heel=1.-smoothstep(-.032,-.026,u-.56*h);
-        float mark=stripe(h-.021-.34*(.137-u),.006)*smoothstep(.0,.085,u);
-        mark+=stripe(h-.014-.34*(.118-u),.0025);
-        mark*=edge*smoothstep(.005,.039,u)*(1.-smoothstep(.122,.154,u));
-        float collar=smoothstep(.058,.077,h)*(1.-smoothstep(.022,.061,u));
-        col=mix(kitColours[5],kitColours[6],max(max(outsole,collar),max(heel*.36,clamp(mark,0.,1.))));
-        col*=1.-.32*stripe(seam-.008,.0009);
-        col*=1.-.18*stripe(u-.156+.42*abs(ax-.115),.0014);
-        if(vDetail.y>.2)col=kitColours[6]*(vDetail.y>.6?1.:.65);
+        float u=b.z,h=b.y+.967,piece=vDetail.y;
+        vec3 main=kitColours[5],accent=kitColours[6];
+        if(piece<.03){
+          // The upper: a heel panel behind a swept seam, a knitted collar and a dark lining.
+          float seam=u+.012-.62*(h-.02)-4.5*(h-.05)*(h-.05), aa=max(.0004,fwidth(seam));
+          col=mix(accent,main,smoothstep(-aa,aa,seam));
+          col=mix(col,main*.42,(1.-smoothstep(.29,.32,vDetail.z))*step(u,.052));
+          col=mix(col,vec3(.012),vDetail.x);
+        }else if(piece<.08)col=mix(main*.42,vec3(.62),smoothstep(.0011,.004,texel)*.55);
+        else if(piece<.2)col=accent*.92;
+        else if(piece<.6)col=mix(main,accent*.92,smoothstep(.0075,.0085,h));
+        else col=vec3(.86);
       }else{
         vec4 t=texture2D(features,vSurfaceUv);
         if(p>5.5){
@@ -451,6 +439,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           col=mix(col,kitColours[2],.34*tape*smoothstep(.16,.18,ax));
         }
       }
+      if(p>.5&&p<4.5)col*=clamp(1.+(relief.b/.75-1.)*.6,.6,1.08)*(1.-vDetail.w);
       diffuseColor.rgb=col;
       float filth=motionState.w*(1.-smoothstep(-.87,-.20,b.y))*(1.-soft);
       vec2 kitUV=b.xy+b.z*vec2(.51,.29);
@@ -475,27 +464,40 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       #include <normal_fragment_maps>
       if(p>=10. && p<=14. && !gl_FrontFacing)normal=-normal;
       #ifdef FOLDS
-      // Drape folds on the shirt and shorts, rings on the sleeves and a fine
-      // knit, bump-mapped in bind space. They fade out before they alias.
+      // Creases, seams and padding come from the kit's shared picture.
+      vec3 sp=-vViewPosition, dpx=dFdx(sp), dpy=dFdy(sp);
+      if(p>.5&&p<4.5){
+        vec2 along=dFdx(vSurfaceUv), up=dFdy(vSurfaceUv);
+        vec3 a=cross(dpy,normal), c=cross(normal,dpx);
+        vec3 across=a*along.x+c*up.x, down=a*along.y+c*up.y;
+        float size=max(dot(across,across),dot(down,down));
+        if(size>0.){
+          vec2 slope=(relief.rg*2.-1.)*.8;
+          normal=normalize(normal*sqrt(1.-min(.9,dot(slope,slope)))+(across*slope.x+down*slope.y)*(gl_FrontFacing?1.:-1.)*inversesqrt(size));
+        }
+      }
+      // A raised knit, and creases on sleeves and trousers that cover the
+      // skin, are bump-mapped here. They fade out before they alias.
       float zoom=1.-smoothstep(.007,.02,texel);
       if(cloth*zoom>.01&&(p>.5||max(tracksuit,longSleeves)>.5)){
-        float sleeve=smoothstep(.05,.95,vDetail.y)*step(p,1.5);
-        float torso=step(.5,p)*step(p,1.5)*(1.-sleeve);
-        float shorts=step(1.5,p)*step(p,2.5);
-        float h=torso*(.005*(.3+.7*(1.-smoothstep(-.06,.32,b.y)))*sin(46.*(b.x+.035*sin(b.y*9.+b.x*7.)))
-          +.0018*sin(31.*b.y+3.*sin(b.x*19.))*(1.-smoothstep(-.05,.15,b.y)));
-        h+=sleeve*.0022*sin(62.*(b.y+.025*sin(b.z*38.+b.x*27.)));
-        h+=shorts*.0038*(.4+.6*(1.-smoothstep(-.28,-.12,b.y)))*sin(52.*(b.x+.4*b.z+.03*sin(b.y*14.)));
-        float knit=1.-smoothstep(.0006,.0016,texel);
-        h+=torso*.0024*sin(108.*b.y+sin(b.x*20.+b.y*9.)*2.7+.6)*(1.-smoothstep(.025,.25,b.y));
-        h+=step(2.5,p)*(.00023*sin(880.*(b.x+b.z*.73))*closeUp+.0007*sin(200.*b.y)*(1.-smoothstep(-.88,-.72,b.y)));
-        h+=knit*.00018*abs(sin(b.x*1700.+abs(sin(b.y*1700.))*1.5));
+        float knit=1.-smoothstep(.0010,.0030,texel);
+        vec2 thread=vSurfaceUv*KIT_SPAN; // metres of cloth
+        float h=0.;
+        if(p>.5&&p<1.5){
+          // Raised rows broken into short bars, deeper in some areas than others.
+          float row=thread.y/.0052, bar=thread.x/.0086+.5*floor(row);
+          vec2 cell=vec2(abs(fract(bar)-.5),abs(fract(row)-.5));
+          float bump=(1.-smoothstep(.28,.47,cell.x))*(1.-smoothstep(.18,.46,cell.y));
+          h=.00028*bump*(.55+.45*sin(thread.y*21.+sin(thread.x*13.)*1.4))*smoothstep(.30,.42,vDetail.x);
+          h+=.0002*sin(thread.x*1500.)*(1.-smoothstep(.22,.34,vDetail.x));
+        }else if(p>1.5&&p<2.5)h=.00007*sin(thread.x*2100.+thread.y*1300.);
+        else if(p>2.5&&tracksuit<.5)h=.00016*sin(thread.x*1500.);
+        h*=knit*(1.-smoothstep(.15,.45,length(relief.rg*2.-1.)));
         if((tracksuit>.5&&p!=1.)||(longSleeves>.5&&p<.5)){
           float joints=1.-smoothstep(.02,.15,min(abs(b.y+.46),abs(b.y-.18)));
-          h+=.0019*(.18+.82*joints)*sin(106.*b.y+2.6*sin(33.*b.x+14.*b.z));
+          h+=.0013*(.12+.88*joints)*sin(106.*b.y+2.6*sin(33.*b.x+14.*b.z));
         }
         h*=zoom;
-        vec3 sp=-vViewPosition, dpx=dFdx(sp), dpy=dFdy(sp);
         vec3 r1=cross(dpy,normal), r2=cross(normal,dpx);
         float det=dot(dpx,r1);
         vec3 grad=sign(det)*(dFdx(h)*r1+dFdy(h)*r2);
