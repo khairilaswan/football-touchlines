@@ -104,7 +104,17 @@ const upperQ = new T.Quaternion(),
   palmQ = new T.Quaternion();
 // Two-link solver in clavicle space. The pole keeps the elbow beneath
 // and outside the wrist. Stop at full extension instead of stretching.
-export function reachHand(arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Vector3, side: number, blend: number, wristTarget = false) {
+// `across`: the hand crosses the chest, so the elbow stays out in front of it.
+export function reachHand(
+  arm: T.Bone,
+  elbow: T.Bone,
+  wrist: T.Bone,
+  point: T.Vector3,
+  side: number,
+  blend: number,
+  wristTarget = false,
+  across = false,
+) {
   const parent = arm.parent!;
   parent.worldToLocal(local.copy(point)).sub(arm.position);
   const length = local.length();
@@ -115,7 +125,8 @@ export function reachHand(arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Ve
     lower = wrist.position.length() * arm.scale.y;
   const distance = clamp(length - (wristTarget ? 0 : 0.17), Math.abs(upper - lower) + 0.004, upper + lower - 0.001);
   const along = (upper ** 2 - lower ** 2 + distance ** 2) / (2 * distance);
-  pole.set(side * 0.58, -1, -0.4);
+  if (across) pole.set(side, -0.55, 0.75);
+  else pole.set(side * 0.58, -1, -0.4);
   pole.addScaledVector(axis, -pole.dot(axis));
   if (pole.lengthSq() < 0.00001) pole.crossVectors(axis, down);
   mid
@@ -133,6 +144,28 @@ export function reachHand(arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Ve
   arm.quaternion.slerp(upperQ, blend);
   elbow.quaternion.slerp(lowerQ, blend);
   wrist.quaternion.slerp(palmQ, blend);
+}
+
+// Sliding on both knees: thighs forward of the hips, shins flat behind them
+// and the insteps on the grass.
+const THIGH = -0.6;
+export function kneelLeg(hip: T.Bone, shin: T.Bone, ankle: T.Bone, side: number, weight: number) {
+  const mix = (bone: T.Bone, x: number, y: number, z: number) =>
+    bone.quaternion.slerp(bootQ.setFromEuler(bootEuler.set(x, y, z, "ZXY")), weight);
+  mix(hip, THIGH, 0, side * 0.13);
+  mix(shin, Math.PI / 2 - THIGH, 0, 0);
+  mix(ankle, 1.15, 0, 0);
+}
+/** Pelvis height with the knees just on the turf. */
+export function kneelHeight(p: { leg: number; scale: number }) {
+  return p.scale * (0.435 * p.leg * Math.cos(THIGH) + 0.018) + 0.05;
+}
+
+/** Where a hand goes to cup the ear, thump the badge or clap. */
+export function holdPoint(a: { hold?: "ear" | "crest" | "clap"; beat: number }, bones: T.Bone[], side: number, out: T.Vector3) {
+  if (a.hold === "ear") return out.set(side * 0.125, 0.03, 0).applyMatrix4(bones[2].matrixWorld);
+  if (a.hold === "crest") return out.set(0.08, 0.175, 0.185 + 0.13 * a.beat).applyMatrix4(bones[16].matrixWorld);
+  return out.set(side * (0.03 + 0.13 * a.beat), 0.17, 0.36).applyMatrix4(bones[16].matrixWorld);
 }
 
 // Shoulder girdle. Past about 35 degrees the collarbone and shoulder blade

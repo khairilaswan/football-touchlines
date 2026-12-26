@@ -1,0 +1,451 @@
+import { periodIndexAt } from "../../../../talk/filmHelpers";
+import { ease } from "./motion";
+import { randomStream } from "./surfaces";
+import type { MatchFrame } from "../matchFrame";
+import type { Id, MatchEvent, MatchPlayer } from "../../../../types";
+
+/** How a scorer celebrates. The last two depend on the goal, not on taste. */
+export const FAVOURITES = ["slide", "leap", "roar", "point", "sky", "ear", "badge", "wings"] as const;
+export type Celebration = (typeof FAVOURITES)[number] | "quiet" | "hurry";
+
+export interface GoalContext {
+  /** Goals ahead once this one counts; negative while still behind. */
+  lead: number;
+  minute: number;
+  away: boolean;
+  derby: boolean;
+  /** Scored against a club the player used to play for. */
+  oldClub: boolean;
+  assisted: boolean;
+  /** 1 for the player's first goal of the match. */
+  nth: number;
+}
+
+// A stable favourite per player from their character, nudged by the goal.
+// Their second and third goals of a match bring out the next ones.
+export function celebrationFor(player: Pick<MatchPlayer, "id" | "attributes"> | undefined, goal: GoalContext): Celebration {
+  if (goal.oldClub) return "quiet";
+  if (goal.lead < 0) return "hurry";
+  const n = (key: string) => ((player?.attributes[key] || 50) - 50) / 50;
+  const late = Number(goal.minute >= 80 && goal.lead <= 1);
+  const taste: Record<(typeof FAVOURITES)[number], number> = {
+    slide: 0.2 + 0.4 * n("flair") + 0.3 * n("pace") + 0.4 * late,
+    leap: 0.15 + 0.4 * n("jumping") + 0.2 * n("determination"),
+    roar: 0.1 + 0.7 * n("aggression") + 0.4 * late,
+    point: goal.assisted ? 0.15 + 0.7 * n("teamwork") : -9,
+    sky: 0.05 + 0.5 * n("composure"),
+    ear: 0.4 * n("flair") + 0.4 * n("aggression") + (goal.away ? (goal.derby ? 0.8 : 0.2) : -0.8),
+    badge: 0.05 + 0.5 * n("leadership") + (goal.derby ? 0.4 : 0) + (goal.away ? 0 : 0.15),
+    wings: 0.05 + 0.5 * n("flair") + 0.3 * n("agility"),
+  };
+  const random = randomStream(Math.imul(player?.id ?? 1, 48271) ^ 0x2f6b);
+  const ranked = FAVOURITES.map((style) => ({ style, score: taste[style] + 1.2 * random() })).sort((a, b) => b.score - a.score);
+  return ranked[(Math.max(1, goal.nth) - 1) % 3].style;
+}
+
+/** One arm. `out` lifts it sideways (0 hanging, 3.1 overhead), negative `pitch` brings it forward. */
+export interface ArmPose {
+  weight: number;
+  pitch: number;
+  out: number;
+  bend: number;
+  palm: number;
+  /** A place on the body for the hand, and how firmly it is there. */
+  hold?: "ear" | "crest" | "clap";
+  grip: number;
+  beat: number;
+  /** A point in the world for the hand, in metres. */
+  reach: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** What one player does on top of the recorded run. Every weight is 0 to 1. */
+export interface Act {
+  yaw: number;
+  turn: number;
+  /** Drawn this far from the recorded spot, so that a hug closes the gap. */
+  dx: number;
+  dz: number;
+  kneel: number;
+  lift: number;
+  lean: number;
+  nod: number;
+  roll: number;
+  joy: number;
+  /** Right, then left. */
+  arms: [ArmPose, ArmPose];
+}
+
+export interface Party {
+  team: number;
+  scorer: number;
+  style: Celebration;
+  /** Seconds since the goal, and since the scorer reached the corner (-1 before). */
+  age: number;
+  since: number;
+  /** Which way to film him from: ahead of his run, not wherever he turns. */
+  view: number;
+  acts: Map<number, Act>;
+}
+
+const { sin, cos, hypot, atan2, max, min, abs } = Math;
+const wrap = (a: number) => atan2(sin(a), cos(a));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const arm = (): ArmPose => ({ weight: 0, pitch: 0, out: 0, bend: 0, palm: 0, grip: 0, beat: 0, reach: 0, x: 0, y: 0, z: 0 });
+const act = (): Act => ({ yaw: 0, turn: 0, dx: 0, dz: 0, kneel: 0, lift: 0, lean: 0, nod: 0, roll: 0, joy: 0, arms: [arm(), arm()] });
+
+// Lay a pose over whatever is there already, as paint over paint.
+function pose(a: ArmPose, weight: number, pitch: number, out: number, bend: number, palm = 0) {
+  if (weight <= 0) return;
+  const total = a.weight + weight - a.weight * weight;
+  const k = weight / total;
+  a.pitch = lerp(a.pitch, pitch, k);
+  a.out = lerp(a.out, out, k);
+  a.bend = lerp(a.bend, bend, k);
+  a.palm = lerp(a.palm, palm, k);
+  a.weight = total;
+}
+function hold(a: ArmPose, place: ArmPose["hold"], grip: number, beat = 0) {
+  if (grip <= 0) return;
+  a.hold = place;
+  a.grip = grip;
+  a.beat = beat;
+}
+function reach(a: ArmPose, weight: number, x: number, y: number, z: number) {
+  if (weight <= 0) return;
+  a.reach = weight;
+  a.x = x;
+  a.y = y;
+  a.z = z;
+}
+function face(a: Act, yaw: number, weight: number) {
+  if (weight <= 0) return;
+  const total = a.turn + weight - a.turn * weight;
+  a.yaw += wrap(yaw - a.yaw) * (weight / total);
+  a.turn = total;
+}
+/** 0 before `from`, up over `rise`, held, and back down over `fall` at `to`. */
+const span = (t: number, from: number, rise: number, to: number, fall: number) => ease((t - from) / rise) * (1 - ease((t - to) / fall));
+
+// Seconds each signature lasts once the scorer has arrived.
+const HOLD: Record<Celebration, number> = {
+  slide: 2.7,
+  leap: 1.9,
+  roar: 2.4,
+  point: 2.2,
+  sky: 2.4,
+  ear: 2.5,
+  badge: 2.3,
+  wings: 2.1,
+  quiet: 2.6,
+  hurry: 2.9,
+};
+
+/** As long as the match engine lets the scorer stay (`celebration_for` in play.rs). */
+export function celebrationSeconds(lead: number, minute: number) {
+  if (lead >= 3) return 4.8;
+  return 8 + (lead === 0 || lead === 1 ? 2 : 0) + (minute >= 80 ? 1 : 0);
+}
+
+export interface PartyGuests {
+  people: Map<Id, MatchPlayer>;
+  derby?: boolean;
+  returning?: readonly Id[];
+}
+
+// Everything here follows from the recorded track and the clock, looking
+// only backwards, so a pause, a seek and a live match all draw the same.
+export function party(f: MatchFrame, events: MatchEvent[], { people, derby, returning }: PartyGuests): Party | undefined {
+  const { viewFrame, fps, slots, coords, at, f0 } = f;
+  const score = [0, 0];
+  let goal: MatchEvent | undefined;
+  let nth = 0;
+  for (const e of events) {
+    if (e.frame > viewFrame) break;
+    if (e.kind.type !== "goal") continue;
+    score[e.team]++;
+    goal = e;
+  }
+  if (!goal || goal.kind.type !== "goal" || goal.kind.own_goal) return;
+  const { scorer: id, assist } = goal.kind;
+  const age = (viewFrame - goal.frame) / fps;
+  const { team, minute } = goal;
+  const lead = score[team] - score[1 - team];
+  const secs = celebrationSeconds(lead, minute);
+  // `stageMatch` keeps arms up for ten seconds. After a short party stay in
+  // charge at no weight until then, or they would go up again.
+  if (age > max(secs + 0.6, 10.1) || periodIndexAt(f.periods, goal.frame) !== periodIndexAt(f.periods, viewFrame)) return;
+  const scorer = slots.indexOf(id);
+  const him = coords[scorer];
+  if (!him || him.team !== team) return;
+  for (const e of events) if (e.frame <= goal.frame && e.kind.type === "goal" && e.kind.scorer === id && !e.kind.own_goal) nth++;
+  const provider = assist == null ? -1 : slots.indexOf(assist);
+  let style = celebrationFor(people.get(id) ?? { id, attributes: {} }, {
+    lead,
+    minute,
+    away: team === 1,
+    derby: !!derby,
+    oldClub: !!returning?.includes(id),
+    assisted: provider >= 0 && !!coords[provider],
+    nth,
+  });
+
+  // Follow the recorded run to see when he slows down at the corner, and
+  // who gets to him first.
+  const px = (frame: number, slot: number) => at(frame, 3 + slot * 2) / 10;
+  const py = (frame: number, slot: number) => at(frame, 4 + slot * 2) / 10;
+  const joined = new Map<number, number>();
+  let peak = 0,
+    arrived = -1;
+  for (let k = goal.frame + 3; k <= f0; k++) {
+    const pace = (hypot(px(k, scorer) - px(k - 3, scorer), py(k, scorer) - py(k - 3, scorer)) * fps) / 3;
+    const t = (k - goal.frame) / fps;
+    peak = max(peak, pace);
+    // Easing off after the run, or already at the corner and hardly moving.
+    if (arrived < 0 && t > 1.2 && (peak > 4 ? pace < 0.8 * peak : pace < 2)) arrived = k;
+    for (let i = team * 11 + 1; i < team * 11 + 11; i++) {
+      if (i === scorer || !coords[i]) continue;
+      const gap = hypot(px(k, i) - px(k, scorer), py(k, i) - py(k, scorer));
+      if (gap > 4) joined.delete(i);
+      else if (gap < 2.1 && !joined.has(i)) joined.set(i, k);
+    }
+  }
+  const since = arrived < 0 ? -1 : (viewFrame - arrived) / fps;
+  if (style === "slide" && arrived >= 0 && peak < 5) style = "leap";
+  const out = 1 - ease((age - secs + 0.5) / 0.7);
+  const run = ease((age - 0.2) / 0.35) * (since < 0 ? 1 : 1 - ease(since / 0.3)) * out;
+  const length = HOLD[style];
+  const sign = since < 0 ? 0 : span(since, 0, 0.3, length, 0.5) * out;
+  const settled = since < 0 ? 0 : ease((since - length) / 0.55) * out;
+  // His arms come down before they go round anybody.
+  const embrace = since < 0 ? 0 : ease((since - length - 0.35) / 0.6) * out;
+
+  const acts = new Map<number, Act>();
+  const beat = viewFrame / fps;
+  const hands = [seeded(id, 3) < 0.75 ? 0 : 1];
+  hands.push(1 - hands[0]);
+  const star = act();
+  acts.set(scorer, star);
+  const [strong, weak] = hands.map((h) => star.arms[h]);
+  const both = (w: number, pitch: number, lift: number, bend: number, palm = 0) =>
+    star.arms.forEach((a) => pose(a, w, pitch, lift, bend, palm));
+  star.joy = style === "quiet" ? 0 : out;
+  // Away from the middle of the pitch is where the crowd is.
+  const crowd = atan2((him.xm - f.L / 2) / f.L, (him.ym - f.W / 2) / f.W);
+  const upfield = atan2(f.L / 2 - him.xm, f.W / 2 - him.ym);
+
+  // The camera runs backwards ahead of him and stays there while he turns to
+  // the crowd or a team-mate. Only when he turns right round does it ease
+  // along, by angles fixed on arrival so that it never swings back.
+  const place = (frame: number, slot: number) => {
+    const k = Math.floor(frame),
+      next = min(k + 1, f0);
+    return [f.fx(lerp(px(k, slot), px(next, slot), frame - k)), f.fy(lerp(py(k, slot), py(next, slot), frame - k))];
+  };
+  const bearing = ([ax, ay]: number[], [bx, by]: number[]) => atan2(bx - ax, by - ay);
+  const last = arrived < 0 ? viewFrame : arrived;
+  const before = place(max(goal.frame, last - fps), scorer),
+    spot = place(last, scorer);
+  const ran = ease((hypot(spot[0] - before[0], spot[1] - before[1]) - 0.5) / 2);
+  const heading = crowd + wrap(bearing(before, spot) - crowd) * ran;
+  const behind =
+    style === "hurry"
+      ? bearing(spot, [f.L / 2, f.W / 2])
+      : style === "point" && coords[provider]
+        ? bearing(spot, place(last, provider))
+        : heading;
+  const view = heading + 0.28 + 0.5 * wrap(behind - heading) * ease((since - 0.1) / 2.4);
+
+  // The run to the corner.
+  switch (style) {
+    case "slide":
+    case "wings":
+      both(run, -0.12, 1.36 + 0.06 * sin(beat * 5), -0.16);
+      star.roll = style === "wings" ? run * 0.2 * sin(age * 2.6) : 0;
+      break;
+    case "leap":
+    case "roar": {
+      const pump = sin(beat * 9);
+      pose(strong, run, -0.4, 2.3 + 0.25 * pump, -1.05 + 0.45 * pump);
+      break;
+    }
+    case "hurry":
+      pose(strong, run * 0.9, -0.35 + 0.35 * sin(beat * 8), 0.38, -1.85);
+      break;
+    case "point":
+    case "sky":
+    case "ear":
+      pose(strong, run, -0.22, 2.72, -0.16);
+      break;
+    case "badge":
+      hold(strong, "crest", run);
+      pose(weak, run * 0.8, -0.3, 2.3, -0.4);
+      break;
+  }
+  star.nod -= 0.1 * run;
+  // Look where he runs, not back at the ball.
+  face(star, atan2(him.vx, him.vy), run * ease((him.speed - 1.5) / 1.5));
+
+  // The signature, once he gets there.
+  const s = sign,
+    t = max(0, since);
+  switch (style) {
+    case "slide":
+      star.kneel = span(t, 0, 0.32, length - 0.25, 0.7) * out;
+      face(star, heading, max(s, star.kneel));
+      star.lean = -0.44 * s;
+      star.nod -= 0.26 * s;
+      both(s, -0.1, lerp(1.5, 2.05, ease((t - 0.5) / 0.6)), -0.22);
+      break;
+    case "leap": {
+      const air = t < 0.62 ? 4 * (t / 0.62) * (1 - t / 0.62) : 0;
+      star.lift = 0.44 * air * out;
+      face(star, crowd, s);
+      const punch = 1 - ease((t - 0.55) / 0.3);
+      pose(strong, s, lerp(-0.3 + 0.4 * sin(t * 9), -0.2, punch), lerp(0.4, 2.8, punch), lerp(-1.85, -0.25, punch));
+      pose(weak, s * 0.7, 0.2, 0.55, -0.9);
+      star.lean = 0.12 * s * (1 - punch);
+      break;
+    }
+    case "roar": {
+      const shake = 0.05 * sin(beat * 34) * (1 - ease((t - 0.6) / 1.2));
+      const drop = 0.5 + 0.5 * sin(t * 6.4);
+      face(star, crowd, s);
+      both(s, -0.42 - 0.22 * drop + shake, 0.84 - 0.1 * drop, -1.94 + 0.2 * drop + shake);
+      star.lean = s * (0.26 - 0.34 * ease((t - 1.1) / 0.5));
+      star.nod -= 0.3 * s;
+      break;
+    }
+    case "point": {
+      const mate = coords[provider];
+      face(star, mate ? atan2(mate.xm - him.xm, mate.ym - him.ym) : crowd, s);
+      // Raise the arm first, then settle it on him.
+      pose(strong, s, -1.42, 0.24, -0.08);
+      pose(weak, s * 0.6, 0.05, 0.4, -0.5);
+      star.nod -= 0.05 * s;
+      break;
+    }
+    case "sky":
+      face(star, crowd, s);
+      both(s, -0.16, 2.86, -0.12);
+      star.lean = -0.13 * s;
+      star.nod -= 0.4 * s;
+      break;
+    case "ear":
+      face(star, crowd, s);
+      hold(strong, "ear", s);
+      pose(weak, s, -0.25, 0.95 + 0.1 * sin(t * 4), -0.35);
+      star.lean = 0.1 * s;
+      star.roll = 0.09 * s * (hands[0] ? -1 : 1);
+      break;
+    case "badge":
+      face(star, crowd, s);
+      hold(strong, "crest", s, t < 1.4 ? max(0, sin(t * 12)) : 0);
+      pose(weak, s, -0.4, 2.35, -0.25);
+      star.nod -= 0.12 * s;
+      break;
+    case "wings":
+      face(star, crowd + 0.5 * sin(t * 1.7), s);
+      both(s, -0.1, 1.5 + 0.08 * sin(t * 3), -0.14);
+      star.roll += 0.17 * s * sin(t * 3.1);
+      break;
+    case "quiet":
+      // Both palms up: no offence meant.
+      face(star, crowd, s);
+      both(s, -0.74, 0.44, -1.55, 0.75);
+      star.nod += 0.2 * s;
+      break;
+    case "hurry":
+      face(star, upfield, max(s, settled));
+      star.arms.forEach((a, side) => {
+        const wave = sin(t * 7 + side * 2.6);
+        pose(a, s, -0.6 + 0.4 * wave, 0.5, -1.35 - 0.45 * wave);
+        hold(a, "clap", settled, abs(sin(beat * 7)));
+      });
+      break;
+  }
+
+  // Team-mates run to him, crowd round and share the hug.
+  const order = [...joined].sort((a, b) => a[1] - b[1] || a[0] - b[0]).map(([slot]) => slot);
+  const subdued = style === "quiet" || style === "hurry";
+  // The whole group bounces together.
+  const bounce = subdued ? 0 : 0.1 * max(0, sin(beat * 6.2)) ** 2;
+  const hugger = style === "hurry" ? -1 : (order[0] ?? -1);
+  for (let i = team * 11; i < team * 11 + 11; i++) {
+    const pos = coords[i];
+    if (i === scorer || !pos) continue;
+    const a = act();
+    acts.set(i, a);
+    const mood = seeded(slots[i] ?? i, 11);
+    const rx = him.xm - pos.xm,
+      rz = him.ym - pos.ym;
+    const d = max(0.01, hypot(rx, rz));
+    const late = 0.25 + 0.5 * mood;
+    if (d > 35 || pos.gk) {
+      // Too far away to join in: both arms up where they stand.
+      const w = subdued ? 0 : span(age, late, 0.35, 2.4 + 1.6 * mood, 0.6) * out;
+      a.arms.forEach((side, k) => pose(side, mood < 0.5 && k ? 0 : w, -0.2, 2.5 + 0.12 * sin(beat * 5 + i), -0.35));
+      a.joy = w;
+      continue;
+    }
+    a.joy = out;
+    face(a, atan2(rx, rz), ease((age - 0.3) / 0.5) * out);
+    const there = joined.get(i);
+    const near = there === undefined ? 0 : ease((viewFrame - there) / fps / 0.9) * (1 - ease((d - 2.4) / 1.6)) * out;
+    const chase = subdued ? 0 : ease((age - late) / 0.4) * (1 - near) * out;
+    a.arms.forEach((side, k) => pose(side, mood < 0.3 ? chase : mood < 0.7 && !k ? chase : 0, -0.3, 2.3 + 0.12 * sin(beat * 6 + i), -0.5));
+    if (!near) continue;
+    const rank = order.indexOf(i);
+    const hug = i === hugger ? settled * near : 0;
+    const gap = lerp(i === hugger ? 1.05 : 1.15, i === hugger ? 0.46 : 0.86, settled);
+    const pull = max(-0.4, min(0.9, d - gap)) * near;
+    a.dx = (rx / d) * pull;
+    a.dz = (rz / d) * pull;
+    a.lift = bounce * near * (star.kneel > 0.05 ? 0 : 1);
+    const nx = rx / d,
+      nz = rz / d;
+    if (i === hugger) {
+      if (!subdued) a.arms.forEach((side) => pose(side, near * (1 - settled), -0.3, 2.2, -0.45));
+      a.arms.forEach((side, k) => {
+        const w = (k ? 1 : -1) * 0.15;
+        reach(side, hug, him.xm + nx * 0.1 + nz * w, k ? 1.36 : 1.14, him.ym + nz * 0.1 - nx * w);
+      });
+      a.lean = 0.08 * hug;
+      continue;
+    }
+    // The next two get a hand on his shoulder or head; the rest clap or jump.
+    const close = rank <= 2 && !subdued ? settled * near : 0;
+    const side = rank % 2;
+    reach(a.arms[side], close, him.xm - nx * 0.1, rank === 1 ? 1.44 : 1.62, him.ym - nz * 0.1);
+    pose(a.arms[1 - side], close, -0.35, 2.35 + 0.15 * sin(beat * 7 + i), -0.7);
+    const free = near * (1 - close);
+    if (subdued || mood < 0.45) a.arms.forEach((one) => hold(one, "clap", free, abs(sin(beat * 6.5 + i))));
+    else a.arms.forEach((one) => pose(one, free, -0.3, 2.35 + 0.15 * sin(beat * 6 + i), -0.45));
+  }
+
+  // He hugs the first one back.
+  const first = hugger >= 0 ? coords[hugger] : null;
+  const friend = hugger >= 0 ? acts.get(hugger) : undefined;
+  if (first && friend) {
+    const fx = first.xm + friend.dx - him.xm,
+      fz = first.ym + friend.dz - him.ym;
+    const d = max(0.01, hypot(fx, fz));
+    const close = 1 - ease((d - 0.7) / 0.6);
+    const w = embrace * close;
+    face(star, atan2(fx, fz), settled * close);
+    star.arms.forEach((a, k) => {
+      const side = (k ? 1 : -1) * 0.15;
+      reach(a, w, him.xm + fx + (fx / d) * 0.1 + (fz / d) * side, k ? 1.16 : 1.38, him.ym + fz + (fz / d) * 0.1 - (fx / d) * side);
+    });
+    star.lift += bounce * w;
+  } else if (style !== "hurry") {
+    // Nobody close enough yet: he waits for them with open arms.
+    face(star, upfield, settled);
+    both(settled, -0.5, 1.25, -0.3);
+  }
+  return { team, scorer, style, age, since, view, acts };
+}
+
+const seeded = (id: number, salt: number) => randomStream(Math.imul(id + 1, 69621) ^ (salt * 7919))();

@@ -119,6 +119,27 @@ setting a minimum GPU or system memory requirement.
   poses, with a dye that keeps their clothes the same colour. Only one picture
   shows a head in hands, so few far fans use it. A new sheet needs a new table
   and, for people in dark plain tops, new dye strengths in `supporters.ts`.
+- `celebrations.ts` decides what the scoring side does after a goal. Each
+  player has a favourite of eight celebrations: a knee slide, a leap, a roar,
+  pointing to whoever set it up, looking to the sky, a hand to the ear, tapping
+  the badge or arms out like wings. Flair, aggression, teamwork, leadership and
+  similar attributes tip the choice, and so do the assist, the ground, a derby
+  and a late goal. A second and third goal bring out the next ones. A goal
+  against a former club is kept quiet (`visuals.returning`), and a side still
+  behind hurries back. Team-mates run over and join in, and the first one there
+  gets the hug.
+- The match engine still decides where everyone runs and for how long.
+  `celebrationSeconds` repeats its rule from `celebration_for` in `play.rs`, so
+  change both together. `party` reads only the recorded track up to the frame
+  on show, so a pause, a seek and a live match draw the same celebration. It
+  hands `players.ts` weights for the arms, knees, lean and facing, and may draw
+  a team-mate up to 0.9 m nearer the scorer. The 2D pitch keeps its simpler
+  poses. The TV camera stays on the scorer for about five seconds, then cuts to
+  the dugout and the crowd (`selectAngle` in `director.ts`).
+- `coldWear.ts` picks long sleeves and winter gloves. Keepers always wear long
+  sleeves. Outfield players start to below 13 degrees, most do at freezing, and
+  one in eight never does. It also passes the captain's armband to the best
+  leader on the pitch when the captain goes off.
 - Fans chant in sections, respond to match events and begin leaving late in a
   heavy defeat. Departures are visual only. Warm-ups use live bench orders.
   Saved matches show substitutions from the recording without inferring
