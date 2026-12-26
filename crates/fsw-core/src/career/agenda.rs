@@ -13,6 +13,8 @@
 //! Only the club seats (owner, director, manager) keep an agenda; the
 //! person seats are left alone.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::travel::{self, Journey, Mode, Spot};
@@ -6421,6 +6423,16 @@ fn check_vip_arrivals(world: &World, career: &mut Career) {
     }
 }
 
+/// Returns true when `career.agenda` is already initialized and refreshed for `career.date`,
+/// allowing read-only HUD queries under a shared `RwLock::read` lock without mutating state.
+pub fn hud_ready(career: &Career) -> bool {
+    if !active(career) {
+        return true;
+    }
+    career.agenda.ready && career.agenda.now.as_ref().is_some_and(|n| n.date == career.date)
+}
+
+/// Full agenda view (includes the full-season diary `week` grid, `upcoming` list, and room presence).
 pub fn view(world: &World, career: &mut Career) -> AgendaView {
     let on = active(career);
     if on {
@@ -6428,9 +6440,31 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
         refresh(career);
         check_vip_arrivals(world, career);
     }
+    view_inner(world, career, true)
+}
+
+/// Lightweight HUD agenda view for the top bar, location bar, and Continue button.
+/// Skips the 370-day `week` grid, 300-entry `upcoming` list, room rosters, and routine cards.
+pub fn view_hud(world: &World, career: &mut Career) -> AgendaView {
+    let on = active(career);
+    if on {
+        fill_routines(world, career);
+        refresh(career);
+        check_vip_arrivals(world, career);
+    }
+    view_inner(world, career, false)
+}
+
+/// Read-only lightweight HUD agenda view (caller verifies `hud_ready(career)` first).
+pub fn view_hud_read(world: &World, career: &Career) -> AgendaView {
+    view_inner(world, career, false)
+}
+
+fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaView {
+    let on = active(career);
     let n = now(career);
     let today = career.date;
-    let here = if on {
+    let here = if on && include_calendar {
         let walk_ins = crate::talk::initiative::walk_ins(career);
         let mut rows: Vec<(u8, u8, PersonHere)> = present(world, career)
             .into_iter()
@@ -6441,7 +6475,7 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
     } else {
         vec![]
     };
-    let not_here = if on && n.away.is_none() && n.place == Place::TrainingGround {
+    let not_here = if on && include_calendar && n.away.is_none() && n.place == Place::TrainingGround {
         let club = career.club_id;
         let here_players: std::collections::BTreeSet<Id> = here
             .iter()
@@ -6565,93 +6599,108 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
     let mut planned: Vec<&Entry> = career.agenda.entries.iter().collect();
     planned.sort_by_key(|e| (e.date, e.start()));
     let today_list = planned.iter().filter(|e| e.date == today && e.status != Status::Cancelled).map(|e| entry_view(world, career, e)).collect();
-    let upcoming = planned.iter().filter(|e| e.date > today && e.status == Status::Planned).take(300).map(|e| entry_view(world, career, e)).collect();
+    let upcoming = if include_calendar {
+        planned.iter().filter(|e| e.date > today && e.status == Status::Planned).take(300).map(|e| entry_view(world, career, e)).collect()
+    } else {
+        vec![]
+    };
     let recent = planned.iter().rev().filter(|e| e.date < today && e.status != Status::Cancelled).take(15).map(|e| entry_view(world, career, e)).collect();
-    let season_end = super::training::season_end_date(career);
-    let season_span = today.days_until(season_end).clamp(13, 370);
-    let week = (0..=season_span)
-        .map(|d| {
-            let date = today.add_days(d);
-            let matchday = plays(career, date);
-            let mut slots = Vec::new();
-            let mut ids = Vec::new();
-            for s in Slot::ALL {
-                let e = career.agenda.entries.iter().find(|e| e.date == date && e.slot == s && e.status == Status::Planned);
-                if matchday && s != Slot::Morning {
-                    slots.push(Some("Match".to_string()));
-                    ids.push(None);
-                } else {
-                    slots.push(e.map(|e| e.kind.title().to_string()));
-                    ids.push(e.map(|e| e.id));
-                }
+    let week = if include_calendar {
+        let season_end = super::training::season_end_date(career);
+        let season_span = today.days_until(season_end).clamp(13, 370);
+        let day_index = super::training::DayPlanIndex::new(career);
+        let mut planned_by_slot: HashMap<(Date, Slot), &Entry> = HashMap::new();
+        for e in &career.agenda.entries {
+            if e.status == Status::Planned {
+                planned_by_slot.entry((e.date, e.slot)).or_insert(e);
             }
-            let plan = super::training::day_plan(world, career, date);
-            let match_label = plan.match_today.as_ref().map(|opp| {
-                if plan.match_away {
-                    format!("@ {opp}")
-                } else {
-                    format!("v {opp}")
+        }
+        (0..=season_span)
+            .map(|d| {
+                let date = today.add_days(d);
+                let matchday = day_index.has_match_on(date);
+                let mut slots = Vec::with_capacity(Slot::ALL.len());
+                let mut ids = Vec::with_capacity(Slot::ALL.len());
+                for s in Slot::ALL {
+                    let e = planned_by_slot.get(&(date, s)).copied();
+                    if matchday && s != Slot::Morning {
+                        slots.push(Some("Match".to_string()));
+                        ids.push(None);
+                    } else {
+                        slots.push(e.map(|e| e.kind.title().to_string()));
+                        ids.push(e.map(|e| e.id));
+                    }
                 }
-            });
-            let match_kickoff = plan.match_kickoff;
-            let planned = plan.planned;
-            let venue = plan.venue.clone();
-            let venue_key = plan.venue_key.clone();
-            let (md_tag, rest_day, squad_hours) = if career.seat.manager {
-                let items: Vec<SquadHourItem> = if plan.planned {
-                    plan.hourly
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(idx, s)| {
-                            if idx >= super::training::HOUR_STARTS.len()
-                                || matches!(s, super::training::Session::Rest | super::training::Session::FreeEasy)
-                            {
-                                return None;
-                            }
-                            let kind = match s {
-                                super::training::Session::Recovery => "recovery",
-                                super::training::Session::PostMatchReview
-                                | super::training::Session::GamePlanMeeting
-                                | super::training::Session::SquadMeeting => "team_meeting",
-                                super::training::Session::StaffBriefing => "club_meeting",
-                                _ => "training",
-                            };
-                            let detail = plan
-                                .hourly_changed
-                                .iter()
-                                .find(|(ci, _)| *ci == idx)
-                                .map(|(_, why)| why.clone());
-                            Some(SquadHourItem {
-                                minute: super::training::HOUR_STARTS[idx],
-                                title: s.name(),
-                                kind,
-                                detail,
+                let plan = super::training::day_plan_indexed(world, career, date, &day_index);
+                let match_label = plan.match_today.as_ref().map(|opp| {
+                    if plan.match_away {
+                        format!("@ {opp}")
+                    } else {
+                        format!("v {opp}")
+                    }
+                });
+                let match_kickoff = plan.match_kickoff;
+                let planned = plan.planned;
+                let venue = plan.venue.clone();
+                let venue_key = plan.venue_key.clone();
+                let (md_tag, rest_day, squad_hours) = if career.seat.manager {
+                    let items: Vec<SquadHourItem> = if plan.planned {
+                        plan.hourly
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(idx, s)| {
+                                if idx >= super::training::HOUR_STARTS.len()
+                                    || matches!(s, super::training::Session::Rest | super::training::Session::FreeEasy)
+                                {
+                                    return None;
+                                }
+                                let kind = match s {
+                                    super::training::Session::Recovery => "recovery",
+                                    super::training::Session::PostMatchReview
+                                    | super::training::Session::GamePlanMeeting
+                                    | super::training::Session::SquadMeeting => "team_meeting",
+                                    super::training::Session::StaffBriefing => "club_meeting",
+                                    _ => "training",
+                                };
+                                let detail = plan
+                                    .hourly_changed
+                                    .iter()
+                                    .find(|(ci, _)| *ci == idx)
+                                    .map(|(_, why)| why.clone());
+                                Some(SquadHourItem {
+                                    minute: super::training::HOUR_STARTS[idx],
+                                    title: s.name(),
+                                    kind,
+                                    detail,
+                                })
                             })
-                        })
-                        .collect()
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    (plan.md_tag, plan.rest_day, items)
                 } else {
-                    Vec::new()
+                    (plan.md_tag, false, Vec::new())
                 };
-                (plan.md_tag, plan.rest_day, items)
-            } else {
-                (plan.md_tag, false, Vec::new())
-            };
-            DayCell {
-                date,
-                slots,
-                entry_ids: ids,
-                matchday,
-                md_tag,
-                rest_day,
-                squad_hours,
-                planned,
-                venue,
-                venue_key,
-                match_label,
-                match_kickoff,
-            }
-        })
-        .collect();
+                DayCell {
+                    date,
+                    slots,
+                    entry_ids: ids,
+                    matchday,
+                    md_tag,
+                    rest_day,
+                    squad_hours,
+                    planned,
+                    venue,
+                    venue_key,
+                    match_label,
+                    match_kickoff,
+                }
+            })
+            .collect()
+    } else {
+        vec![]
+    };
     let visits_fortnight = visits_in(career, 14);
     let visit_warning = if career.seat.manager {
         None
@@ -6751,8 +6800,8 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
             None
         },
         ongoing: ongoing(world, career),
-        routine_cards: if on { routine_cards(world, career) } else { vec![] },
-        presets: Preset::ALL.iter().map(|p| (*p, p.label(), p.tip())).collect(),
+        routine_cards: if on && include_calendar { routine_cards(world, career) } else { vec![] },
+        presets: if include_calendar { Preset::ALL.iter().map(|p| (*p, p.label(), p.tip())).collect() } else { vec![] },
         start_place: career.agenda.start_place,
         start_default: start_default(career),
         start_places: START_PLACES.to_vec(),
@@ -7558,4 +7607,59 @@ mod tests {
         assert!(career.talk.press_due.is_none());
         assert!(!career.agenda.entries.iter().any(|e| e.kind == Kind::PressConference && e.fixture == Some(fid)));
     }
+
+    #[test]
+    fn day_plan_indexed_matches_unindexed_day_plan() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 77);
+        // Ensure agenda and training schedules are initialized.
+        let _ = view(&world, &mut career);
+        let idx = super::super::training::DayPlanIndex::new(&career);
+        let start = career.date;
+        for offset in 0..45 {
+            let d = start.add_days(offset);
+            let direct = super::super::training::day_plan(&world, &career, d);
+            let indexed = super::super::training::day_plan_indexed(&world, &career, d, &idx);
+            assert_eq!(
+                serde_json::to_value(&direct).unwrap(),
+                serde_json::to_value(&indexed).unwrap(),
+                "DayPlan mismatch on offset {offset} ({d})"
+            );
+        }
+    }
+
+    #[test]
+    fn view_hud_matches_full_view_hud_fields_and_supports_read_fast_path() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 83);
+        let full = view(&world, &mut career);
+        assert!(hud_ready(&career), "hud_ready should be true once agenda is initialized for today");
+
+        let hud_mut = view_hud(&world, &mut career);
+        let hud_read = view_hud_read(&world, &career);
+
+        assert_eq!(hud_mut.active, full.active);
+        assert_eq!(serde_json::to_value(&hud_mut.now).unwrap(), serde_json::to_value(&full.now).unwrap());
+        assert_eq!(serde_json::to_value(&hud_mut.today).unwrap(), serde_json::to_value(&full.today).unwrap());
+        assert_eq!(serde_json::to_value(&hud_mut.recent).unwrap(), serde_json::to_value(&full.recent).unwrap());
+        assert_eq!(serde_json::to_value(&hud_mut.places).unwrap(), serde_json::to_value(&full.places).unwrap());
+        assert_eq!(serde_json::to_value(&hud_mut.ongoing).unwrap(), serde_json::to_value(&full.ongoing).unwrap());
+        assert_eq!(hud_mut.in_person, full.in_person);
+        assert_eq!(serde_json::to_value(&hud_mut.match_today).unwrap(), serde_json::to_value(&full.match_today).unwrap());
+        assert_eq!(serde_json::to_value(&hud_mut.coming_up).unwrap(), serde_json::to_value(&full.coming_up).unwrap());
+        assert_eq!(serde_json::to_value(&hud_mut.trip_home).unwrap(), serde_json::to_value(&full.trip_home).unwrap());
+
+        // Heavy calendar / whereabouts collections are skipped in HUD view.
+        assert!(!full.week.is_empty(), "full view should populate week calendar");
+        assert!(hud_mut.week.is_empty(), "HUD view should omit 370-day week calendar");
+        assert!(hud_mut.upcoming.is_empty(), "HUD view should omit upcoming list");
+        assert!(hud_mut.here.is_empty() && hud_mut.not_here.is_empty(), "HUD view should omit squad whereabouts");
+        assert!(hud_mut.routine_cards.is_empty() && hud_mut.presets.is_empty());
+
+        // Read-only fast path must match mutable view_hud byte-for-byte.
+        assert_eq!(
+            serde_json::to_value(&hud_mut).unwrap(),
+            serde_json::to_value(&hud_read).unwrap(),
+            "view_hud_read must match view_hud when hud_ready is true"
+        );
+    }
 }
+

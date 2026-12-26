@@ -1351,6 +1351,7 @@ pub fn run() {
             pages::competition_detail,
             pages::holiday_step,
             agenda::agenda_view,
+            agenda::agenda_hud,
             agenda::agenda_go,
             agenda::agenda_wait,
             agenda::agenda_attend,

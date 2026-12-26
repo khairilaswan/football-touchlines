@@ -22,7 +22,7 @@
 //!   match days (ease off the day before, recover the day after) that the
 //!   manager can switch off.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -1523,27 +1523,77 @@ fn agenda_kind_key(k: super::agenda::Kind) -> &'static str {
     }
 }
 
-fn confirmed_day_events(career: &Career, date: Date) -> Vec<DayEvent> {
+/// Pre-indexed lookup of the career club's fixtures and non-cancelled agenda entries by date.
+/// Avoids O(days * fixtures) linear scans when building full-season training or diary views.
+pub(crate) struct DayPlanIndex<'a> {
+    fixtures_by_date: HashMap<Date, &'a super::Fixture>,
+    entries_by_date: HashMap<Date, Vec<&'a super::agenda::Entry>>,
+}
+
+impl<'a> DayPlanIndex<'a> {
+    pub(crate) fn new(career: &'a Career) -> Self {
+        let mut fixtures_by_date: HashMap<Date, &'a super::Fixture> = HashMap::new();
+        for f in &career.season.fixtures {
+            if f.home == career.club_id || f.away == career.club_id {
+                fixtures_by_date.entry(f.date).or_insert(f);
+            }
+        }
+        let mut entries_by_date: HashMap<Date, Vec<&'a super::agenda::Entry>> = HashMap::new();
+        for e in &career.agenda.entries {
+            if e.status != super::agenda::Status::Cancelled {
+                entries_by_date.entry(e.date).or_default().push(e);
+            }
+        }
+        Self { fixtures_by_date, entries_by_date }
+    }
+
+    #[inline]
+    pub(crate) fn match_on(&self, date: Date) -> Option<&'a super::Fixture> {
+        self.fixtures_by_date.get(&date).copied()
+    }
+
+    #[inline]
+    pub(crate) fn has_match_on(&self, date: Date) -> bool {
+        self.fixtures_by_date.contains_key(&date)
+    }
+
+    #[inline]
+    fn entries_on(&self, date: Date) -> &[&'a super::agenda::Entry] {
+        self.entries_by_date.get(&date).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+}
+
+fn confirmed_day_events_inner(career: &Career, date: Date, index: Option<&DayPlanIndex<'_>>) -> Vec<DayEvent> {
     use super::agenda::{Kind, Status};
     if !career.seat.manager {
         return Vec::new();
     }
-    let mut out: Vec<DayEvent> = career
-        .agenda
-        .entries
-        .iter()
-        .filter(|e| e.date == date && e.status != Status::Cancelled && e.kind != Kind::Training)
-        .map(|e| {
-            let p = e.kind.place();
-            DayEvent {
-                minute: e.start(),
-                title: e.title(),
-                kind: agenda_kind_key(e.kind).into(),
-                place_key: place_key_of(p).into(),
-                place_label: p.title().into(),
-            }
-        })
-        .collect();
+    let to_event = |e: &super::agenda::Entry| -> DayEvent {
+        let p = e.kind.place();
+        DayEvent {
+            minute: e.start(),
+            title: e.title(),
+            kind: agenda_kind_key(e.kind).into(),
+            place_key: place_key_of(p).into(),
+            place_label: p.title().into(),
+        }
+    };
+    let mut out: Vec<DayEvent> = match index {
+        Some(idx) => idx
+            .entries_on(date)
+            .iter()
+            .copied()
+            .filter(|e| e.kind != Kind::Training)
+            .map(to_event)
+            .collect(),
+        None => career
+            .agenda
+            .entries
+            .iter()
+            .filter(|e| e.date == date && e.status != Status::Cancelled && e.kind != Kind::Training)
+            .map(to_event)
+            .collect(),
+    };
     out.sort_by_key(|e| e.minute);
     out
 }
@@ -1554,14 +1604,20 @@ fn club_match_on(career: &Career, date: Date) -> Option<&super::Fixture> {
 
 /// Finds agenda commitments overlapping active first-team training hours on `date`.
 pub fn day_conflicts(career: &Career, date: Date, hours: &[Session]) -> Vec<HourConflict> {
+    day_conflicts_inner(career, date, hours, None)
+}
+
+fn day_conflicts_inner(career: &Career, date: Date, hours: &[Session], index: Option<&DayPlanIndex<'_>>) -> Vec<HourConflict> {
     use super::agenda::{Kind, Status, DAY_END};
     if !career.seat.manager {
         return Vec::new();
     }
     let mut out = Vec::new();
+    let has_match = index.map_or_else(|| club_match_on(career, date).is_some(), |idx| idx.has_match_on(date));
     let away_today = date == career.date
         && career.agenda.now.as_ref().and_then(|n| n.away.as_ref()).is_some()
-        && club_match_on(career, date).is_none();
+        && !has_match;
+    let day_entries: Option<&[&super::agenda::Entry]> = index.map(|idx| idx.entries_on(date));
     for (idx, &session) in hours.iter().enumerate() {
         if idx >= HOURLY_SLOTS || !session.is_active_player() {
             continue;
@@ -1569,12 +1625,9 @@ pub fn day_conflicts(career: &Career, date: Date, hours: &[Session]) -> Vec<Hour
         let start = HOUR_STARTS[idx];
         let end = start + 60;
         let mut hit: Option<HourConflict> = None;
-        for e in &career.agenda.entries {
-            if e.date != date || e.status == Status::Cancelled {
-                continue;
-            }
+        let mut check_entry = |e: &super::agenda::Entry| {
             if matches!(e.kind, Kind::Training | Kind::TeamMeeting) {
-                continue;
+                return;
             }
             let e_start = e.start();
             let e_end = if e.kind == Kind::DayOff { DAY_END } else { e_start + e.kind.minutes().max(30) };
@@ -1587,6 +1640,18 @@ pub fn day_conflicts(career: &Career, date: Date, hours: &[Session]) -> Vec<Hour
                 if hit.as_ref().map(|h| h.excused && !excused).unwrap_or(true) {
                     hit = Some(HourConflict { hour_idx: idx as u8, reason: e.title(), excused });
                 }
+            }
+        };
+        if let Some(entries) = day_entries {
+            for e in entries {
+                check_entry(e);
+            }
+        } else {
+            for e in &career.agenda.entries {
+                if e.date != date || e.status == Status::Cancelled {
+                    continue;
+                }
+                check_entry(e);
             }
         }
         if hit.is_none() && away_today {
@@ -1721,6 +1786,14 @@ pub fn presence_summary(world: &World, career: &Career, t: &Training) -> Presenc
 }
 
 pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
+    day_plan_inner(world, career, date, None)
+}
+
+pub(crate) fn day_plan_indexed(world: &World, career: &Career, date: Date, index: &DayPlanIndex<'_>) -> DayPlan {
+    day_plan_inner(world, career, date, Some(index))
+}
+
+fn day_plan_inner(world: &World, career: &Career, date: Date, index: Option<&DayPlanIndex<'_>>) -> DayPlan {
     let t = &career.training;
     let wd = usize::from(date.weekday());
     let planned = is_training_planned(career, date);
@@ -1741,13 +1814,19 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
     let has_date_override = planned && t.date_overrides.get(&date).is_some_and(|v| v.len() == HOURLY_SLOTS);
     let mut changed = Vec::new();
     let mut hourly_changed = Vec::new();
-    let today = club_match_on(career, date);
-    let tomorrow = club_match_on(career, date.add_days(1)).is_some();
-    let in_two = club_match_on(career, date.add_days(2)).is_some();
-    let after = club_match_on(career, date.add_days(-1)).is_some();
-    let two_after = club_match_on(career, date.add_days(-2)).is_some();
-    let next_within_3 = (1..=3).any(|d| club_match_on(career, date.add_days(d)).is_some());
-    let matches_7d = (-3..=3).filter(|d| club_match_on(career, date.add_days(*d)).is_some()).count();
+    let match_on = |d: Date| -> Option<&super::Fixture> {
+        match index {
+            Some(idx) => idx.match_on(d),
+            None => club_match_on(career, d),
+        }
+    };
+    let today = match_on(date);
+    let tomorrow = match_on(date.add_days(1)).is_some();
+    let in_two = match_on(date.add_days(2)).is_some();
+    let after = match_on(date.add_days(-1)).is_some();
+    let two_after = match_on(date.add_days(-2)).is_some();
+    let next_within_3 = (1..=3).any(|d| match_on(date.add_days(d)).is_some());
+    let matches_7d = (-3..=3).filter(|d| match_on(date.add_days(*d)).is_some()).count();
     let congested = matches_7d >= 2;
     let md_tag = if today.is_some() {
         Some("MD".into())
@@ -1885,7 +1964,7 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
         let opp = if f.home == career.club_id { f.away } else { f.home };
         world.club(opp).map(|c| c.short_name.clone()).unwrap_or_default()
     });
-    let events = confirmed_day_events(career, date);
+    let events = confirmed_day_events_inner(career, date, index);
     let has_travel = events.iter().any(|e| e.kind == "travel");
     let has_training = planned && hourly.iter().any(|s| s.is_active_player());
     if planned && today.is_none() && !has_training {
@@ -1917,7 +1996,7 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
     } else {
         ("Rest Day".into(), "home".into())
     };
-    let conflicts = if planned { day_conflicts(career, date, &hourly) } else { Vec::new() };
+    let conflicts = if planned { day_conflicts_inner(career, date, &hourly, index) } else { Vec::new() };
     let load = if planned { hourly_day_load(&hourly) * t.intensity.load() } else { 0.0 };
     DayPlan {
         date,
@@ -4367,7 +4446,8 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
         days: {
             let end = season_end_date(career);
             let span = career.date.days_until(end).clamp(13, 370);
-            (0..=span).map(|d| day_plan(world, career, career.date.add_days(d))).collect()
+            let idx = DayPlanIndex::new(career);
+            (0..=span).map(|d| day_plan_indexed(world, career, career.date.add_days(d), &idx)).collect()
         },
         quality: quality(world, t, club).into_iter().collect(),
         assignments: Category::ALL.iter().map(|c| (*c, assigned.get(c).cloned().unwrap_or_default(), t.coaches.contains_key(c))).collect(),
@@ -4395,12 +4475,13 @@ fn next_match_prepared(world: &World, career: &Career) -> bool {
     let Some(f) = career.next_fixture() else { return false };
     let before = f.date.add_days(-1);
     let two_before = f.date.add_days(-2);
+    let idx = DayPlanIndex::new(career);
     let has_prep = |slice: &[Session]| slice.iter().any(|s| matches!(*s, Session::OpponentReview | Session::GamePlanMeeting));
     let planned = |d: Date| {
         if d < career.date {
             career.training.recent.last().map(|r| has_prep(r)).unwrap_or(false)
         } else {
-            let p = day_plan(world, career, d);
+            let p = day_plan_indexed(world, career, d, &idx);
             has_prep(&p.hourly) || has_prep(&p.sessions)
         }
     };

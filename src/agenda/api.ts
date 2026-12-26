@@ -4,6 +4,7 @@ import type { AgendaResult, AgendaView, Booking, Candidate, Destination, Kind, P
 
 export const agendaApi = {
   view: () => invoke<AgendaView>("agenda_view"),
+  hud: () => invoke<AgendaView>("agenda_hud"),
   go: async (place: Place) => {
     const res = await invoke<AgendaResult>("agenda_go", { place });
     if (typeof window !== "undefined") {
@@ -45,14 +46,14 @@ export const agendaApi = {
   summon: (who: Who, place?: Place) => invoke<AgendaResult>("agenda_summon", { who, place: place ?? null }),
   /** Continue: smart auto-flow (Option A) with explicit target modes (Option B). */
   next: (opts?: { mode?: "smart" | "evening" | "next_day" | "matchday"; pauseEvening?: boolean; autoFlow?: boolean }) =>
-    invoke<{ step: Step; header: CareerHeader }>("agenda_next", {
+    invoke<{ step: Step; header: CareerHeader; agenda: AgendaView }>("agenda_next", {
       mode: opts?.mode ?? "smart",
       pauseEvening: opts?.pauseEvening ?? true,
       autoFlow: opts?.autoFlow ?? true,
     }),
   /** Fast-forward directly to a chosen diary date & minute, optionally delegating intervening meetings. */
   fastForwardTo: (targetDate: string, targetMinute: number, delegateIntervening: boolean) =>
-    invoke<{ step: Step; header: CareerHeader }>("agenda_fast_forward_to", {
+    invoke<{ step: Step; header: CareerHeader; agenda: AgendaView }>("agenda_fast_forward_to", {
       targetDate,
       targetMinute,
       delegateIntervening,

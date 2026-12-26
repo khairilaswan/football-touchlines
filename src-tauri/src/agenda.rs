@@ -11,7 +11,7 @@ use fsw_core::talk::Who;
 use serde::Serialize;
 use tauri::State;
 
-use crate::{with_career, AppState};
+use crate::{with_career, with_career_mut, with_career_read, AppState};
 
 #[derive(Serialize)]
 pub(crate) struct AgendaResult {
@@ -28,7 +28,19 @@ pub(crate) struct HeldResult {
 
 #[tauri::command(async)]
 pub(crate) fn agenda_view(state: State<AppState>) -> Result<AgendaView, String> {
-    with_career(&state, |w, c, _| Ok(agenda::view(w, c)))
+    with_career_mut(&state, "agenda_view", |w, c, _| Ok(agenda::view(w, c)))
+}
+
+/// Lightweight HUD agenda view (top bar, location pill, Continue split button).
+/// Uses a shared read lock whenever the day's agenda is already initialized.
+#[tauri::command(async)]
+pub(crate) fn agenda_hud(state: State<AppState>) -> Result<AgendaView, String> {
+    if let Some(view) = with_career_read(&state, "agenda_hud", |w, c, _| {
+        Ok(agenda::hud_ready(c).then(|| agenda::view_hud_read(w, c)))
+    })? {
+        return Ok(view);
+    }
+    with_career_mut(&state, "agenda_hud", |w, c, _| Ok(agenda::view_hud(w, c)))
 }
 
 #[tauri::command(async)]
@@ -264,6 +276,7 @@ pub(crate) fn agenda_summon(state: State<AppState>, who: Who, place: Option<Plac
 pub(crate) struct Stepped {
     step: Step,
     header: CareerHeader,
+    agenda: AgendaView,
 }
 
 /// The Continue button: smart auto-flow (Option A) with explicit target modes (Option B).
@@ -278,9 +291,11 @@ pub(crate) fn agenda_next(
     let target_mode = mode.unwrap_or_else(|| "smart".to_string());
     let pause_ev = pause_evening.unwrap_or(true);
     let auto_fl = auto_flow.unwrap_or(true);
-    let out = with_career(&state, |w, c, pack| {
+    let out = with_career_mut(&state, "agenda_next", |w, c, pack| {
         let step = agenda::next_with_mode(w, c, pack, &target_mode, pause_ev, auto_fl);
-        Ok(Stepped { step, header: view::header(w, c) })
+        let header = view::header(w, c);
+        let agenda = agenda::view_hud(w, c);
+        Ok(Stepped { step, header, agenda })
     })?;
     if matches!(out.step, Step::Day { ref stop } if !matches!(stop, Stop::MatchDay { .. } | Stop::IntlMatchDay { .. })) {
         crate::saves::tick(&app, false)?;
@@ -297,9 +312,11 @@ pub(crate) fn agenda_fast_forward_to(
     target_minute: u16,
     delegate_intervening: bool,
 ) -> Result<Stepped, String> {
-    let out = with_career(&state, |w, c, pack| {
+    let out = with_career_mut(&state, "agenda_fast_forward_to", |w, c, pack| {
         let step = agenda::fast_forward_to(w, c, pack, target_date, target_minute, delegate_intervening);
-        Ok(Stepped { step, header: view::header(w, c) })
+        let header = view::header(w, c);
+        let agenda = agenda::view_hud(w, c);
+        Ok(Stepped { step, header, agenda })
     })?;
     if matches!(out.step, Step::Day { ref stop } if !matches!(stop, Stop::MatchDay { .. } | Stop::IntlMatchDay { .. })) {
         crate::saves::tick(&app, false)?;

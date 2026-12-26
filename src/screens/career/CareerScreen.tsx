@@ -17,6 +17,7 @@ import { ProspectDialog } from "./market";
 import PreMatch from "./PreMatch";
 import IntlPreMatch from "./IntlPreMatch";
 import { canUseFastMatchdayStep, preMatchCacheKey, prefetchPreMatch, shouldWaitCalendarBeat } from "./preMatchLoad";
+import { didDateAdvance, placeNavLabel, shouldShowProcessingOverlay, willStepRollDay } from "./continueFlow";
 import MatchScreen from "./MatchScreen";
 import AiSettings from "../AiSettings";
 import PortraitSettings from "../PortraitSettings";
@@ -150,6 +151,9 @@ export default function CareerScreen({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [dayRefresh, setDayRefresh] = useState(0);
+  const advancingRef = useRef(false);
+  const agendaSyncedRefreshRef = useRef<number | null>(null);
   const [player, setPlayer] = useState<number | null>(null);
   const [npc, setNpc] = useState<Who | null>(null);
   const [manage, setManage] = useState<number | null>(null);
@@ -217,9 +221,12 @@ export default function CareerScreen({
       .then((list) => setOwnPlayerIds(new Set(list.map((p) => p.id))))
       .catch(() => {});
     import("../../ui/PlayerHighlightStore").then((m) => m.refreshPlayerHighlights()).catch(() => {});
-  }, [refresh, header.club_id, header.out_of_work]);
+  }, [dayRefresh, header.club_id, header.out_of_work]);
   useEffect(() => {
-    const onSquadChanged = () => setRefresh((r) => r + 1);
+    const onSquadChanged = () => {
+      setRefresh((r) => r + 1);
+      setDayRefresh((r) => r + 1);
+    };
     const settings = () => setArtOpen(true);
     const studio = (e: Event) => {
       const d = (e as CustomEvent).detail as
@@ -320,8 +327,12 @@ export default function CareerScreen({
       setAgendaView(null);
       return;
     }
+    if (agendaSyncedRefreshRef.current === refresh) {
+      agendaSyncedRefreshRef.current = null;
+      return;
+    }
     agendaApi
-      .view()
+      .hud()
       .then((v) => {
         setAgendaView(v);
         reportVipArrivals(v.vip_arrivals);
@@ -341,6 +352,7 @@ export default function CareerScreen({
   const reload = useCallback(async () => {
     setHeader(await api.careerHeader());
     setRefresh((r) => r + 1);
+    setDayRefresh((r) => r + 1);
   }, []);
   // Kickfeed pictures loaded for another career are not this one's.
   kickfeedPicturesFor(header.career_uid || `${header.club_id}-${header.seat_title}`);
@@ -354,8 +366,30 @@ export default function CareerScreen({
   }, [header.sacked, header.out_of_work, header.club_id]);
 
   const [procCal, setProcCal] = useState<ProcessingCalendarView | null>(null);
+  const [showProcOverlay, setShowProcOverlay] = useState(false);
   const [procDismissed, setProcDismissed] = useState(false);
+  const cachedProcCalRef = useRef<ProcessingCalendarView | null>(null);
   const deferredPortalRefreshRef = useRef(false);
+
+  // Pre-cache the 7-day Processing Calendar strip whenever the date or club changes
+  // so clicking Continue on a day-rolling step paints the full 7-day overlay on frame 0
+  // without racing agenda_next for the career lock.
+  useEffect(() => {
+    if (over || header.out_of_work) {
+      cachedProcCalRef.current = null;
+      return;
+    }
+    let live = true;
+    api
+      .processingCalendarView()
+      .then((v) => {
+        if (live) cachedProcCalRef.current = v;
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [header.date, header.club_id, header.out_of_work, over]);
 
   // Warm the Matchday modal's forecast & PDS data in the background while on Matchday
   // so clicking "Matchday" opens the modal immediately with zero height jump.
@@ -373,27 +407,46 @@ export default function CareerScreen({
   async function guard(
     label: string,
     task: (ctx: { markOpenedPreMatch: () => void }) => Promise<void>,
-    opts?: { fastMatchday?: boolean },
+    opts?: { fastMatchday?: boolean; rollsDay?: boolean },
   ) {
     const fastMatchday = Boolean(opts?.fastMatchday);
+    const rollsDay = opts?.rollsDay ?? true;
     let openedPreMatch = false;
+    advancingRef.current = true;
     setBusy(label);
     setError(null);
     const isAdvancing = label === "Advancing…";
-    if (isAdvancing && !fastMatchday) {
+    const showOverlay = shouldShowProcessingOverlay({ isAdvancing, fastMatchday, rollsDay });
+    if (showOverlay) {
       setProcDismissed(false);
-      api.processingCalendarView().then(setProcCal).catch(() => {});
+      setShowProcOverlay(true);
+      const cached = cachedProcCalRef.current;
+      if (cached && cached.today === header.date) {
+        setProcCal(cached);
+      } else {
+        // Cache miss (e.g. instant click right after load): fetch under read lock
+        // before starting the write-locked advance task so it never renders blank.
+        const fresh = await api.processingCalendarView().catch(() => null);
+        if (fresh) {
+          cachedProcCalRef.current = fresh;
+          setProcCal(fresh);
+        }
+      }
+    } else {
+      setShowProcOverlay(false);
+      setProcCal(null);
     }
     const started = Date.now();
     try {
       await task({
         markOpenedPreMatch: () => {
           openedPreMatch = true;
+          setShowProcOverlay(false);
           setProcCal(null);
           setBusy(null);
         },
       });
-      if (shouldWaitCalendarBeat({ isAdvancing, fastMatchday, openedPreMatch })) {
+      if (shouldWaitCalendarBeat({ isAdvancing, fastMatchday, openedPreMatch, showOverlay })) {
         // Brief minimum beat so the 7-day calendar strip is readable instead of flashing.
         const waitMs = Math.max(0, 380 - (Date.now() - started));
         if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
@@ -401,8 +454,12 @@ export default function CareerScreen({
     } catch (e) {
       setError(String(e));
     } finally {
+      advancingRef.current = false;
       setBusy(null);
-      if (isAdvancing) setProcCal(null);
+      if (isAdvancing) {
+        setShowProcOverlay(false);
+        setProcCal(null);
+      }
     }
   }
 
@@ -432,8 +489,9 @@ export default function CareerScreen({
 
   // Continue: club seats step through today's diary using Option A (auto-flow routines)
   // and Option B (explicit target mode: smart | evening | next_day | matchday).
-  const step = (mode: ContinueMode = "smart", opts?: { fastMatchday?: boolean }) =>
-    guard(
+  const step = (mode: ContinueMode = "smart", opts?: { fastMatchday?: boolean; rollsDay?: boolean }) => {
+    const prevDate = header.date;
+    return guard(
       opts?.fastMatchday ? "Opening matchday…" : "Advancing…",
       async ({ markOpenedPreMatch }) => {
         const res = await agendaApi.next({
@@ -442,9 +500,14 @@ export default function CareerScreen({
           autoFlow: continuePrefs.autoFlowRoutines,
         });
         setHeader(res.header);
+        if (res.agenda) {
+          setAgendaView(res.agenda);
+          reportVipArrivals(res.agenda.vip_arrivals);
+        }
         setSaved(false);
         const s = res.step;
         const opensPreMatch = s.kind === "match" || (s.kind === "day" && s.stop.kind === "match_day");
+        const dateChanged = didDateAdvance(prevDate, res.header.date);
         if (opensPreMatch) {
           // Defer the background Portal refresh storm until the modal is dismissed so
           // PreMatch never contends with 6+ Portal widgets for the career lock.
@@ -452,7 +515,12 @@ export default function CareerScreen({
           warmPreMatchForHeader(res.header);
           markOpenedPreMatch();
         } else {
-          setRefresh((r) => r + 1);
+          setRefresh((r) => {
+            const next = r + 1;
+            if (res.agenda) agendaSyncedRefreshRef.current = next;
+            return next;
+          });
+          if (dateChanged) setDayRefresh((r) => r + 1);
         }
         setStepKnock(s.kind === "event" ? (s.knock ?? null) : null);
         if (s.kind === "upcoming") {
@@ -487,39 +555,39 @@ export default function CareerScreen({
       },
       opts,
     );
+  };
 
-  /** Continue may take the player away from a talk in person: ask first (Options). */
-  const continueGuarded = async (mode: ContinueMode = "smart") => {
+  /** Start stepping immediately from cached HUD state (no pre-flight IPC wait). */
+  const continueGuarded = (mode: ContinueMode = "smart") => {
     if (canUseFastMatchdayStep({ matchToday: header.match_today, mode, agendaView })) {
-      void step(mode, { fastMatchday: true });
+      void step(mode, { fastMatchday: true, rollsDay: false });
       return;
     }
-    const v = await agendaApi.view().catch(() => null);
     // A meeting under way: say so and offer the ways out, instead of moving on.
-    if (v?.ongoing) {
-      setOngoing(v.ongoing);
+    if (agendaView?.ongoing) {
+      setOngoing(agendaView.ongoing);
       return;
     }
-    moveGuard.guard({
-      question: "Continue?",
-      detail: "Continue moves on to what is next, which may take you somewhere else.",
-      move: false,
-      inPerson: v?.in_person ?? [],
-      run: () => step(mode, { fastMatchday: header.match_today && (mode === "matchday" || mode === "smart") }),
-    });
+    const fastMatchday = header.match_today && (mode === "matchday" || mode === "smart");
+    const rollsDay = willStepRollDay({ mode, header, agendaView, prefs: continuePrefs });
+    void step(mode, { fastMatchday, rollsDay });
   };
 
   /** Wait in place for a chosen number of minutes from the Continue dropdown. */
   const waitMinutes = async (minutes: number) => {
-    const v = await agendaApi.view().catch(() => null);
+    const v = agendaView ?? (await agendaApi.hud().catch(() => null));
     const label = minutes >= 60 ? `Waiting ${Math.round(minutes / 60)}h here` : `Waiting ${minutes} min here`;
     const matchRisk = v ? evaluateActivityRisk(v, label, minutes, "Wait anyway") : null;
     const runWait = () =>
-      guard("Waiting…", async () => {
-        const r = await agendaApi.wait(minutes);
-        setStepNote(r.message);
-        await reload();
-      });
+      guard(
+        "Waiting…",
+        async () => {
+          const r = await agendaApi.wait(minutes);
+          setStepNote(r.message);
+          await reload();
+        },
+        { rollsDay: false },
+      );
     if (matchRisk) {
       moveGuard.guard({
         question: `${label}?`,
@@ -575,17 +643,22 @@ export default function CareerScreen({
     });
 
   const proceed = (mode?: ContinueMode) => {
+    if (advancingRef.current || busy !== null || over) return;
     const effectiveMode: ContinueMode = typeof mode === "string" ? mode : "smart";
     if (header.out_of_work) {
       // Between jobs: a day passes and the clubs get on with their decisions.
-      return guard("A day passes…", async () => {
-        await pagesApi.act("jobs", "wait", { days: 1 });
-        await reload();
-        setSaved(false);
-      });
+      return guard(
+        "A day passes…",
+        async () => {
+          await pagesApi.act("jobs", "wait", { days: 1 });
+          await reload();
+          setSaved(false);
+        },
+        { rollsDay: true },
+      );
     }
     if (!header.seat.person) {
-      void continueGuarded(effectiveMode);
+      continueGuarded(effectiveMode);
       return;
     }
     if (header.match_today) {
@@ -593,18 +666,23 @@ export default function CareerScreen({
       setOverlay({ kind: "prematch" });
       return;
     }
-    return guard("Advancing…", async ({ markOpenedPreMatch }) => {
-      const res = await api.advance();
-      setHeader(res.header);
-      setSaved(false);
-      if (res.stop.kind === "match_day") {
-        deferredPortalRefreshRef.current = true;
-        afterDay(res.stop, res.header, markOpenedPreMatch);
-      } else {
-        setRefresh((r) => r + 1);
-        afterDay(res.stop, res.header);
-      }
-    });
+    return guard(
+      "Advancing…",
+      async ({ markOpenedPreMatch }) => {
+        const res = await api.advance();
+        setHeader(res.header);
+        setSaved(false);
+        if (res.stop.kind === "match_day") {
+          deferredPortalRefreshRef.current = true;
+          afterDay(res.stop, res.header, markOpenedPreMatch);
+        } else {
+          setRefresh((r) => r + 1);
+          setDayRefresh((r) => r + 1);
+          afterDay(res.stop, res.header);
+        }
+      },
+      { rollsDay: true },
+    );
   };
 
   const play = (watch: boolean) =>
@@ -696,48 +774,33 @@ export default function CareerScreen({
     };
   }, [shell.layoutMode, effectiveLayout]);
 
-  const [homePlaceLabel, setHomePlaceLabel] = useState<string>("Club Office");
+  const [placeLabelOverride, setPlaceLabelOverride] = useState<string | null>(null);
   useEffect(() => {
-    let live = true;
-    const PLACE_NAV_LABEL: Record<string, string> = {
-      office: "Club Office",
-      training_ground: "Training Ground",
-      academy: "Youth Academy",
-      boardroom: "Boardroom",
-      press_room: "Press Room",
-      stadium: "Stadium",
-      town: "In Town",
-      home: "Home",
-      hotel: "Away",
-      club_shop: "Club Shop",
-    };
-    const fetchPlace = () => {
-      agendaApi
-        .view()
-        .then((v) => {
-          if (!live) return;
-          const lbl = PLACE_NAV_LABEL[v.now.place] ?? "Club Office";
-          setHomePlaceLabel(lbl);
-        })
-        .catch(() => {});
-    };
-    fetchPlace();
+    setPlaceLabelOverride(null);
+  }, [agendaView?.now.place]);
+  useEffect(() => {
     const onPlaceChanged = (e: Event) => {
       const detail = (e as CustomEvent<{ place?: string; title?: string }>).detail;
       if (detail?.title) {
-        setHomePlaceLabel(detail.title);
-      } else if (detail?.place && PLACE_NAV_LABEL[detail.place]) {
-        setHomePlaceLabel(PLACE_NAV_LABEL[detail.place]);
+        setPlaceLabelOverride(detail.title);
+      } else if (detail?.place) {
+        setPlaceLabelOverride(placeNavLabel(detail.place));
       } else {
-        fetchPlace();
+        agendaApi
+          .hud()
+          .then((v) => {
+            setAgendaView(v);
+            setPlaceLabelOverride(null);
+          })
+          .catch(() => {});
       }
     };
     window.addEventListener("fsw-place-changed", onPlaceChanged);
     return () => {
-      live = false;
       window.removeEventListener("fsw-place-changed", onPlaceChanged);
     };
-  }, [refresh, header.date]);
+  }, []);
+  const homePlaceLabel = placeLabelOverride ?? placeNavLabel(agendaView?.now.place);
 
   const { groups, reachable: flatScreens } = useMemo(() => {
     const base = resolveLayoutNav(activeLayout, header, prefs.devStudio);
@@ -1168,6 +1231,7 @@ export default function CareerScreen({
     header,
     refresh,
     busy: busy !== null,
+    busyLabel: busy,
     trades,
     screens,
     anLink,
@@ -1207,7 +1271,7 @@ export default function CareerScreen({
     <GameNavProvider value={navValue}>
     <CareerModuleProvider value={moduleCtx}>
     <ContextMenu onNavigate={(t) => setTab(t as Tab)} ownPlayerIds={ownPlayerIds} onToast={setStepNote} />
-    <NameIndexProvider refresh={refresh}>
+    <NameIndexProvider refresh={dayRefresh}>
     <div className={`shell career ${isV3Topbar ? "v3-shell" : ""} ${isV3Sidebar ? "v3-sidebar-shell" : ""} ${prefs.uiVersion === "v4" ? "v4-broadcast-shell" : ""} density-${shell.contentDensity} ${liveEditActive ? "has-live-edit" : ""} ${chatDockedLayout ? "chat-docked" : ""}`} style={shellVars}>
       {prefs.uiVersion === "v4" && (
         <div className="v4-studio-backdrop" aria-hidden="true">
@@ -1499,7 +1563,7 @@ export default function CareerScreen({
           </div>
         </main>
         </HeaderSlotProvider>
-        {!person && !header.sacked && <SituationAlert refresh={refresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
+        {!person && !header.sacked && <SituationAlert refresh={dayRefresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
         <OpenChatsPill
           onResume={(c) => {
             if (dockedChat?.id === c.id) setDockedChat(null);
@@ -1732,7 +1796,7 @@ export default function CareerScreen({
             const up = upcoming;
             setUpcoming(null);
             if (up.home) {
-              void agendaApi.view().then((v) => {
+              void (agendaView ? Promise.resolve(agendaView) : agendaApi.hud()).then((v) => {
                 const mins = v.trip_home?.minutes ?? 30;
                 const matchRisk = evaluateActivityRisk(v, `Travelling home now (${mins} min)`, mins, "Travel home anyway");
                 moveGuard.guard({
@@ -1920,6 +1984,7 @@ export default function CareerScreen({
             if (deferredPortalRefreshRef.current) {
               deferredPortalRefreshRef.current = false;
               setRefresh((r) => r + 1);
+              setDayRefresh((r) => r + 1);
             }
             setTab("tactics");
           }}
@@ -1928,6 +1993,7 @@ export default function CareerScreen({
             if (deferredPortalRefreshRef.current) {
               deferredPortalRefreshRef.current = false;
               setRefresh((r) => r + 1);
+              setDayRefresh((r) => r + 1);
             }
           }}
         />
@@ -2026,6 +2092,7 @@ export default function CareerScreen({
               /* ignore */
             }
             setRefresh((n) => n + 1);
+            setDayRefresh((n) => n + 1);
           }}
         />
       )}
@@ -2037,7 +2104,10 @@ export default function CareerScreen({
           onClose={(changed) => {
             setQuickChat(null);
             setChatReturnTo(null);
-            if (changed) setRefresh((n) => n + 1);
+            if (changed) {
+              setRefresh((n) => n + 1);
+              setDayRefresh((n) => n + 1);
+            }
           }}
         />
       )}
@@ -2068,7 +2138,7 @@ export default function CareerScreen({
           <KickfeedAuthorDialog author={kickfeedAuthor} onClose={() => setKickfeedAuthor(null)} />
         </Suspense>
       )}
-      {busy === "Advancing…" && !procDismissed && (
+      {showProcOverlay && busy === "Advancing…" && !procDismissed && (
         <ProcessingCalendarOverlay
           data={procCal}
           label={busy}

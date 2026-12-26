@@ -419,11 +419,18 @@ export default function PortalV4({
             {careerCtx && (
               <button
                 type="button"
-                className="v4-cta-gloss"
+                className={`v4-cta-gloss${careerCtx.busy ? " is-busy" : ""}`}
                 disabled={careerCtx.busy || header.sacked}
                 onClick={careerCtx.onContinue}
               >
-                {hero.isMatchToday ? "Go to Matchday" : "Continue"}
+                {careerCtx.busy && <span className="v3-continue-spinner" aria-hidden="true" />}
+                <span>
+                  {careerCtx.busy
+                    ? (careerCtx.busyLabel ?? "Advancing…")
+                    : hero.isMatchToday
+                      ? "Go to Matchday"
+                      : "Continue"}
+                </span>
               </button>
             )}
             <button

@@ -113,8 +113,10 @@ test("canUseFastMatchdayStep enables fast path only on matchday with clear agend
   );
 });
 
-test("shouldWaitCalendarBeat skips 380ms beat when opening PreMatch or using fast matchday", () => {
+test("shouldWaitCalendarBeat skips 380ms beat when opening PreMatch, intra-day, or using fast matchday", () => {
   assert.equal(shouldWaitCalendarBeat({ isAdvancing: true, fastMatchday: false, openedPreMatch: false }), true);
+  assert.equal(shouldWaitCalendarBeat({ isAdvancing: true, fastMatchday: false, openedPreMatch: false, showOverlay: true }), true);
+  assert.equal(shouldWaitCalendarBeat({ isAdvancing: true, fastMatchday: false, openedPreMatch: false, showOverlay: false }), false);
   assert.equal(shouldWaitCalendarBeat({ isAdvancing: true, fastMatchday: true, openedPreMatch: false }), false);
   assert.equal(shouldWaitCalendarBeat({ isAdvancing: true, fastMatchday: false, openedPreMatch: true }), false);
   assert.equal(shouldWaitCalendarBeat({ isAdvancing: false, fastMatchday: false, openedPreMatch: false }), false);

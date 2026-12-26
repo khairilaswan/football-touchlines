@@ -68,7 +68,7 @@ export default function LocationBar({
   useEffect(() => {
     if (isPreview || hasExternalView) return;
     agendaApi
-      .view()
+      .hud()
       .then((v) => {
         setLiveView(v);
         reportVipArrivals(v.vip_arrivals);

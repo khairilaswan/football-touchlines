@@ -1410,6 +1410,10 @@
 /* Glossy Broadcast CTA Buttons */
 .v4-cta-gloss {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   overflow: hidden;
   padding: 9px 18px;
   border-radius: 9px;
@@ -1423,6 +1427,10 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.56),
     0 10px 24px -8px color-mix(in srgb, var(--v4-accent-1) 64%, transparent);
   transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+}
+
+.v4-cta-gloss.is-busy {
+  opacity: 0.92;
 }
 
 .v4-cta-gloss.small {
@@ -1446,6 +1454,10 @@
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.48), transparent);
   animation: v4-sheen-sweep 5.2s ease-in-out infinite;
   pointer-events: none;
+}
+
+.v4-cta-gloss.is-busy::after {
+  display: none;
 }
 
 .v4-sec-gloss {

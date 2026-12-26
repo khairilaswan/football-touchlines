@@ -12,6 +12,7 @@ export interface CareerModuleContextValue {
   header: CareerHeader;
   refresh: number;
   busy: boolean;
+  busyLabel?: string | null;
   trades: boolean;
   screens: Tab[];
   anLink: AnLink | null;

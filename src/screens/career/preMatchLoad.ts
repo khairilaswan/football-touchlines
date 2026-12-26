@@ -88,15 +88,17 @@ export function canUseFastMatchdayStep(opts: {
 
 /**
  * Whether `guard("Advancing…")` should wait out the 380ms minimum calendar beat.
- * Skip the artificial sleep whenever we opened the Matchday modal directly or
- * took the same-day fast matchday path.
+ * Skip the artificial sleep whenever no full-screen overlay is shown (intra-day
+ * steps), we opened the Matchday modal directly, or took the same-day fast path.
  */
 export function shouldWaitCalendarBeat(opts: {
   isAdvancing: boolean;
   fastMatchday: boolean;
   openedPreMatch: boolean;
+  showOverlay?: boolean;
 }): boolean {
   if (!opts.isAdvancing) return false;
+  if (opts.showOverlay === false) return false;
   if (opts.fastMatchday || opts.openedPreMatch) return false;
   return true;
 }

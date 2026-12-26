@@ -185,7 +185,7 @@ export default function V3TopBar({
 
   useLayoutEffect(() => {
     recomputeOverflow();
-  }, [recomputeOverflow, groupBadgeSignature, compactTools, error, isDeadlineDay, header.date, busy, prefs.uiZoom, prefs.v3Scaling, prefs.v4Scaling]);
+  }, [recomputeOverflow, groupBadgeSignature, compactTools, error, isDeadlineDay, header.date, prefs.uiZoom, prefs.v3Scaling, prefs.v4Scaling]);
 
   useEffect(() => {
     const bar = topbarRef.current;
