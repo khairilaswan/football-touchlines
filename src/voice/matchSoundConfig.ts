@@ -98,7 +98,12 @@ export interface SlotConfig {
   customName?: string;
 }
 
+export type CustomOccasion = SoundOccasion | "pa";
+
 export interface MatchSoundMix {
+  environmentGain: number;
+  voiceGain: number;
+  compression: number;
   masterGain: number; // 0..2
   ambientGain: number; // 0..2
   supporterGain: number; // 0..2
@@ -110,10 +115,13 @@ export interface MatchSoundMix {
 
 export interface MatchSoundConfig {
   mix: MatchSoundMix;
-  slots: Partial<Record<SoundOccasion, Partial<SlotConfig>>>;
+  slots: Partial<Record<CustomOccasion, Partial<SlotConfig>>>;
 }
 
 export const DEFAULT_MIX: MatchSoundMix = {
+  environmentGain: 1,
+  voiceGain: 1,
+  compression: 0.42,
   masterGain: 1,
   ambientGain: 1,
   supporterGain: 1,
@@ -156,7 +164,7 @@ export function saveMatchSoundConfig(cfg: MatchSoundConfig) {
   }
 }
 
-export function getSlotConfig(cfg: MatchSoundConfig, id: SoundOccasion): SlotConfig {
+export function getSlotConfig(cfg: MatchSoundConfig, id: CustomOccasion): SlotConfig {
   return { ...DEFAULT_SLOT, ...(cfg.slots[id] ?? {}) };
 }
 
@@ -180,7 +188,7 @@ export interface StoredClip {
   data: ArrayBuffer;
 }
 
-export async function saveCustomClip(id: SoundOccasion, clip: StoredClip): Promise<void> {
+export async function saveCustomClip(id: CustomOccasion, clip: StoredClip): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
@@ -193,7 +201,7 @@ export async function saveCustomClip(id: SoundOccasion, clip: StoredClip): Promi
   saveMatchSoundConfig(cfg);
 }
 
-export async function loadCustomClip(id: SoundOccasion): Promise<StoredClip | null> {
+export async function loadCustomClip(id: CustomOccasion): Promise<StoredClip | null> {
   try {
     const db = await openDb();
     return await new Promise<StoredClip | null>((resolve, reject) => {
@@ -207,7 +215,7 @@ export async function loadCustomClip(id: SoundOccasion): Promise<StoredClip | nu
   }
 }
 
-export async function deleteCustomClip(id: SoundOccasion): Promise<void> {
+export async function deleteCustomClip(id: CustomOccasion): Promise<void> {
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -263,7 +271,7 @@ function base64ToBuf(b64: string): ArrayBuffer {
 export async function exportSoundPack(): Promise<string> {
   const cfg = loadMatchSoundConfig();
   const clips: Record<string, { name: string; mime: string; b64: string }> = {};
-  for (const s of SOUND_SLOTS) {
+  for (const s of [...SOUND_SLOTS, { id: "pa" as const }]) {
     const c = await loadCustomClip(s.id);
     if (c) clips[s.id] = { name: c.name, mime: c.mime, b64: bufToBase64(c.data) };
   }
@@ -282,7 +290,7 @@ export async function importSoundPack(jsonText: string): Promise<void> {
   };
   saveMatchSoundConfig(cfg);
   if (parsed.clips && typeof parsed.clips === "object") {
-    for (const [id, c] of Object.entries(parsed.clips) as [SoundOccasion, { name: string; mime: string; b64: string }][]) {
+    for (const [id, c] of Object.entries(parsed.clips) as [CustomOccasion, { name: string; mime: string; b64: string }][]) {
       if (c && typeof c.b64 === "string") {
         await saveCustomClip(id, { name: c.name || "custom", mime: c.mime || "audio/ogg", data: base64ToBuf(c.b64) });
       }

@@ -1,3 +1,4 @@
+import { touchline as audioPosition } from "../../../../voice/stadiumAcoustics";
 import { selectAngle, followSlot, lead, specialShot, lineUp, huddlePose, type Angle, type CameraMode } from "./director";
 import {
   aimFromYawPitch,
@@ -736,6 +737,7 @@ export async function createStadium(
     let wasIntro = false;
   let lastBottleKickToken = 0;
     const intervals: number[] = [];
+    const listener = audioPosition(L, W);
     let lastDraw = 0;
     let lastWallMs = performance.now();
     const startWallMs = lastWallMs;
@@ -911,6 +913,13 @@ export async function createStadium(
         metrics.textureCount = renderer.info.memory.textures;
         metrics.resolution = governor.scale;
         metrics.angle = angle;
+        // Sample the final transform after camera smoothing, POV movement and director cuts.
+        listener.angle = angle;
+        listener.x = camera.position.x;
+        listener.y = camera.position.y;
+        listener.z = camera.position.z;
+        listener.rightX = camera.matrixWorld.elements[0];
+        listener.rightZ = camera.matrixWorld.elements[2];
         const povId = op && op.povSlot >= 0 ? f.slots[op.povSlot] : undefined;
         metrics.povPlayer = povId != null ? (people.get(povId)?.name ?? "") : "";
         metrics.interactTarget = focused;
@@ -969,7 +978,7 @@ export async function createStadium(
         return [];
       }
     }
-    return { canvas, draw, dispose, metrics };
+    return { canvas, draw, dispose, metrics, listener };
   } catch (error) {
     dispose();
     throw error;

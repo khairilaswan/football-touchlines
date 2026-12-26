@@ -14,31 +14,80 @@ export type End = 0 | 1;
 
 // The lead, reply, and typical interval between waves are artistic choices
 // for fictional clubs. The same combinations are available in Sound Studio.
-function style(name: string, countries: string, lead: Section, answer: Section, interval: number) {
-  return { name, countries: countries.split(" "), lead, answer, interval };
+function style(
+  name: string,
+  countries: string,
+  lead: Section,
+  answer: Section,
+  interval: number,
+  claps: number[],
+  replyDelay: number,
+  dissent: number,
+) {
+  return { name, countries: countries.split(" "), lead, answer, interval, claps, replyDelay, dissent };
 }
 export type SupporterStyle = ReturnType<typeof style>;
 export const styles = [
-  style("British terraces", "gb-eng gb-wls gb-nir gb ie", "terrace", "ovation", 19),
-  style("Scottish stands", "gb-sct", "terrace", "curva", 16),
-  style("Central European stands", "de at ch cz sk", "curva", "terrace", 14),
-  style("Low Countries", "nl be lu", "terrace", "bateria", 16),
-  style("Nordic stands", "se no dk is fi", "ovation", "terrace", 18),
-  style("French virages", "fr mc", "curva", "ovation", 15),
-  style("Iberian stands", "es pt", "ovation", "curva", 17),
-  style("Italian curve", "it", "curva", "bateria", 13),
-  style("Eastern European stands", "pl ua hu ro bg rs hr ba si al", "bateria", "terrace", 12),
-  style("Eastern Mediterranean", "gr tr cy", "curva", "protest", 11),
-  style("Latin American stands", "br ar uy co cl pe mx ec py", "bateria", "curva", 12),
-  style("East & Southeast Asian stands", "my id th sg vn jp kr cn", "bateria", "ovation", 15),
+  style("British terraces", "gb-eng gb-wls gb-nir gb ie", "terrace", "ovation", 19, [0, 0.34, 0.69, 1.42, 1.76], 3.8, 0.85),
+  style("Scottish stands", "gb-sct", "terrace", "curva", 16, [0, 0.52, 0.81, 1.08, 1.64, 2.18], 3.15, 0.92),
+  style("Central European stands", "de at ch cz sk", "curva", "terrace", 14, [0, 0.5, 1, 1.5, 1.75, 2], 2.9, 0.82),
+  style("Low Countries", "nl be lu", "terrace", "bateria", 16, [0, 0.28, 0.56, 1.14, 1.7], 3.4, 0.78),
+  style("Nordic stands", "se no dk is fi", "ovation", "terrace", 18, [0, 1.28, 2.33, 3.21], 4.1, 0.62),
+  style("French virages", "fr mc", "curva", "ovation", 15, [0, 0.4, 0.78, 1.56, 1.96, 2.34], 2.65, 0.96),
+  style("Iberian stands", "es pt", "ovation", "curva", 17, [0, 0.24, 0.77, 1.02, 1.54], 3.18, 1.24),
+  style("Italian curve", "it", "curva", "bateria", 13, [0, 0.46, 0.69, 0.93, 1.86, 2.32], 2.7, 1.12),
+  style("Eastern European stands", "pl ua hu ro bg rs hr ba si al", "bateria", "terrace", 12, [0, 0.42, 0.84, 1.27, 1.68, 2.1], 2.54, 1.06),
+  style("Eastern Mediterranean", "gr tr cy", "curva", "protest", 11, [0, 0.27, 0.8, 1.07, 1.61, 1.88], 2.37, 1.38),
+  style("Latin American stands", "br ar uy co cl pe mx ec py", "bateria", "curva", 12, [0, 0.23, 0.69, 1.03, 1.38, 1.61, 2.07], 2.5, 1.02),
+  style(
+    "East & Southeast Asian stands",
+    "my id th sg vn jp kr cn",
+    "bateria",
+    "ovation",
+    15,
+    [0, 0.31, 0.62, 1.24, 1.55, 1.86, 2.48],
+    2.76,
+    0.76,
+  ),
 ];
-export const neutralStyle = style("Mixed stands", "", "terrace", "ovation", 22);
+export const neutralStyle = style("Mixed stands", "", "terrace", "ovation", 22, [0, 0.46, 1.12, 1.51], 4, 0.9);
 export function styleFor(nation?: string) {
   const code = resolveFlagCode(nation);
   return (code && styles.find((s) => s.countries.includes(code))) || neutralStyle;
 }
 
+/** Stable club variation follows the same supporters to away fixtures.
+ * Clap positions are seconds from the first hit. Add performance jitter at play time. */
+export function clubStyle(base: SupporterStyle, id?: number) {
+  if (id === undefined) return base;
+  let seed = Math.imul(id + 1, 0x9e3779b1);
+  const vary = () => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return (seed >>> 0) / 4294967296;
+  };
+  const pace = 0.86 + 0.28 * vary();
+  const claps = base.claps.map((t) => t * pace);
+  if (vary() > 0.5) claps.push(claps[claps.length - 1] + 0.29 * pace);
+  return {
+    ...base,
+    claps,
+    interval: base.interval * (0.84 + 0.32 * vary()),
+    replyDelay: base.replyDelay * (0.8 + 0.4 * vary()),
+    dissent: base.dissent * (0.78 + 0.44 * vary()),
+  };
+}
+
 export interface StadiumSound {
+  weather?: string;
+  surface?: "grass" | "hybrid" | "artificial";
+  pitchCondition?: number;
+  clubs?: [number, number];
+  bowl?: import("../facilities/estate/stadium").BowlView;
+  coveredPct?: number;
+  pitchLength?: number;
+  pitchWidth?: number;
   nations?: [string, string];
   attendance?: number;
   capacity?: number;

@@ -50,3 +50,17 @@ export const responses: Record<CrowdMoment, [Response, number, Response?]> = {
   sub: ["clap", 0.48],
   injury: ["gasp", 0.25],
 };
+
+// Start, width and number of takes in the support bank.
+export const supporterCuts = {
+  closeClap: [0, 0.4, 4],
+  groupClap: [1.6, 0.4, 4],
+  fewBoos: [3.2, 2, 1],
+  localBoos: [5.2, 2, 1],
+  standBoos: [7.2, 2, 1],
+  fewGasps: [9.2, 1, 1],
+  standGasps: [10.2, 2, 1],
+  localGoal: [12.2, 4, 1],
+  applause: [16.2, 4, 1],
+} as const;
+export type SupporterCut = keyof typeof supporterCuts;
