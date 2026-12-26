@@ -196,6 +196,7 @@ pub fn add_need(career: &mut Career, position: Position, max_age: u8, max_fee: i
 
 fn candidates(world: &World, career: &Career, n: &Need, count: usize) -> Vec<Id> {
     let level = first_eleven(world, career.club_id);
+    let reg_snap = super::registration::club_snapshot(world, career, career.club_id);
     let mut v: Vec<(i64, Id)> = world
         .players
         .iter()
@@ -210,6 +211,8 @@ fn candidates(world: &World, career: &Career, n: &Need, count: usize) -> Vec<Id>
         })
         // Players far above the club would not come.
         .filter(|p| f64::from(p.ability) <= level + 12.0)
+        .filter(|p| !matches!(super::registration::permit(world, career, career.club_id, p), super::registration::Permit::Refused(_)))
+        .filter(|p| super::registration::target_fit(world, &reg_snap, career.club_id, p).is_some())
         .map(|p| (-(i64::from(p.ability) * 10 + i64::from(p.hidden.potential)), p.id))
         .collect();
     v.sort();
@@ -227,13 +230,13 @@ pub fn trial(world: &World, career: &mut Career, player: Id) -> Result<String, S
     if p.club_id.is_some() {
         return Err(format!("{name} has a club. Only players without one come on trial."));
     }
-    if career.extra.deals.trials.iter().any(|t| t.player == player) {
-        return Err(format!("{name} has already been on trial here."));
+    let today = career.date;
+    if career.extra.deals.trials.iter().any(|t| t.player == player && (t.report.is_empty() || t.until.days_until(today) < 90)) {
+        return Err(format!("{name} has already been on trial here recently."));
     }
     if career.extra.deals.trials.iter().filter(|t| t.report.is_empty()).count() >= MAX_TRIALS() {
         return Err(format!("The club takes {MAX_TRIALS} trialists at a time.", MAX_TRIALS = MAX_TRIALS()));
     }
-    let today = career.date;
     career.extra.deals.trials.push(Trial { player, from: today, until: today.add_days(TRIAL_DAYS()), report: String::new() });
     Ok(format!("{name} joins training for two weeks. The coaches will report when the trial ends."))
 }
@@ -283,6 +286,9 @@ pub fn buy_out(world: &mut World, career: &mut Career, player: Id) -> Result<Str
     if !can(career) {
         return Err("Whoever runs the club's contracts does this.".into());
     }
+    if market::has_pre_contract(career, player) {
+        return Err("He has already agreed a pre-contract with another club.".into());
+    }
     let club = career.club_id;
     let mood = career.talk.mood(player);
     let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
@@ -323,8 +329,7 @@ pub fn add_option(world: &mut World, career: &mut Career, player: Id) -> Result<
     }
     let club = career.club_id;
     let mood = career.talk.mood(player);
-    let room = market::weekly_wages(world, club);
-    let budget = world.club(club).map(|c| c.finances.wage_budget_weekly).unwrap_or(0);
+    let avail_room = market::available_wage_room(world, career, club);
     let p = world
         .players
         .iter_mut()
@@ -339,7 +344,7 @@ pub fn add_option(world: &mut World, career: &mut Career, player: Id) -> Result<
         return Err(format!("{name} will not sign anything while he is unhappy."));
     }
     let rise = (c.wage_weekly * 5 / 100 / 10 * 10).max(10);
-    if room.0 + room.1 + rise > budget {
+    if rise > avail_room {
         return Err("There is no room in the wage budget for the rise he wants.".into());
     }
     c.wage_weekly += rise;
@@ -542,7 +547,7 @@ pub fn page(world: &World, career: &Career) -> Page {
             vec![act("Add to the wanted list", "need")
                 .input(select("position", "Position", pos_options(), "ST"))
                 .input(number("max_age", "Oldest age", 28, 16, 40))
-                .input(money_input("max_fee", "Most you would pay", world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0)))
+                .input(money_input("max_fee", "Most you would pay", market::available_transfer_budget(world, career, club)))
                 .primary()],
         ));
     }
@@ -554,11 +559,12 @@ pub fn page(world: &World, career: &Career) -> Page {
             .filter_map(|id| world.player(*id))
             .map(|p| {
                 let listed = career.market.shortlist.contains(&p.id);
+                let price = market::asking_price_for(world, career, p, club).min(market::binding_fee(world, career, p, club).unwrap_or(i64::MAX));
                 let mut x = row(vec![
                     pcell(world, p.id),
                     cell(world.age(&p.person).to_string()),
                     p.club_id.map(|c| ccell(world, c)).unwrap_or_else(|| cell("Free agent").tone("good")),
-                    cell(if p.club_id.is_none() { "Free".to_string() } else { market::money(market::asking_price(world, career, p)) }),
+                    cell(if p.club_id.is_none() { "Free".to_string() } else { market::money(price) }),
                     cell(if listed { "On your shortlist" } else { "" }).tone("good"),
                 ]);
                 if ok && !listed {
@@ -594,7 +600,14 @@ pub fn page(world: &World, career: &Career) -> Page {
             ])
         })
         .collect();
-    let mut free: Vec<&Player> = world.players.iter().filter(|p| p.club_id.is_none() && !d.trials.iter().any(|t| t.player == p.id)).collect();
+    let today = career.date;
+    let mut free: Vec<&Player> = world
+        .players
+        .iter()
+        .filter(|p| {
+            p.club_id.is_none() && !d.trials.iter().any(|t| t.player == p.id && (t.report.is_empty() || t.until.days_until(today) < 90))
+        })
+        .collect();
     let level = first_eleven(world, club);
     free.retain(|p| (f64::from(p.ability) - level).abs() <= 14.0);
     free.sort_by_key(|p| (std::cmp::Reverse(p.reputation.current), p.id));

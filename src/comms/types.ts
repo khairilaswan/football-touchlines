@@ -239,6 +239,7 @@ export interface Negotiation {
   has_agent: boolean;
   priorities: string[];
   transfer_budget: number;
+  renewal_upfront_limit?: number;
 }
 
 export interface NegResult {

@@ -261,6 +261,9 @@ pub fn options_at_expiry(world: &mut World, career: &Career, idx: usize, club: I
 /// The manager takes up the club's option on a player in the last season of
 /// his contract.
 pub fn use_option(world: &mut World, career: &mut Career, player: Id) -> Result<String, String> {
+    if !career.seat.trades() || career.sacked {
+        return Err("Whoever runs the club's contracts does this.".into());
+    }
     let club = career.club_id;
     let last_day = career.season.rollover;
     if market::has_pre_contract(career, player) {

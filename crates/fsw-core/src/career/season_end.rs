@@ -635,6 +635,10 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack, sett
             };
             if let Some(c) = p.contract.as_mut() {
                 c.expires = crate::date::Date::new(today.year + years, 6, 30);
+                c.terms.started = Some(today);
+                c.terms.agreed = Some(today);
+                c.terms.clauses.live_release = None;
+                c.terms.clauses.live_release_until = None;
                 if going_rate.contains(&p.id) {
                     c.wage_weekly = going_wage(club, tier, p.ability) * 9 / 10;
                 } else if !youth && !reserve {

@@ -629,9 +629,15 @@ pub fn buy_back(world: &mut World, career: &mut Career, player: Id) -> Result<St
     }
     let id = market::make_offer(world, career, player, false, Offer::fee(b.price))?;
     let d = career.market.deals.iter().find(|d| d.id == id).cloned().ok_or("unknown deal")?;
-    if d.stage != market::Stage::PersonalTerms {
-        return Err(if d.note.is_empty() { "the buy-back clause could not be triggered".into() } else { d.note });
+    if d.kind != market::DealKind::Permanent || d.stage != market::Stage::PersonalTerms {
+        market::collapse(career, id, "Buy-back clause could not be triggered.".into());
+        return Err(if d.kind == market::DealKind::PreContract {
+            "He is in the last months of his contract — approach him on a pre-contract instead, or wait for the transfer window.".into()
+        } else if d.note.is_empty() {
+            "the buy-back clause could not be triggered".into()
+        } else {
+            d.note
+        });
     }
-    career.duties.buy_backs.retain(|x| x.player_id != player);
     Ok(format!("The buy-back clause is triggered: {} for {}. Now agree his contract on the Transfers screen.", market::money(b.price), b.name))
 }
