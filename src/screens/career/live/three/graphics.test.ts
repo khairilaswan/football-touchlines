@@ -108,11 +108,12 @@ test("TV reactions require a goal stoppage, respect empty stands and release imm
     selectAngle("director", { viewFrame, bm, L: 105, fps: 10 }, matchPulse([goal], viewFrame, 10, 1), {}, fans);
   assert.equal(shot(55), "broadcast");
   assert.equal(shot(78), "portrait");
-  assert.equal(shot(96), "dugout");
-  assert.equal(shot(112), "crowd");
-  assert.equal(shot(112, -1, false), "broadcast");
+  assert.equal(shot(110), "portrait"); // the celebration at the corner
+  assert.equal(shot(124), "dugout");
+  assert.equal(shot(138), "crowd");
+  assert.equal(shot(138, -1, false), "broadcast");
   assert.equal(shot(98, 52.5), "broadcast");
-  assert.equal(shot(128), "broadcast");
+  assert.equal(shot(150), "broadcast");
 });
 test("offside review overrides the clip editor and manual camera choices stay fixed", () => {
   const f = { viewFrame: 20, bm: 10, L: 105, fps: 10 };

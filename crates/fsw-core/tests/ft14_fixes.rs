@@ -39,8 +39,18 @@ fn ft14_1_bench_staff_stations_and_match_visuals() {
         }
     }
     assert!(reached, "expected to reach a match day");
+    // One of our players once played for today's opponents.
+    let (_, start) = live::start(&world, &c).unwrap();
+    let (ours, theirs) = if start.home.club_id == c.club_id { (&start.home, &start.away) } else { (&start.away, &start.home) };
+    let old_boy = ours.starters[9].id;
+    let spell: career::PastSeason = serde_json::from_value(serde_json::json!({
+        "year": 2020, "club_id": theirs.club_id, "apps": 12, "goals": 3, "assists": 1, "average_rating": 6.9
+    }))
+    .unwrap();
+    c.player_history.entry(old_boy).or_default().push(spell);
     let (_, start) = live::start(&world, &c).unwrap();
     let visuals = start.visuals.expect("live::start should populate MatchVisuals");
+    assert!(visuals.returning.contains(&old_boy));
     assert_eq!(visuals.supporter_nations, Some([start.home.club_id, start.away.club_id].map(|id| world.club_nation(id).to_owned())));
     let mut old = serde_json::to_value(&visuals).unwrap();
     old.as_object_mut().unwrap().remove("supporter_nations");

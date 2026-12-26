@@ -4,6 +4,7 @@ import type { Identity } from "./identity";
 import type { MatchActors, MatchFrame } from "../matchFrame";
 import type { ViewOptions } from "./overlays";
 import type { Pulse } from "./atmosphere";
+import type { Party } from "./celebrations";
 import { coachPosition } from "./touchline";
 import { selectDynamicLiveAngle, type Angle, type CameraMode, type DynamicDirectorState } from "./cameras";
 
@@ -39,9 +40,11 @@ export function selectAngle(
   // Only leave play while the ball is still inside the net. Older
   // recordings may reset to the centre spot without a kickoff event.
   if (pulse.goal && (f.bm <= 0 || f.bm >= f.L)) {
-    if (pulse.goalAge >= 0.82 && pulse.goalAge < 3.1) return "portrait";
-    if (pulse.goalAge >= 3.1 && pulse.goalAge < 4.7) return "dugout";
-    if (spectators && pulse.goalAge >= 4.7 && pulse.goalAge < 6.5) return "crowd";
+    // Stay with the scorer until the first team-mates reach him: most get
+    // to the corner after three or four seconds and celebrate there.
+    if (pulse.goalAge >= 0.82 && pulse.goalAge < 5.8) return "portrait";
+    if (pulse.goalAge >= 5.8 && pulse.goalAge < 7.1) return "dugout";
+    if (spectators && pulse.goalAge >= 7.1 && pulse.goalAge < 8.7) return "crowd";
   }
   if (actors && dynamicState && f.bym != null && f.bz != null && f.W != null) {
     return selectDynamicLiveAngle(
@@ -158,6 +161,7 @@ export function specialShot(
   pulse: Pulse,
   models: T.SkinnedMesh[],
   stadiumCameras?: import("./stadiumModel").StadiumCamerasMeta,
+  celebrating?: Pick<Party, "scorer" | "view" | "since">,
 ) {
   const { L, W } = f;
   const time = f.viewFrame / f.fps;
@@ -225,11 +229,15 @@ export function specialShot(
     if (i < 0) return;
     const root = models[i].skeleton.bones[0];
     const head = models[i].skeleton.bones[2];
-    const yaw = root.rotation.y + T.MathUtils.clamp(head.rotation.y * 0.6, -0.45, 0.45) + 0.085;
+    const hero = celebrating?.scorer === i ? celebrating : undefined;
+    const yaw = hero ? hero.view : root.rotation.y + T.MathUtils.clamp(head.rotation.y * 0.6, -0.45, 0.45) + 0.085;
+    // Pull back once he stops, to fit a knee slide and the hug.
+    const wide = hero ? T.MathUtils.smoothstep(hero.since, 0, 1.2) : 0;
+    const back = 4 + 1.6 * wide;
     aim.copy(root.position);
-    aim.y += 0.48;
-    camera.position.set(aim.x + Math.sin(yaw) * 4, 1.67, aim.z + Math.cos(yaw) * 4);
-    span = 3.05;
+    aim.y = T.MathUtils.lerp(aim.y + 0.48, 0.96, wide);
+    camera.position.set(aim.x + Math.sin(yaw) * back, 1.67, aim.z + Math.cos(yaw) * back);
+    span = 3.05 + 1.1 * wide;
   } else return;
   const desiredFar = angle === "stadium_pan" ? 560 : 420;
   if (camera.far !== desiredFar) camera.far = desiredFar;

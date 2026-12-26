@@ -6,6 +6,7 @@ import { CHEST, readable, SLEEVE } from "./brand";
 import type { Identity } from "./identity";
 import type { Budget } from "./quality";
 import { headwear, MARKS, markShader, paintMarks, planMarks } from "./skinMarks";
+import { armbandColour, type Wear } from "./coldWear";
 
 /** Everything a player wears, as colours. */
 export interface Outfit {
@@ -51,8 +52,12 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const { meta } = art;
   const state = new T.Vector4();
   const colours = Array.from({ length: 8 }, () => new T.Color());
-  const style = new T.Vector4(); // pattern, keeper, official, rain
+  const style = new T.Vector4(); // pattern, gloves, official, rain
   const suit = { value: 0 };
+  const sleeves = { value: 0 };
+  const armband = { value: 0 },
+    armbandInk = new T.Color(),
+    armbandCloth = new T.Color();
   const look = new T.Vector4(); // hair brightness, beard style, scalp cover, brow brightness
   const features = new T.Vector4(); // beard density, eye tilt, jaw length, hairline
   const skinMean = new T.Vector3();
@@ -94,6 +99,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       kitColours: { value: colours },
       kitStyle: { value: style },
       tracksuit: suit,
+      longSleeves: sleeves,
+      armband,
+      armbandCloth: { value: armbandCloth },
+      armbandInk: { value: armbandInk },
       look: { value: look },
       faceShape: { value: features },
       expression: { value: expression },
@@ -118,12 +127,17 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       varying float bindFacing;
       varying vec2 vSurfaceUv;
       uniform vec4 motionState, kitStyle, look, faceShape, expression;
-      uniform float tracksuit;
-      // Tracksuit cover on the skin: 1 on the forearms, 2 on the legs.
+      uniform float tracksuit, longSleeves, armband;
+      // Cover on the skin: 1 on the forearms in long sleeves or a tracksuit,
+      // 2 on the legs in a tracksuit.
       float suitOn(vec3 b, float part, float hand){
-        if(tracksuit<.5||part>.5||hand>.5)return 0.;
+        if(max(tracksuit,longSleeves)<.5||part>.5||hand>.5)return 0.;
         if(abs(b.x)>.13&&b.y<.42&&b.y>-.125)return 1.;
-        return b.y<-.02&&abs(b.x)<.19?2.:0.;
+        return tracksuit>.5&&b.y<-.02&&abs(b.x)<.19?2.:0.;
+      }
+      // The captain's armband, on the left sleeve below the badge.
+      float bandOn(vec3 b, float part, float sleeve){
+        return armband*step(.5,part)*step(part,1.5)*step(.5,sleeve)*step(.13,b.x);
       }
     `;
     shader.vertexShader =
@@ -184,8 +198,12 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       float socks=step(2.5,part)*step(part,3.5);
       // Socks already sit about 6 mm proud of the skin.
       float suit=suitPart<.5?tracksuit*socks*max(loose-.006,.003):
-        suitPart<1.5?.013*(1.-smoothstep(.24,.33,position.y))*(1.-smoothstep(.08,.48,detail.y)):loose;
+        suitPart<1.5?mix(.013,.021,longSleeves*smoothstep(.12,.26,position.y))*(1.-smoothstep(.24,.33,position.y))*(1.-smoothstep(.08,.48,detail.y)):loose;
       transformed+=normal*suit;
+      // A long sleeve has no hem above the elbow: draw the short one in to meet it.
+      float hem=longSleeves*step(.5,part)*step(part,1.5)*smoothstep(.45,.55,detail.y)*(1.-smoothstep(.27,.35,position.y));
+      transformed-=normal*.011*hem;
+      transformed+=normal*.004*bandOn(position,part,detail.y)*step(abs(position.y-.335),.024);
       if(suitPart>1.5||tracksuit*socks>.5){
         // Carry the fabric across the knee, then taper into the trainer.
         float calf=1.-smoothstep(-.78,-.46,position.y);
@@ -209,7 +227,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       varyings +
       `
       uniform vec3 kitColours[8];
-      uniform vec3 eyeColour, hairColour, beardColour, skinTint, skinMean;
+      uniform vec3 eyeColour, hairColour, beardColour, skinTint, skinMean, armbandCloth, armbandInk;
       uniform sampler2D skinMap, features, prints, front;
       uniform float fronted;
       uniform vec2 headwear;
@@ -298,6 +316,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         if(suit>.5){
           // Sleeves in the jacket colour with a trim cuff; trousers in the shorts colour.
           col=suit<1.5?mix(kitColours[0]*.88,kitColours[2],stripe(b.y+.048,.004)):kitColours[3];
+          // A shirt's long sleeves carry its pattern down to a trim cuff.
+          if(tracksuit<.5)col=mix(mix(kitColours[0],kitColours[1],pattern(b,1.))*.9,kitColours[2],1.-smoothstep(-.052,-.049,b.y));
           if(suit<1.5)col*=1.-.24*smoothstep(.04,.05,-b.y);
           skin=0.;
           cloth=1.;
@@ -307,7 +327,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         float sleeve=smoothstep(.08,.92,vDetail.y);
         col=p<1.5?mix(kitColours[0],kitColours[1],pattern(b,sleeve)):kitColours[3];
         // Collar and cuff bands in the trim colour.
-        float band=(1.-smoothstep(.22,.28,vDetail.x))*(1.-tracksuit*sleeve);
+        float band=(1.-smoothstep(.22,.28,vDetail.x))*(1.-max(tracksuit,longSleeves)*sleeve);
         if(p<1.5){
           // Raglan seams, shaded side panels and knitted double-edge trim.
           float line=ax-.080-(.538-b.y)*.66;
@@ -317,7 +337,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           col*=1.-.23*side-.18*smoothstep(-.003,.006,line)*shoulder;
           float tape=stripe(line,.0017)*shoulder*smoothstep(.36,.44,vDetail.x);
           float piping=stripe(ax-.142+.014*sin(8.*b.y),.002)*(1.-smoothstep(.25,.35,b.y))*(1.-sleeve);
-          float rib=stripe(vDetail.x-.374,.034)*(1.-tracksuit*sleeve);
+          float rib=stripe(vDetail.x-.374,.034)*(1.-max(tracksuit,longSleeves)*sleeve);
           col=mix(col,kitColours[2],max(max(tape*.85,piping),max(band,rib)));
           float hem=stripe(b.y-.001,.0012);
           col*=1.-.24*hem;
@@ -344,6 +364,15 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           float shown=inside.x*inside.y*(sleeve>.5?step(.2,b.x):smoothstep(.15,.35,bindFacing));
           vec4 print=texture2D(front,sleeve>.5?at*vec2(${(SLEEVE.width / CHEST.width).toFixed(4)},${(SLEEVE.height / CHEST.width).toFixed(4)}):vec2(at.x,mix(${(1 - CHEST.height / CHEST.width).toFixed(4)},1.,at.y)));
           col=mix(col,print.rgb,shown*print.a);
+        }
+        if(bandOn(b,p,vDetail.y)>.5){
+          // A plain band with thin edges and a C facing out.
+          vec2 at=vec2(b.z-${SLEEVE.z.toFixed(4)},b.y-.335);
+          float w=max(.0004,texel*.6);
+          float cover=1.-smoothstep(.022-w,.022+w,abs(at.y));
+          float c=stripe(length(at)-.0095,.0022)*(1.-step(at.x,0.)*step(abs(at.y),.0055))*step(.2,b.x);
+          vec3 cloth=mix(armbandCloth,armbandInk,max(c,stripe(abs(at.y)-.0185,.0013)));
+          col=mix(col,cloth,cover);
         }else if(p>1.5&&tracksuit<.5&&bindFacing>.15){
           vec2 at=vec2(b.x+.105,b.y+.235)/vec2(.4,.1)+.5;
           vec2 inside=step(abs(at-.5),vec2(.499));
@@ -449,7 +478,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       // Drape folds on the shirt and shorts, rings on the sleeves and a fine
       // knit, bump-mapped in bind space. They fade out before they alias.
       float zoom=1.-smoothstep(.007,.02,texel);
-      if(cloth*zoom>.01&&(p>.5||tracksuit>.5)){
+      if(cloth*zoom>.01&&(p>.5||max(tracksuit,longSleeves)>.5)){
         float sleeve=smoothstep(.05,.95,vDetail.y)*step(p,1.5);
         float torso=step(.5,p)*step(p,1.5)*(1.-sleeve);
         float shorts=step(1.5,p)*step(p,2.5);
@@ -461,7 +490,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         h+=torso*.0024*sin(108.*b.y+sin(b.x*20.+b.y*9.)*2.7+.6)*(1.-smoothstep(.025,.25,b.y));
         h+=step(2.5,p)*(.00023*sin(880.*(b.x+b.z*.73))*closeUp+.0007*sin(200.*b.y)*(1.-smoothstep(-.88,-.72,b.y)));
         h+=knit*.00018*abs(sin(b.x*1700.+abs(sin(b.y*1700.))*1.5));
-        if(tracksuit>.5&&p!=1.){
+        if((tracksuit>.5&&p!=1.)||(longSleeves>.5&&p<.5)){
           float joints=1.-smoothstep(.02,.15,min(abs(b.y+.46),abs(b.y-.18)));
           h+=.0019*(.18+.82*joints)*sin(106.*b.y+2.6*sin(33.*b.x+14.*b.z));
         }
@@ -497,16 +526,20 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   return {
     material,
     /** The hair style this player wears, for the geometry. */
-    dress(person: MatchPlayer | undefined, profile: Identity, outfit: Outfit) {
+    dress(person: MatchPlayer | undefined, profile: Identity, outfit: Outfit, wear?: Wear) {
       const cut = hairCut(textures, profile);
       const { shirt, trim, pattern, shorts, socks, keeper, official } = outfit;
       // Staff wear plain dark trainers; players their own boots.
       const boot = official || (outfit.tracksuit && !person) ? "#111111" : profile.boot;
       const sole = new T.Color(boot).getHSL({ h: 0, s: 0, l: 0 }).l > 0.55 ? "#1a1a1a" : "#f2f2f2";
-      [shirt, trim, trim, shorts, socks, boot, sole, "#ecf0ea"].forEach((c, i) => colours[i].set(c));
+      [shirt, trim, trim, shorts, socks, boot, sole, keeper ? "#ecf0ea" : "#17191d"].forEach((c, i) => colours[i].set(c));
       if (pattern === "plain") colours[1].set(shirt);
-      style.set(PATTERNS.indexOf(pattern), Number(keeper), Number(official), Number(rain));
+      style.set(PATTERNS.indexOf(pattern), Number(keeper || !!wear?.gloves), Number(official), Number(rain));
       suit.value = Number(!!outfit.tracksuit);
+      sleeves.value = Number(!outfit.tracksuit && !!wear?.sleeves);
+      const [cloth, ink] = armbandColour(shirt, trim);
+      armbandCloth.set(cloth);
+      armbandInk.set(ink);
       const dna = profile.a;
       features.set(
         0.77 + (0.46 * (dna.beard_density ?? 50)) / 100,
@@ -548,6 +581,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         marks.value.needsUpdate = true;
       }
       return cut.style;
+    },
+    /** Put the armband on, or pass it to somebody else. */
+    captain(on: boolean) {
+      armband.value = Number(on);
     },
     animate(time: number, offset: number, effort: number, fatigue: number, gasp: number, joy: boolean, _upset: boolean, contact: number) {
       // Replay time and a per-player phase give independent blinks and
