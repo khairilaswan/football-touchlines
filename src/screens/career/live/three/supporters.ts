@@ -1,6 +1,7 @@
 import type { Pulse } from "./atmosphere";
 import * as T from "three";
 import type { Budget } from "./quality";
+import { fanAct, LOOKS, sectionMotion } from "./crowdPoses";
 
 export type Seats = { matrices: T.Matrix4[]; data: number[] };
 export const seats = (): Seats => ({ matrices: [], data: [] });
@@ -71,21 +72,6 @@ export function spectatorGeometry() {
   return geo;
 }
 
-// Both geometry tiers share timing, reaction seeds and exit thresholds.
-const sectionMotion = `
- uniform vec2 departures;
- vec3 response(float team,float seed){
-   float section=dot(instanceMatrix[3].xz,vec2(.13,.07));
-   float chant=smoothstep(.66,1.,sin(clock*.37-section+team*3.14));
-   float wave=sin(clock*5.3-section*.2+seed*.65);
-   float support=1.-step(.5,abs(cheer-team));
-   float intensity=energy*smoothstep(seed*.24,seed*.24+.35,energy);
-   float lift=chant*(.16+.13*wave)+intensity*support;
-   float slump=intensity*(1.-support);
-   float gone=step(fract(seed*83.23)+.0001,mix(departures.x,departures.y,team));
-   return vec3(min(1.,lift),slump,gone);
- }
-`;
 type Chants = {
   departures: { value: T.Vector2 };
   clock: { value: number };
@@ -174,9 +160,8 @@ function supporters(chant: Chants) {
 }
 
 // Front-row fans from the MakeHuman sheet: column = fan, row = pose
-// (watch, clap, chant, cheer, despair). Each card picks its pose from the
-// same section mood as the far cards, so the rows react together but not in
-// lock step. Magenta clothes become the fan's club colour.
+// (watch, clap, chant, cheer, despair). Magenta clothes become the fan's club
+// colour.
 function frontRow(chant: Chants, sheet: T.Texture) {
   const mat = new T.MeshBasicMaterial({ map: sheet, alphaTest: 0.44, side: T.DoubleSide });
   mat.onBeforeCompile = (s) => {
@@ -184,6 +169,7 @@ function frontRow(chant: Chants, sheet: T.Texture) {
     s.vertexShader =
       "attribute vec4 seat; uniform float clock, cheer, energy; uniform vec2 goal; varying vec3 fan;\n" +
       sectionMotion +
+      fanAct +
       s.vertexShader
         .replace(
           "#include <uv_vertex>",
@@ -191,21 +177,7 @@ function frontRow(chant: Chants, sheet: T.Texture) {
       float phase=seat.z*79.;
       float wave=sin(clock*1.74+phase);
       vec3 mood=response(seat.y,seat.z);
-      float habit=fract(seat.z*13.7);
-      float beat=sin(clock*(2.2+seat.z*.8)+phase);
-      float pose=habit>.82&&sin(clock*.23+phase)>.6?1.:0.;
-      if(mood.x>.12+.18*habit)pose=beat>0.?1.:2.;
-      if(mood.x>.55+.3*habit)pose=3.;
-      if(mood.y>.3+.3*habit)pose=4.;
-      // A goal: the scorers' fans are up for several seconds, then sing;
-      // most of the other end hold their heads, then sit back down.
-      float since=goal.x-.25-.6*habit;
-      if(since>0.){
-        if(abs(goal.y-seat.y)<.5){
-          if(since<5.+6.*habit)pose=3.;
-          else if(since<16.+6.*habit)pose=beat>0.?1.:2.;
-        }else if(since<3.+4.*habit&&habit>.25)pose=4.;
-      }
+      float pose=act(seat.y,seat.z,mood).x;
       float standing=step(2.5,pose);
       vec2 cell=vec2(mod(seat.x,12.),4.-pose);
       vec2 localUV=vec2(mix(uv.x,1.-uv.x,step(.5,fract(seat.z*11.))),uv.y);
@@ -240,6 +212,79 @@ function frontRow(chant: Chants, sheet: T.Texture) {
   return mat;
 }
 
+// Everybody behind, from the photo sheet: 8 by 3 people. The seat carries who
+// sits there, their team, a seed and their light, `looks` the pictures of
+// their poses (see crowdPoses.ts).
+function farRows(chant: Chants, map: T.Texture) {
+  const mat = new T.MeshBasicMaterial({ map, alphaTest: 0.44, side: T.DoubleSide });
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, chant);
+    s.vertexShader =
+      `attribute vec4 seat, looks;
+      uniform float clock, cheer, energy;
+      uniform vec2 goal;
+      uniform vec3 home, away;
+      varying vec4 fan;
+      varying vec3 cloth, hands;
+      ` +
+      sectionMotion +
+      fanAct +
+      s.vertexShader
+        .replace(
+          "#include <uv_vertex>",
+          `#include <uv_vertex>
+      float phase=seat.z*79.;
+      float wave=sin(clock*1.74+phase);
+      vec3 mood=response(seat.y,seat.z);
+      vec2 now=act(seat.y,seat.z,mood);
+      float look=now.x<.5?looks.x:now.x<2.5?looks.y:now.x<3.5?looks.z:looks.w;
+      float dye=floor(look/32.),who=look-32.*dye;
+      vec2 cell=vec2(mod(who,8.),2.-floor(who/8.));
+      vec2 localUV=vec2(mix(uv.x,1.-uv.x,step(.5,fract(seat.z*11.))),uv.y);
+      vMapUv=(cell+localUV*vec2(.942,.96)+vec2(.029,.02))/vec2(8.,3.);
+      cloth=dye<1.5?mix(home,away,seat.y):dye<2.5?vec3(.022,.03,.05):vec3(.62,.6,.55);
+      // Three people celebrate in dark plain tops, which only a dye recolours.
+      float plain=dye<.5?0.:who==1.?58.:who==15.?21.:who==18.?33.:0.;
+      fan=vec4(localUV,seat.w,plain);
+      float clapping=step(.5,now.x)*step(now.x,1.5);
+      hands=vec3(.61,.45,clapping*.2*sin(clock*12.+seat.z*9.));`,
+        )
+        .replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+      float singing=step(1.5,now.x)*step(now.x,2.5),joy=step(2.5,now.x)*step(now.x,3.5);
+      transformed.x+=.032*wave+.05*singing*sin(clock*2.6+seat.z*2.)*uv.y;
+      transformed.y+=.017*wave-.08*max(mood.y,step(3.5,now.x))-100.*mood.z+now.y*(.12+.03*singing)+joy*.13*abs(sin(clock*5.+phase));`,
+        );
+    s.fragmentShader =
+      "varying vec4 fan; varying vec3 cloth,hands;\n" +
+      s.fragmentShader.replace(
+        "#include <map_fragment>",
+        `
+      // Clapping hands part and meet.
+      vec2 reach=(fan.xy-hands.xy)/vec2(.2,.14);
+      float near=max(0.,1.-dot(reach,reach));
+      vec2 at=vMapUv+vec2(hands.z*near*(fan.x-hands.x)/8.,0.);
+      diffuseColor*=texture2DGradEXT(map,at,dFdx(vMapUv),dFdy(vMapUv));
+      vec3 fabric=diffuseColor.rgb;
+      float red=smoothstep(.02,.1,fabric.r-2.25*fabric.g)*smoothstep(.01,.06,fabric.r-fabric.b);
+      red*=1.-smoothstep(.64,.79,fan.y);
+      vec3 worn=mix(cloth,vec3(.054,.067,.095),.16);
+      diffuseColor.rgb=mix(fabric,worn*(fabric.r*1.53+.012),red);
+      if(fan.w>0.){
+        float most=max(fabric.r,max(fabric.g,fabric.b)),least=min(fabric.r,min(fabric.g,fabric.b));
+        vec2 head=(fan.xy-vec2(.575,.76))/vec2(.24,.17);
+        float top=1.-smoothstep(.35,.5,(most-least)/(most+.004));
+        top*=(1.-smoothstep(.07,.13,most))*smoothstep(.9,1.1,dot(head,head))*smoothstep(.06,.09,fan.y);
+        diffuseColor.rgb=mix(diffuseColor.rgb,worn*min(1.5,.75*fan.w*most),top);
+      }
+      diffuseColor.rgb*=vec3(.92,.97,1.1)*fan.z*(.24+.76*smoothstep(.08,.72,fan.y));
+      diffuseColor.a*=smoothstep(.0,.16,fan.y);`,
+      );
+  };
+  return mat;
+}
+
 export function hybridCrowd(
   scene: T.Scene,
   far: Seats,
@@ -259,50 +304,19 @@ export function hybridCrowd(
     away: { value: new T.Color(away) },
     goal: { value: new T.Vector2(1e4, -1) },
   };
-  const cards = new T.MeshBasicMaterial({ map, alphaTest: 0.44, side: T.DoubleSide });
-  cards.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, chant);
-    s.vertexShader =
-      "attribute vec4 seat; uniform float clock, cheer, energy; varying vec3 fan;\n" +
-      sectionMotion +
-      s.vertexShader
-        .replace(
-          "#include <uv_vertex>",
-          `#include <uv_vertex>
-      float phase=seat.z*79.;
-      float wave=sin(clock*1.74+phase);
-      vec3 mood=response(seat.y,seat.z);
-      float goal=mood.x;
-      float stand = smoothstep(.92,1.,seat.z + .10*wave + goal*.98);
-      vec2 cell=vec2(mod(seat.x,8.),2.-floor(seat.x/8.));
-      vec2 localUV=vec2(mix(uv.x,1.-uv.x,step(.5,fract(seat.z*11.))),uv.y);
-      vMapUv=(cell+localUV*vec2(.942,.96)+vec2(.029,.02))/vec2(8.,3.);
-      fan=vec3(seat.y,seat.w,uv.y);`,
-        )
-        .replace(
-          "#include <begin_vertex>",
-          `#include <begin_vertex>
-      transformed.x+=.032*wave;
-      transformed.y+=.017*wave-.08*mood.y-100.*mood.z+stand*(.12+.11*abs(sin(clock*5.+phase)));`,
-        );
-    s.fragmentShader =
-      "varying vec3 fan; uniform vec3 home,away;\n" +
-      s.fragmentShader.replace(
-        "#include <map_fragment>",
-        `
-      #include <map_fragment>
-      vec3 fabric=diffuseColor.rgb;
-      float red=smoothstep(.02,.1,fabric.r-2.25*fabric.g)*smoothstep(.01,.06,fabric.r-fabric.b);
-      red*=1.-smoothstep(.64,.79,fan.z);
-      vec3 colour=mix(home,away,fan.x);
-      diffuseColor.rgb=mix(fabric,mix(colour,vec3(.054,.067,.095),.16)*(fabric.r*1.53+.012),red);
-      diffuseColor.rgb*=vec3(.92,.97,1.1)*fan.y*(.24+.76*smoothstep(.08,.72,fan.z));
-      diffuseColor.a*=smoothstep(.0,.16,fan.z);`,
-      );
-  };
+  function feel(time: number, team: number, age: number, pulse?: Pulse) {
+    chant.clock.value = time;
+    chant.cheer.value = pulse?.reaction ?? team;
+    chant.departures.value.set(pulse?.departures[0] ?? 0, pulse?.departures[1] ?? 0);
+    chant.energy.value = pulse?.energy ?? T.MathUtils.smoothstep(age, 0, 0.45) * (1 - T.MathUtils.smoothstep(age, 3, 6));
+    chant.goal.value.set(pulse?.goal ? pulse.goalAge : 1e4, pulse?.goal?.team ?? -1);
+  }
+  const cards = farRows(chant, map);
   function impostors(group: Seats) {
     const geo = new T.PlaneGeometry(1, 1).translate(0, 0.5, 0);
     geo.setAttribute("seat", new T.InstancedBufferAttribute(new Float32Array(group.data), 4));
+    const looks = group.matrices.flatMap((_, i) => LOOKS[group.data[i * 4] % LOOKS.length]);
+    geo.setAttribute("looks", new T.InstancedBufferAttribute(new Uint8Array(looks), 4));
     const mesh = new T.InstancedMesh(geo, cards, group.matrices.length);
     group.matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
     mesh.computeBoundingSphere();
@@ -322,11 +336,7 @@ export function hybridCrowd(
     const view = new T.Matrix4(),
       sight = new T.Frustum();
     return (time: number, team: number, age: number, camera: T.PerspectiveCamera, _height: number, pulse?: Pulse) => {
-      chant.clock.value = time;
-      chant.cheer.value = pulse?.reaction ?? team;
-      chant.departures.value.set(pulse?.departures[0] ?? 0, pulse?.departures[1] ?? 0);
-      chant.energy.value = pulse?.energy ?? T.MathUtils.smoothstep(age, 0, 0.45) * (1 - T.MathUtils.smoothstep(age, 3, 6));
-      chant.goal.value.set(pulse?.goal ? pulse.goalAge : 1e4, pulse?.goal?.team ?? -1);
+      feel(time, team, age, pulse);
       sight.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       // The count of front-row fans in view, for the metrics overlay.
       return rows.reduce((sum, mesh) => sum + (sight.intersectsSphere(mesh.boundingSphere!) ? mesh.count : 0), 0);
@@ -351,10 +361,7 @@ export function hybridCrowd(
   const matrix = new T.Matrix4(),
     frustum = new T.Frustum();
   return (time: number, team: number, age: number, camera: T.PerspectiveCamera, height: number, pulse?: Pulse) => {
-    chant.clock.value = time;
-    chant.cheer.value = pulse?.reaction ?? team;
-    chant.departures.value.set(pulse?.departures[0] ?? 0, pulse?.departures[1] ?? 0);
-    chant.energy.value = pulse?.energy ?? T.MathUtils.smoothstep(age, 0, 0.45) * (1 - T.MathUtils.smoothstep(age, 3, 6));
+    feel(time, team, age, pulse);
     frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const focal = 0.5 * height * camera.projectionMatrix.elements[5];
     for (const zone of zones) {

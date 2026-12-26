@@ -3,6 +3,7 @@ import * as T from "three";
 import { Blocks, Panels, randomStream, texture } from "./surfaces";
 import { dugouts } from "./dugout";
 import { hybridCrowd, seats, type Seats } from "./supporters";
+import { unlike } from "./crowdPoses";
 import type { Budget } from "./quality";
 import { advert, perimeter, stamp, type TeamBrand } from "./brand";
 import { bank, seatMaterial, skylight, step, type StandFinish } from "./standSurfaces";
@@ -386,9 +387,8 @@ export function buildStands(
           } else {
             const group = close ? fans : distant;
             group.matrices.push(matrix);
-            let fan = Math.floor(random() * 24);
-            if (fan % 12 === previousFan) fan = (fan + 1 + Math.floor(seatNoise() * 10)) % 24;
-            previousFan = fan % 12;
+            const fan = unlike(Math.floor(random() * 24), previousFan, seatNoise);
+            previousFan = fan;
             group.data.push(fan, visitors ? 1 : 0, random(), shade);
           }
           if (close) {

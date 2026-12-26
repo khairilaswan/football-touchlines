@@ -7,6 +7,7 @@ import type { Angle } from "./cameras";
 import { dugouts } from "./dugout";
 import type { Budget, Quality } from "./quality";
 import { hybridCrowd, seats, type Seats } from "./supporters";
+import { unlike } from "./crowdPoses";
 import { randomStream, texture } from "./surfaces";
 
 const STADIUM_SCHEMA = "fsw.stadium.v1";
@@ -246,9 +247,8 @@ export function decodeSeatsBin(buffer: ArrayBuffer, opts: DecodeSeatsOptions): D
     const ao = 0.25 + (aoByte / 255) * 0.75;
     const shade = (0.72 + shadeNoise * 0.36) * ao * (opts.night ? 0.72 : 1);
 
-    let fan = Math.floor(fanRoll * 24);
-    if (fan % 12 === previousFan) fan = (fan + 1 + Math.floor(seatNoise() * 10)) % 24;
-    previousFan = fan % 12;
+    const fan = unlike(Math.floor(fanRoll * 24), previousFan, seatNoise);
+    previousFan = fan;
 
     const tier = tierFlags & 0x0f;
     const close = tier === 0 && row < opts.budgetRows;
