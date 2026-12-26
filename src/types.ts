@@ -1406,6 +1406,8 @@ export interface DugoutStaff {
 
 /** Optional on matches recorded before the 3D viewer. */
 export interface MatchVisuals {
+  /** Home and away league nations, absent from older replays. */
+  supporter_nations?: [string, string];
   bowl?: import("./facilities/estate/stadium").BowlView;
   capacity: number;
   covered_pct: number;
