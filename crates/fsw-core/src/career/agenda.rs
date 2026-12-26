@@ -6416,9 +6416,7 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
             })
             .collect();
         let any_player_here = !here_players.is_empty();
-        let in_senior_matchday = |id: Id| {
-            career.tactic.lineup.iter().any(|&slot| slot == Some(id)) || career.tactic.bench.contains(&id)
-        };
+        let senior_tactic = career.clubs.get(&club).map(|state| &state.tactic);
         let mut rows: Vec<(u8, PersonHere)> = Vec::new();
         for p in world.squad(club) {
             if here_players.contains(&p.id) {
@@ -6426,7 +6424,7 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
             }
             let expected_first_team = p.squad != SquadRole::Youth
                 || career.academy.with_first_team.contains(&p.id)
-                || in_senior_matchday(p.id);
+                || senior_tactic.is_some_and(|t| t.lineup.contains(&Some(p.id)) || t.bench.contains(&p.id));
             if !expected_first_team {
                 continue;
             }
