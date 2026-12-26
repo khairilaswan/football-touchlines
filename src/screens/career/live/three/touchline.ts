@@ -166,7 +166,7 @@ export function touchline(
   }
   function body(profile: ReturnType<typeof identity>, player: MatchPlayer | undefined, coach: boolean, outfit: Outfit) {
     if (modelled) {
-      const surface = athleteSurface(modelled, budget, wet);
+      const surface = athleteSurface(modelled, budget, wet, false);
       const style = surface.dress(player, profile, outfit);
       return { surface, geometry: modelled.geometry(3, style), rig: skeleton(modelled.meta.config), style };
     }
