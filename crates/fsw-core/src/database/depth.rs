@@ -656,15 +656,18 @@ fn fill_stadiums(world: &mut World) {
         v.floodlights = r(&mut rng, 95.0 - f64::from(tier) * 10.0, 5.0);
         v.digital_boards = tier <= 2;
         v.seat_colours = clubs.first().map(|c| c.2.iter().take(2).cloned().collect()).unwrap_or_default();
+        // The main stand with the dugouts is the largest side and the first one
+        // with a roof. The ends are the smallest.
         let names = ["North Stand", "South Stand", "East Stand", "West Stand"];
-        let shares = [0.22, 0.22, 0.28, 0.28];
+        let shares = [0.25, 0.35, 0.20, 0.20];
+        let roofed_from = [50, 25, 75, 100];
         let mut left_cap = cap;
         let mut left_seats = seats;
         for (k, (n, sh)) in names.iter().zip(shares).enumerate() {
             let (c, s) = if k == 3 { (left_cap, left_seats) } else { ((f64::from(cap) * sh) as u32, (f64::from(seats) * sh) as u32) };
             left_cap -= c.min(left_cap);
             left_seats -= s.min(left_seats);
-            v.stands.push(Stand { name: n.to_string(), capacity: c, seats: s.min(c), roofed: st.covered_pct >= 25 * (k as u8 + 1) });
+            v.stands.push(Stand { name: n.to_string(), capacity: c, seats: s.min(c), roofed: st.covered_pct >= roofed_from[k] });
         }
         v.pitch_recovery = r(&mut rng, 75.0 - f64::from(tier) * 6.0, 8.0);
         v.pitch_wear = r(&mut rng, 30.0 + f64::from(tier) * 6.0, 8.0);

@@ -79,6 +79,17 @@ setting a minimum GPU or system memory requirement.
 - Stadium capacity drives the number of rows and tiers. Bay geometry batches
   the seat banks, tunnel entrances, roof, steelwork and lamps. The scoreboard
   uses the goals and period reached by the viewer, including after a rewind.
+- `stands.ts` builds the stands for matches and for the club estate. An upper
+  deck starts behind the lower one where the stadium plot has room, and hangs
+  over its back rows where it does not. Its parapet carries the name of the
+  stand. A low open terrace, except the main stand, backs onto a grass bank.
+- `standSurfaces.ts` lists the surface behind each colour of the stands: brick,
+  concrete, cladding, glass, steel, timber or grass. A new colour that is not
+  painted or plastic belongs in that list. Matches read these surfaces from the
+  estate's shader with seven maps of 256² on Medium (about 5 MB) and 512² on
+  High and Ultra (about 20 MB). Low keeps flat colours and loads no maps.
+- The stands write their depth before the crowd and their surfaces after it, so
+  that hidden steps and walls cost no shading.
 - Occupied seats use an animated texture atlas in the distance. Visible lower
   sections switch to animated bodies as they fill more of the screen. The
   closest eligible sections get priority. Both representations use the same

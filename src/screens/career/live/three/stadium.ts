@@ -29,7 +29,8 @@ import type { LiveStart, MatchEvent, PlayedMatch } from "../../../../types";
 import type { MatchActors, MatchFrame, Pitch } from "../matchFrame";
 import { resolveAwayKit } from "../kitColors";
 import { buildPitch, ballMesh } from "./pitch";
-import { buildStands } from "./stands";
+import { buildStands, masts } from "./stands";
+import { standFinish } from "./standSurfaces";
 import { loadStadiumModel, mountStadiumModel } from "./stadiumModel";
 import { buildPlayers } from "./players";
 import { drawOverlays, heatLayer, type ViewOptions } from "./overlays";
@@ -659,7 +660,10 @@ export async function createStadium(
     const floodlightsWorld = stadiumAsset?.meta.lighting?.floodlights?.map(
       ([fx, fy, fz]): [number, number, number] => [fx + L * 0.5, fy, fz + W * 0.5],
     );
-    const sun = lights(scene, L, W, night, weather, visuals?.kickoff ?? 900, budget, renderer, floodlightsWorld);
+    const lampTops = masts(visuals?.bowl?.design, visuals?.capacity ?? attendance?.attendance ?? 32000, L, W);
+    const sun = lights(scene, L, W, night, weather, visuals?.kickoff ?? 900, budget, renderer, floodlightsWorld, stadiumAsset ? undefined : lampTops);
+    const finish = stadiumAsset ? undefined : standFinish(quality, { night, wet: weather === "rain" });
+    if (finish) resources.add(finish);
     const crowd: (
       time: number,
       team: number,
@@ -672,7 +676,7 @@ export async function createStadium(
       angle?: Angle,
     ) => number = stadiumAsset
       ? mountStadiumModel(scene, stadiumAsset, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans)
-      : buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans);
+      : buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans, finish);
     const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain", athlete);
     shared = players.geometries;
     const staff = touchline(

@@ -78,6 +78,7 @@ export function lights(
   q: Budget,
   renderer: T.WebGLRenderer,
   floodlights?: [number, number, number][],
+  masts?: [number, number, number][],
 ) {
   const cloudy = ["overcast", "rain", "snow"].includes(weather);
   scene.background = new T.Color(night ? 0x101934 : cloudy ? 0xb5c7d4 : 0x90c5ed);
@@ -162,12 +163,15 @@ export function lights(
             [L + 7, 32, -7],
             [L + 7, 32, W + 7],
           ];
-    for (const [x, y, z] of bankPositions) {
+    for (const [corner, [x, y, z]] of bankPositions.entries()) {
       const lamp = new T.SpotLight(0xe1eeff, 1560, 175, Math.PI * 0.315, 0.59, 2);
       lamp.position.set(x, y, z);
       lamp.target.position.copy(centre);
       scene.add(lamp, lamp.target);
-      const axis = centre.clone().sub(lamp.position);
+      // The visible beam starts at the lamps of the stand or tower. The light
+      // itself keeps one place, so the pitch is as bright on every ground.
+      const source = masts ? new T.Vector3(...masts[corner]) : lamp.position;
+      const axis = centre.clone().sub(source);
       const cone = new T.CylinderGeometry(1.4, 18, axis.length(), 28, 1, true);
       const beam = new T.Mesh(
         cone,
@@ -187,7 +191,7 @@ export function lights(
           void main(){gl_FragColor=vec4(.68,.82,1.,fade*density);}`,
         }),
       );
-      beam.position.lerpVectors(lamp.position, centre, 0.5);
+      beam.position.lerpVectors(source, centre, 0.5);
       beam.quaternion.setFromUnitVectors(new T.Vector3(0, -1, 0), axis.normalize());
       scene.add(beam);
     }

@@ -4,6 +4,7 @@ import { Blocks, Panels, randomStream, texture } from "./surfaces";
 import { dugouts } from "./dugout";
 import { hybridCrowd, seats, type Seats } from "./supporters";
 import type { Budget } from "./quality";
+import { bank, seatMaterial, skylight, step, type StandFinish } from "./standSurfaces";
 import type { LiveStart, PlayedMatch } from "../../../../types";
 
 type Team = Pick<PlayedMatch["home"], "club_id" | "name" | "short_name" | "kit_primary" | "kit_secondary">;
@@ -13,21 +14,75 @@ type Venue = {
   stadium: string;
   visuals?: Pick<NonNullable<PlayedMatch["visuals"]>, "bowl" | "covered_pct" | "capacity">;
 } & Pick<LiveStart, "attendance" | "away_attendance">;
-import type { Stand } from "../../../../facilities/estate/stadium";
+import type { Bowl, Stand } from "../../../../facilities/estate/stadium";
 
-/** Fit stacked decks inside the protected stadium plot. Each level
- * cantilevers over the back of the lower rake at higher capacities. */
-export function decks(side: Stand, metres: number) {
+/** Metres from the first row to the back wall that fit one side of the
+ * estate's stadium plot, which measures 190 by 154. The long sides leave
+ * space for the turnstiles in front of the statues. */
+export const room = (L: number, W: number, side: number) =>
+  T.MathUtils.clamp(side % 2 ? (190 - L) / 2 - 12 : (154 - W) / 2 - 16, 20, 30);
+
+/** Fit the decks of one side into `space` metres. An upper deck starts
+ * behind the lower one where there is room, and hangs over its back rows
+ * where there is not. */
+export function decks(side: Stand, metres: number, space = 20) {
   const perTier = side.capacity / side.tiers;
   const density = perTier / ((metres + 18) * 1.6);
   // Compress the largest seating banks without increasing the plot depth.
-  const rows = Math.min(23, Math.max(4, Math.round(density <= 11 ? density : 11 + Math.sqrt(density - 11) * 1.44)));
-  return Array.from({ length: side.tiers }, (_, i) => ({
-    rows,
-    depth: i * Math.min(3, (20 - rows * 0.8) / Math.max(1, side.tiers - 1)),
-    base: 1.2 + i * (rows * 0.48 + 3.6),
-    rise: i ? 0.48 : 0.365,
-  }));
+  // A roof needs six rows: the fan camera sits in the fifth.
+  const rows = Math.min(23, Math.max(side.cover ? 6 : 4, Math.round(density <= 11 ? density : 11 + Math.sqrt(density - 11) * 1.44)));
+  const step = Math.min(rows * 0.8 + 0.6, (space - rows * 0.8) / Math.max(1, side.tiers - 1));
+  const levels = [{ rows, depth: 0, base: 1.2, rise: 0.365 }];
+  while (levels.length < side.tiers) {
+    const { depth, base, rise } = levels[levels.length - 1];
+    // Head room above the row that the new deck starts over.
+    levels.push({ rows, depth: depth + step, base: base + (step / 0.8) * rise + 3.5, rise: 0.48 });
+  }
+  return levels;
+}
+
+/** Radius of the first row in a corner. */
+const radius = 13;
+/** Rows of a ground without a design. */
+const automatic = (size: number) => [
+  size < 12000 ? Math.max(7, Math.round(size / 720)) : 21,
+  size < 16500 ? 0 : T.MathUtils.clamp(Math.round((size - 14000) / 925), 8, 38),
+];
+
+/** The section through one side: its decks, and the height of its roof or back wall. */
+function section(stand: Stand, side: number, L: number, W: number) {
+  const levels = decks(stand, side % 2 ? W : L, room(L, W, side)),
+    last = levels[levels.length - 1];
+  return { levels, ...above(levels, stand.cover > 0, stand.hospitality), back: last.depth + last.rows * 0.8, cover: stand.cover };
+}
+function above(levels: ReturnType<typeof decks>, roofed: boolean, boxes = false) {
+  const { base, rows, rise } = levels[levels.length - 1];
+  const small = levels.length === 1 && rows < 8,
+    // Boxes need a tall wall behind the last row, and so does a roof.
+    tall = roofed || boxes,
+    clearance = tall ? (small && !boxes ? 3.7 : 5) : 1.4;
+  return { small, tall, clearance, roofY: base + rows * rise + clearance };
+}
+
+/** Where the light comes from in the four corners: the top of a floodlight
+ * tower, or the edge of the roof on a ground that has none. */
+export function masts(design: Bowl | undefined, size: number, L: number, W: number) {
+  const [lower, upper] = automatic(size);
+  return [
+    [1, 1],
+    [1, -1],
+    [-1, -1],
+    [-1, 1],
+  ].map(([ex, ez], corner): [x: number, y: number, z: number] => {
+    // Clear of the front row in an open corner, and behind the seats of a closed one.
+    const stand = design?.corners[corner] ? section(design.sides[corner], corner, L, W) : undefined;
+    const towers = !design || design.towers;
+    const reach = stand && towers ? stand.back + 3 : 1;
+    const out = (radius + reach) * Math.SQRT1_2 - 4,
+      roof = stand?.roofY ?? 0;
+    const y = towers ? Math.max(12 + lower * 0.365 + upper * 0.49, roof + 6) : Math.max(12, roof - 0.6);
+    return [L / 2 + ex * (L / 2 + out), y, W / 2 + ez * (W / 2 + out)];
+  });
 }
 
 function sign(text: string, bg: string, fg: string, led = false) {
@@ -61,13 +116,15 @@ export function buildStands(
   image: T.Texture | null,
   budget: Budget,
   fans?: T.Texture,
+  finish?: StandFinish,
 ) {
   const { home, away, stadium, attendance, away_attendance } = venue;
   const random = randomStream(home.club_id + 29);
   const structure = new Blocks(),
-    details = new Blocks();
+    details = new Blocks(),
+    banks = new Blocks();
   const distant = seats(),
-    sections: Seats[] = [];
+    nearby: Seats[] = [];
   const boards = new Panels(),
     canopies = new Blocks(),
     steel = new Blocks();
@@ -79,8 +136,9 @@ export function buildStands(
     design?.style === "heritage"
       ? [0x894a39, 0x4e3830, 0x757c80]
       : design?.style === "arena"
-        ? [0x43556a, 0x98aabb, 0xd0dbe4]
+        ? [0x43556a, 0x98aabb, 0xb3bec5]
         : [0xb5babc, 0x515c65, 0x738394];
+  const sections = design?.sides.map((stand, side) => section(stand, side, L, W));
   const names = design?.sides.map((a) => sign(a.name, a.colour, contrast(a.colour)));
   const seatPaint = new T.Color();
   // Seat arrangements stay stable when an animation or visual detail
@@ -147,9 +205,7 @@ export function buildStands(
   lamp.name = "floodlights";
   const capacity = venue.visuals?.capacity;
   const size = capacity ?? attendance ?? 32000;
-  const lower = size < 12000 ? Math.max(7, Math.round(size / 720)) : 21;
-  const upper = size < 16500 ? 0 : T.MathUtils.clamp(Math.round((size - 14000) / 925), 8, 38);
-  const radius = 13;
+  const [lower, upper] = automatic(size);
   const approxSeats = (2 * (L + W - 16) + 2 * Math.PI * (radius + (lower + upper) * 0.4)) * (lower + upper) * 1.48;
   const occupancy = attendance == null ? 0.92 : Math.min(1, attendance / Math.max(1, capacity ?? approxSeats));
   const awayShare = away_attendance != null && attendance ? away_attendance / attendance : 0.11;
@@ -185,8 +241,13 @@ export function buildStands(
     const closed = bowl?.closed[side] && index % 2 === 0;
     const centre = !curve && index === Math.floor(Math.ceil(((side % 2 ? W : L) - 8) / 12) / 2);
     const last = Math.ceil(((side % 2 ? W : L) - 8) / 12) - 1;
-    const endWall =
-      design && !curve ? (index === 0 && !design.corners[(side + 3) % 4] ? -1 : index === last && !design.corners[side] ? 1 : 0) : 0;
+    // Where this bay meets another side that has a different section.
+    const before = (side + 3) % 4,
+      joint = curve ? (index === 4 ? 1 : 0) : index === 0 && design?.corners[before] ? -1 : 0;
+    const beside = joint ? sections?.[joint > 0 ? (side + 1) % 4 : before] : undefined,
+      own = sections?.[side];
+    const uneven = beside && own && (beside.back !== own.back || beside.roofY !== own.roofY) ? joint : 0;
+    const endWall = design && !curve ? (index === 0 && !design.corners[before] ? -1 : index === last && !design.corners[side] ? 1 : uneven) : uneven;
     const c = Math.cos(yaw),
       s = Math.sin(yaw);
     const pos = (u: number, y: number, d: number): [number, number, number] => [
@@ -210,7 +271,7 @@ export function buildStands(
     }
     const fans = seats(),
       fittings = new Blocks();
-    sections.push(fans);
+    nearby.push(fans);
     const visitors = (i - awayStart + bays.length) % bays.length < Math.round(bays.length * awayShare);
     if (image && !closed && !curve && occupancy > 0.08 && quality > 0 && (i % 3 === 0 || (i === awayStart && visitors))) {
       const team = visitors ? away : home;
@@ -230,39 +291,46 @@ export function buildStands(
       scene.add(cloth);
       flags.push({ cloth, team: Number(visitors) });
     }
+    structure.light = 1;
     block(0, 0.58, -0.45, span(0) + 0.05, 1.36, 1.1, "#202938");
     block(0, 1.29, -1, span(-1) + 0.06, 0.09, 0.11, "#b8bdc1");
     for (let k = -1; k <= 1; k++) block(k * span(0) * 0.4, 1.52, -0.89, 0.045, 0.54, 0.05, "#9ba1a5");
     block(0, 1.78, -0.89, span(-0.89) + 0.07, 0.04, 0.05, "#b5b7b5");
-    let roofY = 0,
-      back = 0;
+    let back = 0;
+    const cover = stand?.cover ?? venue.visuals?.covered_pct ?? 100,
+      roofFraction = cover / 100;
+    const levels = own?.levels ?? [
+          { rows: lower, rise: 0.365, base: 1.2, depth: 0 },
+          ...(upper ? [{ rows: upper, rise: 0.49, base: lower * 0.365 + 5, depth: lower * 0.8 + 1 }] : []),
+        ];
+    const { small, tall, clearance, roofY } = own ?? above(levels, roofFraction > 0);
+    // A low open terrace backs onto a grass bank instead of a wall.
+    const banked = stand && small && !tall && !bowl?.closed[side] && side > 0;
     const seatColour = seatPaint
       .set(stand?.colour ?? (visitors ? away.kit_primary : homeColour))
       .multiplyScalar(0.77)
       .getHex();
-    const levels = stand
-      ? decks(stand, side % 2 ? W : L)
-      : [
-          { rows: lower, rise: 0.365, base: 1.2, depth: 0 },
-          ...(upper ? [{ rows: upper, rise: 0.49, base: lower * 0.365 + 5, depth: lower * 0.8 + 1 }] : []),
-        ];
     for (const [tier, { rows, rise, base, depth }] of levels.entries()) {
+      const next = levels[tier + 1];
       for (let row = 0; row < rows; row++) {
         const d = depth + row * 0.8;
         const y = base + row * rise;
         const w = span(d);
-        block(0, y - 0.24, d, w + 0.17, 0.48, 0.81, row % 2 ? "#19202c" : "#1c2531");
+        // How deep this row sits under a roof or under the deck above.
+        const shelter = Math.max(roofFraction * T.MathUtils.smoothstep(row / rows, 0.04, 0.97), next && d > next.depth ? 0.9 : 0);
+        if (image) structure.light = (1 - shelter * 0.62) * (night ? 0.72 : 1) * (finish?.wet && shelter < 0.5 ? 0.68 : 1);
+        block(0, y - 0.24, d, w + 0.17, 0.48, 0.81, step[row % 2]);
         if (endWall) {
           // Taper the gable with the rake. Carry each tier into the frame
           // below it without filling the open sightlines of the lower deck.
-          const edge = endWall * (width / 2 + 0.09);
-          const bottom = tier ? base - 1.25 : 0;
+          const edge = endWall * (w / 2 + 0.09);
+          const bottom = tier && d < back ? base - 1.25 : 0;
           block(edge, (y + bottom) / 2, d, 0.21, y - bottom + 0.17, 0.83, palette[0]);
           block(edge, y + 0.27, d, 0.27, 0.41, 0.83, palette[1]);
           if (row % 5 === 0) block(edge + endWall * 0.18, y * 0.5, d, 0.27, y, 0.26, palette[1]);
         }
         const aisle = !curve || i % 2 === 0;
-        const tunnel = aisle && row >= 4 && row <= 9;
+        const tunnel = aisle && !small && row >= 4 && row <= 9;
         if (aisle) {
           block(-w / 2 + 0.64, y + 0.025, d, 1.22, 0.07, 0.8, "#69717a");
           block(-w / 2 + 0.64, y + 0.057, d - 0.35, 1.21, 0.015, 0.09, "#d8b864");
@@ -282,8 +350,17 @@ export function buildStands(
         // A bank at distance, individual moulded backs and hinges in the
         // front rows. Empty places must still read as seats from pitch level.
         const close = tier === 0 && row < budget.rows;
-        if (w > start + 0.14)
-          block((start - 0.14) / 2, y + 0.34, d + 0.22, w - start - 0.14, close && quality >= 2 ? 0.24 : 0.39, 0.085, seatColour);
+        if (w > start + 0.14) {
+          banks.light = structure.light;
+          banks.add(
+            ...pos((start - 0.14) / 2, y + 0.34, d + 0.22),
+            w - start - 0.14,
+            close && quality >= 2 ? 0.24 : 0.39,
+            0.085,
+            seatColour,
+            yaw,
+          );
+        }
         if (closed) {
           if (row % 3 === 0) block(0, y + 0.72, d, span(d), 0.14, 0.22, 0xee9c19);
           continue;
@@ -296,8 +373,6 @@ export function buildStands(
           matrix.setPosition(...pos(u + (random() - 0.5) * 0.09, y + 0.35 + random() * 0.15, d + (random() - 0.5) * 0.13));
 
           const empty = random() > occupancy;
-          const underRoof = (stand?.cover ?? venue.visuals?.covered_pct ?? 100) / 100;
-          const shelter = underRoof * T.MathUtils.smoothstep(row / rows, 0.04, 0.97);
           const shade = (0.68 + random() * 0.43) * (1 - shelter * 0.49) * (night ? 0.71 : 1);
           if (empty) {
             if (close && quality === 1) block(u, y + 0.6, d + 0.12, 0.46, 0.48, 0.08, seatColour);
@@ -324,21 +399,32 @@ export function buildStands(
       }
       back = depth + rows * 0.8;
       const high = base + rows * rise;
-      roofY = high + 5;
-      block(0, high + 1.8, back, span(back) + 0.25, 5, 0.6, "#151f2b");
-      if (tier + 1 < levels.length) {
-        block(0, high + 1.2, back - 0.43, span(back), 2.36, 0.25, "#32404f");
-        for (let k = 0; k < 5; k++) block((k / 5 - 0.4) * span(back), high + 1.1, back - 0.6, 0.16, 2.3, 0.15, "#101929");
-        block(0, high + 2.7, back - 0.32, span(back), 1.6, 2.5, "#111c29");
-        boards.add(
-          names?.[side] ?? ribbons[visitors ? 3 : i % 3],
-          span(back - 1.6),
-          1.32,
-          ...pos(0, high + 2.75, back - 1.6),
-          yaw + Math.PI,
-        );
-        block(0, high + 3.54, back - 1.56, span(back - 1.56), 0.08, 0.12, "#d1dae3");
+      structure.light = image && roofFraction && night ? 0.72 : 1;
+      if (next) {
+        // The wall behind this deck reaches the underside of the next one, or
+        // its first row. Columns carry the overhang.
+        const under = next.base + (Math.max(0, back - next.depth) / 0.8) * next.rise - 0.45;
+        const front = next.depth - 0.52,
+          wall = Math.max(back, front + 0.3),
+          column = Math.min(back - 0.3, next.depth + 0.3);
+        block(0, (high + under) / 2 - 0.3, wall, span(wall) + 0.25, under - high + 0.7, 0.5, "#32404f");
+        const foot = base + ((column - depth) / 0.8) * rise,
+          head = next.base - 0.9;
+        for (let k = 0; k < 5; k++) block((k / 5 - 0.4) * span(column), (foot + head) / 2, column, 0.26, head - foot, 0.26, 0x4a525a);
+        // The parapet of the next deck carries the name of the stand.
+        block(0, next.base - 0.18, front, span(front) + 0.08, 1.5, 0.3, "#111c29");
+        boards.add(names?.[side] ?? ribbons[visitors ? 3 : i % 3], span(front - 0.17), 1.2, ...pos(0, next.base - 0.2, front - 0.17), yaw + Math.PI);
+        block(0, next.base + 0.61, front, span(front) + 0.04, 0.08, 0.36, "#d1dae3");
+      } else {
+        if (!banked) block(0, (high + roofY) / 2 - 0.7, back, span(back) + 0.25, clearance, 0.6, "#2b353f");
       }
+    }
+    // Front edge of the roof, seen from the first row.
+    const lip = back - (back - (levels.length > 1 ? 3 : 1)) * roofFraction;
+    // A taller stand shows a gable above the roof of its lower neighbour.
+    if (uneven && beside && Math.min(cover, beside.cover) > 0 && roofY - beside.roofY > 0.3) {
+      const drop = Math.min(clearance, roofY - beside.roofY + 0.2);
+      block(uneven * (span(back / 2) / 2 + 0.06), roofY - drop / 2, (lip + back + 1) / 2, 0.16, drop, back + 1 - lip, palette[2]);
     }
     const trim = fittings.build(scene, true);
     if (trim) {
@@ -346,23 +432,35 @@ export function buildStands(
       trim.computeBoundingSphere();
       fine.push(trim);
     }
-    if (stand) {
+    if (banked) {
+      const top = roofY - clearance,
+        run = top * 1.9,
+        w = span(back);
+      block(0, top / 2 - 0.1, back + run / 2, w + 0.1, 0.24, Math.hypot(top, run), bank, 0, Math.atan2(top, run));
+      // Earth below the slope closes its ends.
+      for (let k = 0; k < 7; k++) block(0, ((k + 0.5) * top) / 8 - 0.1, back + (run * (7 - k)) / 16, w, top / 8, (run * (7 - k)) / 8, bank);
+      for (const y of [0.55, 1.05]) block(0, top + y, back + 0.1, w, 0.05, 0.05, "#b8bdc1");
+      for (const f of [-0.33, 0, 0.33]) block(f * w, top + 0.5, back + 0.1, 0.06, 1.1, 0.06, "#9ba1a5");
+    } else if (stand) {
       const w = span(back);
+      const doors = roofY > 6;
       block(0, roofY / 2 - 0.65, back + 0.48, w + 0.12, roofY - 1.3, 0.72, palette[0]);
       block(0, roofY - 1.1, back + 0.91, w + 0.1, 1.9, 0.27, palette[1]);
-      block(0, 1.7, back + 0.92, w * 0.66, 3.4, 0.26, 0x1d2b3a);
-      block(0, 3.57, back + 1.21, w * 0.78, 0.23, 1.23, stand.colour);
+      if (doors) {
+        block(0, 1.7, back + 0.92, w * 0.66, 3.4, 0.26, 0x1d2b3a);
+        block(0, 3.57, back + 1.21, w * 0.78, 0.23, 1.23, stand.colour);
+      }
       for (const f of [-0.44, -0.22, 0, 0.22, 0.44]) block(w * f, roofY * 0.49, back + 1.08, 0.24, roofY * 0.94, 0.31, palette[1]);
       // Recessed concourse windows and sill bands break up tall elevations.
       for (let y = 6.5; y < roofY - 4.7; y += 4.6) {
         block(0, y, back + 0.96, w, 1.76, 0.16, design?.style === "arena" ? 0x7a9eac : 0x384c58);
         block(0, y - 0.97, back + 1, w, 0.16, 0.48, 0xb8b5a9);
       }
-      for (const f of [-0.25, 0, 0.25]) {
+      for (const f of doors ? [-0.25, 0, 0.25] : []) {
         block(w * f, 1.62, back + 1.14, 0.085, 3.24, 0.13, 0xa7b0b7);
         block(w * f + 0.4, 2.9, back + 1.15, 0.63, 0.14, 0.06, 0x78dfbe);
       }
-      if (centre) boards.add(ribbons[1], width * 1.95, 2, ...pos(0, roofY - 1.9, back + 1.36), yaw);
+      if (centre && doors) boards.add(ribbons[1], width * 1.95, 2, ...pos(0, roofY - 1.9, back + 1.36), yaw);
       if (stand.hospitality) {
         block(0, roofY - 3, back + 1.08, w, 2.46, 0.42, 0x30495b);
         block(0, roofY - 3, back - 0.44, w, 2.36, 0.24, 0x203847);
@@ -370,7 +468,7 @@ export function buildStands(
         block(0, roofY - 4.26, back - 0.88, w, 0.17, 1.64, 0xe9dcc0);
       }
       if (centre) {
-        boards.add(names![side], width * 1.6, 1.6, ...pos(0, 5.04, back + 1.52), yaw);
+        if (roofY > 8.2) boards.add(names![side], width * 1.6, 1.6, ...pos(0, 5.04, back + 1.52), yaw);
         boards.add(names![side], width * 0.98, 0.93, ...pos(0, 0.67, -1.03), yaw + Math.PI);
       }
       if (closed) {
@@ -390,43 +488,56 @@ export function buildStands(
       Math.abs(z - W / 2) < width * 0.51 &&
       z <= W / 2 + 0.01
     ) {
-      block(0, roofY - 2.52, back - 0.7, 9.84, 3.43, 0.38, "#080f17");
-      boards.add(screen, 9.6, 3.2, ...pos(0, roofY - 2.52, back - 0.92), yaw + Math.PI);
+      // Without a roof it stands on two posts behind the last row.
+      const y = roofFraction > 0 ? roofY - 2.52 : roofY + 2.6,
+        d = roofFraction > 0 ? back - 0.7 : back + 0.2;
+      if (!roofFraction) for (const e of [-3.4, 3.4]) block(e, y / 2, d + 0.3, 0.36, y, 0.36, "#637486");
+      block(0, y, d, 9.84, 3.43, 0.38, "#080f17");
+      boards.add(screen, 9.6, 3.2, ...pos(0, y, d - 0.22), yaw + Math.PI);
     }
     // Roof sheets, lighting gantry and triangular steel bracing.
-    const roofFraction = (stand?.cover ?? venue.visuals?.covered_pct ?? 100) / 100;
     if (roofFraction > 0) {
-      const lip = back - (back - (levels.length > 1 ? 3 : 1)) * roofFraction;
+      // The frame of a small roof is lighter and leaves room for heads.
+      const hang = small ? 0.5 : 1;
       const run = back + 2 - lip;
       // Taper the corner canopies so the inner edges follow the radius.
       if (stand) {
         for (let j = -2; j <= 2; j++) block(j * span(lip) * 0.19, roofY + 0.17, lip + run / 2, 0.09, 0.11, run, palette[1]);
       }
       const slices = curve ? 4 : 1;
+      // Clear panels along the front edge let light through to the turf.
+      const clear = stand ? Math.min(3.4, run * 0.24) : 0;
+      if (clear)
+        for (let k = 0; k < (curve ? 2 : 1); k++) {
+          const part = clear / (curve ? 2 : 1),
+            d = lip + (k + 0.5) * part;
+          details.add(...pos(0, roofY + 0.04, d), span(d + part / 2) + 0.16, 0.08, part + 0.02, skylight, yaw);
+        }
       for (let k = 0; k < slices; k++) {
-        const d = lip + ((k + 0.5) * run) / slices;
+        const sheet = run - clear,
+          d = lip + clear + ((k + 0.5) * sheet) / slices;
         canopies.add(
           ...pos(0, roofY, d),
-          span(d + run / (2 * slices)) + 0.18,
+          span(d + sheet / (2 * slices)) + 0.18,
           0.26,
-          run / slices + 0.05,
+          sheet / slices + 0.05,
           design ? palette[2] : "#435068",
           yaw,
         );
       }
-      block(0, roofY - 2.75, back, 0.31, 5.5, 0.35, "#637486");
-      block(0, roofY - 0.56, lip, span(lip) + 0.13, 1.25, 0.37, "#152132");
+      block(0, roofY - 2.75 * hang, back, 0.31, 5.5 * hang, 0.35, "#637486");
+      block(0, roofY - 0.56 * hang, lip, span(lip) + 0.13, 1.25 * hang, 0.37, "#152132");
       block(0, roofY + 0.15, lip, span(lip) + 0.13, 0.18, 0.43, "#98a9b7");
-      block(0, roofY - 1.29, lip, span(lip) + 0.13, 0.14, 0.41, "#758395");
+      block(0, roofY - 1.29 * hang, lip, span(lip) + 0.13, 0.14, 0.41, "#758395");
       const struts = [0, 4, 8, 12][quality];
       for (let k = 0; k < struts; k++) {
         const stride = run / struts,
           depth = lip + (k + 0.5) * stride;
-        block(0, roofY - 1.12, depth, 0.16, 0.14, Math.hypot(stride, 2), "#81909e", 0, (k % 2 ? 1 : -1) * Math.atan2(2, stride));
-        block(0, roofY - 2.12, depth, 0.18, 0.17, stride + 0.04, "#8a98a6");
+        block(0, roofY - 1.12 * hang, depth, 0.16, 0.14, Math.hypot(stride, 2 * hang), "#81909e", 0, (k % 2 ? 1 : -1) * Math.atan2(2 * hang, stride));
+        block(0, roofY - 2.12 * hang, depth, 0.18, 0.17, stride + 0.04, "#8a98a6");
         block(0, roofY - 0.2, depth, span(depth) + 0.1, 0.16, 0.21, "#657386");
       }
-      if (quality >= 1) {
+      if (quality >= 1 && !small) {
         // Warren truss along the lip and exposed upper-level catwalk.
         const girder = span(lip) / 6;
         for (let k = 0; k < 6; k++)
@@ -447,7 +558,10 @@ export function buildStands(
         }
       }
       if (!design || !design.towers) boards.add(lamp, span(lip) * 0.78, 0.8, ...pos(0, roofY - 0.55, lip - 0.21), yaw + Math.PI);
-    } else if (design && !design.towers) boards.add(lamp, span(back) * 0.75, 0.9, ...pos(0, roofY - 0.36, back), yaw + Math.PI);
+    } else if (design && !design.towers) {
+      block(0, roofY + 1.6, back + 0.3, 0.3, 4.4, 0.3, "#637486");
+      boards.add(lamp, span(back) * 0.75, 0.9, ...pos(0, roofY + 3.4, back), yaw + Math.PI);
+    }
     if (!curve || span(-3.55) > 2) {
       const board = -3.55;
       block(0, 0.48, board, span(board), 0.99, 0.24, "#15171e");
@@ -457,9 +571,7 @@ export function buildStands(
   // Open grounds use freestanding corner towers. Larger bowls carry
   // additional lamps above the roof on lattice columns.
   if (!design || design.towers)
-    for (const x of [-6, L + 6])
-      for (const z of [-6, W + 6]) {
-        const y = 12 + lower * 0.365 + upper * 0.49;
+    for (const [x, y, z] of masts(design, size, L, W)) {
         const yaw = Math.atan2(L / 2 - x, W / 2 - z);
         steel.add(x, y / 2, z, 0.35, y, 0.35, 0x4a546b, yaw);
         if (quality > 0) {
@@ -476,18 +588,33 @@ export function buildStands(
     details.add(L / 2, 1.4, W + 8, 4.1, 2.8, 0.18, 0x121a21);
   }
   if (image || !design || design.dugouts) dugouts(scene, L, W, [home, away], quality, !design || design.dugouts);
-  details.build(scene, true);
+  // Old brick has seen more weather than a new arena. Only an old ground rusts.
+  const old = design?.style === "heritage",
+    wear = old ? 0.34 : design?.style === "arena" ? 0.05 : 0.1;
+  const trimmings = details.build(scene, true);
+  finish?.dress(trimmings, wear);
   const terraces = structure.build(scene, true);
+  finish?.dress(terraces, wear);
+  const seating = banks.build(scene, true);
+  if (seating) {
+    if (image) {
+      (seating.material as T.Material).dispose();
+      seating.material = seatMaterial();
+    }
+    seating.receiveShadow = quality >= 1;
+  }
   if (terraces) terraces.receiveShadow = quality >= 1;
   boards.build(scene, night && quality > 0 ? lamp : undefined);
   const roof = canopies.build(scene, true);
+  finish?.dress(roof, 0);
   if (roof) roof.castShadow = !night && budget.shadow > 0;
-  steel.build(scene, true);
+  const frame = steel.build(scene, true);
+  finish?.dress(frame, old ? wear : 0);
   if (!image) {
     scoreboard(0, "0–0");
     return () => 0;
   }
-  const animate = hybridCrowd(scene, distant, sections, image, home.kit_primary, away.kit_primary, budget, fans);
+  const animate = hybridCrowd(scene, distant, nearby, image, home.kit_primary, away.kit_primary, budget, fans);
   return (
     time: number,
     team: number,
