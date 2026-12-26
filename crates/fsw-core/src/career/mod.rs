@@ -670,6 +670,13 @@ pub struct MatchVisuals {
     /// Kit makers and sponsors of `[home, away]` (absent in older recordings).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brands: Option<[MatchBrand; 2]>,
+    /// The clubs are rivals.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derby: bool,
+    /// Players who used to play for the club they face today. They keep a
+    /// goal against it quiet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub returning: Vec<Id>,
 }
 
 impl Prepared {
@@ -715,6 +722,13 @@ impl Prepared {
             stadium_source_ids: venue.map(|v| v.record.source_ids.clone()).unwrap_or_default(),
             bench_staff: Some([collect_staff(fixture.home), collect_staff(fixture.away)]),
             brands: MatchBrand::of(world, career, fixture.home, fixture.date).zip(MatchBrand::of(world, career, fixture.away, fixture.date)).map(|(home, away)| [home, away]),
+            derby: pds::context::derby(world, fixture),
+            returning: [(&self.home, fixture.away), (&self.away, fixture.home)]
+                .into_iter()
+                .flat_map(|(sheet, facing)| sheet.starters.iter().chain(&sheet.bench).map(move |p| (p.id, facing)))
+                .filter(|(id, facing)| career.player_history.get(id).is_some_and(|seasons| seasons.iter().any(|s| s.club_id == *facing && s.apps > 0)))
+                .map(|(id, _)| id)
+                .collect(),
         }
     }
 }

@@ -1444,6 +1444,10 @@ export interface MatchVisuals {
   bench_staff?: [DugoutStaff[], DugoutStaff[]];
   /** Kit makers and sponsors, home then away. Absent from older replays. */
   brands?: [MatchBrand, MatchBrand];
+  /** The clubs are rivals. */
+  derby?: boolean;
+  /** Players facing a club they used to play for. */
+  returning?: Id[];
 }
 
 export interface StadiumLookup {

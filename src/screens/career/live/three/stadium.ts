@@ -685,7 +685,7 @@ export async function createStadium(
       : buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans, finish, brands);
     const fronts = shirtFronts(brands, budget.detail);
     resources.add(fronts);
-    const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain", athlete, fronts);
+    const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain", athlete, fronts, visuals, match.conditions);
     shared = players.geometries;
     const staff = touchline(
       scene,
@@ -826,7 +826,7 @@ export async function createStadium(
           lineUp(players.models, players.profiles, L, W, opts.intro!);
         }
         wasIntro = intro;
-        const special = specialShot(camera, angle, f, opts, pulse, players.models, stadiumAsset?.meta.cameras);
+        const special = specialShot(camera, angle, f, opts, pulse, players.models, stadiumAsset?.meta.cameras, players.celebration());
         const op =
           special == null
             ? follow(angle, f, actors, players.models, width / height, cut ? -1 : dt, realDt, wallTime, mode === "director", opts, cameraControl)
