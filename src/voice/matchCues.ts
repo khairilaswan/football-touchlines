@@ -3,6 +3,7 @@ import { periodIndexAt } from "../talk/filmHelpers";
 import type { MatchEvent, MatchMove, MatchTrack, Note, PeriodMark } from "../types";
 import type { CrowdMoment, PitchSfx } from "./matchTakes";
 import type { Impact, WhistleCall } from "./pitchSounds";
+import { locate, touchline, type Listener } from "./stadiumAcoustics";
 import type { End } from "./supporters";
 
 export interface MatchAudio {
@@ -23,9 +24,10 @@ interface Interval {
   pitchLength?: number;
   pitchWidth?: number;
   stride?: number;
+  listener?: Listener;
 }
 
-/** Pitch-side microphone at halfway, eight metres behind the near line.
+/** Use the selected camera, with a touchline fallback for the tactical view.
  * Both axes reverse after each period, just as in the match renderer. */
 export function pitchLocation(data: Interval, frame: number, point?: MatchMove["contact"]): Impact {
   const { track, pitchLength = 105, pitchWidth = 68, stride = 47, periods } = data;
@@ -36,10 +38,7 @@ export function pitchLocation(data: Interval, frame: number, point?: MatchMove["
     z = coord(2);
   if (![x, y, z].every(Number.isFinite) || pitchLength <= 0 || pitchWidth <= 0) return {};
   const flip = periodIndexAt(periods, frame) % 2 === 1;
-  const lateral = (flip ? -1 : 1) * (x - pitchLength / 2);
-  const depth = 8 + (flip ? y : pitchWidth - y);
-  const distance = Math.hypot(lateral, depth, z - 4);
-  return { distance, pan: (0.81 * lateral) / Math.max(1, distance) };
+  return locate(data.listener ?? touchline(pitchLength, pitchWidth), flip ? pitchLength - x : x, z, flip ? pitchWidth - y : y);
 }
 
 function contact(c: MatchAudio, m: MatchMove, data: Interval) {
@@ -125,6 +124,9 @@ export function playMatchInterval(c: MatchAudio, data: Interval) {
         c.moment("card", fast, team);
         break;
       case "red":
+        c.whistle("booking", pitchLocation(data, at));
+        c.moment("red", fast, team);
+        break;
       case "substitution":
       case "injury":
         c.moment(k.type === "substitution" ? "sub" : k.type, fast, team);
@@ -132,6 +134,7 @@ export function playMatchInterval(c: MatchAudio, data: Interval) {
       case "kickoff":
       case "half_time":
       case "full_time":
+        if (k.type !== "kickoff") c.whistle(k.type, pitchLocation(data, at));
         c.moment(k.type, fast);
         break;
     }
@@ -141,6 +144,7 @@ export function playMatchInterval(c: MatchAudio, data: Interval) {
     const k = n.kind;
     const team = n.team === 1 ? 1 : 0;
     if (k.type === "penalty") {
+      c.whistle("penalty", pitchLocation(data, n.frame));
       c.moment(team ? "penalty_away" : "penalty_home", fast, team);
       continue;
     }

@@ -314,7 +314,11 @@ export default function MatchScreen({
   const sound = <button className="secondary small" aria-pressed={!muted} onClick={() => setMuted(v => !v)}>
     {muted ? "Unmute" : "Mute"}
   </button>;
+  const drawRef = useRef<() => void>(() => {});
+  const officials = useRef(createOfficialsState(fullReplay?.pitch_length ?? 105, fullReplay?.pitch_width ?? 68));
+  const { layer, selector, stadium } = useMatchView(played, replay, drawRef, expandedReplay);
   useCrowd({
+    listener: stadium?.listener,
     track: replay ?? undefined, fps: replay?.fps, events: outcome.events, notes: outcome.notes, frame,
     minute: replay ? minuteParts(replay.periods, replay.fps, frame)[0] : 0,
     playing: !!replay && playing, quiet: !replay, ended: false, speed,
@@ -322,7 +326,8 @@ export default function MatchScreen({
     pitchLength: replay?.pitch_length, pitchWidth: replay?.pitch_width, stride: replay?.frame_len, periods: replay?.periods,
     scoreDiff: outcome.events.reduce((d, e) => e.frame <= frame && e.kind.type === "goal" ? d + (e.team === 0 ? 1 : -1) : d, 0),
     stadium: {
-      nations: played.visuals?.supporter_nations, capacity: played.visuals?.capacity,
+      nations: played.visuals?.supporter_nations, clubs: [home.club_id, away.club_id],
+      capacity: played.visuals?.capacity, coveredPct: played.visuals?.covered_pct, bowl: played.visuals?.bowl,
       attendance: played.fixture.result?.attendance, awayAttendance: played.fixture.result?.away_attendance,
       neutral: played.fixture.neutral,
     },
@@ -363,9 +368,6 @@ export default function MatchScreen({
   }, [replay, playing, speed, total]);
 
   // Draw the current frame.
-  const drawRef = useRef<() => void>(() => {});
-  const officials = useRef(createOfficialsState(fullReplay?.pitch_length ?? 105, fullReplay?.pitch_width ?? 68));
-  const { layer, selector, stadium } = useMatchView(played, replay, drawRef, expandedReplay);
   useEffect(() => {
     drawRef.current = draw;
     draw();

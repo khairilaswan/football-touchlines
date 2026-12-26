@@ -31,3 +31,12 @@ The eight original clips below were generated for Football Simworld with OpenAI 
 - `murmur`, `groan` and `eruption` cover quiet open play, a near miss and the release after a goal.
 
 Credits for other stadium sources remain in [the crowd directory](../crowd/ATTRIBUTION.md).
+
+### Supporter replies and coordinated applause
+
+The `support` bank contains filtered, levelled and faded excerpts of these [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) recordings. The game schedules the individual claps separately. Regional timing and club variations are fictional.
+
+- Group claps by [DCphotofilm](https://freesound.org/s/456800/) and [Yuval](https://freesound.org/s/197435/).
+- Boos by [Nox_Sound](https://freesound.org/s/752707/), [HowardV](https://freesound.org/s/264378/) and [ShangusBurger](https://freesound.org/s/763807/).
+- Gasps by [dreamstobecome](https://freesound.org/s/439258/) and [ShangusBurger](https://freesound.org/s/763876/).
+- Village football goal by [asvid123](https://freesound.org/s/512261/) and applause by [jentlemen](https://freesound.org/s/432334/).

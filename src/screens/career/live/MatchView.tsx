@@ -690,7 +690,7 @@ export function useMatchView(
       lastDrawMsRef.current = performance.now();
       return engine.draw(mode, ctx, f, actors, events, opts, controlRef.current);
     };
-    return { mode, draw };
+    return { mode, draw, listener: engine.listener };
   }, [enabled, engine, mode]);
 
   const selector = (

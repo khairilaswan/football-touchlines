@@ -73,6 +73,7 @@ import type { WhistleLog } from "./live/Whistle";
 import { pdsApi } from "../../pds/api";
 import { LiveStateIcons } from "../../pds/StateChips";
 import type { CatalogueEntry, MatchdayOverview } from "../../pds/types";
+import { touchline } from "../../voice/stadiumAcoustics";
 import { useCrowd } from "../../voice/useCrowd";
 import { motionReduced } from "../../ui/prefs";
 import { useBump } from "../../ui/motion";
@@ -986,7 +987,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     (d, e) => (e.frame <= frame && e.kind.type === "goal" && e.team < 2 ? d + (e.team === 0 ? 1 : -1) : d),
     0,
   );
+  const zoomListener = useRef(touchline(start.pitch_length, start.pitch_width));
   const triggerCrowd = useCrowd({
+    listener: stadium?.listener ?? (cameraMode === "zoom" ? zoomListener.current : undefined),
     track: stream, fps,
     events,
     notes,
@@ -1000,7 +1003,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     lastFrame: engineDone ? frameCount - 1 : undefined,
     pitchLength: start.pitch_length, pitchWidth: start.pitch_width, stride: fl, periods,
     stadium: {
-      nations: start.visuals?.supporter_nations, capacity: start.visuals?.capacity,
+      nations: start.visuals?.supporter_nations, clubs: [home.club_id, away.club_id],
+      capacity: start.visuals?.capacity, coveredPct: start.visuals?.covered_pct, bowl: start.visuals?.bowl,
       attendance: start.attendance, awayAttendance: start.away_attendance,
     },
     atmosphere: atmoMult,
@@ -1213,6 +1217,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       ctx.translate(tx, ty);
       ctx.scale(zoom, zoom);
       cam = { tx, ty, z: zoom };
+      zoomListener.current.angle = "zoom";
+      zoomListener.current.x = ((cssW / 2 - tx) / zoom - ox) / sx;
+      zoomListener.current.y = 8;
+      zoomListener.current.z = ((cssH / 2 - ty) / zoom - oy) / sy + W * 0.44;
     } else {
       camRef.current = null;
     }

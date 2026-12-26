@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import type { Listener } from "./stadiumAcoustics";
 import { playMatchInterval } from "./matchCues";
 import { pressureAt, type StadiumSound } from "./supporters";
 import type { MatchEvent, MatchTrack, Note, PeriodMark } from "../types";
@@ -11,7 +12,8 @@ import { Crowd, stopAllCrowds, type CrowdMoment, type PitchSfx } from "./crowd";
  * granular home/away reactions, and subtle on-pitch micro-SFX.
  */
 export function useCrowd({
-  track, fps = 10,
+  track,
+  fps = 10,
   events,
   notes = [],
   frame,
@@ -23,6 +25,7 @@ export function useCrowd({
   ended,
   speed,
   stadium,
+  listener,
   pitchLength = 105,
   pitchWidth = 68,
   stride = 47,
@@ -44,6 +47,7 @@ export function useCrowd({
   ended: boolean;
   speed: number;
   stadium?: StadiumSound;
+  listener?: Listener;
   pitchLength?: number;
   pitchWidth?: number;
   stride?: number;
@@ -57,8 +61,9 @@ export function useCrowd({
   const seen = useRef(-1);
   const wasPlaying = useRef(false);
   // The latest settings, for the voice settings answer that arrives later.
-  const latest = useRef({ volume, muted, stadium, atmosphere, playing, quiet, ended, minute, scoreDiff });
-  latest.current = { volume, muted, stadium, atmosphere, playing, quiet, ended, minute, scoreDiff };
+  const current = { volume, muted, stadium, atmosphere, playing, quiet, ended, minute, scoreDiff, listener, pitchLength, pitchWidth };
+  const latest = useRef(current);
+  latest.current = current;
 
   // One crowd per match. Both the volume and the voice settings answer can
   // start it, whichever comes first; the other then only sets the volume.
@@ -66,7 +71,8 @@ export function useCrowd({
   const start = useCallback((vol: number) => {
     const state = latest.current;
     if (crowd.current || state.ended) return;
-    crowd.current = new Crowd(vol, state.stadium, state.atmosphere);
+    crowd.current = new Crowd(vol, { ...state.stadium, pitchLength: state.pitchLength, pitchWidth: state.pitchWidth }, state.atmosphere);
+    crowd.current.setListener(state.listener);
     crowd.current.setMatchContext(state.minute, state.scoreDiff);
     crowd.current.hush(!state.playing || state.quiet);
   }, []);
@@ -98,6 +104,10 @@ export function useCrowd({
   }, [volume, muted, start]);
 
   useEffect(() => {
+    crowd.current?.setListener(listener);
+  }, [listener]);
+
+  useEffect(() => {
     crowd.current?.setMatchContext(minute, scoreDiff);
   }, [minute, scoreDiff]);
 
@@ -115,20 +125,18 @@ export function useCrowd({
     const reachedEnd = wasPlaying.current && lastFrame !== undefined && frame >= lastFrame;
     wasPlaying.current = playing;
     seen.current = frame;
+    if (c && from >= 0 && (frame < from || frame - from > fps * 6)) c.seek();
     // Seeking is silent. A rewind resets the cursor so playing again will
     // fire a cue once, even if a number of frames pass between renders.
     if (!c || from < 0 || frame <= from || (!playing && !reachedEnd) || quiet || frame - from > fps * 6) return;
     const fast = c.isFast(speed);
     c.setPressure(fast ? 0 : pressureAt(track, frame, pitchLength, stride));
-    playMatchInterval(c, { track, events, notes, from, frame, lastFrame, fps, fast, pitchLength, pitchWidth, stride, periods });
-  }, [events, notes, frame, lastFrame, speed, quiet, playing, fps, track, pitchLength, pitchWidth, stride, periods]);
+    playMatchInterval(c, { track, events, notes, from, frame, lastFrame, fps, fast, pitchLength, pitchWidth, stride, periods, listener });
+  }, [events, notes, frame, lastFrame, speed, quiet, playing, fps, track, pitchLength, pitchWidth, stride, periods, listener]);
 
-  const trigger = useCallback(
-    (m: CrowdMoment) => {
-      crowd.current?.moment(m, false);
-    },
-    [],
-  );
+  const trigger = useCallback((m: CrowdMoment) => {
+    crowd.current?.moment(m, false);
+  }, []);
 
   const sfx = useCallback((kind: PitchSfx) => {
     crowd.current?.sfx(kind);

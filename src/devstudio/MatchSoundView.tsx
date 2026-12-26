@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clearCustomAudioCache, matchSoundTakes, previewAttendance, previewMatchSound, previewSupporters, stopMatchPreview } from "../voice/crowd";
+import { listeningPoints } from "../voice/stadiumAcoustics";
 import { styles, neutralStyle } from "../voice/supporters";
 import type { WhistleCall } from "../voice/pitchSounds";
 import {
@@ -31,6 +32,10 @@ export default function MatchSoundView() {
   const [cfg, setCfg] = useState<MatchSoundConfig>(loadMatchSoundConfig);
   const [status, setStatus] = useState<string | null>(null);
   const [stand, setStand] = useState(0);
+  const [visitors, setVisitors] = useState(STANDS.findIndex((s) => s.countries.includes("it")));
+  const [cover, setCover] = useState(60);
+  const [seat, setSeat] = useState<keyof typeof listeningPoints>("Touchline");
+  const [awayGoal, setAwayGoal] = useState(false);
   const [filter, setFilter] = useState("");
   const [choices, setChoices] = useState<Partial<Record<SoundOccasion, number>>>({});
   const [call, setCall] = useState<WhistleCall>("foul");
@@ -226,7 +231,7 @@ export default function MatchSoundView() {
         <div className="spread" style={{ flexWrap: "wrap", gap: 10 }}>
           <h3 style={{ margin: 0 }}>Supporter sections</h3>
           <div className="row tight" style={{ flexWrap: "wrap" }}>
-            <select aria-label="Supporter section to preview" value={stand} onChange={(e) => {
+            <select aria-label="Home supporter section" value={stand} onChange={(e) => {
               stopMatchPreview();
               setStand(Number(e.target.value));
             }}>
@@ -235,24 +240,53 @@ export default function MatchSoundView() {
             <button type="button" className="secondary small" onClick={() => {
               setLastTest(null);
               previewSupporters(STANDS[stand]);
-            }}>Preview stands</button>
+            }}>Preview home end</button>
             <button type="button" className="secondary small" onClick={stopMatchPreview}>Stop</button>
           </div>
         </div>
         <p className="muted small" style={{ marginBottom: 0 }}>
-          Each end uses its club’s league country and attendance. Preview the two layers in isolation here.
+          Each club has its own clapping and response timing based on its league country.
           Older matches without country data use mixed stands.
         </p>
-        <h3 style={{ margin: "14px 0 6px" }}>Compare attendance</h3>
+        <h3 style={{ margin: "14px 0 6px" }}>Compare match sound</h3>
         <p className="muted small" style={{ margin: "0 0 10px" }}>
-          Hear a near pass, a far pass and a home goal. Each occupied ground is 80% full.
-          Choose an empty ground to isolate pitch sounds.
+          Choose a crowd size to hear two passes and a late goal. The home end uses the selection above.
+          Each occupied ground is 80% full, with 8% visiting fans. An empty ground isolates pitch sounds.
         </p>
+        <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(185px, 1fr))", marginBottom: 12 }}>
+          <label className="small" style={{ display: "grid", gap: 4 }}>
+            Away supporters
+            <select value={visitors} onChange={(e) => { stopMatchPreview(); setVisitors(Number(e.target.value)); }}>
+              {STANDS.map((style, i) => <option key={style.name} value={i}>{style.name}</option>)}
+            </select>
+          </label>
+          <label className="small" style={{ display: "grid", gap: 4 }}>
+            Roof coverage
+            <select value={cover} onChange={(e) => { stopMatchPreview(); setCover(Number(e.target.value)); }}>
+              <option value={0}>Open stands</option>
+              <option value={60}>60% covered</option>
+              <option value={100}>Fully covered stands</option>
+            </select>
+          </label>
+          <label className="small" style={{ display: "grid", gap: 4 }}>
+            Listening position
+            <select value={seat} onChange={(e) => { stopMatchPreview(); setSeat(e.target.value as keyof typeof listeningPoints); }}>
+              {Object.keys(listeningPoints).map((name) => <option key={name}>{name}</option>)}
+            </select>
+          </label>
+          <label className="small" style={{ display: "grid", gap: 4 }}>
+            Scoring team
+            <select value={awayGoal ? "away" : "home"} onChange={(e) => { stopMatchPreview(); setAwayGoal(e.target.value === "away"); }}>
+              <option value="home">Home</option>
+              <option value="away">Away</option>
+            </select>
+          </label>
+        </div>
         <div className="row tight" style={{ flexWrap: "wrap" }}>
           {[0, 40, 400, 3000, 20000, 80000].map((count) => (
             <button key={count} type="button" className="secondary small" onClick={() => {
               setLastTest(null);
-              previewAttendance(count, STANDS[stand]);
+              previewAttendance(count, STANDS[stand], STANDS[visitors], cover, listeningPoints[seat], awayGoal ? 1 : 0);
             }}>{count ? count.toLocaleString() + " fans" : "Empty ground"}</button>
           ))}
           <button type="button" className="secondary small" onClick={stopMatchPreview}>Stop</button>

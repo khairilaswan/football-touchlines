@@ -1,14 +1,17 @@
 import { getSlotConfig, loadCustomClip, loadMatchSoundConfig, type SoundOccasion } from "./matchSoundConfig";
 import { reactions, TakeRotation, type CrowdMoment, type PitchSfx, type StemKey } from "./matchTakes";
-import { sections, styleFor, supportLevels, type End, type Section, type StadiumSound, type SupporterStyle } from "./supporters";
-import { bankCut, banks, responses, type Bank, type Population, type Response } from "./crowdBanks";
+import { endEnergy, eventEnd, evolve, freshMood, react, sides, type Reply, type Mood } from "./supporterMood";
+import { locate, StadiumAcoustics, touchline, type Listener } from "./stadiumAcoustics";
+import { clubStyle, sections, styleFor, supportLevels, type End, type Section, type StadiumSound, type SupporterStyle } from "./supporters";
+import { bankCut, banks, responses, supporterCuts, type SupporterCut, type Bank, type Population, type Response } from "./crowdBanks";
 import { contactTake, effects, PitchSounds, type Impact, type WhistleCall } from "./pitchSounds";
 export type { CrowdMoment, PitchSfx } from "./matchTakes";
 
 export const matchSoundTakes = { ...reactions, ...effects };
 
-type Clip = Exclude<Bank, "stadium"> | StemKey | Section | "boots" | "murmur";
+type Clip = Exclude<Bank, "stadium"> | StemKey | Section | "support" | "boots" | "murmur";
 const STEM_BASE: Record<Clip, string> = {
+  support: "/audio/match/support",
   sideline: "/audio/match/sideline",
   local: "/audio/match/local",
   stand: "/audio/match/stand",
@@ -141,28 +144,36 @@ const bigMoments: CrowdMoment[] = ["goal_home", "goal_away", "half_time", "full_
 const matchRotation = new TakeRotation();
 const previewRotation = new TakeRotation();
 
+interface Block {
+  style: SupporterStyle;
+  bed: GainNode;
+  cheers: GainNode;
+  nextWave: number;
+  waves: number;
+}
 export class Crowd {
   private c = audio();
   private out = this.c.createGain();
-  private bed = this.c.createGain();
-  private cheers = this.c.createGain();
+  private customBed = this.c.createGain();
   private limiter = this.c.createDynamicsCompressor();
-  private pitch = new PitchSounds(this.c, this.out);
+  private room: StadiumAcoustics;
+  private pitch: PitchSounds;
+  private ear: Listener;
+  private length: number;
+  private width: number;
   private cfg = loadMatchSoundConfig();
   private sources = new Set<AudioBufferSourceNode>();
   private last = new Map<string, number>();
   private loop?: AudioBufferSourceNode;
-  private beds: { bank: Bank; buffer: AudioBuffer; next: number; extra?: boolean }[] = [];
-  private nextSwell = this.c.currentTime + 1.2;
-  private waves = 0;
+  private beds: { side: End; bank: Bank; buffer: AudioBuffer; next: number; extra?: boolean }[] = [];
+  private blocks: Block[];
+  private support: ReturnType<typeof supportLevels>;
+  private moods: [Mood, Mood] = [freshMood(), freshMood()];
   private pressure = 0;
   private scoreDiff = 0;
-  private ends: [SupporterStyle, SupporterStyle];
-  private support: ReturnType<typeof supportLevels>;
-  private tension = 0;
-  private cauldron = 0;
+  private minute = 0;
   private duckUntil = 0;
-  private duckLevel = 0;
+  private generation = 0;
   private hushed = false;
   private stopped = false;
   private timer?: number;
@@ -174,9 +185,23 @@ export class Crowd {
     private preview?: { id: SoundOccasion; index: number },
     private rotation = preview ? previewRotation : matchRotation,
   ) {
-    live.add(this);
-    this.ends = [styleFor(stadium.nations?.[0]), styleFor(stadium.nations?.[1])];
+    this.length = stadium.pitchLength ?? 105;
+    this.width = stadium.pitchWidth ?? 68;
+    this.ear = touchline(this.length, this.width);
+    this.room = new StadiumAcoustics(this.c, this.out, stadium);
+    this.pitch = new PitchSounds(this.c, this.room.pitch);
+    this.room.listen(this.ear, this.length, this.width);
     this.support = supportLevels(stadium);
+    this.blocks = sides.map((side) => {
+      const style = clubStyle(styleFor(stadium.nations?.[side]), stadium.clubs?.[side]);
+      const bed = this.c.createGain(),
+        cheers = this.c.createGain();
+      bed.gain.value = 0;
+      bed.connect(this.room.ends[side].input);
+      cheers.connect(this.room.ends[side].input);
+      return { style, bed, cheers, nextWave: this.c.currentTime + (side && this.support.levels[0] ? 6.4 : 1.2), waves: 0 };
+    });
+    live.add(this);
     this.atmosphere = Math.min(1.4, Math.max(0.85, atmosphere));
     // Keep headroom for a shot, net ripple and two stands cheering together.
     this.limiter.threshold.value = -11;
@@ -184,28 +209,53 @@ export class Crowd {
     this.limiter.ratio.value = 8;
     this.limiter.attack.value = 0.001;
     this.limiter.release.value = 0.19;
-    this.cheers.connect(this.out);
-    this.bed.connect(this.out).connect(this.limiter).connect(this.c.destination);
+    this.customBed.connect(this.room.crowd);
+    this.out.connect(this.limiter).connect(this.c.destination);
     this.out.gain.value = volume * this.cfg.mix.masterGain;
     if (preview) return;
-
-    this.bed.gain.value = 0;
+    this.customBed.gain.value = 0;
     window.addEventListener("fsw-match-sound-changed", this.sync);
     void loadStem(this.c, "boots");
     // Include the visiting block even if it belongs to a different library.
-    const groups = [this.support.ground, ...this.support.ends];
+    if (this.support.crowd) void loadStem(this.c, "support");
     for (const key of Object.keys(STEM_BASE) as Clip[]) {
-      if (key === "boots") continue;
+      if (key === "boots" || key === "support") continue;
       const bank = key === "local" || key === "stand" || key === "sideline" ? key : "stadium";
-      if (!groups.some((g) => g.banks[bank])) continue;
-      if ((key === "bateria" || key === "curva") && !this.ends.some((end) => end.lead === key || end.answer === key)) continue;
+      if (!this.support.ends.some((g) => g.banks[bank])) continue;
+      if ((key === "bateria" || key === "curva") && !this.blocks.some(({ style }) => style.lead === key || style.answer === key)) continue;
       void loadStem(this.c, key);
     }
     void this.startBed();
+    let lastBed = this.c.currentTime;
     this.timer = window.setInterval(() => {
-      this.tension *= 0.91;
+      if (this.ear.angle !== "flat") this.room.listen(this.ear, this.length, this.width);
+      const now = this.c.currentTime;
+      if (now - lastBed < 0.25) return;
+      for (const side of sides) evolve(this.moods[side], now - lastBed, side ? -this.pressure : this.pressure);
+      lastBed = now;
       this.updateBed();
-    }, 350);
+    }, 100);
+  }
+
+  setListener(ear?: Listener) {
+    this.ear = ear ?? touchline(this.length, this.width);
+    this.room.listen(this.ear, this.length, this.width);
+  }
+
+  seek() {
+    this.generation++;
+    this.pitch.reset();
+    this.last.clear();
+    this.pressure = this.duckUntil = 0;
+    this.moods = [freshMood(), freshMood()];
+    for (const src of this.sources) if (src !== this.loop) src.stop();
+    for (const bed of this.beds) bed.next = 0;
+    for (const side of sides) {
+      const block = this.blocks[side];
+      block.nextWave = this.c.currentTime + 1.2 + side * 5;
+      block.cheers.gain.cancelScheduledValues(this.c.currentTime);
+      block.cheers.gain.setValueAtTime(1, this.c.currentTime);
+    }
   }
 
   private sync = () => {
@@ -215,10 +265,13 @@ export class Crowd {
     const slot = getSlotConfig(this.cfg, "ambient");
     if (slot.customName !== prev.customName || slot.pitch !== prev.pitch) {
       this.beds = [];
-      this.bed.disconnect();
-      this.bed = this.c.createGain();
-      this.bed.gain.value = 0;
-      this.bed.connect(this.out);
+      for (const side of sides) {
+        const block = this.blocks[side];
+        block.bed.disconnect();
+        block.bed = this.c.createGain();
+        block.bed.gain.value = 0;
+        block.bed.connect(this.room.ends[side].input);
+      }
       if (this.loop) this.loop.stop();
       this.loop = undefined;
       void this.startBed();
@@ -228,26 +281,27 @@ export class Crowd {
 
   private async startBed() {
     if (!this.support.crowd) return;
-    const dest = this.bed;
+    const version = this.blocks[0].bed;
     const slot = getSlotConfig(this.cfg, "ambient");
     const clip = slot.customName && (await loadCustomBuffer(this.c, "ambient"));
-    if (this.stopped || dest !== this.bed) return;
+    if (this.stopped || version !== this.blocks[0].bed) return;
     if (clip) {
       this.loop = this.source(clip, slot.pitch);
       this.loop.loop = true;
-      this.loop.connect(dest);
+      this.loop.connect(this.customBed);
       this.loop.start();
     } else {
-      const { banks: weights, density } = this.support.ground;
-      for (const bank of banks) {
-        if (!weights[bank] || bank === "sideline") continue;
-        const buffer = bank === "stadium"
-          ? (await loadStem(this.c, "murmur")) ?? (await loadStem(this.c, "ambient"))
-          : await loadStem(this.c, bank);
-        if (this.stopped || dest !== this.bed) return;
-        if (buffer) this.beds.push({ bank, buffer, next: 0 });
-        if (buffer && (density || (bank === "local" && this.support.ground.gap > 0))) {
-          this.beds.push({ bank, buffer, next: this.c.currentTime + 0.85, extra: true });
+      for (const side of sides) {
+        const group = this.support.ends[side];
+        for (const bank of banks) {
+          if (!group.banks[bank] || bank === "sideline") continue;
+          const buffer =
+            bank === "stadium" ? ((await loadStem(this.c, "murmur")) ?? (await loadStem(this.c, "ambient"))) : await loadStem(this.c, bank);
+          if (this.stopped || version !== this.blocks[0].bed) return;
+          if (!buffer) continue;
+          this.beds.push({ side, bank, buffer, next: 0 });
+          if (group.density || (bank === "local" && group.gap > 0))
+            this.beds.push({ side, bank, buffer, next: this.c.currentTime + 0.85, extra: true });
         }
       }
     }
@@ -257,16 +311,42 @@ export class Crowd {
   private updateBed() {
     const now = this.c.currentTime;
     const slot = getSlotConfig(this.cfg, "ambient");
-    const level = now < this.duckUntil ? this.duckLevel
-      : 0.36 + this.tension * 0.28 + this.cauldron + Math.abs(this.pressure) * 0.21;
-    const gain = slot.muted ? 0 : this.cfg.mix.ambientGain * slot.volume * this.atmosphere * this.support.crowd;
-    this.bed.gain.setTargetAtTime(gain * level, now, now < this.duckUntil || !gain ? 0.11 : 0.43);
+    const duck = now < this.duckUntil;
+    const gain = slot.muted
+      ? 0
+      : this.cfg.mix.ambientGain * slot.volume * this.atmosphere * this.support.crowd * (duck ? (1 - this.cfg.mix.ducking) ** 1.5 : 1);
+    const { away, levels, ends } = this.support;
+    let customGain = 0;
+    for (const side of sides) {
+      if (!levels[side]) continue;
+      const block = this.blocks[side],
+        group = ends[side],
+        mood = this.moods[side];
+      const energy = endEnergy(mood, this.minute, side ? -this.scoreDiff : this.scoreDiff);
+      customGain += energy.bed * (side ? away : 1 - away);
+      block.bed.gain.setTargetAtTime(gain * energy.bed * levels[side], now, duck || !gain || mood.shock > 0.7 ? 0.1 : 0.42);
+      if (!gain || !this.volume || this.loop || this.hushed || duck || now < block.nextWave || mood.shock > 0.3) continue;
+      const { style, bed } = block;
+      const first = block.waves++ === 0;
+      block.nextWave =
+        now + Math.max(7, (style.interval * energy.interval * group.interval * (0.82 + Math.random() * 0.42)) / this.atmosphere);
+      const level = this.cfg.mix.supporterGain;
+      if (!level) continue;
+      if (!first && Math.random() < energy.dissent * style.dissent * 0.55) {
+        this.reply(side, "boo", 0.62, slot.pitch, bed, 0);
+        continue;
+      }
+      const wave = !first && style.answer !== "protest" && Math.random() < 0.42 ? style.answer : style.lead;
+      this.smallResponse(group, wave === "ovation" ? "clap" : "appeal", level * 0.72, slot.pitch, bed);
+      this.section(wave, side, 0.94, slot.pitch, bed, first ? 6.8 : 4.2 + Math.random() * 3.5);
+      if (first || Math.random() < 0.46) this.claps(style, group, level * 0.66, slot.pitch, bed, 0.4);
+      if (first && style.answer !== "protest") this.section(style.answer, side, 0.54, slot.pitch, bed, 3.4, style.replyDelay / slot.pitch);
+    }
+    this.customBed.gain.setTargetAtTime(gain * customGain, now, duck || !gain ? 0.11 : 0.43);
     if (!gain || !this.volume || this.loop) return;
-    const { ground, away, levels, ends } = this.support;
     for (const bed of this.beds) {
       if (now + 1 < bed.next) continue;
-      // Short, separated conversations at local games. Continuous crossfades
-      // in bigger stands, with a second offset set of voices at large gates.
+      const ground = ends[bed.side];
       const gap = bed.extra ? 0 : ground.gap;
       const length = 5.8 - gap * 0.8 + Math.random() * 2;
       const end = bed.bank === "stadium" ? 15.3 : 18;
@@ -278,47 +358,81 @@ export class Crowd {
       // Keep a quiet floor under the groups of voices at a local game.
       const extraLevel = bed.bank === "local" ? ground.gap * 0.095 : ground.density * 0.58;
       const volume = ground.banks[bed.bank] * (bed.extra ? extraLevel : 1);
-      const pan = bed.extra ? 0.38 : (Math.random() - 0.5) * (0.36 + gap * 0.18);
-      const buffer = bed.bank === "stadium" && (bed.extra || Math.random() < 0.21)
-        ? decodedCache.get("ambient") ?? bed.buffer : bed.buffer;
-      this.cut(buffer, this.bed, start, offset, length, rate, volume, pan, 0.65, 0.97);
+      const pan = (Math.random() - 0.5) * 0.6;
+      const buffer =
+        bed.bank === "stadium" && (bed.extra || Math.random() < 0.21) ? (decodedCache.get("ambient") ?? bed.buffer) : bed.buffer;
+      this.cut(buffer, this.blocks[bed.side].bed, start, offset, length, rate, volume, pan, 0.65, 0.97);
       bed.next = start + length / rate + gap * (0.45 + Math.random()) - 0.85;
-    }
-    if (this.hushed || now < this.duckUntil || now < this.nextSwell) return;
-    const visiting = this.waves === 1 || (this.waves > 1 && Math.random() < 0.16 + away * 0.68 - this.pressure * 0.13);
-    const side: End = away === 1 || (away > 0 && visiting) ? 1 : 0;
-    const style = this.ends[side];
-    const first = this.waves++ < 2;
-    this.nextSwell = now + (first ? 8 : style.interval * (0.8 + Math.random() * 0.55) / this.atmosphere) * ground.interval;
-    const reply = this.waves === 2 && this.ends[0].lead === style.lead;
-    const wave = reply || (!first && Math.random() < 0.45) ? style.answer : style.lead;
-    const block = ends[side];
-    const blockGain = levels[side] * this.cfg.mix.supporterGain;
-    this.smallResponse(block, wave === "ovation" ? "clap" : "appeal", blockGain * 0.75, slot.pitch, this.bed, side);
-    if (!block.banks.stadium) return;
-    if (!first && Math.random() < 0.24) {
-      this.arrange("ambient", this.pick("ambient"), levels[side] * block.banks.stadium, slot.pitch, this.bed);
-    } else {
-      this.section(wave, side, levels[side] * 0.94, slot.pitch, this.bed, first ? 7.5 : 5 + Math.random() * 4);
-      if (first && !reply && style.answer !== "protest") {
-        this.section(style.answer, side, levels[side] * 0.44, slot.pitch, this.bed, 3.4, 3.85 / slot.pitch);
-      }
     }
   }
 
-  private smallResponse(group: Population, response: Response, gain: number, pitch: number, dest: AudioNode, side?: End, delay = 0) {
+  private whenLoaded(key: Clip, play: (buffer: AudioBuffer) => void) {
+    const buffer = decodedCache.get(key);
+    if (buffer) return play(buffer);
+    const version = this.generation;
+    void loadStem(this.c, key).then((buf) => {
+      if (buf && !this.stopped && version === this.generation) play(buf);
+    });
+  }
+
+  private supporterCut(key: SupporterCut, gain: number, pitch: number, dest: AudioNode, delay: number) {
+    if (!gain) return;
+    const [offset, width, count] = supporterCuts[key];
+    const take = count > 1 ? this.rotation.next(key, count) : 0;
+    this.whenLoaded("support", (buf) => {
+      const rate = pitch * (0.95 + Math.random() * 0.1);
+      this.cut(
+        buf,
+        dest,
+        this.c.currentTime + delay,
+        offset + take * width,
+        width - 0.035,
+        rate,
+        gain,
+        (Math.random() - 0.5) * 0.64,
+        count > 1 ? 0.003 : 0.05,
+        count > 1 ? 0.08 : 0.3,
+      );
+    });
+  }
+
+  private claps(style: SupporterStyle, group: Population, gain: number, pitch: number, dest: AudioNode, delay: number) {
+    const { local, stand, stadium } = group.banks;
+    // A few individuals cannot sustain coordinated applause.
+    if (!local && !stand && !stadium) return;
+    style.claps.forEach((time, i) => {
+      const start = delay + time / pitch + Math.random() * 0.04;
+      const level = gain * (i === 0 || i === style.claps.length - 1 ? 1 : 0.74);
+      this.supporterCut("closeClap", local * level, pitch, dest, start);
+      this.supporterCut("groupClap", Math.hypot(stand, stadium) * level, pitch, dest, start);
+      if (stadium) this.supporterCut("groupClap", stadium * level * 0.64, pitch * 0.94, dest, start + 0.03 + Math.random() * 0.05);
+    });
+  }
+
+  private smallResponse(group: Population, response: Response, gain: number, pitch: number, dest: AudioNode, delay = 0) {
     for (const bank of banks) {
       if (bank === "stadium" || !group.banks[bank] || !gain) continue;
-      const { offset, length } = bankCut(bank, response, this.rotation.next(bank + response, 2));
-      const play = (buf: AudioBuffer | null) => {
-        if (!buf || this.stopped) return;
-        const pan = (side == null ? 0 : side ? 0.48 : -0.34) + (Math.random() - 0.5) * 0.46;
+      const variant =
+        bank === "local" && response === "cheer"
+          ? "localGoal"
+          : bank === "stand" && response === "clap"
+            ? "applause"
+            : bank === "stand" && response === "gasp"
+              ? "standGasps"
+              : bank === "local" && response === "gasp"
+                ? "fewGasps"
+                : undefined;
+      const take = this.rotation.next(bank + response, variant ? 3 : 2);
+      const level = gain * group.banks[bank];
+      if (variant && take === 2) {
+        this.supporterCut(variant, level, pitch, dest, delay);
+        continue;
+      }
+      const { offset, length } = bankCut(bank, response, take);
+      this.whenLoaded(bank, (buf) => {
         const rate = pitch * (0.96 + Math.random() * 0.08);
-        this.cut(buf, dest, this.c.currentTime + delay, offset, length, rate, gain * group.banks[bank], pan, 0.04);
-      };
-      const buffer = decodedCache.get(bank);
-      if (buffer) play(buffer);
-      else void loadStem(this.c, bank).then(play);
+        this.cut(buf, dest, this.c.currentTime + delay, offset, length, rate, level, (Math.random() - 0.5) * 0.46, 0.04);
+      });
     }
   }
 
@@ -326,17 +440,48 @@ export class Crowd {
     const weight = this.preview ? 1 : this.support.ends[side].banks.stadium;
     const level = weight * gain * this.cfg.mix.supporterGain * sections[key].level;
     if (!level || this.stopped) return;
-    const play = (buf: AudioBuffer | null) => {
-      if (!buf || this.stopped) return;
+    this.whenLoaded(key, (buf) => {
       const source = sections[key];
       const rate = pitch * (this.preview ? 1 : 0.965 + Math.random() * 0.07);
       const offset = source.offset + (this.preview ? 0 : Math.random() * Math.max(0, source.length - length));
-      this.cut(buf, dest, this.c.currentTime + delay, offset, length, rate, level, side ? 0.55 : -0.37,
-        length > 4 ? 0.68 : 0.16, length > 4 ? 1.2 : 0.52);
-    };
-    const buf = decodedCache.get(key);
-    if (buf) play(buf);
-    else void loadStem(this.c, key).then(play);
+      this.cut(
+        buf,
+        dest,
+        this.c.currentTime + delay,
+        offset,
+        length,
+        rate,
+        level,
+        (Math.random() - 0.5) * 0.34,
+        length > 4 ? 0.68 : 0.16,
+        length > 4 ? 1.2 : 0.52,
+      );
+    });
+  }
+
+  private reply(side: End, response: Reply, gain: number, pitch: number, dest: AudioNode, delay: number) {
+    const style = this.blocks[side].style,
+      group = this.support.ends[side];
+    const level = this.cfg.mix.supporterGain * gain;
+    if (!level) return;
+    if (response === "boo") {
+      const { sideline, local, stand, stadium } = group.banks;
+      const boos = level * style.dissent;
+      if (sideline)
+        this.smallResponse({ ...group, banks: { sideline, local: 0, stand: 0, stadium: 0 } }, "appeal", boos, pitch, dest, delay);
+      this.supporterCut("fewBoos", local * boos, pitch, dest, delay);
+      this.supporterCut("localBoos", stand * boos, pitch, dest, delay);
+      this.supporterCut("standBoos", stadium * boos * 0.74, pitch, dest, delay);
+      this.section("protest", side, gain * style.dissent, pitch, dest, 2.8, delay + 0.15);
+    } else {
+      this.smallResponse(group, response, level, pitch, dest, delay);
+      if (response === "gasp") {
+        if (group.banks.stadium)
+          this.whenLoaded("groan", (buf) => {
+            this.cut(buf, dest, this.c.currentTime + delay, 1.36 + Math.random() * 0.44, 2.2, pitch, group.banks.stadium * level, 0, 0.06);
+          });
+      } else this.section(response === "clap" ? "ovation" : style.lead, side, gain, pitch, dest, 3.5, delay);
+    }
   }
 
   auditionSection(style: SupporterStyle) {
@@ -344,15 +489,8 @@ export class Crowd {
     if (slot.muted) return;
     const gain = slot.volume * this.cfg.mix.ambientGain;
     this.section(style.lead, 0, gain, slot.pitch, this.out, 5.6);
-    this.section(style.answer, 1, gain * 0.78, slot.pitch, this.out, 4.1, 4.45 / slot.pitch);
-  }
-
-  private duck(seconds: number, deep = false) {
-    if (!this.cfg.mix.ducking) return;
-    this.duckUntil = this.c.currentTime + seconds;
-    const normal = 0.36 + this.tension * 0.28 + this.cauldron;
-    this.duckLevel = normal * (1 - this.cfg.mix.ducking) ** (deep ? 2 : 1.5);
-    if (!this.preview) this.updateBed();
+    this.claps(style, this.support.ground, gain * this.cfg.mix.supporterGain * 0.65, slot.pitch, this.out, 0.4);
+    this.section(style.answer, 1, gain * 0.78, slot.pitch, this.out, 4.1, style.replyDelay / slot.pitch);
   }
 
   setVolume(v: number) {
@@ -368,7 +506,7 @@ export class Crowd {
 
   setMatchContext(minute: number, scoreDiff: number) {
     this.scoreDiff = scoreDiff;
-    this.cauldron = Math.abs(scoreDiff) > 1 ? 0 : minute >= 75 ? 0.14 : minute >= 60 ? 0.06 : 0;
+    this.minute = minute;
   }
 
   setPressure(pressure: number) {
@@ -423,16 +561,17 @@ export class Crowd {
   }
 
   private arrange(id: CrowdMoment | "ambient", index: number, gain: number, pitch: number, dest: AudioNode = this.out, side?: End) {
+    const version = this.generation;
     const layers = reactions[id][index].layers;
     const play = () => {
-      if (this.stopped) return;
+      if (this.stopped || version !== this.generation) return;
       const now = this.c.currentTime;
       for (const l of layers) {
         const buf = decodedCache.get(l.stem);
         if (!buf) continue;
         const rate = pitch * l.rate * (this.preview ? 1 : 0.98 + Math.random() * 0.04);
         const off = l.offset + (this.preview ? 0 : Math.random() * 0.045);
-        const pan = side === undefined ? l.pan : (side ? 0.47 : -0.29) + l.pan * 0.48;
+        const pan = side === undefined ? l.pan : l.pan * 0.34;
         this.cut(buf, dest, now + l.delay, off, l.length, rate, gain * l.gain, pan, l.attack);
       }
     };
@@ -441,186 +580,152 @@ export class Crowd {
   }
 
   /** Only audible, accepted events advance a shuffle. Uploads replace the whole cue. */
-  private cue(id: SoundOccasion, play: (gain: number, pitch: number) => void, minimum = 0, impact?: Impact, customWeight = 1) {
+  private cue(id: SoundOccasion, play: (gain: number, pitch: number) => void, minimum = 0, impact?: Impact, customSide?: End) {
     if (this.stopped || !this.volume || !this.cfg.mix.masterGain) return;
     const slot = getSlotConfig(this.cfg, id);
     const mix = this.cfg.mix;
     const gain = slot.volume * (id === "ambient" ? mix.ambientGain : id.startsWith("sfx_") ? mix.sfxGain : 1);
     if (slot.muted || !gain) return;
     const now = this.c.currentTime;
-    const key = impact?.strike === "touch" && !slot.cooldownMs ? "touch" : id === "chance_away" ? "chance_home" : id;
+    const key = impact?.strike === "touch" && !slot.cooldownMs ? "touch" : id;
     const gap = Math.max(slot.cooldownMs / 1000, spacing[id] ?? 0, minimum);
     if (now - (this.last.get(key) ?? -Infinity) < gap) return;
     this.last.set(key, now);
     const builtIn = () => play(gain, slot.pitch);
     if (!slot.customName) return builtIn();
+    const version = this.generation;
     void loadCustomBuffer(this.c, id).then((buf) => {
-      if (this.stopped) return;
+      if (this.stopped || version !== this.generation) return;
       if (!buf) return builtIn();
+      const customWeight = customSide === undefined ? 1 : this.support.levels[customSide];
       const scale = id in reactions && id !== "ambient" ? mix.reactivity * this.support.crowd * customWeight : 1;
-      const dest = impact ? this.pitch.at(impact) : this.out;
-      this.cut(buf, dest, this.c.currentTime, 0, buf.duration, slot.pitch * (impact?.pitch ?? 1),
-        gain * (impact?.gain ?? 1) * scale * 0.85, 0, 0.003, 0.05);
+      const dest = impact ? this.pitch.at(impact) : customSide === undefined ? this.room.crowd : this.blocks[customSide].cheers;
+      this.cut(
+        buf,
+        dest,
+        this.c.currentTime,
+        0,
+        buf.duration,
+        slot.pitch * (impact?.pitch ?? 1),
+        gain * (impact?.gain ?? 1) * scale * 0.85,
+        0,
+        0.003,
+        0.05,
+      );
     });
   }
 
   sfx(kind: PitchSfx, impact: Impact = {}) {
     const id = `sfx_${kind}` as const;
-    this.cue(id, (gain, pitch) => {
-      gain *= impact.gain ?? 1;
-      pitch *= impact.pitch ?? 1;
-      const take = contactTake(kind, impact, this.rotation, this.preview?.id === id ? this.preview.index : undefined);
-      const play = (buffer: AudioBuffer | null) => {
-        if (!buffer || this.stopped) return;
-        const rate = pitch * (this.preview ? 1 : 0.982 + Math.random() * 0.036);
-        this.cut(buffer, this.pitch.at(impact), this.c.currentTime, take.offset, take.length, rate, gain * 0.86, 0, 0.001, 0.04);
-      };
-      const buffer = decodedCache.get("boots");
-      if (buffer) play(buffer);
-      else void loadStem(this.c, "boots").then(play);
-    }, impact.strike === "touch" ? 0.23 : 0, impact);
+    this.cue(
+      id,
+      (gain, pitch) => {
+        gain *= impact.gain ?? 1;
+        pitch *= impact.pitch ?? 1;
+        const take = contactTake(kind, impact, this.rotation, this.preview?.id === id ? this.preview.index : undefined);
+        this.whenLoaded("boots", (buffer) => {
+          const rate = pitch * (this.preview ? 1 : 0.982 + Math.random() * 0.036);
+          this.cut(buffer, this.pitch.at(impact), this.c.currentTime, take.offset, take.length, rate, gain * 0.86, 0, 0.001, 0.04);
+        });
+      },
+      impact.strike === "touch" ? 0.23 : 0,
+      impact,
+    );
   }
 
   whistle(call: WhistleCall, impact: Impact = {}) {
     // A foul and the resulting card often arrive in the same batch.
     const gap = call === "full_time" || call === "half_time" ? 0 : 0.95;
-    this.cue("sfx_whistle", (gain, pitch) => this.pitch.whistle(call, this.pick("sfx_whistle"), gain, pitch, this.pitch.at(impact)), gap, impact);
+    this.cue(
+      "sfx_whistle",
+      (gain, pitch) => this.pitch.whistle(call, this.pick("sfx_whistle"), gain, pitch, this.pitch.at(impact)),
+      gap,
+      impact,
+    );
+  }
+
+  private review(event: CrowdMoment) {
+    const now = this.c.currentTime;
+    if (event === "injury" || event === "var_check") this.duckUntil = now + (event === "injury" ? 2.2 : 3.4);
+    if (event !== "var_check" && event !== "var_boo" && event !== "var_roar") return;
+    if (event !== "var_check") this.duckUntil = 0;
+    for (const side of sides) {
+      const block = this.blocks[side],
+        old = block.cheers;
+      old.gain.cancelScheduledValues(now);
+      if (event === "var_check") {
+        old.gain.setTargetAtTime(1 - this.cfg.mix.ducking, now + 0.28, 0.16);
+        old.gain.setTargetAtTime(1, now + 3.4, 0.18);
+      } else {
+        // A verdict must never bring the first celebration back up.
+        old.gain.setTargetAtTime(0, now, 0.04);
+        block.cheers = this.c.createGain();
+        block.cheers.connect(this.room.ends[side].input);
+      }
+    }
   }
 
   moment(m: CrowdMoment, fast = false, team?: End, strength = 1) {
     if (fast && !bigMoments.includes(m)) return;
-    const specific = m.endsWith("_home") || m.endsWith("_away");
-    const side = team ?? (specific ? (m.endsWith("_away") ? 1 : 0) : undefined);
-    // The away penalty cue is the home crowd's protest.
-    const reacting = m === "penalty_away" ? 0 : side;
-    const weight = this.preview || reacting === undefined ? 1 : this.support.levels[reacting];
-    this.cue(m, (gain, pitch) => {
-      switch (m) {
-        case "goal_home":
-        case "goal_away":
-          if (this.preview) this.sfx("net");
-          this.tension = m === "goal_home" ? 1 : 0.25;
-          if (m === "goal_away") this.duck(3, true);
-          break;
-        case "penalty_home":
-        case "penalty_away":
-          this.whistle("penalty");
-          this.tension = m === "penalty_home" ? 0.92 : 0.88;
-          if (m === "penalty_away") this.duck(2.4);
-          break;
-        case "woodwork":
-          if (this.preview) this.sfx("post");
-          this.tension += 0.65;
-          break;
-        case "injury":
-          this.tension *= 0.45;
-          this.duck(2.2);
-          break;
-        case "var_check": {
-          this.tension = 0.72;
-          this.duck(3.4);
-          // Let the initial goal reaction through, then quiet it during the
-          // review. The on-field whistle and the review cue stay audible.
-          const now = this.c.currentTime;
-          this.cheers.gain.cancelScheduledValues(now);
-          this.cheers.gain.setTargetAtTime(1 - this.cfg.mix.ducking, now + 0.28, 0.16);
-          this.cheers.gain.setTargetAtTime(1, now + 3.4, 0.18);
-          break;
+    const goal = m === "goal_home" || m === "goal_away";
+    this.cue(
+      m,
+      (gain, pitch) => {
+        const level = gain * this.atmosphere * this.support.crowd * this.cfg.mix.reactivity * strength;
+        if (this.preview) {
+          if (m === "penalty_home" || m === "penalty_away") this.whistle("penalty");
+          if (m === "half_time" || m === "full_time") this.whistle(m);
+          if (m === "red" || m === "card") this.whistle("booking");
+          if (goal) this.sfx("net");
+          if (m === "woodwork") this.sfx("post");
+          if (m === "kickoff") this.whistle("restart");
+          this.arrange(m, this.pick(m), level, pitch);
+          return;
         }
-        case "var_roar":
-        case "var_boo":
-          this.duckUntil = 0;
-          this.cheers.gain.cancelScheduledValues(this.c.currentTime);
-          this.cheers.gain.setTargetAtTime(1, this.c.currentTime, 0.12);
-          this.tension = m === "var_roar" ? 1 : 0.85;
-          break;
-        case "half_time":
-        case "full_time":
-          this.whistle(m);
-          break;
-        case "red":
-          this.whistle("booking");
-          this.tension += 0.55;
-          break;
-        case "card":
-          if (this.preview) this.whistle("booking");
-          break;
-        case "kickoff":
-          // In a match the restart note is timed to the ball being played.
-          if (this.preview) this.whistle("restart");
-          break;
-        case "miss":
-        case "rescue":
-        case "chance_home":
-          this.tension += 0.55;
-          break;
-        case "chance_away":
-          this.tension += 0.35;
-          break;
-        case "set_piece_away":
-        case "set_piece_home":
-          this.tension += 0.34;
-          break;
-        case "steal_away":
-        case "steal_home":
-          this.tension += 0.25;
-          break;
-        case "decision_against_away":
-        case "decision_against_home":
-          this.tension += 0.38;
-          break;
-      }
-      this.tension = Math.min(1, this.tension);
-      const level = gain * this.atmosphere * this.support.crowd * this.cfg.mix.reactivity * strength;
-      if (!level) return;
-      const group = this.preview || reacting === undefined ? this.support.ground : this.support.ends[reacting];
-      const goal = m === "goal_home" || m === "goal_away";
-      // Score is the displayed score after this event. A late equaliser or
-      // go-ahead goal gets a bigger release than another goal in a rout.
-      const decisive = goal && (this.scoreDiff === 0 || this.scoreDiff === (side === 1 ? -1 : 1));
-      const intensity = decisive ? 1 + this.cauldron : goal && Math.abs(this.scoreDiff) >= 3 ? 0.84 : 1;
-      const dest = m === "var_check" ? this.out : this.cheers;
-      const volume = level * weight * intensity;
-      const stadium = this.preview ? 1 : group.banks.stadium;
-      if (volume && stadium) this.arrange(m, this.pick(m), volume * stadium, pitch, dest, specific ? undefined : side);
-      if (!this.preview) {
-        const [main, scale, tail] = responses[m];
-        this.smallResponse(group, main, volume * scale, pitch, dest, reacting);
-        if (tail && !fast) this.smallResponse(group, tail, volume * 0.46, pitch, dest, reacting, goal ? 1.1 : 0.45);
-        if (!fast) this.respond(m, side, level, pitch);
-      }
-    }, 0, undefined, weight);
-  }
-
-  private respond(m: CrowdMoment, side: End | undefined, level: number, pitch: number) {
-    const end = (team: End, key: Section, gain: number, length: number, delay: number) =>
-      this.section(key, team, level * this.support.levels[team] * gain, pitch, this.cheers, length, delay);
-    if (m === "full_time" && this.scoreDiff !== 0) {
-      const winner = this.scoreDiff > 0 ? 0 : 1;
-      end(winner, this.ends[winner].lead, 0.65, 4.5, 0.32);
-    } else if (m === "var_boo" || m === "var_roar") {
-      const winner = m === "var_roar" ? 0 : 1;
-      end(winner, this.ends[winner].lead, 0.52, 3.1, 0.32);
-    } else if (side !== undefined) {
-      const style = this.ends[side];
-      const opposite = side ? 0 : 1;
-      if (m === "goal_home" || m === "goal_away") {
-        this.nextSwell = this.c.currentTime + 7;
-        end(side, style.lead, 0.75 + this.cauldron, 5.9, 0.64);
-        if (side) end(0, "protest", 0.22, 1.9, 0.12);
-      } else if (m === "card" || m === "red" || m.startsWith("decision_")) {
-        end(side, "protest", m === "red" ? 0.64 : 0.34, 2.25, 0.18);
-        if (m === "red") end(opposite, "ovation", 0.58, 3.3, 0.36);
-      } else if (m === "save" || m === "rescue" || m === "woodwork" || m === "miss") {
-        const relieved = m === "save" || m === "rescue" ? side : opposite;
-        end(relieved, "ovation", m === "rescue" ? 0.55 : 0.36, 2.6, 0.48);
-      } else if (m.startsWith("set_piece_") || m.startsWith("penalty_")) {
-        end(side, style.lead, 0.49, 3.6, 0.12);
-        if (m.startsWith("penalty_") || this.ends[opposite].answer === "protest") {
-          end(opposite, "protest", 0.35, 2.7, 0.27);
+        if (!level) return;
+        const reaction = react(this.moods, m, team, this.minute, this.scoreDiff);
+        this.review(m);
+        // Away penalty takes are the home protest. The winners have their own cheer.
+        const primary = m === "penalty_away" ? "penalty_home" : m;
+        const [main, scale, tail] = responses[primary];
+        for (const side of sides) {
+          const group = this.support.ends[side],
+            block = this.blocks[side];
+          const volume = level * this.support.levels[side];
+          if (!volume) continue;
+          if (goal) block.nextWave = Math.max(block.nextWave, this.c.currentTime + 7);
+          const dest = m === "var_check" ? this.room.ends[side].input : block.cheers;
+          if (reaction.side === undefined || reaction.side === side) {
+            const amount = volume * reaction.intensity;
+            if (group.banks.stadium) this.arrange(primary, this.pick(primary), amount * group.banks.stadium, pitch, dest, side);
+            this.smallResponse(group, main, amount * scale, pitch, dest);
+            if (!fast) {
+              if (tail) this.smallResponse(group, tail, amount * 0.46, pitch, dest, goal ? 1.1 : 0.45);
+              if (goal || m === "var_roar") {
+                this.section(block.style.lead, side, amount * 0.72, pitch, dest, 5.6, 0.68);
+                this.claps(block.style, group, amount * this.cfg.mix.supporterGain * 0.53, pitch, dest, 1.25);
+              } else if (m === "red" || m === "card" || m.startsWith("decision_") || m === "var_boo") {
+                this.reply(side, "boo", amount * (m === "red" ? 0.64 : 0.36), pitch, dest, 0.2);
+              } else if (m.startsWith("set_piece_") || m.startsWith("penalty_")) {
+                this.section(block.style.lead, side, amount * 0.5, pitch, dest, 3.2, 0.25);
+              }
+            }
+          }
+          if (m === "penalty_away" && side === 0 && group.banks.stadium)
+            this.arrange(m, this.pick(m), volume * group.banks.stadium * 0.7, pitch, dest, side);
+          if (fast) continue;
+          for (const answer of reaction.answers) {
+            if (answer.side !== side) continue;
+            const replyGain = m === "penalty_away" ? 1 - group.banks.stadium * 0.58 : 1;
+            this.reply(side, answer.response, volume * answer.gain * replyGain, pitch, dest, answer.delay);
+          }
         }
-      }
-    }
+        this.updateBed();
+      },
+      0,
+      undefined,
+      this.preview ? undefined : m === "penalty_away" ? 0 : eventEnd(m, team),
+    );
   }
 
   audition(id: SoundOccasion, call: WhistleCall) {
@@ -657,6 +762,7 @@ export class Crowd {
       () => {
         for (const src of this.sources) src.stop();
         this.sources.clear();
+        this.room.dispose();
         this.out.disconnect();
         this.limiter.disconnect();
         if (!live.size && this.c.state === "running") void this.c.suspend();
@@ -692,28 +798,53 @@ export function previewSupporters(style: SupporterStyle) {
   stopTimer = window.setTimeout(stopMatchPreview, 9000 / getSlotConfig(loadMatchSoundConfig(), "ambient").pitch);
 }
 
-/** Compare the same action and seat occupancy with the live mixer. */
-export function previewAttendance(attendance: number, style: SupporterStyle) {
+/** Compare seats, grounds and supporter groups with the live mixer. */
+export function previewAttendance(
+  attendance: number,
+  style: SupporterStyle,
+  away = style,
+  coveredPct = 60,
+  ear: Listener = touchline(),
+  scorer: End = 0,
+) {
   stopMatchPreview();
-  const nation = style.countries[0];
-  const mix = new Crowd(0.7, { attendance, capacity: attendance * 1.25, nations: [nation, nation] }, 1, undefined, previewRotation);
+  const mix = new Crowd(
+    0.7,
+    {
+      attendance,
+      capacity: attendance ? attendance * 1.25 : 25000,
+      coveredPct,
+      nations: [style.countries[0], away.countries[0]],
+      clubs: [10, 23],
+    },
+    1,
+    undefined,
+    previewRotation,
+  );
   audition = mix;
+  mix.setListener(ear);
+  const point = (x: number, z: number) => locate(ear, scorer ? 105 - x : x, 0.3, z);
   const sequence: [number, () => void][] = [
-    [900, () => mix.sfx("kick", { distance: 10, pan: -0.45, strike: "pass", gain: 0.84 })],
-    [1300, () => mix.sfx("kick", { distance: 75, pan: 0.45, strike: "pass", gain: 0.84 })],
-    [1400, () => mix.sfx("kick", { distance: 42, pan: 0.5, strike: "drive", gain: 1.16 })],
-    [450, () => {
-      mix.sfx("net", { distance: 60, pan: 0.64 });
-      mix.moment("goal_home", false, 0);
-    }],
+    [900, () => mix.sfx("kick", { ...point(43, 65), strike: "pass", gain: 0.84 })],
+    [1300, () => mix.sfx("kick", { ...point(66, 4), strike: "pass", gain: 0.84 })],
+    [1400, () => mix.sfx("kick", { ...point(86, 41), strike: "drive", gain: 1.16 })],
+    [
+      450,
+      () => {
+        mix.sfx("net", point(105, 34));
+        mix.setMatchContext(86, scorer ? -1 : 1);
+        mix.moment(scorer ? "goal_away" : "goal_home", false, scorer);
+      },
+    ],
     [6800, stopMatchPreview],
   ];
   const next = () => {
     const step = sequence.shift();
-    if (step && audition === mix) stopTimer = window.setTimeout(() => {
-      step[1]();
-      next();
-    }, step[0]);
+    if (step && audition === mix)
+      stopTimer = window.setTimeout(() => {
+        step[1]();
+        next();
+      }, step[0]);
   };
   next();
 }

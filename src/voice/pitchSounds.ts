@@ -79,31 +79,19 @@ export function whistlePattern(call: WhistleCall, index: number) {
 // Only the referee whistle still uses generated breath and tones.
 const noiseCache = new WeakMap<BaseAudioContext, AudioBuffer>();
 export class PitchSounds {
-  readonly out: GainNode;
+  private out: GainNode;
   constructor(
     private c: BaseAudioContext,
-    destination: AudioNode,
+    private destination: AudioNode,
   ) {
     this.out = c.createGain();
     this.out.connect(destination);
-    // Two quiet early reflections from the stands give dry pitch sounds
-    // some distance. No feedback or repeated tail between whistle blasts.
-    const filter = c.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.value = 3400;
-    this.out.connect(filter);
-    for (const [seconds, gain, pan] of [
-      [0.032, 0.18, -0.52],
-      [0.058, 0.11, 0.62],
-    ]) {
-      const delay = c.createDelay(0.1),
-        reflection = c.createGain(),
-        side = c.createStereoPanner();
-      delay.delayTime.value = seconds;
-      reflection.gain.value = gain;
-      side.pan.value = pan;
-      filter.connect(delay).connect(reflection).connect(side).connect(destination);
-    }
+  }
+  /** Disconnect pending blasts and in-flight delays on seek. */
+  reset() {
+    this.out.disconnect();
+    this.out = this.c.createGain();
+    this.out.connect(this.destination);
   }
   private burst(t: number, hz: number, amp: number, duration: number, q = 1.2, dest: AudioNode = this.out) {
     const c = this.c;

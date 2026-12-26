@@ -22,8 +22,9 @@ function run(data: Partial<Parameters<typeof playMatchInterval>[1]>) {
       calls.push(kind);
       impacts.push(impact ?? {});
     },
-    whistle(call) {
-      calls.push(call);
+    whistle(call, impact) {
+      if (impact) impacts.push(impact);
+      calls.push("whistle/" + call);
     },
     moment(id, _fast, team) {
       calls.push(id + (team == null ? "" : "/" + team));
@@ -118,7 +119,7 @@ test("away set pieces, skills, calls and last-ditch defending reach the correct 
     note({ type: "goal_line_clearance", defender: 6 }),
     note({ type: "advantage", offender: 3, victim: 4 }),
   ];
-  assert.deepEqual(run({ notes }).calls, ["set_piece_away/1", "steal_away/1", "offside", "decision_against_away/1", "rescue/0"]);
+  assert.deepEqual(run({ notes }).calls, ["set_piece_away/1", "steal_away/1", "whistle/offside", "decision_against_away/1", "rescue/0"]);
   const t = track([{ frame: 5, slot: 15, kind: "control" }]);
   t.ball_state[5] = (16 << 3) + 4;
   assert.deepEqual(run({ track: t }).calls, ["steal_away/1"]);
@@ -131,15 +132,15 @@ test("normal play, fast-forward, rewinds and period boundaries", () => {
   assert.deepEqual(run({ events, notes, fast: true }).calls, []);
   assert.deepEqual(run({ events, notes, frame: 3 }).calls, []);
   assert.deepEqual(run({ events, notes, frame: 80 }).calls, []);
-  assert.deepEqual(run({ events: [event({ type: "full_time" }, 0, 6)], lastFrame: 5 }).calls, ["full_time"]);
+  assert.deepEqual(run({ events: [event({ type: "full_time" }, 0, 6)], lastFrame: 5 }).calls, ["whistle/full_time", "full_time"]);
   assert.deepEqual(run({ from: 0, frame: 0.5, events: [event({ type: "kickoff" }, 0, 0)] }).calls, ["kickoff"]);
 });
 
 test("a tactical foul, regular foul and resulting card share a single whistle", () => {
   const notes = [note({ type: "tactical_foul", offender: 4, victim: 7 }, 1), note({ type: "foul", offender: 4, victim: 7 }, 1)];
-  assert.deepEqual(run({ notes }).calls, ["foul", "decision_against_away/1"]);
+  assert.deepEqual(run({ notes }).calls, ["whistle/foul", "decision_against_away/1"]);
   const events = [event({ type: "yellow", player: 4 }, 1)];
-  assert.deepEqual(run({ events, notes }).calls, ["booking", "card/1"]);
+  assert.deepEqual(run({ events, notes }).calls, ["whistle/booking", "card/1"]);
 });
 
 test("same occupancy, different populations and travelling sections", () => {
@@ -213,4 +214,19 @@ test("recorded foot contacts use separate pools without duplicating throws, head
     impacts.map((i) => i.strike),
     ["touch", "touch", "pass", "drive", "drive", undefined],
   );
+});
+
+test("penalties and red cards keep an independent positioned whistle in both camera directions", () => {
+  const t = track([]);
+  t.frames.set([890, 360, 0], 5 * 47);
+  const notes = [note({ type: "penalty", taker: 12 }, 1)];
+  const live = run({ notes, track: t, fast: true });
+  assert.deepEqual(live.calls, ["whistle/penalty", "penalty_away/1"]);
+  const reverse = run({
+    track: t,
+    events: [event({ type: "red", player: 4 })],
+    listener: { x: 52.5, y: 15, z: -7, rightX: -1, rightZ: 0, angle: "reverseBroadcast" },
+  });
+  assert.deepEqual(reverse.calls, ["whistle/booking", "red/0"]);
+  assert.ok(live.impacts[0].pan! > 0 && reverse.impacts[0].pan! < 0);
 });
