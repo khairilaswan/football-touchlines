@@ -4,7 +4,7 @@ use fsw_core::career::bench::{staff_on_bench_for_club, staff_station};
 use fsw_core::career::duties::{self, profile, squad, Change, Duty, Guardrails, Holder, Limits};
 use fsw_core::career::{self, live, Seat, Stop};
 use fsw_core::date::Date;
-use fsw_core::gen::generate;
+use fsw_core::generate;
 use fsw_core::model::{StaffRole, World};
 use fsw_core::pack::Pack;
 
@@ -41,6 +41,10 @@ fn ft14_1_bench_staff_stations_and_match_visuals() {
     assert!(reached, "expected to reach a match day");
     let (_, start) = live::start(&world, &c).unwrap();
     let visuals = start.visuals.expect("live::start should populate MatchVisuals");
+    assert_eq!(visuals.supporter_nations, Some([start.home.club_id, start.away.club_id].map(|id| world.club_nation(id).to_owned())));
+    let mut old = serde_json::to_value(&visuals).unwrap();
+    old.as_object_mut().unwrap().remove("supporter_nations");
+    assert!(serde_json::from_value::<career::MatchVisuals>(old).unwrap().supporter_nations.is_none());
     let [home_staff, away_staff] = visuals.bench_staff.expect("bench_staff should be populated in MatchVisuals");
     assert!(!home_staff.is_empty(), "home bench_staff should not be empty");
     assert!(!away_staff.is_empty(), "away bench_staff should not be empty");

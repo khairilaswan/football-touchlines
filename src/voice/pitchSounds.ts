@@ -24,7 +24,39 @@ const nets = [
   { name: "Deep net", hz: 1130, beats: [0, 0.083, 0.156, 0.257], decay: 0.176 },
   { name: "Roof", hz: 1680, beats: [0, 0.029, 0.091, 0.171], decay: 0.145 },
 ];
-export const effects = { sfx_kick: kicks, sfx_post: posts, sfx_net: nets, sfx_whistle: whistles };
+// A glove slap and a grass bounce have different attacks even at the same speed.
+function contact(name: string, body: number, click: number, decay: number, thud: number, noise: number) {
+  return { name, body, click, decay, thud, noise };
+}
+export const effects = {
+  sfx_kick: kicks, sfx_post: posts, sfx_net: nets, sfx_whistle: whistles,
+  sfx_header: [
+    contact("Forehead", 211, 910, 0.085, 0.16, 0.12),
+    contact("Glance", 236, 1300, 0.07, 0.13, 0.135),
+    contact("Firm header", 194, 820, 0.1, 0.19, 0.16),
+  ],
+  sfx_glove: [
+    contact("Palm", 174, 1800, 0.12, 0.17, 0.28),
+    contact("Latex slap", 201, 2690, 0.1, 0.14, 0.3),
+    contact("Cushion", 151, 1070, 0.16, 0.16, 0.21),
+  ],
+  sfx_bounce: [
+    contact("Grass", 128, 610, 0.125, 0.13, 0.084),
+    contact("Skid", 157, 940, 0.093, 0.11, 0.118),
+    contact("Hollow bounce", 139, 530, 0.155, 0.15, 0.09),
+  ],
+  sfx_tackle: [
+    contact("Studs", 103, 1870, 0.22, 0.135, 0.23),
+    contact("Turf", 118, 1250, 0.31, 0.1, 0.25),
+    contact("Slide", 91, 2180, 0.36, 0.13, 0.21),
+  ],
+};
+export interface Impact {
+  gain?: number;
+  pitch?: number;
+  pan?: number;
+  surface?: "post" | "bar";
+}
 export type WhistleCall = "restart" | "foul" | "offside" | "booking" | "penalty" | "half_time" | "full_time";
 export function whistlePattern(call: WhistleCall, index: number) {
   const w = whistles[index];
@@ -41,7 +73,7 @@ export function whistlePattern(call: WhistleCall, index: number) {
 // a different point, so even a repeated take has a new transient.
 const noiseCache = new WeakMap<BaseAudioContext, AudioBuffer>();
 export class PitchSounds {
-  private out: GainNode;
+  readonly out: GainNode;
   constructor(
     private c: BaseAudioContext,
     destination: AudioNode,
@@ -67,7 +99,7 @@ export class PitchSounds {
       filter.connect(delay).connect(reflection).connect(side).connect(destination);
     }
   }
-  private burst(t: number, hz: number, amp: number, duration: number, q = 1.2) {
+  private burst(t: number, hz: number, amp: number, duration: number, q = 1.2, dest: AudioNode = this.out) {
     const c = this.c;
     let noise = noiseCache.get(c);
     if (!noise) {
@@ -86,10 +118,10 @@ export class PitchSounds {
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(amp, t + 0.004);
     g.gain.exponentialRampToValueAtTime(0.00001, t + duration);
-    src.connect(filter).connect(g).connect(this.out);
+    src.connect(filter).connect(g).connect(dest);
     src.start(t, Math.random() * (1 - duration), duration);
   }
-  private ring(t: number, from: number, to: number, amp: number, duration: number) {
+  private ring(dest: AudioNode, t: number, from: number, to: number, amp: number, duration: number) {
     const c = this.c,
       o = c.createOscillator(),
       g = c.createGain();
@@ -98,26 +130,35 @@ export class PitchSounds {
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(amp, t + 0.003);
     g.gain.exponentialRampToValueAtTime(0.00001, t + duration);
-    o.connect(g).connect(this.out);
+    o.connect(g).connect(dest);
     o.start(t);
     o.stop(t + duration);
   }
-  impact(kind: PitchSfx, index: number, gain: number, pitch: number) {
+  impact(kind: PitchSfx, index: number, gain: number, pitch: number, pan: number) {
     const t = this.c.currentTime;
+    const side = this.c.createStereoPanner();
+    side.pan.value = pan;
+    side.connect(this.out);
     if (kind === "kick") {
       const k = kicks[index];
-      this.ring(t, k.body * pitch, k.low * pitch, gain * k.gain, k.decay);
-      this.burst(t, k.click * pitch, gain * k.gain * 0.77, 0.046);
-      this.burst(t + 0.005, 416 * pitch, gain * 0.086, k.decay, 1.55);
+      this.ring(side, t, k.body * pitch, k.low * pitch, gain * k.gain, k.decay);
+      this.burst(t, k.click * pitch, gain * k.gain * 0.77, 0.046, 1.2, side);
+      this.burst(t + 0.005, 416 * pitch, gain * 0.086, k.decay, 1.55, side);
     } else if (kind === "post") {
       const p = posts[index];
-      this.burst(t, 1770 * pitch, gain * 0.22, 0.055);
+      this.burst(t, 1770 * pitch, gain * 0.22, 0.055, 1.2, side);
       p.partials.forEach((hz, i) =>
-        this.ring(t, hz * pitch, hz * pitch * 0.996, (gain * 0.147) / (1 + i * 0.54), p.decay * (1 - i * 0.14)),
+        this.ring(side, t, hz * pitch, hz * pitch * 0.996, (gain * 0.147) / (1 + i * 0.54), p.decay * (1 - i * 0.14)),
       );
-    } else {
+    } else if (kind === "net") {
       const n = nets[index];
-      n.beats.forEach((dt, i) => this.burst(t + dt, n.hz * pitch * (1 - i * 0.084), (gain * 0.23) / (1 + 0.43 * i), n.decay, 0.83));
+      n.beats.forEach((dt, i) => this.burst(t + dt, n.hz * pitch * (1 - i * 0.084), (gain * 0.23) / (1 + 0.43 * i), n.decay, 0.83, side));
+    } else {
+      const k = effects[`sfx_${kind}`][index];
+      this.ring(side, t, k.body * pitch, k.body * pitch * 0.54, gain * k.thud, Math.min(k.decay, 0.12));
+      this.burst(t, k.click * pitch, gain * k.noise, k.decay, 0.78, side);
+      if (kind === "glove") this.burst(t + 0.018, 780 * pitch, gain * 0.14, 0.086, 1.1, side);
+      if (kind === "tackle") this.burst(t + 0.054, 680 * pitch, gain * 0.18, k.decay, 0.55, side);
     }
   }
   whistle(call: WhistleCall, index: number, gain: number, pitch: number) {

@@ -594,6 +594,9 @@ pub struct DugoutStaff {
 /// the simulation and the frame stream, including for older recordings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MatchVisuals {
+    /// Home and away league nations, even at neutral or continental fixtures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supporter_nations: Option<[String; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bowl: Option<crate::model::BowlView>,
     pub capacity: u32,
@@ -636,6 +639,14 @@ impl Prepared {
                 .collect()
         };
         MatchVisuals {
+            supporter_nations: Some([fixture.home, fixture.away].map(|id| {
+                let nation = world.club_nation(id);
+                if nation.is_empty() {
+                    world.club(id).and_then(|c| world.competition(c.competition_id)).map(|l| l.nation.clone()).unwrap_or_default()
+                } else {
+                    nation.to_owned()
+                }
+            })),
             bowl: venue.map(crate::model::Stadium::bowl_view),
             capacity: venue.map_or(90_000, |v| v.available()),
             covered_pct: venue.map_or(100, |v| v.covered_pct),
