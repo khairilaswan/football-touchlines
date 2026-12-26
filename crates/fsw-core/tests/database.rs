@@ -223,6 +223,9 @@ fn a_new_world_has_the_deeper_database_filled() {
     for s in &world.stadiums {
         let v = &s.record.venue;
         assert_eq!(v.stands.iter().map(|x| x.capacity).sum::<u32>(), s.capacity, "{}", s.name);
+        let main = v.stands.iter().find(|x| x.name == "South Stand").unwrap();
+        assert!(v.stands.iter().all(|x| x.capacity <= main.capacity), "the dugout side of {} is its main stand", s.name);
+        assert!(main.roofed || v.stands.iter().all(|x| !x.roofed), "{} covers its main stand first", s.name);
         assert!(v.roof.is_some() && v.latitude.is_none(), "coordinates are not invented");
     }
     for c in &world.cities {

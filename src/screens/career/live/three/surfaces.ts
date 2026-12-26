@@ -70,12 +70,17 @@ export class Panels {
 export class Blocks {
   private transforms: T.Matrix4[] = [];
   private colours: T.Color[] = [];
+  private paints: number[] = [];
+  /** Light that reaches the boxes added next. It darkens them, but `userData.paints` of the mesh keeps the colour that was asked for. */
+  light = 1;
   add(x: number, y: number, z: number, w: number, h: number, d: number, colour: T.ColorRepresentation, yaw = 0, roll = 0, pitch = 0) {
     const m = new T.Matrix4().makeRotationFromEuler(new T.Euler(pitch, yaw, roll, "YXZ"));
     m.scale(new T.Vector3(w, h, d));
     m.setPosition(x, y, z);
     this.transforms.push(m);
-    this.colours.push(new T.Color(colour));
+    const paint = new T.Color(colour);
+    this.paints.push(paint.getHex());
+    this.colours.push(paint.multiplyScalar(this.light));
   }
   build(parent: T.Object3D, lit = false) {
     if (!this.transforms.length) return;
@@ -84,6 +89,7 @@ export class Blocks {
       mesh.setMatrixAt(i, m);
       mesh.setColorAt(i, this.colours[i]);
     });
+    mesh.userData.paints = this.paints;
     parent.add(mesh);
     return mesh;
   }

@@ -3,10 +3,10 @@ import { grass } from "../../screens/career/live/three/pitch";
 import { Structure, pale, trim, steel, glass } from "./architecture";
 import type { Lawns } from "./grass";
 import { gold, scaffold } from "./works";
-import type { Surface } from "./layers";
 import { group, shade } from "./people";
 import { dugout, fence, turnstiles } from "./props";
 import { buildStands } from "../../screens/career/live/three/stands";
+import { surfaceOf } from "../../screens/career/live/three/standSurfaces";
 import type { Budget } from "../../screens/career/live/three/quality";
 import type { Club, Plot } from "./plan";
 
@@ -66,25 +66,6 @@ function mast(s: Structure, x: number, z: number, h: number) {
     b(x, 1.2, z + 0.24, 0.24, 0.6, 0.02, 0x6d777d);
   });
 }
-
-// The match batches its stands by colour alone. Every colour that `buildStands`
-// uses for something other than painted or plastic parts is listed here.
-const standColours: [Surface, number[]][] = [
-  ["brick", [0x894a39]],
-  ["concrete", [0xb5babc, 0x202938, 0x19202c, 0x1c2531, 0x69717a, 0x434f61, 0x32404f, 0x111c29, 0xb8b5a9, 0xe9dcc0]],
-  ["cladding", [0x43556a, 0x757c80, 0xd0dbe4, 0x738394, 0x435068, 0x151f2b, 0x152132]],
-  ["glass", [0x1d2b3a, 0x7a9eac, 0x384c58, 0x30495b, 0x203847]],
-  ["timber", [0x6d767d]],
-  [
-    "steel",
-    [
-      0x4e3830, 0x98aabb, 0x515c65, 0xb8bdc1, 0x9ba1a5, 0xb5b7b5, 0xb4bcc3, 0xabb4bf, 0xd1dae3, 0xa7b0b7, 0x92b8cc, 0xafb4b5, 0xb8bfc1,
-      0x637486, 0x98a9b7, 0x758395, 0x81909e, 0x8a98a6, 0x657386, 0x919fad, 0x718196, 0x384552, 0xb2bdcb, 0x4a546b, 0x8191a7, 0xa2abb2,
-      0xabb6b9, 0x414852,
-    ],
-  ],
-];
-const standSurfaces = new Map(standColours.flatMap(([surface, colours]) => colours.map((c) => [c, surface] as const)));
 
 /** Scaffold and hoardings of the match are a few plain boxes. The estate builds its own between the same posts. */
 const post = 0xafb4b5,
@@ -166,7 +147,7 @@ export function stadium(s: Structure, p: Plot, plan: Club, budget: Budget) {
           part.getMatrixAt(i, place);
           place.premultiply(new T.Matrix4().makeTranslation(root.position));
           (colour === post ? posts : walls).push(place);
-          return temporary.has(colour) ? null : (standSurfaces.get(colour) ?? "paint");
+          return temporary.has(colour) ? null : surfaceOf(colour);
         });
     s.root.add(root);
     for (let i = 0; i < posts.length; i += 2) shutBay(s, posts[i], posts[i + 1], walls, i % 4 === 0);
@@ -178,10 +159,11 @@ export function stadium(s: Structure, p: Plot, plan: Club, budget: Budget) {
         o.material.userData.glow = [1, 9];
     });
     // The lamps hang below the roof and leave it dark.
-    const height = new T.Box3().setFromObject(root).max.y * 0.86;
+    const reach = new T.Box3().setFromObject(root).max,
+      height = reach.y * 0.86;
     s.pool({ x: 0, z: 0, height, spread: [l / 2, w / 2], reach: 40, colour: flood, power: 0.6 });
     use("paving");
-    b(0, 0.07, 0, Math.min(l + 64, 189), 0.15, Math.min(w + 64, 153), 0x94958e);
+    b(0, 0.07, 0, Math.min(Math.max(l + 64, 2 * reach.x + 8), 189), 0.15, Math.min(Math.max(w + 64, 2 * reach.z + 8), 153), 0x94958e);
   } else {
     const capacity = g?.capacity ?? p.row.level * 4500,
       large = capacity >= 18000;

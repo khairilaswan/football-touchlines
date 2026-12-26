@@ -220,7 +220,7 @@ uniform highp sampler2DArray coatColour;
 uniform highp sampler2DArray coatRelief;
 uniform vec4 coatLayers[LAYERS];
 uniform vec4 coatAverage[LAYERS];
-uniform vec3 coatRepeat[LAYERS]; // z: radius of the edges
+uniform vec4 coatRepeat[LAYERS]; // z: radius of the edges, w: layer of the maps or -1
 uniform vec4 coatPieces[LAYERS];
 uniform vec3 coatRooms;
 varying vec4 vPlace;
@@ -373,7 +373,8 @@ float blur = smoothstep(.12,.5,grain*entry.x);
 float upright = 1.-smoothstep(.3,.8,abs(dot(normalize(vNormal),mat3(viewMatrix)[1])));
 // From the air only the average is left. The last mipmaps would show the grid.
 vec4 skin = coatAverage[coat], relief = vec4(.5,.5,glazed ? 1. : .85,.5);
-if(!glazed && blur<1.){
+float slot = coatRepeat[coat].w;
+if(slot>=0. && blur<1.){
   vec4 farSkin = skin, farRelief = relief;
   #ifdef BLEND
     // Change over between shifted copies along the contours of a slow noise.
@@ -382,13 +383,13 @@ if(!glazed && blur<1.){
     vec2 repeat = coatRepeat[coat].xy;
     vec2 one = floor(vec2(speck(vec2(turn,3.)),speck(vec2(turn,5.)))*repeat)/repeat;
     vec2 two = floor(vec2(speck(vec2(turn+1.,3.)),speck(vec2(turn+1.,5.)))*repeat)/repeat;
-    vec4 a = textureGrad(coatColour,vec3(st+one,coat),stx,sty), b = textureGrad(coatColour,vec3(st+two,coat),stx,sty);
+    vec4 a = textureGrad(coatColour,vec3(st+one,slot),stx,sty), b = textureGrad(coatColour,vec3(st+two,slot),stx,sty);
     float over = smoothstep(.3,.7,fract(zone)-dot(a.rgb-b.rgb,vec3(.4)));
     skin = mix(a,b,over);
-    relief = mix(textureGrad(coatRelief,vec3(st+one,coat),stx,sty),textureGrad(coatRelief,vec3(st+two,coat),stx,sty),over);
+    relief = mix(textureGrad(coatRelief,vec3(st+one,slot),stx,sty),textureGrad(coatRelief,vec3(st+two,slot),stx,sty),over);
   #else
-    skin = textureGrad(coatColour,vec3(st,coat),stx,sty);
-    relief = textureGrad(coatRelief,vec3(st,coat),stx,sty);
+    skin = textureGrad(coatColour,vec3(st,slot),stx,sty);
+    relief = textureGrad(coatRelief,vec3(st,slot),stx,sty);
   #endif
   skin = mix(skin,farSkin,blur);
   relief = mix(relief,farRelief,blur);
@@ -571,13 +572,14 @@ const pieces = surfaces.map((name) => {
   const { pieces = [1, 1, 0, 0] }: Layer = layers[name];
   return new T.Vector4(...pieces);
 });
-const repeats = surfaces.map((name) => {
-  const { repeat, edge = 0 }: Layer = layers[name];
-  return new T.Vector3(...repeat, edge);
-});
+const repeats = (kinds: readonly Mapped[]) =>
+  surfaces.map((name) => {
+    const { repeat, edge = 0 }: Layer = layers[name];
+    return new T.Vector4(...repeat, edge, kinds.indexOf(name as Mapped));
+  });
 
 function arrayTexture(data: Uint8Array, size: number, srgb: boolean, anisotropy: number) {
-  const map = new T.DataArrayTexture(data, size, size, mapped.length);
+  const map = new T.DataArrayTexture(data, size, size, data.length / (size * size * 4));
   map.wrapS = map.wrapT = T.RepeatWrapping;
   map.magFilter = T.LinearFilter;
   map.minFilter = T.LinearMipmapLinearFilter;
@@ -590,12 +592,12 @@ function arrayTexture(data: Uint8Array, size: number, srgb: boolean, anisotropy:
 
 // The painted pixels outlive a viewer. Reopening the estate only uploads them.
 type Pixels = { colour: Uint8Array; relief: Uint8Array };
-const painted = new Map<number, Promise<Pixels>>();
-async function paint(size: number): Promise<Pixels> {
+const painted = new Map<string, Promise<Pixels>>();
+async function paint(size: number, kinds: readonly Mapped[]): Promise<Pixels> {
   const layer = size * size * 4,
-    colour = new Uint8Array(layer * mapped.length),
-    relief = new Uint8Array(layer * mapped.length);
-  const queue = mapped.map((surface, index) => ({ surface, index }));
+    colour = new Uint8Array(layer * kinds.length),
+    relief = new Uint8Array(layer * kinds.length);
+  const queue = kinds.map((surface, index) => ({ surface, index }));
   const crew: Worker[] = [];
   try {
     for (let i = Math.min(4, Math.max(1, navigator.hardwareConcurrency - 1)); i > 0; i--)
@@ -622,21 +624,22 @@ async function paint(size: number): Promise<Pixels> {
 }
 
 /** The two texture arrays for one renderer. */
-async function loadMaps({ maps: size, anisotropy }: EstateBudget) {
-  if (!painted.has(size)) painted.set(size, paint(size));
+async function loadMaps({ maps: size, anisotropy }: Spend, kinds: readonly Mapped[]) {
+  const key = size + " " + kinds;
+  if (!painted.has(key)) painted.set(key, paint(size, kinds));
   try {
-    const { colour, relief } = await painted.get(size)!;
+    const { colour, relief } = await painted.get(key)!;
     return { colour: arrayTexture(colour, size, true, anisotropy), relief: arrayTexture(relief, size, false, anisotropy) };
   } catch (error) {
-    painted.delete(size);
+    painted.delete(key);
     throw error;
   }
 }
 
 /** One texel per layer: the shader then shows exactly the colour that the box asks for. */
-function plainMaps() {
+function plainMaps(kinds: readonly Mapped[]) {
   const srgb = new T.Color();
-  const colour = mapped.flatMap((name) => {
+  const colour = kinds.flatMap((name) => {
     const [r, g, b] = srgb
       .setRGB(...layers[name].albedo)
       .convertLinearToSRGB()
@@ -645,22 +648,28 @@ function plainMaps() {
   });
   return {
     colour: arrayTexture(Uint8Array.from(colour), 1, true, 1),
-    relief: arrayTexture(Uint8Array.from(mapped.flatMap(() => [128, 128, 255, 128])), 1, false, 1),
+    relief: arrayTexture(Uint8Array.from(kinds.flatMap(() => [128, 128, 255, 128])), 1, false, 1),
   };
 }
 
 export type Palette = ReturnType<typeof palette>;
 
-/** The estate's materials, shared by every mesh of one viewer. They live until the viewer closes, so a scene must not dispose them. */
-export function palette(budget: EstateBudget, changed: () => void) {
-  let maps = plainMaps(),
+/** What the materials need to know of a budget. `maps` is the side of a surface map in pixels, 0 for plain colours. */
+type Spend = Pick<EstateBudget, "blend" | "rooms" | "near"> & { maps: number; anisotropy: number };
+
+/**
+ * The estate's materials, shared by every mesh of one viewer. They live until the viewer closes, so a scene must not dispose them.
+ * `kinds` are the surfaces that get maps. Any other surface keeps its average colour.
+ */
+export function palette(budget: Spend, changed: () => void, kinds: readonly Mapped[] = mapped) {
+  let maps = plainMaps(kinds),
     disposed = false;
   const uniforms = {
     coatColour: { value: maps.colour },
     coatRelief: { value: maps.relief },
     coatLayers: { value: layerInfo },
     coatAverage: { value: averages },
-    coatRepeat: { value: repeats },
+    coatRepeat: { value: repeats(kinds) },
     coatPieces: { value: pieces },
     /** Strength of the lamps and of the daylight in the rooms behind windows, and of the lamps outside. */
     coatRooms: { value: new T.Vector3(0.15, 0.13, 0) },
@@ -738,7 +747,7 @@ export function palette(budget: EstateBudget, changed: () => void) {
     uniforms.coatRelief.value = maps.relief;
   }
   if (budget.maps)
-    loadMaps(budget).then(
+    loadMaps(budget, kinds).then(
       (next) => {
         if (disposed) return;
         swap(next);
