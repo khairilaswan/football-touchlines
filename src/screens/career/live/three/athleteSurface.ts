@@ -6,6 +6,7 @@ import { pick, rng, shade } from "../../../../components/art";
 import { hairCut, type AthleteArt } from "./athleteModel";
 import type { Identity } from "./identity";
 import type { Budget } from "./quality";
+import { headwear, MARKS, markShader, paintMarks, planMarks } from "./skinMarks";
 
 /** Everything a player wears, as colours. */
 export interface Outfit {
@@ -41,7 +42,8 @@ const DECAL_W = 512,
 // One material per player for the MakeHuman body: the kit, its pattern and
 // prints, skin, hair and boots are all chosen per fragment by `part`. Kit
 // patterns and prints are laid out in bind space, so they follow the cloth.
-export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
+// `closeUps`: people on the pitch, whose tattoos and freckles a camera can reach.
+export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, closeUps = true) {
   const { meta } = art;
   const state = new T.Vector4();
   const colours = Array.from({ length: 8 }, () => new T.Color());
@@ -62,6 +64,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
   prints.colorSpace = T.SRGBColorSpace;
   prints.anisotropy = 4;
   const skinMap = { value: art.skins[0] };
+  // Painted for the first player who has any, then reused by substitutes.
+  const marks: { value: T.CanvasTexture | null } = { value: null };
+  const marked = { value: 0 };
+  const band = new T.Vector2();
   const physical = budget.detail > 0;
   const material = physical
     ? new T.MeshPhysicalMaterial({
@@ -93,6 +99,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       skinMap,
       features: { value: art.features },
       prints: { value: prints },
+      marks,
+      marked,
+      headwear: { value: band },
     });
     const varyings = `${budget.detail > 0 ? "#define FOLDS" : ""}
       varying float vPart;
@@ -194,6 +203,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       uniform vec3 kitColours[8];
       uniform vec3 eyeColour, hairColour, beardColour, skinTint, skinMean;
       uniform sampler2D skinMap, features, prints;
+      uniform vec2 headwear;
+      ${markShader}
       float lum(vec3 c){return dot(c,vec3(.3,.59,.11));}
       // Subpixel piping and stitching should disappear smoothly in wide shots.
       float stripe(float d, float r){
@@ -239,6 +250,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
         vec3 t=texture2D(skinMap,vSurfaceUv).rgb;
         vec3 ratio=t/skinMean;
         col=mix(t*lum(skinTint)/lum(skinMean),skinTint*mix(vec3(lum(t)/lum(skinMean)),ratio,.3),.35);
+        col=markedSkin(col,skinMarks(b,vDetail.y,texel));
         float beardStyle=look.y, mask=vDetail.z, mouth=b.y-${mouthY.toFixed(4)};
         // Beards stop below the cheekbones; the moustache sits on the upper lip.
         mask*=mix(smoothstep(.05,.012,mouth),1.,smoothstep(.035,.02,abs(b.x))*step(mouth,.03));
@@ -370,6 +382,11 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
           glint=catchlight*min(1.,.0011/aa)*(1.-smoothstep(.004,.008,texel));
         }
       }
+      if(headwear.x>0.&&(p<.5||p>9.5)&&b.y>.69){
+        // Round the hairline and down to the nape, or over the crown from ear to ear.
+        float d=headwear.y<.5?b.y-.7253-.11*(b.z-.05):b.z-.052-.3*(b.y-.72);
+        col=mix(col,headwear.y<.5?kitColours[2]:vec3(.012),stripe(d,headwear.x));
+      }
       if(tracksuit>.5&&cloth>.5){
         // Quarter zip with a short metal pull and ribbed tape. The side
         // stripe on the joggers follows the outer seam through knee bends.
@@ -495,6 +512,18 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       look.set(cut.style >= 0 ? meta.features[2 + cut.style] : 0.15, beardStyle, cut.scalp, meta.features[1]);
       paintPrints(decals, person, outfit);
       prints.needsUpdate = true;
+      band.set(...headwear(dna));
+      const strokes = closeUps ? planMarks(profile) : [];
+      marked.value = Number(strokes.length > 0);
+      if (strokes.length) {
+        if (!marks.value) {
+          const picture = document.createElement("canvas");
+          picture.width = picture.height = MARKS;
+          marks.value = new T.CanvasTexture(picture); // amounts, not colours, so no colour space
+        }
+        paintMarks((marks.value.image as HTMLCanvasElement).getContext("2d")!, strokes);
+        marks.value.needsUpdate = true;
+      }
       return cut.style;
     },
     animate(time: number, offset: number, effort: number, fatigue: number, gasp: number, joy: boolean, _upset: boolean, contact: number) {
@@ -520,6 +549,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
     },
     dispose() {
       prints.dispose();
+      marks.value?.dispose();
       material.dispose();
     },
   };
