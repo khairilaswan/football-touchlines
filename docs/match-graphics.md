@@ -112,6 +112,13 @@ setting a minimum GPU or system memory requirement.
   sections switch to animated bodies as they fill more of the screen. The
   closest eligible sections get priority. Both representations use the same
   seat positions, team affiliation and reaction timing.
+- `crowdPoses.ts` decides what a fan does (watch, clap, sing, celebrate or
+  despair) by the same rules in every row. The front rows have a picture of
+  each person in each pose. `crowd.webp` has one picture of each of its 24
+  people, so `LOOKS` lists the lookalikes that stand in for a fan's other
+  poses, with a dye that keeps their clothes the same colour. Only one picture
+  shows a head in hands, so few far fans use it. A new sheet needs a new table
+  and, for people in dark plain tops, new dye strengths in `supporters.ts`.
 - Fans chant in sections, respond to match events and begin leaving late in a
   heavy defeat. Departures are visual only. Warm-ups use live bench orders.
   Saved matches show substitutions from the recording without inferring
