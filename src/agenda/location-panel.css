@@ -798,6 +798,21 @@
   flex: none;
 }
 
+.loc-not-here-group {
+  margin-top: 4px;
+  padding-top: 6px;
+}
+
+.loc-person-row.is-not-here {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  opacity: 0.84;
+}
+
+.loc-person-row.is-not-here:hover {
+  opacity: 1;
+}
+
 /* Responsive */
 @media (max-width: 1180px) {
   .loc-person-list {

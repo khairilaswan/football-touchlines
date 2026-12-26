@@ -223,7 +223,7 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
     if remote && matches!(conv.kind, Kind::Staff { .. } | Kind::Player { .. } | Kind::Agent { .. } | Kind::Press { fixture: None }) {
         let can_invite_kind = match conv.kind {
             Kind::Staff { staff } => world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)),
-            Kind::Player { player } => world.player(player).is_some_and(|p| p.club_id == Some(career.club_id) && p.loan.is_none()),
+            Kind::Player { player } => world.player(player).is_some_and(|p| p.club_id == Some(career.club_id)),
             Kind::Agent { .. } | Kind::Press { fixture: None } => matches!(conv.with, Who::Agent(_) | Who::Journalist(_)),
             _ => false,
         };

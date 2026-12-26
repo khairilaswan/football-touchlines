@@ -28,6 +28,12 @@ import {
   type TacticsHistoryState,
 } from "./tactics/tacticsHistory";
 import { usePrefs } from "../../ui/prefs";
+import { academyApi } from "../../academy/api";
+import {
+  academyTrainingCandidate,
+  markPlayerWithFirstTeam,
+  type AcademyPromptCandidate,
+} from "./tactics/academyTrainingPrompt";
 
 const BENCH_SIZE = 7;
 type View = "overview" | "fit" | "in" | "transition" | "out" | "set_pieces" | "opposition" | "plan" | "lab" | "share";
@@ -83,11 +89,18 @@ export default function TacticsPanel({
   const [competition, setCompetition] = useState<Id | undefined>(undefined);
   const [kit, setKit] = useState<KitView | null>(null);
   const [history, setHistory] = useState<TacticsHistoryState>(EMPTY_TACTICS_HISTORY);
+  const [academyPrompt, setAcademyPrompt] = useState<AcademyPromptCandidate | null>(null);
+  const [academyNotice, setAcademyNotice] = useState<string | null>(null);
+  const [academyBusy, setAcademyBusy] = useState(false);
+  const dismissedAcademyRef = useRef<Set<Id>>(new Set());
   const instrBaseRef = useRef<Tactic | null>(null);
   const reloadView = () => api.tacticView(team).then(setView).catch((e) => setError(String(e)));
 
   useEffect(() => {
     setHistory(EMPTY_TACTICS_HISTORY);
+    setAcademyPrompt(null);
+    setAcademyNotice(null);
+    dismissedAcademyRef.current = new Set();
     instrBaseRef.current = null;
   }, [team]);
 
@@ -202,11 +215,49 @@ export default function TacticsPanel({
   const name = (id: Id | null) => (id === null ? "Nobody" : (byId.get(id)?.name ?? "?"));
   const short = (id: Id | null | undefined) => (id == null ? "—" : (byId.get(id)?.name ?? "?").split(" ").slice(-1)[0]);
 
+  const maybePromptAcademyTraining = (id: Id | null) => {
+    const candidate = academyTrainingCandidate(id !== null ? byId.get(id) : undefined, {
+      team,
+      editable: editable && !mirrorLocked,
+      dismissedIds: dismissedAcademyRef.current,
+    });
+    if (candidate) {
+      setAcademyNotice(null);
+      setAcademyPrompt(candidate);
+    }
+  };
+
+  async function acceptAcademyFirstTeam() {
+    if (!academyPrompt || academyBusy) return;
+    const target = academyPrompt;
+    setAcademyBusy(true);
+    setError(null);
+    try {
+      const res = await academyApi.change({ kind: "first_team", player_id: target.id, on: true });
+      setSquad((prev) => markPlayerWithFirstTeam(prev, target.id, true));
+      setAcademyPrompt(null);
+      const msg = res.message || `${target.name} will train with the first team.`;
+      setNote(msg);
+      setAcademyNotice(msg);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setAcademyBusy(false);
+    }
+  }
+
+  function dismissAcademyFirstTeam() {
+    if (!academyPrompt) return;
+    dismissedAcademyRef.current.add(academyPrompt.id);
+    setAcademyPrompt(null);
+  }
+
   function setSlot(i: number, id: Id | null) {
     const next = [...lineup];
     const j = id === null ? -1 : next.indexOf(id);
     if (j >= 0) next[j] = next[i];
     next[i] = id;
+    maybePromptAcademyTraining(id);
     void commitWithLabel(
       { ...tactic, auto_select: false, lineup: next, bench: bench.filter((b) => b !== id) },
       id === null ? `Clear ${short(lineup[i])}` : `Pick ${short(id)}`,
@@ -226,6 +277,7 @@ export default function TacticsPanel({
     const next = [...bench];
     while (next.length < BENCH_SIZE) next.push(-1);
     next[i] = id ?? -1;
+    maybePromptAcademyTraining(id);
     void commitWithLabel(
       { ...tactic, auto_select: false, lineup, bench: next.filter((b, k) => b >= 0 && next.indexOf(b) === k) },
       "Update substitutes",
@@ -354,6 +406,7 @@ export default function TacticsPanel({
     if (prevIdx >= 0) nextLineup[prevIdx] = null;
     nextLineup[vacantIdx] = playerId;
     if (msg) setNote(msg);
+    maybePromptAcademyTraining(playerId);
     void commitWithLabel(
       {
         ...next,
@@ -541,6 +594,38 @@ export default function TacticsPanel({
           <span>
             <strong>Mirroring First Team tactic ({tactic.formation})</strong> — tactical shape & instructions follow your senior setup. Untick <em>Mirror 1st team tactic</em> to customize.
           </span>
+        </div>
+      )}
+
+      {academyPrompt && (
+        <div className="tactics-academy-prompt" role="status" aria-live="polite">
+          <span className="tactics-academy-prompt-copy">
+            <strong>{academyPrompt.name}</strong>
+            <span className="muted small">({academyPrompt.position} · Academy)</span>
+            <span>trains with the academy. Also train with the first team?</span>
+          </span>
+          <span className="tactics-academy-prompt-actions">
+            <button type="button" className="small" disabled={academyBusy} onClick={() => void acceptAcademyFirstTeam()}>
+              {academyBusy ? "Moving…" : "Yes, train with first team"}
+            </button>
+            <button type="button" className="secondary small" disabled={academyBusy} onClick={dismissAcademyFirstTeam}>
+              Keep in Academy
+            </button>
+          </span>
+        </div>
+      )}
+
+      {!academyPrompt && academyNotice && (
+        <div className="tactics-academy-prompt" role="status" aria-live="polite">
+          <span>{academyNotice}</span>
+          <button
+            type="button"
+            className="secondary small"
+            aria-label="Dismiss training notice"
+            onClick={() => setAcademyNotice(null)}
+          >
+            Dismiss
+          </button>
         </div>
       )}
 

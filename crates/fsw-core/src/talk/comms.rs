@@ -1179,8 +1179,10 @@ pub fn daily(world: &World, career: &mut Career) {
     }
 
     // New requests, checked once a day in a fixed order.
-    let squad: Vec<(Id, i8, Option<Date>)> =
-        world.squad(club).filter(|p| p.loan.is_none()).map(|p| (p.id, career.talk.mood(p.id), p.contract.as_ref().map(|c| c.expires))).collect();
+    let squad: Vec<(Id, i8, Option<Date>)> = world
+        .squad(club)
+        .map(|p| (p.id, career.talk.mood(p.id), if p.loan.is_none() { p.contract.as_ref().map(|c| c.expires) } else { None }))
+        .collect();
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("requests-{today}")));
     for (id, mood, expires) in squad {
         let who = Who::Player(id);

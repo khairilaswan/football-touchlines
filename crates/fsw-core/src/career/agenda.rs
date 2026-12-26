@@ -1504,8 +1504,8 @@ pub fn people_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
         }
     }
 
-    // Senior and youth players (non-loaned).
-    for p in world.squad(club).filter(|p| p.loan.is_none()) {
+    // Club players (senior, reserve, youth, and loaned-in; loaned-out players belong to the borrowing club_id).
+    for p in world.squad(club) {
         let w = Who::Player(p.id);
         if at_here(w) {
             push_unique(w);
@@ -1546,7 +1546,16 @@ fn people_at_home_ground(world: &World, career: &Career) -> Vec<Who> {
         roles.push(StaffRole::Manager);
     }
     let mut out: Vec<Who> = world.club_staff(club).filter(|s| roles.contains(&s.role.base())).map(|s| Who::Staff(s.id)).collect();
-    out.extend(world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| Who::Player(p.id)));
+    out.extend(
+        world
+            .squad(club)
+            .filter(|p| {
+                (p.squad == SquadRole::Senior || career.academy.with_first_team.contains(&p.id))
+                    && !crate::talk::comms::on_leave(career, p.id)
+                    && !career.intl.away.get(&p.id).is_some_and(|(from, until, _)| career.date >= *from && career.date <= *until)
+            })
+            .map(|p| Who::Player(p.id)),
+    );
     out
 }
 
@@ -1611,7 +1620,7 @@ fn form(career: &Career) -> (u8, u8, u8) {
 }
 
 fn squad_ids(world: &World, career: &Career) -> Vec<Id> {
-    world.squad(career.club_id).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect()
+    world.squad(career.club_id).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect()
 }
 
 fn squad_mood(world: &World, career: &Career) -> i32 {
@@ -4229,7 +4238,7 @@ fn visit(world: &mut World, career: &mut Career, kind: Kind) -> String {
         let lift = ((if career.seat.manager { 3.5 } else { 4.0 }) * f).round() as i32;
         let mut academy_players: Vec<(Id, u8, u8, String)> = world
             .squad(career.club_id)
-            .filter(|p| matches!(p.squad, SquadRole::Youth | SquadRole::Reserve) && p.loan.is_none())
+            .filter(|p| matches!(p.squad, SquadRole::Youth | SquadRole::Reserve))
             .map(|p| (p.id, p.hidden.potential, p.ability, p.person.full_name()))
             .collect();
         for &(id, _, _, _) in &academy_players {
@@ -5532,6 +5541,9 @@ pub struct AgendaView {
     pub now: Now,
     pub places: Vec<PlaceInfo>,
     pub here: Vec<PersonHere>,
+    /// Expected first-team squad players not currently at this venue (e.g. on leave, international duty, academy, or errand).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_here: Vec<PersonHere>,
     pub today: Vec<EntryView>,
     pub upcoming: Vec<EntryView>,
     pub recent: Vec<EntryView>,
@@ -6265,7 +6277,7 @@ pub fn summon_candidates(world: &World, career: &Career) -> Vec<Candidate> {
             list.push(w);
         }
     }
-    for p in world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()) {
+    for p in world.squad(club).filter(|p| p.squad == SquadRole::Senior || career.academy.with_first_team.contains(&p.id)) {
         list.push(Who::Player(p.id));
     }
     for jid in crate::talk::whereabouts::club_press_pack(world, career) {
@@ -6391,6 +6403,65 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
             .collect();
         rows.sort_by(|a, b| (a.0, a.1, &a.2.name).cmp(&(b.0, b.1, &b.2.name)));
         rows.into_iter().map(|(_, _, r)| r).collect()
+    } else {
+        vec![]
+    };
+    let not_here = if on && n.away.is_none() && n.place == Place::TrainingGround {
+        let club = career.club_id;
+        let here_players: std::collections::BTreeSet<Id> = here
+            .iter()
+            .filter_map(|r| match r.who {
+                Who::Player(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let any_player_here = !here_players.is_empty();
+        let in_senior_matchday = |id: Id| {
+            career.tactic.lineup.iter().any(|&slot| slot == Some(id)) || career.tactic.bench.contains(&id)
+        };
+        let mut rows: Vec<(u8, PersonHere)> = Vec::new();
+        for p in world.squad(club) {
+            if here_players.contains(&p.id) {
+                continue;
+            }
+            let expected_first_team = p.squad != SquadRole::Youth
+                || career.academy.with_first_team.contains(&p.id)
+                || in_senior_matchday(p.id);
+            if !expected_first_team {
+                continue;
+            }
+            let w = Who::Player(p.id);
+            let wb = crate::talk::whereabouts::whereabouts(world, career, w, n.minute);
+            let on_leave = crate::talk::comms::on_leave(career, p.id);
+            let on_intl = career
+                .intl
+                .away
+                .get(&p.id)
+                .is_some_and(|(from, until, _)| today >= *from && today <= *until);
+            let at_other_venue = wb.as_ref().and_then(|x| x.at).is_some_and(|pl| pl != Place::TrainingGround);
+            if !any_player_here && !on_leave && !on_intl && !at_other_venue {
+                continue;
+            }
+            let doing = wb.map(|x| x.doing).unwrap_or_else(|| "Away from the training ground".to_string());
+            let injured = career.players.get(&p.id).is_some_and(|s| s.injury_days > 0);
+            rows.push((
+                pos_rank(p.position),
+                PersonHere {
+                    who: w,
+                    name: talk::name(world, career, w),
+                    role: talk::role_text(world, career, w),
+                    short_role: short_role_of(world, career, w),
+                    group: "Not on site".to_string(),
+                    group_order: 9,
+                    doing,
+                    injured,
+                    walk_in: false,
+                    spoken: career.agenda.met_today.contains(&w.key()),
+                },
+            ));
+        }
+        rows.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
+        rows.into_iter().map(|(_, r)| r).collect()
     } else {
         vec![]
     };
@@ -6623,6 +6694,7 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
         now: n,
         places,
         here,
+        not_here,
         today: today_list,
         upcoming,
         recent,

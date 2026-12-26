@@ -275,15 +275,20 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
     match who {
         Who::Player(id) => {
             let p = world.player(id).filter(|p| p.club_id == Some(club))?;
-            if p.squad == SquadRole::Youth {
+            if let Some((from, until, nation)) = career.intl.away.get(&id) {
+                if d >= *from && d <= *until {
+                    return w(None, &format!("Away on international duty ({nation})"), None);
+                }
+            }
+            if super::comms::on_leave(career, id) {
+                return w(None, "Away on personal leave", None);
+            }
+            if crate::career::academy::trains_in_academy(career, p) {
                 return if (clock::TRAINING_IN()..clock::EVENING()).contains(&minute) {
                     w(Some(Place::Academy), "With the academy", Some(clock::EVENING()))
                 } else {
                     w(None, "Away from the club", None)
                 };
-            }
-            if p.loan.is_some() {
-                return None;
             }
             let injured = career.players.get(&id).is_some_and(|s| s.injury_days > 0);
             let b = career.training.daily_blocks;
@@ -1122,7 +1127,7 @@ pub fn describe_now(world: &World, career: &Career, who: Who) -> Option<String> 
     if let Some(f) = super::today_fixture(career) {
         let club = career.club_id;
         let insider = match who {
-            Who::Player(id) => world.player(id).is_some_and(|p| p.club_id == Some(club) && p.loan.is_none()),
+            Who::Player(id) => world.player(id).is_some_and(|p| p.club_id == Some(club)),
             Who::Staff(id) => world.staff.iter().any(|s| s.id == id && s.club_id == Some(club)),
             _ => false,
         };
@@ -1168,11 +1173,16 @@ pub fn can_summon(world: &World, career: &Career, who: Who) -> Result<(), String
         }
         Who::Player(id) => {
             let Some(p) = world.player(id) else { return Err("Unknown player.".into()) };
-            if p.club_id != Some(club) || p.loan.is_some() {
+            if p.club_id != Some(club) {
                 return Err("He is not currently at your club.".into());
             }
             if super::comms::on_leave(career, id) {
                 return Err("He is currently away on leave.".into());
+            }
+            if let Some((from, until, nation)) = career.intl.away.get(&id) {
+                if career.date >= *from && career.date <= *until {
+                    return Err(format!("He is currently away on international duty with {nation}."));
+                }
             }
         }
         Who::Agent(id) => {
@@ -1346,6 +1356,113 @@ mod tests {
         }
         let sched = today_schedule_summary(&w, &c).unwrap_or_default();
         assert!(sched.to_lowercase().contains("rest day"), "AI schedule summary should state rest day: {sched}");
+    }
+
+    #[test]
+    fn loaned_in_youth_first_team_leave_and_intl_whereabouts() {
+        let pack = Pack::england();
+        let mut w = generate(&pack, 83);
+        let cid = w.clubs[0].id;
+        let other_cid = w.clubs[1].id;
+        let mut c = career::new_career(&mut w, cid, Seat::club(false, true)).unwrap();
+        // Force a deterministic active training morning (09:30) at the training ground.
+        let mut active_row = vec![crate::career::training::Session::Rest; crate::career::training::HOURLY_SLOTS];
+        active_row[0] = crate::career::training::Session::Attacking;
+        active_row[1] = crate::career::training::Session::Attacking;
+        c.training.date_overrides.insert(c.date, active_row);
+        if let Some(now) = c.agenda.now.as_mut() {
+            now.minute = 9 * 60 + 30;
+            now.place = Place::TrainingGround;
+        }
+
+        // 1. Loaned-in player (club_id == cid, loan.is_some()) must be at TrainingGround and summonable.
+        let loaned_in_id = w
+            .players
+            .iter_mut()
+            .find(|p| p.club_id == Some(cid) && p.squad == SquadRole::Senior)
+            .expect("senior player")
+            .id;
+        if let Some(p) = w.players.iter_mut().find(|p| p.id == loaned_in_id) {
+            p.loan = Some(crate::model::Loan {
+                parent_id: other_cid,
+                until: c.date.add_days(180),
+                wage_pct: 50,
+                option_to_buy: None,
+                clauses: Default::default(),
+            });
+        }
+        let wb_in = whereabouts(&w, &c, Who::Player(loaned_in_id), 9 * 60 + 30).expect("loaned-in whereabouts");
+        assert_eq!(wb_in.at, Some(Place::TrainingGround), "loaned-in player trains with the club");
+        assert!(can_summon(&w, &c, Who::Player(loaned_in_id)).is_ok(), "loaned-in player can be summoned");
+        assert!(
+            agenda::people_at(&w, &c, Place::TrainingGround).contains(&Who::Player(loaned_in_id)),
+            "loaned-in player appears at TrainingGround"
+        );
+
+        // 2. Loaned-out player (club_id == other_cid, parent_id == cid) must NOT be at TrainingGround.
+        let loaned_out_id = w
+            .players
+            .iter_mut()
+            .find(|p| p.club_id == Some(cid) && p.squad == SquadRole::Senior && p.id != loaned_in_id)
+            .expect("second senior player")
+            .id;
+        if let Some(p) = w.players.iter_mut().find(|p| p.id == loaned_out_id) {
+            p.club_id = Some(other_cid);
+            p.loan = Some(crate::model::Loan {
+                parent_id: cid,
+                until: c.date.add_days(180),
+                wage_pct: 50,
+                option_to_buy: None,
+                clauses: Default::default(),
+            });
+        }
+        assert!(whereabouts(&w, &c, Who::Player(loaned_out_id), 9 * 60 + 30).is_none());
+        assert!(can_summon(&w, &c, Who::Player(loaned_out_id)).is_err());
+
+        // 3. Youth player: trains at Academy by default, moves to TrainingGround when in with_first_team.
+        if let Some(youth_id) = w.squad(cid).find(|p| p.squad == SquadRole::Youth).map(|p| p.id) {
+            let wb_acad = whereabouts(&w, &c, Who::Player(youth_id), 9 * 60 + 30).expect("youth academy whereabouts");
+            assert_eq!(wb_acad.at, Some(Place::Academy));
+            c.academy.with_first_team.insert(youth_id);
+            let wb_ft = whereabouts(&w, &c, Who::Player(youth_id), 9 * 60 + 30).expect("youth first-team whereabouts");
+            assert_eq!(wb_ft.at, Some(Place::TrainingGround));
+            assert!(agenda::people_at(&w, &c, Place::TrainingGround).contains(&Who::Player(youth_id)));
+            c.academy.with_first_team.remove(&youth_id);
+        }
+
+        // 4. Personal leave & international duty keep players off the training ground and list them in not_here.
+        let away_leave_id = w
+            .squad(cid)
+            .find(|p| p.squad == SquadRole::Senior && p.id != loaned_in_id)
+            .expect("third senior player")
+            .id;
+        let away_intl_id = w
+            .squad(cid)
+            .find(|p| p.squad == SquadRole::Senior && p.id != loaned_in_id && p.id != away_leave_id)
+            .expect("fourth senior player")
+            .id;
+        c.talk.comms.leave.insert(away_leave_id, c.date.add_days(3));
+        c.intl.away.insert(away_intl_id, (c.date, c.date.add_days(5), "England".into()));
+
+        let wb_leave = whereabouts(&w, &c, Who::Player(away_leave_id), 9 * 60 + 30).expect("leave whereabouts");
+        assert_eq!(wb_leave.at, None);
+        assert!(wb_leave.doing.to_lowercase().contains("leave"));
+        assert!(can_summon(&w, &c, Who::Player(away_leave_id)).is_err());
+
+        let wb_intl = whereabouts(&w, &c, Who::Player(away_intl_id), 9 * 60 + 30).expect("intl whereabouts");
+        assert_eq!(wb_intl.at, None);
+        assert!(wb_intl.doing.contains("England"));
+        assert!(can_summon(&w, &c, Who::Player(away_intl_id)).is_err());
+
+        let av = agenda::view(&w, &mut c);
+        assert!(
+            av.not_here.iter().any(|r| r.who == Who::Player(away_leave_id) && r.doing.to_lowercase().contains("leave")),
+            "player on leave should appear in not_here"
+        );
+        assert!(
+            av.not_here.iter().any(|r| r.who == Who::Player(away_intl_id) && r.doing.contains("England")),
+            "player on international duty should appear in not_here"
+        );
     }
 }
 

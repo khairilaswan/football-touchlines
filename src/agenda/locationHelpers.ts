@@ -220,6 +220,20 @@ export function filterHereGroups(groups: HereGroup[], selectedGroup: string, que
     .filter((g) => g.people.length > 0);
 }
 
+/** Filters expected squad players who are not currently on site by the Location search query. */
+export function filterNotHere(people: PersonHere[] | undefined, query: string): PersonHere[] {
+  if (!people || people.length === 0) return [];
+  const q = query.trim().toLowerCase();
+  if (!q) return people;
+  return people.filter(
+    (p) =>
+      p.name.toLowerCase().includes(q) ||
+      p.short_role.toLowerCase().includes(q) ||
+      p.role.toLowerCase().includes(q) ||
+      p.doing.toLowerCase().includes(q),
+  );
+}
+
 /**
  * Pure mirror of the core Option A owner training-ground rule:
  * the owner only visits the training ground to watch training when a real squad

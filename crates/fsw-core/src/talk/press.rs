@@ -741,7 +741,7 @@ fn ideas(world: &World, career: &Career, fixture: Option<u32>, rng: &mut Rng) ->
     // Top scorer, and the big names.
     let star = world
         .squad(user)
-        .filter(|p| p.squad == SquadRole::Senior && p.loan.is_none())
+        .filter(|p| p.squad == SquadRole::Senior)
         .max_by_key(|p| (career.players.get(&p.id).map(|s| s.goals).unwrap_or(0), p.ability));
     if let Some(p) = star {
         let goals = career.players.get(&p.id).map(|s| s.goals).unwrap_or(0);

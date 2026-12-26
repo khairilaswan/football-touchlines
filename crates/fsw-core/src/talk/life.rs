@@ -401,7 +401,7 @@ fn pals(world: &World, career: &Career, who: Id, rng: &mut Rng, n: usize) -> Vec
 fn pals_except(world: &World, career: &Career, who: Id, rng: &mut Rng, n: usize, except: &[Id]) -> Vec<Id> {
     let mut v: Vec<(i32, Id)> = world
         .squad(career.club_id)
-        .filter(|p| p.id != who && p.squad == SquadRole::Senior && p.loan.is_none() && !except.contains(&p.id))
+        .filter(|p| p.id != who && p.squad == SquadRole::Senior && !except.contains(&p.id))
         .filter(|p| career.players.get(&p.id).is_none_or(|s| s.injury_days == 0))
         .map(|p| {
             let rel = relations::get(world, career, Who::Player(who), Who::Player(p.id));
@@ -433,7 +433,7 @@ pub fn daily(world: &World, career: &mut Career) {
         let plans = plan_players(world, career, today);
         career.talk.life.plans.extend(plans);
     }
-    let players: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect();
+    let players: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
     for id in players {
         let plan = plan_for(career, Who::Player(id)).cloned();
         if plan.as_ref().is_some_and(|p| p.host.is_some()) {
@@ -612,7 +612,7 @@ fn plan_players(world: &World, career: &Career, d: Date) -> Vec<Plan> {
     let (next, played) = fixtures_on(career, d);
     let played = if d == career.date { played } else { None };
     let blocks = active_training_intervals(world, career, d);
-    let ids: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect();
+    let ids: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
     let mut out: Vec<Plan> = Vec::new();
     let mut taken: Vec<Id> = Vec::new();
     let mut hosts: Vec<Id> = Vec::new();
@@ -1695,7 +1695,7 @@ fn staff_evening(world: &World, career: &mut Career, id: Id, role: StaffRole, rn
         Study => {
             let has_tired = world
                 .squad(career.club_id)
-                .filter(|p| p.squad == crate::model::SquadRole::Senior && p.loan.is_none())
+                .filter(|p| p.squad == crate::model::SquadRole::Senior)
                 .any(|p| career.players.get(&p.id).is_some_and(|s| s.condition < 0.82 && s.injury_days == 0));
             let topic = if has_tired {
                 *rng.pick(&["pressing triggers", "set pieces", "build-up play", "the next opponent", "recovery sessions"])
@@ -1765,7 +1765,7 @@ fn staff_evening(world: &World, career: &mut Career, id: Id, role: StaffRole, rn
 fn late_work(world: &World, career: &mut Career, id: Id, role: StaffRole, rng: &mut Rng) -> Option<String> {
     let club = career.club_id;
     let me = first(world, career, Who::Staff(id));
-    let squad: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect();
+    let squad: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
     match role.base() {
         StaffRole::Physio => {
             let hurt: Vec<Id> = squad.iter().copied().filter(|p| career.players.get(p).is_some_and(|s| s.injury_days > 1)).collect();
@@ -1931,7 +1931,7 @@ fn weekly_free_will(world: &World, career: &mut Career, rng: &mut Rng) {
     let club = career.club_id;
     let club_nation = world.club_nation(club).to_string();
     let today = career.date;
-    let squad: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect();
+    let squad: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
     if squad.is_empty() {
         return;
     }

@@ -515,7 +515,7 @@ fn press_round(world: &World, career: &mut Career) {
         } else if rng.chance(f64::from(sensational) / 450.0) {
             // A made-up story about a player in the league.
             let club = if rng.chance(0.35) { user } else { *rng.pick(&league_clubs) };
-            let squad: Vec<&crate::model::Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).collect();
+            let squad: Vec<&crate::model::Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
             if squad.is_empty() {
                 continue;
             }

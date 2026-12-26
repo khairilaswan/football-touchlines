@@ -239,6 +239,8 @@ pub struct SquadRow {
     pub wage: i64,
     pub contract_expires: Option<Date>,
     pub youth: bool,
+    /// True when this youth player is assigned to train with the first team.
+    pub with_first_team: bool,
     pub squad_role: SquadRole,
     pub value: i64,
     pub listed: bool,
@@ -949,6 +951,9 @@ pub fn squad(world: &World, career: &Career, club_id: Id) -> Vec<SquadRow> {
                 wage: p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0),
                 contract_expires: p.contract.as_ref().map(|c| c.expires),
                 youth: p.squad == SquadRole::Youth,
+                with_first_team: p.club_id == Some(career.club_id)
+                    && p.squad == SquadRole::Youth
+                    && career.academy.with_first_team.contains(&p.id),
                 squad_role: p.squad,
                 value: p.value,
                 listed: career.market.listed.contains(&p.id),

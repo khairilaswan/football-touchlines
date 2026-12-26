@@ -1304,7 +1304,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
     if kind == Kind::Team {
         let mut squad_ids: Vec<Id> = world
             .squad(career.club_id)
-            .filter(|p| p.squad == SquadRole::Senior && p.loan.is_none())
+            .filter(|p| p.squad == SquadRole::Senior)
             .map(|p| p.id)
             .collect();
         // Prioritise captain, unhappy players, and highest-ability senior voices (cap at 10 for readability).

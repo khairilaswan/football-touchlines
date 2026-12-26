@@ -454,6 +454,7 @@ export interface SquadRow {
   wage: number;
   contract_expires: string | null;
   youth: boolean;
+  with_first_team?: boolean;
   squad_role?: TeamScope;
   value: number;
   listed: boolean;

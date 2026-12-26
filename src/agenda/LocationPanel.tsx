@@ -29,6 +29,7 @@ import {
   computeLocationParallax,
   consumePendingLocationNotice,
   filterHereGroups,
+  filterNotHere,
   formatVenueCardDetail,
   getPlaceSceneMeta,
   groupHerePeople,
@@ -183,6 +184,7 @@ export default function LocationPanel({
     setHereGroup("all");
     setHereQuery("");
     setCollapsedDepts({});
+    setNotHereCollapsed(false);
   }, [currentPlace]);
 
   useEffect(() => {
@@ -194,10 +196,16 @@ export default function LocationPanel({
     );
   }, [currentPlace]);
 
+  const [notHereCollapsed, setNotHereCollapsed] = useState(false);
+
   const hereGroups = useMemo(() => (view ? groupHerePeople(view.here) : []), [view]);
   const visibleGroups = useMemo(
     () => filterHereGroups(hereGroups, hereGroup, hereQuery),
     [hereGroups, hereGroup, hereQuery],
+  );
+  const visibleNotHere = useMemo(
+    () => filterNotHere(view?.not_here, hereQuery),
+    [view, hereQuery],
   );
   const priorityHere = useMemo(() => (view ? view.here.filter((p) => p.walk_in) : []), [view]);
   const allCollapsed = visibleGroups.length > 0 && visibleGroups.every((g) => Boolean(collapsedDepts[g.group]));
@@ -806,7 +814,7 @@ export default function LocationPanel({
             <span className="small muted loc-mono">{view.here.length}</span>
           </div>
           <div className="row tight" style={{ marginTop: 0 }}>
-            {view.here.length >= 10 && (
+            {view.here.length + (view.not_here?.length ?? 0) >= 10 && (
               <input
                 className="here-search"
                 placeholder="Filter by name, role or activity…"
@@ -931,7 +939,7 @@ export default function LocationPanel({
           </p>
         )}
 
-        {view.here.length > 0 && visibleGroups.length === 0 && (
+        {view.here.length > 0 && visibleGroups.length === 0 && visibleNotHere.length === 0 && (
           <p className="muted small">No one here matches &ldquo;{hereQuery}&rdquo;.</p>
         )}
 
@@ -974,6 +982,62 @@ export default function LocationPanel({
               </div>
             );
           })}
+
+          {visibleNotHere.length > 0 && (hereGroup === "all" || Boolean(hereQuery.trim())) && (
+            <div className="loc-dept-group loc-not-here-group">
+              <button
+                type="button"
+                className="loc-dept-head"
+                aria-expanded={!(notHereCollapsed && !hereQuery.trim())}
+                onClick={() => setNotHereCollapsed((prev) => !prev)}
+              >
+                <span className="loc-dept-title">
+                  <span className="loc-dept-chev" aria-hidden="true">
+                    {notHereCollapsed && !hereQuery.trim() ? "▸" : "▾"}
+                  </span>
+                  <span>Not on site</span>
+                </span>
+                <span className="loc-mono">{visibleNotHere.length}</span>
+              </button>
+              {!(notHereCollapsed && !hereQuery.trim()) && (
+                <ul className="plain loc-person-list">
+                  {visibleNotHere.map((person) => (
+                    <li key={whoKey(person.who)} className="loc-person-row is-not-here">
+                      <ChatFace who={person.who} name={person.name} size={34} reaction={null} link={false} />
+                      <div className="loc-person-main">
+                        <div className="loc-person-title-line">
+                          <button
+                            type="button"
+                            className="link loc-person-name"
+                            onClick={() =>
+                              person.who.kind === "player" ? onPlayer(person.who.id) : setNpcCard(person.who)
+                            }
+                            data-tip="Open player profile"
+                          >
+                            {person.name}
+                          </button>
+                          {person.injured && <span className="loc-person-flag is-warn">Injured</span>}
+                        </div>
+                        <div
+                          className="loc-person-sub"
+                          title={[person.short_role || person.role, person.doing].filter(Boolean).join(" · ")}
+                        >
+                          <span>{person.short_role || person.role}</span>
+                          {person.doing && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{person.doing}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <span className="loc-person-flag is-muted">Away</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       </section>
 

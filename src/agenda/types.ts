@@ -362,6 +362,8 @@ export interface AgendaView {
   now: Now;
   places: PlaceInfo[];
   here: PersonHere[];
+  /** Expected first-team squad players not currently at this venue (e.g. leave, international duty, academy, errand). */
+  not_here?: PersonHere[];
   today: EntryView[];
   upcoming: EntryView[];
   recent: EntryView[];

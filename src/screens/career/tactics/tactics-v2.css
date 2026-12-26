@@ -112,3 +112,31 @@
 .shape-board .slot .slot-name:hover { text-decoration: underline; background: #0006; }
 .shape-board .spots { pointer-events: none; }
 h2 .heading-link { font: inherit; }
+
+/* ----- Inline non-blocking academy first-team training prompt */
+.tactics-academy-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 9px 12px;
+  margin: 0 0 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-2, var(--surface)));
+  font-size: 13px;
+  color: var(--text);
+}
+.tactics-academy-prompt-copy {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tactics-academy-prompt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}

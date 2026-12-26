@@ -617,7 +617,7 @@ fn club_lines(world: &World, career: &Career, who: Who, focus: super::role_brief
     out.push(format!("- Club: {}, founded {} in {}.{ground}{owner_part}{captain_part}", club.name, club.founded, club.town));
     if focus.tactics || focus.recruitment || focus.morale || focus.match_talk {
         let mut squad: Vec<(u8, String)> =
-            world.squad(club_id).filter(|p| p.loan.is_none()).filter(|p| who != Who::Player(p.id)).map(|p| (p.ability, p.person.full_name())).collect();
+            world.squad(club_id).filter(|p| who != Who::Player(p.id)).map(|p| (p.ability, p.person.full_name())).collect();
         squad.sort_by(|a, b| b.0.cmp(&a.0));
         if !squad.is_empty() {
             let names: Vec<String> = squad.into_iter().take(8).map(|(_, n)| n).collect();
