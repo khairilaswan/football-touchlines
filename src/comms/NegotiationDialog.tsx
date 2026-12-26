@@ -179,8 +179,12 @@ export default function NegotiationDialog({ id, onClose }: { id: number; onClose
   const editable = live && neg.status !== "agreed";
   const set = (patch: Partial<Package>) => setDraft({ ...draft, ...patch });
   const [statusText, statusClass] = STATUS[neg.status];
-  const rise = draft.wage_weekly - (neg.current?.wage_weekly ?? 0);
-  const overBudget = neg.about.kind === "renewal" && rise > neg.wage_room;
+  const rise = Math.max(0, draft.wage_weekly - (neg.current?.wage_weekly ?? 0));
+  const overWage = neg.about.kind === "renewal" && rise > 0 && rise > neg.wage_room;
+  const upfrontCost = draft.signing_bonus + draft.agent_fee;
+  const upfrontLimit = neg.renewal_upfront_limit ?? neg.transfer_budget;
+  const overUpfront = neg.about.kind === "renewal" && upfrontCost > 0 && upfrontCost > upfrontLimit;
+  const overBudget = overWage || overUpfront;
   const unsaved = JSON.stringify(draft) !== JSON.stringify(neg.draft);
   const ask = neg.ask;
   const imageMonthly = Math.round((neg.image_weekly * 52) / 12);
@@ -377,9 +381,16 @@ export default function NegotiationDialog({ id, onClose }: { id: number; onClose
             <small className="muted">{neg.gap}%</small>
           </div>
           {neg.about.kind === "renewal" && (
-            <p className={`small ${overBudget ? "error" : "muted"}`}>
-              Wage budget left: {money(Math.max(0, neg.wage_room))} a week{overBudget ? ". This rise is over budget." : "."}
-            </p>
+            <>
+              <p className={`small ${overWage ? "error" : "muted"}`}>
+                Wage budget left: {money(Math.max(0, neg.wage_room))} a week{overWage ? ". This rise is over budget." : "."}
+              </p>
+              {overUpfront && (
+                <p className="small error">
+                  Signing-on and agent fees ({money(upfrontCost)}) exceed available funds ({money(Math.max(0, upfrontLimit))}).
+                </p>
+              )}
+            </>
           )}
         </section>
         <section className="card neg-history">

@@ -396,6 +396,8 @@ pub struct View {
     pub priorities: Vec<String>,
     /// The club's money for fees right now.
     pub transfer_budget: i64,
+    /// The most the club can pay upfront (signing-on + agent fee) on a renewal.
+    pub renewal_upfront_limit: i64,
 }
 
 pub fn role_label(r: Role) -> &'static str {
@@ -443,6 +445,8 @@ pub fn view(world: &World, career: &Career, neg: &Negotiation) -> View {
     let want = wanted(&neg.ask, &neg.draft, &ctx);
     let have = value(&neg.draft, &ctx);
     let gap = if want <= 0.0 { 100 } else { ((have / (want * 0.97)).min(1.0) * 100.0).round() as u8 };
+    let avail_tb = market::available_transfer_budget(world, career, career.club_id);
+    let balance = world.club(career.club_id).map(|c| c.finances.balance).unwrap_or(0);
     View {
         neg: neg.clone(),
         current,
@@ -455,7 +459,8 @@ pub fn view(world: &World, career: &Career, neg: &Negotiation) -> View {
         image_weekly: image.round() as i64,
         has_agent: matches!(neg.rep, Who::Agent(_)),
         priorities: priorities(world, neg),
-        transfer_budget: market::available_transfer_budget(world, career, career.club_id),
+        transfer_budget: avail_tb,
+        renewal_upfront_limit: balance.max(avail_tb).max(0),
     }
 }
 
@@ -843,8 +848,9 @@ fn send_offer(world: &World, career: &mut Career, id: u32, package: Package) -> 
             return Err(format!("{} has already agreed a pre-contract with another club.", neg.player_name));
         }
         let current = world.player(neg.player).and_then(|p| p.contract.as_ref()).map(|c| c.wage_weekly).unwrap_or(0);
+        let extra = (package.wage_weekly - current).max(0);
         let room = market::available_wage_room(world, career, career.club_id);
-        if package.wage_weekly - current > room {
+        if extra > 0 && extra > room {
             return Err(format!("That rise would break the wage budget ({} left).", market::money(room.max(0))));
         }
         market::renewal_upfront_check(world, career, career.club_id, package.signing_bonus, package.agent_fee)?;
