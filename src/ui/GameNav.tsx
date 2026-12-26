@@ -1,5 +1,5 @@
 import { createContext, MouseEvent, ReactNode, useContext } from "react";
-import type { Id, OfferDraft, ScreenContext, SuggestedOffer, TalkKind, TalkView, Who } from "../types";
+import type { Id, OfferDraft, ScreenContext, SuggestedOffer, SuggestedTactic, TalkKind, TalkView, Who } from "../types";
 import HoverCard from "./HoverCard";
 import { EntityCardView } from "./EntityCard";
 import { usePlayerHighlight } from "./PlayerHighlightStore";
@@ -51,6 +51,8 @@ export interface GameNav {
   setTacticsFocusSlot?: (slot: number | null) => void;
   /** Loads a chat-suggested transfer or loan offer straight into the Transfer Room OfferForm. */
   applySuggestedOffer?: (offer: SuggestedOffer) => void;
+  /** Applies a staff-suggested tactical tweak directly to the club tactic and refreshes the board. */
+  applySuggestedTactic?: (convId: number | null, tactic: SuggestedTactic) => Promise<{ message: string; view?: TalkView | null }>;
   /** Jumps straight to today's match or next due scheduled event (same flow as Continue). */
   proceedSchedule?: () => void;
   /** Surfaces a toast notification in the career shell (e.g. schedule conflict/late alerts). */

@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { invoke } from "@tauri-apps/api/core";
 import { api, money, niceDate, ordinal } from "../../api";
 import { perf } from "../../speed/perf";
-import type { CareerHeader, LiveStart, Loaded, MatchForecast, OfferDraft, PlayedMatch, SavedMatchInfo, ScreenContext, Stop, SuggestedOffer, TalkView } from "../../types";
+import type { CareerHeader, LiveStart, Loaded, MatchForecast, OfferDraft, PlayedMatch, SavedMatchInfo, ScreenContext, Stop, SuggestedOffer, SuggestedTactic, TalkView } from "../../types";
 import { pdsApi } from "../../pds/api";
 import Crest from "../../components/Crest";
 import PlayerProfile from "./PlayerProfile";
@@ -1054,6 +1054,12 @@ export default function CareerScreen({
         setManage(offer.player_id);
       }
       window.dispatchEvent(new CustomEvent("fsw-apply-offer", { detail: offer }));
+    },
+    applySuggestedTactic: async (convId: number | null, tactic: SuggestedTactic) => {
+      const res = await api.talkApplyTactic(convId, tactic);
+      setStepNote(res.message);
+      reload();
+      return res;
     },
     proceedSchedule: () => {
       void proceed();

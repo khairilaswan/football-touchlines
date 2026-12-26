@@ -166,12 +166,53 @@ pub fn of(world: &World, career: &Career, who: Who) -> Voice {
     Voice { habit, humour: pick(HUMOUR, h, 2), interest: pick(INTEREST, h, 3), outlook }
 }
 
+/// Quoted or lexical catchphrases associated with a verbal habit, so we can
+/// programmatically suppress the habit from the prompt once used once in a chat.
+pub fn habit_triggers(habit: &str) -> &'static [&'static str] {
+    match habit {
+        "you often say 'to be fair'" => &["to be fair"],
+        "you start important points with 'listen'" => &["listen,", "listen."],
+        "you finish thoughts with 'you know what I mean?'" => &["you know what i mean"],
+        "you call people 'pal' or 'mate'" => &["pal", "mate"],
+        "you understate everything ('not ideal', 'could be worse')" => &["not ideal", "could be worse"],
+        "you say 'hmm' or 'right' while thinking" => &["hmm"],
+        "you use colourful comparisons ('like a cat on a hot tin roof')" => &["hot tin roof"],
+        _ => &[],
+    }
+}
+
+/// True if the speaker has already used their verbal catchphrase in earlier turns of this chat.
+pub fn habit_already_used(habit: &str, earlier_lines: &[&str]) -> bool {
+    let triggers = habit_triggers(habit);
+    if triggers.is_empty() {
+        return false;
+    }
+    earlier_lines.iter().any(|line| {
+        let low = line.to_lowercase();
+        triggers.iter().any(|t| low.contains(t))
+    })
+}
+
 /// One line for the persona card.
 pub fn line(v: &Voice) -> String {
-    let mut s = format!(
-        "Your voice: {} (a habit to show now and then, at most once in a conversation, never in every line). Humour: {}. Outside football, {}.",
-        v.habit, v.humour, v.interest
-    );
+    line_for_conv(v, &[])
+}
+
+/// Conversation-aware voice line: omits the verbal catchphrase once the speaker
+/// has already used it once in this conversation, preventing small local LLMs
+/// from repeating "To be fair," every turn.
+pub fn line_for_conv(v: &Voice, earlier_lines: &[&str]) -> String {
+    let mut s = if habit_already_used(v.habit, earlier_lines) {
+        format!(
+            "Your voice: natural and varied (do NOT reuse your catchphrase again in this conversation). Humour: {}. Outside football, {}.",
+            v.humour, v.interest
+        )
+    } else {
+        format!(
+            "Your voice: {} (show it at most once in this conversation, never in back-to-back replies). Humour: {}. Outside football, {}.",
+            v.habit, v.humour, v.interest
+        )
+    };
     if let Some(o) = v.outlook {
         s.push_str(&format!(" At heart {o}."));
     }

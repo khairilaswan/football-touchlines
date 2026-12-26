@@ -638,7 +638,7 @@ pub fn prompt_hint(world: &World, conv: &Conversation) -> String {
         _ => "",
     };
     format!(
-        "If you want to pull up a screen or board to illustrate your point (ONLY when genuinely helpful, not on casual chatter), set changes.show_screen to one of: [{}]{extra} (or {{\"target\": \"...\", \"reason\": \"short label\"}}).",
+        "If you want to pull up a screen or board to illustrate your point (ONLY when genuinely helpful, not on casual chatter), set changes.show_screen to one of: [{}]{extra} (or {{\"target\": \"...\", \"reason\": \"short label\"}}). In your spoken reply, refer to it naturally in-world (e.g. 'let's look at the league table') — NEVER mention raw screen keys in quotes, 'internal tools', or JSON.",
         list.join(", ")
     )
 }

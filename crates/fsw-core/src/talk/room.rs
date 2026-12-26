@@ -656,7 +656,7 @@ pub fn aside(world: &World, career: &Career, conv: &Conversation, who: &Addresse
         }
         if rng.chance(0.32) {
             if let Some(i) = pick(&mut rng, &|p| f64::from((t(p, |p| p.cooperativeness) - 45).max(0) + 5)) {
-                return Some(Aside { member: i, key: "aside_support", gist: "adds a supporting point from their own area, building on the previous speaker", mood: 0 });
+                return Some(Aside { member: i, key: "aside_support_tactical", gist: "adds a supporting point from their own area, building on the previous speaker", mood: 0 });
             }
         }
     }
@@ -981,10 +981,13 @@ pub fn aside_line(key: &str, seed: u64) -> &'static str {
         "aside_back" => &["He's right, lads. We all know it.", "Listen to the gaffer. We've been off it.", "No excuses. It's on us to fix it."],
         "aside_rally" => &["Come on then! Let's have it!", "That's it, lads. Saturday, we go for them!", "Yes! Let's show them!"],
         "aside_support" => {
+            &["For what it's worth, I'd back that.", "I agree with that — we all need to pull the same way.", "Fair point. We need to be clear on our standards."]
+        }
+        "aside_support_tactical" => {
             &["For what it's worth, I'd back that.", "From my side, I agree. The numbers say the same.", "I'd add one thing: we need to plan it properly."]
         }
         "aside_counter" => &[
-            "I see it slightly differently, to be fair — we shouldn't rush that.",
+            "I see it slightly differently — we shouldn't rush that.",
             "Hold on, from my side there's another angle to consider.",
             "With respect, I'm not completely sure that's the whole picture.",
         ],

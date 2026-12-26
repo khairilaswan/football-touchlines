@@ -1409,6 +1409,7 @@ pub fn run() {
             ai::bench_talk,
             ai::match_colour,
             ai::talk_action,
+            ai::talk_apply_tactic,
             comms::comms_view,
             comms::comms_preview,
             comms::comms_send,

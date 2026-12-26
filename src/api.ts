@@ -293,6 +293,8 @@ export const api = {
     invoke<TalkView>("talk_say", { id, text, approach, tone: tone ?? null, screenCtx: screenCtx ?? null }),
   talkSuggestReplies: (id: number) => invoke<import("./types").SuggestedReply[]>("talk_suggest_replies", { id }),
   talkFinish: (id: number) => invoke<TalkView>("talk_finish", { id }),
+  talkApplyTactic: (convId: number | null, tactic: import("./types").SuggestedTactic) =>
+    invoke<{ message: string; view?: TalkView | null }>("talk_apply_tactic", { convId, tactic }),
   /** Walk away from a talk face to face or a meeting before the end. */
   talkWalkOut: (id: number) => invoke<TalkView>("talk_walk_out", { id }),
   /** Raise an agenda item in a meeting under way. */

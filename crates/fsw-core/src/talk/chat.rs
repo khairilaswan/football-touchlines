@@ -189,9 +189,12 @@ pub struct Turn {
     /// What changed, in words ("He looks happier.").
     #[serde(default)]
     pub note: Option<String>,
-    /// Who said it, in a meeting with several people.
+    /// Who said it, in a meeting with several people (and stamped on 1-on-1 NPC turns for immutability).
     #[serde(default)]
     pub speaker: Option<String>,
+    /// Immutable speaker identity for avatar/link resolution even after a room target switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_who: Option<Who>,
     /// How fast it was said, as the model marked it ("slow", "fast"), for the voice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<String>,
@@ -214,6 +217,9 @@ pub struct Turn {
     /// Optional transfer or loan offer proposed in chat (clickable "Load into Offer Form").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_offer: Option<super::verdict::SuggestedOffer>,
+    /// Optional tactical change proposed by own-club staff (clickable "Apply tactic").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_tactic: Option<super::verdict::SuggestedTactic>,
 }
 
 /// How someone took an exchange, from what it moved: -2 (angry) to +2
@@ -346,6 +352,9 @@ pub struct Conversation {
     /// Setting label for micro-encounters (e.g. "Match tunnel", "Physio room").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub micro_label: Option<String>,
+    /// Guard preventing duplicate post-conversation AI summary memory writes for the same chat.
+    #[serde(default)]
+    pub ai_summarised: bool,
 }
 
 /// A meeting: several people in one conversation. Each reply comes from
@@ -1255,6 +1264,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         resolution_note: None,
         micro: false,
         micro_label: None,
+        ai_summarised: false,
     };
     for r in &fit.reasons {
         conv.log.push(LogEntry { kind: LogKind::Info, text: r.clone() });
@@ -1275,7 +1285,8 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                 tone: Some("evasive".into()),
                 by_ai: false,
                 note: Some("You can insist if it is urgent.".into()),
-                speaker: None,
+                speaker: Some(conv.with_name.clone()),
+                speaker_who: Some(with),
                 pace: None,
                 mood: Some(-1),
                 deltas: Vec::new(),
@@ -1283,6 +1294,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                 quote: None,
                 show: None,
                 suggested_offer: None,
+                suggested_tactic: None,
             });
             conv.summary = Some(w.reason);
             push_conv(career, conv);
@@ -1499,7 +1511,11 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         opening_line
     };
     let note = conv.log.iter().find(|l| l.kind == LogKind::Warning).map(|l| l.text.clone());
-    let opener_speaker = conv.room.as_ref().map(|_| conv.with_name.clone());
+    let (opener_speaker, opener_who) = if kind == Kind::Team {
+        (None, None)
+    } else {
+        (Some(conv.with_name.clone()), Some(conv.with))
+    };
     let opener_tone = if kind == Kind::Team { Some("room".into()) } else { None };
     conv.turns.push(Turn {
         user: false,
@@ -1507,7 +1523,8 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         tone: opener_tone,
         by_ai: false,
         note,
-        speaker: if kind == Kind::Team { None } else { opener_speaker },
+        speaker: opener_speaker,
+        speaker_who: opener_who,
         pace: None,
         mood: None,
         deltas: Vec::new(),
@@ -1515,6 +1532,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         quote: None,
         show: None,
         suggested_offer: None,
+        suggested_tactic: None,
     });
     push_conv(career, conv);
     Ok(id)
@@ -1533,15 +1551,55 @@ fn push_conv(career: &mut Career, conv: Conversation) {
 pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, reply: Option<String>, log: Option<LogEntry>) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id && c.open) else { return };
     if let Some(u) = user_line {
-        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
+        c.turns.push(Turn {
+            user: true,
+            text: u,
+            tone: None,
+            by_ai: false,
+            note: None,
+            speaker: None,
+            speaker_who: None,
+            pace: None,
+            mood: None,
+            deltas: Vec::new(),
+            delta_reasons: Vec::new(),
+            quote: None,
+            show: None,
+            suggested_offer: None,
+            suggested_tactic: None,
+        });
     }
     if let Some(r) = reply {
-        let speaker = c.room.as_ref().and_then(|room| {
+        let (speaker, speaker_who) = if let Some(room) = c.room.as_ref() {
             let focus = room.pinned.or(room.last_speaker).unwrap_or(room.lead);
-            room.members.iter().find(|m| m.who == focus && !m.left).map(|m| m.name.clone())
-        });
+            room.members
+                .iter()
+                .find(|m| m.who == focus && !m.left)
+                .map(|m| (Some(m.name.clone()), Some(m.who)))
+                .unwrap_or_else(|| (Some(c.with_name.clone()), Some(c.with)))
+        } else if c.kind == Kind::Team {
+            (None, None)
+        } else {
+            (Some(c.with_name.clone()), Some(c.with))
+        };
         let note = log.as_ref().map(|l| l.text.clone()).filter(|t| *t != r);
-        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
+        c.turns.push(Turn {
+            user: false,
+            text: r,
+            tone: None,
+            by_ai: false,
+            note,
+            speaker,
+            speaker_who,
+            pace: None,
+            mood: None,
+            deltas: Vec::new(),
+            delta_reasons: Vec::new(),
+            quote: None,
+            show: None,
+            suggested_offer: None,
+            suggested_tactic: None,
+        });
     }
     if let Some(l) = log {
         c.log.push(l);
@@ -1761,6 +1819,7 @@ pub(crate) struct Outcome {
     pub(crate) squad: i32,
     board: f32,
     promise: bool,
+    promise_games: Option<u8>,
     end: bool,
     pub(crate) key: &'static str,
     /// The fact or name a template refers to.
@@ -2627,7 +2686,7 @@ fn led_extra(
     if conv.micro {
         extra.push_str("\nThis is a brief passing exchange (1-2 turns) — answer naturally and concisely.");
     }
-    let now: Vec<Mention> = mentions::parse(world, career, text);
+    let now = mentions_in_text(world, career, text);
     if !now.is_empty() {
         let lines: Vec<String> = now
             .iter()
@@ -2653,6 +2712,9 @@ fn led_extra(
                 lines.join(" | ")
             ));
         }
+    }
+    if let Some(fc) = unknown_person_fact_check(world, career, text) {
+        extra.push_str(&fc);
     }
     if let Kind::Staff { staff } = conv.kind {
         if let Some(s) = world.staff.iter().find(|x| x.id == staff) {
@@ -2708,10 +2770,38 @@ fn led_extra(
     extra.trim_start().to_string()
 }
 
+/// Combines explicit `@` mentions with plain-text references to own-club squad players.
+fn mentions_in_text(world: &World, career: &Career, text: &str) -> Vec<Mention> {
+    let mut out = mentions::parse(world, career, text);
+    for m in super::grounding::plain_text_club_mentions(world, career, text) {
+        if !out.contains(&m) {
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// Builds explicit system fact-check lines for any unknown/nonexistent player or staff
+/// name referenced by the manager (prevents roster hallucination & match confabulation).
+fn unknown_person_fact_check(world: &World, career: &Career, text: &str) -> Option<String> {
+    let unknowns = super::grounding::unknown_person_mentions(world, career, text);
+    if unknowns.is_empty() {
+        return None;
+    }
+    let club_name = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");
+    let mut out = String::new();
+    for name in unknowns {
+        out.push_str(&format!(
+            "\nFact check: There is NO player or staff member named '{name}' at {club_name} or in your squad. Do NOT confirm, evaluate, or invent any position, fitness, or match performance for them — tell the manager plainly you don't know who they mean or that they are not in the squad."
+        ));
+    }
+    Some(out)
+}
+
 /// The conversation with the mentions in `text` added.
 fn with_mentions(world: &World, career: &Career, conv: &Conversation, text: &str) -> Conversation {
     let mut c = conv.clone();
-    for m in mentions::parse(world, career, text) {
+    for m in mentions_in_text(world, career, text) {
         c.mentions.retain(|x| x != &m);
         c.mentions.push(m);
     }
@@ -2728,7 +2818,7 @@ fn turn_extra(world: &World, career: &Career, conv: &Conversation, text: &str, o
         },
         _ => format!("The outcome is decided: {}. Word your reply to fit it.", outcome_hint(o)),
     };
-    let now: Vec<Mention> = mentions::parse(world, career, text);
+    let now = mentions_in_text(world, career, text);
     if !now.is_empty() {
         let lines: Vec<String> = now
             .iter()
@@ -2754,6 +2844,9 @@ fn turn_extra(world: &World, career: &Career, conv: &Conversation, text: &str, o
                 lines.join(" | ")
             ));
         }
+    }
+    if let Some(fc) = unknown_person_fact_check(world, career, text) {
+        extra.push_str(&fc);
     }
     if !o.subject.is_empty() && matches!(o.key, "report" | "scout_player" | "scout_club") {
         extra.push_str(&format!("\nSay this in your own words: {}", o.subject));
@@ -2993,12 +3086,18 @@ pub fn apply_led_with_context(
     let mut npc_ends = false;
     let mut npc_show: Option<super::screen::ScreenCue> = None;
     let mut npc_offer: Option<super::verdict::SuggestedOffer> = None;
+    let mut npc_tactic: Option<super::verdict::SuggestedTactic> = None;
+    let mut had_negative_happiness = false;
     let mut v_resolved: Option<String> = None;
     let mut made_promise_or_action = o.promise;
     let conv_target_player = match conv.kind {
         Kind::Player { player } | Kind::Agent { player } | Kind::Guardian { player } | Kind::ClubRep { player, .. } => Some(player),
         _ => screen_ctx.and_then(|ctx| ctx.prospect_id),
     };
+    let own_tactical_staff = matches!(
+        conv.kind,
+        Kind::Staff { staff } if world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id) && is_tactical_staff_role(s.role))
+    );
     // The model's verdict, read and capped (AI-led chats only).
     let mut led_patience = 0;
     let mut led_notes: Vec<String> = Vec::new();
@@ -3017,9 +3116,13 @@ pub fn apply_led_with_context(
         if let Some(v) = verdict {
             v_resolved = v.resolved.clone();
             explicit_imprint = v.coaching_imprint.clone();
+            if v.nums.get(&super::verdict::Change::Happiness).is_some_and(|&h| h < 0.0) {
+                had_negative_happiness = true;
+            }
             let own_staff = matches!(conv.kind, Kind::Staff { staff } if world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)));
             let training_ok = v.training_adjust.is_some() && own_staff && training_adjust_authorised(&conv, &said);
-            if v.promise.is_some() || v.grant_leave.is_some() || training_ok || v.extra_training.is_some() || v.coaching_imprint.is_some() || (v.action.is_some() && own_staff) || v.contract_interest {
+            let real_promise = v.promise.as_deref().is_some_and(|p| !is_player_directive(p));
+            if real_promise || v.grant_leave.is_some() || training_ok || v.extra_training.is_some() || v.coaching_imprint.is_some() || (v.action.is_some() && own_staff) || v.contract_interest || (v.suggest_tactic.is_some() && own_tactical_staff) {
                 made_promise_or_action = true;
             }
             if let Some(draft) = v.show_screen.as_ref() {
@@ -3035,7 +3138,50 @@ pub fn apply_led_with_context(
                     npc_offer = Some(sug);
                 }
             }
+            if own_tactical_staff {
+                npc_tactic = v.suggest_tactic.clone();
+            }
             led_patience = apply_verdict(world, career, i, speaker, &conv, &said, &v, &mut o, &mut npc_ends, &mut led_notes);
+            if o.promise {
+                made_promise_or_action = true;
+            }
+        } else if ai.as_ref().and_then(|r| r.changes.as_ref()).is_none()
+            && recovered_changes.is_none()
+            && matches!(conv.kind, Kind::Player { .. })
+            && !conv.promised
+            && !o.promise
+        {
+            if let Some(games) = detect_playing_time_promise(&said) {
+                o.promise = true;
+                o.promise_games = games;
+                made_promise_or_action = true;
+            }
+        }
+        // Option 1B safety net: if the manager asked tactical staff to switch formation/pressing,
+        // ensure a clickable SuggestedTactic card is attached (and backfill any formation the model dropped).
+        if own_tactical_staff {
+            if let Some(inferred) = infer_requested_tactic(&said) {
+                match npc_tactic.as_mut() {
+                    Some(sug) => {
+                        if sug.formation.is_none() && inferred.formation.is_some() {
+                            sug.formation = inferred.formation.clone();
+                        }
+                        if sug.style.is_none() && inferred.style.is_some() {
+                            sug.style = inferred.style.clone();
+                        }
+                        if sug.pressing.is_none() && inferred.pressing.is_some() {
+                            sug.pressing = inferred.pressing;
+                        }
+                        if sug.label.is_none() {
+                            sug.label = inferred.label.clone();
+                        }
+                    }
+                    None => {
+                        npc_tactic = Some(inferred);
+                        made_promise_or_action = true;
+                    }
+                }
+            }
         }
     } else if let Kind::ClubRep { player, .. } = conv.kind {
         // Apply classic ClubRep fee adjustment and generate grounded reply + clickable SuggestedOffer.
@@ -3264,9 +3410,23 @@ pub fn apply_led_with_context(
             let apps = career.players.get(&player).map(|s| s.apps).unwrap_or(0);
             career.talk.promises.insert(player, (apps, league_games(career)));
             career.talk.conversations[i].promised = true;
-            notes.push("You promised him more football over the next four league games.".into());
-            comms::commit(world, career, who, comms::CommitKind::Promise, "More football over the next four league games".into(), None, Some(conv_id));
-            career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: "More football over the next four league games".into() });
+            let (note_text, promise_text) = match o.promise_games {
+                Some(1) => (
+                    "You promised him a start in the next match.".to_string(),
+                    "More football — start in the next match".to_string(),
+                ),
+                Some(n) if n != 4 => (
+                    format!("You promised him starts over the next {n} matches."),
+                    format!("More football over the next {n} matches"),
+                ),
+                _ => (
+                    "You promised him more football over the next four league games.".to_string(),
+                    "More football over the next four league games".to_string(),
+                ),
+            };
+            notes.push(note_text);
+            comms::commit(world, career, who, comms::CommitKind::Promise, promise_text.clone(), None, Some(conv_id));
+            career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: promise_text });
             // Non-financial commitment softens future AND active contract demands (C1.20 / Audit #4).
             let so_far = career.talk.softening.get(&player).copied().unwrap_or(0);
             let bonus = 2u8.min(CONCESSION_CAP().saturating_sub(so_far));
@@ -3564,6 +3724,7 @@ pub fn apply_led_with_context(
                                 "The room wants to wrap up. Carrying on will cost some goodwill.".into()
                             }),
                             speaker: Some(lname.clone()),
+                            speaker_who: Some(lead),
                             pace: None,
                             mood: Some(if is_warm { 1 } else { -1 }),
                             deltas: Vec::new(),
@@ -3571,6 +3732,7 @@ pub fn apply_led_with_context(
                             quote: None,
                             show: None,
                             suggested_offer: None,
+                            suggested_tactic: None,
                         });
                         rm::cost(world, career, lead, first_react, title.as_deref());
                         career.talk.conversations[i].state = Some(first_react.state().into());
@@ -3609,6 +3771,7 @@ pub fn apply_led_with_context(
                             by_ai: false,
                             note: None,
                             speaker: Some(lname.clone()),
+                            speaker_who: Some(lead),
                             pace: None,
                             mood: Some(-2),
                             deltas: Vec::new(),
@@ -3616,6 +3779,7 @@ pub fn apply_led_with_context(
                             quote: None,
                             show: None,
                             suggested_offer: None,
+                            suggested_tactic: None,
                         });
                         let ids: Vec<Who> = live.iter().map(|m| m.who).collect();
                         for w in ids {
@@ -3696,38 +3860,48 @@ pub fn apply_led_with_context(
         reply = format!("{} {sfx}", reply.trim_end());
     }
     // Someone else in the room chips in.
+    // In AI-led mode, only emit a bystander turn when the model actually wrote an
+    // aside (avoid injecting mismatched non-AI canned lines into AI conversations).
     if let Some(asd) = aside.filter(|_| !close) {
         let m = career.talk.conversations[i].room.as_ref().map(|r| r.members[asd.member].clone());
         if let Some(m) = m.filter(|m| !m.left) {
             let seed = hash_str(&format!("aside-{}-{}", conv.id, conv.turns.len()));
             let ai_line = aside_text.clone().filter(|t| !t.trim().is_empty());
-            let text = ai_line.clone().unwrap_or_else(|| super::room::aside_line(asd.key, seed).to_string());
-            if let Who::Player(p) = m.who {
-                if asd.mood != 0 {
-                    career.talk.shift_mood(p, asd.mood);
+            let maybe_text = if led && by_ai {
+                ai_line.clone()
+            } else {
+                Some(ai_line.clone().unwrap_or_else(|| super::room::aside_line(asd.key, seed).to_string()))
+            };
+            if let Some(text) = maybe_text {
+                if let Who::Player(p) = m.who {
+                    if asd.mood != 0 {
+                        career.talk.shift_mood(p, asd.mood);
+                    }
                 }
+                if asd.key == "aside_defend" {
+                    super::memory::note(world, career, m.who, super::memory::Kind::Criticism, &[Who::User], "was criticised in front of the others", -2, 5);
+                }
+                extra_turns.insert(
+                    0,
+                    Turn {
+                        user: false,
+                        text,
+                        tone: Some("aside".into()),
+                        by_ai: ai_line.is_some(),
+                        note: None,
+                        speaker: Some(m.name.clone()),
+                        speaker_who: Some(m.who),
+                        pace: None,
+                        mood: Some(asd.mood.signum() as i8),
+                        deltas: Vec::new(),
+                        delta_reasons: Vec::new(),
+                        quote: None,
+                        show: None,
+                        suggested_offer: None,
+                        suggested_tactic: None,
+                    },
+                );
             }
-            if asd.key == "aside_defend" {
-                super::memory::note(world, career, m.who, super::memory::Kind::Criticism, &[Who::User], "was criticised in front of the others", -2, 5);
-            }
-            extra_turns.insert(
-                0,
-                Turn {
-                    user: false,
-                    text,
-                    tone: Some("aside".into()),
-                    by_ai: ai_line.is_some(),
-                    note: None,
-                    speaker: Some(m.name.clone()),
-                    pace: None,
-                    mood: Some(asd.mood.signum() as i8),
-                    deltas: Vec::new(),
-                    delta_reasons: Vec::new(),
-                    quote: None,
-                    show: None,
-                    suggested_offer: None,
-                },
-            );
         }
     }
     let next_board = super::screen::BoardSnapshot::capture(world, career);
@@ -3757,6 +3931,7 @@ pub fn apply_led_with_context(
             by_ai: false,
             note: None,
             speaker: user_addressed_to,
+            speaker_who: None,
             pace: None,
             mood: None,
             deltas: Vec::new(),
@@ -3764,9 +3939,14 @@ pub fn apply_led_with_context(
             quote: None,
             show: user_show,
             suggested_offer: None,
+            suggested_tactic: None,
         });
-        let speaker = c.room.as_ref().map(|_| conv.with_name.clone());
-        let npc_tone = tone.or_else(|| {
+        let (speaker, speaker_who) = if conv.kind == Kind::Team && c.room.is_none() {
+            (None, None)
+        } else {
+            (Some(conv.with_name.clone()), Some(conv.with))
+        };
+        let npc_tone = refine_npc_tone(tone, &reply, o.mood < 0 || o.trust < 0 || o.respect < 0 || had_negative_happiness).or_else(|| {
             felt.map(|m| match m {
                 2 => "excited",
                 1 => "warm",
@@ -3808,6 +3988,7 @@ pub fn apply_led_with_context(
             by_ai,
             note: (!notes.is_empty()).then(|| notes.join(" ")),
             speaker,
+            speaker_who,
             pace,
             mood: felt,
             deltas: turn_deltas,
@@ -3815,6 +3996,7 @@ pub fn apply_led_with_context(
             quote: None,
             show: npc_show,
             suggested_offer: npc_offer,
+            suggested_tactic: npc_tactic,
         });
         c.turns.extend(extra_turns);
     }
@@ -4409,7 +4591,26 @@ fn apply_verdict(
             }
             if !summary_msg.is_empty() {
                 notes.push(summary_msg.clone());
-                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: summary_msg });
+                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: summary_msg.clone() });
+                let mem_text = match adj {
+                    "recovery" => "switched tomorrow's training to Recovery & Rest".to_string(),
+                    "light_technical" => "switched tomorrow's training to Ball Mastery & Rest".to_string(),
+                    "set_pieces" => "switched tomorrow morning's training to Set Pieces".to_string(),
+                    "tactical" => "switched tomorrow morning's training to Tactical Shape".to_string(),
+                    "rest_tired" => "moved fatigued players onto a lighter training load".to_string(),
+                    _ => summary_msg.trim_start_matches("Training updated: ").trim_end_matches('.').to_string(),
+                };
+                let src = format!("train-adj:{}:{adj}", conv.id);
+                super::memory::remember_with_source(
+                    career,
+                    who,
+                    super::memory::Kind::Talk,
+                    &[Who::User],
+                    &mem_text,
+                    1,
+                    5,
+                    Some(src),
+                );
             }
         }
     }
@@ -4468,13 +4669,49 @@ fn apply_verdict(
             }
         }
     }
-    // Promises (U1.3 + U7.5): support structured drop/sell/sign/contract/no_sale/target promises across all chat kinds.
+    // Promises (U1.3 + U7.5 + QA P0 #2/#3): support structured drop/sell/sign/contract/no_sale/target
+    // promises across chat kinds, keep player tactical directives separate from manager promises,
+    // and avoid logging untrackable free-text catch-all promises (Option 2A).
     if let Some(p) = v.promise.as_deref() {
         let low = p.trim().to_lowercase();
-        let minutes = matches!(low.as_str(), "playing_time" | "playing time" | "more football" | "minutes");
-        if minutes && matches!(conv.kind, Kind::Player { .. }) {
-            if !conv.promised {
+        let parsed_pt_games: Option<Option<u8>> = if matches!(low.as_str(), "playing_time" | "playing time" | "more football" | "minutes") {
+            Some(detect_playing_time_promise(said).flatten())
+        } else if let Some(rest) = low.strip_prefix("playing_time:").or_else(|| low.strip_prefix("playing time:")) {
+            Some(parse_small_count(rest.trim()))
+        } else {
+            None
+        };
+        if is_player_directive(&low) {
+            let human = super::memory::humanize_snake_tokens(p.trim().trim_end_matches('.'));
+            let human_low = human.to_lowercase();
+            let log_label = format!("Tactical instruction: {}", capitalise(&human));
+            let already = career.talk.conversations[i].log.iter().any(|l| l.text == log_label);
+            if !already {
+                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: log_label });
+                notes.push(format!("Tactical instruction noted: {human_low}."));
+                let emo = if o.mood < 0 || happiness < 0 {
+                    -2
+                } else if o.mood > 0 || happiness > 0 {
+                    1
+                } else {
+                    0
+                };
+                let src = format!("directive:{}:{low}", conv.id);
+                super::memory::remember_with_source(
+                    career,
+                    who,
+                    super::memory::Kind::Talk,
+                    &[Who::User],
+                    &format!("told me to {human_low}"),
+                    emo,
+                    3,
+                    Some(src),
+                );
+            }
+        } else if let Some(games) = parsed_pt_games {
+            if matches!(conv.kind, Kind::Player { .. }) && !conv.promised {
                 o.promise = true;
+                o.promise_games = games;
             }
         } else if low.starts_with("target:") {
             if let Kind::Player { player } | Kind::Agent { player } = conv.kind {
@@ -4555,7 +4792,7 @@ fn apply_verdict(
                     }
                 }
             }
-        } else if !minutes {
+        } else {
             let resolve_squad_player = |raw_name: &str| -> Option<Id> {
                 let needle = raw_name.trim().trim_start_matches('@').to_lowercase();
                 if let Some(m) = conv.mentions.iter().rev().find(|m| {
@@ -4593,80 +4830,96 @@ fn apply_verdict(
                     _ => None,
                 }
             };
-            let (text, due, spec) = if let Some(rest) = low.strip_prefix("drop:").or_else(|| low.strip_prefix("bench:")) {
-                if let Some(tid) = resolve_squad_player(rest) {
-                    let tname = world.player(tid).map(|x| x.person.full_name()).unwrap_or_else(|| capitalise(rest));
-                    let apps_then = career.players.get(&tid).map(|s| s.apps).unwrap_or(0);
-                    let games_then = u32::from(league_games(career));
-                    (
-                        format!("Drop {tname} for the next 3 league matches"),
-                        Some(career.date.add_days(35)),
-                        Some(comms::PromiseSpec::DropPlayer { target: tid, games_then, apps_then, games: 3 }),
-                    )
+            let parsed_commit: Option<(String, Option<Date>, Option<comms::PromiseSpec>)> =
+                if let Some(rest) = low.strip_prefix("drop:").or_else(|| low.strip_prefix("bench:")) {
+                    resolve_squad_player(rest).map(|tid| {
+                        let tname = world.player(tid).map(|x| x.person.full_name()).unwrap_or_else(|| capitalise(rest));
+                        let apps_then = career.players.get(&tid).map(|s| s.apps).unwrap_or(0);
+                        let games_then = u32::from(league_games(career));
+                        (
+                            format!("Drop {tname} for the next 3 league matches"),
+                            Some(career.date.add_days(35)),
+                            Some(comms::PromiseSpec::DropPlayer { target: tid, games_then, apps_then, games: 3 }),
+                        )
+                    })
+                } else if let Some(rest) = low.strip_prefix("sell:") {
+                    resolve_squad_player(rest).map(|tid| {
+                        let tname = world.player(tid).map(|x| x.person.full_name()).unwrap_or_else(|| capitalise(rest));
+                        (
+                            format!("Sell {tname}"),
+                            Some(career.date.add_days(90)),
+                            Some(comms::PromiseSpec::SellPlayer { target: tid }),
+                        )
+                    })
+                } else if let Some(rest) = low.strip_prefix("sign:") {
+                    parse_pos(rest).map(|pos| {
+                        (
+                            format!("Sign a new {pos:?}"),
+                            Some(career.date.add_days(90)),
+                            Some(comms::PromiseSpec::SignPosition { position: pos }),
+                        )
+                    })
+                } else if matches!(low.as_str(), "make_bid" | "make a bid" | "bid" | "submit_bid" | "transfer_bid") {
+                    if let Kind::Agent { player } | Kind::Player { player } = conv.kind {
+                        let pname = world.player(player).map(|x| x.person.full_name()).unwrap_or_else(|| "the player".into());
+                        Some((
+                            format!("Submit a transfer bid for {pname} within 14 days"),
+                            Some(career.date.add_days(14)),
+                            Some(comms::PromiseSpec::MakeBid { player }),
+                        ))
+                    } else {
+                        Some(("Submit a transfer bid within 14 days".to_string(), Some(career.date.add_days(14)), None))
+                    }
+                } else if matches!(low.as_str(), "new_contract" | "new contract" | "pay rise" | "raise") {
+                    if let Some(tid) = resolve_squad_player("") {
+                        Some((
+                            "A new contract offer within 30 days".to_string(),
+                            Some(career.date.add_days(30)),
+                            Some(comms::PromiseSpec::NewContract { player: tid }),
+                        ))
+                    } else {
+                        Some(("An improved contract offer within 30 days".to_string(), Some(career.date.add_days(30)), None))
+                    }
+                } else if matches!(low.as_str(), "no_sale" | "not to sell" | "keep") {
+                    resolve_squad_player("").map(|tid| {
+                        (
+                            "Not to sell him before the window shuts".to_string(),
+                            Some(career.date.add_days(60)),
+                            Some(comms::PromiseSpec::NoSale { player: tid }),
+                        )
+                    })
                 } else {
-                    (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(35)), None)
+                    let human = capitalise(&super::memory::humanize_snake_tokens(p.trim().trim_end_matches('.')));
+                    if crate::career::tactics_lab::is_role_promise(&human) {
+                        Some((human, Some(career.date.add_days(60)), None))
+                    } else {
+                        // Option 2A: skip untrackable free-text catch-all promises.
+                        None
+                    }
+                };
+            if let Some((text, due, spec)) = parsed_commit {
+                let already = career.talk.comms.commitments.iter().any(|c| c.who == who && c.conv == Some(conv.id) && c.text == text);
+                if !already {
+                    comms::commit_with_spec(world, career, who, comms::CommitKind::Promise, text.clone(), due, Some(conv.id), spec);
+                    career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: text.clone() });
+                    notes.push(format!("You promised: {}.", text.to_lowercase()));
                 }
-            } else if let Some(rest) = low.strip_prefix("sell:") {
-                if let Some(tid) = resolve_squad_player(rest) {
-                    let tname = world.player(tid).map(|x| x.person.full_name()).unwrap_or_else(|| capitalise(rest));
-                    (
-                        format!("Sell {tname}"),
-                        Some(career.date.add_days(90)),
-                        Some(comms::PromiseSpec::SellPlayer { target: tid }),
-                    )
-                } else {
-                    (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(90)), None)
-                }
-            } else if let Some(rest) = low.strip_prefix("sign:") {
-                if let Some(pos) = parse_pos(rest) {
-                    (
-                        format!("Sign a new {pos:?}"),
-                        Some(career.date.add_days(90)),
-                        Some(comms::PromiseSpec::SignPosition { position: pos }),
-                    )
-                } else {
-                    (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(90)), None)
-                }
-            } else if matches!(low.as_str(), "make_bid" | "make a bid" | "bid" | "submit_bid" | "transfer_bid") {
-                if let Kind::Agent { player } | Kind::Player { player } = conv.kind {
-                    let pname = world.player(player).map(|x| x.person.full_name()).unwrap_or_else(|| "the player".into());
-                    (
-                        format!("Submit a transfer bid for {pname} within 14 days"),
-                        Some(career.date.add_days(14)),
-                        Some(comms::PromiseSpec::MakeBid { player }),
-                    )
-                } else {
-                    ("Submit a transfer bid within 14 days".to_string(), Some(career.date.add_days(14)), None)
-                }
-            } else if matches!(low.as_str(), "new_contract" | "new contract" | "pay rise" | "raise") {
-                if let Some(tid) = resolve_squad_player("") {
-                    (
-                        "A new contract offer within 30 days".to_string(),
-                        Some(career.date.add_days(30)),
-                        Some(comms::PromiseSpec::NewContract { player: tid }),
-                    )
-                } else {
-                    ("An improved contract offer within 30 days".to_string(), Some(career.date.add_days(30)), None)
-                }
-            } else if matches!(low.as_str(), "no_sale" | "not to sell" | "keep") {
-                if let Some(tid) = resolve_squad_player("") {
-                    (
-                        "Not to sell him before the window shuts".to_string(),
-                        Some(career.date.add_days(60)),
-                        Some(comms::PromiseSpec::NoSale { player: tid }),
-                    )
-                } else {
-                    (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(60)), None)
-                }
-            } else {
-                (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(60)), None)
-            };
-            let already = career.talk.comms.commitments.iter().any(|c| c.who == who && c.conv == Some(conv.id) && c.text == text);
-            if !already {
-                comms::commit_with_spec(world, career, who, comms::CommitKind::Promise, text.clone(), due, Some(conv.id), spec);
-                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: text.clone() });
-                notes.push(format!("You promised: {}.", text.to_lowercase()));
             }
+        }
+    }
+    // Deterministic playing-time promise safety net when the manager clearly promises starts
+    // (e.g. "Start you in the next 3 matches") and the local model omits `promise`.
+    if matches!(conv.kind, Kind::Player { .. })
+        && !conv.promised
+        && !o.promise
+        && v.promise.is_none()
+        && o.mood >= 0
+        && o.trust >= -1
+        && happiness >= 0
+    {
+        if let Some(games) = detect_playing_time_promise(said) {
+            o.promise = true;
+            o.promise_games = games;
         }
     }
     // NPC agreed to come meet the manager at their office / training ground during a phone call.
@@ -4892,7 +5145,8 @@ fn close(world: &World, career: &mut Career, conv_id: u32, cut_short: bool) -> R
         }
     }
     let user_name = super::user_title(world, career);
-    let topic = match c.kind {
+    let topic_kind = c.room.as_ref().map(|r| r.base).unwrap_or(c.kind);
+    let topic = match topic_kind {
         Kind::Player { .. } => "his situation",
         Kind::Agent { player } => {
             if world.player(player).map(|p| p.club_id == Some(career.club_id)).unwrap_or(false) {
@@ -5036,8 +5290,9 @@ fn remember_talk(world: &World, career: &mut Career, c: &Conversation, topic: &s
         Some(r) => r.members.iter().map(|m| m.who).collect(),
         None => vec![c.with],
     };
+    let src = format!("conv:{}", c.id);
     for who in people {
-        memory::note(world, career, who, kind, &[Who::User], &text, e, i);
+        memory::note_with_source(world, career, who, kind, &[Who::User], &text, e, i, Some(src.clone()));
     }
 }
 
@@ -5244,6 +5499,7 @@ pub fn walk_out(world: &World, career: &mut Career, conv_id: u32) -> Result<Conv
             by_ai: false,
             note: Some("Walking out like that put them out a little.".into()),
             speaker: None,
+            speaker_who: None,
             pace: None,
             mood: None,
             deltas: Vec::new(),
@@ -5251,6 +5507,7 @@ pub fn walk_out(world: &World, career: &mut Career, conv_id: u32) -> Result<Conv
             quote: None,
             show: None,
             suggested_offer: None,
+            suggested_tactic: None,
         });
     }
     close(world, career, conv_id, true)
@@ -5416,6 +5673,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         resolution_note: None,
         micro: false,
         micro_label: None,
+        ai_summarised: false,
     };
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("conv-{id}-open")));
     let key = match base {
@@ -5431,6 +5689,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         by_ai: false,
         note: None,
         speaker: Some(lead_name),
+        speaker_who: Some(lead),
         pace: None,
         mood: None,
         deltas: Vec::new(),
@@ -5438,6 +5697,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         quote: None,
         show: None,
         suggested_offer: None,
+        suggested_tactic: None,
     });
     push_conv(career, conv);
     agenda::spend_talk(career, agenda::MEETING_HALF());
@@ -5524,6 +5784,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         resolution_note: Some("Mediation".into()),
         micro: false,
         micro_label: None,
+        ai_summarised: false,
     };
     conv.turns.push(Turn {
         user: false,
@@ -5532,6 +5793,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         by_ai: false,
         note: None,
         speaker: None,
+        speaker_who: None,
         pace: None,
         mood: None,
         deltas: Vec::new(),
@@ -5539,6 +5801,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         quote: None,
         show: None,
         suggested_offer: None,
+        suggested_tactic: None,
     });
     conv.turns.push(Turn {
         user: false,
@@ -5547,6 +5810,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         by_ai: false,
         note: None,
         speaker: Some(lead_name),
+        speaker_who: Some(lead),
         pace: None,
         mood: None,
         deltas: Vec::new(),
@@ -5554,6 +5818,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         quote: None,
         show: None,
         suggested_offer: None,
+        suggested_tactic: None,
     });
     if conv.timed {
         agenda::spend_talk(career, agenda::CHAT_HALF());
@@ -5590,6 +5855,7 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
         by_ai: false,
         note: None,
         speaker: None,
+        speaker_who: None,
         pace: None,
         mood: None,
         deltas: Vec::new(),
@@ -5597,6 +5863,7 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
         quote: None,
         show: None,
         suggested_offer: None,
+        suggested_tactic: None,
     });
     c.turns.push(Turn {
         user: false,
@@ -5605,6 +5872,7 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
         by_ai: false,
         note: None,
         speaker: None,
+        speaker_who: None,
         pace: None,
         mood: None,
         deltas: Vec::new(),
@@ -5612,6 +5880,7 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
         quote: None,
         show: super::screen::cue_for_topic(topic),
         suggested_offer: None,
+        suggested_tactic: None,
     });
     c.log.push(LogEntry { kind: LogKind::Action, text: format!("{item}: {outcome}") });
     // Agenda-aware pacing: advancing to a new agenda item refreshes room attention.
@@ -5636,7 +5905,7 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
 /// one concrete takeaway memory line (C1.12).
 pub fn summary_prompt(world: &World, career: &Career, conv_id: u32) -> Option<(String, String)> {
     let conv = career.talk.conversations.iter().find(|c| c.id == conv_id && !c.open)?;
-    if matches!(conv.kind, Kind::Press { .. }) {
+    if conv.ai_summarised || matches!(conv.kind, Kind::Press { .. }) {
         return None;
     }
     let user_turns = conv.turns.iter().filter(|t| t.user).count();
@@ -5662,14 +5931,27 @@ pub fn summary_prompt(world: &World, career: &Career, conv_id: u32) -> Option<(S
     if transcript.is_empty() {
         return None;
     }
+    let actions: Vec<String> = conv
+        .log
+        .iter()
+        .filter(|l| matches!(l.kind, LogKind::Action | LogKind::Promise))
+        .map(|l| l.text.clone())
+        .collect();
+    let actions_line = if actions.is_empty() {
+        String::new()
+    } else {
+        format!("\nExecuted actions/promises: {}", actions.join("; "))
+    };
     let club = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");
-    let system = "Summarise this football club conversation in ONE concrete sentence (max 140 chars) capturing what was actually discussed, agreed, or argued about. Plain text only, no quotes or markdown.".to_string();
-    let user = format!("Club: {club}. Participants: Manager and {}.\nTranscript:\n{}", conv.with_name, transcript.join("\n"));
+    let system = "Summarise this football club conversation in ONE concrete sentence (max 140 chars) capturing what was actually discussed, agreed, changed (e.g. training updates), or argued about. Plain text only, no quotes or markdown.".to_string();
+    let user = format!("Club: {club}. Participants: Manager and {}.{actions_line}\nTranscript:\n{}", conv.with_name, transcript.join("\n"));
     Some((system, user))
 }
 
 /// Stores an AI-distilled takeaway into the finished conversation's summary,
-/// conversation fact, and participants' memories (C1.12).
+/// conversation fact, and participants' memories (C1.12). Replaces the generic
+/// close-time placeholder memory in place via `conv:{id}` source keying so it
+/// never duplicates (`x2`/`x3`).
 pub fn apply_ai_summary(world: &World, career: &mut Career, conv_id: u32, raw: &str) {
     let clean = raw
         .trim()
@@ -5685,6 +5967,10 @@ pub fn apply_ai_summary(world: &World, career: &mut Career, conv_id: u32, raw: &
         return;
     }
     let Some(conv) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id) else { return };
+    if conv.ai_summarised {
+        return;
+    }
+    conv.ai_summarised = true;
     conv.summary = Some(clean.clone());
     let people: Vec<Who> = match &conv.room {
         Some(r) => r.members.iter().map(|m| m.who).collect(),
@@ -5704,8 +5990,9 @@ pub fn apply_ai_summary(world: &World, career: &mut Career, conv_id: u32, raw: &
         f.text = format!("On {}: {clean}", super::day_text(date));
     }
     let feeling: i8 = if mood_moved >= 4 { 2 } else if mood_moved <= -4 { -2 } else { 0 };
+    let src = Some(format!("conv:{conv_id}"));
     for who in people {
-        super::memory::note(world, career, who, super::memory::Kind::Talk, &[Who::User], &clean, feeling, 5);
+        super::memory::note_with_source(world, career, who, super::memory::Kind::Talk, &[Who::User], &clean, feeling, 5, src.clone());
     }
 }
 
@@ -5784,6 +6071,18 @@ pub fn bring_into_room(world: &World, career: &mut Career, conv_id: u32, who: Wh
             format!("Room: {orig_name} & {newcomer_name}")
         };
         let c = &mut career.talk.conversations[i];
+        // Backfill immutable speaker identity on any earlier 1-on-1 NPC turns so
+        // switching `c.with` to the newcomer never mutates historical bubbles/avatars.
+        for t in &mut c.turns {
+            if !t.user && t.tone.as_deref() != Some("room") {
+                if t.speaker.is_none() {
+                    t.speaker = Some(orig_name.clone());
+                }
+                if t.speaker_who.is_none() {
+                    t.speaker_who = Some(orig_who);
+                }
+            }
+        }
         c.patience_max = new_max;
         c.patience = (c.patience + 4).min(new_max);
         c.room = Some(Room {
@@ -5840,6 +6139,7 @@ pub fn bring_into_room(world: &World, career: &mut Career, conv_id: u32, who: Wh
             by_ai: false,
             note: None,
             speaker: None,
+            speaker_who: None,
             pace: None,
             mood: None,
             deltas: Vec::new(),
@@ -5847,6 +6147,7 @@ pub fn bring_into_room(world: &World, career: &mut Career, conv_id: u32, who: Wh
             quote: None,
             show: None,
             suggested_offer: None,
+            suggested_tactic: None,
         });
         c.turns.push(Turn {
             user: false,
@@ -5855,6 +6156,7 @@ pub fn bring_into_room(world: &World, career: &mut Career, conv_id: u32, who: Wh
             by_ai: false,
             note: None,
             speaker: Some(newcomer_name),
+            speaker_who: Some(who),
             pace: None,
             mood: None,
             deltas: Vec::new(),
@@ -5862,6 +6164,7 @@ pub fn bring_into_room(world: &World, career: &mut Career, conv_id: u32, who: Wh
             quote: None,
             show: None,
             suggested_offer: None,
+            suggested_tactic: None,
         });
         c.log.push(LogEntry { kind: LogKind::Info, text: stage_text });
     }
@@ -5932,6 +6235,7 @@ pub fn start_micro_encounter(world: &World, career: &mut Career, enc: &super::qu
         resolution_note: None,
         micro: true,
         micro_label: Some(enc.setting.clone()),
+        ai_summarised: false,
     };
     conv.turns.push(Turn {
         user: false,
@@ -5940,6 +6244,7 @@ pub fn start_micro_encounter(world: &World, career: &mut Career, enc: &super::qu
         by_ai: false,
         note: None,
         speaker: None,
+        speaker_who: None,
         pace: None,
         mood: None,
         deltas: Vec::new(),
@@ -5947,6 +6252,7 @@ pub fn start_micro_encounter(world: &World, career: &mut Career, enc: &super::qu
         quote: None,
         show: None,
         suggested_offer: None,
+        suggested_tactic: None,
     });
     conv.turns.push(Turn {
         user: false,
@@ -5954,7 +6260,8 @@ pub fn start_micro_encounter(world: &World, career: &mut Career, enc: &super::qu
         tone: None,
         by_ai: false,
         note: None,
-        speaker: None,
+        speaker: Some(enc.who_name.clone()),
+        speaker_who: Some(enc.who),
         pace: None,
         mood: None,
         deltas: Vec::new(),
@@ -5962,7 +6269,621 @@ pub fn start_micro_encounter(world: &World, career: &mut Career, enc: &super::qu
         quote: None,
         show: None,
         suggested_offer: None,
+        suggested_tactic: None,
     });
     push_conv(career, conv);
     Ok(id)
+}
+
+fn is_tactical_staff_role(role: StaffRole) -> bool {
+    matches!(
+        role,
+        StaffRole::AssistantManager
+            | StaffRole::Coach
+            | StaffRole::Analyst
+            | StaffRole::HeadPerformanceAnalyst
+            | StaffRole::SetPieceCoach
+            | StaffRole::TechnicalDirector
+    )
+}
+
+/// Remaps misclassified "evasive" tone badges to "annoyed" when the reply is a
+/// sharp/sarcastic refusal or accompanied by negative reaction deltas.
+pub(crate) fn refine_npc_tone(tone: Option<String>, reply: &str, negative_reaction: bool) -> Option<String> {
+    if tone.as_deref() == Some("evasive") {
+        let low = reply.to_lowercase();
+        let sharp_refusal = [
+            "i'm a goalkeeper",
+            "i'm the goalkeeper",
+            "i am a goalkeeper",
+            "don't score",
+            "do not score",
+            "not a striker",
+            "no chance",
+            "not happening",
+            "ridiculous",
+            "are you serious",
+            "joking",
+            "come on",
+            "forget it",
+            "keep them out",
+            "stop shots",
+        ]
+        .iter()
+        .any(|k| low.contains(k));
+        if negative_reaction || sharp_refusal {
+            return Some("annoyed".into());
+        }
+    }
+    tone
+}
+
+/// Returns true if a model-emitted `promise` string is actually a tactical
+/// directive / coaching instruction given TO a player rather than a manager-to-player promise.
+pub(crate) fn is_player_directive(raw: &str) -> bool {
+    let low = raw.trim().to_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if matches!(low.as_str(), "track_back" | "track back" | "shoot_less" | "shoot less") || low.starts_with("pass_to:") {
+        return true;
+    }
+    [
+        "track back",
+        "track_back",
+        "defend more",
+        "work harder",
+        "no freelancing",
+        "stick to the plan",
+        "follow tactics",
+        "defensive duty",
+        "defensive work",
+        "press harder",
+        "stay disciplined",
+        "drop back",
+    ]
+    .iter()
+    .any(|k| low.contains(k))
+}
+
+/// Detects clear, unconditional manager commitments to start/play a player
+/// (e.g. "Start you in the next 3 matches") when the local model omits `promise`.
+/// Returns `Some(games_opt)` where `games_opt` is `Some(n)` if a specific count 1..=10 was named.
+pub(crate) fn detect_playing_time_promise(said: &str) -> Option<Option<u8>> {
+    let trimmed = said.trim();
+    let low = trimmed.to_lowercase();
+    if low.is_empty() {
+        return None;
+    }
+    if trimmed.ends_with('?')
+        && ["do ", "would ", "will ", "can ", "should ", "why ", "are you "]
+            .iter()
+            .any(|p| low.starts_with(p))
+    {
+        return None;
+    }
+    let blocked = [
+        "if you",
+        "unless ",
+        "once you",
+        "when you",
+        "provided ",
+        "score ",
+        "goals",
+        "assists",
+        "clean sheet",
+        "new contract",
+        "earn it",
+        "earn your",
+        "prove yourself",
+        "win your place",
+        "we'll see",
+        "can't guarantee",
+        "cannot guarantee",
+        "no guarantee",
+        "won't start",
+        "will not start",
+        "not starting",
+        "won't play",
+        "not going to start",
+        "can't promise",
+        "cannot promise",
+        "don't expect",
+        "drop you",
+        "bench you",
+        "on the bench",
+    ];
+    if blocked.iter().any(|k| low.contains(k)) {
+        return None;
+    }
+    let direct_triggers = [
+        "start you",
+        "you'll start",
+        "you will start",
+        "you're starting",
+        "you are starting",
+        "start the next",
+        "starting the next",
+        "play you in the next",
+        "play you for the next",
+        "play the next",
+        "you'll play the next",
+        "you will play the next",
+        "give you starts",
+        "give you a start",
+        "give you more minutes",
+        "give you more football",
+        "give you game time",
+        "give you a run",
+        "get a run in the team",
+        "guarantee you starts",
+        "guaranteed starts",
+    ];
+    let has_trigger = direct_triggers.iter().any(|k| low.contains(k))
+        || ((low.contains("starting xi") || low.contains("starting spot") || low.contains("first xi"))
+            && ["in the", "give you", "yours", "keep your", "start you", "you're in", "you are in", "put you in"]
+                .iter()
+                .any(|k| low.contains(k))
+            && !low.contains("not in")
+            && !low.contains("out of"));
+    if !has_trigger {
+        return None;
+    }
+    let mut games: Option<u8> = None;
+    let tokens: Vec<String> = low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    for win in tokens.windows(3) {
+        if matches!(win[0].as_str(), "next" | "first") {
+            let n = parse_small_count(&win[1]);
+            let is_match_word = matches!(win[2].as_str(), "match" | "matches" | "game" | "games" | "fixture" | "fixtures" | "start" | "starts");
+            if let (Some(n), true) = (n, is_match_word) {
+                games = Some(n);
+                break;
+            }
+        }
+    }
+    if games.is_none() {
+        for win in tokens.windows(2) {
+            let n = parse_small_count(&win[0]);
+            let is_match_word = matches!(win[1].as_str(), "starts" | "matches" | "games");
+            if let (Some(n), true) = (n, is_match_word) {
+                games = Some(n);
+                break;
+            }
+        }
+    }
+    Some(games)
+}
+
+fn parse_small_count(tok: &str) -> Option<u8> {
+    if let Ok(n) = tok.parse::<u8>() {
+        if (1..=10).contains(&n) {
+            return Some(n);
+        }
+    }
+    match tok {
+        "one" => Some(1),
+        "two" | "couple" => Some(2),
+        "three" => Some(3),
+        "four" => Some(4),
+        "five" => Some(5),
+        "six" => Some(6),
+        "seven" => Some(7),
+        "eight" => Some(8),
+        "nine" => Some(9),
+        "ten" => Some(10),
+        _ => None,
+    }
+}
+
+/// Extracts an explicit tactical-change request from the manager's message so
+/// own-club tactical staff can always surface a clickable `SuggestedTactic` card
+/// (Option 1B) instead of making unbacked verbal promises.
+pub(crate) fn infer_requested_tactic(said: &str) -> Option<super::verdict::SuggestedTactic> {
+    let low = said.to_lowercase();
+    let asks_change = [
+        "switch to",
+        "change to",
+        "move to",
+        "shift to",
+        "go to",
+        "go with",
+        "play a ",
+        "play in a ",
+        "set up in",
+        "set us up",
+        "try a ",
+        "use a ",
+        "adopt ",
+        "let's play",
+        "lets play",
+        "let's press",
+        "lets press",
+        "higher press",
+        "high press",
+        "high-press",
+        "press higher",
+        "drop deeper",
+        "low block",
+        "park the bus",
+    ]
+    .iter()
+    .any(|k| low.contains(k));
+    if !asks_change {
+        return None;
+    }
+    let formation = super::verdict::normalize_formation(said);
+    let style = super::verdict::normalize_style(said);
+    let pressing = if style.as_deref() == Some("High press") {
+        Some(85)
+    } else if style.as_deref() == Some("Gegenpress") {
+        Some(90)
+    } else if low.contains("higher press") || low.contains("press higher") {
+        Some(82)
+    } else if low.contains("less press") || low.contains("drop off") {
+        Some(35)
+    } else {
+        None
+    };
+    let line_height = if low.contains("high line") || low.contains("higher line") {
+        Some(80)
+    } else if low.contains("deep line") || low.contains("deeper line") || low.contains("drop deeper") {
+        Some(28)
+    } else {
+        None
+    };
+    let mentality = if low.contains("attacking") || low.contains("go for it") {
+        Some(75)
+    } else if low.contains("defensive") || low.contains("cautious") {
+        Some(30)
+    } else {
+        None
+    };
+    if formation.is_none() && style.is_none() && pressing.is_none() && line_height.is_none() && mentality.is_none() {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(ref f) = formation {
+        parts.push(f.clone());
+    }
+    if let Some(ref s) = style {
+        parts.push(s.clone());
+    } else if let Some(p) = pressing {
+        parts.push(format!("Pressing {p}"));
+    }
+    let label = (!parts.is_empty()).then(|| parts.join(" · "));
+    Some(super::verdict::SuggestedTactic {
+        formation,
+        style,
+        mentality,
+        pressing,
+        line_height,
+        label,
+    })
+}
+
+/// Applies a staff-suggested tactical tweak (`SuggestedTactic`) directly to the
+/// user club's active tactic, validates it, and records it in the conversation log.
+pub fn apply_suggested_tactic(
+    world: &World,
+    career: &mut Career,
+    conv_id: Option<u32>,
+    sug: &super::verdict::SuggestedTactic,
+) -> Result<String, String> {
+    let club_id = career.club_id;
+    let Some(cs) = career.clubs.get(&club_id) else {
+        return Err("No active club tactic found.".into());
+    };
+    let mut tactic = cs.tactic.clone();
+    let orig_formation = tactic.formation.clone();
+    let mut parts: Vec<String> = Vec::new();
+
+    if let Some(ref style_name) = sug.style {
+        if let Some(st) = crate::tactics::styles::by_name(style_name) {
+            tactic.instructions = st.tactic.instructions.clone();
+            tactic.style = Some(st.name.to_string());
+            let target_formation = sug.formation.as_deref().unwrap_or(&st.tactic.formation);
+            if crate::tactics::FORMATIONS.contains(&target_formation) {
+                tactic.formation = target_formation.to_string();
+                tactic.shape.clear();
+                tactic.oop_shape.clear();
+                let ip = tactic.slots();
+                let oop = tactic.oop_slots();
+                tactic.plans = st.plans_for(&ip, &oop);
+            }
+            parts.push(st.name.to_string());
+        }
+    }
+
+    if let Some(ref formation) = sug.formation {
+        if crate::tactics::FORMATIONS.contains(&formation.as_str()) {
+            let changed_now = tactic.formation != *formation;
+            tactic.formation = formation.clone();
+            if changed_now {
+                tactic.shape.clear();
+                tactic.oop_shape.clear();
+                tactic.plans = crate::tactics::plans_for(formation, &tactic.plans);
+            }
+            parts.push(formation.clone());
+        }
+    }
+
+    if tactic.formation != orig_formation {
+        tactic.lineup = vec![None; 11];
+    }
+
+    if let Some(m) = sug.mentality {
+        let clamped = m.clamp(5, 95);
+        tactic.instructions.mentality = clamped;
+        parts.push(format!("{} mentality", crate::tactics::mentality_name(clamped).to_lowercase()));
+    }
+    if let Some(p) = sug.pressing {
+        let clamped = p.clamp(5, 95);
+        tactic.instructions.pressing = clamped;
+        if clamped >= 75 {
+            tactic.instructions.engagement = tactic.instructions.engagement.max(75);
+            tactic.instructions.on_loss = crate::tactics::OnLoss::CounterPress;
+        }
+        parts.push(format!("pressing {clamped}"));
+    }
+    if let Some(lh) = sug.line_height {
+        let clamped = lh.clamp(5, 95);
+        tactic.instructions.line_height = clamped;
+        parts.push(format!("line {clamped}"));
+    }
+
+    if parts.is_empty() {
+        return Err("No valid tactical settings to apply.".into());
+    }
+
+    crate::career::set_tactic_for(career, None, tactic)?;
+    let summary = format!("Tactics updated: {}.", parts.join(" · "));
+    if let Some(cid) = conv_id {
+        let snap = super::screen::BoardSnapshot::capture(world, career);
+        if let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == cid) {
+            c.log.push(LogEntry { kind: LogKind::Action, text: summary.clone() });
+            c.board_snapshot = Some(snap);
+        }
+    }
+    Ok(summary)
+}
+
+/// Checks if a multi-NPC room turn warrants a single 1-hop automatic reply from
+/// another live room member — either because the primary speaker directly addressed
+/// them with a question (e.g. "Look, Kamani... Are you happy with it?") OR because
+/// the manager vocatively addressed two room members in the same turn.
+pub fn handoff_target(
+    world: &World,
+    career: &Career,
+    conv_id: u32,
+    user_text: &str,
+    primary_reply: &str,
+) -> Option<Who> {
+    let conv = career.talk.conversations.iter().find(|c| c.id == conv_id && c.open)?;
+    let room = conv.room.as_ref()?;
+    let primary_who = room.last_speaker.unwrap_or(conv.with);
+    let others: Vec<&Member> = room.members.iter().filter(|m| !m.left && m.who != primary_who && m.strain < 2).collect();
+    if others.is_empty() {
+        return None;
+    }
+
+    let name_in = |hay_low: &str, who: Who, fallback_name: &str| -> bool {
+        let check_token = |tok: &str| -> bool {
+            let t = tok.trim().to_lowercase();
+            if t.len() < 3 {
+                return false;
+            }
+            let mut from = 0;
+            while let Some(i) = hay_low[from..].find(&t) {
+                let a = from + i;
+                let b = a + t.len();
+                let ok_before = a == 0 || !hay_low[..a].chars().last().is_some_and(|c| c.is_alphanumeric());
+                let ok_after = b >= hay_low.len() || !hay_low[b..].chars().next().is_some_and(|c| c.is_alphanumeric());
+                if ok_before && ok_after {
+                    return true;
+                }
+                from = b;
+            }
+            false
+        };
+        if let Some(p) = super::room::person(world, who) {
+            check_token(&p.full_name()) || check_token(&p.first_name) || check_token(&p.last_name)
+        } else {
+            check_token(fallback_name)
+        }
+    };
+
+    // Case A: Primary speaker explicitly addressed another room member AND asked a question.
+    let reply_low = primary_reply.to_lowercase();
+    if primary_reply.contains('?') {
+        for m in &others {
+            if name_in(&reply_low, m.who, &m.name) {
+                return Some(m.who);
+            }
+        }
+    }
+
+    // Case B: The manager's message vocatively named both the primary speaker and another room member.
+    let user_low = mentions::plain(user_text).to_lowercase();
+    let user_named_primary = room
+        .members
+        .iter()
+        .find(|m| m.who == primary_who)
+        .is_some_and(|m| name_in(&user_low, m.who, &m.name));
+    if user_named_primary {
+        for m in &others {
+            if name_in(&user_low, m.who, &m.name) {
+                return Some(m.who);
+            }
+        }
+    }
+
+    None
+}
+
+/// Builds an AI-led prompt for a 1-hop room handoff reply from `target_who`
+/// directly following the primary speaker's turn.
+pub fn prepare_handoff(
+    world: &World,
+    career: &Career,
+    conv_id: u32,
+    target_who: Who,
+    screen_ctx: Option<&super::screen::ScreenContext>,
+) -> Result<Plan, String> {
+    let i = conv_index(career, conv_id)?;
+    let conv_base = &career.talk.conversations[i];
+    let room = conv_base.room.as_ref().ok_or("Not in a room conversation.")?;
+    let speaker_idx = room
+        .members
+        .iter()
+        .position(|m| m.who == target_who && !m.left)
+        .ok_or("Handoff target is not active in the room.")?;
+    let conv = seated(conv_base, Some(speaker_idx));
+    let last_npc = conv_base
+        .turns
+        .iter()
+        .rev()
+        .find(|t| !t.user && t.tone.as_deref() != Some("room"))
+        .map(|t| (t.speaker.clone().unwrap_or_else(|| "Someone".into()), t.text.clone()))
+        .unwrap_or_else(|| ("Someone".into(), String::new()));
+    let last_user = conv_base
+        .turns
+        .iter()
+        .rev()
+        .find(|t| t.user)
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    let trigger = format!("{} just spoke to you in front of the manager: \"{}\"", last_npc.0, last_npc.1);
+    let fallback = template_reply(world, career, &conv, &Outcome { key: "other", ..Outcome::default() });
+    let focused_slot = screen_ctx.and_then(|c| c.focused_slot);
+    let mut extra = led_extra(world, career, &conv, &last_user, None, None, focused_slot);
+    extra.push_str(&format!(
+        "\n{} just brought you into the exchange right after the manager's line (\"{}\"). Answer directly in character in 1-2 short sentences (do NOT ask for another turn from anyone else), and set your own reaction changes honestly.",
+        last_npc.0,
+        last_user.chars().take(140).collect::<String>()
+    ));
+    let (prompt, _shareable) = prompt::build_with(world, career, &conv, &trigger, &extra, true);
+    Ok(Plan { approach: Approach::Other, prompt, fallback, led: true })
+}
+
+/// Applies the 1-hop room handoff reply from `target_who` without duplicating the user turn.
+pub fn apply_handoff(
+    world: &World,
+    career: &mut Career,
+    conv_id: u32,
+    target_who: Who,
+    ai: NpcReply,
+    _screen_ctx: Option<&super::screen::ScreenContext>,
+) -> Result<ConversationView, String> {
+    let i = conv_index(career, conv_id)?;
+    let speaker_idx = career.talk.conversations[i]
+        .room
+        .as_ref()
+        .and_then(|r| r.members.iter().position(|m| m.who == target_who && !m.left))
+        .ok_or("Handoff target is not active in the room.")?;
+    let conv = seated(&career.talk.conversations[i], Some(speaker_idx));
+    let last_user = career.talk.conversations[i]
+        .turns
+        .iter()
+        .rev()
+        .find(|t| t.user)
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    let (sanitized_reply, recovered_changes) = super::verdict::strip_leaked_verdict(&ai.reply);
+    if sanitized_reply.trim().is_empty() {
+        let c = career.talk.conversations[i].clone();
+        return Ok(view(world, career, &c));
+    }
+    let mut o = Outcome { key: "other", ..Outcome::default() };
+    let mut npc_ends = false;
+    let mut notes: Vec<String> = Vec::new();
+    let mut applied_mood = 0i32;
+    let mut had_negative_happiness = false;
+    if let Some(v) = ai
+        .changes
+        .as_ref()
+        .or(recovered_changes.as_ref())
+        .and_then(|c| super::verdict::read(c, conv.kind))
+    {
+        if v.nums.get(&super::verdict::Change::Happiness).is_some_and(|&h| h < 0.0) {
+            had_negative_happiness = true;
+        }
+        let _ = apply_verdict(world, career, i, Some(speaker_idx), &conv, &last_user, &v, &mut o, &mut npc_ends, &mut notes);
+    }
+    if let Kind::Player { player } = conv.kind {
+        let moved_so_far = career.talk.conversations[i]
+            .room
+            .as_ref()
+            .and_then(|r| r.members.get(speaker_idx))
+            .map(|m| m.mood_moved)
+            .unwrap_or(0);
+        let room_cap = if o.mood >= 0 { MOOD_CAP() - moved_so_far } else { -MOOD_CAP() - moved_so_far };
+        let m = if o.mood >= 0 { o.mood.min(room_cap.max(0)) } else { o.mood.max(room_cap.min(0)) };
+        applied_mood = m;
+        if m != 0 {
+            career.talk.shift_mood(player, m);
+            if let Some(mem) = career.talk.conversations[i].room.as_mut().and_then(|r| r.members.get_mut(speaker_idx)) {
+                mem.mood_moved += m;
+            }
+            notes.push(if m > 0 { "He looks happier.".into() } else { "He did not like that.".into() });
+        }
+    }
+    if o.trust != 0 || o.respect != 0 {
+        relations::adjust(career, conv.with, Who::User, o.trust, o.respect, 0);
+    }
+    let felt = Some(reaction(o.mood, o.trust, o.respect, o.squad, false));
+    let mut turn_deltas: Vec<(String, i32)> = Vec::new();
+    if applied_mood != 0 {
+        turn_deltas.push(("Morale".into(), applied_mood));
+    }
+    if o.trust != 0 {
+        turn_deltas.push(("Relationship".into(), o.trust));
+    }
+    if o.respect != 0 {
+        turn_deltas.push(("Respect".into(), o.respect));
+    }
+    let reasons = super::quick::delta_reasons(world, &conv, &o, &turn_deltas, false, false);
+    let npc_tone = refine_npc_tone(ai.tone, &sanitized_reply, o.mood < 0 || o.trust < 0 || o.respect < 0 || had_negative_happiness)
+        .or_else(|| {
+            felt.map(|m| match m {
+                2 => "excited",
+                1 => "warm",
+                -1 => "annoyed",
+                -2 => "angry",
+                _ => "calm",
+            }
+            .to_string())
+        });
+    {
+        let c = &mut career.talk.conversations[i];
+        c.with = conv.with;
+        c.with_name = conv.with_name.clone();
+        c.kind = conv.kind;
+        if let Some(r) = c.room.as_mut() {
+            r.last_speaker = Some(conv.with);
+            r.addressed = Some(conv.with);
+        }
+        c.turns.push(Turn {
+            user: false,
+            text: sanitized_reply.chars().take(700).collect(),
+            tone: npc_tone,
+            by_ai: true,
+            note: (!notes.is_empty()).then(|| notes.join(" ")),
+            speaker: Some(conv.with_name.clone()),
+            speaker_who: Some(conv.with),
+            pace: ai.pace,
+            mood: felt,
+            deltas: turn_deltas,
+            delta_reasons: reasons,
+            quote: None,
+            show: None,
+            suggested_offer: None,
+            suggested_tactic: None,
+        });
+    }
+    let c = career.talk.conversations[i].clone();
+    Ok(view(world, career, &c))
 }

@@ -89,6 +89,7 @@ pub enum Change {
     KickfeedPost,
     ShowScreen,
     SuggestOffer,
+    SuggestTactic,
     Summon,
     Share,
     Resolved,
@@ -119,6 +120,7 @@ impl Change {
             Change::KickfeedPost => "kickfeed_post",
             Change::ShowScreen => "show_screen",
             Change::SuggestOffer => "suggest_offer",
+            Change::SuggestTactic => "suggest_tactic",
             Change::Summon => "summon",
             Change::Share => "share",
             Change::Resolved => "resolved",
@@ -134,7 +136,7 @@ pub fn allowed(kind: Kind) -> Vec<Change> {
         Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, TransferInterest, Promise, ContractInterest, ViewOfYou, ExtraTraining, CoachingImprint, GrantLeave, KickfeedPost, ShowScreen, Summon, Share, Resolved, Close],
         Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, TransferInterest, Promise, ContractInterest, ShowScreen, SuggestOffer, Share, Resolved, Close],
         Kind::ClubRep { .. } => vec![Relationship, Respect, Patience, AskingPrice, SuggestOffer, Promise, ShowScreen, Share, Resolved, Close],
-        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, ShowScreen, SuggestOffer, Summon, Share, Resolved, Close],
+        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, ShowScreen, SuggestOffer, SuggestTactic, Summon, Share, Resolved, Close],
         Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Promise, ShowScreen, Resolved, Close],
         Kind::Team => vec![SquadMorale, Morale, Relationship, Respect, Patience, Promise, ExtraTraining, ShowScreen, Resolved, Close],
         Kind::Guardian { .. } => vec![Relationship, Respect, Patience, TransferInterest, Promise, ShowScreen, Share, Resolved, Close],
@@ -179,6 +181,23 @@ pub struct SuggestedOffer {
     pub label: Option<String>,
 }
 
+/// A structured tactical suggestion proposed by staff in chat (clickable "Apply tactic" card).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestedTactic {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mentality: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressing: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_height: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
 fn default_one_u8() -> u8 {
     1
 }
@@ -188,7 +207,7 @@ fn default_one_u8() -> u8 {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
     pub nums: BTreeMap<Change, f64>,
-    /// "playing_time", "drop:<name>", "sell:<name>", "sign:<pos>", "new_contract", "make_bid", "no_sale", "target:<metric>:<n>:<games>:<reward>", or a short promise in words.
+    /// "playing_time", "playing_time:<n>", "drop:<name>", "sell:<name>", "sign:<pos>", "new_contract", "make_bid", "no_sale", or "target:<metric>:<n>:<games>:<reward>".
     pub promise: Option<String>,
     /// True when the NPC welcomed a pay rise / new contract offer and wants formal terms tabled.
     pub contract_interest: bool,
@@ -210,6 +229,8 @@ pub struct Verdict {
     pub show_screen: Option<ShowScreenDraft>,
     /// A structured transfer or loan offer proposed in chat for the Offer Form.
     pub suggest_offer: Option<SuggestedOffer>,
+    /// A structured formation / pressing / style tweak proposed by staff for the Tactics board.
+    pub suggest_tactic: Option<SuggestedTactic>,
     /// Where the NPC agreed to come meet the manager right now ("office", "training_ground", "boardroom", "here").
     pub summon: Option<String>,
     /// A fact id marked [may share].
@@ -385,6 +406,25 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                     }
                 }
             }
+            Change::SuggestTactic => {
+                if let Some(o) = val.as_object() {
+                    let formation = o.get("formation").and_then(text).and_then(|f| normalize_formation(&f));
+                    let style = o.get("style").and_then(text).and_then(|s| normalize_style(&s));
+                    let mentality = o.get("mentality").and_then(parse_tactic_slider);
+                    let pressing = o.get("pressing").and_then(parse_tactic_slider);
+                    let line_height = o.get("line_height").and_then(parse_tactic_slider);
+                    let label = o.get("label").and_then(text);
+                    if formation.is_some() || style.is_some() || mentality.is_some() || pressing.is_some() || line_height.is_some() {
+                        v.suggest_tactic = Some(SuggestedTactic { formation, style, mentality, pressing, line_height, label });
+                    }
+                } else if let Some(raw) = text(val) {
+                    let formation = normalize_formation(&raw);
+                    let style = normalize_style(&raw);
+                    if formation.is_some() || style.is_some() {
+                        v.suggest_tactic = Some(SuggestedTactic { formation, style, mentality: None, pressing: None, line_height: None, label: Some(raw) });
+                    }
+                }
+            }
             Change::Summon => {
                 if let Some(t) = text(val).map(|s| s.to_lowercase().replace([' ', '-'], "_")) {
                     let clean = match t.as_str() {
@@ -429,6 +469,87 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
         }
     }
     Some(v)
+}
+
+/// Normalises a formation string (e.g. "4 3 3", "4-3-3") against `crate::tactics::FORMATIONS`.
+pub fn normalize_formation(raw: &str) -> Option<String> {
+    let cleaned = raw.trim().replace(['–', '—', '/', ' '], "-");
+    for f in crate::tactics::FORMATIONS {
+        if cleaned.eq_ignore_ascii_case(f) || cleaned.contains(f) {
+            return Some(f.to_string());
+        }
+    }
+    None
+}
+
+/// Normalises a style description (e.g. "high-pressing", "gegenpress") against `crate::tactics::styles::styles()`.
+pub fn normalize_style(raw: &str) -> Option<String> {
+    let low = raw.trim().to_lowercase();
+    if low.is_empty() {
+        return None;
+    }
+    for st in crate::tactics::styles::styles() {
+        if st.name.to_lowercase() == low {
+            return Some(st.name.to_string());
+        }
+    }
+    if low.contains("gegenpress") {
+        return Some("Gegenpress".into());
+    }
+    if low.contains("high press") || low.contains("high-press") || low.contains("higher press") {
+        return Some("High press".into());
+    }
+    if low.contains("vertical tiki") {
+        return Some("Vertical tiki-taka".into());
+    }
+    if low.contains("tiki") {
+        return Some("Tiki-taka".into());
+    }
+    if low.contains("control") || low.contains("possession") {
+        return Some("Control possession".into());
+    }
+    if low.contains("fluid counter") {
+        return Some("Fluid counter".into());
+    }
+    if low.contains("counter") {
+        return Some("Direct counter".into());
+    }
+    if low.contains("wing") {
+        return Some("Wing play".into());
+    }
+    if low.contains("route one") || low.contains("direct") {
+        return Some("Route one".into());
+    }
+    if low.contains("park the bus") {
+        return Some("Park the bus".into());
+    }
+    if low.contains("catenaccio") {
+        return Some("Catenaccio".into());
+    }
+    if low.contains("low block") || low.contains("deep block") {
+        return Some("Low block".into());
+    }
+    if low.contains("balanced") {
+        return Some("Balanced".into());
+    }
+    None
+}
+
+fn parse_tactic_slider(v: &Value) -> Option<u8> {
+    if let Some(n) = num(v) {
+        return Some(n.round().clamp(5.0, 95.0) as u8);
+    }
+    let low = v.as_str()?.trim().to_lowercase();
+    match low.as_str() {
+        "very high" | "very_high" | "very attacking" | "all-out" | "extreme" => Some(90),
+        "high" | "higher" | "attacking" | "aggressive" | "press high" => Some(80),
+        "positive" | "moderately high" | "above average" => Some(65),
+        "balanced" | "medium" | "standard" | "mid" | "normal" => Some(50),
+        "cautious" | "moderately low" | "mid-low" => Some(35),
+        "low" | "lower" | "defensive" | "deep" => Some(25),
+        "very low" | "very_low" | "very defensive" | "ultra defensive" => Some(15),
+        _ => None,
+    }
 }
 
 fn parse_fee_val(v: &Value) -> Option<i64> {
@@ -508,7 +629,7 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
 /// Context-aware version of [`instructions`] that omits action keys that cannot
 /// legitimately fire for the current channel, staff role, or matchday state
 /// (saving prompt tokens and preventing small local LLMs from triggering
-/// unprompted actions like `training_adjust` during casual chats).
+/// unprompted actions like `training_adjust` or `coaching_imprint` during casual chats).
 pub fn instructions_for(
     world: &crate::model::World,
     career: &crate::career::Career,
@@ -516,13 +637,26 @@ pub fn instructions_for(
     shareable: &[u32],
     user_text: &str,
 ) -> String {
+    instructions_for_context(world, career, conv, shareable, user_text, false)
+}
+
+pub fn instructions_for_context(
+    world: &crate::model::World,
+    career: &crate::career::Career,
+    conv: &Conversation,
+    shareable: &[u32],
+    user_text: &str,
+    has_film: bool,
+) -> String {
     use crate::model::StaffRole;
 
     let phone = conv.method == super::comms::Method::Phone;
-    let staff_role = match conv.with {
-        super::Who::Staff(id) => world.staff.iter().find(|s| s.id == id).map(|s| s.role),
+    let staff_opt = match conv.with {
+        super::Who::Staff(id) => world.staff.iter().find(|s| s.id == id),
         _ => None,
     };
+    let staff_role = staff_opt.map(|s| s.role);
+    let own_staff = staff_opt.is_some_and(|s| s.club_id == Some(career.club_id));
     let is_unplayed_matchday = super::today_fixture(career).is_some_and(|f| f.result.is_none());
     let low_user = user_text.to_lowercase();
     let mentions_training = [
@@ -537,6 +671,7 @@ pub fn instructions_for(
         "fatigue",
         "tired",
         "ease off",
+        "tactical prep",
     ]
     .iter()
     .any(|k| low_user.contains(k));
@@ -544,6 +679,43 @@ pub fn instructions_for(
         let l = t.text.to_lowercase();
         l.contains("training") || l.contains("recovery") || l.contains("rest day") || l.contains("light load") || l.contains("session")
     });
+    let mentions_tactics = [
+        "tactic",
+        "formation",
+        "shape",
+        "press",
+        "gegenpress",
+        "mentality",
+        "high line",
+        "low block",
+        "counter",
+        "possession",
+        "tiki-taka",
+        "wing play",
+        "route one",
+        "park the bus",
+        "4-3-3",
+        "4-4-2",
+        "4-2-3-1",
+        "4-1-4-1",
+        "3-5-2",
+        "3-4-3",
+        "5-3-2",
+        "4-4-1-1",
+        "4-3-1-2",
+        "4-2-4",
+        "3-4-2-1",
+        "5-4-1",
+        "4-5-1",
+        "4-1-2-1-2",
+        "3-4-1-2",
+    ]
+    .iter()
+    .any(|k| low_user.contains(k))
+        || conv.turns.iter().rev().take(2).any(|t| {
+            let l = t.text.to_lowercase();
+            l.contains("formation") || l.contains("4-3-3") || l.contains("4-4-2") || l.contains("4-2-3-1") || l.contains("high press")
+        });
 
     let mentions_contract = ["pay", "wage", "salary", "rise", "raise", "contract", "deal", "renew", "extend", "terms", "money"]
         .iter()
@@ -564,31 +736,34 @@ pub fn instructions_for(
         .into_iter()
         .filter(|c| match c {
             Change::Summon => phone,
+            Change::CoachingImprint => has_film,
             Change::ContractInterest => match conv.kind {
                 Kind::Agent { .. } => true,
                 _ => mentions_contract,
             },
             Change::TrainingAdjust => {
-                let handles_training = staff_role.is_some_and(|r| {
-                    matches!(
-                        r,
-                        StaffRole::Manager
-                            | StaffRole::AssistantManager
-                            | StaffRole::Coach
-                            | StaffRole::GoalkeepingCoach
-                            | StaffRole::FitnessCoach
-                            | StaffRole::Physio
-                            | StaffRole::HeadPhysio
-                            | StaffRole::SportsScientist
-                            | StaffRole::HeadOfSportsScience
-                            | StaffRole::SetPieceCoach
-                            | StaffRole::YouthCoach
-                    )
-                });
+                let handles_training = own_staff
+                    && staff_role.is_some_and(|r| {
+                        matches!(
+                            r,
+                            StaffRole::Manager
+                                | StaffRole::AssistantManager
+                                | StaffRole::Coach
+                                | StaffRole::GoalkeepingCoach
+                                | StaffRole::FitnessCoach
+                                | StaffRole::Physio
+                                | StaffRole::HeadPhysio
+                                | StaffRole::SportsScientist
+                                | StaffRole::HeadOfSportsScience
+                                | StaffRole::SetPieceCoach
+                                | StaffRole::YouthCoach
+                        )
+                    });
                 handles_training && (!is_unplayed_matchday || mentions_training) && (mentions_training || recent_training_talk)
             }
             Change::Action => {
-                mentions_transfer
+                own_staff
+                    && mentions_transfer
                     && staff_role.is_some_and(|r| {
                         matches!(
                             r,
@@ -605,7 +780,8 @@ pub fn instructions_for(
             Change::SuggestOffer => match conv.kind {
                 Kind::Agent { .. } | Kind::ClubRep { .. } => true,
                 Kind::Staff { .. } => {
-                    mentions_transfer
+                    own_staff
+                        && mentions_transfer
                         && staff_role.is_some_and(|r| {
                             matches!(
                                 r,
@@ -620,6 +796,21 @@ pub fn instructions_for(
                 }
                 _ => false,
             },
+            Change::SuggestTactic => {
+                own_staff
+                    && mentions_tactics
+                    && staff_role.is_some_and(|r| {
+                        matches!(
+                            r,
+                            StaffRole::AssistantManager
+                                | StaffRole::Manager
+                                | StaffRole::Coach
+                                | StaffRole::Analyst
+                                | StaffRole::HeadPerformanceAnalyst
+                                | StaffRole::TechnicalDirector
+                        )
+                    })
+            }
             _ => true,
         })
         .collect();
@@ -649,8 +840,8 @@ fn format_instructions(kind: Kind, ok: &[Change], shareable: &[u32]) -> String {
             Change::SquadMorale => format!("\"squad_morale\": {} (whole squad's mood)", range(*c)),
             Change::BoardConfidence => format!("\"board_confidence\": {} (board confidence)", range(*c)),
             Change::Promise => match kind {
-                Kind::Staff { .. } | Kind::Owner { .. } => "\"promise\": short promise text if the manager made a clear commitment; else null".into(),
-                _ => "\"promise\": if they made a clear promise, use \"playing_time\", \"drop:<Player Name>\", \"sell:<Player Name>\", \"sign:<Position>\", \"new_contract\", \"make_bid\" (if promising to submit a transfer bid for an external player), \"no_sale\", or \"target:goals|assists|clean_sheets:<n>:<games>:new_contract|starting_spot\", or a few words for another clear promise; else null".into(),
+                Kind::Staff { .. } | Kind::Owner { .. } => "\"promise\": \"new_contract\" ONLY if the manager clearly committed to offering you improved contract terms; else null".into(),
+                _ => "\"promise\": ONLY if the manager made a concrete commitment TO YOU (NEVER for tactical orders or instructions they gave you like tracking back or working harder): \"playing_time\" or \"playing_time:<games>\" (when promised starts/minutes, e.g. \"playing_time:3\"), \"drop:<Player Name>\", \"sell:<Player Name>\", \"sign:<Position>\", \"new_contract\", \"make_bid\", \"no_sale\", or \"target:goals|assists|clean_sheets:<n>:<games>:new_contract|starting_spot\"; else null".into(),
             },
             Change::ContractInterest => "\"contract_interest\": true if offered a pay rise/new contract and you welcome it (also set \"promise\": \"new_contract\" if they committed to offering soon); else false".into(),
             Change::ViewOfYou => "\"view_of_you\": \"favoured\"|\"disliked\" only for a major turning point; else null".into(),
@@ -662,6 +853,7 @@ fn format_instructions(kind: Kind, ok: &[Change], shareable: &[u32]) -> String {
             Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"...\", \"photo_scene\": \"optional scene\"} ONLY if asked to post on KickFeed AND you agree; else null".into(),
             Change::ShowScreen => "\"show_screen\": screen key or {\"target\": \"...\", \"reason\": \"short label\"} ONLY when pulling up a screen from your allowed list; else null".into(),
             Change::SuggestOffer => "\"suggest_offer\": {\"fee\": 135000000, \"installments\": 2, \"sell_on_pct\": 15, \"loan\": false, \"loan_wage_pct\": 80, \"option_to_buy\": null, \"label\": \"short label\"} ONLY when proposing concrete transfer/loan numbers; else null".into(),
+            Change::SuggestTactic => "\"suggest_tactic\": {\"formation\": \"4-3-3\", \"style\": \"High press\", \"pressing\": 85, \"mentality\": 65, \"line_height\": 75, \"label\": \"High-pressing 4-3-3\"} ONLY when the manager asks to switch formation/pressing/style or you propose a concrete tactical change (you CANNOT silently edit tactics yourself — queue this card for the manager to apply); else null".into(),
             Change::Summon => "\"summon\": \"office\"|\"training_ground\"|\"here\" ONLY when on the phone and asked to come meet now; else null".into(),
             Change::Share if !shareable.is_empty() => "\"share\": id of a [may share] fact you decide to reveal; else null".into(),
             Change::Share => continue,
@@ -675,7 +867,7 @@ fn format_instructions(kind: Kind, ok: &[Change], shareable: &[u32]) -> String {
          Judge what they meant, not single words: a mixed or sarcastic line is not praise. Repeating the same thing again works less each time. \
          Then say what changed. Use 0 or leave a key out when nothing changed; most replies change little, big swings are for big moments. \
          Allowed changes:\n{}\n\
-         Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm|warm|annoyed|angry|evasive|excited\", \"pace\": \"slow|normal|fast\", \"changes\": {{...}}}}.",
+         Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm|warm|annoyed|angry|evasive|excited\", \"pace\": \"slow|normal|fast\", \"changes\": {{...}}}} (use \"annoyed\" for blunt or sarcastic pushback; use \"evasive\" ONLY when dodging a question).",
         lines.join("\n")
     )
 }
@@ -696,6 +888,7 @@ pub fn strip_leaked_verdict(raw: &str) -> (String, Option<Value>) {
         "\"board_confidence\":",
         "\"show_screen\":",
         "\"suggest_offer\":",
+        "\"suggest_tactic\":",
         "\"summon\":",
         "\"resolved\":",
         "\"coaching_imprint\":",

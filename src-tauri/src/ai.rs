@@ -277,9 +277,11 @@ pub(crate) async fn grounded<T>(
     earlier: &[String],
 ) -> (T, Vec<String>) {
     use fsw_core::talk::{fresh, grounding};
+    let non_user_history = req.history.iter().filter(|(is_user, _)| !*is_user).map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n");
+    let name_context = format!("{}\n{}", req.system, non_user_history);
     let context = format!("{}\n{}\n{}", req.system, req.history.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n"), req.user);
     let check = |answer: &T| -> Vec<String> {
-        with_career(state, |w, c, _| Ok(grounding::verify(w, c, &context, &text_of(answer)).err().unwrap_or_default())).unwrap_or_default()
+        with_career(state, |w, c, _| Ok(grounding::verify(w, c, &name_context, &text_of(answer)).err().unwrap_or_default())).unwrap_or_default()
     };
     let check_matchday = |answer: &T| -> Option<String> {
         with_career(state, |w, c, _| Ok(grounding::matchday_issue(w, c, &context, &text_of(answer)))).ok().flatten()
@@ -585,7 +587,54 @@ pub async fn talk_say(
     };
     // AI-led: the button pressed (if any) goes in as chosen; typed words are not matched to an approach.
     let chosen = if plan.led && reply.is_some() { approach } else { Some(plan.approach) };
-    let view = with_career(&state, |w, c, _| chat::apply_led_with_context(w, c, id, &text, chosen, reply, plan.led, tone.as_deref(), screen_ctx.as_ref()))?;
+    let mut view = with_career(&state, |w, c, _| chat::apply_led_with_context(w, c, id, &text, chosen, reply, plan.led, tone.as_deref(), screen_ctx.as_ref()))?;
+    // Multi-NPC 1-hop automatic handoff (QA P1 #7): if the primary speaker directly
+    // asked another live room member a question, or the manager named two members,
+    // let that second NPC reply once via the LLM without requiring a manual turn.
+    if plan.led && cfg.mode != Mode::Off && view.conv.open && view.conv.room.is_some() {
+        let primary_reply_text = view
+            .conv
+            .turns
+            .iter()
+            .rev()
+            .find(|t| !t.user && t.tone.as_deref() != Some("room") && t.tone.as_deref() != Some("aside"))
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        let handoff_who = with_career(&state, |w, c, _| Ok(chat::handoff_target(w, c, id, &text, &primary_reply_text))).ok().flatten();
+        if let Some(target_who) = handoff_who {
+            if let Ok(hp) = with_career(&state, |w, c, _| chat::prepare_handoff(w, c, id, target_who, screen_ctx.as_ref())) {
+                let hreq = Request {
+                    system: hp.prompt.system.clone(),
+                    history: hp.prompt.history.clone(),
+                    user: hp.prompt.user.clone(),
+                    big: hp.prompt.big,
+                };
+                if let Ok(hc) = ask(&ai, &hreq).await {
+                    if let Some(hr) = chat::parse_reply(&hc.text) {
+                        let text_of = |r: &chat::NpcReply| r.reply.clone();
+                        let earlier: Vec<String> = with_career(&state, |_, c, _| {
+                            Ok(c.talk
+                                .conversations
+                                .iter()
+                                .find(|x| x.id == id)
+                                .map(|x| x.turns.iter().filter(|t| !t.user).map(|t| t.text.clone()).collect())
+                                .unwrap_or_default())
+                        })
+                        .unwrap_or_default();
+                        let (mut hr, bad) = grounded(&state, &ai, &hreq, hr, text_of, chat::parse_reply, &earlier).await;
+                        if !bad.is_empty() && !hr.reply.is_empty() {
+                            hr.reply = fsw_core::talk::grounding::strip(&hr.reply, &bad);
+                        }
+                        if !hr.reply.trim().is_empty() {
+                            if let Ok(updated) = with_career(&state, |w, c, _| chat::apply_handoff(w, c, id, target_who, hr, screen_ctx.as_ref())) {
+                                view = updated;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     // A press conference just ended: the model rewrites the next day's
     // headlines in the background (the written ones stand meanwhile), so
     // the player is not kept waiting at the end of the presser.
@@ -817,11 +866,45 @@ pub fn talk_action(state: State<AppState>, ai: State<AiState>, id: u32, action: 
     })
 }
 
+#[derive(Serialize)]
+pub struct ApplyTacticDone {
+    message: String,
+    view: Option<TalkView>,
+}
+
+/// Applies a staff-suggested tactical tweak from a chat card (Option 1B).
+#[tauri::command(async)]
+pub fn talk_apply_tactic(
+    state: State<AppState>,
+    ai: State<AiState>,
+    conv_id: Option<u32>,
+    tactic: fsw_core::talk::verdict::SuggestedTactic,
+) -> Result<ApplyTacticDone, String> {
+    let (message, conv_view) = with_career(&state, |w, c, _| {
+        let msg = chat::apply_suggested_tactic(w, c, conv_id, &tactic)?;
+        let cv = conv_id
+            .and_then(|id| c.talk.conversations.iter().find(|x| x.id == id).cloned())
+            .map(|conv| chat::view(w, c, &conv));
+        Ok((msg, cv))
+    })?;
+    let cfg = ai.config();
+    Ok(ApplyTacticDone {
+        message,
+        view: conv_view.map(|v| TalkView { view: v, voice: voice(&cfg), ai_note: None, prompt_tokens: None, tokens_per_sec: None }),
+    })
+}
+
 #[tauri::command(async)]
 pub fn talk_finish(app: tauri::AppHandle, state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
-    let view = with_career(&state, |w, c, _| chat::finish(w, c, id))?;
+    let (was_open, view) = with_career(&state, |w, c, _| {
+        let open = c.talk.conversations.iter().any(|x| x.id == id && x.open);
+        let v = chat::finish(w, c, id)?;
+        Ok((open, v))
+    })?;
     let cfg = ai.config();
-    spawn_ai_summary(&app, &state, &cfg, id);
+    if was_open {
+        spawn_ai_summary(&app, &state, &cfg, id);
+    }
     Ok(TalkView { view, voice: voice(&cfg), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
@@ -829,9 +912,15 @@ pub fn talk_finish(app: tauri::AppHandle, state: State<AppState>, ai: State<AiSt
 /// end: it ends without the rest of its time, and they are put out.
 #[tauri::command(async)]
 pub fn talk_walk_out(app: tauri::AppHandle, state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
-    let view = with_career(&state, |w, c, _| chat::walk_out(w, c, id))?;
+    let (was_open, view) = with_career(&state, |w, c, _| {
+        let open = c.talk.conversations.iter().any(|x| x.id == id && x.open);
+        let v = chat::walk_out(w, c, id)?;
+        Ok((open, v))
+    })?;
     let cfg = ai.config();
-    spawn_ai_summary(&app, &state, &cfg, id);
+    if was_open {
+        spawn_ai_summary(&app, &state, &cfg, id);
+    }
     Ok(TalkView { view, voice: voice(&cfg), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 

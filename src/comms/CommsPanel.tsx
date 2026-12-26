@@ -14,6 +14,7 @@ import { agendaApi } from "../agenda/api";
 import { useMoveGuard } from "../agenda/MoveGuard";
 import { MEDIATION_TOTAL_MINUTES, evaluateActivityRisk, evaluatePostActionAlert } from "../agenda/matchdayGuard";
 import { useGameNav } from "../ui/GameNav";
+import { humanizeSnakeTokens } from "../talk/chatHelpers";
 import "./comms.css";
 
 type View = "people" | "requests" | "promises" | "contracts" | "public" | "history";
@@ -412,7 +413,7 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
                   </td>
                   <td>
                     <strong>{c.who_name}</strong>
-                    <div className="small">{c.text}</div>
+                    <div className="small">{humanizeSnakeTokens(c.text)}</div>
                   </td>
                   <td className="small muted">{niceDate(c.made, false)}</td>
                   <td className="small">{c.due ? `Due ${niceDate(c.due, false)}` : ""}</td>

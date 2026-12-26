@@ -379,7 +379,7 @@ pub fn build_standing(world: &World, career: &Career, who: Who) -> Option<Standi
                 }
                 None => (None, false),
             };
-            PromiseBadge { text: c.text.clone(), due_label, overdue }
+            PromiseBadge { text: super::chat::capitalise(&memory::humanize_snake_tokens(&c.text)), due_label, overdue }
         })
         .collect();
 

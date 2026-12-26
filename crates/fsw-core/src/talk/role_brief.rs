@@ -475,13 +475,68 @@ fn last_fixture_line(world: &World, career: &Career) -> Option<String> {
         .max_by_key(|f| f.date)?;
     let res = f.result.as_ref()?;
     let opp_id = if f.home == career.club_id { f.away } else { f.home };
+    let our_side = u8::from(f.away == career.club_id);
     let (us, them) = if f.home == career.club_id {
         (res.home_goals, res.away_goals)
     } else {
         (res.away_goals, res.home_goals)
     };
     let opp = world.club(opp_id)?;
-    Some(format!("- Last match: {us}-{them} vs {} on {}.", opp.name, f.date))
+    let mut line = format!("- Last match: {us}-{them} vs {} on {}.", opp.name, f.date);
+    let scorers: Vec<String> = res
+        .goals
+        .iter()
+        .filter(|g| g.team == our_side)
+        .filter_map(|g| {
+            let pname = world.player(g.player).map(|p| p.person.last_name.clone())?;
+            let og = if g.own_goal { " OG" } else { "" };
+            Some(format!("{pname} ({}'{og})", g.minute))
+        })
+        .collect();
+    if !scorers.is_empty() {
+        line.push_str(&format!(" Our scorers: {}.", scorers.join(", ")));
+    }
+    let mut played: Vec<(bool, f32, String)> = res
+        .players
+        .iter()
+        .filter(|rp| rp.team() == our_side && rp.minutes() > 0)
+        .filter_map(|rp| {
+            let p = world.player(rp.id())?;
+            let init = p.person.first_name.chars().next().map(|c| format!("{c}. ")).unwrap_or_default();
+            Some((rp.started(), rp.rating(), format!("{init}{} {:.1}", p.person.last_name, rp.rating())))
+        })
+        .collect();
+    if !played.is_empty() {
+        played.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
+        let list: Vec<String> = played.into_iter().map(|(_, _, s)| s).collect();
+        line.push_str(&format!(" Played (ratings): {} (anyone not listed did NOT play).", list.join(", ")));
+    }
+    Some(line)
+}
+
+/// Compact note of how `player_id` performed in the club's most recent played match, if any.
+pub fn last_match_player_note(world: &World, career: &Career, player_id: Id) -> Option<String> {
+    let f = career
+        .season
+        .fixtures
+        .iter()
+        .filter(|f| f.result.is_some() && (f.home == career.club_id || f.away == career.club_id))
+        .max_by_key(|f| f.date)?;
+    let res = f.result.as_ref()?;
+    if res.players.is_empty() {
+        return None;
+    }
+    let opp_id = if f.home == career.club_id { f.away } else { f.home };
+    let opp = world.club(opp_id).map(|c| c.short_name.as_str()).unwrap_or("last opponent");
+    let our_side = u8::from(f.away == career.club_id);
+    if let Some(rp) = res.players.iter().find(|rp| rp.team() == our_side && rp.id() == player_id && rp.minutes() > 0) {
+        let role = if rp.started() { "started" } else { "sub" };
+        let goals = res.goals.iter().filter(|g| g.team == our_side && g.player == player_id && !g.own_goal).count();
+        let goal_txt = if goals > 0 { format!(", {goals} goal{}", if goals == 1 { "" } else { "s" }) } else { String::new() };
+        Some(format!("last match vs {opp}: {role}, {}', rating {:.1}{goal_txt}", rp.minutes(), rp.rating()))
+    } else {
+        Some(format!("did NOT play in last match vs {opp}"))
+    }
 }
 
 /// Summarises squad-level attribute/age gaps specifically framed as player profiles to scout.
@@ -1072,11 +1127,16 @@ pub fn build_focused(world: &World, career: &Career, who: Who, focus: BriefFocus
                     if let Some(nf) = next_fixture_line(world, career) {
                         facts.push(nf);
                     }
+                    if let Some(lf) = last_fixture_line(world, career) {
+                        facts.push(lf);
+                    }
                 }
                 let domain = "your own game, playing time, fitness, dressing-room spirit, and helping the team on the pitch".to_string();
                 RoleBrief {
                     insider: true,
-                    affiliation: format!("You are {person_name}, a player in {user_club_name}'s squad."),
+                    affiliation: format!(
+                        "You are {person_name}, a player in {user_club_name}'s squad. The person you are speaking to IS your manager — they pick the starting XI and make playing-time promises; never act as if someone else controls team selection."
+                    ),
                     boundary_rule: boundary_text(
                         &domain,
                         "the coaching staff or scouts for management/recruitment decisions",

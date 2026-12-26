@@ -274,6 +274,7 @@ fn memory_truncation_strips_dangling_connectors() {
         e: 0,
         i: 5,
         n: 0,
+        src: None,
     };
     let legacy_line = legacy.line();
     assert!(legacy_line.ends_with("Jordan Henderson"), "legacy dangling tail should be cleaned: {legacy_line}");

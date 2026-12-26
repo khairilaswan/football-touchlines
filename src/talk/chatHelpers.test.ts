@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   defaultAttireForWho,
+  describeSuggestedTactic,
+  humanizeSnakeTokens,
   pressSuggestionsFor,
   resolveAvatarSource,
   resolveTurnSpeakerName,
@@ -82,4 +84,25 @@ test("pressSuggestionsFor keeps tailored server suggestions when already angle-s
   } as unknown as Presser;
 
   assert.deepEqual(pressSuggestionsFor(preMatchFixture, custom), custom);
+});
+
+test("humanizeSnakeTokens strips raw snake_case keys across promises, notes, and memories", () => {
+  assert.equal(humanizeSnakeTokens("Track_back"), "Track back");
+  assert.equal(humanizeSnakeTokens("You promised: track_back."), "You promised: track back.");
+  assert.equal(humanizeSnakeTokens("3 Jul you said: track_back (happy)"), "3 Jul you said: track back (happy)");
+  assert.equal(humanizeSnakeTokens("Already clean text."), "Already clean text.");
+});
+
+test("describeSuggestedTactic formats formation, style, and sliders cleanly", () => {
+  assert.equal(
+    describeSuggestedTactic({ formation: "4-3-3", style: "High press", pressing: 85 }),
+    "4-3-3 · High press · Pressing 85",
+  );
+  assert.equal(describeSuggestedTactic({}), "Tactical adjustment");
+});
+
+test("resolveTurnSpeakerName preserves stamped speaker identity when room target switches", () => {
+  const opener = { user: false, speaker: "Tyler Newby", tone: null };
+  // Even after view.with_name switches to Kamani McFarlane, Turn 0 stays Tyler Newby.
+  assert.equal(resolveTurnSpeakerName(opener, { withName: "Kamani McFarlane", userName: "Khai" }), "Tyler Newby");
 });

@@ -452,6 +452,18 @@ button.link.name-link.chat-name-link:hover {
   background: color-mix(in srgb, var(--positive, var(--cv-22c55e, #22c55e)) 12%, var(--surface-2));
   border-color: var(--positive, var(--cv-22c55e, #22c55e));
 }
+.turn-show-card.turn-tactic-card {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-left-color: var(--accent);
+}
+.turn-show-card.turn-tactic-card.applied {
+  opacity: 0.78;
+  border-left-color: var(--positive, var(--cv-22c55e, #22c55e));
+}
+.turn.stage .stage-text {
+  display: inline;
+  line-height: 1.45;
+}
 .turn.stage .turn-show-card {
   margin: 8px auto 0;
 }
