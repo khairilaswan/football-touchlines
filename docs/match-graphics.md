@@ -57,15 +57,22 @@ depth buffer at half resolution, blurs the result with a depth-aware filter
 and darkens creases and the ground where players stand. Lit surfaces keep
 more of their light than shaded ones. Every preset draws soft contact shadows
 under each boot and body. Low, which has no shadow map, also lays a long
-shadow along the sun in daylight.
+shadow away from the sun in daylight and four faint ones under the lamps.
 
 High and Ultra add motion blur on camera pans and temporal anti-aliasing.
 The two history buffers use eight bytes per rendered pixel together, up to
 about 20 MiB on High and 31.3 MiB on Ultra. The occlusion targets add two
-half-resolution buffers. A second 1,024² shadow map follows the ball. Low
-skips post-processing altogether. Lighting uses a generated sky, one strong
-sun and a weak sky fill, and approximates scattering around the floodlights.
-Wet reflections use the environment map.
+half-resolution buffers. In daylight a second 1,024² shadow map follows the
+ball. Low skips post-processing altogether. Lighting uses a generated sky, one
+strong sun and a weak sky fill, and approximates scattering around the
+floodlights. Wet reflections use the environment map.
+
+Under the lamps High and Ultra replace the sun with four banks, one at each
+corner. Each has its own shadow map, 1,536² on High and 2,048² on Ultra, that
+covers the part of the pitch the camera shows. High and Ultra also let the
+lamps glow, with the bloom of the estate's viewer. In a software renderer a
+floodlit picture takes 25 to 45% longer than before on those two presets, and
+as long as before on Low and Medium. Measure it on a real graphics card.
 
 These figures cover the extra history buffers only. Check the full game,
 graphics driver, model and context cache together on target hardware before
@@ -75,7 +82,21 @@ setting a minimum GPU or system memory requirement.
 
 - Wetness changes turf roughness and reflected light. The ball, goal posts and
   pitch share the same environment on supported presets. Daylight shadows follow
-  the match clock. Night matches use floodlights. Snow hides the grass tufts.
+  the match clock. Snow hides the grass tufts.
+- `daylight.ts` works out where the sun and the moon stand from the date, the
+  place (`visuals.date` and `visuals.place`) and the clock at the ground, with
+  summer time. The lamps are on for a whole match if the sun is within three
+  degrees of the horizon by its end, or seven under cloud. A three o'clock
+  match in December so ends in the dark, and an evening match in May starts in
+  the sun. Saved matches without a place use the middle of western Europe.
+  Without a date, a match from six in the evening on is a night match.
+- `sky.ts` draws what is behind a floodlit match: dusk, stars, the moon in its
+  phase, clouds and the street lights of the town. `eveningOf` says how far the
+  light has faded for each height of the sun, and `lights` mixes the colours of
+  day and night by it. Everything follows the clock, so a seek finds the same
+  sky. The number of lights stays the same through a match, because another
+  number makes the renderer compile every material again. A match that needs no
+  lamps keeps the daylight sky and lights that it had before.
 - Stadium capacity drives the number of rows and tiers. Bay geometry batches
   the seat banks, tunnel entrances, roof, steelwork and lamps. The scoreboard
   uses the goals and period reached by the viewer, including after a rewind.

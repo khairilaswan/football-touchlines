@@ -1448,6 +1448,10 @@ export interface MatchVisuals {
   derby?: boolean;
   /** Players facing a club they used to play for. */
   returning?: Id[];
+  /** The day and the place of the match, which give it its daylight. Absent from older replays. */
+  date?: string;
+  /** Absent too where the game knows no coordinates. `nation` is its code. */
+  place?: { nation: string; latitude: number; longitude: number };
 }
 
 export interface StadiumLookup {

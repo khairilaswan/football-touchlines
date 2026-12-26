@@ -27,6 +27,17 @@ export function gradeFor(night: boolean, weather: string) {
   return { exposure: 1.0, saturation: 0.96, lift: [0.001, 0.002, 0.004], gain: [1.015, 1.0, 0.985] };
 }
 
+/** Between two grades: 0 is all of the first, 1 all of the second. */
+export function mixGrades(a: ReturnType<typeof gradeFor>, b: ReturnType<typeof gradeFor>, share: number) {
+  const mix = (x: number, y: number) => x + (y - x) * share;
+  return {
+    exposure: mix(a.exposure, b.exposure),
+    saturation: mix(a.saturation, b.saturation),
+    lift: a.lift.map((v, i) => mix(v, b.lift[i])),
+    gain: a.gain.map((v, i) => mix(v, b.gain[i])),
+  };
+}
+
 /** Screen-space ambient occlusion taps per preset. Low draws without any
  * post-processing; Medium gets a light pass, High and Ultra a fuller one. */
 export function occlusionSamples(q: Pick<Budget, "detail" | "taps">) {
@@ -73,7 +84,7 @@ export function broadcastLens(
   renderer: T.WebGLRenderer,
   camera: T.PerspectiveCamera,
   q: Budget,
-  look: { night: boolean; weather: string } = { night: false, weather: "clear" },
+  look: { night: boolean; weather: string; glow?: boolean } = { night: false, weather: "clear" },
   quiet?: Quiet,
 ) {
   // Low skips the full-screen resolve and its second pair of render targets.
@@ -84,7 +95,7 @@ export function broadcastLens(
       render(scene: T.Scene) {
         renderer.render(scene, camera);
       },
-      grade(next: ReturnType<typeof gradeFor>) {
+      grade(next: ReturnType<typeof gradeFor>, _glow = 0) {
         renderer.toneMappingExposure = next.exposure;
       },
       dispose() {},
@@ -235,7 +246,7 @@ export function broadcastLens(
   if (history.length) defines.TEMPORAL = 1;
   if (taps) defines.OCCLUSION = 1;
   if (quiet) defines.QUIET = 1;
-  const bloom = quiet?.bloom && hdr ? glowChain(renderer, screen) : undefined;
+  const bloom = (quiet ? quiet.bloom : look.glow) && hdr ? glowChain(renderer, screen) : undefined;
   if (bloom) defines.GLOW = 1;
   const mat = new T.ShaderMaterial({
     uniforms,

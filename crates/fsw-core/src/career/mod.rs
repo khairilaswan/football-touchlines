@@ -677,6 +677,31 @@ pub struct MatchVisuals {
     /// goal against it quiet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub returning: Vec<Id>,
+    /// The day and the place of the match, which give it its daylight
+    /// (absent in older recordings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<Date>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<MatchPlace>,
+}
+
+/// Roughly where a ground stands.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchPlace {
+    /// Nation code, for the clock on the wall there.
+    pub nation: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+impl MatchPlace {
+    /// `None` where the game knows no coordinates, as for a town abroad.
+    fn of(world: &World, career: &Career, fixture: &Fixture) -> Option<Self> {
+        let spot = agenda::venue(world, career, fixture);
+        let ground = spot.club.and_then(|id| world.club(id)).and_then(|c| world.stadium(c.stadium_id)).map(|s| &s.record.venue);
+        let (latitude, longitude) = ground.and_then(|v| v.latitude.zip(v.longitude)).or_else(|| travel::known(&spot))?;
+        Some(Self { nation: spot.nation, latitude, longitude })
+    }
 }
 
 impl Prepared {
@@ -729,6 +754,8 @@ impl Prepared {
                 .filter(|(id, facing)| career.player_history.get(id).is_some_and(|seasons| seasons.iter().any(|s| s.club_id == *facing && s.apps > 0)))
                 .map(|(id, _)| id)
                 .collect(),
+            date: Some(fixture.date),
+            place: MatchPlace::of(world, career, fixture),
         }
     }
 }
