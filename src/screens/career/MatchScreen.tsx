@@ -319,6 +319,13 @@ export default function MatchScreen({
     minute: replay ? minuteParts(replay.periods, replay.fps, frame)[0] : 0,
     playing: !!replay && playing, quiet: !replay, ended: false, speed,
     lastFrame: replay ? total - 1 : undefined,
+    pitchLength: replay?.pitch_length, stride: replay?.frame_len, periods: replay?.periods,
+    scoreDiff: outcome.events.reduce((d, e) => e.frame <= frame && e.kind.type === "goal" ? d + (e.team === 0 ? 1 : -1) : d, 0),
+    stadium: {
+      nations: played.visuals?.supporter_nations, capacity: played.visuals?.capacity,
+      attendance: played.fixture.result?.attendance, awayAttendance: played.fixture.result?.away_attendance,
+      neutral: played.fixture.neutral,
+    },
     volume, muted: muted || !replay,
   });
 

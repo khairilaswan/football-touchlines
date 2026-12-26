@@ -1,8 +1,8 @@
 import type { SoundOccasion } from "./matchSoundConfig";
 
-export type PitchSfx = "kick" | "post" | "net";
+export type PitchSfx = "kick" | "post" | "net" | "header" | "glove" | "bounce" | "tackle";
 export type CrowdMoment = Exclude<SoundOccasion, "ambient" | `sfx_${string}`>;
-export type StemKey = "ambient" | "goal_home" | "goal_away" | "chance" | "boo" | "applause";
+export type StemKey = "ambient" | "eruption" | "protest" | "groan" | "ovation" | "terrace" | "applause";
 
 // One draw per audible event. A fresh permutation must start with a
 // different take even if it happens to shuffle into the previous order.
@@ -34,11 +34,11 @@ export class TakeRotation {
 
 // Cut and layer the licensed recordings in memory. Times are seconds in
 // the source, except for delay and fade-in which use the playback clock.
-function layer(stem: StemKey) {
+function layer(stem: StemKey, start = 0) {
   return (gain: number, offset: number, length: number, delay = 0, rate = 1, pan = 0, attack = 0.07) => ({
     stem,
     gain,
-    offset,
+    offset: start + offset,
     length,
     delay,
     rate,
@@ -48,10 +48,13 @@ function layer(stem: StemKey) {
 }
 const stand = layer("ambient"),
   clap = layer("applause"),
-  roar = layer("goal_home"),
-  visitors = layer("goal_away"),
-  gasp = layer("chance"),
-  jeer = layer("boo");
+  roar = layer("eruption"),
+  visitors = layer("terrace", 3.4),
+  gasp = layer("groan", 1.35),
+  groan = layer("groan"),
+  ovation = layer("ovation"),
+  terrace = layer("terrace"),
+  jeer = layer("protest", 6.2);
 export type Layer = ReturnType<typeof stand>;
 function take(name: string, ...layers: Layer[]) {
   return { name, layers };
@@ -59,8 +62,7 @@ function take(name: string, ...layers: Layer[]) {
 type Take = ReturnType<typeof take>;
 type Choices = [Take, Take, Take, ...Take[]];
 
-// The last seconds of the away and jeer recordings are silent. Keep
-// cuts within the audible range, including the shorter MP3 fallback.
+// Leave room for the small timing and pitch changes applied in a match.
 export const reactions: Record<CrowdMoment | "ambient", Choices> = {
   ambient: [
     take("Terrace swell", stand(0.42, 8.1, 5.1, 0, 0.96, -0.34, 0.8)),
@@ -69,25 +71,25 @@ export const reactions: Record<CrowdMoment | "ambient", Choices> = {
     take("Clap and answer", clap(0.17, 0.84, 1.35, 0, 0.98, -0.45, 0.3), clap(0.22, 1.76, 1.9, 1.17, 1.03, 0.32, 0.35)),
   ],
   goal_home: [
-    take("Instant eruption", roar(0.97, 0, 5.45, 0, 1, -0.12, 0.035), clap(0.54, 0.6, 3.5, 0.52, 1.03, 0.26)),
+    take("Instant eruption", roar(1.04, 0, 7.9, 0, 1, -0.12, 0.035), clap(0.54, 0.6, 3.5, 0.52, 1.03, 0.26)),
     take(
       "Two stands rising",
       visitors(0.6, 0.12, 3.44, 0, 1.04, 0.37),
-      roar(0.88, 0.96, 4.4, 0.16, 0.965, -0.32, 0.16),
+      roar(0.93, 0.96, 6.9, 0.16, 0.965, -0.32, 0.16),
       stand(0.3, 15.45, 2.45, 1.68),
     ),
     take(
       "Gasp then release",
       gasp(0.52, 0.15, 1.36, 0, 1.03),
-      roar(0.94, 0.43, 4.92, 0.22, 1.03, -0.1),
+      roar(1, 0.43, 6.2, 0.22, 1.03, -0.1),
       clap(0.66, 1.02, 3.08, 1.87, 0.97, 0.26),
     ),
-    take("Sustained roar", roar(0.84, 1.33, 4.03, 0, 1.015, -0.29, 0.04), roar(0.48, 2.04, 3.35, 1.46, 0.94, 0.39, 0.4)),
+    take("Sustained roar", roar(0.84, 1.33, 4.03, 0, 1.015, -0.29, 0.04), roar(0.56, 4.14, 5.28, 1.46, 0.94, 0.39, 0.4)),
   ],
   goal_away: [
-    take("Away end only", visitors(1.04, 0.03, 4.05, 0, 1, 0.46)),
+    take("Away end only", visitors(1.15, 0.03, 5.9, 0, 1, 0.46)),
     take("Groan and cheer", jeer(0.26, 1.34, 1.74, 0, 0.93, -0.44), visitors(1.02, 0.46, 3.45, 0.17, 1.04, 0.52)),
-    take("Distant surge", roar(0.52, 1.85, 3.46, 0, 0.97, 0.54), clap(0.31, 1.15, 2.76, 1.07, 1, 0.32)),
+    take("Distant surge", roar(0.78, 1.85, 5.46, 0, 0.97, 0.54), clap(0.31, 1.15, 2.76, 1.07, 1, 0.32)),
   ],
   chance_home: [
     take("Sharp intake", gasp(0.78, 0.04, 1.57, 0, 1.035, -0.23)),
@@ -98,6 +100,16 @@ export const reactions: Record<CrowdMoment | "ambient", Choices> = {
     take("Anxious murmur", stand(0.52, 10.57, 1.63, 0, 0.94, -0.18), gasp(0.29, 0.61, 1.52, 0.1, 0.95)),
     take("Away shouts", visitors(0.74, 0.3, 1.63, 0, 1.05, 0.55)),
     take("Collective gasp", gasp(0.51, 0.03, 2.2, 0, 0.92, -0.27), stand(0.34, 16.79, 1.12, 0.39, 0.96, 0.48)),
+  ],
+  miss: [
+    take("Over the bar", groan(0.83, 1.08, 4, 0.15)),
+    take("Just wide", groan(0.7, 1.57, 3.16, 0.21, 1.06), clap(0.29, 1.1, 1.85, 1.54)),
+    take("Heads in hands", gasp(0.35, 0.26, 1.1), groan(0.78, 1.82, 3.6, 0.38, 0.94)),
+  ],
+  rescue: [
+    take("Off the line", groan(0.6, 1.93, 1.56), terrace(0.78, 3.51, 4.9, 0.25)),
+    take("Acclaim", ovation(0.88, 0.6, 4.7), clap(0.51, 0.55, 2.8, 0.54)),
+    take("Saved again", gasp(0.52, 0.2, 1.3), roar(0.48, 1.1, 2.78, 0.34), clap(0.41, 1.2, 2.7, 0.76)),
   ],
   save: [
     take("Quick applause", clap(0.62, 0.85, 2.25, 0, 1.05)),
@@ -118,6 +130,21 @@ export const reactions: Record<CrowdMoment | "ambient", Choices> = {
     take("Uproar", jeer(0.89, 0.04, 3.29), stand(0.49, 15.12, 2.74, 0.6)),
     take("Shock then boos", gasp(0.61, 0.08, 1.72), jeer(0.81, 0.52, 2.6, 0.34, 0.95, -0.3)),
     take("Opposing ends", jeer(0.73, 0.25, 2.9, 0, 1.03, -0.34), visitors(0.73, 0.38, 3.44, 0.41, 1, 0.48)),
+  ],
+  decision_against_away: [
+    take("Travelling protest", jeer(0.58, 0.33, 2.06, 0, 1.02, 0.44)),
+    take("Appeal", groan(0.51, 1.72, 1.9, 0, 1, 0.35), jeer(0.37, 0.6, 1.65, 0.3, 1.04, 0.49)),
+    take("Whistles", ovation(0.51, 4.2, 2.59, 0, 1, 0.47), jeer(0.45, 0.4, 2.26, 0.13, 0.95, 0.52)),
+  ],
+  steal_away: [
+    take("Travelling cheer", visitors(0.6, 0.4, 1.4, 0, 1.01, 0.49)),
+    take("Quick reply", terrace(0.51, 3.79, 1.28, 0, 1.05, 0.5)),
+    take("Away applause", clap(0.56, 1.17, 1.78, 0, 1, 0.46), visitors(0.4, 1.1, 1.28, 0.09, 0.98, 0.52)),
+  ],
+  set_piece_away: [
+    take("Away corner", visitors(0.56, 0.4, 2.7, 0, 1.01, 0.51, 0.4)),
+    take("Urging on", terrace(0.46, 1.07, 2.86, 0, 1.02, 0.48, 0.34)),
+    take("Claps behind goal", clap(0.47, 0.61, 2.8, 0, 1, 0.36), ovation(0.52, 2.95, 2.4, 0.45, 1.03, 0.54)),
   ],
   decision_against_home: [
     take("Sharp jeers", jeer(0.72, 0.02, 2.17, 0, 1.045, -0.2)),

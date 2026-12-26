@@ -13,7 +13,7 @@ test("every match sound has three or more distinct takes", () => {
   }
 });
 test("every layer falls inside the audible part of its source", () => {
-  const end: Record<StemKey, number> = { ambient: 18, goal_home: 5.5, goal_away: 4.2, chance: 2.5, boo: 3.5, applause: 4.2 };
+  const end: Record<StemKey, number> = { ambient: 18, groan: 7, ovation: 11, terrace: 11, eruption: 10, protest: 12, applause: 4.2 };
   for (const variants of Object.values(reactions))
     for (const take of variants) {
       assert.ok(take.layers.length);

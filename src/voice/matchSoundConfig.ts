@@ -10,7 +10,9 @@ export type SoundOccasion =
   | "goal_away"
   | "chance_home"
   | "chance_away"
+  | "miss"
   | "save"
+  | "rescue"
   | "woodwork"
   | "card"
   | "red"
@@ -20,7 +22,10 @@ export type SoundOccasion =
   | "var_roar"
   | "var_boo"
   | "steal_home"
+  | "steal_away"
+  | "decision_against_away"
   | "decision_against_home"
+  | "set_piece_away"
   | "set_piece_home"
   | "kickoff"
   | "half_time"
@@ -28,6 +33,10 @@ export type SoundOccasion =
   | "sub"
   | "injury"
   | "sfx_kick"
+  | "sfx_header"
+  | "sfx_glove"
+  | "sfx_bounce"
+  | "sfx_tackle"
   | "sfx_post"
   | "sfx_net"
   | "sfx_whistle";
@@ -51,22 +60,31 @@ export const SOUND_SLOTS: SoundSlotInfo[] = [
   { id: "goal_away", label: "Away goal", group: "Goals & Chances", description: "Home hush + travelling supporters cheer" },
   { id: "chance_home", label: "Home chance", group: "Goals & Chances", description: "Oohs and gasps on a home shot" },
   { id: "chance_away", label: "Away chance", group: "Goals & Chances", description: "Nervous gasp on an away chance" },
+  { id: "miss", label: "Close miss", group: "Goals & Chances", description: "A collective groan when a good chance goes begging" },
   { id: "save", label: "Goalkeeper save", group: "Goals & Chances", description: "Crowd appreciation for a big save" },
+  { id: "rescue", label: "Last-ditch rescue", group: "Goals & Chances", description: "Double save or goal-line clearance" },
   { id: "woodwork", label: "Hits woodwork", group: "Goals & Chances", description: "Post clang + collective gasp" },
 
   { id: "card", label: "Yellow card", group: "Referee & Discipline", description: "Booking whistle & crowd reaction" },
   { id: "red", label: "Red card", group: "Referee & Discipline", description: "Sending-off uproar" },
+  { id: "steal_away", label: "Away ball win", group: "Referee & Discipline", description: "Travelling support cheers a tackle or a skill move" },
+  { id: "decision_against_away", label: "Decision against away", group: "Referee & Discipline", description: "Protests from the visiting section" },
   { id: "decision_against_home", label: "Decision against home", group: "Referee & Discipline", description: "Jeers / boos at a call against the home side" },
   { id: "steal_home", label: "Home ball steal / tackle", group: "Referee & Discipline", description: "Short roar for a crunching win" },
 
   { id: "penalty_home", label: "Home penalty", group: "Set Pieces & VAR", description: "Roar when home side wins a penalty" },
   { id: "penalty_away", label: "Away penalty", group: "Set Pieces & VAR", description: "Boos when away side wins a penalty" },
+  { id: "set_piece_away", label: "Away corner / free kick", group: "Set Pieces & VAR", description: "Visiting support builds before a delivery" },
   { id: "set_piece_home", label: "Home corner / free kick", group: "Set Pieces & VAR", description: "Anticipation swell before delivery" },
   { id: "var_check", label: "VAR check", group: "Set Pieces & VAR", description: "Tense stadium hush during review" },
   { id: "var_roar", label: "VAR decision (for home)", group: "Set Pieces & VAR", description: "Relief / roar after favourable VAR call" },
   { id: "var_boo", label: "VAR decision (against home)", group: "Set Pieces & VAR", description: "Boos after unfavourable VAR call" },
 
   { id: "sfx_kick", label: "Ball kick thud", group: "On-Pitch Micro-SFX", description: "Subtle leather strike on passes & shots" },
+  { id: "sfx_header", label: "Header", group: "On-Pitch Micro-SFX", description: "Muffled impact in the air" },
+  { id: "sfx_glove", label: "Keeper gloves", group: "On-Pitch Micro-SFX", description: "Glove slap on catches, tips and parries" },
+  { id: "sfx_bounce", label: "Ball bounce", group: "On-Pitch Micro-SFX", description: "Ball landing on the turf" },
+  { id: "sfx_tackle", label: "Tackle", group: "On-Pitch Micro-SFX", description: "Boot scuff and sliding turf" },
   { id: "sfx_post", label: "Goalpost clang", group: "On-Pitch Micro-SFX", description: "Metallic ring off the post or bar" },
   { id: "sfx_net", label: "Net swish", group: "On-Pitch Micro-SFX", description: "Crisp net ripple when a goal goes in" },
   { id: "sfx_whistle", label: "Referee whistle", group: "On-Pitch Micro-SFX", description: "Four whistle sounds with different rhythms for seven referee calls" },
@@ -83,6 +101,7 @@ export interface SlotConfig {
 export interface MatchSoundMix {
   masterGain: number; // 0..2
   ambientGain: number; // 0..2
+  supporterGain: number; // 0..2
   sfxGain: number; // 0..2
   ducking: number; // 0..1 (0 = no ducking, 1 = deep duck)
   reactivity: number; // 0..2
@@ -97,6 +116,7 @@ export interface MatchSoundConfig {
 export const DEFAULT_MIX: MatchSoundMix = {
   masterGain: 1,
   ambientGain: 1,
+  supporterGain: 1,
   sfxGain: 1,
   ducking: 0.45,
   reactivity: 1,

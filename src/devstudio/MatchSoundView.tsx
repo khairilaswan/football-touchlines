@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clearCustomAudioCache, matchSoundTakes, previewMatchSound, stopMatchPreview } from "../voice/crowd";
+import { clearCustomAudioCache, matchSoundTakes, previewMatchSound, previewSupporters, stopMatchPreview } from "../voice/crowd";
+import { styles, neutralStyle } from "../voice/supporters";
 import type { WhistleCall } from "../voice/pitchSounds";
 import {
   DEFAULT_MIX,
@@ -18,6 +19,7 @@ import {
   type SlotConfig,
 } from "../voice/matchSoundConfig";
 
+const STANDS = [...styles, neutralStyle];
 const GROUPS = ["Atmosphere", "Goals & Chances", "Referee & Discipline", "Set Pieces & VAR", "On-Pitch Micro-SFX"] as const;
 
 const CALLS: Record<WhistleCall, string> = {
@@ -28,6 +30,7 @@ const CALLS: Record<WhistleCall, string> = {
 export default function MatchSoundView() {
   const [cfg, setCfg] = useState<MatchSoundConfig>(loadMatchSoundConfig);
   const [status, setStatus] = useState<string | null>(null);
+  const [stand, setStand] = useState(0);
   const [filter, setFilter] = useState("");
   const [choices, setChoices] = useState<Partial<Record<SoundOccasion, number>>>({});
   const [call, setCall] = useState<WhistleCall>("foul");
@@ -194,7 +197,8 @@ export default function MatchSoundView() {
             [
               ["masterGain", "Master match gain", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
               ["ambientGain", "Ambient crowd bed", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
-              ["sfxGain", "On-pitch SFX (kick/post/net/whistle)", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
+              ["supporterGain", "Regional supporter layers", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
+              ["sfxGain", "Pitch contacts & referee whistle", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
               ["ducking", "Crowd ducking on big moments", 0, 1, 0.05, (v: number) => `${Math.round(v * 100)}%`],
               ["reactivity", "Crowd reactivity / swell intensity", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
               ["fastCutoff", "Fast-forward SFX cutoff speed", 2, 32, 2, (v: number) => `${v}×`],
@@ -216,6 +220,29 @@ export default function MatchSoundView() {
             </label>
           ))}
         </div>
+      </section>
+
+      <section className="card" style={{ padding: 14 }}>
+        <div className="spread" style={{ flexWrap: "wrap", gap: 10 }}>
+          <h3 style={{ margin: 0 }}>Supporter sections</h3>
+          <div className="row tight" style={{ flexWrap: "wrap" }}>
+            <select aria-label="Supporter section to preview" value={stand} onChange={(e) => {
+              stopMatchPreview();
+              setStand(Number(e.target.value));
+            }}>
+              {STANDS.map((style, i) => <option key={style.name} value={i}>{style.name}</option>)}
+            </select>
+            <button type="button" className="secondary small" onClick={() => {
+              setLastTest(null);
+              previewSupporters(STANDS[stand]);
+            }}>Preview stands</button>
+            <button type="button" className="secondary small" onClick={stopMatchPreview}>Stop</button>
+          </div>
+        </div>
+        <p className="muted small" style={{ marginBottom: 0 }}>
+          Each end uses its club’s league country and attendance. Preview the two layers in isolation here.
+          Older matches without country data use mixed stands.
+        </p>
       </section>
 
       <section className="card" style={{ padding: 14 }}>
