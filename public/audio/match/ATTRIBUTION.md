@@ -40,3 +40,25 @@ The `support` bank contains filtered, levelled and faded excerpts of these [CC0 
 - Boos by [Nox_Sound](https://freesound.org/s/752707/), [HowardV](https://freesound.org/s/264378/) and [ShangusBurger](https://freesound.org/s/763807/).
 - Gasps by [dreamstobecome](https://freesound.org/s/439258/) and [ShangusBurger](https://freesound.org/s/763876/).
 - Village football goal by [asvid123](https://freesound.org/s/512261/) and applause by [jentlemen](https://freesound.org/s/432334/).
+
+## Ground and touchline recordings
+
+The grounds bank contains four crossfaded weather and traffic loops and
+short effects for grass, ice, boards, flags and entrances. The touchline
+bank contains 36 original English calls produced with OpenAI Sound for
+five roles and three breathing cuts. These recordings were trimmed,
+filtered, levelled, faded and packed as mono Ogg Vorbis and MP3.
+
+The following recordings on Freesound are [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+- [Rain on grass, SamsterBirdies](https://freesound.org/s/584268/)
+- [Rain on Shed Roof, timothyd4y](https://freesound.org/s/527499/)
+- [Open field wind, Globofonia](https://freesound.org/s/553733/)
+- [Distant traffic, soundandmelodies](https://freesound.org/s/776132/)
+- [Wet grass, Guy_Personface](https://freesound.org/s/880335/)
+- [Wet field, bruno.auzet](https://freesound.org/s/670305/)
+- [Crunchy ice, lwdickens](https://freesound.org/s/263491/)
+- [Wooden board, Sheyvan](https://freesound.org/s/569445/) and [ball on wood, purchasing102](https://freesound.org/s/521825/)
+- [Flag, RichieMcMullen](https://freesound.org/s/386796/)
+- [Footie turnstile, arfanile](https://freesound.org/s/667503/)
+- [Panting Male, njjjjjjjjjjjjjjjjjjjjjjjj](https://freesound.org/s/566400/)

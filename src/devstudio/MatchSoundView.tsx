@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clearCustomAudioCache, matchSoundTakes, previewAttendance, previewMatchSound, previewSupporters, stopMatchPreview } from "../voice/crowd";
+import MatchAudioLab from "./MatchAudioLab";
+import { previewOpening, clearCustomAudioCache, matchSoundTakes, previewAttendance, previewMatchSound, previewSupporters, stopMatchPreview } from "../voice/crowd";
 import { listeningPoints } from "../voice/stadiumAcoustics";
 import { styles, neutralStyle } from "../voice/supporters";
 import type { WhistleCall } from "../voice/pitchSounds";
@@ -16,6 +17,7 @@ import {
   SOUND_SLOTS,
   type MatchSoundConfig,
   type MatchSoundMix,
+  type CustomOccasion,
   type SoundOccasion,
   type SlotConfig,
 } from "../voice/matchSoundConfig";
@@ -33,6 +35,9 @@ export default function MatchSoundView() {
   const [status, setStatus] = useState<string | null>(null);
   const [stand, setStand] = useState(0);
   const [visitors, setVisitors] = useState(STANDS.findIndex((s) => s.countries.includes("it")));
+  const [weather, setWeather] = useState("clear");
+  const [surface, setSurface] = useState<"grass" | "hybrid" | "artificial">("grass");
+  const [pitch, setPitch] = useState(75);
   const [cover, setCover] = useState(60);
   const [seat, setSeat] = useState<keyof typeof listeningPoints>("Touchline");
   const [awayGoal, setAwayGoal] = useState(false);
@@ -75,7 +80,7 @@ export default function MatchSoundView() {
     });
   }, []);
 
-  const onUpload = useCallback(async (id: SoundOccasion, file: File | null) => {
+  const onUpload = useCallback(async (id: CustomOccasion, file: File | null) => {
     if (!file) return;
     try {
       const data = await file.arrayBuffer();
@@ -88,11 +93,11 @@ export default function MatchSoundView() {
     }
   }, []);
 
-  const onClearCustom = useCallback(async (id: SoundOccasion) => {
+  const onClearCustom = useCallback(async (id: CustomOccasion) => {
     await deleteCustomClip(id);
     clearCustomAudioCache(id);
     setCfg(loadMatchSoundConfig());
-    setStatus(`Restored built-in sound for ${SOUND_SLOTS.find((s) => s.id === id)?.label ?? id}.`);
+    setStatus(id === "pa" ? "Removed PA welcome." : `Restored built-in sound for ${SOUND_SLOTS.find((s) => s.id === id)?.label ?? id}.`);
   }, []);
 
   function onTest(id: SoundOccasion) {
@@ -204,6 +209,9 @@ export default function MatchSoundView() {
               ["ambientGain", "Ambient crowd bed", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
               ["supporterGain", "Regional supporter layers", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
               ["sfxGain", "Pitch contacts & referee whistle", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
+              ["environmentGain", "Weather & ground sounds", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
+              ["voiceGain", "Players, officials, bench & PA", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
+              ["compression", "Broadcast compression", 0, 1, 0.01, (v: number) => `${Math.round(v * 100)}%`],
               ["ducking", "Crowd ducking on big moments", 0, 1, 0.05, (v: number) => `${Math.round(v * 100)}%`],
               ["reactivity", "Crowd reactivity / swell intensity", 0, 2, 0.05, (v: number) => `${Math.round(v * 100)}%`],
               ["fastCutoff", "Fast-forward SFX cutoff speed", 2, 32, 2, (v: number) => `${v}×`],
@@ -251,7 +259,7 @@ export default function MatchSoundView() {
         <h3 style={{ margin: "14px 0 6px" }}>Compare match sound</h3>
         <p className="muted small" style={{ margin: "0 0 10px" }}>
           Choose a crowd size to hear two passes and a late goal. The home end uses the selection above.
-          Each occupied ground is 80% full, with 8% visiting fans. An empty ground isolates pitch sounds.
+          Each occupied ground is 80% full, with 8% visiting fans. An empty ground removes supporters and keeps pitch sounds and weather.
         </p>
         <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(185px, 1fr))", marginBottom: 12 }}>
           <label className="small" style={{ display: "grid", gap: 4 }}>
@@ -275,6 +283,25 @@ export default function MatchSoundView() {
             </select>
           </label>
           <label className="small" style={{ display: "grid", gap: 4 }}>
+            Weather
+            <select value={weather} onChange={(e) => { stopMatchPreview(); setWeather(e.target.value); }}>
+              <option value="clear">Clear</option><option value="wind">Wind</option>
+              <option value="rain">Rain</option><option value="snow">Snow</option>
+            </select>
+          </label>
+          <label className="small" style={{ display: "grid", gap: 4 }}>
+            Surface
+            <select value={surface} onChange={(e) => { stopMatchPreview(); setSurface(e.target.value as typeof surface); }}>
+              <option value="grass">Grass</option><option value="hybrid">Hybrid</option><option value="artificial">Artificial</option>
+            </select>
+          </label>
+          <label className="small" style={{ display: "grid", gap: 4 }}>
+            Pitch condition
+            <select value={pitch} onChange={(e) => { stopMatchPreview(); setPitch(Number(e.target.value)); }}>
+              <option value={75}>Good</option><option value={25}>Worn</option>
+            </select>
+          </label>
+          <label className="small" style={{ display: "grid", gap: 4 }}>
             Scoring team
             <select value={awayGoal ? "away" : "home"} onChange={(e) => { stopMatchPreview(); setAwayGoal(e.target.value === "away"); }}>
               <option value="home">Home</option>
@@ -286,10 +313,29 @@ export default function MatchSoundView() {
           {[0, 40, 400, 3000, 20000, 80000].map((count) => (
             <button key={count} type="button" className="secondary small" onClick={() => {
               setLastTest(null);
-              previewAttendance(count, STANDS[stand], STANDS[visitors], cover, listeningPoints[seat], awayGoal ? 1 : 0);
+              previewAttendance(count, STANDS[stand], STANDS[visitors], cover, listeningPoints[seat], awayGoal ? 1 : 0, { weather, surface, pitchCondition: pitch });
             }}>{count ? count.toLocaleString() + " fans" : "Empty ground"}</button>
           ))}
           <button type="button" className="secondary small" onClick={stopMatchPreview}>Stop</button>
+        </div>
+      </section>
+
+      <MatchAudioLab customKick={!!cfg.slots.sfx_kick?.customName} />
+
+      <section className="card" style={{ padding: 14 }}>
+        <h3 style={{ margin: 0 }}>Optional PA welcome</h3>
+        <p className="muted small">Play up to eight seconds of your own announcement at opening kick-off in an occupied ground.</p>
+        <div className="row tight" style={{ flexWrap: "wrap" }}>
+          <input type="file" aria-label="PA welcome" accept=".ogg,.mp3,.wav" onChange={e => {
+            void onUpload("pa", e.target.files?.[0] ?? null);
+            e.target.value = "";
+          }} />
+          {cfg.slots.pa?.customName && <>
+            <span className="small">{cfg.slots.pa.customName}</span>
+            <button type="button" className="secondary small" onClick={previewOpening}>Preview welcome</button>
+            <button type="button" className="secondary small" onClick={stopMatchPreview}>Stop</button>
+            <button type="button" className="secondary small" onClick={() => void onClearCustom("pa")}>Remove welcome</button>
+          </>}
         </div>
       </section>
 

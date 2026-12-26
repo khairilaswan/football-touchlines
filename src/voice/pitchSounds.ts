@@ -83,6 +83,7 @@ export class PitchSounds {
   constructor(
     private c: BaseAudioContext,
     private destination: AudioNode,
+    private track?: (src: AudioScheduledSourceNode) => void,
   ) {
     this.out = c.createGain();
     this.out.connect(destination);
@@ -113,6 +114,7 @@ export class PitchSounds {
     g.gain.linearRampToValueAtTime(amp, t + 0.004);
     g.gain.exponentialRampToValueAtTime(0.00001, t + duration);
     src.connect(filter).connect(g).connect(dest);
+    this.track?.(src);
     src.start(t, Math.random() * (1 - duration), duration);
   }
   /** A separate signal path per contact lets near and far sounds overlap. */
@@ -164,9 +166,11 @@ export class PitchSounds {
         g.gain.linearRampToValueAtTime(level * gain * 0.87, end - 0.047);
         g.gain.exponentialRampToValueAtTime(0.00001, end);
         o.connect(g).connect(dest);
+        this.track?.(o);
         o.start(t);
         o.stop(end);
       }
+      this.track?.(flutter);
       flutter.start(t);
       flutter.stop(end);
     }

@@ -1,16 +1,31 @@
-import { getSlotConfig, loadCustomClip, loadMatchSoundConfig, type SoundOccasion } from "./matchSoundConfig";
+import { getSlotConfig, loadCustomClip, loadMatchSoundConfig, type SoundOccasion, type CustomOccasion } from "./matchSoundConfig";
 import { reactions, TakeRotation, type CrowdMoment, type PitchSfx, type StemKey } from "./matchTakes";
 import { endEnergy, eventEnd, evolve, freshMood, react, sides, type Reply, type Mood } from "./supporterMood";
 import { locate, StadiumAcoustics, touchline, type Listener } from "./stadiumAcoustics";
 import { clubStyle, sections, styleFor, supportLevels, type End, type Section, type StadiumSound, type SupporterStyle } from "./supporters";
 import { bankCut, banks, responses, supporterCuts, type SupporterCut, type Bank, type Population, type Response } from "./crowdBanks";
 import { contactTake, effects, PitchSounds, type Impact, type WhistleCall } from "./pitchSounds";
+import { MatchMix, SourceBudget, bufferBytes, cacheLimit, type MatchMeter } from "./matchMix";
+import {
+  calls,
+  callLevel,
+  CallSpacing,
+  groundConditions,
+  groundCuts,
+  groundLoops,
+  weatherAt,
+  type FieldCue,
+  type Loop,
+  type GroundCue,
+} from "./fieldAudio";
 export type { CrowdMoment, PitchSfx } from "./matchTakes";
 
 export const matchSoundTakes = { ...reactions, ...effects };
 
-type Clip = Exclude<Bank, "stadium"> | StemKey | Section | "support" | "boots" | "murmur";
+type Clip = Exclude<Bank, "stadium"> | StemKey | Section | "support" | "boots" | "murmur" | "grounds" | "touchline";
 const STEM_BASE: Record<Clip, string> = {
+  grounds: "/audio/match/grounds",
+  touchline: "/audio/match/touchline",
   support: "/audio/match/support",
   sideline: "/audio/match/sideline",
   local: "/audio/match/local",
@@ -63,7 +78,11 @@ async function fetchDecode(c: AudioContext, url: string): Promise<AudioBuffer | 
 
 function loadStem(c: AudioContext, key: Clip): Promise<AudioBuffer | null> {
   const hit = decodedCache.get(key);
-  if (hit) return Promise.resolve(hit);
+  if (hit) {
+    decodedCache.delete(key);
+    decodedCache.set(key, hit);
+    return Promise.resolve(hit);
+  }
   const inflight = loadingCache.get(key);
   if (inflight) return inflight;
   const [first, second] = preferredExts();
@@ -72,16 +91,41 @@ function loadStem(c: AudioContext, key: Clip): Promise<AudioBuffer | null> {
     .then((decoded) => decoded ?? fetchDecode(c, base + second))
     .then((decoded) => {
       loadingCache.delete(key);
-      if (decoded) decodedCache.set(key, decoded);
+      if (decoded) {
+        decodedCache.set(key, decoded);
+        trimCache();
+      }
       return decoded;
     });
   loadingCache.set(key, p);
   return p;
 }
 
-const customDecodedCache = new Map<SoundOccasion, AudioBuffer | null>();
+const customDecodedCache = new Map<CustomOccasion, AudioBuffer | null>();
 
-export function clearCustomAudioCache(id?: SoundOccasion) {
+function decodedBytes() {
+  let total = 0;
+  for (const buf of decodedCache.values()) total += bufferBytes(buf);
+  for (const buf of customDecodedCache.values()) if (buf) total += bufferBytes(buf);
+  return total;
+}
+
+// Prefer keeping the compact shipped banks over large user uploads.
+function trimCache() {
+  let used = decodedBytes();
+  for (const [key, buf] of customDecodedCache) {
+    if (used <= cacheLimit) return;
+    if (buf) used -= bufferBytes(buf);
+    customDecodedCache.delete(key);
+  }
+  for (const [key, buf] of decodedCache) {
+    if (used <= cacheLimit) return;
+    used -= bufferBytes(buf);
+    decodedCache.delete(key);
+  }
+}
+
+export function clearCustomAudioCache(id?: CustomOccasion) {
   if (id) customDecodedCache.delete(id);
   else customDecodedCache.clear();
 }
@@ -90,7 +134,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("fsw-match-sound-changed", () => customDecodedCache.clear());
 }
 
-async function loadCustomBuffer(c: AudioContext, id: SoundOccasion): Promise<AudioBuffer | null> {
+async function loadCustomBuffer(c: AudioContext, id: CustomOccasion): Promise<AudioBuffer | null> {
   if (customDecodedCache.has(id)) return customDecodedCache.get(id) ?? null;
   const clip = await loadCustomClip(id);
   if (!clip) {
@@ -100,6 +144,7 @@ async function loadCustomBuffer(c: AudioContext, id: SoundOccasion): Promise<Aud
   try {
     const buf = await c.decodeAudioData(clip.data.slice(0));
     customDecodedCache.set(id, buf);
+    trimCache();
     return buf;
   } catch {
     customDecodedCache.set(id, null);
@@ -153,16 +198,23 @@ interface Block {
 }
 export class Crowd {
   private c = audio();
-  private out = this.c.createGain();
+  private cfg = loadMatchSoundConfig();
+  private mix = new MatchMix(this.c, this.cfg.mix);
+  private out = this.mix.output;
+  private budget = new SourceBudget();
+  private voices = new PitchSounds(this.c, this.mix.voices);
+  private groundFx = new PitchSounds(this.c, this.mix.weather);
+  private spacing = new CallSpacing();
+  private speaking = false;
+  private conditions: ReturnType<typeof groundConditions>;
+  private weather = new Map<Loop, GainNode>();
   private customBed = this.c.createGain();
-  private limiter = this.c.createDynamicsCompressor();
   private room: StadiumAcoustics;
   private pitch: PitchSounds;
   private ear: Listener;
   private length: number;
   private width: number;
-  private cfg = loadMatchSoundConfig();
-  private sources = new Set<AudioBufferSourceNode>();
+
   private last = new Map<string, number>();
   private loop?: AudioBufferSourceNode;
   private beds: { side: End; bank: Bank; buffer: AudioBuffer; next: number; extra?: boolean }[] = [];
@@ -188,8 +240,10 @@ export class Crowd {
     this.length = stadium.pitchLength ?? 105;
     this.width = stadium.pitchWidth ?? 68;
     this.ear = touchline(this.length, this.width);
-    this.room = new StadiumAcoustics(this.c, this.out, stadium);
-    this.pitch = new PitchSounds(this.c, this.room.pitch);
+    this.conditions = groundConditions(stadium);
+    this.room = new StadiumAcoustics(this.c, this.mix.input, stadium, this.mix.background);
+    this.mix.voices.connect(this.room.pitch);
+    this.pitch = new PitchSounds(this.c, this.room.pitch, this.budget.track);
     this.room.listen(this.ear, this.length, this.width);
     this.support = supportLevels(stadium);
     this.blocks = sides.map((side) => {
@@ -203,23 +257,18 @@ export class Crowd {
     });
     live.add(this);
     this.atmosphere = Math.min(1.4, Math.max(0.85, atmosphere));
-    // Keep headroom for a shot, net ripple and two stands cheering together.
-    this.limiter.threshold.value = -11;
-    this.limiter.knee.value = 6;
-    this.limiter.ratio.value = 8;
-    this.limiter.attack.value = 0.001;
-    this.limiter.release.value = 0.19;
     this.customBed.connect(this.room.crowd);
-    this.out.connect(this.limiter).connect(this.c.destination);
     this.out.gain.value = volume * this.cfg.mix.masterGain;
     if (preview) return;
     this.customBed.gain.value = 0;
     window.addEventListener("fsw-match-sound-changed", this.sync);
     void loadStem(this.c, "boots");
+    if (this.cfg.mix.voiceGain) void loadStem(this.c, "touchline");
+    if (this.cfg.mix.environmentGain) void this.startWeather();
     // Include the visiting block even if it belongs to a different library.
     if (this.support.crowd) void loadStem(this.c, "support");
     for (const key of Object.keys(STEM_BASE) as Clip[]) {
-      if (key === "boots" || key === "support") continue;
+      if (key === "boots" || key === "support" || key === "grounds" || key === "touchline") continue;
       const bank = key === "local" || key === "stand" || key === "sideline" ? key : "stadium";
       if (!this.support.ends.some((g) => g.banks[bank])) continue;
       if ((key === "bateria" || key === "curva") && !this.blocks.some(({ style }) => style.lead === key || style.answer === key)) continue;
@@ -228,7 +277,10 @@ export class Crowd {
     void this.startBed();
     let lastBed = this.c.currentTime;
     this.timer = window.setInterval(() => {
-      if (this.ear.angle !== "flat") this.room.listen(this.ear, this.length, this.width);
+      if (this.ear.angle !== "flat") {
+        this.room.listen(this.ear, this.length, this.width);
+        this.updateWeather();
+      }
       const now = this.c.currentTime;
       if (now - lastBed < 0.25) return;
       for (const side of sides) evolve(this.moods[side], now - lastBed, side ? -this.pressure : this.pressure);
@@ -239,6 +291,7 @@ export class Crowd {
 
   setListener(ear?: Listener) {
     this.ear = ear ?? touchline(this.length, this.width);
+    this.updateWeather();
     this.room.listen(this.ear, this.length, this.width);
   }
 
@@ -248,7 +301,11 @@ export class Crowd {
     this.last.clear();
     this.pressure = this.duckUntil = 0;
     this.moods = [freshMood(), freshMood()];
-    for (const src of this.sources) if (src !== this.loop) src.stop();
+    this.budget.stop(true);
+    this.voices.reset();
+    this.groundFx.reset();
+    this.spacing.reset();
+    this.mix.reset();
     for (const bed of this.beds) bed.next = 0;
     for (const side of sides) {
       const block = this.blocks[side];
@@ -261,6 +318,9 @@ export class Crowd {
   private sync = () => {
     const prev = getSlotConfig(this.cfg, "ambient");
     this.cfg = loadMatchSoundConfig();
+    this.mix.configure(this.cfg.mix);
+    this.mix.dialogue(this.speaking, this.cfg.mix.voiceGain);
+    if (this.cfg.mix.environmentGain && !this.weather.size) void this.startWeather();
     this.setVolume(this.volume);
     const slot = getSlotConfig(this.cfg, "ambient");
     if (slot.customName !== prev.customName || slot.pitch !== prev.pitch) {
@@ -286,6 +346,7 @@ export class Crowd {
     const clip = slot.customName && (await loadCustomBuffer(this.c, "ambient"));
     if (this.stopped || version !== this.blocks[0].bed) return;
     if (clip) {
+      if (!this.budget.admit("texture")) return;
       this.loop = this.source(clip, slot.pitch);
       this.loop.loop = true;
       this.loop.connect(this.customBed);
@@ -488,16 +549,30 @@ export class Crowd {
     const slot = getSlotConfig(this.cfg, "ambient");
     if (slot.muted) return;
     const gain = slot.volume * this.cfg.mix.ambientGain;
-    this.section(style.lead, 0, gain, slot.pitch, this.out, 5.6);
-    this.claps(style, this.support.ground, gain * this.cfg.mix.supporterGain * 0.65, slot.pitch, this.out, 0.4);
-    this.section(style.answer, 1, gain * 0.78, slot.pitch, this.out, 4.1, style.replyDelay / slot.pitch);
+    this.section(style.lead, 0, gain, slot.pitch, this.mix.input, 5.6);
+    this.claps(style, this.support.ground, gain * this.cfg.mix.supporterGain * 0.65, slot.pitch, this.mix.input, 0.4);
+    this.section(style.answer, 1, gain * 0.78, slot.pitch, this.mix.input, 4.1, style.replyDelay / slot.pitch);
   }
 
   setVolume(v: number) {
     if (this.stopped) return;
     this.volume = v;
     if (v && this.c.state === "suspended") void this.c.resume();
-    this.out.gain.setTargetAtTime(v * this.cfg.mix.masterGain * (this.hushed ? 0.3 : 1), this.c.currentTime, v ? 0.15 : 0.02);
+    this.out.gain.setTargetAtTime(
+      v * this.cfg.mix.masterGain * (this.hushed ? 0.3 : 1) * (this.speaking ? 0.46 : 1),
+      this.c.currentTime,
+      v ? 0.15 : 0.02,
+    );
+  }
+
+  setSpeaking(on: boolean) {
+    this.speaking = on;
+    this.mix.dialogue(on, this.cfg.mix.voiceGain);
+    this.setVolume(this.volume);
+  }
+
+  meter(): MatchMeter {
+    return { ...this.budget.read(), ...this.mix.read(), decodedBytes: decodedBytes(), pending: loadingCache.size };
   }
 
   isFast(speed: number) {
@@ -523,8 +598,7 @@ export class Crowd {
     const src = this.c.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = rate;
-    this.sources.add(src);
-    src.onended = () => this.sources.delete(src);
+    this.budget.track(src);
     return src;
   }
 
@@ -539,9 +613,11 @@ export class Crowd {
     pan: number,
     attack: number,
     release = 0.35,
+    priority: "texture" | "action" | "whistle" = "texture",
   ) {
     const raw = Math.min(length, buf.duration - off);
     if (raw <= 0 || !level) return;
+    if (!this.budget.admit(priority)) return;
     const duration = raw / rate;
     const src = this.source(buf, rate);
     const env = this.c.createGain();
@@ -560,7 +636,7 @@ export class Crowd {
     return this.rotation.next(id, matchSoundTakes[id].length);
   }
 
-  private arrange(id: CrowdMoment | "ambient", index: number, gain: number, pitch: number, dest: AudioNode = this.out, side?: End) {
+  private arrange(id: CrowdMoment | "ambient", index: number, gain: number, pitch: number, dest: AudioNode = this.mix.input, side?: End) {
     const version = this.generation;
     const layers = reactions[id][index].layers;
     const play = () => {
@@ -611,7 +687,101 @@ export class Crowd {
         0,
         0.003,
         0.05,
+        id === "sfx_whistle" ? "whistle" : impact ? "action" : "texture",
       );
+    });
+  }
+
+  private async startWeather() {
+    const buf = await loadStem(this.c, "grounds");
+    if (!buf || this.stopped || this.weather.size) return;
+    for (const layer of Object.keys(groundLoops) as Loop[]) {
+      if (!this.conditions.loops[layer] || !this.budget.admit("texture")) continue;
+      const src = this.source(buf, 1);
+      const gain = this.c.createGain(),
+        pan = this.c.createStereoPanner();
+      pan.pan.value = { rain: -0.12, roof: 0.28, wind: -0.24, traffic: 0.48 }[layer];
+      gain.gain.value = 0;
+      this.weather.set(layer, gain);
+      src.loop = true;
+      src.loopStart = groundLoops[layer];
+      src.loopEnd = src.loopStart + 10;
+      src.connect(gain).connect(pan).connect(this.mix.weather);
+      src.start(this.c.currentTime, src.loopStart + Math.random() * 9);
+    }
+    this.updateWeather();
+  }
+
+  private updateWeather() {
+    for (const [layer, bus] of this.weather) {
+      const value = this.conditions.loops[layer] * weatherAt(this.ear, layer);
+      bus.gain.setTargetAtTime(value, this.c.currentTime, 0.28);
+    }
+  }
+
+  private ground(kind: GroundCue, impact: Impact, delay: number) {
+    if (!this.cfg.mix.environmentGain) return;
+    if (kind === "flag" && !this.conditions.wind) return;
+    if ((kind === "arrive" || kind === "depart") && !this.support.crowd) return;
+    const now = this.c.currentTime;
+    if (now - (this.last.get(kind) ?? -Infinity) < (kind === "board" ? 0.6 : kind === "flag" ? 5 : 0.19)) return;
+    this.last.set(kind, now);
+    const [start, width, count] = groundCuts[kind];
+    const off = start + width * this.rotation.next("ground-" + kind, count);
+    const level = (impact.gain ?? 1) * (kind === "flag" ? 0.48 : kind === "arrive" || kind === "depart" ? 0.36 : 1);
+    this.whenLoaded("grounds", (buf) => {
+      this.cut(
+        buf,
+        this.groundFx.at(impact),
+        this.c.currentTime + delay,
+        off,
+        width - 0.035,
+        0.97 + 0.06 * Math.random(),
+        level,
+        0,
+        0.003,
+        0.075,
+      );
+    });
+  }
+
+  field({ kind, impact, team, delay = 0 }: FieldCue) {
+    if (this.stopped || !this.volume || !this.cfg.mix.masterGain) return;
+    if (kind in groundCuts) return this.ground(kind as GroundCue, impact, delay);
+    if (this.speaking || !this.cfg.mix.voiceGain) return;
+    const call = kind as keyof typeof calls;
+    const pool = calls[call];
+    const slot = pool[this.rotation.next("call-" + kind, pool.length)];
+    const level = callLevel(slot, impact.distance ?? 0);
+    if (!level || !this.spacing.accept(call, slot, this.c.currentTime)) return;
+    this.whenLoaded("touchline", (buf) => {
+      if (this.speaking) return;
+      const rate = (team === undefined ? 1 : team ? 0.961 : 1.029) * (0.987 + Math.random() * 0.026);
+      if (call !== "breath") this.mix.focus(0.85 + delay, this.cfg.mix.ducking * 0.5);
+      this.cut(buf, this.voices.at(impact), this.c.currentTime + delay, 1.8 * slot, 1.76, rate, level, 0, 0.005, 0.06, "action");
+    });
+  }
+
+  // Dugouts stay put when the teams change ends.
+  bench(kind: keyof typeof calls, team: End) {
+    const impact = locate(this.ear, this.length * 0.5 + (team ? 9.5 : -9.5), 1.6, this.width + 3.5);
+    this.field({ kind, team, impact, delay: 0.23 });
+  }
+
+  opening() {
+    if (!this.support.crowd || !this.volume || this.stopped) return;
+    this.field({ kind: "arrive", impact: { distance: 24, pan: -0.55 } });
+    const slot = getSlotConfig(this.cfg, "pa");
+    if (!slot.customName || slot.muted || this.speaking || !this.cfg.mix.voiceGain) return;
+    const version = this.generation;
+    void loadCustomBuffer(this.c, "pa").then((buf) => {
+      if (!buf || this.stopped || version !== this.generation || this.speaking) return;
+      const horn = this.c.createBiquadFilter();
+      horn.type = "bandpass";
+      horn.frequency.value = 1420;
+      horn.Q.value = 0.62;
+      horn.connect(this.mix.voices);
+      this.cut(buf, horn, this.c.currentTime + 0.35, 0, Math.min(8, buf.duration), 1, slot.volume * 0.58, 0, 0.04, 0.25);
     });
   }
 
@@ -622,10 +792,32 @@ export class Crowd {
       (gain, pitch) => {
         gain *= impact.gain ?? 1;
         pitch *= impact.pitch ?? 1;
+        if (!this.preview) {
+          if (kind === "bounce") {
+            gain *= this.conditions.bounce;
+            pitch *= Math.sqrt(this.conditions.bounce);
+          }
+          if (this.conditions.foot && (kind === "kick" || kind === "tackle")) {
+            this.field({ kind: this.conditions.foot, impact: { ...impact, gain: gain * (kind === "tackle" ? 0.46 : 0.22) } });
+          }
+          if (gain > 0.52 && (kind === "kick" || kind === "glove" || kind === "post")) this.mix.focus(0.16, this.cfg.mix.ducking * 0.38);
+        }
         const take = contactTake(kind, impact, this.rotation, this.preview?.id === id ? this.preview.index : undefined);
         this.whenLoaded("boots", (buffer) => {
           const rate = pitch * (this.preview ? 1 : 0.982 + Math.random() * 0.036);
-          this.cut(buffer, this.pitch.at(impact), this.c.currentTime, take.offset, take.length, rate, gain * 0.86, 0, 0.001, 0.04);
+          this.cut(
+            buffer,
+            this.pitch.at(impact),
+            this.c.currentTime,
+            take.offset,
+            take.length,
+            rate,
+            gain * 0.86,
+            0,
+            0.001,
+            0.04,
+            "action",
+          );
         });
       },
       impact.strike === "touch" ? 0.23 : 0,
@@ -638,7 +830,12 @@ export class Crowd {
     const gap = call === "full_time" || call === "half_time" ? 0 : 0.95;
     this.cue(
       "sfx_whistle",
-      (gain, pitch) => this.pitch.whistle(call, this.pick("sfx_whistle"), gain, pitch, this.pitch.at(impact)),
+      (gain, pitch) => {
+        const blasts = call === "full_time" ? 3 : call === "half_time" ? 2 : 1;
+        if (!this.budget.admit("whistle", 4 * blasts)) return;
+        this.mix.focus(0.36 * blasts, 0.54 * this.cfg.mix.ducking);
+        this.pitch.whistle(call, this.pick("sfx_whistle"), gain, pitch, this.pitch.at(impact));
+      },
       gap,
       impact,
     );
@@ -668,6 +865,17 @@ export class Crowd {
   moment(m: CrowdMoment, fast = false, team?: End, strength = 1) {
     if (fast && !bigMoments.includes(m)) return;
     const goal = m === "goal_home" || m === "goal_away";
+    if (!this.preview && !fast) {
+      const side = eventEnd(m, team) ?? 0;
+      if (goal) this.bench("celebrate", side);
+      else if (m === "save" || m === "rescue") this.bench("saved", side);
+      else if (m === "miss" || m === "woodwork") this.bench("miss", side);
+      else if (m.startsWith("decision_")) this.bench("appeal", side);
+      else if (m === "sub") this.bench("encourage", side);
+      else if (m === "steal_home" || m === "steal_away") this.bench("defend", side ? 0 : 1);
+      else if (m === "full_time" || m === "half_time")
+        this.field({ kind: "depart", impact: { distance: 24, pan: -0.55 }, delay: m === "full_time" ? 0.28 : 1.2 });
+    }
     this.cue(
       m,
       (gain, pitch) => {
@@ -760,11 +968,10 @@ export class Crowd {
     this.out.gain.setTargetAtTime(0, this.c.currentTime, quick ? 0.008 : 0.18);
     window.setTimeout(
       () => {
-        for (const src of this.sources) src.stop();
-        this.sources.clear();
+        this.budget.stop();
+        this.weather.clear();
         this.room.dispose();
-        this.out.disconnect();
-        this.limiter.disconnect();
+        this.mix.dispose();
         if (!live.size && this.c.state === "running") void this.c.suspend();
       },
       quick ? 60 : 1000,
@@ -774,6 +981,10 @@ export class Crowd {
 
 let audition: Crowd | undefined;
 let stopTimer: number | undefined;
+export function matchMeter() {
+  const current = audition ?? live.values().next().value;
+  return current?.meter();
+}
 export function stopMatchPreview() {
   window.clearTimeout(stopTimer);
   audition?.stop();
@@ -806,6 +1017,7 @@ export function previewAttendance(
   coveredPct = 60,
   ear: Listener = touchline(),
   scorer: End = 0,
+  conditions: Pick<StadiumSound, "weather" | "surface" | "pitchCondition"> = {},
 ) {
   stopMatchPreview();
   const mix = new Crowd(
@@ -816,6 +1028,7 @@ export function previewAttendance(
       coveredPct,
       nations: [style.countries[0], away.countries[0]],
       clubs: [10, 23],
+      ...conditions,
     },
     1,
     undefined,
@@ -825,7 +1038,8 @@ export function previewAttendance(
   mix.setListener(ear);
   const point = (x: number, z: number) => locate(ear, scorer ? 105 - x : x, 0.3, z);
   const sequence: [number, () => void][] = [
-    [900, () => mix.sfx("kick", { ...point(43, 65), strike: "pass", gain: 0.84 })],
+    [200, () => mix.field({ kind: "offer", impact: point(47, 63), team: scorer })],
+    [700, () => mix.sfx("kick", { ...point(43, 65), strike: "pass", gain: 0.84 })],
     [1300, () => mix.sfx("kick", { ...point(66, 4), strike: "pass", gain: 0.84 })],
     [1400, () => mix.sfx("kick", { ...point(86, 41), strike: "drive", gain: 1.16 })],
     [
@@ -847,4 +1061,37 @@ export function previewAttendance(
       }, step[0]);
   };
   next();
+}
+
+/** Overlap two supporter sections with pitch action and a three-blast whistle.
+ * This uses the normal scheduler and the user's levels, including mutes. */
+export function previewLoad() {
+  stopMatchPreview();
+  const mix = new Crowd(
+    0.55,
+    { attendance: 80000, capacity: 83000, awayAttendance: 40000, nations: ["ITA", "BRA"], coveredPct: 95, weather: "rain" },
+    1,
+    undefined,
+    previewRotation,
+  );
+  audition = mix;
+  stopTimer = window.setTimeout(() => {
+    if (audition !== mix) return;
+    for (const side of sides) {
+      mix.moment(side ? "goal_away" : "goal_home", false, side);
+      mix.moment(side ? "chance_away" : "chance_home", false, side);
+      mix.moment(side ? "penalty_away" : "penalty_home", false, side);
+    }
+    mix.sfx("kick", { strike: "drive" });
+    mix.sfx("net");
+    mix.whistle("full_time");
+    stopTimer = window.setTimeout(stopMatchPreview, 7200);
+  }, 1450);
+}
+
+export function previewOpening() {
+  stopMatchPreview();
+  audition = new Crowd(0.7, { attendance: 20000, capacity: 25000 }, 1, undefined, previewRotation);
+  audition.opening();
+  stopTimer = window.setTimeout(stopMatchPreview, 9500);
 }

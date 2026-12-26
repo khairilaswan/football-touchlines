@@ -989,6 +989,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   );
   const zoomListener = useRef(touchline(start.pitch_length, start.pitch_width));
   const triggerCrowd = useCrowd({
+    referee: officialsRef.current,
     listener: stadium?.listener ?? (cameraMode === "zoom" ? zoomListener.current : undefined),
     track: stream, fps,
     events,
@@ -1003,6 +1004,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     lastFrame: engineDone ? frameCount - 1 : undefined,
     pitchLength: start.pitch_length, pitchWidth: start.pitch_width, stride: fl, periods,
     stadium: {
+      weather: start.conditions?.weather ?? start.weather,
+      surface: start.visuals?.surface, pitchCondition: start.conditions?.pitch,
       nations: start.visuals?.supporter_nations, clubs: [home.club_id, away.club_id],
       capacity: start.visuals?.capacity, coveredPct: start.visuals?.covered_pct, bowl: start.visuals?.bowl,
       attendance: start.attendance, awayAttendance: start.away_attendance,

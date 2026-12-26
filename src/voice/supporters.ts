@@ -80,6 +80,9 @@ export function clubStyle(base: SupporterStyle, id?: number) {
 }
 
 export interface StadiumSound {
+  weather?: string;
+  surface?: "grass" | "hybrid" | "artificial";
+  pitchCondition?: number;
   clubs?: [number, number];
   bowl?: import("../facilities/estate/stadium").BowlView;
   coveredPct?: number;

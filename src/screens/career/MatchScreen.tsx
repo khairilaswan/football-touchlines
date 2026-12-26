@@ -318,6 +318,7 @@ export default function MatchScreen({
   const officials = useRef(createOfficialsState(fullReplay?.pitch_length ?? 105, fullReplay?.pitch_width ?? 68));
   const { layer, selector, stadium } = useMatchView(played, replay, drawRef, expandedReplay);
   useCrowd({
+    referee: officials.current,
     listener: stadium?.listener,
     track: replay ?? undefined, fps: replay?.fps, events: outcome.events, notes: outcome.notes, frame,
     minute: replay ? minuteParts(replay.periods, replay.fps, frame)[0] : 0,
@@ -326,6 +327,8 @@ export default function MatchScreen({
     pitchLength: replay?.pitch_length, pitchWidth: replay?.pitch_width, stride: replay?.frame_len, periods: replay?.periods,
     scoreDiff: outcome.events.reduce((d, e) => e.frame <= frame && e.kind.type === "goal" ? d + (e.team === 0 ? 1 : -1) : d, 0),
     stadium: {
+      weather: played.conditions?.weather ?? played.weather,
+      surface: played.visuals?.surface, pitchCondition: played.conditions?.pitch,
       nations: played.visuals?.supporter_nations, clubs: [home.club_id, away.club_id],
       capacity: played.visuals?.capacity, coveredPct: played.visuals?.covered_pct, bowl: played.visuals?.bowl,
       attendance: played.fixture.result?.attendance, awayAttendance: played.fixture.result?.away_attendance,

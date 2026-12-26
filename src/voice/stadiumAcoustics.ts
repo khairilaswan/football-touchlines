@@ -117,6 +117,7 @@ export class StadiumAcoustics {
     private c: BaseAudioContext,
     destination: AudioNode,
     stadium: StadiumSound,
+    background?: GainNode,
   ) {
     this.pitch = c.createGain();
     this.crowd = c.createGain();
@@ -134,7 +135,8 @@ export class StadiumAcoustics {
       crowdSend = c.createGain();
     this.pitch.connect(destination);
     this.pitch.connect(send);
-    this.crowd.connect(this.tone).connect(destination);
+    const bus = background ? this.crowd.connect(background) : this.crowd;
+    bus.connect(this.tone).connect(destination);
     this.tone.connect(crowdSend).connect(send);
     crowdSend.gain.value = 0.43;
     this.wet.connect(destination);
