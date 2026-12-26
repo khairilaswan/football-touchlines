@@ -107,3 +107,49 @@ test("late or absent alert escalates to critical tone", () => {
   assert.equal(pill.showStatusDot, true);
   assert.equal(pill.primaryText, "LATE · Matchday");
 });
+
+test("derives morning, afternoon, evening, and day-over period labels from current time", () => {
+  const morning = computeCompactLocationPill(
+    {
+      ...baseView,
+      now: { ...baseView.now, slot: "morning", minute: 10 * 60 + 45 },
+      clock: "10:45",
+    },
+    null,
+  );
+  assert.equal(morning.period, "morning");
+  assert.equal(morning.periodLabel, "Morning");
+
+  const afternoon = computeCompactLocationPill(
+    {
+      ...baseView,
+      now: { ...baseView.now, slot: "afternoon", minute: 14 * 60 + 15 },
+      clock: "14:15",
+    },
+    null,
+  );
+  assert.equal(afternoon.period, "afternoon");
+  assert.equal(afternoon.periodLabel, "Afternoon");
+
+  const evening = computeCompactLocationPill(
+    {
+      ...baseView,
+      now: { ...baseView.now, slot: "evening", minute: 19 * 60 },
+      clock: "19:00",
+    },
+    null,
+  );
+  assert.equal(evening.period, "evening");
+  assert.equal(evening.periodLabel, "Evening");
+
+  const dayOver = computeCompactLocationPill(
+    {
+      ...baseView,
+      now: { ...baseView.now, slot: "evening", minute: 23 * 60, day_over: true },
+      clock: "23:00",
+    },
+    null,
+  );
+  assert.equal(dayOver.period, "evening");
+  assert.equal(dayOver.periodLabel, "Day over");
+});

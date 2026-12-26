@@ -197,3 +197,31 @@ test("computeWaitOptions restores +10m, +30m, +1h, Until next, and venue-opening
   assert.equal(overCtx.options.every((o) => o.disabled), true);
   assert.equal(overCtx.options.length, 3);
 });
+
+test("Option A CTA kicker clearly separates forward targets from live meetings", () => {
+  const eveView = makeView({
+    now: { date: "2026-07-02", slot: "morning", place: "press_room", day_over: false, minute: 10 * 60 + 45, away: null },
+  });
+  const evePlan = computeContinuePlan(eveView, baseHeader, DEFAULT_CONTINUE_PREFS);
+  assert.equal(evePlan.kicker, "Continue to");
+  assert.equal(evePlan.label, "Evening");
+  assert.equal(evePlan.badge, "18:00");
+
+  const liveView = makeView({
+    ongoing: {
+      entry: 7,
+      title: "Team meeting",
+      place: "office",
+      started: "14:00",
+      ends: "14:45",
+      conv: 12,
+      press: false,
+      people: ["Squad"],
+      chair: "Assistant",
+      auto: false,
+    },
+  });
+  const livePlan = computeContinuePlan(liveView, baseHeader, DEFAULT_CONTINUE_PREFS);
+  assert.equal(livePlan.kicker, "Live now");
+  assert.equal(livePlan.label, "Rejoin Meeting");
+});

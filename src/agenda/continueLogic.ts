@@ -97,6 +97,8 @@ function shortEntryLabel(entry: EntryView): string {
 }
 
 export interface ContinuePlan {
+  /** Short action kicker rendered above the destination label (e.g. "Continue to", "Live now"). */
+  kicker: string;
   /** Primary short label inside the Continue CTA (Option B). */
   label: string;
   /** Optional compact badge/time tag (e.g. "10:00", "18:00", "Fri"). */
@@ -136,6 +138,7 @@ export function computeContinuePlan(
 ): ContinuePlan {
   if (header?.out_of_work) {
     return {
+      kicker: "Continue to",
       label: "Next Day",
       badge: nextDayShortName(header.date),
       tooltip: "Let one day pass while clubs consider decisions (Space)",
@@ -148,6 +151,7 @@ export function computeContinuePlan(
   if (header?.seat?.person) {
     if (header.match_today) {
       return {
+        kicker: "Continue to",
         label: "Go to Match",
         badge: null,
         tooltip: "Head straight to today's match (Space)",
@@ -156,6 +160,7 @@ export function computeContinuePlan(
       };
     }
     return {
+      kicker: "Continue to",
       label: "Next Day",
       badge: nextDayShortName(header.date),
       tooltip: "Advance to the next day (Space)",
@@ -167,6 +172,7 @@ export function computeContinuePlan(
   if (!view || !view.active) {
     if (header?.match_today) {
       return {
+        kicker: "Continue to",
         label: "Go to Match",
         badge: null,
         tooltip: "Head to today's match (Space)",
@@ -175,6 +181,7 @@ export function computeContinuePlan(
       };
     }
     return {
+      kicker: "Continue to",
       label: "Next Day",
       badge: nextDayShortName(header?.date),
       tooltip: "Advance to tomorrow morning at 08:00 (Space)",
@@ -185,6 +192,7 @@ export function computeContinuePlan(
 
   if (view.ongoing) {
     return {
+      kicker: "Live now",
       label: "Rejoin Meeting",
       badge: view.ongoing.ends,
       tooltip: `${view.ongoing.title} is under way until ${view.ongoing.ends}. Click to rejoin, hand over or skip.`,
@@ -210,6 +218,7 @@ export function computeContinuePlan(
   if (nextMatch && matchArrivalMin <= nextHardMin) {
     const autoBefore = autoFlowItems.filter((e) => entryStartMinute(e) < matchArrivalMin).length;
     return {
+      kicker: "Continue to",
       label: "Matchday",
       badge: nextMatch.kickoff,
       tooltip:
@@ -229,6 +238,7 @@ export function computeContinuePlan(
     if (eveningBefore) {
       const autoBeforeEve = autoFlowItems.filter((e) => entryStartMinute(e) <= EVENING_MINUTE).length;
       return {
+        kicker: "Continue to",
         label: "Evening",
         badge: "18:00",
         tooltip:
@@ -240,6 +250,7 @@ export function computeContinuePlan(
       };
     }
     return {
+      kicker: "Continue to",
       label: shortEntryLabel(nextHard),
       badge: timeStr,
       tooltip:
@@ -254,6 +265,7 @@ export function computeContinuePlan(
   // No hard stops left today. Check whether we should pause at Evening (18:00) before rolling to tomorrow.
   if (prefs.pauseAtEvening && !view.now.day_over && nowMin < EVENING_MINUTE) {
     return {
+      kicker: "Continue to",
       label: "Evening",
       badge: "18:00",
       tooltip:
@@ -268,6 +280,7 @@ export function computeContinuePlan(
   // Trip home due from another town
   if (view.trip_home) {
     return {
+      kicker: "Continue to",
       label: "Travel Home",
       badge: view.trip_home.leave,
       tooltip: `Head home from ${view.trip_home.from} at ${view.trip_home.leave}.`,
@@ -281,6 +294,7 @@ export function computeContinuePlan(
   const daysToNextMatch = daysUntilDate(view.now.date, header?.next_fixture?.date);
   const tomorrowIsMatch = daysToNextMatch === 1;
   return {
+    kicker: "Continue to",
     label: tomorrowIsMatch ? "Matchday" : "Next Day",
     badge: tomorrowIsMatch ? tomorrowName : tomorrowName,
     tooltip:

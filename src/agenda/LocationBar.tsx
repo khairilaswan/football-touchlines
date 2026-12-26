@@ -240,6 +240,7 @@ export default function LocationBar({
   };
 
   const compactPill = compact ? computeCompactLocationPill(view, matchPill) : null;
+  const fullPill = !compact ? computeCompactLocationPill(view, matchPill) : null;
 
   return (
     <div className={`where${compact ? " is-compact" : ""}`} ref={wrapRef}>
@@ -247,12 +248,12 @@ export default function LocationBar({
         {compact && compactPill ? (
           <button
             type="button"
-            className={`where-button is-compact is-tone-${compactPill.tone}${open ? " is-open" : ""}`}
+            className={`where-button is-compact is-tone-${compactPill.tone} is-period-${compactPill.period}${open ? " is-open" : ""}`}
             onClick={() => setOpen((prev) => !prev)}
             aria-expanded={open}
             aria-haspopup="menu"
             data-tip={compactPill.tooltip}
-            aria-label={`Location menu: ${compactPill.primaryText}, ${view.clock}`}
+            aria-label={`Current location: ${compactPill.primaryText}, ${compactPill.periodLabel} ${view.clock}`}
           >
             <span className="where-compact-left">
               {compactPill.showStatusDot ? (
@@ -268,7 +269,11 @@ export default function LocationBar({
               </span>
             </span>
             <span className="where-compact-right">
-              <span className="where-clock">{view.clock}</span>
+              <span className="where-period">{compactPill.periodLabel}</span>
+              <span className="where-clock">
+                <i className={`where-now-dot is-period-${compactPill.period}`} aria-hidden="true" />
+                {view.clock}
+              </span>
               <span className="where-caret" aria-hidden="true">▾</span>
             </span>
           </button>
@@ -276,12 +281,12 @@ export default function LocationBar({
           <>
             <button
               type="button"
-              className={`where-button${open ? " is-open" : ""}`}
+              className={`where-button is-period-${fullPill?.period ?? "morning"}${open ? " is-open" : ""}`}
               onClick={() => setOpen((prev) => !prev)}
               aria-expanded={open}
               aria-haspopup="menu"
               data-tip="Quick travel, wait here (+10m / +30m / +1h), or open the full Location view."
-              aria-label={`Location menu: ${PLACE_TITLE[n.place]}, ${view.town}, ${view.clock}`}
+              aria-label={`Current location: ${PLACE_TITLE[n.place]}, ${view.town}, ${fullPill?.periodLabel ?? ""} ${view.clock}`}
             >
               <svg className="where-pin" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" />
@@ -289,8 +294,11 @@ export default function LocationBar({
               </svg>
               <span className="where-place">{PLACE_TITLE[n.place]}</span>
               <span className={`where-town ${away ? "away-town" : ""}`}>{view.town}</span>
-              <span className="where-clock">{view.clock}</span>
-              {n.day_over && <span className="where-over">end of day</span>}
+              {fullPill && <span className="where-period">{fullPill.periodLabel}</span>}
+              <span className="where-clock">
+                <i className={`where-now-dot is-period-${fullPill?.period ?? "morning"}`} aria-hidden="true" />
+                {view.clock}
+              </span>
               <span className="where-caret" aria-hidden="true">▾</span>
             </button>
 

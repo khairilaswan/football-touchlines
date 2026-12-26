@@ -59,6 +59,13 @@ import AssistantDock from "../../assistant/AssistantDock";
 import type { AssistantAction } from "../../assistant/types";
 import type { TalkKind, Who } from "../../types";
 import type { KnockInfo } from "../../agenda/types";
+import {
+  createStepNoteMeta,
+  shouldClearStepNoteForAgenda,
+  shouldClearStepNoteForEntryAction,
+  shouldClearStepNoteOnConversationClose,
+  type StepNoteMeta,
+} from "../../agenda/stepNoteLifecycle";
 import Tour from "../../intro/Tour";
 import LocationBar from "../../agenda/LocationBar";
 import OpenChatsPill from "../../talk/OpenChatsPill";
@@ -264,10 +271,25 @@ export default function CareerScreen({
   useScreenFade(contentRef, tab);
   const [stepNote, setStepNoteState] = useState<string | null>(null);
   const [stepNoteSeq, setStepNoteSeq] = useState(0);
-  const setStepNote = useCallback((msg: string | null) => {
+  const stepNoteMetaRef = useRef<StepNoteMeta | null>(null);
+  const setStepNote = useCallback((msg: string | null, meta?: Partial<StepNoteMeta>) => {
     setStepNoteState(msg);
-    if (msg !== null) setStepNoteSeq((n) => n + 1);
+    if (msg === null) {
+      stepNoteMetaRef.current = null;
+    } else {
+      stepNoteMetaRef.current = meta ? createStepNoteMeta(meta) : null;
+      setStepNoteSeq((n) => n + 1);
+    }
   }, []);
+  const clearStepNoteIfEntry = useCallback(
+    (entryId: number) => {
+      if (shouldClearStepNoteForEntryAction(stepNoteMetaRef.current, entryId)) {
+        setStepNote(null);
+        setStepKnock(null);
+      }
+    },
+    [setStepNote],
+  );
   const [vipToast, setVipToast] = useState<{ arrival: VipArrival; seq: number } | null>(null);
   const [phoneRefresh, setPhoneRefresh] = useState(0);
   const [stepKnock, setStepKnock] = useState<KnockInfo | null>(null);
@@ -306,6 +328,15 @@ export default function CareerScreen({
       })
       .catch(() => setAgendaView(null));
   }, [refresh, header.out_of_work, header.seat.person]);
+
+  // Automatically dismiss event-linked bottom-right notices once the event finishes or moves off today's schedule.
+  useEffect(() => {
+    if (!agendaView || !stepNote) return;
+    if (shouldClearStepNoteForAgenda(stepNoteMetaRef.current, agendaView)) {
+      setStepNote(null);
+      setStepKnock(null);
+    }
+  }, [agendaView, stepNote, setStepNote]);
 
   const reload = useCallback(async () => {
     setHeader(await api.careerHeader());
@@ -423,23 +454,36 @@ export default function CareerScreen({
         } else {
           setRefresh((r) => r + 1);
         }
-        setStepNote(s.kind === "event" ? s.text : null);
         setStepKnock(s.kind === "event" ? (s.knock ?? null) : null);
-        if (s.kind === "upcoming") setUpcoming(s);
-        else if (s.kind === "in_progress") setOngoing(s);
-        else if (s.kind === "match") setOverlay({ kind: "prematch" });
-        else if (s.kind === "event") {
-          // Arriving at a meeting starts it: open it as a conversation.
+        if (s.kind === "upcoming") {
+          setStepNote(null);
+          setUpcoming(s);
+        } else if (s.kind === "in_progress") {
+          setStepNote(null);
+          setOngoing(s);
+        } else if (s.kind === "match") {
+          setStepNote(null);
+          setOverlay({ kind: "prematch" });
+        } else if (s.kind === "event") {
+          // Arriving at a meeting starts it: open it as a conversation directly without leaving
+          // a stale "Everyone is waiting" toast behind the meeting dialog.
           if (s.hold && s.entry !== null) {
             setTab("schedule");
             try {
               const r = await agendaApi.openMeeting(s.entry);
+              setStepNote(null);
               setResume({ id: r.conv, kind: r.press ? { kind: "press", fixture: null } : { kind: "team" } });
             } catch {
-              // Nobody there, or a statement already made: the Schedule shows it.
+              // Nobody there, or a statement already made: show note tied to entry lifecycle.
+              setStepNote(s.text, { entryId: s.entry, date: res.header.date, isEventNotice: true });
             }
+          } else {
+            setStepNote(s.text, { entryId: s.entry, date: res.header.date, isEventNotice: true });
           }
-        } else afterDay(s.stop, res.header, markOpenedPreMatch);
+        } else {
+          setStepNote(null);
+          afterDay(s.stop, res.header, markOpenedPreMatch);
+        }
       },
       opts,
     );
@@ -493,6 +537,7 @@ export default function CareerScreen({
   /** Opens (or goes back into) a meeting due now. */
   const joinMeeting = (entry: number) =>
     guard("Going in…", async () => {
+      clearStepNoteIfEntry(entry);
       setTab("schedule");
       const r = await agendaApi.openMeeting(entry);
       setResume({ id: r.conv, kind: r.press ? { kind: "press", fixture: null } : { kind: "team" } });
@@ -502,6 +547,7 @@ export default function CareerScreen({
   /** Someone else holds a meeting today; show what they report. */
   const handOver = (entry: number, title: string) =>
     guard("Handing over…", async () => {
+      clearStepNoteIfEntry(entry);
       const r = await agendaApi.handOver(entry);
       setHeader(r.header);
       setRefresh((x) => x + 1);
@@ -511,6 +557,7 @@ export default function CareerScreen({
   /** The player leaves a meeting to itself. */
   const skipMeeting = (entry: number, title: string) =>
     guard("Leaving it…", async () => {
+      clearStepNoteIfEntry(entry);
       const r = await agendaApi.skip(entry);
       setHeader(r.header);
       setRefresh((x) => x + 1);
@@ -1748,8 +1795,13 @@ export default function CareerScreen({
           hostedByCareer
           onLiveChange={reload}
           onClose={(changed) => {
+            const closedId = resume.id;
             setResume(null);
             setChatReturnTo(null);
+            if (shouldClearStepNoteOnConversationClose(stepNoteMetaRef.current, closedId, changed)) {
+              setStepNote(null);
+              setStepKnock(null);
+            }
             if (changed) reload();
           }}
         />

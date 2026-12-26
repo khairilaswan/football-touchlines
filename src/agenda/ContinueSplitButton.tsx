@@ -83,12 +83,15 @@ export default function ContinueSplitButton({
         onClick={() => triggerAdvance(plan.mode)}
         disabled={disabled || busy !== null}
         data-tip={plan.tooltip}
-        aria-label={busy ?? `${plan.label}${plan.badge ? ` ${plan.badge}` : ""}`}
+        aria-label={busy ?? `${plan.kicker} ${plan.label}${plan.badge ? ` ${plan.badge}` : ""}`}
       >
         <span className="v3-continue-copy">
-          {busy !== null && <span className="v3-continue-spinner" aria-hidden="true" />}
-          <span className="v3-continue-label">{busy ?? plan.label}</span>
-          {!busy && plan.badge && <span className="v3-continue-badge">{plan.badge}</span>}
+          <span className="v3-continue-kicker">{busy !== null ? "Working" : plan.kicker}</span>
+          <span className="v3-continue-main-row">
+            {busy !== null && <span className="v3-continue-spinner" aria-hidden="true" />}
+            <span className="v3-continue-label">{busy ?? plan.label}</span>
+            {!busy && plan.badge && <span className="v3-continue-badge">{plan.badge}</span>}
+          </span>
         </span>
         <span className="v3-continue-chev" aria-hidden="true">»</span>
       </button>
