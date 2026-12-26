@@ -270,7 +270,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       // The kit's shared picture: slope along its two axes, and how deep the spot lies.
       vec3 relief=vec3(.5,.5,.75);
       #ifdef FOLDS
-      if(p>.5&&p<4.5&&!(tracksuit>.5&&p>2.5&&p<3.5))relief=texture2D(kitRelief,vSurfaceUv).rgb; // socks inside trousers
+      if(p>.5&&p<4.5)relief=texture2D(kitRelief,vSurfaceUv).rgb;
+      // Trousers have no hem above the knee, and hide the shin pads.
+      if(tracksuit>.5&&p>1.5&&p<3.5)relief=mix(vec3(.5,.5,.75),relief,p>2.5?0.:smoothstep(.4,1.,vDetail.x));
       #endif
       float noise=closeUp<.001?0.:(grain(floor((b.xy+b.z*vec2(.64,.29))*1120.))-.5)*closeUp;
       vec3 col;

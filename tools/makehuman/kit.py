@@ -1061,7 +1061,7 @@ SPARE = np.array([.004, .004]) / ATLAS  # a flat, empty corner
 
 
 
-def tuck(garment, bind, morphs, patches, bones, clear, margin, edges):
+def tuck(garment, bind, morphs, patches, bones, clear, margin, far, edges):
     """Skin under a garment: drawn in a little near the edges, and left out further in."""
     normal = garment.normals(bind)
     t = np.array([(a, b) for a in (0, .25, .5, .75, 1) for b in (0, .25, .5, .75, 1)])
@@ -1088,7 +1088,7 @@ def tuck(garment, bind, morphs, patches, bones, clear, margin, edges):
     for name, change in body_morphs.items():
         change[skin] = np.round(change[skin] * (1 - share) + morphs[name][nearest] * share).astype("<i2")
     hidden[0, skin[under & (inside > margin)]] = True
-    hidden[1, skin[under & (inside > .005)]] = True  # far away, coarse cloth can't hide much
+    hidden[1, skin[under & (inside > far)]] = True  # coarse cloth, far away, can't hide much
     print("tucked", len(skin), "skin points,", int(under.sum()), "covered,", int((push > 0).sum()), "drawn in by up to", round(float(push.max()), 4), "hidden", int(hidden[0].sum()))
 
 
@@ -1133,15 +1133,15 @@ for trim in (Garment(folds), Garment([collar])):
     w, m = follow(trim.points, shirt, weights, morphs)
     made.append((trim, unpose(trim.points, w, turns), w, m))
 neck = made[-1][1]
-tuck(shirt, bind, morphs, [0, 1, 2, 3], [0, 1, 2, 16, 17, 18, 19], .006, .022, [neck])
-tuck(shirt, bind, morphs, [4, 5], [6, 12], .006, .030, [rim(shirt, bind, 4, -1), rim(shirt, bind, 5, -1)])
+tuck(shirt, bind, morphs, [0, 1, 2, 3], [0, 1, 2, 16, 17, 18, 19], .006, .022, .005, [neck])
+tuck(shirt, bind, morphs, [4, 5], [6, 12], .006, .030, .014, [rim(shirt, bind, 4, -1), rim(shirt, bind, 5, -1)])
 
 drawings.append((shorts, shorts_relief, range(6)))
 shade(shorts, [(0, -.165, z) for z in np.linspace(-.08, .10, 7)], .032)
 turns = {9: STANCE, 3: -STANCE}
 bind, weights, morphs = wear(shorts, [SHORTS, 0], [0, 1, 2, 3, 4, 9, 10], turns, lambda p: p)
 made.append((shorts, bind, weights, morphs))
-tuck(shorts, bind, morphs, range(6), [0, 3, 9], .009, .045, [rim(shorts, bind, k, -1) for k in (1, 2, 4, 5)])
+tuck(shorts, bind, morphs, range(6), [0, 3, 9], .009, .045, .045, [rim(shorts, bind, k, -1) for k in (1, 2, 4, 5)])
 trim = Garment(shorts_edges(shorts))
 w, m = follow(trim.points, shorts, weights, morphs)
 made.append((trim, unpose(trim.points, w, turns), w, m))
@@ -1154,7 +1154,7 @@ for bone, x in ((11, 1), (5, -1)):  # what the boot covers moves with it
     share = (foot * (bind[:, 0] * x > 0))[:, None]
     weights = weights * (1 - share) + share * (np.arange(23) == bone)
 made.append((socks, bind, weights, morphs))
-tuck(socks, bind, morphs, range(2), [4, 10], .004, .022, [bind[bind[:, 1] > bind[:, 1].max() - .006]])
+tuck(socks, bind, morphs, range(2), [4, 10], .004, .022, .016, [bind[bind[:, 1] > bind[:, 1].max() - .006]])
 
 FINE = 2.2  # boots get more pixels
 upper = right[0].patches[0]
