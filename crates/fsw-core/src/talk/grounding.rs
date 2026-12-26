@@ -846,6 +846,29 @@ pub fn verify(world: &World, career: &Career, context: &str, reply: &str) -> Res
     }
 }
 
+/// Like [`verify`], but for Title-Case or ALL-CAPS newspaper headlines:
+/// standard English dictionary words (such as "PRAISES", "COMMUNITY",
+/// "CULTURE") are permitted in caps while fabricated names and out-of-world
+/// famous footballers are still rejected.
+pub fn verify_headline(world: &World, career: &Career, context: &str, headline: &str) -> Result<(), Vec<String>> {
+    if !checking() || headline.trim().is_empty() {
+        return Ok(());
+    }
+    let known = Known::new(world, career, context);
+    let bad: Vec<String> = unknown(&known, headline)
+        .into_iter()
+        .filter(|w| {
+            let n = norm(w);
+            FAMOUS.contains(&n.as_str()) || !is_english(&n)
+        })
+        .collect();
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(bad)
+    }
+}
+
 /// Checks whether a reply contradicts the upcoming/today's fixture date
 /// (e.g., calling today's match "tomorrow", calling a match 4 days away "today" or "tomorrow",
 /// or calling a home match an away trip and vice versa). Returns a crisp retry correction

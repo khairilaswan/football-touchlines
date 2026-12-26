@@ -53,6 +53,7 @@ fn ft13_1_incoming_call_uses_caller_opener_and_never_judges_manager_urgency() {
             urgent: true,
             initiated_by_them: true,
             incoming_reason: Some("Big news, boss: I'm a dad! I wanted you to hear it from me.".into()),
+            ..Default::default()
         },
     )
     .unwrap();

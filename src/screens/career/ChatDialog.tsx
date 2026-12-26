@@ -904,7 +904,9 @@ export default function ChatDialog({
             <div className="chat-who">
               {view && !room && !press && view.with.kind !== "user" && <ChatFace who={view.with} name={view.with_name} size={docked ? 36 : 46} reaction={moodOf(view.with)} />}
               <h2>
-                {room || press || !view || view.with.kind === "user" ? (
+                {press && presser ? (
+                  presser.occasion.toLowerCase() === "press conference" ? "Press room" : presser.occasion
+                ) : room || press || !view || view.with.kind === "user" ? (
                   (room?.title ?? view?.with_name ?? "…")
                 ) : (
                   <EntityLink kind={view.with.kind} id={view.with.id}>
@@ -914,7 +916,13 @@ export default function ChatDialog({
               </h2>
             </div>
             <div className="row tight wrap chat-meta-row">
-              {view && <span className="muted small">{presser ? `${presser.occasion} · ${presser.reporters.length} reporters` : view.with_role}</span>}
+              {view && (
+                <span className="muted small">
+                  {presser
+                    ? `${presser.reporters.length} reporters${view.open && view.with_name ? ` · Floor: ${view.with_name}` : ""}`
+                    : view.with_role}
+                </span>
+              )}
               {view && <span className={`tag voice-${view.voice}`}>{VOICE[view.voice]}</span>}
               {view && view.resolution && view.resolution !== "none" && (
                 <span
@@ -1030,7 +1038,7 @@ export default function ChatDialog({
             {presser && (
               <div className="patience-top press-top">
                 <span className="label">
-                  Question {Math.min(presser.asked, presser.planned + presser.follow_ups)} of {presser.planned}
+                  Question {Math.min(presser.asked, presser.planned)} of {presser.planned}
                   {presser.follow_ups > 0 && <span className="muted"> + {presser.follow_ups} follow-up{presser.follow_ups === 1 ? "" : "s"}</span>}
                 </span>
                 <div className="meter heat" data-tip="The room's temperature. Dodging and bold lines heat it up; a joke or a fair answer cools it.">
