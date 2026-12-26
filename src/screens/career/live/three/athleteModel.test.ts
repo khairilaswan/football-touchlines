@@ -260,6 +260,36 @@ test("skin stays inside the sleeves, the shorts and the socks, whatever the buil
   }
 });
 
+test("raised arms leave the crest, the kit maker and the name in shape", () => {
+  const g = parseAthlete(meta, bin).geometry(0, -1);
+  const position = g.getAttribute("position");
+  const rig = skeleton(meta.config);
+  const mesh = new T.SkinnedMesh(g, new T.MeshBasicMaterial());
+  mesh.add(rig.bones[0]);
+  mesh.bind(rig);
+  mesh.updateMatrixWorld(true);
+  const shirt = [...new Set(g.getIndex()!.array)].filter((i) => g.getAttribute("part").getX(i) === PART.shirt && g.getAttribute("detail").getY(i) < 0.5);
+  const near = (x: number, y: number, front: boolean) =>
+    shirt.filter((i) => Math.hypot(position.getX(i) - x, position.getY(i) - y) < 0.034 && position.getZ(i) > 0.02 === front);
+  const prints = [near(0.085, 0.365, true), near(-0.085, 0.365, true), near(0.08, 0.405, false), near(-0.08, 0.405, false)];
+  const place = (i: number) => mesh.getVertexPosition(i, new T.Vector3());
+  const rest = new Map(prints.flat().map((i) => [i, place(i)]));
+  for (const arm of [0.7, 1.5, 2.5]) {
+    rig.bones[6].rotation.z = -arm;
+    rig.bones[12].rotation.z = arm;
+    mesh.updateMatrixWorld(true);
+    for (const print of prints) {
+      assert.ok(print.length > 6);
+      for (const a of print) {
+        for (const b of print) {
+          const apart = rest.get(a)!.distanceTo(rest.get(b)!);
+          if (apart > 0.03) assert.ok(Math.abs(place(a).distanceTo(place(b)) / apart - 1) < 0.12, `arms at ${arm}`);
+        }
+      }
+    }
+  }
+});
+
 test("creases come from one shared picture that keeps every value", () => {
   const picture = readFileSync(new URL("kit.webp", dir));
   assert.equal(picture.toString("latin1", 12, 16), "VP8L", "lossless: slopes are numbers, not colours");

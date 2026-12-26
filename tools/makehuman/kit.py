@@ -301,7 +301,7 @@ def donor(parts, bones, near=48, reach=0.014):
     return sample
 
 
-def wear(garment, parts, bones, turns, guess, soften=6, smooth=12):
+def wear(garment, parts, bones, turns, guess, soften=6, smooth=12, steady=None):
     """Bind-pose points, weights and morphs of a garment cut in a pose."""
     sample = donor(parts, bones)
     bind = guess(garment.points)
@@ -309,6 +309,8 @@ def wear(garment, parts, bones, turns, guess, soften=6, smooth=12):
         weights, morphs = sample(bind, garment.normals(bind))
         for _ in range(soften):
             weights = 0.5 * weights + 0.5 * garment.average(weights)
+        if steady:
+            weights = steady(bind, weights)
         bind = unpose(garment.points, weights, turns)
     for name in morphs:
         for _ in range(smooth):
@@ -472,6 +474,17 @@ def shirt_pose(points):
     arm = (q - SHOULDER) @ turn(-ARM).T + SHOULDER
     q = q * (1 - share) + arm * share
     return q * np.hstack([side, np.ones((len(q), 2))])
+
+
+def printed(bind, weights):
+    """The crest, sponsor and name ride on the chest: raised arms pull at the cloth beside them."""
+    calm = ease(.158, .116, np.abs(bind[:, 0])) * ease(.462, .420, bind[:, 1])
+    arms = weights[:, [6, 12]].sum(1) * calm
+    weights = weights.copy()
+    weights[:, [6, 12]] *= 1 - calm[:, None]
+    rest = np.delete(np.arange(23), [6, 12])
+    weights[:, rest] *= (1 + arms / np.maximum(weights[:, rest].sum(1), 1e-6))[:, None]
+    return weights
 
 
 # --- shorts ----------------------------------------------------------------------
@@ -1127,7 +1140,7 @@ shade(shirt, [(s * .166, .345, z) for s in (1, -1) for z in (-.02, .01, .04)], .
 folds, collar = shirt_edges(shirt)
 collar.uv[:] = SPARE
 turns = {12: ARM, 6: -ARM}
-bind, weights, morphs = wear(shirt, [SHIRT, 0], [0, 1, 2, 3, 6, 9, 12, 16, 17, 18, 19], turns, shirt_pose)
+bind, weights, morphs = wear(shirt, [SHIRT, 0], [0, 1, 2, 3, 6, 9, 12, 16, 17, 18, 19], turns, shirt_pose, steady=printed)
 made.append((shirt, bind, weights, morphs))
 for trim in (Garment(folds), Garment([collar])):
     w, m = follow(trim.points, shirt, weights, morphs)
