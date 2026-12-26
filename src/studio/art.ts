@@ -128,12 +128,15 @@ export function kitPng(club: StudioClub, which: "home" | "away") {
   return svgToPng(markup(createElement(Kit, { primary: k.primary, secondary: k.secondary, pattern: k.pattern, size: 400 })), 768, 768);
 }
 
+type DrawnCrest = Pick<StudioClub, "crest" | "code"> & { home: Pick<StudioClub["home"], "primary" | "secondary"> };
+const drawnCrest = ({ crest, code, home }: DrawnCrest) =>
+  markup(createElement(Crest, { seed: crest, primary: home.primary, secondary: home.secondary, code, size: 400 }));
+
+/** The drawn crest of the flat screens as the address of an SVG picture. */
+export const crestSvg = (club: DrawnCrest) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(drawnCrest(club))}`;
+
 export function crestPng(club: StudioClub) {
-  return svgToPng(
-    markup(createElement(Crest, { seed: club.crest, primary: club.home.primary, secondary: club.home.secondary, code: club.code, size: 400 })),
-    768,
-    768,
-  );
+  return svgToPng(drawnCrest(club), 768, 768);
 }
 
 export function facePng(look: StudioLook, shirt: string, collar: string) {

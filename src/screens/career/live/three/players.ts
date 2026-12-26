@@ -14,6 +14,7 @@ import { resolveAwayKit } from "../kitColors";
 import { athleteGeometry, skeleton, uniform } from "./athlete";
 import type { AthleteArt } from "./athleteModel";
 import { athleteSurface, type Outfit } from "./athleteSurface";
+import type { ShirtFronts } from "./brand";
 import type { KitPattern } from "../../../../components/Kit";
 import { ease, interception, release } from "./motion";
 import { soleHeight, armCycle, stepPose, swingFreedom, strideShape, supportLength, landingDrop, restingPose } from "./gait";
@@ -33,9 +34,11 @@ export function buildPlayers(
   budget: Budget = presets.high,
   rain = false,
   modelled?: AthleteArt,
+  fronts?: ShirtFronts,
 ) {
   const people = new Map([...home.starters, ...away.starters, ...home.bench, ...away.bench].map((p) => [p.id, p]));
   const outfits = teamOutfits(home, away);
+  outfits.forEach((side, team) => [side.outfield, side.keeper].forEach((outfit) => (outfit.front = fronts?.of(team, outfit))));
   const geometries = new Map<number, T.BufferGeometry>();
   // The code-built body: the fallback, and the touchline staff.
   function geometry(level: number) {
@@ -791,7 +794,7 @@ const OFFICIAL: Outfit = {
 };
 
 /** What each side's outfield players and goalkeeper wear, from the team sheets. */
-export function teamOutfits(home: TeamSheet, away: TeamSheet) {
+export function teamOutfits(home: TeamSheet, away: TeamSheet): Record<"outfield" | "keeper", Outfit>[] {
   const worn = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
   return [home, away].map((sheet, team) => {
     const [shirt, trim] = team === 0 ? [home.kit_primary, home.kit_secondary] : [worn.primary, worn.secondary];
@@ -813,6 +816,6 @@ export function teamOutfits(home: TeamSheet, away: TeamSheet) {
         keeper: true,
         official: false,
       },
-    } satisfies Record<string, Outfit>;
+    };
   });
 }

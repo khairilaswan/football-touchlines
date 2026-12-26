@@ -1405,6 +1405,28 @@ export interface DugoutStaff {
   look?: MatchLook;
 }
 
+/** A company on a shirt or a board. */
+export interface MatchLogo {
+  id: number;
+  name: string;
+  /** Brand colours as #rrggbb, main first. */
+  colours: string[];
+}
+
+/** What a club wears and shows on the day of a match. */
+export interface MatchBrand {
+  /** The club's code and own colours, for its drawn crest. */
+  code: string;
+  primary: string;
+  secondary: string;
+  maker?: MatchLogo;
+  shirt?: MatchLogo;
+  sleeve?: MatchLogo;
+  training?: MatchLogo;
+  naming?: MatchLogo;
+  partner?: MatchLogo;
+}
+
 /** Optional on matches recorded before the 3D viewer. */
 export interface MatchVisuals {
   /** Home and away league nations, absent from older replays. */
@@ -1420,6 +1442,8 @@ export interface MatchVisuals {
   stadium_asset?: string;
   stadium_source_ids?: Record<string, string>;
   bench_staff?: [DugoutStaff[], DugoutStaff[]];
+  /** Kit makers and sponsors, home then away. Absent from older replays. */
+  brands?: [MatchBrand, MatchBrand];
 }
 
 export interface StadiumLookup {

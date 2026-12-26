@@ -223,7 +223,7 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
         .or_else(|| super::tactics_lab::tactical_advisor(world, career.club_id).0)
         .map(|s| s.person.full_name());
     let start = LiveStart {
-        visuals: Some(prep.visuals(world, &fixture)),
+        visuals: Some(prep.visuals(world, career, &fixture)),
         fixture_id: fixture.id,
         competition_id: fixture.competition_id,
         competition: if fixture.kind == super::FixtureKind::Friendly { "Friendly".to_string() } else { comp_name(fixture.competition_id) },

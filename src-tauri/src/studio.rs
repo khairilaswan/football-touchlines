@@ -749,6 +749,14 @@ pub fn studio_art(p: State<PortraitState>, app: State<AppState>, target: Target,
     Ok(out)
 }
 
+/// The crest or logo in a slot, cut out of its white background, for the
+/// shirts and boards of a 3D match. None when the player has no picture.
+#[tauri::command(async)]
+pub fn studio_logo(p: State<PortraitState>, app: State<AppState>, target: Target, slot: String) -> Result<Option<String>, String> {
+    let Ok(ctx) = context(&app, target) else { return Ok(None) };
+    Ok(brand::picture(&p, ctx.seed, target, &slot).and_then(|bytes| brand::cut_out(&bytes)))
+}
+
 /// Holds the studio's one-at-a-time lock and lets it go when dropped.
 pub(crate) struct Busy(Arc<AtomicBool>);
 

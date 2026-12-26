@@ -45,6 +45,19 @@ fn ft14_1_bench_staff_stations_and_match_visuals() {
     let mut old = serde_json::to_value(&visuals).unwrap();
     old.as_object_mut().unwrap().remove("supporter_nations");
     assert!(serde_json::from_value::<career::MatchVisuals>(old).unwrap().supporter_nations.is_none());
+    // Shirts and boards carry the same companies as the studio's flat kits.
+    use fsw_core::studio::{kit_plan, Place, Target};
+    let brands = visuals.brands.expect("live::start should name the kit makers and sponsors");
+    for (sheet, brand) in [&start.home, &start.away].into_iter().zip(&brands) {
+        let club = world.club(sheet.club_id).unwrap();
+        assert_eq!((&brand.code, &brand.primary), (&club.code, &club.home_kit.primary));
+        let (_, parts) = kit_plan(&world, Some(&c), club.id, "kit_home").unwrap();
+        for (place, logo) in [(Place::Maker, &brand.maker), (Place::Chest, &brand.shirt), (Place::Sleeve, &brand.sleeve)] {
+            let part = parts.iter().find(|p| p.place == place).map(|p| (p.target, p.name.as_str()));
+            assert_eq!(logo.as_ref().map(|l| (Target::Sponsor(l.id), l.name.as_str())), part, "{place:?} of {}", club.name);
+        }
+        assert!(brand.maker.as_ref().is_some_and(|m| !m.colours.is_empty()), "{} wears somebody's kit", club.name);
+    }
     let [home_staff, away_staff] = visuals.bench_staff.expect("bench_staff should be populated in MatchVisuals");
     assert!(!home_staff.is_empty(), "home bench_staff should not be empty");
     assert!(!away_staff.is_empty(), "away bench_staff should not be empty");

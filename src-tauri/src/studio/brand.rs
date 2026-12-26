@@ -313,6 +313,14 @@ fn logo(bytes: &[u8]) -> Option<RgbaImage> {
     Some(trim(knock_out_white(img.to_rgba8())))
 }
 
+/// A crest or logo as the match view prints it on shirts and boards: the
+/// same clean cut-out as on the flat kits, as a PNG data URL.
+pub(super) fn cut_out(bytes: &[u8]) -> Option<String> {
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgba8(logo(bytes)?).write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+    Some(super::data_url(&out))
+}
+
 /// Pastes `img` to fit in a box (centre and size in 100-unit space), clipped to the shirt silhouette.
 fn paste(canvas: &mut RgbaImage, poly: &[(f32, f32)], img: &RgbaImage, cx: f32, cy: f32, bw: f32, bh: f32) {
     let scale = SIZE as f32 / 100.0;
@@ -410,6 +418,23 @@ mod tests {
         let out = trim(knock_out_white(logo));
         assert_eq!(out.dimensions(), (20, 20));
         assert_eq!(out.get_pixel(0, 0).0[3], 255);
+    }
+
+    #[test]
+    fn a_match_logo_is_a_trimmed_see_through_png() {
+        let mut img = RgbaImage::from_pixel(60, 40, Rgba([255, 255, 255, 255]));
+        for y in 15..25 {
+            for x in 10..40 {
+                img.put_pixel(x, y, Rgba([200, 0, 0, 255]));
+            }
+        }
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(img).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let url = cut_out(&png).unwrap();
+        let data = url.strip_prefix("data:image/png;base64,").unwrap();
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data).unwrap();
+        assert_eq!(image::load_from_memory(&bytes).unwrap().to_rgba8().dimensions(), (30, 10));
+        assert!(cut_out(b"not a picture").is_none());
     }
 
     #[test]

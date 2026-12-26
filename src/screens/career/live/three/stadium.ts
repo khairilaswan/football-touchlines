@@ -29,6 +29,8 @@ import type { LiveStart, MatchEvent, PlayedMatch } from "../../../../types";
 import type { MatchActors, MatchFrame, Pitch } from "../matchFrame";
 import { resolveAwayKit } from "../kitColors";
 import { buildPitch, ballMesh } from "./pitch";
+import { shirtFronts } from "./brand";
+import { loadBrands } from "./brandArt";
 import { buildStands, masts } from "./stands";
 import { standFinish } from "./standSurfaces";
 import { loadStadiumModel, mountStadiumModel } from "./stadiumModel";
@@ -634,7 +636,7 @@ export async function createStadium(
   try {
     // The MakeHuman athlete and optional 3D stadium bundle; on any failure the
     // procedural body / procedural stands take over seamlessly.
-    const [art, modelled, stadiumAsset] = await Promise.all([
+    const [art, modelled, stadiumAsset, brands] = await Promise.all([
       loadStadiumArt(renderer, signal),
       loadAthlete(signal).catch((error) => {
         signal.throwIfAborted();
@@ -644,6 +646,10 @@ export async function createStadium(
       loadStadiumModel(match, L, W, quality, signal).catch((error) => {
         signal.throwIfAborted();
         console.warn("Using procedural stadium stands", error);
+        return undefined;
+      }),
+      loadBrands(match, signal).catch((error) => {
+        console.warn("Using plain shirts and boards", error);
         return undefined;
       }),
     ]);
@@ -675,9 +681,11 @@ export async function createStadium(
       pulse: ReturnType<typeof matchPulse>,
       angle?: Angle,
     ) => number = stadiumAsset
-      ? mountStadiumModel(scene, stadiumAsset, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans)
-      : buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans, finish);
-    const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain", athlete);
+      ? mountStadiumModel(scene, stadiumAsset, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans, brands)
+      : buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans, finish, brands);
+    const fronts = shirtFronts(brands, budget.detail);
+    resources.add(fronts);
+    const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain", athlete, fronts);
     shared = players.geometries;
     const staff = touchline(
       scene,
@@ -693,6 +701,7 @@ export async function createStadium(
       athlete,
       players.outfits,
       visuals?.bench_staff,
+      fronts,
     );
     const pitchFx = buildPitch(
       scene,
