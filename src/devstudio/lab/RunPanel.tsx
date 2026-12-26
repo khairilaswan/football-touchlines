@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Knob } from "../types";
 import Dashboard, { DashConfig } from "./Dashboard";
 import { fmtMetric, GroupSummary, labApi, scoped } from "./labApi";
+import type { LabSceneSettings } from "./labScene";
 import type { Curve, Difference, Gate, Impact, LabCatalogue, LabView, Poll, RunMark, RunRow, RunSpec, Scope, Setup, Stat, Values } from "./labTypes";
 import ReplayPanel from "./ReplayPanel";
 
@@ -37,6 +38,9 @@ export default function RunPanel({
   onError,
   width,
   runSpec,
+  scene,
+  onScene,
+  today,
 }: {
   lab: LabView;
   cat: LabCatalogue;
@@ -48,6 +52,9 @@ export default function RunPanel({
   width: number;
   /** Run settings loaded from a settings file. */
   runSpec?: Partial<RunSpec> | null;
+  scene?: LabSceneSettings;
+  onScene?: (s: LabSceneSettings) => void;
+  today?: string;
 }) {
   const [mode, setMode] = useState<Mode>("series");
   const [matches, setMatches] = useState<number | "">(100);
@@ -602,7 +609,20 @@ export default function RunPanel({
         </div>
       )}
 
-      {replay && <ReplayPanel seed={replay.seed} group={replay.group} startFrame={replay.frame} onClose={() => setReplay(null)} width={width} onError={onError} />}
+      {replay && (
+        <ReplayPanel
+          seed={replay.seed}
+          group={replay.group}
+          startFrame={replay.frame}
+          onClose={() => setReplay(null)}
+          width={width}
+          onError={onError}
+          lab={lab}
+          scene={scene}
+          onScene={onScene}
+          today={today}
+        />
+      )}
       {rows.length === 0 && !poll && (
         <p className="muted small">
           A series plays the current set-up again and again: 100 matches by default, or leave Matches empty to run until you press Stop. Change anything while it runs and press "Use my changes" to carry on with them.

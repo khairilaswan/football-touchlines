@@ -9,6 +9,7 @@ import type { Catalogue as TacticsCatalogue, SaveInfo } from "../../types";
 import type { Studio } from "../types";
 import { DashConfig, defaultDash, saveDash } from "./Dashboard";
 import { labApi } from "./labApi";
+import { loadLabScene, saveLabScene, type LabSceneSettings } from "./labScene";
 import type { LabCatalogue, LabView, LoadResult, RunSpec, Setup } from "./labTypes";
 import LibraryPanel from "./LibraryPanel";
 import RunPanel, { Remembered } from "./RunPanel";
@@ -56,6 +57,7 @@ export default function MatchLab({ studio, onStudioChanged, today }: { studio: S
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("watch");
   const [dash, setDash] = useState<DashConfig | null>(null);
+  const [scene, setScene] = useState<LabSceneSettings>(() => loadLabScene(today));
   const [remembered, setRemembered] = useState<Remembered[]>(loadRemembered);
   const [runSpec, setRunSpec] = useState<Partial<RunSpec> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -98,6 +100,10 @@ export default function MatchLab({ studio, onStudioChanged, today }: { studio: S
   const onDash = useCallback((c: DashConfig) => {
     setDash(c);
     saveDash(c);
+  }, []);
+  const onScene = useCallback((s: LabSceneSettings) => {
+    setScene(s);
+    saveLabScene(s);
   }, []);
   const onError = useCallback((e: string | null) => setError(e), []);
 
@@ -174,12 +180,36 @@ export default function MatchLab({ studio, onStudioChanged, today }: { studio: S
       </div>
 
       <div hidden={tab !== "watch"}>
-        <WatchPanel lab={lab} cat={cat} dash={dash} onDash={onDash} onError={onError} width={Math.min(width - 300, 980)} tcat={tcat} />
+        <WatchPanel
+          lab={lab}
+          cat={cat}
+          dash={dash}
+          onDash={onDash}
+          onError={onError}
+          width={width}
+          tcat={tcat}
+          scene={scene}
+          onScene={onScene}
+          today={today}
+        />
       </div>
       <div hidden={tab !== "runs"}>
-        <RunPanel lab={lab} cat={cat} knobs={studio.knobs} remembered={remembered} dash={dash} onDash={onDash} onError={onError} width={width} runSpec={runSpec} />
+        <RunPanel
+          lab={lab}
+          cat={cat}
+          knobs={studio.knobs}
+          remembered={remembered}
+          dash={dash}
+          onDash={onDash}
+          onError={onError}
+          width={width}
+          runSpec={runSpec}
+          scene={scene}
+          onScene={onScene}
+          today={today}
+        />
       </div>
-      {tab === "setup" && <SetupDrawer lab={lab} cat={cat} knobs={studio.knobs} onView={setLab} onError={onError} />}
+      {tab === "setup" && <SetupDrawer lab={lab} cat={cat} knobs={studio.knobs} onView={setLab} onError={onError} scene={scene} onScene={onScene} today={today} />}
       {tab === "library" && (
         <LibraryPanel
           lab={lab}

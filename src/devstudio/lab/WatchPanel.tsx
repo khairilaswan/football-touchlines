@@ -4,12 +4,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Catalogue as TacticsCatalogue, LivePlayer, Shout, SlotPlan } from "../../types";
 import Dashboard, { DashConfig } from "./Dashboard";
-import LabPitch, { DEFAULT_OVERLAYS, Overlays } from "./LabPitch";
+import { DEFAULT_OVERLAYS, type Overlays } from "./LabPitch";
+import LabStage from "./LabStage";
 import { labApi } from "./labApi";
+import {
+  buildLabLiveMatch,
+  buildLabLiveMatchFromWatch,
+  buildTrackWindow,
+  defaultLabScene,
+  type LabSceneSettings,
+  sceneRebuildKey,
+} from "./labScene";
 import PlanDialog, { instructionCount, roleWords } from "./PlanDialog";
-import type { Final, LabCatalogue, LabView, Mark, MatchEvent, Step, Values, WatchStart } from "./labTypes";
+import SceneBar from "./SceneBar";
+import type { Final, LabCatalogue, LabView, Mark, MatchEvent, PeriodMark, Step, Values, WatchStart } from "./labTypes";
 
-export const SPEEDS: (number | "fastest")[] = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, "fastest"];
+export const SPEEDS: (number | "fastest")[] = [0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, "fastest"];
 
 const SHOUTS: [Shout, string][] = [
   ["encourage", "Encourage"],
@@ -55,6 +65,9 @@ export default function WatchPanel({
   onError,
   width,
   tcat,
+  scene: externalScene,
+  onScene: externalOnScene,
+  today,
 }: {
   lab: LabView;
   cat: LabCatalogue;
@@ -64,16 +77,24 @@ export default function WatchPanel({
   onDash: (c: DashConfig) => void;
   onError: (e: string | null) => void;
   width: number;
+  scene?: LabSceneSettings;
+  onScene?: (s: LabSceneSettings) => void;
+  today?: string;
 }) {
+  const [fallbackScene, setFallbackScene] = useState<LabSceneSettings>(() => defaultLabScene(today));
+  const scene = externalScene ?? fallbackScene;
+  const onScene = externalOnScene ?? setFallbackScene;
   const [start, setStart] = useState<WatchStart | null>(null);
   const [seedText, setSeedText] = useState("");
   const [speed, setSpeed] = useState<number | "fastest">(4);
   const [playing, setPlaying] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [overlays, setOverlays] = useState<Overlays>(DEFAULT_OVERLAYS);
   const [shown, setShown] = useState(0);
   const [last, setLast] = useState<Step | null>(null);
   const [marks, setMarks] = useState<Mark[]>([]);
   const [events, setEvents] = useState<MatchEvent[]>([]);
+  const [periods, setPeriods] = useState<PeriodMark[]>([{ frame: 0, start_minute: 0, length_minutes: 45 }]);
   const [history, setHistory] = useState<Values[]>([]);
   const [paused, setPaused] = useState<Mark | null>(null);
   const [final, setFinal] = useState<Final | null>(null);
@@ -102,6 +123,13 @@ export default function WatchPanel({
       }
       if (s.events.length) setEvents((e) => [...e, ...s.events]);
       if (s.marks.length) setMarks((m) => [...m, ...s.marks]);
+      if (s.periods.length) {
+        setPeriods((prev) => {
+          const seen = new Set(prev.map((p) => p.frame));
+          const added = s.periods.filter((p) => !seen.has(p.frame));
+          return added.length ? [...prev, ...added].sort((a, b) => a.frame - b.frame) : prev;
+        });
+      }
       if (s.metrics.length) {
         setLast(s);
         setHistory((h) => (h.length > 400 ? [...h.slice(h.length - 400), s.metrics] : [...h, s.metrics]));
@@ -131,6 +159,7 @@ export default function WatchPanel({
       finished.current = false;
       setMarks([]);
       setEvents([]);
+      setPeriods([{ frame: 0, start_minute: 0, length_minutes: 45 }]);
       setHistory([]);
       setPaused(null);
       setFinal(null);
@@ -286,10 +315,72 @@ export default function WatchPanel({
     [lab.sides[1]?.kit[0] ?? "#33c", lab.sides[1]?.kit[1] ?? "#fff"],
   ];
   const matchNames: [string, string] = start?.names ?? [lab.sides[0]?.name ?? "Home", lab.sides[1]?.name ?? "Away"];
+  const activePitch: [number, number] = start?.pitch ?? [lab.setup.conditions.pitch_length, lab.setup.conditions.pitch_width];
+  const effectiveWeather = scene.weatherOverride === "match" ? lab.setup.conditions.weather : scene.weatherOverride;
+  const sceneKey = sceneRebuildKey(scene, effectiveWeather, activePitch[0], activePitch[1]);
+  const stageWidth = expanded ? Math.max(360, width) : Math.min(Math.max(360, width - 300), 980);
+
+  const liveMatch = useMemo(() => {
+    if (start) return buildLabLiveMatchFromWatch(start, lab, scene);
+    const previewRoster = [0, 1].flatMap((team) => {
+      const side = lab.sides[team];
+      if (!side) return [];
+      const ids = [...side.lineup.filter((x): x is number => x != null), ...side.bench];
+      return ids.map((id, idx) => {
+        const p = side.players.find((q) => q.id === id);
+        return {
+          id,
+          team,
+          number: idx + 1,
+          name: p?.name ?? `Player ${idx + 1}`,
+          short: p?.name?.split(" ").pop() ?? `P${idx + 1}`,
+          position: (p?.position ?? (idx === 0 ? "GK" : "CM")) as WatchStart["players"][number]["position"],
+        };
+      });
+    });
+    const previewSlots = [
+      ...(lab.sides[0]?.lineup.map((id, i) => id ?? 1000 + i) ?? Array.from({ length: 11 }, (_, i) => 1000 + i)),
+      ...(lab.sides[1]?.lineup.map((id, i) => id ?? 2000 + i) ?? Array.from({ length: 11 }, (_, i) => 2000 + i)),
+    ];
+    return buildLabLiveMatch({
+      names: matchNames,
+      kits: kits as [[string, string], [string, string]],
+      pitch: activePitch,
+      fps: 10,
+      frameLen: 47,
+      slots: previewSlots,
+      roster: previewRoster,
+      conditions: lab.setup.conditions,
+      scene,
+      lab,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [start, sceneKey, matchNames[0], matchNames[1], kits[0][0], kits[1][0]]);
+
+  const trackSource = useMemo(() => {
+    if (!start || !order.current.length) return null;
+    const win = buildTrackWindow(buffer.current, order.current, shown, start.frame_len, 40);
+    if (!win) return null;
+    return {
+      data: win.data,
+      offset: win.offset,
+      frame: shown,
+      maxFrame: lastFrame,
+      periods,
+      events,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [start, shown, last, lastFrame, periods, events]);
+
+  const handleStepFrame = useCallback((nextFrame: number) => {
+    setPlaying(false);
+    pos.current = nextFrame;
+    setShown(nextFrame);
+  }, []);
 
   return (
     <div className="lab-watch">
-      <div className="lab-runbar">
+      <div className="lab-runbar wrap">
         <button onClick={kickOff}>{start ? "New match" : "Kick off"}</button>
         <label className="lab-inline" title="The same seed plays the same match every time">
           Seed
@@ -300,7 +391,7 @@ export default function WatchPanel({
         </button>
         <div className="ds-segment lab-speeds">
           {SPEEDS.map((s) => (
-            <button key={String(s)} className={speed === s ? "active" : ""} onClick={() => setSpeed(s)} title={s === "fastest" ? "Numbers only: no pitch" : s > 32 ? "Thinned frames" : ""}>
+            <button key={String(s)} className={speed === s ? "active" : ""} onClick={() => setSpeed(s)} title={s === "fastest" ? "Numbers only: no pitch" : s >= 16 ? "Thinned frames (2D preview while playing)" : ""}>
               {s === "fastest" ? "Fastest" : `${s}×`}
             </button>
           ))}
@@ -309,6 +400,7 @@ export default function WatchPanel({
           Play to the end
         </button>
       </div>
+      <SceneBar scene={scene} onChange={onScene} compact today={today} />
       {paused && (
         <div className="lab-paused">
           Paused at {paused.minute}': <strong>{paused.label}</strong> {paused.text}
@@ -317,26 +409,47 @@ export default function WatchPanel({
           </button>
         </div>
       )}
-      <div className="lab-stage">
+      <div className={`lab-stage${expanded ? " expanded" : ""}`}>
         <div>
           <div className="lab-scoreline">
-            <span className="lab-kit small" style={{ background: kits[0][0], borderColor: kits[0][1] }} />
+            <span className="lab-kit small" style={{ background: scene.kitOverrideHome || kits[0][0], borderColor: kits[0][1] }} />
             <strong>{matchNames[0]}</strong>
             <span className="lab-score">
               {snap ? `${snap.score[0]} – ${snap.score[1]}` : "– –"}
             </span>
             <strong>{matchNames[1]}</strong>
-            <span className="lab-kit small" style={{ background: kits[1][0], borderColor: kits[1][1] }} />
+            <span className="lab-kit small" style={{ background: scene.kitOverrideAway || kits[1][0], borderColor: kits[1][1] }} />
             <span className="muted">{snap ? `${minuteAt(shown)}'` : ""}</span>
+            {start && <span className="muted small lab-num">frame {shown}</span>}
             {speed !== "fastest" && start && shown < lastFrame - 5 && <span className="muted small">rewound: {minuteAt(lastFrame)}' played</span>}
           </div>
           {speed === "fastest" && playing ? (
-            <div className="lab-fastest" style={{ width, height: width * 0.62 }}>
+            <div className="lab-fastest" style={{ width: stageWidth, height: stageWidth * 0.62 }}>
               <strong>Fastest</strong>
               <span className="muted">{snap ? `${snap.minute}'` : ""} Only the numbers move at this speed.</span>
             </div>
           ) : (
-            <LabPitch frame={frame} trail={trail} pitch={start?.pitch ?? [lab.setup.conditions.pitch_length, lab.setup.conditions.pitch_width]} kits={kits as [[string, string], [string, string]]} numbers={numbers} names={names} overlays={overlays} width={width} highlight={highlight} />
+            <LabStage
+              liveMatch={liveMatch}
+              trackSource={trackSource}
+              frame2D={frame}
+              trail2D={trail}
+              pitch={activePitch}
+              kits={kits as [[string, string], [string, string]]}
+              numbers={numbers}
+              names={names}
+              overlays={overlays}
+              width={stageWidth}
+              highlight={highlight}
+              onSelectHighlight={setHighlight}
+              scene={scene}
+              speed={speed}
+              playing={playing}
+              onStepFrame={start ? handleStepFrame : undefined}
+              expanded={expanded}
+              onToggleExpanded={() => setExpanded((v) => !v)}
+              seedLabel={start?.seed ?? "preview"}
+            />
           )}
           {start && (
             <input

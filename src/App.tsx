@@ -13,6 +13,7 @@ const SceneLab = lazy(() => import("./scenelab/SceneLab"));
 const ThemeLab = lazy(() => import("./themelab/ThemeLab"));
 const V4GamePreview = lazy(() => import("./screens/career/V4GamePreview"));
 const Match3DPreview = lazy(() => import("./screens/career/live/Match3DPreview"));
+const MatchLabPreview = lazy(() => import("./devstudio/lab/MatchLabPreview"));
 
 export default function App() {
   const [world, setWorld] = useState<WorldSummary | null>(null);
@@ -39,6 +40,8 @@ export default function App() {
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("v4-preview") === "1";
   const forceMatch3D =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("match3d") === "1";
+  const forceMatchLab =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("match-lab") === "1";
 
   useEffect(() => {
     if (!inDesktop) return;
@@ -83,6 +86,13 @@ export default function App() {
     return (
       <Suspense fallback={null}>
         <Match3DPreview />
+      </Suspense>
+    );
+  }
+  if (forceMatchLab) {
+    return (
+      <Suspense fallback={null}>
+        <MatchLabPreview />
       </Suspense>
     );
   }

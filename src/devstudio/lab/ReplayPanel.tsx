@@ -1,12 +1,15 @@
-// A match from a run played again from its seed, in full: the pitch with the
-// lab's overlays, every moment and event to jump to, and the player numbers.
-import { useEffect, useMemo, useRef, useState } from "react";
-import LabPitch, { DEFAULT_OVERLAYS, Overlays } from "./LabPitch";
+// A match from a run played again from its seed, in full: 2D or 3D match engine cameras,
+// venue/time/crowd controls, overlays, frame stepping, every moment and event, and player stats.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_OVERLAYS, type Overlays } from "./LabPitch";
+import LabStage from "./LabStage";
 import { labApi } from "./labApi";
-import type { Mark, ReplayView } from "./labTypes";
+import { buildLabLiveMatchFromReplay, defaultLabScene, type LabSceneSettings, sceneRebuildKey } from "./labScene";
+import type { LabView, Mark, ReplayView } from "./labTypes";
+import SceneBar from "./SceneBar";
 import { eventText, PlayerTable } from "./WatchPanel";
 
-const SPEEDS = [0.5, 1, 2, 4, 8, 16, 32];
+const SPEEDS = [0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32];
 
 export default function ReplayPanel({
   seed,
@@ -15,6 +18,10 @@ export default function ReplayPanel({
   onClose,
   width,
   onError,
+  lab,
+  scene: externalScene,
+  onScene: externalOnScene,
+  today,
 }: {
   seed: number;
   group: number | null;
@@ -22,11 +29,19 @@ export default function ReplayPanel({
   onClose: () => void;
   width: number;
   onError: (e: string | null) => void;
+  lab?: LabView;
+  scene?: LabSceneSettings;
+  onScene?: (s: LabSceneSettings) => void;
+  today?: string;
 }) {
+  const [fallbackScene, setFallbackScene] = useState<LabSceneSettings>(() => defaultLabScene(today));
+  const scene = externalScene ?? fallbackScene;
+  const onScene = externalOnScene ?? setFallbackScene;
   const [view, setView] = useState<ReplayView | null>(null);
   const [loading, setLoading] = useState(true);
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [speed, setSpeed] = useState(4);
   const [overlays, setOverlays] = useState<Overlays>(DEFAULT_OVERLAYS);
   const [highlight, setHighlight] = useState<number | null>(null);
@@ -119,6 +134,36 @@ export default function ReplayPanel({
     setHighlight(k >= 0 ? k : null);
   };
 
+  const handleStepFrame = useCallback((nextFrame: number) => {
+    setPlaying(false);
+    pos.current = nextFrame;
+    setFrame(nextFrame);
+  }, []);
+
+  const effectiveWeather = scene.weatherOverride === "match" ? (lab?.setup.conditions.weather ?? "clear") : scene.weatherOverride;
+  const sceneKey = replay ? sceneRebuildKey(scene, effectiveWeather, replay.pitch_length, replay.pitch_width) : "";
+
+  const liveMatch = useMemo(() => {
+    if (!view || !replay) return null;
+    return buildLabLiveMatchFromReplay(view, scene, lab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, replay, sceneKey]);
+
+  const trackSource = useMemo(() => {
+    if (!view || !replay) return null;
+    return {
+      data: replay.frames,
+      offset: 0,
+      frame,
+      maxFrame: Math.max(0, total - 1),
+      periods: replay.periods.length ? replay.periods : [{ frame: 0, start_minute: 0, length_minutes: 45 }],
+      events: view.events,
+      track: replay,
+    };
+  }, [view, replay, frame, total]);
+
+  const stageWidth = expanded ? Math.max(360, width - 24) : Math.min(Math.max(360, width - 280), 900);
+
   return (
     <div className="lab-replay ds-card">
       <div className="lab-runbar">
@@ -139,81 +184,95 @@ export default function ReplayPanel({
       </div>
       {loading && <p className="muted">Playing the match again from its seed…</p>}
       {view && !replay && <p className="muted">This match has no positions to show (it was a quick result).</p>}
-      {view && replay && (
-        <div className="lab-stage">
-          <div>
-            <div className="lab-runbar">
-              <button className="secondary" onClick={() => setPlaying(!playing)}>
-                {playing ? "Pause" : "Play"}
-              </button>
-              <div className="ds-segment lab-speeds">
-                {SPEEDS.map((s) => (
-                  <button key={s} className={speed === s ? "active" : ""} onClick={() => setSpeed(s)}>
-                    {s}×
-                  </button>
+      {view && replay && liveMatch && (
+        <>
+          <SceneBar scene={scene} onChange={onScene} compact today={today} />
+          <div className={`lab-stage${expanded ? " expanded" : ""}`}>
+            <div>
+              <div className="lab-runbar wrap">
+                <button className="secondary" onClick={() => setPlaying(!playing)}>
+                  {playing ? "Pause" : "Play"}
+                </button>
+                <div className="ds-segment lab-speeds">
+                  {SPEEDS.map((s) => (
+                    <button key={s} className={speed === s ? "active" : ""} onClick={() => setSpeed(s)}>
+                      {s}×
+                    </button>
+                  ))}
+                </div>
+                <span className="muted">{minuteOf(frame)}'</span>
+                <span className="muted small lab-num">frame {frame}</span>
+              </div>
+              <LabStage
+                liveMatch={liveMatch}
+                trackSource={trackSource}
+                frame2D={current}
+                trail2D={trail}
+                pitch={[replay.pitch_length, replay.pitch_width]}
+                kits={view.kits}
+                numbers={numbers}
+                names={names}
+                overlays={overlays}
+                width={stageWidth}
+                highlight={highlight}
+                onSelectHighlight={setHighlight}
+                scene={scene}
+                speed={speed}
+                playing={playing}
+                onStepFrame={handleStepFrame}
+                expanded={expanded}
+                onToggleExpanded={() => setExpanded((v) => !v)}
+                seedLabel={seed}
+              />
+              <input
+                className="lab-scrub"
+                type="range"
+                min={0}
+                max={Math.max(1, total - 1)}
+                value={frame}
+                onChange={(e) => {
+                  setPlaying(false);
+                  pos.current = Number(e.target.value);
+                  setFrame(Number(e.target.value));
+                }}
+              />
+              <div className="lab-row wrap">
+                {(Object.keys(overlays) as (keyof Overlays)[]).map((k) => (
+                  <label key={k} className="lab-check">
+                    <input type="checkbox" checked={overlays[k]} onChange={(e) => setOverlays({ ...overlays, [k]: e.target.checked })} />{" "}
+                    {k === "lines" ? "Defensive lines" : k === "block" ? "Team block" : k === "trails" ? "Trails" : k === "names" ? "Names" : "Numbers"}
+                  </label>
                 ))}
               </div>
-              <span className="muted">{minuteOf(frame)}'</span>
             </div>
-            <LabPitch
-              frame={current}
-              trail={trail}
-              pitch={[replay.pitch_length, replay.pitch_width]}
-              kits={view.kits}
-              numbers={numbers}
-              names={names}
-              overlays={overlays}
-              width={Math.min(width - 260, 900)}
-              highlight={highlight}
-            />
-            <input
-              className="lab-scrub"
-              type="range"
-              min={0}
-              max={Math.max(1, total - 1)}
-              value={frame}
-              onChange={(e) => {
-                setPlaying(false);
-                pos.current = Number(e.target.value);
-                setFrame(Number(e.target.value));
-              }}
-            />
-            <div className="lab-row wrap">
-              {(Object.keys(overlays) as (keyof Overlays)[]).map((k) => (
-                <label key={k} className="lab-check">
-                  <input type="checkbox" checked={overlays[k]} onChange={(e) => setOverlays({ ...overlays, [k]: e.target.checked })} />{" "}
-                  {k === "lines" ? "Defensive lines" : k === "block" ? "Team block" : k === "trails" ? "Trails" : k === "names" ? "Names" : "Numbers"}
-                </label>
-              ))}
-            </div>
-          </div>
-          <aside className="lab-feed">
-            <h4>Moments ({view.marks.length})</h4>
-            {view.marks.slice(0, 200).map((m, i) => (
-              <button key={i} className={`lab-mark ${m.severity}`} onClick={() => jump(m)} title={m.text}>
-                <span className="muted">{m.minute}'</span> {m.label}
-              </button>
-            ))}
-            <h4>Events</h4>
-            {view.events
-              .map((e) => [e, eventText(e, name)] as const)
-              .filter(([, t]) => t)
-              .map(([e, t], i) => (
-                <button
-                  key={i}
-                  className={`lab-event ${e.team === 0 ? "home" : "away"}`}
-                  onClick={() => {
-                    const f = Math.max(0, e.frame - 50);
-                    pos.current = f;
-                    setFrame(f);
-                    setPlaying(true);
-                  }}
-                >
-                  <span className="muted">{e.minute}'</span> {t}
+            <aside className="lab-feed">
+              <h4>Moments ({view.marks.length})</h4>
+              {view.marks.slice(0, 200).map((m, i) => (
+                <button key={i} className={`lab-mark ${m.severity}`} onClick={() => jump(m)} title={m.text}>
+                  <span className="muted">{m.minute}'</span> {m.label}
                 </button>
               ))}
-          </aside>
-        </div>
+              <h4>Events</h4>
+              {view.events
+                .map((e) => [e, eventText(e, name)] as const)
+                .filter(([, t]) => t)
+                .map(([e, t], i) => (
+                  <button
+                    key={i}
+                    className={`lab-event ${e.team === 0 ? "home" : "away"}`}
+                    onClick={() => {
+                      const f = Math.max(0, e.frame - 50);
+                      pos.current = f;
+                      setFrame(f);
+                      setPlaying(true);
+                    }}
+                  >
+                    <span className="muted">{e.minute}'</span> {t}
+                  </button>
+                ))}
+            </aside>
+          </div>
+        </>
       )}
       {view && view.players.length > 0 && <PlayerTable rows={view.players} name={name} names={view.names} />}
     </div>

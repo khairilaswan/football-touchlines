@@ -1452,6 +1452,8 @@ export interface MatchVisuals {
   date?: string;
   /** Absent too where the game knows no coordinates. `nation` is its code. */
   place?: { nation: string; latitude: number; longitude: number };
+  /** Optional lab override: leave undefined or "auto" for natural sun/dusk lighting. */
+  floodlights?: "auto" | "on" | "off";
 }
 
 export interface StadiumLookup {

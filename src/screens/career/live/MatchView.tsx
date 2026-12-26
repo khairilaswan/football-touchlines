@@ -962,5 +962,5 @@ export function useMatchView(
     </>
   ) : null;
 
-  return { stadium, selector, layer };
+  return { stadium, selector, layer, mode, metrics: engine?.metrics ?? null, stadiumCanvas: engine?.canvas ?? null };
 }

@@ -59,6 +59,10 @@ test("the lamps are on when a match ends in the dark, not after a set hour", () 
   // Clouds bring the lamps on sooner.
   assert.equal(at("2026-02-14", hour(14)).floodlit, false);
   assert.equal(at("2026-02-14", hour(14, 30), london, "rain").floodlit, true);
+  // Explicit floodlights override (Match Lab).
+  assert.equal(daylight({ visuals: { date: "2026-06-21", kickoff: hour(13), place: london, floodlights: "on" } }, "clear").floodlit, true);
+  assert.equal(daylight({ visuals: { date: "2026-12-19", kickoff: hour(20), place: london, floodlights: "off" } }, "clear").floodlit, false);
+  assert.equal(daylight({ visuals: { date: "2026-06-21", kickoff: hour(13), place: london, floodlights: "auto" } }, "clear").floodlit, false);
 });
 
 test("older recordings keep a day or a night", () => {

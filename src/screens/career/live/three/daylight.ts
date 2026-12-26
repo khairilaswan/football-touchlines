@@ -2,7 +2,7 @@ import type { MatchVisuals } from "../../../../types";
 
 /** The parts of a recording that decide how light it is. */
 export interface Matchday {
-  visuals?: Pick<MatchVisuals, "kickoff" | "date" | "place" | "supporter_nations">;
+  visuals?: Pick<MatchVisuals, "kickoff" | "date" | "place" | "supporter_nations" | "floodlights">;
   fixture?: { date: string };
   atmosphere?: string;
 }
@@ -79,11 +79,12 @@ export function daylight(match: Matchday, weather: string) {
   const above = visuals && date ? heavens(date, place) : undefined;
   // Clubs switch the lamps on before kick-off if the match will need them, and sooner under cloud.
   const gloomy = ["overcast", "rain", "snow"].includes(weather);
-  const floodlit = above
+  const autoFloodlit = above
     ? Math.min(above(kickoff).altitude, above(kickoff + length).altitude) < (gloomy ? 7 : 3)
     : visuals
       ? kickoff >= 18 * 60
       : match.atmosphere === "electric" || match.atmosphere === "cauldron";
+  const floodlit = visuals?.floodlights === "on" ? true : visuals?.floodlights === "off" ? false : autoFloodlit;
   return {
     kickoff,
     /** The lamps are on from start to end. */

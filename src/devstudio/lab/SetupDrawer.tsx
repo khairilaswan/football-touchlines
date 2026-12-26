@@ -6,7 +6,9 @@ import { useMemo, useState } from "react";
 import { fmt } from "../api";
 import type { Knob } from "../types";
 import { labApi, LabUpdate } from "./labApi";
+import type { LabSceneSettings } from "./labScene";
 import type { LabCatalogue, LabConditions, LabView, MetricRule, Rules, Scope, Weather } from "./labTypes";
+import SceneBar from "./SceneBar";
 
 type Tab = "match" | "numbers" | "switches" | "moments";
 
@@ -36,7 +38,25 @@ function Range({ label, min, max, step = 1, value, onDone, fmt: f, title }: { la
   );
 }
 
-export default function SetupDrawer({ lab, cat, knobs, onView, onError }: { lab: LabView; cat: LabCatalogue; knobs: Knob[]; onView: (v: LabView) => void; onError: (e: string | null) => void }) {
+export default function SetupDrawer({
+  lab,
+  cat,
+  knobs,
+  onView,
+  onError,
+  scene,
+  onScene,
+  today,
+}: {
+  lab: LabView;
+  cat: LabCatalogue;
+  knobs: Knob[];
+  onView: (v: LabView) => void;
+  onError: (e: string | null) => void;
+  scene?: LabSceneSettings;
+  onScene?: (s: LabSceneSettings) => void;
+  today?: string;
+}) {
   const [tab, setTab] = useState<Tab>("match");
   const run = (u: LabUpdate) =>
     labApi
@@ -51,7 +71,7 @@ export default function SetupDrawer({ lab, cat, knobs, onView, onError }: { lab:
       <div className="ds-segment">
         {(
           [
-            ["match", "Pitch, weather and referee"],
+            ["match", "Pitch, venue, weather and referee"],
             ["numbers", `Engine numbers${lab.differs_from_game ? ` (${lab.differs_from_game} differ from the game)` : ""}`],
             ["switches", `Switches${lab.setup.switches.length ? ` (${lab.setup.switches.length} off)` : ""}`],
             ["moments", "Moments and detector"],
@@ -64,63 +84,71 @@ export default function SetupDrawer({ lab, cat, knobs, onView, onError }: { lab:
       </div>
 
       {tab === "match" && (
-        <div className="lab-grid2">
-          <div>
-            <h4>Pitch</h4>
-            <Range label="Length" min={90} max={120} value={c.pitch_length} onDone={(v) => setC({ pitch_length: v })} fmt={(v) => `${v} m`} />
-            <Range label="Width" min={45} max={90} value={c.pitch_width} onDone={(v) => setC({ pitch_width: v })} fmt={(v) => `${v} m`} />
-            <Range label="Condition" min={0} max={100} value={c.pitch} onDone={(v) => setC({ pitch: v })} title="0 is a bog or frozen, 75 a normal good pitch, 100 perfect" />
-            <h4>Weather</h4>
-            <div className="lab-row wrap">
-              <select value={c.weather} onChange={(e) => setC({ weather: e.target.value as Weather })}>
-                {WEATHER.map(([w, l]) => (
-                  <option key={w} value={w}>
-                    {l}
-                  </option>
-                ))}
-              </select>
+        <>
+          {scene && onScene && (
+            <div className="lab-scene-drawer-section">
+              <h4>Venue, kick-off time & crowd</h4>
+              <SceneBar scene={scene} onChange={onScene} compact={false} today={today} />
             </div>
-            <Range label="Temperature" min={-20} max={45} value={c.temperature} onDone={(v) => setC({ temperature: v })} fmt={(v) => `${v} °C`} />
-            <h4>The match</h4>
-            <div className="lab-row wrap">
-              <label className="lab-check">
-                <input type="checkbox" checked={c.home_advantage} onChange={(e) => setC({ home_advantage: e.target.checked })} /> Home advantage
-              </label>
-              <label className="lab-check" title="Draws go to extra time and penalties">
-                <input type="checkbox" checked={c.knockout} onChange={(e) => setC({ knockout: e.target.checked })} /> Knockout
-              </label>
-              {c.knockout && (
-                <label className="lab-inline" title="Goals carried from a first leg">
-                  First leg
-                  <input type="number" min={0} max={20} value={c.aggregate[0]} onChange={(e) => setC({ aggregate: [Number(e.target.value), c.aggregate[1]] })} style={{ width: 48 }} />
-                  –
-                  <input type="number" min={0} max={20} value={c.aggregate[1]} onChange={(e) => setC({ aggregate: [c.aggregate[0], Number(e.target.value)] })} style={{ width: 48 }} />
+          )}
+          <div className="lab-grid2">
+            <div>
+              <h4>Pitch</h4>
+              <Range label="Length" min={90} max={120} value={c.pitch_length} onDone={(v) => setC({ pitch_length: v })} fmt={(v) => `${v} m`} />
+              <Range label="Width" min={45} max={90} value={c.pitch_width} onDone={(v) => setC({ pitch_width: v })} fmt={(v) => `${v} m`} />
+              <Range label="Condition" min={0} max={100} value={c.pitch} onDone={(v) => setC({ pitch: v })} title="0 is a bog or frozen, 75 a normal good pitch, 100 perfect" />
+              <h4>Weather</h4>
+              <div className="lab-row wrap">
+                <select value={c.weather} onChange={(e) => setC({ weather: e.target.value as Weather })}>
+                  {WEATHER.map(([w, l]) => (
+                    <option key={w} value={w}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Range label="Temperature" min={-20} max={45} value={c.temperature} onDone={(v) => setC({ temperature: v })} fmt={(v) => `${v} °C`} />
+              <h4>The match</h4>
+              <div className="lab-row wrap">
+                <label className="lab-check">
+                  <input type="checkbox" checked={c.home_advantage} onChange={(e) => setC({ home_advantage: e.target.checked })} /> Home advantage
                 </label>
-              )}
+                <label className="lab-check" title="Draws go to extra time and penalties">
+                  <input type="checkbox" checked={c.knockout} onChange={(e) => setC({ knockout: e.target.checked })} /> Knockout
+                </label>
+                {c.knockout && (
+                  <label className="lab-inline" title="Goals carried from a first leg">
+                    First leg
+                    <input type="number" min={0} max={20} value={c.aggregate[0]} onChange={(e) => setC({ aggregate: [Number(e.target.value), c.aggregate[1]] })} style={{ width: 48 }} />
+                    –
+                    <input type="number" min={0} max={20} value={c.aggregate[1]} onChange={(e) => setC({ aggregate: [c.aggregate[0], Number(e.target.value)] })} style={{ width: 48 }} />
+                  </label>
+                )}
+              </div>
+            </div>
+            <div>
+              <h4>Referee</h4>
+              <Range label="Strictness" min={0} max={100} value={c.referee_strictness} onDone={(v) => setC({ referee_strictness: v })} title="How readily he shows cards" />
+              <Range label="Whistle" min={0} max={100} value={ref.whistle} onDone={(v) => setC({ referee: { ...ref, whistle: v } })} title="High: a fussy whistle. Low: lets contact go" />
+              <Range label="Advantage" min={0} max={100} value={ref.advantage} onDone={(v) => setC({ referee: { ...ref, advantage: v } })} title="How often he lets play go on after a foul" />
+              <Range label="Consistency" min={0} max={100} value={ref.consistency} onDone={(v) => setC({ referee: { ...ref, consistency: v } })} title="Low: cards are a lottery" />
+              <Range label="Accuracy" min={0} max={100} value={ref.accuracy} onDone={(v) => setC({ referee: { ...ref, accuracy: v } })} title="How often he gets penalty calls right" />
+              <Range label="Home bias" min={0} max={100} value={ref.home_bias} onDone={(v) => setC({ referee: { ...ref, home_bias: v } })} title="Above 50 the home crowd gets to him; below 50 he leans the other way" />
+              <div className="lab-row wrap">
+                <button className="link small" onClick={() => setC({ referee: { whistle: 50, advantage: 50, consistency: 50, accuracy: 50, home_bias: 50 }, referee_strictness: 50 })}>
+                  Neutral referee
+                </button>
+                <button className="link small" onClick={() => setC({ pitch_length: 105, pitch_width: 68, pitch: 75, weather: "clear", temperature: 15 })}>
+                  Standard pitch and weather
+                </button>
+              </div>
+              <h4>Seed</h4>
+              <p className="muted small">
+                Watch and Runs pick the seed for each match (so every match can be replayed). The seed here is kept with saved settings: {c.seed}.
+              </p>
             </div>
           </div>
-          <div>
-            <h4>Referee</h4>
-            <Range label="Strictness" min={0} max={100} value={c.referee_strictness} onDone={(v) => setC({ referee_strictness: v })} title="How readily he shows cards" />
-            <Range label="Whistle" min={0} max={100} value={ref.whistle} onDone={(v) => setC({ referee: { ...ref, whistle: v } })} title="High: a fussy whistle. Low: lets contact go" />
-            <Range label="Advantage" min={0} max={100} value={ref.advantage} onDone={(v) => setC({ referee: { ...ref, advantage: v } })} title="How often he lets play go on after a foul" />
-            <Range label="Consistency" min={0} max={100} value={ref.consistency} onDone={(v) => setC({ referee: { ...ref, consistency: v } })} title="Low: cards are a lottery" />
-            <Range label="Accuracy" min={0} max={100} value={ref.accuracy} onDone={(v) => setC({ referee: { ...ref, accuracy: v } })} title="How often he gets penalty calls right" />
-            <Range label="Home bias" min={0} max={100} value={ref.home_bias} onDone={(v) => setC({ referee: { ...ref, home_bias: v } })} title="Above 50 the home crowd gets to him; below 50 he leans the other way" />
-            <div className="lab-row wrap">
-              <button className="link small" onClick={() => setC({ referee: { whistle: 50, advantage: 50, consistency: 50, accuracy: 50, home_bias: 50 }, referee_strictness: 50 })}>
-                Neutral referee
-              </button>
-              <button className="link small" onClick={() => setC({ pitch_length: 105, pitch_width: 68, pitch: 75, weather: "clear", temperature: 15 })}>
-                Standard pitch and weather
-              </button>
-            </div>
-            <h4>Seed</h4>
-            <p className="muted small">
-              Watch and Runs pick the seed for each match (so every match can be replayed). The seed here is kept with saved settings: {c.seed}.
-            </p>
-          </div>
-        </div>
+        </>
       )}
 
       {tab === "numbers" && <NumbersTab lab={lab} knobs={knobs} run={run} />}
