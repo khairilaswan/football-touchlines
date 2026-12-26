@@ -23,6 +23,8 @@ export interface AthleteMeta {
   features: number[];
   /** Metres across the kit's shared picture. */
   kit: number;
+  /** Where bare arms, legs and hands lie in that picture: x, y, width, height, from 0 to 1. */
+  charts: Record<"arm" | "leg" | "hand", number[]>;
   /** Pelvis-relative mouth height, front of the face, nose height. */
   face: [number, number, number];
   height: number;

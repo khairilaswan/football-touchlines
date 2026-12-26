@@ -290,6 +290,52 @@ test("raised arms leave the crest, the kit maker and the name in shape", () => {
   }
 });
 
+test("bare arms and legs are finely modelled close up, and the same on both sides", () => {
+  const { geometry } = parseAthlete(meta, bin);
+  const g = geometry(0, -1);
+  const position = g.getAttribute("position");
+  const detail = g.getAttribute("detail");
+  const index = g.getIndex()!.array;
+  const edges: Record<string, number[]> = { arm: [], leg: [] };
+  const radius = { arm: [new Map<number, number>(), new Map<number, number>()], leg: [new Map<number, number>(), new Map<number, number>()] };
+  for (let t = 0; t < index.length; t += 3) {
+    if (g.getAttribute("part").getX(index[t]) !== PART.skin) continue;
+    const [a, b] = [0, 1].map((k) => new T.Vector3().fromBufferAttribute(position, index[t + k]));
+    // Between cuff and wrist, and between shorts and socks.
+    const where = Math.abs(a.x) > 0.13 && a.y > -0.05 && a.y < 0.27 && detail.getY(index[t]) < 0.5 ? "arm" : a.y < -0.29 && a.y > -0.47 ? "leg" : undefined;
+    if (!where) continue;
+    edges[where].push(a.distanceTo(b));
+    const [x, z] = where === "arm" ? [0.197, 0.024] : [0.108, 0.008];
+    const side = radius[where][a.x > 0 ? 0 : 1];
+    const y = Math.round(a.y * 50);
+    side.set(y, Math.max(side.get(y) ?? 0, Math.hypot(Math.abs(a.x) - x, a.z - z)));
+  }
+  for (const where of ["arm", "leg"] as const) {
+    const mean = edges[where].reduce((sum, e) => sum + e, 0) / edges[where].length;
+    assert.ok(mean < 0.016, `${where} edges of ${mean} m can't carry muscle`);
+    const [left, right] = radius[where];
+    assert.ok(left.size > 8);
+    for (const [y, r] of left) assert.ok(Math.abs(r - right.get(y)!) < 0.004, `${where} at ${y / 50}: ${r} and ${right.get(y)}`);
+  }
+});
+
+test("every limb has its own corner of the shared picture", () => {
+  const charts = Object.values(meta.charts);
+  assert.equal(charts.length, 3);
+  charts.forEach(([x, y, w, h], i) => {
+    assert.ok(x > 0 && y > 0 && x + w < 1 && y + h < 1);
+    for (const [u, v, l, m] of charts.slice(i + 1)) assert.ok(x + w < u || u + l < x || y + h < v || v + m < y);
+  });
+  // Nothing on the kit may point into them.
+  const g = parseAthlete(meta, bin).geometry(0, -1);
+  const uv = g.getAttribute("uv");
+  for (const i of new Set(g.getIndex()!.array)) {
+    const part = g.getAttribute("part").getX(i);
+    if (part < PART.shirt || part > PART.boots) continue;
+    for (const [x, y, w, h] of charts) assert.ok(uv.getX(i) < x || uv.getX(i) > x + w || uv.getY(i) < y || uv.getY(i) > y + h, `part ${part} reaches a limb's chart`);
+  }
+});
+
 test("creases come from one shared picture that keeps every value", () => {
   const picture = readFileSync(new URL("kit.webp", dir));
   assert.equal(picture.toString("latin1", 12, 16), "VP8L", "lossless: slopes are numbers, not colours");

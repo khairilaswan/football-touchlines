@@ -44,6 +44,8 @@ const DECAL_W = 256,
   LEG = 64,
   DECAL_H = BACK + LEG;
 
+const chart = (at: number[]) => `vec4(${at.map((v) => v.toFixed(6)).join(",")})`;
+
 // One material per player for the MakeHuman body: the kit, its pattern and
 // prints, skin, hair and boots are all chosen per fragment by `part`. Kit
 // patterns and prints are laid out in bind space, so they follow the cloth.
@@ -55,6 +57,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const style = new T.Vector4(); // pattern, gloves, official, rain
   const suit = { value: 0 };
   const sleeves = { value: 0 };
+  // How clearly muscles and tendons show under the skin.
+  const physique = { value: 1 },
+    bodyHair = { value: 0 };
   const armband = { value: 0 },
     armbandInk = new T.Color(),
     armbandCloth = new T.Color();
@@ -100,6 +105,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       kitStyle: { value: style },
       tracksuit: suit,
       longSleeves: sleeves,
+      physique,
+      bodyHair,
       armband,
       armbandCloth: { value: armbandCloth },
       armbandInk: { value: armbandInk },
@@ -123,13 +130,17 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     });
     const varyings = `${budget.detail > 0 ? "#define FOLDS" : ""}
       #define KIT_SPAN ${meta.kit.toFixed(4)}
+      #define ARM_CHART ${chart(meta.charts.arm)}
+      #define LEG_CHART ${chart(meta.charts.leg)}
+      #define HAND_CHART ${chart(meta.charts.hand)}
+      #define RELIEF_SCALE ${(1536 / meta.kit).toFixed(1)}
       varying float vPart;
       varying vec4 vDetail;
       varying vec3 bindPoint;
       varying float bindFacing;
       varying vec2 vSurfaceUv;
       uniform vec4 motionState, kitStyle, look, faceShape, expression;
-      uniform float tracksuit, longSleeves, armband;
+      uniform float tracksuit, longSleeves, armband, physique;
       // Cover on the skin: 1 on the forearms in long sleeves or a tracksuit,
       // 2 on the legs in a tracksuit.
       float suitOn(vec3 b, float part, float hand){
@@ -226,6 +237,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       varyings +
       `
       uniform vec3 kitColours[8];
+      uniform float bodyHair;
       uniform vec3 eyeColour, hairColour, beardColour, skinTint, skinMean, armbandCloth, armbandInk;
       uniform sampler2D skinMap, features, prints, front, kitRelief;
       uniform float fronted;
@@ -236,6 +248,17 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       float stripe(float d, float r){
         float aa=max(.00025,fwidth(d)*.6);
         return (1.-smoothstep(r-aa,r+aa,abs(d)))*min(1.,r/aa);
+      }
+      // Where bare skin lies in the charts of the kit's shared picture: xy the
+      // place, z how much of it shows there, w 1 on an arm, 2 on a leg, 3 on a hand.
+      vec4 limbAt(vec3 b, float hand){
+        float ax=abs(b.x);
+        if(ax>.12&&b.y>-.26&&b.y<.36){
+          if(hand>.5||b.y<-.09)return vec4((b.z-.018)/.14+.5,(b.y+.26)/.17,smoothstep(.0,.008,ax-.198-.236*(b.y+.1))*smoothstep(-.232,-.205,b.y),3.);
+          return vec4(atan(b.z-.024,ax-.197)/6.28319+.5,(b.y+.09)/.45,smoothstep(-.09,-.075,b.y),1.);
+        }
+        if(hand<.5&&b.y<-.24&&b.y>-.56)return vec4(atan(ax-.108,b.z-.008)/6.28319+.5,(b.y+.56)/.32,1.,2.);
+        return vec4(0.);
       }
       float grain(vec2 st){
         vec3 v=fract(vec3(st.xyx)*vec3(.1031,.103,.0973));
@@ -269,10 +292,20 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       float closeUp=1.-smoothstep(.0015,.006,texel);
       // The kit's shared picture: slope along its two axes, and how deep the spot lies.
       vec3 relief=vec3(.5,.5,.75);
+      vec4 limb=vec4(0.);
       #ifdef FOLDS
       if(p>.5&&p<4.5)relief=texture2D(kitRelief,vSurfaceUv).rgb;
       // Trousers have no hem above the knee, and hide the shin pads.
       if(tracksuit>.5&&p>1.5&&p<3.5)relief=mix(vec3(.5,.5,.75),relief,p>2.5?0.:smoothstep(.4,1.,vDetail.x));
+      if(p<.5&&suitOn(b,0.,vDetail.y)<.5){
+        limb=limbAt(b,vDetail.y);
+        if(limb.z>0.){
+          // Level by hand: the wrap round a limb would confuse the automatic one.
+          vec4 chart=limb.w<1.5?ARM_CHART:limb.w<2.5?LEG_CHART:HAND_CHART;
+          relief=textureLod(kitRelief,chart.xy+clamp(limb.xy,.002,.998)*chart.zw,clamp(log2(max(texel*RELIEF_SCALE,1.)),0.,3.)).rgb;
+          relief=mix(vec3(.5,.5,.75),relief,limb.z);
+        }
+      }
       #endif
       float noise=closeUp<.001?0.:(grain(floor((b.xy+b.z*vec2(.64,.29))*1120.))-.5)*closeUp;
       vec3 col;
@@ -283,6 +316,30 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         vec3 t=texture2D(skinMap,vSurfaceUv).rgb;
         vec3 ratio=t/skinMean;
         col=mix(t*lum(skinTint)/lum(skinMean),skinTint*mix(vec3(lum(t)/lum(skinMean)),ratio,.3),.35);
+        // Sun, blood and rough joints: forearms are darker outside than inside,
+        // and elbows and knees are redder on light skin and darker on dark skin.
+        float fair=smoothstep(.06,.34,lum(skinTint));
+        float hands=step(.5,vDetail.y), legs=step(b.y,-.2)*(1.-hands), arms=step(.12,ax)*step(b.y,.42)*(1.-legs);
+        float outer=mix(.5,smoothstep(-.8,.9,(ax-.197)/.040),arms);
+        vec3 elbow=vec3((ax-.194)/.026,(b.y-.187)/.024,min(0.,b.z+.012)/.05), knee=vec3((ax-.110)/.036,(b.y+.438)/.034,min(0.,b.z-.030)/.02);
+        float joint=arms*exp(-dot(elbow,elbow))*smoothstep(.016,-.002,b.z)+legs*exp(-dot(knee,knee));
+        col*=mix(vec3(1.),mix(vec3(1.05,1.05,1.04),vec3(.95,.905,.87),outer),arms);
+        col*=mix(vec3(1.),mix(vec3(.80),vec3(1.0,.84,.80),fair),joint*.85);
+        #ifdef FOLDS
+        // Short dark hairs on the outside of the arms and down the legs.
+        float hairy=bodyHair*(arms*(1.-hands)*smoothstep(.25,.8,outer)*smoothstep(.30,.17,b.y)*smoothstep(-.085,-.04,b.y)+
+          legs*(1.-.9*exp(-.35*dot(knee,knee)))*(.45+.55*smoothstep(-.05,.02,b.z)));
+        if(hairy>.01){
+          float around=arms>.5?atan(b.z-.024,ax-.197)*.042:atan(ax-.108,b.z-.008)*.060;
+          vec2 g=vec2(around,b.y)/vec2(.0013,.0068);
+          g.x+=g.y*.8;
+          float seed=grain(floor(g)+vec2(b.x>0.?211.:97.,131.));
+          vec2 f=fract(g)-.5;
+          float wide=clamp(texel/.0013,.07,.5);
+          float hairs=step(.35,seed)*(1.-smoothstep(wide*.4,wide,abs(f.x+(seed-.68)*.7+f.y*(seed-.6)*.9)))*smoothstep(.5,.15,abs(f.y))*min(1.,.09/wide);
+          col=mix(col,hairColour*.6,hairy*mix(.075,hairs*.8,1.-smoothstep(.0004,.0012,texel)));
+        }
+        #endif
         col=markedSkin(col,skinMarks(b,vDetail.y,texel));
         float beardStyle=look.y, mask=vDetail.z, mouth=b.y-${mouthY.toFixed(4)};
         // Beards stop below the cheekbones; the moustache sits on the upper lip.
@@ -442,6 +499,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         }
       }
       if(p>.5&&p<4.5)col*=clamp(1.+(relief.b/.75-1.)*.6,.6,1.08)*(1.-vDetail.w);
+      else if(p<.5)col*=1.+(relief.b*4.-3.)*vec3(.21,.36,.42);
       diffuseColor.rgb=col;
       float filth=motionState.w*(1.-smoothstep(-.87,-.20,b.y))*(1.-soft);
       vec2 kitUV=b.xy+b.z*vec2(.51,.29);
@@ -459,7 +517,20 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.118,.069,.032),filth*smoothstep(.34,1.12,mud));
     `,
         )
-        .replace("#include <opaque_fragment>", "outgoingLight+=vec3(glint*.53);\n#include <opaque_fragment>")
+        .replace(
+          "#include <opaque_fragment>",
+          `
+      #ifdef FOLDS
+      // Light travels a little way under skin, so the edge of a shadow glows red.
+      if(skin>.5){
+        float lit=lum(reflectedLight.directDiffuse);
+        lit/=lit+lum(reflectedLight.indirectDiffuse)+.0001;
+        outgoingLight+=reflectedLight.indirectDiffuse*vec3(.27,.05,.015)*smoothstep(.02,.20,lit)*(1.-smoothstep(.22,.58,lit));
+      }
+      #endif
+      outgoingLight+=vec3(glint*.53);
+      #include <opaque_fragment>`,
+        )
         .replace(
           "#include <normal_fragment_maps>",
           `
@@ -480,6 +551,15 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       }
       // A raised knit, and creases on sleeves and trousers that cover the
       // skin, are bump-mapped here. They fade out before they alias.
+      else if(limb.z>0.){
+        // The same on bare arms, legs and hands, measured round the limb and along it.
+        vec2 along=dFdx(limb.xy), up=dFdy(limb.xy);
+        if(limb.w<2.5){along.x-=floor(along.x+.5);up.x-=floor(up.x+.5);} // over the join at the back
+        vec3 a=cross(dpy,normal), c=cross(normal,dpx);
+        vec3 across=normalize(a*along.x+c*up.x+1e-12), down=normalize(a*along.y+c*up.y+1e-12);
+        vec2 slope=(relief.rg*2.-1.)*physique;
+        normal=normalize(normal+(across*slope.x+down*slope.y)*(gl_FrontFacing?1.:-1.));
+      }
       float zoom=1.-smoothstep(.007,.02,texel);
       if(cloth*zoom>.01&&(p>.5||max(tracksuit,longSleeves)>.5)){
         float knit=1.-smoothstep(.0010,.0030,texel);
@@ -512,7 +592,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           "#include <roughnessmap_fragment>",
           `
       #include <roughnessmap_fragment>
-      roughnessFactor=skin>.5?.60+noise*.09:boot>.5?.39:soft>.5?.80:p>4.5?.25:.88;
+      roughnessFactor=skin>.5?.55+noise*.09:boot>.5?.39:soft>.5?.80:p>4.5?.25:.88;
       roughnessFactor=clamp(roughnessFactor-wetness*(.13+.19*skin+.12*boot)+filth*.18,.2,.97);`,
         )
         .replace(
@@ -551,6 +631,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         dna.face_shape === "long" ? -0.008 : dna.face_shape === "round" ? 0.005 : 0,
         0.011 * profile.morphs.recess + (cut.style >= 0 ? 0.013 : 0),
       );
+      physique.value = T.MathUtils.clamp(1 + 0.35 * profile.morphs.muscle - 0.4 * profile.morphs.mass, 0.45, 1.5);
+      bodyHair.value = T.MathUtils.clamp((0.35 * (dna.beard_density ?? 50)) / 50 + 0.0065 * (profile.seed % 61), 0.05, 0.85);
       iris.set(EYES[profile.a.eye_colour?.toLowerCase().replace(" ", "_") ?? ""] ?? EYES.brown);
       hair.set(profile.hair);
       beard.set(profile.beard);
