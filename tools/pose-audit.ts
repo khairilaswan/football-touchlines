@@ -20,6 +20,7 @@ const art = {
   meta,
   ...parseAthlete(meta, await Bun.file(file).arrayBuffer()),
   features: new T.Texture(),
+  kit: new T.Texture(),
   skins: meta.skins.map(() => new T.Texture()),
 };
 const geometry = art.geometry(1, -1);

@@ -21,6 +21,8 @@ export interface AthleteMeta {
   skins: [number, number, number][];
   /** Mean brightness of each features atlas slot: eyes, brows, then hair styles. */
   features: number[];
+  /** Metres across the kit's shared picture. */
+  kit: number;
   /** Pelvis-relative mouth height, front of the face, nose height. */
   face: [number, number, number];
   height: number;
@@ -41,6 +43,8 @@ export interface AthleteArt {
   geometry(level: number, hair: number): T.BufferGeometry;
   geometries: Map<number, T.BufferGeometry>;
   features: T.Texture;
+  /** Creases, seams and padding of the kit: slopes in red and green, depth in blue. */
+  kit: T.Texture;
   skins: T.Texture[];
 }
 
@@ -114,13 +118,16 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
   return { geometry, geometries };
 }
 
-async function image(url: URL, signal: AbortSignal) {
+async function image(url: URL, signal: AbortSignal, colour = true) {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error("Missing athlete texture " + url.pathname);
-  const bitmap = await createImageBitmap(await response.blob(), { imageOrientation: "flipY" });
+  const bitmap = await createImageBitmap(await response.blob(), {
+    imageOrientation: "flipY",
+    colorSpaceConversion: colour ? "default" : "none",
+  });
   const texture = new T.Texture(bitmap as unknown as HTMLImageElement);
   texture.flipY = false;
-  texture.colorSpace = T.SRGBColorSpace;
+  texture.colorSpace = colour ? T.SRGBColorSpace : T.NoColorSpace;
   texture.anisotropy = 4;
   texture.needsUpdate = true;
   return texture;
@@ -147,10 +154,11 @@ export async function loadAthlete(signal: AbortSignal): Promise<AthleteArt> {
     new URL("./maps/athlete/skin4.webp", import.meta.url),
     new URL("./maps/athlete/skin5.webp", import.meta.url),
   ].slice(0, meta.skins.length);
-  const [features, ...skins] = await Promise.all(
-    [new URL("./maps/athlete/features.webp", import.meta.url), ...skinUrls].map((url) => image(url, signal)),
-  );
-  return { meta, features, skins, ...parseAthlete(meta, bin) };
+  const [kit, features, ...skins] = await Promise.all([
+    image(new URL("./maps/athlete/kit.webp", import.meta.url), signal, false),
+    ...[new URL("./maps/athlete/features.webp", import.meta.url), ...skinUrls].map((url) => image(url, signal)),
+  ]);
+  return { meta, features, kit, skins, ...parseAthlete(meta, bin) };
 }
 
 /** Which MakeHuman hair style a player wears (-1: none) and how much of

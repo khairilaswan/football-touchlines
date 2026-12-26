@@ -186,3 +186,114 @@ test("raised laces and studs follow both feet and only appear at the closest lev
     assert.equal(pieces.size, level === 0 ? 4 : 0);
   }
 });
+
+test("the kit is whole at every level and moves only with the limbs it covers", () => {
+  const { geometry } = parseAthlete(meta, bin);
+  const kit = [PART.shirt, PART.shorts, PART.socks, PART.boots];
+  // Forearms and hands hang beside the shorts, and must never pull at them.
+  const bones: Record<number, number[]> = {
+    [PART.shirt]: [0, 1, 2, 3, 6, 9, 12, 16, 17, 18, 19],
+    [PART.shorts]: [0, 1, 2, 3, 4, 9, 10],
+    [PART.socks]: [4, 5, 10, 11, 20, 21],
+    [PART.boots]: [5, 11, 20, 21],
+  };
+  for (let level = 0; level < meta.levels.length; level++) {
+    const g = geometry(level, -1);
+    const part = g.getAttribute("part");
+    const sides = new Set<string>();
+    for (const i of new Set(g.getIndex()!.array)) {
+      const p = part.getX(i);
+      if (!kit.includes(p)) continue;
+      const u = g.getAttribute("uv").getX(i);
+      const v = g.getAttribute("uv").getY(i);
+      assert.ok(u >= 0 && u <= 1 && v >= 0 && v <= 1, "the shared picture covers the kit");
+      for (let k = 0; k < 4; k++) {
+        if (g.getAttribute("skinWeight").getComponent(i, k) > 0) {
+          assert.ok(bones[p].includes(g.getAttribute("skinIndex").getComponent(i, k)), `part ${p} follows its own limbs`);
+        }
+      }
+      sides.add(p + (g.getAttribute("position").getX(i) > 0 ? " left" : " right"));
+    }
+    assert.equal(sides.size, 8, "both halves of all four garments at level " + level);
+  }
+});
+
+test("skin stays inside the sleeves, the shorts and the socks, whatever the build", () => {
+  const { geometry } = parseAthlete(meta, bin);
+  const g = geometry(0, -1);
+  const part = g.getAttribute("part");
+  const index = [...g.getIndex()!.array];
+  const names = meta.morphs.map((m) => m.name);
+  // Left limb: where its middle runs in the bind pose, and the heights the cloth covers.
+  const limbs = [
+    { kit: PART.shirt, x: 0.2, z: 0.012, from: 0.285, to: 0.33, bones: [12] },
+    { kit: PART.shorts, x: 0.11, z: 0, from: -0.3, to: -0.24, bones: [9] },
+    { kit: PART.socks, x: 0.12, z: -0.012, from: -0.53, to: -0.48, bones: [10] },
+  ];
+  for (const morph of [-1, names.indexOf("mass"), names.indexOf("muscle"), names.indexOf("shoulders")]) {
+    const at = (i: number) => {
+      const p = new T.Vector3().fromBufferAttribute(g.getAttribute("position"), i);
+      return morph < 0 ? p : p.add(new T.Vector3().fromBufferAttribute(g.morphAttributes.position[morph], i));
+    };
+    for (const limb of limbs) {
+      const cloth: T.Triangle[] = [];
+      for (let t = 0; t < index.length; t += 3) {
+        if (part.getX(index[t]) !== limb.kit) continue;
+        const [a, b, c] = [at(index[t]), at(index[t + 1]), at(index[t + 2])];
+        if (Math.max(a.y, b.y, c.y) > limb.from && Math.min(a.y, b.y, c.y) < limb.to && a.x > 0.02) cloth.push(new T.Triangle(a, b, c));
+      }
+      let checked = 0;
+      for (const i of new Set(index)) {
+        if (part.getX(i) !== PART.skin || !limb.bones.includes(g.getAttribute("skinIndex").getX(i))) continue;
+        const p = at(i);
+        if (p.x < 0 || p.y < limb.from || p.y > limb.to) continue;
+        const middle = new T.Vector3(limb.x, p.y, limb.z);
+        const ray = new T.Ray(middle, p.clone().sub(middle).normalize());
+        const hits = cloth.map((t) => ray.intersectTriangle(t.a, t.b, t.c, false, new T.Vector3())).filter((h) => h !== null);
+        if (!hits.length) continue;
+        const outside = middle.distanceTo(p) - Math.max(...hits.map((h) => middle.distanceTo(h)));
+        assert.ok(outside < 0.001, `part ${limb.kit}, morph ${morph}: skin ${(outside * 1000).toFixed(1)} mm outside`);
+        checked++;
+      }
+      assert.ok(checked > 8, `part ${limb.kit}: only ${checked} places checked`);
+    }
+  }
+});
+
+test("raised arms leave the crest, the kit maker and the name in shape", () => {
+  const g = parseAthlete(meta, bin).geometry(0, -1);
+  const position = g.getAttribute("position");
+  const rig = skeleton(meta.config);
+  const mesh = new T.SkinnedMesh(g, new T.MeshBasicMaterial());
+  mesh.add(rig.bones[0]);
+  mesh.bind(rig);
+  mesh.updateMatrixWorld(true);
+  const shirt = [...new Set(g.getIndex()!.array)].filter((i) => g.getAttribute("part").getX(i) === PART.shirt && g.getAttribute("detail").getY(i) < 0.5);
+  const near = (x: number, y: number, front: boolean) =>
+    shirt.filter((i) => Math.hypot(position.getX(i) - x, position.getY(i) - y) < 0.034 && position.getZ(i) > 0.02 === front);
+  const prints = [near(0.085, 0.365, true), near(-0.085, 0.365, true), near(0.08, 0.405, false), near(-0.08, 0.405, false)];
+  const place = (i: number) => mesh.getVertexPosition(i, new T.Vector3());
+  const rest = new Map(prints.flat().map((i) => [i, place(i)]));
+  for (const arm of [0.7, 1.5, 2.5]) {
+    rig.bones[6].rotation.z = -arm;
+    rig.bones[12].rotation.z = arm;
+    mesh.updateMatrixWorld(true);
+    for (const print of prints) {
+      assert.ok(print.length > 6);
+      for (const a of print) {
+        for (const b of print) {
+          const apart = rest.get(a)!.distanceTo(rest.get(b)!);
+          if (apart > 0.03) assert.ok(Math.abs(place(a).distanceTo(place(b)) / apart - 1) < 0.12, `arms at ${arm}`);
+        }
+      }
+    }
+  }
+});
+
+test("creases come from one shared picture that keeps every value", () => {
+  const picture = readFileSync(new URL("kit.webp", dir));
+  assert.equal(picture.toString("latin1", 12, 16), "VP8L", "lossless: slopes are numbers, not colours");
+  const size = picture.readUInt32LE(21);
+  assert.deepEqual([(size & 0x3fff) + 1, ((size >> 14) & 0x3fff) + 1], [1536, 1536]);
+  assert.ok(meta.kit > 1 && meta.kit < 2, "metres across");
+});
