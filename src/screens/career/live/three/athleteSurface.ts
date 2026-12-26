@@ -632,15 +632,20 @@ function paintPrints(canvas: HTMLCanvasElement, person: MatchPlayer | undefined,
   g.textBaseline = "alphabetic";
   g.font = "900 29px sans-serif";
   g.letterSpacing = "2px";
-  g.fillText(person.name.split(" ").pop()!.toUpperCase(), 128, (0.5 - 0.395) * m, 0.3 * m);
+  // Edged in the shirt's own colour, or a stripe in the print's colour would swallow it.
+  g.strokeStyle = outfit.shirt;
+  g.lineJoin = "round";
+  g.lineWidth = 7;
+  const name = person.name.split(" ").pop()!.toUpperCase();
+  g.strokeText(name, 128, (0.5 - 0.395) * m, 0.3 * m);
+  g.fillText(name, 128, (0.5 - 0.395) * m, 0.3 * m);
   g.letterSpacing = "0px";
   g.save();
   g.translate(128, (0.5 - 0.098) * m);
   g.scale(0.82, 1);
   g.font = "900 198px sans-serif";
   const max = 0.33 * m;
-  g.strokeStyle = outfit.shirt;
-  g.lineWidth = 6;
+  g.lineWidth = 14;
   g.strokeText(number, 0, 0, max);
   g.fillText(number, 0, 0, max);
   g.restore();
