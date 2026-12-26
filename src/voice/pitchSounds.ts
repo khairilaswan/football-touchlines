@@ -1,4 +1,4 @@
-import type { PitchSfx } from "./matchTakes";
+import type { PitchSfx, TakeRotation } from "./matchTakes";
 
 // Tone, flutter and envelope differ independently. The same whistle body
 // sounds for all the blasts of a call, with a longer falling final note.
@@ -8,53 +8,60 @@ const whistles = [
   { name: "Twin chamber", hz: 2985, beat: 216, trill: 42, dip: 68, short: 0.218, long: 0.73, gap: 0.196 },
   { name: "Breathy", hz: 2590, beat: 118, trill: 30, dip: 128, short: 0.245, long: 0.82, gap: 0.163 },
 ];
-const kicks = [
-  { name: "Inside foot", body: 149, low: 61, decay: 0.092, click: 1650, gain: 0.15 },
-  { name: "Laces", body: 173, low: 48, decay: 0.126, click: 2670, gain: 0.22 },
-  { name: "Drive", body: 126, low: 42, decay: 0.161, click: 1220, gain: 0.27 },
-  { name: "Brush", body: 162, low: 68, decay: 0.078, click: 3140, gain: 0.13 },
-];
-const posts = [
-  { name: "Post", partials: [526, 827, 1330], decay: 0.46 },
-  { name: "Crossbar", partials: [377, 675, 1048], decay: 0.61 },
-  { name: "Glancing blow", partials: [653, 1112, 1573], decay: 0.29 },
-];
-const nets = [
-  { name: "Side net", hz: 2110, beats: [0, 0.051, 0.12], decay: 0.123 },
-  { name: "Deep net", hz: 1130, beats: [0, 0.083, 0.156, 0.257], decay: 0.176 },
-  { name: "Roof", hz: 1680, beats: [0, 0.029, 0.091, 0.171], decay: 0.145 },
-];
-// A glove slap and a grass bounce have different attacks even at the same speed.
-function contact(name: string, body: number, click: number, decay: number, thud: number, noise: number) {
-  return { name, body, click, decay, thud, noise };
+// The contact bank is packed on a 320 ms grid. Metal, mesh and turf
+// sounds use two slots for their longer tails. Leave a gap at every cut.
+function take(name: string, slot: number, width = 1) {
+  return { name, offset: 0.32 * slot, length: 0.32 * width - 0.035 };
 }
-export const effects = {
-  sfx_kick: kicks, sfx_post: posts, sfx_net: nets, sfx_whistle: whistles,
-  sfx_header: [
-    contact("Forehead", 211, 910, 0.085, 0.16, 0.12),
-    contact("Glance", 236, 1300, 0.07, 0.13, 0.135),
-    contact("Firm header", 194, 820, 0.1, 0.19, 0.16),
-  ],
-  sfx_glove: [
-    contact("Palm", 174, 1800, 0.12, 0.17, 0.28),
-    contact("Latex slap", 201, 2690, 0.1, 0.14, 0.3),
-    contact("Cushion", 151, 1070, 0.16, 0.16, 0.21),
-  ],
-  sfx_bounce: [
-    contact("Grass", 128, 610, 0.125, 0.13, 0.084),
-    contact("Skid", 157, 940, 0.093, 0.11, 0.118),
-    contact("Hollow bounce", 139, 530, 0.155, 0.15, 0.09),
-  ],
-  sfx_tackle: [
-    contact("Studs", 103, 1870, 0.22, 0.135, 0.23),
-    contact("Turf", 118, 1250, 0.31, 0.1, 0.25),
-    contact("Slide", 91, 2180, 0.36, 0.13, 0.21),
-  ],
+function takes(name: string, start: number, count: number, width = 1) {
+  return Array.from({ length: count }, (_, i) => take(name + " " + (i + 1), start + width * i, width));
+}
+const strikes = {
+  touch: takes("Touch", 0, 7),
+  pass: takes("Pass", 7, 6),
+  drive: takes("Drive", 13, 6),
 };
+const posts = {
+  post: [take("Post 1", 34, 2), take("Post 2", 38, 2), take("Post 3", 42, 2)],
+  bar: [take("Crossbar 1", 36, 2), take("Crossbar 2", 40, 2), take("Crossbar 3", 44, 2)],
+};
+export const effects = {
+  sfx_kick: [...strikes.touch, ...strikes.pass, ...strikes.drive],
+  sfx_bounce: takes("Bounce", 19, 5),
+  sfx_glove: takes("Gloves", 24, 5),
+  sfx_header: takes("Header", 29, 5),
+  sfx_post: [...posts.post, ...posts.bar],
+  sfx_net: takes("Net", 46, 3, 2),
+  sfx_tackle: takes("Tackle", 52, 3, 2),
+  sfx_whistle: whistles,
+};
+
+/** Select the physical contact first, independently of distance and mix gain. */
+export function contactTake(kind: PitchSfx, impact: Impact, rotation: TakeRotation, previewIndex?: number) {
+  const all = effects[`sfx_${kind}`];
+  if (previewIndex !== undefined) return all[previewIndex];
+  const group = impact.strike ?? "pass";
+  if (kind === "kick") return strikes[group][rotation.next(group, strikes[group].length)];
+  if (kind === "post" && impact.surface) {
+    const pool = posts[impact.surface];
+    return pool[rotation.next("frame-" + impact.surface, pool.length)];
+  }
+  return all[rotation.next(kind, all.length)];
+}
+
+export function distanceMix(metres: number) {
+  // A compressed distance law keeps the far touchline audible. Limit travel
+  // time to one tracking frame, even when the match clock is accelerated.
+  const d = Math.max(0, metres - 8);
+  return { gain: 1 / (1 + d / 31), cutoff: 16000 / (1 + d / 20), delay: Math.min(0.095, d / 343) };
+}
+
 export interface Impact {
   gain?: number;
   pitch?: number;
   pan?: number;
+  distance?: number;
+  strike?: keyof typeof strikes;
   surface?: "post" | "bar";
 }
 export type WhistleCall = "restart" | "foul" | "offside" | "booking" | "penalty" | "half_time" | "full_time";
@@ -69,8 +76,7 @@ export function whistlePattern(call: WhistleCall, index: number) {
   }));
 }
 
-// Reuse a short noise buffer per audio context. Each strike starts at
-// a different point, so even a repeated take has a new transient.
+// Only the referee whistle still uses generated breath and tones.
 const noiseCache = new WeakMap<BaseAudioContext, AudioBuffer>();
 export class PitchSounds {
   readonly out: GainNode;
@@ -121,54 +127,33 @@ export class PitchSounds {
     src.connect(filter).connect(g).connect(dest);
     src.start(t, Math.random() * (1 - duration), duration);
   }
-  private ring(dest: AudioNode, t: number, from: number, to: number, amp: number, duration: number) {
-    const c = this.c,
-      o = c.createOscillator(),
-      g = c.createGain();
-    o.frequency.setValueAtTime(from, t);
-    o.frequency.exponentialRampToValueAtTime(to, t + duration * 0.59);
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(amp, t + 0.003);
-    g.gain.exponentialRampToValueAtTime(0.00001, t + duration);
-    o.connect(g).connect(dest);
-    o.start(t);
-    o.stop(t + duration);
-  }
-  impact(kind: PitchSfx, index: number, gain: number, pitch: number, pan: number) {
-    const t = this.c.currentTime;
+  /** A separate signal path per contact lets near and far sounds overlap. */
+  at({ distance, pan = 0 }: Impact): AudioNode {
+    if (distance === undefined && !pan) return this.out;
     const side = this.c.createStereoPanner();
     side.pan.value = pan;
     side.connect(this.out);
-    if (kind === "kick") {
-      const k = kicks[index];
-      this.ring(side, t, k.body * pitch, k.low * pitch, gain * k.gain, k.decay);
-      this.burst(t, k.click * pitch, gain * k.gain * 0.77, 0.046, 1.2, side);
-      this.burst(t + 0.005, 416 * pitch, gain * 0.086, k.decay, 1.55, side);
-    } else if (kind === "post") {
-      const p = posts[index];
-      this.burst(t, 1770 * pitch, gain * 0.22, 0.055, 1.2, side);
-      p.partials.forEach((hz, i) =>
-        this.ring(side, t, hz * pitch, hz * pitch * 0.996, (gain * 0.147) / (1 + i * 0.54), p.decay * (1 - i * 0.14)),
-      );
-    } else if (kind === "net") {
-      const n = nets[index];
-      n.beats.forEach((dt, i) => this.burst(t + dt, n.hz * pitch * (1 - i * 0.084), (gain * 0.23) / (1 + 0.43 * i), n.decay, 0.83, side));
-    } else {
-      const k = effects[`sfx_${kind}`][index];
-      this.ring(side, t, k.body * pitch, k.body * pitch * 0.54, gain * k.thud, Math.min(k.decay, 0.12));
-      this.burst(t, k.click * pitch, gain * k.noise, k.decay, 0.78, side);
-      if (kind === "glove") this.burst(t + 0.018, 780 * pitch, gain * 0.14, 0.086, 1.1, side);
-      if (kind === "tackle") this.burst(t + 0.054, 680 * pitch, gain * 0.18, k.decay, 0.55, side);
-    }
+    if (distance === undefined) return side;
+    const mix = distanceMix(distance);
+    const input = this.c.createGain(),
+      filter = this.c.createBiquadFilter(),
+      delay = this.c.createDelay(0.1);
+    input.gain.value = mix.gain;
+    filter.type = "lowpass";
+    filter.frequency.value = Math.min(this.c.sampleRate / 2, mix.cutoff);
+    filter.Q.value = -3;
+    delay.delayTime.value = mix.delay;
+    input.connect(filter).connect(delay).connect(side);
+    return input;
   }
-  whistle(call: WhistleCall, index: number, gain: number, pitch: number) {
+  whistle(call: WhistleCall, index: number, gain: number, pitch: number, dest: AudioNode) {
     const c = this.c,
       start = c.currentTime,
       w = whistles[index];
     for (const { delay, length } of whistlePattern(call, index)) {
       const t = start + delay,
         end = t + length;
-      this.burst(t, w.hz * pitch, 0.041 * gain, 0.086, 2);
+      this.burst(t, w.hz * pitch, 0.041 * gain, 0.086, 2, dest);
       const flutter = c.createOscillator(),
         depth = c.createGain();
       flutter.frequency.value = w.trill;
@@ -190,7 +175,7 @@ export class PitchSounds {
         g.gain.linearRampToValueAtTime(level * gain, t + 0.015);
         g.gain.linearRampToValueAtTime(level * gain * 0.87, end - 0.047);
         g.gain.exponentialRampToValueAtTime(0.00001, end);
-        o.connect(g).connect(this.out);
+        o.connect(g).connect(dest);
         o.start(t);
         o.stop(end);
       }

@@ -46,14 +46,48 @@ export interface StadiumSound {
   neutral?: boolean;
 }
 
+const clamp = (n: number) => Math.max(0, Math.min(1, n));
+function fade(n: number, from: number, to: number) {
+  const u = clamp((n - from) / (to - from));
+  return u * u * (3 - 2 * u);
+}
+
+/** Mix adjacent libraries at equal power. Only a populated section can
+ * sustain organised chants. Very small groups leave gaps between voices. */
+export function population(count: number) {
+  const small = fade(count, 25, 180);
+  const medium = fade(count, 600, 2200);
+  const large = fade(count, 5000, 15000);
+  const banks = {
+    sideline: count > 0 ? Math.sqrt(1 - small) : 0,
+    local: Math.sqrt(small - medium),
+    stand: Math.sqrt(medium - large),
+    stadium: Math.sqrt(large),
+  };
+  return {
+    banks,
+    gap: 4 * (1 - fade(count, 120, 950)),
+    interval: 1.65 - 0.65 * fade(count, 100, 3500) - 0.32 * fade(count, 18000, 80000),
+    density: fade(count, 20000, 80000),
+  };
+}
+
 export function supportLevels({ attendance, capacity, awayAttendance, neutral }: StadiumSound) {
-  const away = attendance && awayAttendance != null ? Math.max(0, Math.min(1, awayAttendance / attendance)) : neutral ? 0.5 : 0.08;
-  const fill = capacity && attendance != null ? Math.min(1, Math.max(0, attendance / capacity)) : 1;
-  // Compress the difference between small travelling blocks and the majority
-  // without inventing away fans when their allocation really is zero.
-  const crowd = attendance === 0 ? 0 : 0.48 + 0.52 * Math.sqrt(fill);
-  const levels: [number, number] = [Math.pow(1 - away, 0.27), Math.pow(away, 0.27)];
-  return { away, crowd, levels };
+  const seats = capacity != null && capacity > 0 && Number.isFinite(capacity) ? capacity : undefined;
+  // Old fixtures may have only capacity. Explicit zero is a closed ground.
+  const count = Math.max(0, Math.round(attendance != null && Number.isFinite(attendance) ? attendance : (seats ?? 25000) * 0.8));
+  const visitors = Math.round(
+    Math.max(
+      0,
+      Math.min(count, awayAttendance != null && Number.isFinite(awayAttendance) ? awayAttendance : count * (neutral ? 0.5 : 0.08)),
+    ),
+  );
+  const away = count ? visitors / count : 0;
+  const fill = seats ? clamp(count / seats) : 1;
+  const crowd = Math.min(1.34, (count / 20000) ** 0.32) * (0.76 + 0.24 * Math.sqrt(fill));
+  const levels: [number, number] = count ? [(1 - away) ** 0.32, away ** 0.32] : [0, 0];
+  const ends = [population(count - visitors), population(visitors)] as const;
+  return { away, crowd, levels, ends, ground: population(count) };
 }
 
 /** Frames are in decimetres, always in engine orientation. Free balls retain

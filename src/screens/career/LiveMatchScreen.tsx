@@ -998,7 +998,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     ended: fullTime,
     speed,
     lastFrame: engineDone ? frameCount - 1 : undefined,
-    pitchLength: start.pitch_length, stride: fl, periods,
+    pitchLength: start.pitch_length, pitchWidth: start.pitch_width, stride: fl, periods,
     stadium: {
       nations: start.visuals?.supporter_nations, capacity: start.visuals?.capacity,
       attendance: start.attendance, awayAttendance: start.away_attendance,

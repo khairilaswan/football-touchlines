@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SOUND_SLOTS } from "./matchSoundConfig";
+import { bankCut, responses } from "./crowdBanks";
+import { existsSync } from "node:fs";
 import { reactions, TakeRotation, type StemKey } from "./matchTakes";
-import { effects, whistlePattern } from "./pitchSounds";
+import { contactTake, distanceMix, effects, whistlePattern } from "./pitchSounds";
 
 test("every match sound has three or more distinct takes", () => {
   const all = { ...reactions, ...effects };
@@ -55,4 +57,64 @@ test("whistle cadences preserve the double and triple signals, with a held last 
       for (let j = 1; j < blasts.length; j++) assert.ok(blasts[j].delay > blasts[j - 1].delay + blasts[j - 1].length);
     }
   }
+});
+
+test("recorded takes stay in their own slots and rotate independently by contact type", () => {
+  const rotation = new TakeRotation();
+  const clips = [
+    effects.sfx_kick,
+    effects.sfx_glove,
+    effects.sfx_header,
+    effects.sfx_bounce,
+    effects.sfx_net,
+    effects.sfx_post,
+    effects.sfx_tackle,
+  ]
+    .flat()
+    .sort((a, b) => a.offset - b.offset);
+  assert.equal(clips.length, 46);
+  for (const [i, clip] of clips.entries()) {
+    assert.ok(clip.offset >= 0 && clip.offset + clip.length < (clips[i + 1]?.offset ?? 18.56));
+  }
+  for (const strike of ["pass", "drive", "touch"] as const) {
+    const picks = Array.from({ length: strike === "touch" ? 7 : 6 }, () => contactTake("kick", { strike }, rotation).name);
+    assert.equal(new Set(picks).size, picks.length);
+    assert.ok(picks.every((n) => n.toLowerCase().startsWith(strike)));
+  }
+  for (let i = 0; i < 50; i++) {
+    assert.ok(contactTake("post", {}, rotation));
+    assert.match(contactTake("post", { surface: "post" }, rotation).name, /^Post/);
+    assert.match(contactTake("post", { surface: "bar" }, rotation).name, /^Crossbar/);
+  }
+  assert.match(contactTake("post", { surface: "post" }, rotation).name, /^Post/);
+  assert.equal(contactTake("kick", {}, rotation, 18), effects.sfx_kick[18]);
+});
+
+test("all crowd cues have local reactions and never read the next cut", () => {
+  assert.deepEqual(
+    Object.keys(responses).sort(),
+    Object.keys(reactions)
+      .filter((id) => id !== "ambient")
+      .sort(),
+  );
+  for (const bank of ["sideline", "local", "stand"] as const) {
+    for (const ext of ["ogg", "mp3"]) assert.ok(existsSync(`public/audio/match/${bank}.${ext}`));
+    let end = bank === "sideline" ? 0 : 18;
+    for (const key of ["cheer", "gasp", "clap", "appeal"] as const) {
+      for (let i = 0; i < 2; i++) {
+        const { offset, length } = bankCut(bank, key, i);
+        assert.ok(offset >= end);
+        end = offset + length;
+      }
+    }
+    assert.ok(end < (bank === "sideline" ? 12 : 40));
+  }
+});
+
+test("far impacts are quieter, darker and later with bounded latency", () => {
+  const near = distanceMix(9);
+  const far = distanceMix(76);
+  assert.ok(near.gain > far.gain * 2.8);
+  assert.ok(near.cutoff > far.cutoff * 3);
+  assert.ok(near.delay < far.delay && distanceMix(200).delay < 0.1);
 });
