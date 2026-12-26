@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { api, money } from "../../api";
-import type { Approach, FilmMomentRef, MatchFilmView, ScreenContext, ScreenCue, SuggestedOffer, TalkKind, TalkView } from "../../types";
+import type { Approach, FilmMomentRef, MatchFilmView, ScreenContext, ScreenCue, SuggestedOffer, SuggestedTactic, TalkKind, TalkView } from "../../types";
 import type { Topic } from "../../agenda/types";
 import { agendaApi } from "../../agenda/api";
 import {
@@ -31,7 +31,13 @@ import { endChat, parkChat } from "../../talk/openChats";
 import "../../comms/comms.css";
 import "../../talk/room.css";
 import { PressHeadlines, PressRoom } from "../../talk/PressRoom";
-import { pressSuggestionsFor, resolveTurnSpeakerName, shouldShowSpeakerLabel } from "../../talk/chatHelpers";
+import {
+  describeSuggestedTactic,
+  humanizeSnakeTokens,
+  pressSuggestionsFor,
+  resolveTurnSpeakerName,
+  shouldShowSpeakerLabel,
+} from "../../talk/chatHelpers";
 import { categoryBadge, highlightsForPlayer, highlightToFilmRef, stripLeadingMinute } from "../../talk/filmHelpers";
 import type { Who } from "../../types";
 import { bargeInNow, speakTurns, stop as stopVoice, useVoice } from "../../voice/player";
@@ -130,7 +136,34 @@ export default function ChatDialog({
   const [filmView, setFilmView] = useState<MatchFilmView | null>(null);
   const [filmLoading, setFilmLoading] = useState(false);
   const [customMin, setCustomMin] = useState("");
+  const [appliedTactics, setAppliedTactics] = useState<Set<number>>(() => new Set());
+  const [applyingTactic, setApplyingTactic] = useState<number | null>(null);
   const initDraftApplied = useRef(false);
+
+  useEffect(() => {
+    setAppliedTactics(new Set());
+  }, [view?.id]);
+
+  const applyTacticCard = async (turnIdx: number, tactic: SuggestedTactic) => {
+    if (applyingTactic !== null || appliedTactics.has(turnIdx)) return;
+    setApplyingTactic(turnIdx);
+    setError(null);
+    try {
+      const res = nav?.applySuggestedTactic
+        ? await nav.applySuggestedTactic(view?.id ?? null, tactic)
+        : await api.talkApplyTactic(view?.id ?? null, tactic);
+      if (res.view) {
+        setView(res.view);
+      }
+      setAppliedTactics((prev) => new Set(prev).add(turnIdx));
+      setChanged(true);
+      onLiveChange?.();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setApplyingTactic(null);
+    }
+  };
   const [screenMode, setScreenMode] = useState<ScreenMode>(() => {
     try {
       const saved = localStorage.getItem("fsw.chat.screenMode");
@@ -726,6 +759,7 @@ export default function ChatDialog({
     if (!view) return [];
     return view.turns.map((t): Who | null => {
       if (t.user) return { kind: "user" };
+      if (t.speaker_who) return t.speaker_who;
       if (!t.speaker) return press && t.tone === "room" ? null : view.with;
       const plain = t.speaker.split(" · ")[0].trim();
       const reporter = view.presser?.reporters.find((r) => r.name === plain);
@@ -1111,7 +1145,9 @@ export default function ChatDialog({
               if (t.tone === "room" && !t.speaker) {
                 return (
                   <div key={i} className="turn stage">
-                    <MentionText text={t.text} preferred={preferredNames} />
+                    <span className="stage-text">
+                      <MentionText text={t.text} preferred={preferredNames} />
+                    </span>
                     {t.show && nav?.presentFromChat && (
                       <button
                         type="button"
@@ -1133,7 +1169,16 @@ export default function ChatDialog({
               const speakerCtx = { withName: view.with_name, userName: view.user_name };
               const speakerDisplay = resolveTurnSpeakerName(t, speakerCtx);
               const showSpeaker = shouldShowSpeakerLabel(view.turns, i, speakerCtx);
-              const faceName = t.user ? (view.user_name?.trim() || "You") : (t.speaker?.split(" · ")[0] ?? (speakers[i] ? view.with_name : "The room"));
+              const spkWho = t.speaker_who;
+              const matchedMember =
+                spkWho && spkWho.kind !== "user"
+                  ? view.room?.members.find((m) => m.who.kind !== "user" && m.who.kind === spkWho.kind && m.who.id === spkWho.id)
+                  : undefined;
+              const faceName = t.user
+                ? (view.user_name?.trim() || "You")
+                : (t.speaker?.split(" · ")[0] ?? matchedMember?.name ?? (speakers[i] ? view.with_name : "The room"));
+              const tacticApplied = appliedTactics.has(i);
+              const tacticBusy = applyingTactic === i;
               return (
               <div key={i} className={`turn with-face ${t.user ? "me" : "them"} ${t.tone === "aside" || t.tone === "room" ? "aside" : ""} ${playing.conv === view.id && playing.turn === i ? "speaking-now" : ""}`}>
                 <ChatFace who={speakers[i] ?? null} name={faceName} size={t.tone === "aside" ? 28 : 34} reaction={ringFor(t, speakers[i] ?? null)} />
@@ -1203,7 +1248,25 @@ export default function ChatDialog({
                     <span className="turn-show-cta">Load into Offer Form →</span>
                   </button>
                 )}
-                {t.note && <div className="turn-note"><MentionText text={t.note} preferred={preferredNames} /></div>}
+                {t.suggested_tactic && (
+                  <button
+                    type="button"
+                    className={`turn-show-card turn-tactic-card ${tacticApplied ? "applied" : ""}`}
+                    disabled={tacticApplied || tacticBusy}
+                    onClick={() => void applyTacticCard(i, t.suggested_tactic!)}
+                    title="Apply this tactical change directly to your active club tactic"
+                  >
+                    <span className="turn-show-icon" aria-hidden="true">♟</span>
+                    <span className="turn-show-body">
+                      <strong>{t.suggested_tactic.label ?? "Suggested tactical change"}</strong>
+                      <span className="small muted">{describeSuggestedTactic(t.suggested_tactic)}</span>
+                    </span>
+                    <span className="turn-show-cta">
+                      {tacticApplied ? "Applied ✓" : tacticBusy ? "Applying…" : "Apply tactic →"}
+                    </span>
+                  </button>
+                )}
+                {t.note && <div className="turn-note"><MentionText text={humanizeSnakeTokens(t.note)} preferred={preferredNames} /></div>}
                 {t.deltas && t.deltas.length > 0 && (
                   <div className="turn-deltas" aria-label="Reaction changes">
                     {t.deltas.map(([label, val], di) => {
@@ -1640,7 +1703,7 @@ export default function ChatDialog({
                     <ul className="plain standing-list">
                       {view.standing.promises.map((p, idx) => (
                         <li key={idx} className="small">
-                          <span>{p.text}</span>
+                          <span>{humanizeSnakeTokens(p.text)}</span>
                           {p.due_label && <span className={`tag ${p.overdue ? "bad" : ""}`}>{p.due_label}</span>}
                         </li>
                       ))}
@@ -1665,7 +1728,7 @@ export default function ChatDialog({
                     <ul className="plain memories-list">
                       {view.standing.memories.map((mem, idx) => (
                         <li key={idx} className="small muted">
-                          {mem}
+                          {humanizeSnakeTokens(mem)}
                         </li>
                       ))}
                     </ul>
@@ -1702,7 +1765,7 @@ export default function ChatDialog({
               </p>
               {notes.map((n, i) => (
                 <p key={i} className={`small ${n.kind === "warning" ? "warn-text" : "muted"}`}>
-                  <MentionText text={n.text} preferred={preferredNames} />
+                  <MentionText text={humanizeSnakeTokens(n.text)} preferred={preferredNames} />
                 </p>
               ))}
             </section>
@@ -1712,7 +1775,7 @@ export default function ChatDialog({
               <ul className="commit-list">
                 {promises.map((p, i) => (
                   <li key={i} className={p.kind}>
-                    <span className="tag">{p.kind === "promise" ? "Promise" : "Done"}</span> <MentionText text={p.text} preferred={preferredNames} />
+                    <span className="tag">{p.kind === "promise" ? "Promise" : "Done"}</span> <MentionText text={humanizeSnakeTokens(p.text)} preferred={preferredNames} />
                   </li>
                 ))}
               </ul>

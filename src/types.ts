@@ -1996,6 +1996,15 @@ export interface SuggestedOffer {
   label?: string | null;
 }
 
+export interface SuggestedTactic {
+  formation?: string | null;
+  style?: string | null;
+  mentality?: number | null;
+  pressing?: number | null;
+  line_height?: number | null;
+  label?: string | null;
+}
+
 export interface FilmMomentRef {
   fixture_id?: number | null;
   minute: number;
@@ -2085,8 +2094,10 @@ export interface Turn {
   tone: string | null;
   by_ai: boolean;
   note: string | null;
-  /** Who said it, in a meeting with several people. */
+  /** Who said it, in a meeting with several people (and stamped on 1-on-1 NPC turns). */
   speaker: string | null;
+  /** Immutable speaker identity so room target switches never mutate earlier avatars/labels. */
+  speaker_who?: Who | null;
   /** Who the manager was addressing in a multi-person room (shown on user bubble). */
   addressed_to?: string | null;
   /** How they took it, -2 (angry) to 2 (delighted), for the mood ring. */
@@ -2101,6 +2112,8 @@ export interface Turn {
   show?: ScreenCue | null;
   /** Optional transfer or loan offer proposed in chat (clickable "Load into Offer Form"). */
   suggested_offer?: SuggestedOffer | null;
+  /** Optional tactical tweak proposed by own-club staff (clickable "Apply tactic"). */
+  suggested_tactic?: SuggestedTactic | null;
 }
 
 /** Someone in a meeting. */

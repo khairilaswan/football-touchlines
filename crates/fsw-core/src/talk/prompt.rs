@@ -224,8 +224,41 @@ fn with_article(s: &str) -> String {
     format!("{} {s}", if vowel { "an" } else { "a" })
 }
 
+/// Behavioural pushback cues matching the player tells surfaced in the UI
+/// (`quick::build_standing`), so small local LLMs do not fold meekly against
+/// strong negative traits (e.g. casual streak / self-interested).
+fn trait_behavior_cues(world: &World, who: Who) -> String {
+    let Who::Player(id) = who else { return String::new() };
+    let Some(p) = world.player(id) else { return String::new() };
+    let h = &p.hidden.personality;
+    let mut cues: Vec<&'static str> = Vec::new();
+    if h.professionalism <= 32 {
+        cues.push("You have a casual streak and hate heavy lectures or rigid micromanagement: if lectured sternly, bristle, push back, or get defensive — do NOT fold meekly with 'Understood, sir', and lower morale/patience.");
+    }
+    if h.loyalty <= 32 {
+        cues.push("You are self-interested: team-first speeches leave you cold, and you put your own game first.");
+    }
+    if h.temperament <= 35 {
+        cues.push("You have a fiery temperament: blunt criticism stings and makes you answer back sharply.");
+    }
+    if h.controversy >= 68 {
+        cues.push("You are outspoken and say what you really think rather than placating authority.");
+    }
+    if cues.is_empty() {
+        String::new()
+    } else {
+        format!(" Character stance: {}", cues.join(" "))
+    }
+}
+
 /// About 100 tokens describing who is speaking.
 pub fn persona(world: &World, career: &Career, who: Who) -> String {
+    persona_for_conv(world, career, who, &[])
+}
+
+/// Like [`persona`], suppressing quoted verbal catchphrases once the speaker
+/// has already used them in earlier lines of the same conversation.
+pub fn persona_for_conv(world: &World, career: &Career, who: Who, earlier_lines: &[&str]) -> String {
     let Some((n, age, nation)) = person_line(world, who) else { return "You are a member of the football club.".into() };
     let mut s = format!("You are {n} ({age}, from {nation}), {}.", with_article(&role_text(world, career, who)));
     let traits = trait_words(world, who);
@@ -243,7 +276,11 @@ pub fn persona(world: &World, career: &Career, who: Who) -> String {
     };
     s.push_str(&format!(" You speak {style}."));
     s.push(' ');
-    s.push_str(&super::voice::line(&super::voice::of(world, career, who)));
+    s.push_str(&super::voice::line_for_conv(&super::voice::of(world, career, who), earlier_lines));
+    let stance = trait_behavior_cues(world, who);
+    if !stance.is_empty() {
+        s.push_str(&stance);
+    }
     if let Who::Player(i) = who {
         if club_of(world, career, who) == Some(career.club_id) {
             s.push_str(&format!(" Right now you are {}.", super::events::mood_word(career.talk.mood(i))));
@@ -596,7 +633,7 @@ pub fn ranked_facts(world: &World, career: &Career, who: Who, people: &[Who], cl
 /// What everyone at the club knows without being told: the club and its
 /// ground, the next match and the squad. Own-club people get these in every
 /// talk, so they never have to guess (or make it up).
-fn club_lines(world: &World, career: &Career, who: Who, focus: super::role_brief::BriefFocus) -> Vec<String> {
+fn club_lines(world: &World, career: &Career, who: Who, focus: super::role_brief::BriefFocus, include_roster: bool) -> Vec<String> {
     let club_id = career.club_id;
     let member = super::facts::in_group(world, career, who, super::facts::Group::Dressing(club_id))
         || super::facts::in_group(world, career, who, super::facts::Group::Board(club_id));
@@ -615,13 +652,22 @@ fn club_lines(world: &World, career: &Career, who: Who, focus: super::role_brief
         .map(|p| format!(" Club captain: {}.", p.person.full_name()))
         .unwrap_or_default();
     out.push(format!("- Club: {}, founded {} in {}.{ground}{owner_part}{captain_part}", club.name, club.founded, club.town));
-    if focus.tactics || focus.recruitment || focus.morale || focus.match_talk {
-        let mut squad: Vec<(u8, String)> =
-            world.squad(club_id).filter(|p| who != Who::Player(p.id)).map(|p| (p.ability, p.person.full_name())).collect();
+    if include_roster || focus.tactics || focus.recruitment || focus.morale || focus.match_talk || focus.medical {
+        let mut squad: Vec<(u8, String)> = world
+            .squad(club_id)
+            .map(|p| {
+                let init = p.person.first_name.chars().next().map(|c| format!("{c}. ")).unwrap_or_default();
+                (p.ability, format!("{init}{} ({:?})", p.person.last_name, p.position))
+            })
+            .collect();
         squad.sort_by(|a, b| b.0.cmp(&a.0));
         if !squad.is_empty() {
-            let names: Vec<String> = squad.into_iter().take(8).map(|(_, n)| n).collect();
-            out.push(format!("- Best players here: {}.", names.join(", ")));
+            let count = squad.len();
+            let names: Vec<String> = squad.into_iter().take(28).map(|(_, n)| n).collect();
+            out.push(format!(
+                "- Best players here / Full squad roster ({count} players — ONLY players at the club; anyone not listed here is NOT in the squad): {}.",
+                names.join(", ")
+            ));
         }
     }
     // Recent squad KickFeed posts — only when social media or dressing-room morale is relevant.
@@ -750,15 +796,33 @@ fn memories(career: &Career, conv: &Conversation, people: &[Who]) -> String {
     out
 }
 
-/// The openings of the speaker's earlier lines in this talk that fall
-/// outside the recent history, so the model does not say them again.
-fn said_before(conv: &Conversation) -> String {
-    let theirs: Vec<&str> = conv.turns.iter().rev().skip(4).filter(|t| !t.user && t.by_ai).map(|t| t.text.as_str()).take(4).collect();
+/// Recent openings used by this speaker in this talk, so local models vary their
+/// sentence starters and never repeat back-to-back openings ("To be fair,", "That's a...").
+fn said_before(conv: &Conversation, speaker_name: &str) -> String {
+    let theirs: Vec<&str> = conv
+        .turns
+        .iter()
+        .rev()
+        .filter(|t| {
+            !t.user
+                && t.by_ai
+                && t.tone.as_deref() != Some("room")
+                && t.speaker.as_deref().is_none_or(|sp| sp == speaker_name)
+        })
+        .map(|t| t.text.as_str())
+        .take(4)
+        .collect();
     if theirs.is_empty() {
         return String::new();
     }
-    let openings: Vec<String> = theirs.iter().map(|t| format!("\"{}\"", cut(t, 48))).collect();
-    format!("You already said (do not reuse): {}", openings.join(" "))
+    let openings: Vec<String> = theirs
+        .iter()
+        .map(|t| {
+            let words: Vec<&str> = t.split_whitespace().take(4).collect();
+            format!("\"{}\"", words.join(" "))
+        })
+        .collect();
+    format!("Do NOT reuse these earlier openings: {}", openings.join(", "))
 }
 
 fn base_rules(first_name: &str) -> String {
@@ -766,8 +830,8 @@ fn base_rules(first_name: &str) -> String {
     format!(
         "Reply as {first_name} in one to three short sentences of British English. Be a real person, never an assistant: show feeling and opinions, \
          react to exactly what was just said, and use your natural football voice. Match the manager's register: if they only say hello or ask how you are, reply naturally without reciting unsolicited transfer targets, loan lists, contracts, fitness sheets, or tactical briefs. Keep personal hobbies subtle—never shoehorn gaming or unrelated hobby metaphors into tactical or training briefings. \
-         Never repeat a sentence, opening or idea you have already used in this chat; start each reply differently, and avoid filler phrases like 'Honestly' or 'to be honest'. \
-         Use only the facts above and do not invent fees, wages, injuries, body-part diagnoses, recall dates, transfer bids, club plans, people, or tasks you supposedly just finished. If the manager questions or challenges something you said, clarify honestly rather than doubling down or inventing an excuse. {ground}\
+         Never repeat a sentence, opening or idea you have already used in this chat; start each reply differently, and avoid filler phrases like 'Honestly', 'to be honest', or repeated 'To be fair,'. \
+         Use only the facts above and do not invent fees, wages, injuries, body-part diagnoses, recall dates, transfer bids, club plans, people, or tasks you supposedly just finished. Never confirm, evaluate, or invent positions or match performances for any player name not present in the squad roster or match facts above — if asked about an unfamiliar player, say plainly they are not in the squad. If the manager questions or challenges something you said, clarify honestly rather than doubling down or inventing an excuse. {ground}\
          {}Facts marked [keep] stay secret. If offered a pay rise or new contract, react naturally as a real person (pleased, keen, cautious, or negotiating based on your character and happiness — do not unrealistically refuse a raise unless you truly want to leave or distrust them) and ask for formal terms on the table; do not invent exact £ figures yourself. ",
         if ground.is_empty() { "" } else { " " }
     )
@@ -775,7 +839,7 @@ fn base_rules(first_name: &str) -> String {
 
 fn rules(first_name: &str, intents: &str) -> String {
     format!(
-        "{}Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm|warm|annoyed|angry|evasive|excited\", \"pace\": \"slow|normal|fast\", \"intent\": null}}. {intents}",
+        "{}Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm|warm|annoyed|angry|evasive|excited\", \"pace\": \"slow|normal|fast\", \"intent\": null}} (use \"annoyed\" for blunt or sarcastic pushback; use \"evasive\" ONLY when dodging a question). {intents}",
         base_rules(first_name)
     )
 }
@@ -976,7 +1040,7 @@ pub(crate) fn situation_focused(world: &World, career: &Career, who: Who, focus:
                             fam,
                         ));
                         out.push(format!(
-                            "Coaching discipline: work within {} by default (player picks, roles, team/opposition instructions); only suggest changing formation if asked, hit by injuries, or stuck in a poor run.",
+                            "Coaching discipline: work within {} by default (player picks, roles, team/opposition instructions); only suggest changing formation if asked, hit by injuries, or stuck in a poor run. You CANNOT silently edit the club's formation or tactics yourself — if asked for a tactical switch, populate changes.suggest_tactic so the manager can apply it with one click, and never claim you already switched the formation or press yourself.",
                             t.formation
                         ));
                         let opp_heading = |f: &crate::career::Fixture| -> (&'static str, String) {
@@ -1147,7 +1211,14 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
         .filter(|l| !(scene_has_match && (l.starts_with("- MATCHDAY TODAY") || l.starts_with("- MATCH ALREADY PLAYED TODAY") || l.starts_with("- NEXT MATCH ("))))
         .cloned()
         .collect();
-    for line in club_lines(world, career, who, brief_focus) {
+    let trimmed_u = user_text.trim().to_lowercase();
+    let is_greeting = trimmed_u.is_empty()
+        || matches!(
+            trimmed_u.trim_end_matches(|c: char| !c.is_alphanumeric()),
+            "hi" | "hello" | "hey" | "morning" | "good morning" | "afternoon" | "good afternoon" | "evening" | "how are you" | "how are things" | "alright" | "you alright" | "hi sir"
+        );
+    let include_roster = !is_greeting || extra.contains("Fact check:") || extra.contains("Mentioned:");
+    for line in club_lines(world, career, who, brief_focus, include_roster) {
         if !fact_lines.iter().any(|existing| existing == &line) {
             fact_lines.push(line);
         }
@@ -1174,7 +1245,17 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
                 format!("- [{}] {}{truth}{mark}", f.id, cut(&f.text, 150))
             }),
     );
-    let mut persona = persona(world, career, who);
+    let earlier_npc_lines: Vec<&str> = conv
+        .turns
+        .iter()
+        .filter(|t| {
+            !t.user
+                && t.tone.as_deref() != Some("room")
+                && t.speaker.as_deref().is_none_or(|sp| sp == conv.with_name)
+        })
+        .map(|t| t.text.as_str())
+        .collect();
+    let mut persona = persona_for_conv(world, career, who, &earlier_npc_lines);
     persona.push('\n');
     persona.push_str(&brief.affiliation);
     persona.push('\n');
@@ -1188,9 +1269,14 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
     }
     let mut summary = summary(career, who);
     let mut memories = memories(career, conv, &people);
-    let mut said = said_before(conv);
+    let mut said = said_before(conv, &conv.with_name);
+    let has_film = extra.contains("[Match Moment Facts") || extra.contains("COACH'S TAPE") || extra.contains("MATCH FILM") || extra.contains("coaching_imprint");
     let rules = if led {
-        format!("{}{}", base_rules(&first), super::verdict::instructions_for(world, career, conv, &shareable, user_text))
+        format!(
+            "{}{}",
+            base_rules(&first),
+            super::verdict::instructions_for_context(world, career, conv, &shareable, user_text, has_film)
+        )
     } else {
         rules(&first, &intents_text(conv, &shareable))
     };

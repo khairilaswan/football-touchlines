@@ -1,5 +1,30 @@
-import type { Presser, SuggestedReply, Who } from "../types";
+import type { Presser, SuggestedReply, SuggestedTactic, Who } from "../types";
 import type { FaceAttire } from "../components/Face";
+
+/**
+ * Replaces leaked internal snake_case keys (e.g. "track_back", "Track_back",
+ * "playing_time", "pass_to:Leo") with human-readable labels for UI display.
+ */
+export function humanizeSnakeTokens(text: string): string {
+  if (!text || !text.includes("_")) return text;
+  return text.replace(/\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b/g, (tok) =>
+    tok
+      .split("_")
+      .filter(Boolean)
+      .join(" "),
+  );
+}
+
+/** Summarizes a staff-suggested tactical tweak for clickable chat cards. */
+export function describeSuggestedTactic(t: SuggestedTactic): string {
+  const bits: string[] = [];
+  if (t.formation) bits.push(t.formation);
+  if (t.style) bits.push(t.style);
+  if (typeof t.pressing === "number") bits.push(`Pressing ${t.pressing}`);
+  if (typeof t.mentality === "number") bits.push(`Mentality ${t.mentality}`);
+  if (typeof t.line_height === "number") bits.push(`Line ${t.line_height}`);
+  return bits.join(" · ") || "Tactical adjustment";
+}
 
 /**
  * Compute the visible label and accessible name for a user avatar chip.

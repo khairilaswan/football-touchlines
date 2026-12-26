@@ -1177,9 +1177,9 @@ pub fn opening(p: &Presser) -> Vec<Turn> {
             _ => "Eight",
         }
     );
-    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
+    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, speaker_who: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None, suggested_tactic: None });
     if let (Some(q), Some(r)) = (&p.current, p.asker()) {
-        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: q.quote.clone(), show: None, suggested_offer: None });
+        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), speaker_who: Some(Who::Journalist(r.id)), pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: q.quote.clone(), show: None, suggested_offer: None, suggested_tactic: None });
     }
     out
 }
@@ -2124,6 +2124,7 @@ pub fn apply(
             by_ai: false,
             note: merged_note.clone(),
             speaker: None,
+            speaker_who: None,
             pace: None,
             mood: None,
             deltas: Vec::new(),
@@ -2131,6 +2132,7 @@ pub fn apply(
             quote: None,
             show: None,
             suggested_offer: None,
+            suggested_tactic: None,
         });
         // When the same reporter immediately pushes with a follow-up, merge
         // into one punchy follow-up turn instead of double-posting two bubbles.
@@ -2142,6 +2144,7 @@ pub fn apply(
                 by_ai,
                 note: None,
                 speaker: Some(speaker(&r)),
+                speaker_who: Some(Who::Journalist(r.id)),
                 pace: None,
                 mood: None,
                 deltas: Vec::new(),
@@ -2149,10 +2152,11 @@ pub fn apply(
                 quote: None,
                 show: None,
                 suggested_offer: None,
+                suggested_tactic: None,
             });
         }
         if let Some(room) = &ans.room {
-            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
+            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, speaker_who: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None, suggested_tactic: None });
         }
         // Journalist cross-talk: on heated/bold/blaming answers, another reporter chimes in (C1.21).
         let fiery = matches!(a, Approach::BlamePlayers | Approach::MindGames | Approach::Confident) || ans.caught.is_some();
@@ -2183,6 +2187,7 @@ pub fn apply(
                     by_ai: false,
                     note: None,
                     speaker: Some(speaker(orep)),
+                    speaker_who: Some(Who::Journalist(orep.id)),
                     pace: None,
                     mood: None,
                     deltas: Vec::new(),
@@ -2190,6 +2195,7 @@ pub fn apply(
                     quote: None,
                     show: None,
                     suggested_offer: None,
+                    suggested_tactic: None,
                 });
             }
         }
@@ -2255,6 +2261,7 @@ pub fn apply(
                     by_ai: false,
                     note: None,
                     speaker: Some("Press officer".into()),
+                    speaker_who: None,
                     pace: None,
                     mood: None,
                     deltas: Vec::new(),
@@ -2262,6 +2269,7 @@ pub fn apply(
                     quote: None,
                     show: None,
                     suggested_offer: None,
+                    suggested_tactic: None,
                 });
             }
             c.turns.push(Turn {
@@ -2271,6 +2279,7 @@ pub fn apply(
                 by_ai: has_ai_q,
                 note: None,
                 speaker: Some(speaker(&nr)),
+                speaker_who: Some(Who::Journalist(nr.id)),
                 pace: None,
                 mood: None,
                 deltas: Vec::new(),
@@ -2278,6 +2287,7 @@ pub fn apply(
                 quote: nq.quote.clone(),
                 show: None,
                 suggested_offer: None,
+                suggested_tactic: None,
             });
             c.with = Who::Journalist(nr.id);
             c.with_name = nr.name.clone();
@@ -2301,6 +2311,7 @@ pub fn apply(
             by_ai: false,
             note: None,
             speaker: Some("Press officer".into()),
+            speaker_who: None,
             pace: None,
             mood: None,
             deltas: Vec::new(),
@@ -2308,6 +2319,7 @@ pub fn apply(
             quote: None,
             show: None,
             suggested_offer: None,
+            suggested_tactic: None,
         });
         return chat::finish(world, career, conv_id);
     }
@@ -2398,6 +2410,7 @@ pub fn pick_reporter(world: &World, career: &mut Career, conv_id: u32, reporter_
                 by_ai: false,
                 note: None,
                 speaker: None,
+                speaker_who: None,
                 pace: None,
                 mood: None,
                 deltas: Vec::new(),
@@ -2405,6 +2418,7 @@ pub fn pick_reporter(world: &World, career: &mut Career, conv_id: u32, reporter_
                 quote: None,
                 show: None,
                 suggested_offer: None,
+                suggested_tactic: None,
             });
         }
     }
@@ -2415,6 +2429,7 @@ pub fn pick_reporter(world: &World, career: &mut Career, conv_id: u32, reporter_
         by_ai: false,
         note: None,
         speaker: Some(speaker(&nr)),
+        speaker_who: Some(Who::Journalist(nr.id)),
         pace: None,
         mood: None,
         deltas: Vec::new(),
@@ -2422,6 +2437,7 @@ pub fn pick_reporter(world: &World, career: &mut Career, conv_id: u32, reporter_
         quote: nq.quote,
         show: None,
         suggested_offer: None,
+        suggested_tactic: None,
     });
     c.with = Who::Journalist(nr.id);
     c.with_name = nr.name.clone();

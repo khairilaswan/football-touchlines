@@ -120,6 +120,10 @@ pub struct Mem {
     /// Times it happened again since.
     #[serde(default, skip_serializing_if = "zero")]
     pub n: u8,
+    /// Optional deduplication/origin key (e.g. "conv:42") so follow-up AI summaries
+    /// replace the placeholder memory in-place instead of stacking duplicates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src: Option<String>,
 }
 
 impl Mem {
@@ -144,7 +148,7 @@ impl Mem {
     pub fn line(&self) -> String {
         let feel = feeling(self.e);
         let again = if self.n > 0 { format!(" x{}", self.n + 1) } else { String::new() };
-        let body = clean_dangling_tail(&self.t);
+        let body = clean_dangling_tail(&humanize_snake_tokens(&self.t));
         if self.k == Kind::Summary {
             return body;
         }
@@ -154,6 +158,35 @@ impl Mem {
             format!("{} {body}{again} ({feel})", day_text(self.d))
         }
     }
+}
+
+/// Replaces stray internal snake_case identifiers (e.g. `track_back`, `shoot_less`)
+/// in saved memories or commitments with human-readable words.
+pub fn humanize_snake_tokens(s: &str) -> String {
+    if !s.contains('_') {
+        return s.to_string();
+    }
+    s.split(' ')
+        .map(|tok| {
+            let trimmed = tok.trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            match trimmed.to_lowercase().as_str() {
+                "track_back" => tok.replace(trimmed, "track back defensively"),
+                "shoot_less" => tok.replace(trimmed, "be more selective with shots"),
+                "playing_time" => tok.replace(trimmed, "more playing time"),
+                "new_contract" => tok.replace(trimmed, "a new contract"),
+                "no_sale" => tok.replace(trimmed, "not to sell"),
+                "make_bid" => tok.replace(trimmed, "submit a transfer bid"),
+                "set_pieces" => tok.replace(trimmed, "set pieces"),
+                "light_technical" => tok.replace(trimmed, "light technical work"),
+                "rest_tired" => tok.replace(trimmed, "rest fatigued players"),
+                _ if trimmed.contains('_') && trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => {
+                    tok.replace(trimmed, &trimmed.replace('_', " "))
+                }
+                _ => tok.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A word for how a memory felt.
@@ -252,31 +285,64 @@ fn tidy(text: &str) -> String {
     }
 }
 
-/// Adds a memory. The same kind of thing with the same people within a week
-/// strengthens the old line instead of adding another. When the list is
-/// full, the weakest line is forgotten.
+fn norm_mem_text(s: &str) -> String {
+    tidy(s).to_lowercase()
+}
+
+/// Adds a memory. Identical memories within a week strengthen the existing line
+/// instead of adding another; memories sharing a `src` key (such as a single
+/// conversation id) replace the existing entry in-place without inflating `n`.
 pub fn remember(career: &mut Career, who: Who, kind: Kind, with: &[Who], text: &str, e: i8, i: u8) {
+    remember_with_source(career, who, kind, with, text, e, i, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn remember_with_source(career: &mut Career, who: Who, kind: Kind, with: &[Who], text: &str, e: i8, i: u8, src: Option<String>) {
     if who == Who::User {
         return;
     }
-    crate::career::pds::on_memory(career, who, kind, with, text, e);
     let today = career.date;
-    let list = career.talk.memory.minds.entry(who.key()).or_default();
     let mut w: Vec<Who> = with.iter().copied().filter(|x| *x != who).collect();
     w.dedup();
-    let head = |t: &str| t.split_whitespace().next().unwrap_or("").to_lowercase();
-    let first_word = head(text);
-    if let Some(m) = list.iter_mut().rev().find(|m| m.k == kind && m.w == w && m.d.days_until(today) <= 7 && kind != Kind::Summary && head(&m.t) == first_word)
+    let tidied = tidy(text);
+
+    // 1. Same origin key (e.g. AI summary upgrading the placeholder memory for `conv:42`):
+    //    update in-place without incrementing `n` or triggering duplicate PDS reactions.
+    if let Some(ref key) = src {
+        let list = career.talk.memory.minds.entry(who.key()).or_default();
+        if let Some(m) = list.iter_mut().rev().find(|m| m.src.as_deref() == Some(key.as_str())) {
+            m.d = today;
+            m.k = kind;
+            m.w = w;
+            m.t = tidied;
+            m.e = e.clamp(-5, 5);
+            m.i = m.i.max(i).clamp(1, 10);
+            return;
+        }
+    }
+
+    crate::career::pds::on_memory(career, who, kind, with, text, e);
+    let list = career.talk.memory.minds.entry(who.key()).or_default();
+    let norm_new = norm_mem_text(&tidied);
+    // 2. Genuine repeat of the exact same event within a week (NOT first-word collisions
+    //    like "a talk..." or "The manager..."): increment repeat counter `n`.
+    if let Some(m) = list
+        .iter_mut()
+        .rev()
+        .find(|m| m.k == kind && m.w == w && m.d.days_until(today) <= 7 && kind != Kind::Summary && norm_mem_text(&m.t) == norm_new)
     {
         m.n = m.n.saturating_add(1);
         m.e = (i16::from(m.e) + i16::from(e).signum()).clamp(-5, 5) as i8;
         // Repeats matter a little more, up to three steps.
         m.i = m.i.max(i).saturating_add(u8::from(m.n <= 3)).min(10);
         m.d = today;
-        m.t = tidy(text);
+        m.t = tidied;
+        if m.src.is_none() {
+            m.src = src;
+        }
         return;
     }
-    list.push(Mem { d: today, k: kind, w, t: tidy(text), e: e.clamp(-5, 5), i: i.clamp(1, 10), n: 0 });
+    list.push(Mem { d: today, k: kind, w, t: tidied, e: e.clamp(-5, 5), i: i.clamp(1, 10), n: 0, src });
     forget(list, today);
 }
 
@@ -284,8 +350,13 @@ pub fn remember(career: &mut Career, who: Who, kind: Kind, with: &[Who], text: &
 /// involves the player.
 #[allow(clippy::too_many_arguments)]
 pub fn note(world: &World, career: &mut Career, who: Who, kind: Kind, with: &[Who], text: &str, e: i8, i: u8) {
+    note_with_source(world, career, who, kind, with, text, e, i, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn note_with_source(world: &World, career: &mut Career, who: Who, kind: Kind, with: &[Who], text: &str, e: i8, i: u8, src: Option<String>) {
     if full(world, career, who) || with.contains(&Who::User) {
-        remember(career, who, kind, with, text, e, i);
+        remember_with_source(career, who, kind, with, text, e, i, src);
     }
 }
 
@@ -429,7 +500,7 @@ pub fn fold(world: &World, career: &mut Career) {
         if text.chars().count() > 120 {
             text = text.chars().take(120).collect();
         }
-        let summary = Mem { d: today, k: Kind::Summary, w, t: text, e, i: 6, n: 0 };
+        let summary = Mem { d: today, k: Kind::Summary, w, t: text, e, i: 6, n: 0, src: None };
         let mut list = keep;
         list.insert(0, summary);
         let _ = world;

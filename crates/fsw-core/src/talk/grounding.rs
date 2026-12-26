@@ -1197,7 +1197,287 @@ fn detect_context_issues(world: &World, career: &Career, context: &str, reply: &
         }
     }
 
+    // 6. Non-existent / non-squad player confabulation check: if the prompt injected a
+    //    `Fact check: There is NO player or staff member named '<Name>'` warning, forbid
+    //    accepting, evaluating, or inventing match performances for that name.
+    const NO_PLAYER_PREFIX: &str = "fact check: there is no player or staff member named '";
+    let mut scan_from = 0usize;
+    while let Some(rel) = ctx_low[scan_from..].find(NO_PLAYER_PREFIX) {
+        let start = scan_from + rel + NO_PLAYER_PREFIX.len();
+        let Some(end_rel) = ctx_low[start..].find('\'') else { break };
+        let fake_name = ctx_low[start..start + end_rel].trim();
+        scan_from = start + end_rel + 1;
+        if fake_name.is_empty() {
+            continue;
+        }
+        let surname = fake_name.split_whitespace().last().unwrap_or(fake_name);
+        let mentioned = contains_word(&low, fake_name) || (surname.len() >= 4 && contains_word(&low, surname));
+        if mentioned {
+            let denial_cues = [
+                "don't know",
+                "do not know",
+                "not in our",
+                "not in the squad",
+                "not on our",
+                "isn't in",
+                "is not in",
+                "isn't at",
+                "is not at",
+                "not at the club",
+                "not at ",
+                "aren't at",
+                "no one named",
+                "no one called",
+                "nobody named",
+                "nobody called",
+                "no player named",
+                "no player called",
+                "don't have a",
+                "do not have a",
+                "haven't got",
+                "never heard of",
+                "doesn't ring a bell",
+                "ring a bell",
+                "doesn't play for",
+                "not one of ours",
+                "not our player",
+                "who is ",
+                "who's ",
+                "who?",
+                "wrong name",
+                "no such",
+                "not on the books",
+                "not part of the club",
+                "isn't a player",
+                "not a player here",
+                "not in my",
+                "not listed",
+                "no record",
+            ];
+            let denied = denial_cues.iter().any(|c| low.contains(c));
+            if !denied {
+                problems.push(format!(
+                    "You spoke about '{fake_name}' as if they were a real squad player, which is WRONG. There is NO player or staff member named '{fake_name}' at the club — tell the manager plainly you don't know who they mean or that they are not in the squad."
+                ));
+            }
+        }
+    }
+
     problems
+}
+
+/// Returns true if `first` + `last` matches any real person in the world (exact pair or alias).
+fn person_exists_pair(world: &World, career: &Career, w1: &str, w2: &str) -> bool {
+    let pair = format!("{w1} {w2}");
+    if let Some(me) = career.profile.name() {
+        if me.to_lowercase() == pair {
+            return true;
+        }
+    }
+    let matches_person = |p: &crate::model::Person| {
+        let f = norm(&p.first_name);
+        let l = norm(&p.last_name);
+        (f == w1 && l == w2)
+            || (f.split_whitespace().next() == Some(w1) && l == w2)
+            || p.aliases.iter().any(|a| a.to_lowercase() == pair)
+    };
+    world.players.iter().any(|p| matches_person(&p.person))
+        || world.staff.iter().any(|s| matches_person(&s.person))
+        || world.owners.iter().any(|o| matches_person(&o.person))
+        || world.agents.iter().any(|a| matches_person(&a.person))
+        || world.journalists.iter().any(|j| matches_person(&j.person))
+        || world.referees.iter().any(|r| matches_person(&r.person))
+}
+
+fn club_person_matches_word(world: &World, career: &Career, w: &str) -> bool {
+    let club_id = career.club_id;
+    let matches = |p: &crate::model::Person| {
+        norm(&p.last_name) == w
+            || norm(&p.first_name) == w
+            || p.aliases.iter().any(|a| norm(a) == w)
+    };
+    world.squad(club_id).any(|p| matches(&p.person))
+        || world.club_staff(club_id).any(|s| matches(&s.person))
+        || world.club(club_id).and_then(|c| world.owner(c.owner_id)).is_some_and(|o| matches(&o.person))
+        || career.profile.name().is_some_and(|n| words_of(&n).any(|x| x == w))
+}
+
+fn is_non_person_entity_phrase(world: &World, phrase: &str) -> bool {
+    world.clubs.iter().any(|c| {
+        c.name.to_lowercase() == phrase || c.short_name.to_lowercase() == phrase || c.nickname.to_lowercase() == phrase
+    }) || world.stadiums.iter().any(|s| s.name.to_lowercase() == phrase)
+        || world.competitions.iter().any(|c| c.name.to_lowercase() == phrase || c.short_name.to_lowercase() == phrase)
+        || world.nations.iter().any(|n| n.name.to_lowercase() == phrase)
+        || world.cities.iter().any(|c| c.name.to_lowercase() == phrase)
+        || world.regions.iter().any(|r| r.name.to_lowercase() == phrase)
+        || world.agencies.iter().any(|a| a.name.to_lowercase() == phrase)
+        || world.media_outlets.iter().any(|m| m.name.to_lowercase() == phrase)
+        || world.associations.iter().any(|a| a.name.to_lowercase() == phrase || a.short_name.to_lowercase() == phrase)
+}
+
+fn is_non_person_entity_word(world: &World, w: &str) -> bool {
+    let has = |s: &str| words_of(s).any(|x| x == w);
+    world.clubs.iter().any(|c| has(&c.name) || has(&c.short_name) || has(&c.nickname) || has(&c.town))
+        || world.stadiums.iter().any(|s| has(&s.name) || has(&s.town))
+        || world.competitions.iter().any(|c| has(&c.name) || has(&c.short_name))
+        || world.nations.iter().any(|n| has(&n.name))
+        || world.cities.iter().any(|c| has(&c.name))
+        || world.regions.iter().any(|r| has(&r.name))
+}
+
+fn is_known_first_name(world: &World, w: &str) -> bool {
+    world.players.iter().any(|p| norm(&p.person.first_name) == w)
+        || world.staff.iter().any(|s| norm(&s.person.first_name) == w)
+}
+
+fn is_known_last_name(world: &World, w: &str) -> bool {
+    world.players.iter().any(|p| norm(&p.person.last_name) == w)
+        || world.staff.iter().any(|s| norm(&s.person.last_name) == w)
+}
+
+/// Detects capitalized person-name candidates in plain user text that do NOT match
+/// anyone at the club (or for 2-word full names, anyone in the save at all).
+/// Used to inject an explicit pre-prompt negative fact check so local LLMs never
+/// "yes-and" nonexistent players like "Marcus Sterling".
+pub fn unknown_person_mentions(world: &World, career: &Career, text: &str) -> Vec<String> {
+    let plain = super::mentions::plain(text);
+    // Tokenize into (raw, lower_norm, is_capitalized, at_sentence_start, prev_lower)
+    let mut tokens: Vec<(String, String, bool, bool)> = Vec::new();
+    let mut cur = String::new();
+    let mut at_start = true;
+    let flush = |cur: &mut String, at_start: &mut bool, tokens: &mut Vec<(String, String, bool, bool)>| {
+        if cur.is_empty() {
+            return;
+        }
+        let raw = cur.trim_matches(|c: char| c == '\'' || c == '-').to_string();
+        cur.clear();
+        if raw.is_empty() {
+            return;
+        }
+        let cap = raw.chars().next().is_some_and(|c| c.is_uppercase()) && raw.chars().any(|c| c.is_lowercase());
+        let n = norm(&raw);
+        let stripped = raw.strip_suffix("'s").or_else(|| raw.strip_suffix("’s")).unwrap_or(&raw).to_string();
+        tokens.push((stripped, n, cap, *at_start));
+        *at_start = false;
+    };
+    for c in plain.chars() {
+        if c.is_alphanumeric() || c == '\'' || c == '’' || c == '-' {
+            cur.push(if c == '’' { '\'' } else { c });
+        } else {
+            flush(&mut cur, &mut at_start, &mut tokens);
+            if ".!?:;\"“”()\n—–…".contains(c) {
+                at_start = true;
+            }
+        }
+    }
+    flush(&mut cur, &mut at_start, &mut tokens);
+
+    let mut out: Vec<String> = Vec::new();
+    let mut consumed = vec![false; tokens.len()];
+
+    const NON_PERSON_SECOND: &[&str] = &[
+        "united", "city", "town", "fc", "afc", "albion", "rovers", "athletic", "wanderers", "county", "rangers", "hotspur", "villa", "palace",
+        "forest", "park", "stadium", "arena", "road", "lane", "ground", "field", "league", "cup", "trophy", "shield", "division", "championship",
+        "shape", "press", "pressing", "play", "block", "training", "session", "recovery", "mastery", "pieces", "prep", "tactics", "formation",
+        "room", "table", "tables", "screen", "board", "talk", "talks", "meeting", "conference", "window", "day", "week", "month", "year",
+    ];
+
+    // Pass 1: Adjacent capitalized pairs ("Marcus Sterling")
+    for i in 0..tokens.len().saturating_sub(1) {
+        let (raw1, n1, cap1, _) = &tokens[i];
+        let (raw2, n2, cap2, start2) = &tokens[i + 1];
+        if !cap1 || !cap2 || *start2 || n1.len() < 2 || n2.len() < 2 {
+            continue;
+        }
+        if n1.chars().any(|c| c.is_ascii_digit()) || n2.chars().any(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if COMMON.contains(&n1.as_str()) || COMMON.contains(&n2.as_str()) || NON_PERSON_SECOND.contains(&n2.as_str()) {
+            continue;
+        }
+        let pair = format!("{n1} {n2}");
+        if is_non_person_entity_phrase(world, &pair) || person_exists_pair(world, career, n1, n2) {
+            consumed[i] = true;
+            consumed[i + 1] = true;
+            continue;
+        }
+        // Treat as a person-name pair if token 1 looks like a given name (non-English or known
+        // first name in the world) OR token 2 looks like a non-English/known surname. This catches
+        // realistic names whose surname is also an English word (e.g., "Marcus Sterling", "Tom Cook").
+        let first_looks_name = !is_english(n1) || is_known_first_name(world, n1);
+        let second_looks_name = !is_english(n2) || is_known_last_name(world, n2) || FAMOUS.contains(&n2.as_str());
+        let looks_like_name = first_looks_name || (second_looks_name && !NON_PERSON_SECOND.contains(&n1.as_str()));
+        if looks_like_name {
+            let display = format!("{raw1} {raw2}");
+            if !out.iter().any(|x| x.eq_ignore_ascii_case(&display)) {
+                out.push(display);
+            }
+            consumed[i] = true;
+            consumed[i + 1] = true;
+        }
+    }
+
+    // Pass 2: Standalone capitalized name candidate mid-sentence or after a person-reference cue
+    // (e.g., "How did Sterling play?" or "What about Sterling?").
+    const CUE_WORDS: &[&str] = &[
+        "about", "did", "was", "is", "how's", "hows", "drop", "start", "bench", "play", "played", "sell", "keep", "sign", "buy", "rate", "trust",
+        "bring", "with", "for", "from", "of",
+    ];
+    for i in 0..tokens.len() {
+        if consumed[i] {
+            continue;
+        }
+        let (raw, n, cap, start) = &tokens[i];
+        if !cap || n.len() < 3 || n.chars().any(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if COMMON.contains(&n.as_str())
+            || NON_PERSON_SECOND.contains(&n.as_str())
+            || club_person_matches_word(world, career, n)
+            || is_non_person_entity_word(world, n)
+        {
+            continue;
+        }
+        let prev_cue = i > 0 && CUE_WORDS.contains(&tokens[i - 1].1.as_str());
+        let unknown_word = !is_english(n);
+        let famous_or_cued_proper = FAMOUS.contains(&n.as_str()) || (prev_cue && !*start);
+        if (!*start && (unknown_word || famous_or_cued_proper)) || (*start && (unknown_word || FAMOUS.contains(&n.as_str()))) {
+            if !out.iter().any(|x| x.eq_ignore_ascii_case(raw)) {
+                out.push(raw.clone());
+            }
+        }
+    }
+
+    out.truncate(3);
+    out
+}
+
+/// Finds real club squad players (or uniquely named club staff) mentioned in plain text
+/// without `@[...](...)` markup, so the prompt can auto-inject their real stats and
+/// last-match performance.
+pub fn plain_text_club_mentions(world: &World, career: &Career, text: &str) -> Vec<super::mentions::Mention> {
+    let plain = super::mentions::plain(text);
+    let low = plain.to_lowercase();
+    let club_id = career.club_id;
+    let mut out: Vec<super::mentions::Mention> = Vec::new();
+    let squad: Vec<&crate::model::Player> = world.squad(club_id).collect();
+    for p in &squad {
+        let full = p.person.full_name().to_lowercase();
+        let last = p.person.last_name.to_lowercase();
+        let unique_last = last.len() >= 4
+            && !is_english(&last)
+            && squad.iter().filter(|other| other.person.last_name.eq_ignore_ascii_case(&p.person.last_name)).count() == 1;
+        let hit = (full.len() >= 4 && contains_word(&low, &full)) || (unique_last && contains_word(&low, &last));
+        if hit {
+            if let Some(m) = super::mentions::of_who(world, career, super::Who::Player(p.id)) {
+                if !out.contains(&m) {
+                    out.push(m);
+                }
+            }
+        }
+    }
+    out.truncate(3);
+    out
 }
 
 #[cfg(test)]

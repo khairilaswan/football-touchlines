@@ -377,6 +377,9 @@ pub fn briefing_for_slot(world: &World, career: &Career, m: &Mention, focused_sl
                     s.push_str(&format!("; fitness {}%", (st.condition * 100.0).round()));
                 }
                 s.push_str(&format!("; {}", super::events::mood_word(career.talk.mood(p.id))));
+                if let Some(lm) = super::role_brief::last_match_player_note(world, career, p.id) {
+                    s.push_str(&format!("; {lm}"));
+                }
                 if let Some(t) = career.training.players.get(&p.id) {
                     s.push_str(&format!("; match sharpness {}%", (t.sharpness * 100.0).round()));
                     match crate::career::training::Freshness::of(t.jaded) {
