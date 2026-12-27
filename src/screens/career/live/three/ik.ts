@@ -148,6 +148,49 @@ export function reachHand(
   wrist.quaternion.slerp(palmQ, blend);
 }
 
+const hinge = new T.Vector3(), normal = new T.Vector3(), basis = new T.Matrix4();
+const guide = new T.Quaternion(), frontHinge = new T.Vector3(1, 0, 0);
+// Solve to the centre of the palm. Include the palm in the lower link so
+// the wrist stays neutral, even as the ball passes behind the head.
+// Build the shoulder from the elbow hinge, avoiding the singularity of a
+// shortest-arc rotation from straight down to straight up.
+export function palmReach(
+  arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Vector3, side: number, blend: number, overhead = 0,
+) {
+  if (blend <= 0) return;
+  arm.parent!.worldToLocal(local.copy(point)).sub(arm.position);
+  const length = local.length();
+  if (length < 0.001) return;
+  axis.copy(local).divideScalar(length);
+  const a = elbow.position.length() * arm.scale.y;
+  const b = (wrist.position.length() + 0.085 * wrist.scale.y) * arm.scale.y;
+  const d = clamp(length, Math.abs(a - b) + 0.04, a + b - 0.002);
+  const along = (a * a - b * b + d * d) / (2 * d);
+  pole.set(side * (0.48 + 0.42 * overhead), -1 + 0.82 * overhead, -0.34 + 1.34 * overhead);
+  pole.addScaledVector(axis, -pole.dot(axis));
+  if (pole.lengthSq() < 1e-6) pole.crossVectors(axis, down);
+  mid.copy(axis).multiplyScalar(along).addScaledVector(pole.normalize(), Math.sqrt(Math.max(0, a * a - along * along)));
+  fore.copy(axis).multiplyScalar(d).sub(mid).normalize();
+  hinge.crossVectors(fore, mid).normalize();
+  const bend = Math.acos(clamp(mid.normalize().dot(fore), -1, 1));
+  mid.negate();
+  normal.crossVectors(hinge, mid);
+  upperQ.setFromRotationMatrix(basis.makeBasis(hinge, mid, normal));
+  // Route a high reach through a forward lift. Directly blending from
+  // the set to an overhead catch can switch arcs at the 180-degree seam.
+  if (overhead > 0 && blend < 1) {
+    guide.setFromAxisAngle(frontHinge, -1.44);
+    const through = overhead * 2 * blend * (1 - blend);
+    arm.quaternion.slerp(guide, through / (1 - blend * blend));
+    arm.quaternion.slerp(upperQ, blend * blend + (1 - overhead) * blend * (1 - blend));
+  } else arm.quaternion.slerp(upperQ, blend);
+  elbow.quaternion.slerp(lowerQ.setFromAxisAngle(frontHinge, -bend), blend);
+  // Roll the palm towards the other hand without bending at the wrist.
+  const roll = Math.atan2(normal.crossVectors(hinge, fore).x, Math.max(0.08, hinge.x));
+  wrist.quaternion.slerp(palmQ.setFromAxisAngle(upAxis, clamp(roll, -1.2, 1.2)), blend);
+}
+const upAxis = new T.Vector3(0, 1, 0);
+
 // Sliding on both knees: thighs forward of the hips, shins flat behind them
 // and the insteps on the grass.
 const THIGH = -0.6;
@@ -216,7 +259,7 @@ export function aerialReach(
   }
   delta.subVectors(point, delta);
   const dist = delta.length();
-  const reach = header ? 0.218 : 0.554 * left.scale.y * root.scale.y + 0.17;
+  const reach = header ? 0.218 : (0.502 * left.scale.y + 0.075) * root.scale.y;
   if (dist <= reach) return;
   delta.multiplyScalar((dist - reach) / dist).clampLength(0, header ? 1.13 : 0.62);
   delta.y = clamp(delta.y, header ? -0.32 : -0.19, 0.34);

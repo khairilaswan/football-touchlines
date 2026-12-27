@@ -837,6 +837,10 @@ export async function createStadium(
         }
         ctx.setTransform(hudRatio, 0, 0, hudRatio, 0, 0);
         players.step(f, actors, events, dt);
+        // Cameras, contact shadow and mesh must see the same held ball.
+        // Keep the shared frame intact for the 2D view and replay logic.
+        const held = players.handBall;
+        if (held && !intro) f = { ...f, bm: held.x, bym: held.z, bz: held.y - 0.119 };
         if (angle === "stadium_pan") {
           players.models.forEach((m) => {
             m.visible = false;
@@ -868,7 +872,7 @@ export async function createStadium(
           if (spinAngle > 0) leather.quaternion.setFromAxisAngle(spin.normalize(), spinAngle);
           else leather.quaternion.identity();
         } else if (dt < 0) leather.quaternion.identity();
-        else {
+        else if (!held) {
           spin.set(f.bym - ball.position.z, 0, ball.position.x - f.bm);
           const rollAngle = spin.length() / 0.119;
           if (rollAngle > 0) leather.rotateOnWorldAxis(spin.normalize(), rollAngle);

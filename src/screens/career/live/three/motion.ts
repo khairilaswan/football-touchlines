@@ -90,24 +90,29 @@ export function interception(f: MatchFrame, events: MatchEvent[], i: number) {
     if (!dive) return;
     const age = (viewFrame - moveFrame(dive, fps)) / fps;
     const across = Math.sin(((dive.direction ?? 0) * Math.PI) / 128) * (f.flip ? -1 : 1);
-    const weight = ease(age / (dive.save === "collapse" ? 0.16 : 0.25)) * (1 - ease((age - 0.62) / 0.73));
-    const stretch = 0.48 + Math.abs(across) * 0.52;
-    // A high ball can meet the gloves well after the push-off. Start
-    // rolling onto the shoulder at that contact, not in mid-reach.
-    const touch =
-      dive.save === "high"
-        ? f.moves.find((m) => m.kind === "keeper_touch" && m.slot === i && m.frame >= dive.frame && m.frame <= dive.frame + 0.6 * fps)
-        : undefined;
-    const peak = touch ? Math.max(0.24, (moveFrame(touch, fps) - moveFrame(dive, fps)) / fps) : 0.24;
-    const landing = ease((age - peak) / 0.32);
-    const low = 1 - clamp(at(dive.frame, 2) / 23);
+      const high = dive.save === "high", collapse = dive.save === "collapse";
+      const touch = f.moves.find((m) => m.kind === "keeper_touch" && m.slot === i &&
+        moveFrame(m, fps) >= moveFrame(dive, fps) && m.frame <= dive.frame + 0.65 * fps);
+      const contact = touch ? (moveFrame(touch, fps) - moveFrame(dive, fps)) / fps : 0.26;
+      const peak = Math.max(collapse ? 0.14 : 0.19, contact);
+      const launch = ease(age / Math.min(peak, collapse ? 0.23 : 0.29));
+      const landing = ease((age - peak) / (collapse ? 0.22 : 0.32));
+      const recover = ease((age - Math.min(0.79, peak + (collapse ? 0.29 : 0.39))) / 0.56);
+      const weight = launch * (1 - recover);
+      const stretch = 0.48 + Math.abs(across) * 0.52;
+      const height = touch?.contact ? touch.contact[2] / 100 : at(dive.frame, 2) / 10;
+      const low = 1 - ease(height / 1.75);
+      // Drive off the outside foot, meet the ball, land on the flank,
+      // then gather the knees before lifting the pelvis.
+      const lean = high ? 0.43 + 0.36 * low : collapse ? 1.12 : 0.84 + 0.39 * low;
+      const drop = high ? -0.21 : collapse ? 0.36 + 0.11 * low : 0.04 + 0.25 * low;
     return {
       weight,
       style: dive.save,
       landing,
       side: across < 0 ? -1 : 1,
-      lean: weight * stretch * mix(dive.save === "high" ? 0.63 : 0.9 + low * 0.4, 1.53, landing),
-      drop: weight * stretch * mix(dive.save === "high" ? -0.24 : dive.save === "collapse" ? 0.4 : low * 0.3, 0.75, landing),
+        lean: weight * stretch * mix(lean, 1.49, landing),
+        drop: weight * stretch * mix(drop, 0.76, landing) + 0.095 * Math.sin(Math.PI * recover),
     };
   }
   const e = events.find(

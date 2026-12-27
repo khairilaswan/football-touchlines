@@ -142,8 +142,11 @@ export function sampleMatch(
   const possession = possessionAt(data, fl, f0, track?.ball_state);
   const motion = track?.motion;
   const tracked = !!motion && motion.length >= total * 66;
-  const moves = movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame + 0.4 * fps, fps).filter(
-    (m) => m.frame >= (entered.get(m.slot) ?? 0) && m.frame < (leaving.get(m.slot) ?? total),
+  // A two-handed restart needs time to gather and take the ball overhead.
+  // Preserve the shorter anticipation window for all other actions.
+  const moves = movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame + fps, fps).filter(
+    (m) => (m.kind === "throw" || moveFrame(m, fps) <= viewFrame + 0.4 * fps) &&
+      m.frame >= (entered.get(m.slot) ?? 0) && m.frame < (leaving.get(m.slot) ?? total),
   );
   // Find recent observations in the ordered replay without scanning
   // the entire match at render frequency. Substitutes start fresh.
