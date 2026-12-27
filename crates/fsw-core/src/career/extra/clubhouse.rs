@@ -28,11 +28,147 @@ pub struct Naming {
     pub until: i32,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+/// Structured clauses agreed between an affiliated parent and junior club.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AffiliateClauses {
+    /// Parent may send young players on 0%-wage loans (and junior may request them).
+    #[serde(default = "default_true")]
+    pub loans: bool,
+    /// Parent holds a first-option right to match accepted bids for the junior club's players.
+    #[serde(default = "default_true")]
+    pub first_option: bool,
+    /// Parent plays an annual pre-season friendly at the junior club's ground (junior keeps 100% gate).
+    #[serde(default = "default_true")]
+    pub annual_friendly: bool,
+    /// Parent shares scouting knowledge of the junior club's nation/region.
+    #[serde(default = "default_true")]
+    pub shared_scouting: bool,
+    /// Affiliate loans may be recalled in any open transfer window without a 90-day lock.
+    #[serde(default = "default_true")]
+    pub recall_anytime: bool,
+}
+
+impl Default for AffiliateClauses {
+    fn default() -> Self {
+        Self { loans: true, first_option: true, annual_friendly: true, shared_scouting: true, recall_anytime: true }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Affiliate {
     pub club: Id,
     pub since: Date,
     pub yearly: i64,
+    #[serde(default)]
+    pub clauses: AffiliateClauses,
+    /// Season year the annual pre-season friendly was last arranged/played.
+    #[serde(default)]
+    pub friendly_year: i32,
+}
+
+/// What kind of affiliation the manager/board is looking to establish.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AffiliatePurpose {
+    /// Lower-division domestic feeder for player loans, first option, and annual friendly.
+    DomesticLoans,
+    /// Higher-division domestic senior affiliate (for lower-league / mid-table clubs).
+    SeniorAffiliate,
+    /// Domestic or foreign scouting and youth-recruitment partner club.
+    ScoutingYouth,
+}
+
+impl AffiliatePurpose {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::DomesticLoans => "domestic_loans",
+            Self::SeniorAffiliate => "senior_affiliate",
+            Self::ScoutingYouth => "scouting_youth",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Self> {
+        match k {
+            "domestic_loans" => Some(Self::DomesticLoans),
+            "senior_affiliate" => Some(Self::SeniorAffiliate),
+            "scouting_youth" => Some(Self::ScoutingYouth),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DomesticLoans => "Domestic loan feeder",
+            Self::SeniorAffiliate => "Senior affiliate",
+            Self::ScoutingYouth => "Scouting & youth partner",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AffiliateCandidate {
+    pub club: Id,
+    pub yearly: i64,
+    pub training_level: u8,
+    pub fit_note: String,
+}
+
+/// An in-flight board search for a new affiliated club.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AffiliateSearch {
+    pub purpose: AffiliatePurpose,
+    pub requested: Date,
+    pub ready_on: Date,
+    #[serde(default)]
+    pub candidates: Vec<AffiliateCandidate>,
+    #[serde(default)]
+    pub done: bool,
+}
+
+/// A live first-option matching-bid opportunity triggered when a third club has
+/// a permanent bid accepted for a player at one of your affiliated/partner clubs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FirstOptionNotice {
+    pub player_id: Id,
+    pub player_name: String,
+    pub seller: Id,
+    pub rival_buyer: Id,
+    pub rival_deal_id: u32,
+    pub fee: i64,
+    pub expires: Date,
+}
+
+/// How a player feels about going on loan to an affiliated club.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoanWillingness {
+    Keen,
+    Willing,
+    Reluctant,
+    Refuses,
+}
+
+impl LoanWillingness {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Keen => "Keen",
+            Self::Willing => "Willing",
+            Self::Reluctant => "Reluctant",
+            Self::Refuses => "Refuses",
+        }
+    }
+
+    pub fn tone(self) -> &'static str {
+        match self {
+            Self::Keen => "good",
+            Self::Willing => "",
+            Self::Reluctant => "warn",
+            Self::Refuses => "bad",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -237,6 +373,12 @@ pub struct ClubHouse {
     /// Whether pre-existing `Club.record.heritage.affiliations` have been imported into this career.
     #[serde(default)]
     pub affiliates_seeded: bool,
+    /// In-flight board search for a new affiliated club (FM-style shortlist workflow).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affiliate_search: Option<AffiliateSearch>,
+    /// Active first-option matching-bid notices for players at affiliated/partner clubs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub first_options: Vec<FirstOptionNotice>,
     #[serde(default)]
     pub vision: Vec<Aim>,
     #[serde(default)]
@@ -729,6 +871,8 @@ pub(crate) fn seed_affiliates_from_heritage(world: &World, career: &mut Career) 
                         club: a.club_id,
                         since: Date::new(a.since.unwrap_or(season_year), 7, 1),
                         yearly: affiliate_fee(world, a.club_id),
+                        clauses: AffiliateClauses::default(),
+                        friendly_year: 0,
                     };
                     if Some(c.id) == user_club {
                         if !career.extra.clubhouse.affiliates.iter().any(|x| x.club == aff.club) && career.extra.clubhouse.affiliates.len() < 2 {
@@ -777,18 +921,132 @@ fn affiliate_fee(world: &World, club: Id) -> i64 {
     market::round_fee(base * factor).max(1_000)
 }
 
+/// Training facilities level (0..=5) for any club (career or AI).
+pub fn training_level_of(world: &World, career: &Career, club: Id) -> u8 {
+    use crate::career::facilities::{self, Kind};
+    if club == career.club_id && career.facilities.club_id == club {
+        if let Some(f) = career.facilities.items.get(&Kind::Pitch) {
+            return f.level;
+        }
+    }
+    if let Some(ai) = career.facilities.ai_clubs.get(&club) {
+        if let Some(f) = ai.items.get(&Kind::Pitch) {
+            return f.level;
+        }
+    }
+    let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
+    facilities::tier_level(Kind::Pitch, tier)
+}
+
+/// Average ability of a club's top 16 senior/squad players.
+fn squad_avg_ability(world: &World, club: Id) -> i32 {
+    let mut ab: Vec<i32> = world.squad(club).map(|p| i32::from(p.ability)).collect();
+    if ab.is_empty() {
+        let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
+        return match tier {
+            1 => 74,
+            2 => 66,
+            3 => 59,
+            4 => 53,
+            _ => 47,
+        };
+    }
+    ab.sort_by(|a, b| b.cmp(a));
+    let n = ab.len().min(16);
+    ab[..n].iter().sum::<i32>() / n as i32
+}
+
+/// Evaluates how willing a player at `from` is to go on loan to `to`.
+pub fn loan_willingness(world: &World, from: Id, to: Id, player: &Player) -> LoanWillingness {
+    let target_avg = squad_avg_ability(world, to);
+    let gap = i32::from(player.ability) - target_avg;
+    let mut parent_squad: Vec<(u8, Id)> = world.squad(from).filter(|p| p.loan.is_none()).map(|p| (p.ability, p.id)).collect();
+    parent_squad.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let in_parent_core = parent_squad.iter().take(14).any(|(_, id)| *id == player.id);
+    let ambition = player.hidden.personality.ambition;
+
+    if gap >= 18 || (in_parent_core && player.squad == SquadRole::Senior && gap >= 12) || (in_parent_core && gap >= 10 && ambition >= 75) {
+        LoanWillingness::Refuses
+    } else if gap >= 7 {
+        LoanWillingness::Reluctant
+    } else if gap >= -6 {
+        LoanWillingness::Keen
+    } else {
+        LoanWillingness::Willing
+    }
+}
+
+/// Active Senior Affiliates (parent clubs) of `club`, derived from the unified
+/// `ai_affiliates` map (and user `affiliates` if checking an AI club).
+pub fn senior_affiliates_of(career: &Career, club: Id) -> Vec<(Id, Affiliate)> {
+    let mut out = Vec::new();
+    for (&parent, links) in &career.extra.clubhouse.ai_affiliates {
+        if parent == club {
+            continue;
+        }
+        if let Some(a) = links.iter().find(|a| a.club == club) {
+            out.push((parent, a.clone()));
+        }
+    }
+    if career.club_id != club && career.extra.clubhouse.affiliates_club == career.club_id {
+        if let Some(a) = career.extra.clubhouse.affiliates.iter().find(|a| a.club == club) {
+            out.push((career.club_id, a.clone()));
+        }
+    }
+    out
+}
+
+/// Whether `club` currently has an active first-option clause on `seller`
+/// (either via a domestic Feeder affiliate or a Scouting partner club).
+pub fn has_first_option_on(career: &Career, club: Id, seller: Id) -> bool {
+    if club == career.club_id && can_manage_affiliates(career) {
+        if career.extra.clubhouse.affiliates.iter().any(|a| a.club == seller && a.clauses.first_option) {
+            return true;
+        }
+        if career.scouting.partners.iter().any(|p| p.club == seller) {
+            return true;
+        }
+    }
+    if career.extra.clubhouse.ai_affiliates.get(&club).is_some_and(|v| v.iter().any(|a| a.club == seller && a.clauses.first_option)) {
+        return true;
+    }
+    career.extra.clubhouse.ai_partners.get(&club).is_some_and(|v| v.iter().any(|p| p.club == seller))
+}
+
+/// Whether the current user seat has enough authority / board trust to nominate
+/// a specific club directly (otherwise they use the FM board shortlist flow).
+pub fn direct_nomination_allowed(career: &Career) -> bool {
+    if !can_manage_affiliates(career) {
+        return false;
+    }
+    career.seat.owner
+        || career.seat.director
+        || career.clubs.get(&career.club_id).map(|c| c.board_confidence).unwrap_or(50.0) >= 75.0
+}
+
 fn suitable(world: &World, career: &Career, other: Id) -> bool {
     valid_feeder_pair(world, career.club_id, other) && !career.extra.clubhouse.affiliates.iter().any(|a| a.club == other)
 }
 
+fn suitable_senior(world: &World, career: &Career, parent: Id) -> bool {
+    let club = career.club_id;
+    valid_feeder_pair(world, parent, club)
+        && !senior_affiliates_of(career, club).iter().any(|(p, _)| *p == parent)
+        && career.extra.clubhouse.ai_affiliates.get(&parent).map(|v| v.len()).unwrap_or(0) < 2
+}
+
 /// The best few in each of the divisions below.
 fn affiliate_options(world: &World, career: &Career) -> Vec<Id> {
-    let mut v: Vec<(u8, std::cmp::Reverse<u8>, Id)> =
-        world.clubs.iter().filter(|c| suitable(world, career, c.id)).map(|c| (c.tier, std::cmp::Reverse(c.reputation), c.id)).collect();
+    let mut v: Vec<(u8, std::cmp::Reverse<u8>, std::cmp::Reverse<u8>, Id)> = world
+        .clubs
+        .iter()
+        .filter(|c| suitable(world, career, c.id))
+        .map(|c| (c.tier, std::cmp::Reverse(training_level_of(world, career, c.id)), std::cmp::Reverse(c.reputation), c.id))
+        .collect();
     v.sort();
     let mut out = Vec::new();
     let mut per: std::collections::BTreeMap<u8, usize> = Default::default();
-    for (tier, _, id) in v {
+    for (tier, _, _, id) in v {
         let n = per.entry(tier).or_default();
         if *n < 5 {
             *n += 1;
@@ -796,6 +1054,365 @@ fn affiliate_options(world: &World, career: &Career) -> Vec<Id> {
         }
     }
     out
+}
+
+fn build_search_shortlist(world: &World, career: &Career, purpose: AffiliatePurpose) -> Vec<AffiliateCandidate> {
+    let club = career.club_id;
+    match purpose {
+        AffiliatePurpose::DomesticLoans => {
+            let mut pool: Vec<(u8, u8, u8, Id)> = world
+                .clubs
+                .iter()
+                .filter(|c| suitable(world, career, c.id))
+                .map(|c| {
+                    let tr = training_level_of(world, career, c.id);
+                    (tr, c.reputation, 10u8.saturating_sub(c.tier), c.id)
+                })
+                .collect();
+            pool.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.3.cmp(&b.3)));
+            pool.into_iter()
+                .take(4)
+                .map(|(tr, _, _, id)| {
+                    let avg = squad_avg_ability(world, id);
+                    AffiliateCandidate {
+                        club: id,
+                        yearly: affiliate_fee(world, id),
+                        training_level: tr,
+                        fit_note: format!(
+                            "Loans, first option & friendly · {} training · avg squad {avg}",
+                            crate::career::facilities::level_name(tr)
+                        ),
+                    }
+                })
+                .collect()
+        }
+        AffiliatePurpose::SeniorAffiliate => {
+            let mut pool: Vec<(u8, u8, Id)> = world
+                .clubs
+                .iter()
+                .filter(|c| suitable_senior(world, career, c.id))
+                .map(|c| (c.reputation, training_level_of(world, career, c.id), c.id))
+                .collect();
+            pool.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+            let yearly = affiliate_fee(world, club);
+            pool.into_iter()
+                .take(4)
+                .map(|(_, tr, id)| {
+                    let youths = parent_loan_candidates(world, career, id).len();
+                    AffiliateCandidate {
+                        club: id,
+                        yearly,
+                        training_level: tr,
+                        fit_note: format!("Pays you {}/yr · ~{youths} U23s available on free loan · home friendly", market::money(yearly)),
+                    }
+                })
+                .collect()
+        }
+        AffiliatePurpose::ScoutingYouth => {
+            let price = crate::career::scouting::network::partner_price(world, career);
+            let me_nation = world.club(club).map(|c| c.nation.as_str()).unwrap_or("");
+            let mut pool = crate::career::scouting::network::partner_candidates(world, career);
+            // Prefer foreign markets slightly so scouting partners broaden international reach.
+            pool.sort_by_key(|(id, _, _, tier)| {
+                let c = world.club(*id);
+                let foreign_bonus = if c.is_some_and(|x| x.nation != me_nation) { 0u8 } else { 1u8 };
+                let rep = c.map(|x| x.reputation).unwrap_or(0);
+                (foreign_bonus, std::cmp::Reverse(rep), *tier, *id)
+            });
+            pool.into_iter()
+                .take(4)
+                .map(|(id, _, nation, _)| {
+                    let tr = training_level_of(world, career, id);
+                    AffiliateCandidate {
+                        club: id,
+                        yearly: price,
+                        training_level: tr,
+                        fit_note: format!("Scouting knowledge in {nation} · first option & youth reports"),
+                    }
+                })
+                .collect()
+        }
+    }
+}
+
+/// FM-style board request: ask the board to search for an affiliated club for a
+/// specific purpose (`DomesticLoans`, `SeniorAffiliate`, or `ScoutingYouth`).
+pub fn request_affiliate_search(world: &World, career: &mut Career, purpose: AffiliatePurpose) -> Result<String, String> {
+    if !can_manage_affiliates(career) {
+        return Err("Only someone running the club can request an affiliation.".into());
+    }
+    if takeover_freeze(career).is_some() {
+        return Err("Club partnerships are frozen while takeover talks are underway.".into());
+    }
+    seed_affiliates_from_heritage(world, career);
+    let club = career.club_id;
+    if world.is_reserve_club(club) {
+        return Err("Reserve and B-teams cannot establish independent club affiliations.".into());
+    }
+    if career.extra.clubhouse.affiliate_search.is_some() {
+        return Err("The board is already looking into an affiliate club request.".into());
+    }
+    let today = career.date;
+    match purpose {
+        AffiliatePurpose::DomesticLoans => {
+            if career.extra.clubhouse.affiliates.len() >= 2 {
+                return Err("The club already has two domestic loan affiliates.".into());
+            }
+            let cands = build_search_shortlist(world, career, purpose);
+            let Some(min_fee) = cands.iter().map(|x| x.yearly).min() else {
+                return Err("There are no suitable lower-division clubs available to affiliate with.".into());
+            };
+            let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
+            let can_afford = if career.seat.owner {
+                balance >= min_fee
+                    || world
+                        .club(club)
+                        .and_then(|c| world.owner(c.owner_id))
+                        .is_some_and(|o| o.wealth >= min_fee - balance.max(0))
+            } else {
+                balance >= min_fee
+            };
+            if !can_afford {
+                return Err(format!("The club cannot afford the annual fee (at least {}) for a loan affiliate.", market::money(min_fee)));
+            }
+        }
+        AffiliatePurpose::SeniorAffiliate => {
+            if !senior_affiliates_of(career, club).is_empty() {
+                return Err("The club already has a senior affiliate.".into());
+            }
+            if world.club(club).map(|c| c.tier).unwrap_or(1) <= 1 {
+                return Err("Top-division clubs cannot link with a higher domestic senior affiliate.".into());
+            }
+            if build_search_shortlist(world, career, purpose).is_empty() {
+                return Err("No suitable higher-division clubs are open to taking on a junior affiliate right now.".into());
+            }
+        }
+        AffiliatePurpose::ScoutingYouth => {
+            if career.scouting.partners.len() >= crate::career::scouting::tune::club::MAX_PARTNERS() {
+                return Err("The club already has the maximum number of scouting partner clubs.".into());
+            }
+            let price = crate::career::scouting::network::partner_price(world, career);
+            crate::career::scouting::network::afford(career, price, "A scouting partnership")?;
+            if build_search_shortlist(world, career, purpose).is_empty() {
+                return Err("No suitable scouting partner clubs are available right now.".into());
+            }
+        }
+    }
+
+    if !career.seat.owner {
+        if career.extra.clubhouse.affiliate_asked.is_some_and(|d| d.days_until(today) < 90) {
+            return Err("The board has dealt with an affiliation request recently. Ask again in a few months.".into());
+        }
+        career.extra.clubhouse.affiliate_asked = Some(today);
+        career.extra.clubhouse.affiliates_club = club;
+        let conf = career.clubs.get(&club).map(|c| c.board_confidence).unwrap_or(50.0);
+        let youth_vision = career.extra.clubhouse.vision.iter().any(|a| matches!(a, Aim::Youth | Aim::SignYoung));
+        let threshold = match purpose {
+            AffiliatePurpose::SeniorAffiliate => 30.0,
+            _ if youth_vision => 32.0,
+            _ => 42.0,
+        };
+        if conf < threshold {
+            return Err("The board has turned the request down: it wants to see stronger results before pursuing a new club partnership.".into());
+        }
+    }
+
+    let ready_on = today.add_days(14);
+    career.extra.clubhouse.affiliate_search = Some(AffiliateSearch {
+        purpose,
+        requested: today,
+        ready_on,
+        candidates: Vec::new(),
+        done: false,
+    });
+    career.extra.clubhouse.affiliates_club = club;
+    Ok(format!(
+        "The board has agreed to look for a {}. Expect a shortlist of recommendations around {ready_on}.",
+        purpose.label().to_ascii_lowercase()
+    ))
+}
+
+/// Daily tick for an active board affiliate search: populates the shortlist on `ready_on`.
+fn tick_affiliate_search(world: &World, career: &mut Career) {
+    if !can_manage_affiliates(career) {
+        return;
+    }
+    let today = career.date;
+    let Some(search) = career.extra.clubhouse.affiliate_search.as_ref() else { return };
+    if search.done || today < search.ready_on {
+        return;
+    }
+    let purpose = search.purpose;
+    let candidates = build_search_shortlist(world, career, purpose);
+    if candidates.is_empty() {
+        career.extra.clubhouse.affiliate_search = None;
+        career.message(
+            "Board",
+            "No affiliate clubs found",
+            format!(
+                "We sounded out clubs for a {} partnership, but none were suitable right now. You can ask again later.",
+                purpose.label().to_ascii_lowercase()
+            ),
+        );
+        return;
+    }
+    let names: Vec<String> = candidates.iter().filter_map(|c| world.club(c.club).map(|x| x.name.clone())).collect();
+    if let Some(s) = career.extra.clubhouse.affiliate_search.as_mut() {
+        s.candidates = candidates;
+        s.done = true;
+    }
+    career.message(
+        "Board",
+        "Affiliate shortlist ready",
+        format!(
+            "The board has returned with {} options ({}): review them and choose your preferred partner on the Club business > Affiliates screen.",
+            purpose.label().to_ascii_lowercase(),
+            names.join(", ")
+        ),
+    );
+}
+
+pub fn cancel_affiliate_search(career: &mut Career) -> Result<String, String> {
+    if !can_manage_affiliates(career) {
+        return Err("Only someone running the club can cancel an affiliation search.".into());
+    }
+    if career.extra.clubhouse.affiliate_search.take().is_none() {
+        return Err("There is no active affiliate search to cancel.".into());
+    }
+    Ok("The board's affiliate search has been cancelled.".into())
+}
+
+/// Picks a club from the board's completed shortlist and finalises the partnership.
+pub fn pick_search_candidate(world: &mut World, career: &mut Career, target: Id) -> Result<String, String> {
+    if !can_manage_affiliates(career) {
+        return Err("Only someone running the club can confirm an affiliation.".into());
+    }
+    if takeover_freeze(career).is_some() {
+        return Err("Club partnerships are frozen while takeover talks are underway.".into());
+    }
+    let Some(search) = career.extra.clubhouse.affiliate_search.clone() else {
+        return Err("There is no active affiliate shortlist.".into());
+    };
+    if !search.done {
+        return Err(format!("The board's shortlist will be ready on {}.", search.ready_on));
+    }
+    let Some(cand) = search.candidates.iter().find(|c| c.club == target).cloned() else {
+        return Err("That club is not on the board's shortlist.".into());
+    };
+    let club = career.club_id;
+    let today = career.date;
+    let target_name = world.club(target).map(|c| c.name.clone()).unwrap_or_default();
+
+    let result = match search.purpose {
+        AffiliatePurpose::DomesticLoans => finalize_feeder_link(world, career, target, cand.yearly),
+        AffiliatePurpose::SeniorAffiliate => {
+            if !suitable_senior(world, career, target) {
+                return Err(format!("{target_name} are no longer eligible to become your senior affiliate."));
+            }
+            if !senior_affiliates_of(career, club).is_empty() {
+                return Err("The club already has a senior affiliate.".into());
+            }
+            // The senior club pays the yearly fee to the junior club.
+            let yearly = cand.yearly;
+            if !world.club(target).is_some_and(|c| c.finances.balance >= yearly) {
+                return Err(format!("{target_name} pulled out of talks because they were unwilling to commit {} a year.", market::money(yearly)));
+            }
+            if let Some(p) = world.clubs.iter_mut().find(|c| c.id == target) {
+                p.finances.balance -= yearly;
+            }
+            if let Some(m) = world.clubs.iter_mut().find(|c| c.id == club) {
+                m.finances.balance += yearly;
+            }
+            if let Some(cs) = career.clubs.get_mut(&target) {
+                cs.ledger.fees_and_bonuses += yearly;
+            }
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.ledger.commercial += yearly;
+            }
+            let aff = Affiliate {
+                club,
+                since: today,
+                yearly,
+                clauses: AffiliateClauses::default(),
+                friendly_year: 0,
+            };
+            career.extra.clubhouse.ai_affiliates.entry(target).or_default().push(aff);
+            sync_heritage_link(world, target, club, AffiliationKind::Feeder, today.year, FEEDER_TERMS);
+            news::club_story(
+                world,
+                career,
+                news::Category::Club,
+                &format!("Senior affiliate agreed with {target_name}"),
+                &format!(
+                    "The club has agreed to become a junior affiliate of {target_name}, receiving {} a year plus access to free youth loans and a summer friendly.",
+                    market::money(yearly)
+                ),
+                45,
+            );
+            Ok(format!(
+                "{target_name} are now your senior affiliate ({} a year paid to you). You can request 0%-wage youth loans from them and host an annual friendly.",
+                market::money(yearly)
+            ))
+        }
+        AffiliatePurpose::ScoutingYouth => crate::career::scouting::network::add_partner(world, career, target),
+    };
+    if result.is_ok() {
+        career.extra.clubhouse.affiliate_search = None;
+    }
+    result
+}
+
+/// Shared settlement for agreeing a domestic junior loan feeder link (used by
+/// both direct `link()` and `pick_search_candidate()`).
+fn finalize_feeder_link(world: &mut World, career: &mut Career, other: Id, yearly: i64) -> Result<String, String> {
+    let club = career.club_id;
+    let today = career.date;
+    if career.extra.clubhouse.affiliates.len() >= 2 {
+        return Err("The club already has two affiliated clubs.".into());
+    }
+    if !suitable(world, career, other) {
+        return Err("That club is not a suitable affiliate: it must be an independent non-rival club from this country in a lower division.".into());
+    }
+    if career.seat.owner {
+        if !owner_covers_club(world, career, club, yearly) {
+            return Err(format!("The club cannot afford the {} a year the link would cost.", market::money(yearly)));
+        }
+    } else if !world.club(club).is_some_and(|c| c.finances.balance >= yearly) {
+        return Err(format!("The club cannot afford the {} a year the link would cost.", market::money(yearly)));
+    }
+    let c = world.clubs.iter_mut().find(|c| c.id == club).ok_or("No club.")?;
+    c.finances.balance -= yearly;
+    if let Some(o) = world.clubs.iter_mut().find(|c| c.id == other) {
+        o.finances.balance += yearly;
+    }
+    if let Some(cs) = career.clubs.get_mut(&club) {
+        cs.ledger.fees_and_bonuses += yearly;
+    }
+    if let Some(cs) = career.clubs.get_mut(&other) {
+        cs.ledger.commercial += yearly;
+    }
+    career.extra.clubhouse.affiliates.push(Affiliate {
+        club: other,
+        since: today,
+        yearly,
+        clauses: AffiliateClauses::default(),
+        friendly_year: 0,
+    });
+    career.extra.clubhouse.affiliates_club = club;
+    sync_heritage_link(world, club, other, AffiliationKind::Feeder, today.year, FEEDER_TERMS);
+    let name = world.club(other).map(|c| c.name.clone()).unwrap_or_default();
+    news::club_story(
+        world,
+        career,
+        news::Category::Club,
+        &format!("Link agreed with {name}"),
+        &format!("The club has agreed a partnership with {name}, covering youth loans, first option on their players, and an annual friendly."),
+        40,
+    );
+    Ok(format!(
+        "{name} are now an affiliated club for {} a year. You can send young players there on loan, hold first option on their players, and arrange an annual friendly.",
+        market::money(yearly)
+    ))
 }
 
 pub fn link(world: &mut World, career: &mut Career, other: Id) -> Result<String, String> {
@@ -840,33 +1457,8 @@ pub fn link(world: &mut World, career: &mut Career, other: Id) -> Result<String,
         if conf < 40.0 {
             return Err("The board has turned the idea down: it wants to see results before spending on a partner club.".into());
         }
-    } else if !owner_covers_club(world, career, club, yearly) {
-        return Err(format!("The club cannot afford the {} a year the link would cost.", market::money(yearly)));
     }
-    let c = world.clubs.iter_mut().find(|c| c.id == club).ok_or("No club.")?;
-    c.finances.balance -= yearly;
-    if let Some(o) = world.clubs.iter_mut().find(|c| c.id == other) {
-        o.finances.balance += yearly;
-    }
-    if let Some(cs) = career.clubs.get_mut(&club) {
-        cs.ledger.fees_and_bonuses += yearly;
-    }
-    if let Some(cs) = career.clubs.get_mut(&other) {
-        cs.ledger.commercial += yearly;
-    }
-    career.extra.clubhouse.affiliates.push(Affiliate { club: other, since: today, yearly });
-    career.extra.clubhouse.affiliates_club = club;
-    sync_heritage_link(world, club, other, AffiliationKind::Feeder, today.year, FEEDER_TERMS);
-    let name = world.club(other).map(|c| c.name.clone()).unwrap_or_default();
-    news::club_story(
-        world,
-        career,
-        news::Category::Club,
-        &format!("Link agreed with {name}"),
-        &format!("The club has agreed a partnership with {name}, who will take young players on loan."),
-        40,
-    );
-    Ok(format!("{name} are now an affiliated club for {} a year. You can send young players there on loan at once, without talks.", market::money(yearly)))
+    finalize_feeder_link(world, career, other, yearly)
 }
 
 pub fn unlink(world: &mut World, career: &mut Career, other: Id) -> Result<String, String> {
@@ -882,8 +1474,106 @@ pub fn unlink(world: &mut World, career: &mut Career, other: Id) -> Result<Strin
     if career.extra.clubhouse.affiliates.len() == before {
         return Err("That club is not an affiliated club.".into());
     }
+    career.extra.clubhouse.first_options.retain(|f| f.seller != other);
     remove_heritage_link(world, career.club_id, other, AffiliationKind::Feeder);
     Ok("The link has been ended. Players on loan there stay until their loans finish.".into())
+}
+
+/// Ends an active link with one of your Senior Affiliates (from the junior club's side).
+pub fn unlink_senior(world: &mut World, career: &mut Career, parent: Id) -> Result<String, String> {
+    if !can_manage_affiliates(career) {
+        return Err("Only someone running the club can end a senior affiliation.".into());
+    }
+    if takeover_freeze(career).is_some() {
+        return Err("Club partnerships are frozen while takeover talks are underway.".into());
+    }
+    seed_affiliates_from_heritage(world, career);
+    let club = career.club_id;
+    let Some(list) = career.extra.clubhouse.ai_affiliates.get_mut(&parent) else {
+        return Err("That club is not your senior affiliate.".into());
+    };
+    let before = list.len();
+    list.retain(|a| a.club != club);
+    if list.len() == before {
+        return Err("That club is not your senior affiliate.".into());
+    }
+    if list.is_empty() {
+        career.extra.clubhouse.ai_affiliates.remove(&parent);
+    }
+    remove_heritage_link(world, parent, club, AffiliationKind::Feeder);
+    let name = world.club(parent).map(|c| c.name.clone()).unwrap_or_default();
+    Ok(format!("Ended the senior affiliation with {name}. Existing loans continue until their end date."))
+}
+
+/// Eligible U23 surplus players at a Senior Affiliate whom the junior club may
+/// request on a 0%-wage loan (sorted by visible ability & age, never `hidden.potential`).
+pub fn parent_loan_candidates<'a>(world: &'a World, career: &Career, parent: Id) -> Vec<&'a Player> {
+    let today = career.date;
+    let mut squad: Vec<&Player> = world.squad(parent).filter(|p| p.loan.is_none()).collect();
+    squad.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
+    // Senior club retains its matchday core (top 18 by ability).
+    let core: std::collections::BTreeSet<Id> = squad.iter().take(18).map(|p| p.id).collect();
+    let mut out: Vec<&Player> = squad
+        .into_iter()
+        .filter(|p| {
+            !core.contains(&p.id)
+                && p.contract.is_some()
+                && (17..=23).contains(&world.age(&p.person))
+                && !career.intl.is_away(p.id, today)
+        })
+        .collect();
+    out.sort_by(|a, b| b.ability.cmp(&a.ability).then(world.age(&a.person).cmp(&world.age(&b.person))).then(a.id.cmp(&b.id)));
+    out.truncate(20);
+    out
+}
+
+/// Shared execution for an instant affiliate loan from `from` (parent) to `to` (junior).
+fn complete_affiliate_loan(world: &mut World, career: &mut Career, player: Id, from: Id, to: Id, recall_anytime: bool) -> Result<String, String> {
+    let until = Date::new(career.season.year + 1, 6, 30);
+    let today = career.date;
+    let p = world
+        .players
+        .iter_mut()
+        .find(|p| p.id == player && p.club_id == Some(from) && p.loan.is_none())
+        .ok_or("That player is not available to loan.")?;
+    let name = p.person.full_name();
+    p.club_id = Some(to);
+    p.squad = SquadRole::Senior;
+    p.loan = Some(Loan {
+        parent_id: from,
+        until,
+        wage_pct: 0,
+        option_to_buy: None,
+        clauses: LoanClauses {
+            recall_from: recall_anytime.then_some(today),
+            vs_parent: crate::model::ParentClause::BarredAll,
+            ..Default::default()
+        },
+    });
+    super::loans::started(world, player, today);
+    career.players.entry(player).or_default();
+    career.extra.registration.left_out.remove(&player);
+    career.extra.registration.ai_left_out.remove(&player);
+    career.extra.registration.ai_synced_day = None;
+    career.market.loan_listed.remove(&player);
+    career.market.listed.remove(&player);
+    career.market.head_turned.remove(&player);
+    career.market.follow_ups.retain(|f| f.player_id != player);
+    let other = world.club(to).map(|c| c.name.clone()).unwrap_or_default();
+    let from_name = world.club(from).map(|c| c.name.clone()).unwrap_or_default();
+    let move_news = market::News {
+        date: today,
+        player_id: player,
+        player_name: name.clone(),
+        from: Some(from),
+        to: Some(to),
+        kind: market::DealKind::Loan,
+        fee: 0,
+        text: format!("{name} joins {other} from {from_name} (loan)."),
+    };
+    career.market.news.push(move_news.clone());
+    career.market.history.push(move_news);
+    Ok(name)
 }
 
 /// Sends a young player to an affiliated club until the season ends.
@@ -892,8 +1582,11 @@ pub fn send(world: &mut World, career: &mut Career, player: Id, to: Id) -> Resul
         return Err("Whoever runs the club's transfers sends players on loan.".into());
     }
     seed_affiliates_from_heritage(world, career);
-    if !career.extra.clubhouse.affiliates.iter().any(|a| a.club == to) {
+    let Some(aff) = career.extra.clubhouse.affiliates.iter().find(|a| a.club == to).cloned() else {
         return Err("That is not an affiliated club.".into());
+    };
+    if !aff.clauses.loans {
+        return Err("This affiliation agreement does not include player loans.".into());
     }
     let club = career.club_id;
     let (Some(me_tier), Some(to_tier)) = (world.club(club).map(|c| c.tier), world.club(to).map(|c| c.tier)) else {
@@ -902,7 +1595,6 @@ pub fn send(world: &mut World, career: &mut Career, player: Id, to: Id) -> Resul
     if to_tier <= me_tier || world.club(to).map(|c| c.nation.as_str()) != world.club(club).map(|c| c.nation.as_str()) {
         return Err("Players can only be sent to an affiliated club in a lower domestic division.".into());
     }
-    let until = Date::new(career.season.year + 1, 6, 30);
     let today = career.date;
     if market::window_closes(today).is_none() {
         return Err(format!("Loans need the transfer window open; it opens on {}.", market::next_window_opens(today)));
@@ -933,37 +1625,188 @@ pub fn send(world: &mut World, career: &mut Career, player: Id, to: Id) -> Resul
         if !(17..=23).contains(&age) {
             return Err("Affiliated clubs take contracted players aged 17 to 23.".into());
         }
+        if loan_willingness(world, club, to, p) == LoanWillingness::Refuses {
+            let other = world.club(to).map(|c| c.name.clone()).unwrap_or_default();
+            return Err(format!("{} turned down the loan move to {other}: he feels he belongs at a higher level.", p.person.full_name()));
+        }
         super::registration::loan_check(world, p, club, to)?;
     }
-    let p = world.players.iter_mut().find(|p| p.id == player && p.club_id == Some(club) && p.loan.is_none()).ok_or("He is not yours to loan.")?;
-    let name = p.person.full_name();
-    p.club_id = Some(to);
-    p.squad = SquadRole::Senior;
-    p.loan = Some(Loan { parent_id: club, until, wage_pct: 0, option_to_buy: None, clauses: LoanClauses::default() });
-    super::loans::started(world, player, today);
-    career.players.entry(player).or_default();
-    career.extra.registration.left_out.remove(&player);
-    career.extra.registration.ai_left_out.remove(&player);
-    career.extra.registration.ai_synced_day = None;
-    career.market.loan_listed.remove(&player);
-    career.market.listed.remove(&player);
-    career.market.head_turned.remove(&player);
-    career.market.follow_ups.retain(|f| f.player_id != player);
+    let until = Date::new(career.season.year + 1, 6, 30);
+    let name = complete_affiliate_loan(world, career, player, club, to, aff.clauses.recall_anytime)?;
     let other = world.club(to).map(|c| c.name.clone()).unwrap_or_default();
-    let from_name = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
-    let move_news = market::News {
-        date: today,
-        player_id: player,
-        player_name: name.clone(),
-        from: Some(club),
-        to: Some(to),
-        kind: market::DealKind::Loan,
-        fee: 0,
-        text: format!("{name} joins {other} from {from_name} (loan)."),
-    };
-    career.market.news.push(move_news.clone());
-    career.market.history.push(move_news);
     Ok(format!("{name} joins {other} on loan until {until}. The club keeps paying his wages."))
+}
+
+/// Requests a 0%-wage loan of an eligible U23 surplus player from one of your Senior Affiliates.
+pub fn request_parent_loan(world: &mut World, career: &mut Career, player: Id, parent: Id) -> Result<String, String> {
+    if !career.seat.trades() || career.seat.person.is_some() || career.sacked {
+        return Err("Whoever runs the club's transfers requests players on loan.".into());
+    }
+    seed_affiliates_from_heritage(world, career);
+    let club = career.club_id;
+    let Some((_, aff)) = senior_affiliates_of(career, club).into_iter().find(|(p, _)| *p == parent) else {
+        return Err("That club is not your senior affiliate.".into());
+    };
+    if !aff.clauses.loans {
+        return Err("This senior affiliation does not include loan access.".into());
+    }
+    let (Some(me_tier), Some(parent_tier)) = (world.club(club).map(|c| c.tier), world.club(parent).map(|c| c.tier)) else {
+        return Err("Club not found.".into());
+    };
+    if me_tier <= parent_tier || world.club(club).map(|c| c.nation.as_str()) != world.club(parent).map(|c| c.nation.as_str()) {
+        return Err("Parent loans require your club to be in a lower domestic division than your senior affiliate.".into());
+    }
+    let today = career.date;
+    if market::window_closes(today).is_none() {
+        return Err(format!("Loans need the transfer window open; it opens on {}.", market::next_window_opens(today)));
+    }
+    if let Some(embargo_until) = super::fairplay::club_embargo(career, club) {
+        return Err(format!("Your club is under a transfer embargo until {embargo_until} and cannot bring in loan players."));
+    }
+    if takeover_freeze(career).is_some() {
+        return Err("Incoming loan moves are frozen while takeover talks are underway.".into());
+    }
+    if world.squad(club).filter(|p| p.squad == SquadRole::Senior).count() >= market::MAX_SENIORS() {
+        return Err("Your senior squad is full.".into());
+    }
+    if career.intl.is_away(player, today) {
+        return Err("He is away on international duty and cannot complete a loan move right now.".into());
+    }
+    if career.market.deals.iter().any(|d| d.player_id == player && !matches!(d.stage, market::Stage::Done | market::Stage::Collapsed)) {
+        return Err("He already has an active transfer or loan negotiation in progress.".into());
+    }
+    let eligible_ids: Vec<Id> = parent_loan_candidates(world, career, parent).into_iter().map(|p| p.id).collect();
+    if !eligible_ids.contains(&player) {
+        let pname = world.club(parent).map(|c| c.name.clone()).unwrap_or_default();
+        return Err(format!("{pname} are not willing to loan that player out right now."));
+    }
+    {
+        let p = world.players.iter().find(|p| p.id == player && p.club_id == Some(parent) && p.loan.is_none()).ok_or("Player not available.")?;
+        if loan_willingness(world, parent, club, p) == LoanWillingness::Refuses {
+            return Err(format!("{} turned down the loan move: he feels he is ready for a higher level.", p.person.full_name()));
+        }
+        super::registration::loan_check(world, p, parent, club)?;
+    }
+    let until = Date::new(career.season.year + 1, 6, 30);
+    let name = complete_affiliate_loan(world, career, player, parent, club, aff.clauses.recall_anytime)?;
+    let pname = world.club(parent).map(|c| c.name.clone()).unwrap_or_default();
+    Ok(format!("{name} joins on loan from {pname} until {until} with 0% wage contribution."))
+}
+
+/// Arranges the annual pre-season friendly covered by an affiliate agreement:
+/// away at your junior affiliate (feeder keeps 100% gate) or at home against
+/// your senior affiliate (your club keeps 100% gate).
+pub fn arrange_affiliate_friendly(world: &World, career: &mut Career, other: Id) -> Result<String, String> {
+    if !can_manage_affiliates(career) {
+        return Err("Only someone running the club can arrange affiliate friendlies.".into());
+    }
+    seed_affiliates_from_heritage(world, career);
+    let club = career.club_id;
+    let year = career.season.year;
+    let is_junior = career.extra.clubhouse.affiliates.iter().find(|a| a.club == other).cloned();
+    let is_senior = senior_affiliates_of(career, club).into_iter().find(|(p, _)| *p == other).map(|(_, a)| a);
+    let (home, aff) = match (is_junior, is_senior) {
+        (Some(a), _) => (false, a),
+        (None, Some(a)) => (true, a),
+        (None, None) => return Err("That club is not one of your affiliates.".into()),
+    };
+    if !aff.clauses.annual_friendly {
+        return Err("This affiliation agreement does not include an annual friendly.".into());
+    }
+    if aff.friendly_year == year
+        || super::preseason::friendlies(career)
+            .iter()
+            .any(|f| (f.home == club && f.away == other) || (f.home == other && f.away == club))
+    {
+        return Err("This season's affiliate friendly is already arranged or played.".into());
+    }
+    let msg = super::preseason::book_affiliate_friendly(world, career, other, home)?;
+    if let Some(a) = career.extra.clubhouse.affiliates.iter_mut().find(|a| a.club == other) {
+        a.friendly_year = year;
+    } else if let Some(list) = career.extra.clubhouse.ai_affiliates.get_mut(&other) {
+        if let Some(a) = list.iter_mut().find(|a| a.club == club) {
+            a.friendly_year = year;
+        }
+    }
+    Ok(msg)
+}
+
+/// Called from `market::open_terms` whenever a permanent transfer bid is accepted
+/// for a player: if the user's club holds a first-option clause on the selling
+/// club, notifies the user and opens a matching-bid window.
+pub(crate) fn maybe_trigger_first_option(world: &World, career: &mut Career, deal_id: u32) {
+    if !career.seat.trades() || career.seat.person.is_some() || career.sacked {
+        return;
+    }
+    let user = career.club_id;
+    let Some(d) = career.market.deals.iter().find(|d| d.id == deal_id).cloned() else { return };
+    if d.kind != market::DealKind::Permanent || d.to == user {
+        return;
+    }
+    let Some(seller) = d.from else { return };
+    if !has_first_option_on(career, user, seller) {
+        return;
+    }
+    if career.extra.clubhouse.first_options.iter().any(|f| f.player_id == d.player_id) {
+        return;
+    }
+    if career.market.deals.iter().any(|o| o.open() && o.player_id == d.player_id && o.to == user) {
+        return;
+    }
+    let today = career.date;
+    let expires = today.add_days(5);
+    // Give the user club a real window to match before the AI buyer closes terms.
+    if let Some(deal) = career.market.deals.iter_mut().find(|x| x.id == deal_id) {
+        let min_next = today.add_days(4);
+        if deal.ai_next.is_none_or(|dt| dt < min_next) {
+            deal.ai_next = Some(min_next);
+        }
+    }
+    let seller_name = world.club(seller).map(|c| c.name.clone()).unwrap_or_default();
+    let buyer_name = world.club(d.to).map(|c| c.name.clone()).unwrap_or_default();
+    career.extra.clubhouse.first_options.push(FirstOptionNotice {
+        player_id: d.player_id,
+        player_name: d.player_name.clone(),
+        seller,
+        rival_buyer: d.to,
+        rival_deal_id: deal_id,
+        fee: d.offer.fee,
+        expires,
+    });
+    career.message(
+        &seller_name,
+        &format!("First option: {}", d.player_name),
+        format!(
+            "{seller_name} have accepted a {} bid from {buyer_name} for {}. Under our affiliation agreement you may match the bid until {expires} on the Affiliates screen.",
+            market::money(d.offer.fee),
+            d.player_name
+        ),
+    );
+}
+
+pub fn decline_first_option(career: &mut Career, player_id: Id) -> Result<String, String> {
+    if !career.seat.trades() || career.seat.person.is_some() || career.sacked {
+        return Err("Whoever runs the club's transfers answers first-option notices.".into());
+    }
+    let before = career.extra.clubhouse.first_options.len();
+    career.extra.clubhouse.first_options.retain(|f| f.player_id != player_id);
+    if career.extra.clubhouse.first_options.len() == before {
+        return Err("That first-option notice is no longer open.".into());
+    }
+    Ok("Declined the first-option right to match the bid.".into())
+}
+
+fn prune_first_options(world: &World, career: &mut Career) {
+    let today = career.date;
+    let deals = &career.market.deals;
+    career.extra.clubhouse.first_options.retain(|f| {
+        if f.expires < today {
+            return false;
+        }
+        let still_at_seller = world.player(f.player_id).is_some_and(|p| p.club_id == Some(f.seller));
+        let rival_open = deals.iter().any(|d| d.id == f.rival_deal_id && d.open() && d.stage != market::Stage::Agreed);
+        still_at_seller && rival_open
+    });
 }
 
 // ------------------------------------------------------------ vision
@@ -1985,6 +2828,8 @@ pub fn daily(world: &mut World, career: &mut Career) {
     }
     let today = career.date;
     let club = career.club_id;
+    tick_affiliate_search(world, career);
+    prune_first_options(world, career);
     if career.extra.clubhouse.vision.is_empty() || career.extra.clubhouse.vision_club != club {
         career.extra.clubhouse.vision = pick_vision(world, career);
         career.extra.clubhouse.vision_club = club;
@@ -2129,6 +2974,7 @@ fn renew_affiliates_for(world: &mut World, career: &mut Career, parent: Id, link
         let Some(me_club) = world.club(parent).cloned() else {
             continue;
         };
+        let junior_is_user = !is_user && can_manage_affiliates(career) && a.club == career.club_id;
         // Division separation must still hold after promotion / relegation.
         if other_club.nation != me_club.nation
             || other_club.tier <= me_club.tier
@@ -2147,6 +2993,16 @@ fn renew_affiliates_for(world: &mut World, career: &mut Career, parent: Id, link
                     format!("Our partnership with {} is no longer eligible and has been ended.", other_club.name)
                 };
                 career.message("Board", "Affiliate link ended", why);
+            } else if junior_is_user {
+                let why = if other_club.tier <= me_club.tier {
+                    format!(
+                        "Our senior affiliation with {} has ended automatically because both clubs are no longer separated by division.",
+                        me_club.name
+                    )
+                } else {
+                    format!("Our senior affiliation with {} is no longer eligible and has been ended.", me_club.name)
+                };
+                career.message("Board", "Senior affiliate link ended", why);
             }
             continue;
         }
@@ -2165,6 +3021,16 @@ fn renew_affiliates_for(world: &mut World, career: &mut Career, parent: Id, link
                         "The club could not afford the {} yearly renewal fee for {}, so the affiliation has lapsed.",
                         market::money(a.yearly),
                         other_club.name
+                    ),
+                );
+            } else if junior_is_user {
+                career.message(
+                    "Board",
+                    "Senior affiliate link ended",
+                    format!(
+                        "{} could not cover the {} yearly renewal fee, so our senior affiliation with them has lapsed.",
+                        me_club.name,
+                        market::money(a.yearly)
                     ),
                 );
             }
@@ -2364,8 +3230,16 @@ pub fn reset(career: &mut Career) {
     };
 }
 
-pub fn badge(career: &Career) -> usize {
+fn ownership_badge(career: &Career) -> usize {
     usize::from(career.extra.clubhouse.takeover.is_some()) + usize::from(career.extra.clubhouse.probation.is_some())
+}
+
+fn affiliates_badge(career: &Career) -> usize {
+    usize::from(career.extra.clubhouse.affiliate_search.as_ref().is_some_and(|s| s.done)) + career.extra.clubhouse.first_options.len()
+}
+
+pub fn badge(career: &Career) -> usize {
+    ownership_badge(career) + affiliates_badge(career)
 }
 
 pub fn page(world: &World, career: &Career) -> Page {
@@ -2493,9 +3367,11 @@ pub fn page(world: &World, career: &Career) -> Page {
         }
     }
     // Affiliates.
-    let mut aff_tab: Vec<Block> =
-        vec![note("An affiliated club in a lower division takes your young players on loan at once, without talks, for a yearly fee. Up to two.")];
+    let mut aff_tab: Vec<Block> = vec![note(
+        "Manage senior and junior affiliate links: ask the board to find a partner for youth loans, a senior affiliate, or scouting reach. Agreements cover 0%-wage youth loans, first-option matching bids, and an annual pre-season friendly.",
+    )];
     let can_aff = can_manage_affiliates(career);
+    let can_trade = career.seat.trades() && career.seat.person.is_none() && !career.sacked;
     let frozen = takeover_freeze(career).is_some();
     let aff_off = if !can_aff {
         Some("Only someone running the club can manage affiliations.".to_string())
@@ -2504,6 +3380,206 @@ pub fn page(world: &World, career: &Career) -> Page {
     } else {
         None
     };
+
+    // 1) Active first-option matching-bid notices.
+    if !h.first_options.is_empty() {
+        let rows = h
+            .first_options
+            .iter()
+            .map(|f| {
+                let mut r = row(vec![
+                    pcell(world, f.player_id),
+                    ccell(world, f.seller),
+                    ccell(world, f.rival_buyer),
+                    cell(market::money(f.fee)),
+                    cell(f.expires.to_string()),
+                ]);
+                if can_trade {
+                    r = r
+                        .act(
+                            act("Match bid", "match_first_option")
+                                .arg("player", f.player_id)
+                                .confirm(format!("Match the {} bid for {} under your first-option clause?", market::money(f.fee), f.player_name)),
+                        )
+                        .act(act("Decline", "decline_first_option").arg("player", f.player_id).danger());
+                }
+                r
+            })
+            .collect();
+        aff_tab.push(table(
+            "First-option rights triggered",
+            &["Player", "Affiliate", "Rival bidder", "Accepted fee", "Expires"],
+            rows,
+            "",
+        ));
+    }
+
+    // 2) FM Board affiliate search / shortlist workflow.
+    match &h.affiliate_search {
+        Some(search) if !search.done => {
+            aff_tab.push(toned(
+                format!(
+                    "Board search in progress ({}): recommendations are expected by {}.",
+                    search.purpose.label(),
+                    search.ready_on
+                ),
+                "good",
+            ));
+            aff_tab.push(crate::career::pages::actions(
+                "",
+                vec![act("Cancel board search", "cancel_search").danger().off(aff_off.clone())],
+            ));
+        }
+        Some(search) => {
+            let fee_heading = if search.purpose == AffiliatePurpose::SeniorAffiliate { "Yearly income" } else { "Yearly fee" };
+            let rows = search
+                .candidates
+                .iter()
+                .map(|cand| {
+                    let div = world
+                        .club(cand.club)
+                        .and_then(|cl| world.competition(cl.competition_id))
+                        .map(|k| k.name.clone())
+                        .unwrap_or_default();
+                    row(vec![
+                        ccell(world, cand.club),
+                        cell(div),
+                        cell(crate::career::facilities::level_name(cand.training_level)),
+                        cell(market::money(cand.yearly)),
+                        cell(cand.fit_note.clone()),
+                    ])
+                    .act(
+                        act("Agree link", "pick_affiliate")
+                            .arg("club", cand.club)
+                            .confirm(format!("Confirm this {} partnership?", search.purpose.label().to_ascii_lowercase()))
+                            .off(aff_off.clone()),
+                    )
+                })
+                .collect();
+            aff_tab.push(table(
+                &format!("Board shortlist — {}", search.purpose.label()),
+                &["Club", "Division", "Training", fee_heading, "Terms & fit"],
+                rows,
+                "No suitable candidates found.",
+            ));
+            aff_tab.push(crate::career::pages::actions(
+                "",
+                vec![act("Dismiss shortlist", "cancel_search").danger().off(aff_off.clone())],
+            ));
+        }
+        None => {
+            let my_tier = c.map(|x| x.tier).unwrap_or(1);
+            let has_senior = !senior_affiliates_of(career, club).is_empty();
+            let mut req_acts = Vec::new();
+            if h.affiliates.len() < 2 {
+                req_acts.push(
+                    act("Ask board: domestic loan feeder", "search_affiliate")
+                        .arg("purpose", AffiliatePurpose::DomesticLoans.key())
+                        .confirm("Ask the board to find a lower-division loan affiliate?")
+                        .off(aff_off.clone()),
+                );
+            }
+            if my_tier > 1 && !has_senior {
+                req_acts.push(
+                    act("Ask board: senior affiliate", "search_affiliate")
+                        .arg("purpose", AffiliatePurpose::SeniorAffiliate.key())
+                        .confirm("Ask the board to find a higher-division senior affiliate?")
+                        .off(aff_off.clone()),
+                );
+            }
+            if career.scouting.partners.len() < crate::career::scouting::tune::club::MAX_PARTNERS() {
+                req_acts.push(
+                    act("Ask board: scouting & youth partner", "search_affiliate")
+                        .arg("purpose", AffiliatePurpose::ScoutingYouth.key())
+                        .confirm("Ask the board to find a scouting & youth partner club?")
+                        .off(aff_off.clone()),
+                );
+            }
+            if !req_acts.is_empty() {
+                aff_tab.push(crate::career::pages::actions("Board affiliation requests", req_acts));
+            }
+        }
+    }
+
+    // 3) Senior Affiliates (when managing a lower/mid-tier club linked to a parent).
+    let year = career.season.year;
+    let arranged_friendlies = super::preseason::friendlies(career);
+    let friendly_status = |other: Id, recorded_year: i32| -> (bool, String) {
+        if let Some(f) = arranged_friendlies.iter().find(|f| (f.home == club && f.away == other) || (f.home == other && f.away == club)) {
+            if f.result.is_some() {
+                (true, format!("Played ({})", f.date))
+            } else {
+                (true, format!("Arranged for {}", f.date))
+            }
+        } else if recorded_year == year {
+            (true, "Arranged this season".into())
+        } else {
+            (false, "Not arranged yet".into())
+        }
+    };
+
+    for (parent, a) in senior_affiliates_of(career, club) {
+        let pname = world.club(parent).map(|x| x.name.clone()).unwrap_or_default();
+        let tr = training_level_of(world, career, parent);
+        let (has_fr, fr_label) = friendly_status(parent, a.friendly_year);
+        aff_tab.push(facts(
+            &format!("Senior affiliate: {pname}"),
+            vec![
+                fact("Since", a.since.to_string()),
+                fact("Annual income", market::money(a.yearly)).tone("good"),
+                fact("Their division", world.club(parent).and_then(|x| world.competition(x.competition_id)).map(|k| k.name.clone()).unwrap_or_default()),
+                fact("Their training", crate::career::facilities::level_name(tr)),
+                fact("Annual home friendly", fr_label),
+            ],
+        ));
+        let loan_rows: Vec<_> = parent_loan_candidates(world, career, parent)
+            .into_iter()
+            .map(|p| {
+                let will = loan_willingness(world, parent, club, p);
+                let mut r = row(vec![
+                    pcell(world, p.id),
+                    cell(format!("{:?}", p.position)),
+                    cell(world.age(&p.person).to_string()),
+                    cell(will.label()).tone(will.tone()),
+                ]);
+                if can_trade {
+                    r = r.act(
+                        act("Request free loan", "parent_loan")
+                            .arg("player", p.id)
+                            .arg("parent", parent)
+                            .confirm(format!("Bring {} in on loan from {pname} for 0% wages?", p.person.full_name()))
+                            .off((will == LoanWillingness::Refuses).then(|| "He is not willing to drop down to this level.".to_string())),
+                    );
+                }
+                r
+            })
+            .collect();
+        aff_tab.push(table(
+            &format!("Available U23 loans from {pname} (0% wages)"),
+            &["Player", "Pos", "Age", "Interest"],
+            loan_rows,
+            "No surplus U23 players currently available from your senior affiliate.",
+        ));
+        let mut s_acts = Vec::new();
+        if a.clauses.annual_friendly && !has_fr {
+            s_acts.push(
+                act("Arrange annual home friendly", "affiliate_friendly")
+                    .arg("club", parent)
+                    .confirm(format!("Arrange a home friendly against {pname} (you keep 100% of gate receipts)?"))
+                    .off(aff_off.clone()),
+            );
+        }
+        s_acts.push(
+            act("End senior link", "unlink_senior")
+                .arg("club", parent)
+                .danger()
+                .confirm("End the senior affiliation?")
+                .off(aff_off.clone()),
+        );
+        aff_tab.push(crate::career::pages::actions("", s_acts));
+    }
+
+    // 4) Junior Affiliates (your lower-division domestic loan feeders).
     let young: Vec<&Player> = {
         let mut v: Vec<&Player> = world
             .squad(club)
@@ -2514,42 +3590,99 @@ pub fn page(world: &World, career: &Career) -> Page {
         v
     };
     for a in &h.affiliates {
-        let rows = young
-            .iter()
+        let aname = world.club(a.club).map(|x| x.name.clone()).unwrap_or_default();
+        let tr = training_level_of(world, career, a.club);
+        let (has_fr, fr_label) = friendly_status(a.club, a.friendly_year);
+        aff_tab.push(facts(
+            &aname,
+            vec![
+                fact("Since", a.since.to_string()),
+                fact("Costs each year", market::money(a.yearly)),
+                fact("Their division", world.club(a.club).and_then(|c| world.competition(c.competition_id)).map(|k| k.name.clone()).unwrap_or_default()),
+                fact("Training facilities", crate::career::facilities::level_name(tr)),
+                fact("Annual away friendly", fr_label),
+                fact("First option", if a.clauses.first_option { "Active" } else { "None" }),
+            ],
+        ));
+        // Players currently on loan at this affiliate, with direct Recall action.
+        let on_loan_rows: Vec<_> = world
+            .squad(a.club)
+            .filter(|p| p.loan.as_ref().is_some_and(|l| l.parent_id == club))
             .map(|p| {
-                let mut r = row(vec![pcell(world, p.id), cell(format!("{:?}", p.position)), cell(world.age(&p.person).to_string())]);
-                if career.seat.trades() && career.seat.person.is_none() && !career.sacked {
+                let s = career.players.get(&p.id);
+                let avg_rating = s
+                    .filter(|st| st.apps > 0)
+                    .map(|st| format!("{:.2}", st.rating_sum / f32::from(st.apps)))
+                    .unwrap_or_else(|| "-".into());
+                let mut r = row(vec![
+                    pcell(world, p.id),
+                    cell(s.map(|st| st.apps.to_string()).unwrap_or_else(|| "0".into())),
+                    cell(s.map(|st| st.goals.to_string()).unwrap_or_else(|| "0".into())),
+                    cell(avg_rating),
+                ]);
+                if can_trade {
                     r = r.act(
-                        act("Send on loan", "send")
+                        act("Recall", "recall_affiliate")
                             .arg("player", p.id)
-                            .arg("to", a.club)
-                            .confirm("He goes there until the end of the season; the club keeps paying him. Send him?"),
+                            .confirm(format!("Recall {} from his loan at {aname}?", p.person.full_name())),
                     );
                 }
                 r
             })
             .collect();
-        aff_tab.push(facts(
-            &world.club(a.club).map(|c| c.name.clone()).unwrap_or_default(),
-            vec![
-                fact("Since", a.since.to_string()),
-                fact("Costs each year", market::money(a.yearly)),
-                fact("Their division", world.club(a.club).and_then(|c| world.competition(c.competition_id)).map(|k| k.name.clone()).unwrap_or_default()),
-            ],
-        ));
-        aff_tab.push(table("Young players who could go", &["Player", "Pos", "Age"], rows, "No young players to send."));
-        aff_tab.push(crate::career::pages::actions(
-            "",
-            vec![act("End this link", "unlink").arg("club", a.club).danger().confirm("End the partnership?").off(aff_off.clone())],
-        ));
+        if !on_loan_rows.is_empty() {
+            aff_tab.push(table("Players currently on loan there", &["Player", "Apps", "Goals", "Avg rating"], on_loan_rows, ""));
+        }
+
+        let rows = young
+            .iter()
+            .map(|p| {
+                let will = loan_willingness(world, club, a.club, p);
+                let mut r = row(vec![
+                    pcell(world, p.id),
+                    cell(format!("{:?}", p.position)),
+                    cell(world.age(&p.person).to_string()),
+                    cell(will.label()).tone(will.tone()),
+                ]);
+                if can_trade {
+                    r = r.act(
+                        act("Send on loan", "send")
+                            .arg("player", p.id)
+                            .arg("to", a.club)
+                            .confirm("He goes there until the end of the season; the club keeps paying him. Send him?")
+                            .off((will == LoanWillingness::Refuses).then(|| "He is not willing to drop down to this level.".to_string())),
+                    );
+                }
+                r
+            })
+            .collect();
+        aff_tab.push(table("Young players who could go", &["Player", "Pos", "Age", "Willingness"], rows, "No young players to send."));
+
+        let mut j_acts = Vec::new();
+        if a.clauses.annual_friendly && !has_fr {
+            j_acts.push(
+                act("Arrange annual away friendly", "affiliate_friendly")
+                    .arg("club", a.club)
+                    .confirm(format!("Arrange a pre-season friendly away at {aname}?"))
+                    .off(aff_off.clone()),
+            );
+        }
+        j_acts.push(act("End this link", "unlink").arg("club", a.club).danger().confirm("End the partnership?").off(aff_off.clone()));
+        aff_tab.push(crate::career::pages::actions("", j_acts));
     }
-    if h.affiliates.len() < 2 {
+
+    // 5) Direct nomination table (Owner, DoF, or high-trust managers).
+    if h.affiliates.len() < 2 && direct_nomination_allowed(career) {
         let rows = affiliate_options(world, career)
             .into_iter()
             .map(|id| {
+                let tr = training_level_of(world, career, id);
+                let avg = squad_avg_ability(world, id);
                 row(vec![
                     ccell(world, id),
                     cell(world.club(id).and_then(|c| world.competition(c.competition_id)).map(|k| k.name.clone()).unwrap_or_default()),
+                    cell(crate::career::facilities::level_name(tr)),
+                    cell(avg.to_string()),
                     cell(market::money(affiliate_fee(world, id))),
                 ])
                 .act(
@@ -2564,7 +3697,12 @@ pub fn page(world: &World, career: &Career) -> Page {
                 )
             })
             .collect();
-        aff_tab.push(table("Clubs that could become affiliates", &["Club", "Division", "Yearly fee"], rows, "No suitable clubs."));
+        aff_tab.push(table(
+            "Nominate a domestic loan affiliate directly",
+            &["Club", "Division", "Training", "Squad avg", "Yearly fee"],
+            rows,
+            "No suitable clubs.",
+        ));
     }
     // Supporters.
     let exp = culture.expectation.map(|e| e.label().to_string()).unwrap_or_else(|| "Not known".into());
@@ -2755,9 +3893,9 @@ pub fn page(world: &World, career: &Career) -> Page {
             tab("money", "Projection", money_tab),
             tab("budgets", "Budgets and gate", budget_tab),
             tab("fans", "Supporters", fans_tab),
-            tab("affiliates", "Affiliates", aff_tab),
+            tab("affiliates", "Affiliates", aff_tab).badge(affiliates_badge(career)),
             tab("naming", "Naming rights", naming_tab),
-            tab("owner", "Ownership", own_tab).badge(badge(career)),
+            tab("owner", "Ownership", own_tab).badge(ownership_badge(career)),
         ],
         ..Default::default()
     }
@@ -2770,7 +3908,20 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
         "naming" => sell_naming(world, career, pages::arg_i64(args, "years")?),
         "link" => link(world, career, pages::arg_id(args, "club")?),
         "unlink" => unlink(world, career, pages::arg_id(args, "club")?),
+        "unlink_senior" => unlink_senior(world, career, pages::arg_id(args, "club")?),
         "send" => send(world, career, pages::arg_id(args, "player")?, pages::arg_id(args, "to")?),
+        "parent_loan" => request_parent_loan(world, career, pages::arg_id(args, "player")?, pages::arg_id(args, "parent")?),
+        "recall_affiliate" => super::loans::recall(world, career, pages::arg_id(args, "player")?),
+        "search_affiliate" => {
+            let key = pages::arg_str(args, "purpose")?;
+            let purpose = AffiliatePurpose::from_key(key).ok_or_else(|| format!("Unknown affiliation purpose: {key}"))?;
+            request_affiliate_search(world, career, purpose)
+        }
+        "pick_affiliate" => pick_search_candidate(world, career, pages::arg_id(args, "club")?),
+        "cancel_search" => cancel_affiliate_search(career),
+        "affiliate_friendly" => arrange_affiliate_friendly(world, career, pages::arg_id(args, "club")?),
+        "match_first_option" => market::exercise_first_option(world, career, pages::arg_id(args, "player")?),
+        "decline_first_option" => decline_first_option(career, pages::arg_id(args, "player")?),
         _ => Err("Unknown club command.".into()),
     }
 }
