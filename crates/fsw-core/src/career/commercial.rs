@@ -404,7 +404,8 @@ pub struct Week {
 pub fn week(world: &World, career: &Career) -> Week {
     let c = &career.commercial;
     let base = base_weekly(world, career.club_id);
-    let shop = (base as f64 * (1.0 - SPONSOR_SHARE()) * marketing_factor(c)) as i64;
+    let aff_boost = super::extra::clubhouse::commercial_affiliate_boost(world, career, career.club_id);
+    let shop = (base as f64 * (1.0 - SPONSOR_SHARE()) * marketing_factor(c) * aff_boost) as i64;
     let today = career.date;
     let sponsorship = c.deals.iter().filter(|d| d.running(today)).map(|d| d.annual / 52).sum();
     let wages = c.staff.iter().map(|s| s.wage_weekly).sum();
@@ -416,7 +417,8 @@ pub fn week(world: &World, career: &Career) -> Week {
 pub fn ai_week(scales: &super::economy::Scales, career: &Career, club: &crate::model::Club) -> Option<(i64, i64)> {
     let deals = career.commercial.ai_deals.get(&club.id)?;
     let base = weekly_with(scales, club, club.tier);
-    let shop = (base as f64 * (1.0 - SPONSOR_SHARE())).round() as i64;
+    let aff_boost = super::extra::clubhouse::ai_commercial_affiliate_boost(career, club.id);
+    let shop = (base as f64 * (1.0 - SPONSOR_SHARE()) * aff_boost).round() as i64;
     let today = career.date;
     let sponsorship = deals.iter().filter(|d| d.running(today)).map(|d| d.annual / 52).sum();
     Some((shop, sponsorship))

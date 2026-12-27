@@ -726,6 +726,29 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
                 }
             }
         }
+        // Foreign affiliated / partner / sister clubs can feed local prospects into the intake.
+        let aff_nations = super::extra::clubhouse::youth_pipeline_nations(world, career, club);
+        for (partner_nation, _partner_name) in aff_nations {
+            if !rng.chance(0.55) {
+                continue;
+            }
+            let pos = if intake_gks >= 1 { random_outfield_position(&mut rng) } else { random_position(&mut rng) };
+            if pos == Position::GK {
+                intake_gks += 1;
+            }
+            let age = rng.range_u32(15, 16);
+            let yr_bonus = world.nations.iter().find(|n| n.code == partner_nation).map(|n| f64::from(n.record.youth_rating) / 28.0).unwrap_or(1.8);
+            let target = (PlayerFactory::tier_ability(tier) + league - 21.5 + rng.normal(0.0, 4.8) + yr_bonus).clamp(25.0, 64.0);
+            let mut p = factory.player_in(&partner_nation, &mut rng, next_id, tier, pos, target, age, Some(club), true);
+            let lift = (gen * 2.0 + f64::from(recruit) * 0.75 + yr_bonus * 0.65).round() as i32;
+            let raw_pot = f64::from(p.hidden.potential) + f64::from(lift);
+            p.hidden.potential = crate::worldgen::players::compress_potential(p.ability, raw_pot);
+            p.value = crate::worldgen::market_value_with_rep(&p, age, Some(club_rep));
+            ids.push(p.id);
+            career.players.insert(p.id, super::PlayerState::default());
+            world.players.push(p);
+            next_id += 1;
+        }
         // A golden generation has a standout.
         if Grade::from_roll(gen) == Grade::Golden {
             if let Some(best) = world.players.iter_mut().filter(|p| ids.contains(&p.id)).max_by_key(|p| p.hidden.potential) {

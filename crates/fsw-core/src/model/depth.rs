@@ -411,7 +411,7 @@ pub struct FanCulture {
 choice!(Philosophy { Youth => "Develop young players", Local => "Sign local players", Attacking => "Play attacking football", Possession => "Keep the ball", Counter => "Counter-attack", Physical => "Physical football", Thrifty => "Spend carefully", BigSpender => "Spend big", BuyToSell => "Buy young, sell high", Stability => "Keep the manager" });
 choice!(BoardExpectation { Survive => "Avoid relegation", MidTable => "Mid-table", Promotion => "Push for promotion", TopHalf => "Top half", Title => "Win the league", Europe => "Qualify for continental football" });
 choice!(TacticalIdentity { Pressing => "High press", Possession => "Possession", Direct => "Direct", Counter => "Counter-attack", Defensive => "Defensive", Wing => "Wing play", Balanced => "Balanced" });
-choice!(AffiliationKind { Parent => "Parent club", Feeder => "Feeder club", Partner => "Partner club", Affiliate => "Affiliate", Reserve => "Reserve / B-team" });
+choice!(AffiliationKind { Parent => "Parent club", Feeder => "Feeder club", Partner => "Partner club", Affiliate => "Affiliate", Reserve => "Reserve / B-team", Sister => "Sister club" });
 
 /// A tie between clubs: who it is with and what kind.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
