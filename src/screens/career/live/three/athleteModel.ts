@@ -2,6 +2,7 @@
 import * as T from "three";
 import type { Identity } from "./identity";
 import { BOOTS, SOCKS, type KitChoice } from "./kitChoices";
+import { loadMotion, type Motion } from "./capture";
 import rigData from "./maps/athlete/athlete.json";
 
 // The match athlete built from MakeHuman by tools/makehuman (see its README).
@@ -56,6 +57,8 @@ export interface AthleteArt {
   /** Creases, seams and padding of the kit: slopes in red and green, depth in blue. */
   kit: T.Texture;
   skins: T.Texture[];
+  /** Recorded movement. Without it the players move by formula. */
+  motion?: Motion;
 }
 
 /** Build the shared attributes and the per-level index lists from the asset. */
@@ -168,11 +171,13 @@ export async function loadAthlete(signal: AbortSignal): Promise<AthleteArt> {
     new URL("./maps/athlete/skin4.webp", import.meta.url),
     new URL("./maps/athlete/skin5.webp", import.meta.url),
   ].slice(0, meta.skins.length);
+  // A match can go on without the recordings, on the older formulas.
+  const moves = loadMotion(signal).catch(() => undefined);
   const [kit, features, ...skins] = await Promise.all([
     image(new URL("./maps/athlete/kit.webp", import.meta.url), signal, false),
     ...[new URL("./maps/athlete/features.webp", import.meta.url), ...skinUrls].map((url) => image(url, signal)),
   ]);
-  return { meta, features, kit, skins, ...parseAthlete(meta, bin) };
+  return { meta, features, kit, skins, motion: await moves, ...parseAthlete(meta, bin) };
 }
 
 /** Which MakeHuman hair style a player wears (-1: none) and how much of

@@ -194,7 +194,7 @@ export function touchIntensity(m: MatchMove, speed: number) {
 // The recorded speed is outgoing. When a player kills an incoming
 // roll, bring his boot to the ball without adding a kick to his torso.
 // Use raw pitch coordinates on both sides of the half-time flip.
-function stopReach(f: MatchFrame, m: MatchMove) {
+export function stopReach(f: MatchFrame, m: MatchMove) {
   if (m.kind !== "carry" || m.control !== "close" || m.speed !== 0 || !m.contact) return 0;
   const at = moveFrame(m, f.fps);
   const from = Math.floor(at) - 1;

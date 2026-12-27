@@ -1,7 +1,7 @@
 import { conditionInterval } from "../../../replayCodec";
 import { netHit, type NetHit } from "./impacts";
 import { isDive, moveFrame, movesBetween, possessionAt, trackedMotion } from "./tracking";
-import type { MatchTrack } from "../../../types";
+import type { MatchMove, MatchTrack } from "../../../types";
 import { teamShape, type Pt, type TeamShape } from "./teamShape";
 import type { Id, MatchEvent, Note, OrderMark, PeriodMark, Replay } from "../../../types";
 import { periodIndexAt } from "../../../talk/filmHelpers";
@@ -104,7 +104,7 @@ export function sampleMatch(
   };
   const bm = fx(lerp(0)),
     bym = fy(lerp(1)),
-    bz = Math.max(0, lerp(2));
+    bz = Math.max(0, lerp(2), broughtDown(track?.moves, viewFrame, fps, hasFine ? fine[index * 47 + 2] / 100 : 0));
   const ballAt = (f: number) => data[Math.max(0, Math.min(total - 1, Math.floor(f))) * fl] / 10;
   const hits: NetHit[] = [];
   for (const m of movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame, fps)) {
@@ -183,6 +183,39 @@ export function sampleMatch(
     const fraction = tick + 1 !== leaving.get(i) && continuous(k, tick, tick + 1) ? frame - tick : 0;
     return trackedMotion(motion, i, tick, fraction, fps, flip, continuous(k, tick - 1, tick));
   };
+  // Where the ball (-1) or a player was, or will be, at another moment.
+  // Whole-body actions start before the contact they are timed to.
+  const placeAt = (i: number, frame: number, out: { x: number; y: number; z: number }) => {
+    const k = 3 + 2 * i;
+    const moment = Math.max(0, Math.min(total - 1, frame));
+    const tick = Math.floor(moment);
+    if (i >= 0 && (frame < (entered.get(i) ?? 0) || frame >= (leaving.get(i) ?? total) || absent(tick, k))) return false;
+    const ball = i < 0;
+    const [ax, ay] = ball ? [0, 1] : [k, k + 1];
+    let a = tick * fl,
+      b = Math.min(total - 1, tick + 1) * fl,
+      u = moment - tick,
+      from: ArrayLike<number> = data,
+      unit = 10;
+    if (hasFine) {
+      const at = 2 + moment * 3;
+      a = Math.floor(at) * 47;
+      b = Math.min(a + 47, fine.length - 47);
+      u = at - Math.floor(at);
+      from = fine;
+      unit = 100;
+    }
+    if (Math.abs(from[b + ax] - from[a + ax]) > 5.5 * unit || (from[b + ax] < 0 && from[b + ay] < 0)) u = 0;
+    out.x = fx((from[a + ax] + (from[b + ax] - from[a + ax]) * u) / unit);
+    out.z = fy((from[a + ay] + (from[b + ay] - from[a + ay]) * u) / unit);
+    out.y = ball ? Math.max(0, (from[a + 2] + (from[b + 2] - from[a + 2]) * u) / unit) : 0;
+    return true;
+  };
+  /** Recorded moves between two moments, either side of now. */
+  const movesFrom = (from: number, to: number) =>
+    movesBetween(track?.moves, from, to, fps).filter(
+      (m) => m.frame >= (entered.get(m.slot) ?? 0) && m.frame < (leaving.get(m.slot) ?? total),
+    );
   const prev = Math.max(0, f0 - 2);
   const coords = Array.from({ length: 22 }, (_, i) => {
     const k = 3 + i * 2;
@@ -235,7 +268,36 @@ export function sampleMatch(
     looks,
     recordedScans: !!scans,
     moves,
+    placeAt,
+    movesFrom,
   };
+}
+
+/** The recording puts a ball taken out of the air straight on the grass. Let
+ * it drop there from the chest, the thigh or the boot, in time for the next touch.
+ * `last`: its height in the sample before now, for the way in to the contact. */
+export function broughtDown(moves: MatchMove[] | undefined, frame: number, fps: number, last = 0) {
+  let height = 0;
+  for (const m of movesBetween(moves, frame - 0.6 * fps, frame + 0.4, fps)) {
+    if ((m.kind !== "control" && m.kind !== "touch") || !m.contact || m.contact[2] < 15) continue;
+    const hit = moveFrame(m, fps);
+    const from = m.contact[2] / 100,
+      age = (frame - hit) / fps;
+    if (age < 0) {
+      // The sample at the contact may already be down on the grass.
+      const sample = Math.floor(2 + frame * 3 + 1e-6);
+      const gap = 2 + hit * 3 - sample;
+      if (gap < 1.05) height = last + ((from - last) * (2 + frame * 3 - sample)) / gap;
+      continue;
+    }
+    let time = Math.min(0.55, Math.sqrt((2 * from) / 9.81));
+    for (const next of movesBetween(moves, hit + 0.1 * fps, hit + time * fps, fps)) {
+      const gap = (moveFrame(next, fps) - hit) / fps;
+      if (next.contact && gap > 0.1) time = Math.min(time, gap);
+    }
+    height = age < time ? from - (from / time - 4.905 * time) * age - 4.905 * age * age : 0;
+  }
+  return height;
 }
 
 export type MatchFrame = NonNullable<ReturnType<typeof sampleMatch>>;

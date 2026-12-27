@@ -356,9 +356,17 @@ the conversation model leaves the simulation running at the rates above.
 | 15 | A keeper can take a step, spread, dive, claim, catch, punch, tip or parry. | The keeper reads the predicted crossing point. Obstructed vision, momentum and time spent recovering affect when the keeper can reach the next shot. |
 | 16 | Shots dip or curl, rebounds vary by contact, and the net moves first at the strike point. | Rotation affects the simulated flight. Surface normals and grip determine rebounds. Playback adds brief compression, frame vibration and a wave through the net. |
 
-The animation search uses procedural strides and keyed poses. It needs no
-motion-capture download. The ball and net response use a simplified impact
-model. The net wave is visual and cannot change a goal decision.
+Match bodies move on real recordings and hand-keyed takes, packed in
+`maps/motion/` (see `tools/motion/README.md`). `mover.ts` blends walking,
+running, side steps and standing by pace and direction, and holds each
+planted boot on its spot. `actions.ts` picks a take for every header, tackle,
+fall, save, kick and high ball, and times it so its own contact falls on the
+recorded instant. The body may stray up to a metre from the 2D position for
+that, then drifts back. A controlled high ball now drops from the body to the
+boot; the recording puts it straight on the grass. If the file fails to load,
+or a body has no recordings, the older formulas take over. The ball and net
+response use a simplified impact model. The net wave is visual and cannot
+change a goal decision.
 
 ### Checking a replay
 
