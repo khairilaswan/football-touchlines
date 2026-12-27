@@ -176,7 +176,7 @@ pub fn scouting_partner_add(state: State<AppState>, club_id: Id) -> Result<Strin
 
 #[tauri::command(async)]
 pub fn scouting_partner_drop(state: State<AppState>, club_id: Id) -> Result<(), String> {
-    with_career(&state, |_, c, _| network::drop_partner(c, club_id))
+    with_career(&state, |w, c, _| network::drop_partner_world(w, c, club_id))
 }
 
 #[tauri::command(async)]

@@ -64,6 +64,7 @@ fn region_key(nation: &str, region: &str) -> String {
 
 /// Sets up the network the first time, and the budget each season.
 pub fn ensure(world: &World, career: &mut Career) {
+    crate::career::extra::clubhouse::seed_affiliates_from_heritage(world, career);
     if career.scouting.areas.is_empty() {
         let home = home_nation(world, career);
         let region = world.club(career.club_id).map(|c| c.region.clone()).unwrap_or_default();
@@ -184,9 +185,16 @@ pub(crate) fn bump(career: &mut Career, key: &str, gain: f32) {
     career.scouting.area_start.entry(key.to_string()).or_insert(0.0);
 }
 
-/// Weekly: areas nobody worked in fade a little; partners keep theirs up.
+/// Weekly: areas nobody worked in fade a little; partners and affiliates keep theirs up.
 pub fn weekly(world: &World, career: &mut Career, worked: &[String]) {
-    let partners: Vec<String> = career.scouting.partners.iter().filter_map(|p| world.club(p.club)).map(|c| c.nation.clone()).collect();
+    let mut partners: Vec<String> = career.scouting.partners.iter().filter_map(|p| world.club(p.club)).map(|c| c.nation.clone()).collect();
+    for a in &career.extra.clubhouse.affiliates {
+        if let Some(c) = world.club(a.club) {
+            if !partners.contains(&c.nation) {
+                partners.push(c.nation.clone());
+            }
+        }
+    }
     for n in &partners {
         bump(career, n, area::PARTNER_GAIN());
     }
@@ -252,14 +260,35 @@ pub fn partner_price(world: &World, career: &Career) -> i64 {
     money::PARTNER()[tier(world, career)]
 }
 
+pub(super) fn credit_partner(world: &mut World, career: &mut Career, club_id: Id, amount: i64) {
+    if amount <= 0 {
+        return;
+    }
+    if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club_id) {
+        c.finances.balance += amount;
+    }
+    if let Some(cs) = career.clubs.get_mut(&club_id) {
+        cs.ledger.commercial += amount;
+    }
+}
+
 pub fn add_partner(world: &mut World, career: &mut Career, club_id: Id) -> Result<String, String> {
     super::can_act(career)?;
+    if crate::career::extra::clubhouse::takeover_freeze(career).is_some() {
+        return Err("Club partnerships are frozen while takeover talks are underway.".into());
+    }
     if club_id == career.club_id {
         return Err("That is your own club.".into());
     }
     let c = world.club(club_id).ok_or("unknown club")?;
     let name = c.name.clone();
     let mine = world.club(career.club_id).ok_or("no club")?;
+    if world.is_reserve_club(career.club_id) || world.is_reserve_club(club_id) {
+        return Err("Reserve and B-teams cannot enter club partnerships.".into());
+    }
+    if crate::career::extra::clubhouse::is_rival(world, career.club_id, club_id) {
+        return Err(format!("{name} are rivals: neither board would agree to a partnership."));
+    }
     if c.reputation > mine.reputation {
         return Err(format!("{name} are bigger than us: they would want to be the senior partner."));
     }
@@ -272,8 +301,17 @@ pub fn add_partner(world: &mut World, career: &mut Career, club_id: Id) -> Resul
     let price = partner_price(world, career);
     afford(career, price, "A partnership")?;
     spend(world, career, "Partner clubs", price);
+    credit_partner(world, career, club_id, price);
     let year = career.season.year;
     career.scouting.partners.push(Partner { club: club_id, since: career.date, paid: year });
+    crate::career::extra::clubhouse::sync_heritage_link(
+        world,
+        career.club_id,
+        club_id,
+        crate::model::AffiliationKind::Partner,
+        career.date.year,
+        "Scouting knowledge and first look at young players",
+    );
     let nation = world.club(club_id).map(|c| c.nation.clone()).unwrap_or_default();
     bump(career, &nation, 10.0);
     Ok(format!(
@@ -293,13 +331,28 @@ pub fn drop_partner(career: &mut Career, club_id: Id) -> Result<(), String> {
     Ok(())
 }
 
+pub fn drop_partner_world(world: &mut World, career: &mut Career, club_id: Id) -> Result<(), String> {
+    drop_partner(career, club_id)?;
+    crate::career::extra::clubhouse::remove_heritage_link(world, career.club_id, club_id, crate::model::AffiliationKind::Partner);
+    Ok(())
+}
+
 /// Clubs that could become partners: smaller clubs, abroad or lower down.
 pub fn partner_candidates(world: &World, career: &Career) -> Vec<(Id, String, String, u8)> {
     let Some(mine) = world.club(career.club_id) else { return vec![] };
+    if world.is_reserve_club(mine.id) {
+        return vec![];
+    }
     let mut v: Vec<(Id, String, String, u8, u8)> = world
         .clubs
         .iter()
-        .filter(|c| c.id != mine.id && c.reputation <= mine.reputation && (c.nation != mine.nation || c.tier > mine.tier))
+        .filter(|c| {
+            c.id != mine.id
+                && c.reputation <= mine.reputation
+                && (c.nation != mine.nation || c.tier > mine.tier)
+                && !world.is_reserve_club(c.id)
+                && !crate::career::extra::clubhouse::is_rival(world, mine.id, c.id)
+        })
         .filter(|c| !career.scouting.partners.iter().any(|p| p.club == c.id))
         .map(|c| (c.id, c.name.clone(), world.nation_name(&c.nation), c.tier, c.reputation))
         .collect();

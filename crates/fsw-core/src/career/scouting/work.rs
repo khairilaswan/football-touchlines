@@ -1062,6 +1062,7 @@ fn monthly(world: &mut World, career: &mut Career) {
         let price = network::partner_price(world, career);
         if network::afford(career, price, "Partner clubs").is_ok() {
             network::spend(world, career, "Partner clubs", price);
+            network::credit_partner(world, career, club_id, price);
             if let Some(p) = career.scouting.partners.iter_mut().find(|p| p.club == club_id) {
                 p.paid = year;
             }
@@ -1083,7 +1084,14 @@ fn partner_picks(world: &World, career: &mut Career) {
     let partners: Vec<Id> = career.scouting.partners.iter().filter(|p| p.paid == year).map(|p| p.club).collect();
     for club_id in partners {
         let mut kids: Vec<&Player> = world.squad(club_id).filter(|p| world.age(&p.person) <= 21).collect();
-        kids.sort_by_key(|p| (std::cmp::Reverse(p.hidden.potential), p.id));
+        // Partner coaches judge youngsters imperfectly from visible ability and
+        // youth upside rather than omniscient hidden potential.
+        let score = |p: &Player| -> i32 {
+            let age = world.age(&p.person) as i32;
+            let noise = (hash_str(&format!("partner-pick-{}-{year}-{club_id}-{}", career.seed, p.id)) % 15) as i32 - 7;
+            i32::from(p.ability) * 2 + (22 - age).max(0) * 3 + noise
+        };
+        kids.sort_by_key(|p| (std::cmp::Reverse(score(p)), p.id));
         let picks: Vec<Player> = kids.into_iter().filter(|p| !career.scouting.ignored.contains(&p.id)).take(club::PARTNER_PICKS()).cloned().collect();
         if picks.is_empty() {
             continue;
