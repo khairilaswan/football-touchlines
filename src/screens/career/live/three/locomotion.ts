@@ -46,7 +46,13 @@ export function stridePlan(f: MatchFrame, i: number, previous: number, previousY
   const next = Math.min(f.f0 + 2, f.total - 1),
     dt = (next - f.viewFrame) / f.fps,
     k = 3 + i * 2;
-  if (dt > 0.06) {
+  if (f.tracked) {
+    const ahead = f.motionAt(i, Math.min(f.total - 1, f.viewFrame + 0.15 * f.fps));
+    if (ahead) {
+      vx = ahead.vx;
+      vz = ahead.vy;
+    }
+  } else if (dt > 0.06) {
     const x = f.at(next, k),
       y = f.at(next, k + 1);
     const ax = (f.fx(x / 10) - p.xm) / dt,
