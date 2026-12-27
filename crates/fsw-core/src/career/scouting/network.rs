@@ -185,11 +185,20 @@ pub(crate) fn bump(career: &mut Career, key: &str, gain: f32) {
     career.scouting.area_start.entry(key.to_string()).or_insert(0.0);
 }
 
-/// Weekly: areas nobody worked in fade a little; partners and affiliates keep theirs up.
+/// Weekly: areas nobody worked in fade a little; partners, affiliates, and sister clubs keep theirs up.
 pub fn weekly(world: &World, career: &mut Career, worked: &[String]) {
     let mut partners: Vec<String> = career.scouting.partners.iter().filter_map(|p| world.club(p.club)).map(|c| c.nation.clone()).collect();
     for a in &career.extra.clubhouse.affiliates {
-        if let Some(c) = world.club(a.club) {
+        if a.clauses.shared_scouting {
+            if let Some(c) = world.club(a.club) {
+                if !partners.contains(&c.nation) {
+                    partners.push(c.nation.clone());
+                }
+            }
+        }
+    }
+    for sid in crate::career::extra::clubhouse::sister_clubs_of(world, career.club_id) {
+        if let Some(c) = world.club(sid) {
             if !partners.contains(&c.nation) {
                 partners.push(c.nation.clone());
             }

@@ -40,6 +40,11 @@ pub struct Registration {
     /// (cannot be re-registered until registration reopens, preventing slot-cycling).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub injury_deregistered: BTreeSet<Id>,
+    /// Cumulative days a player has resided at a club in each foreign nation:
+    /// `(player_id, nation_code) -> days`. Grants naturalised second nationality
+    /// once `NationRecord::naturalisation_years * 365` days are reached.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub residency_days: BTreeMap<(Id, String), u16>,
 }
 
 fn is_zero_u8(n: &u8) -> bool {
@@ -660,6 +665,64 @@ pub fn daily(world: &World, career: &mut Career) {
             "Squad registration",
             format!("The squad is over the registration limit, so I have left out: {}. You can change the list on the Registration screen while registration is open.", dropped.join(", ")),
         );
+    }
+}
+
+/// Years of continuous/cumulative club residence needed to gain citizenship in `nation`
+/// (`0` when the nation does not naturalise foreign players).
+pub fn naturalisation_years(world: &World, nation: &str) -> u8 {
+    world
+        .nations
+        .iter()
+        .find(|n| n.code == nation)
+        .map(|n| n.record.naturalisation_years)
+        .unwrap_or(0)
+}
+
+/// Monthly residency tracker (called on day 1 of each month): accrues 30 days
+/// for every player currently registered at a club in a foreign nation, and
+/// grants naturalised second nationality once `naturalisation_years * 365` days
+/// have been reached.
+pub fn monthly_residency(world: &mut World, career: &mut Career) {
+    let club_nations: BTreeMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
+    let nat_days: BTreeMap<String, u16> = world
+        .nations
+        .iter()
+        .filter(|n| n.record.naturalisation_years > 0)
+        .map(|n| (n.code.clone(), u16::from(n.record.naturalisation_years).saturating_mul(365)))
+        .collect();
+    if nat_days.is_empty() {
+        return;
+    }
+    let user_club = (career.seat.at_club() && career.seat.person.is_none() && !career.sacked).then_some(career.club_id);
+    let mut granted: Vec<(Id, String, String, bool)> = Vec::new();
+    for p in world.players.iter_mut() {
+        let Some(cid) = p.club_id else { continue };
+        let Some(nation) = club_nations.get(&cid) else { continue };
+        let Some(&needed) = nat_days.get(nation) else { continue };
+        if p.person.nationalities().any(|n| n == nation) {
+            continue;
+        }
+        let key = (p.id, nation.clone());
+        let entry = career.extra.registration.residency_days.entry(key.clone()).or_insert(0);
+        *entry = entry.saturating_add(30);
+        if *entry >= needed {
+            p.person.identity.other_nationalities.push(nation.clone());
+            career.extra.registration.residency_days.remove(&key);
+            let ours = Some(cid) == user_club || p.loan.as_ref().is_some_and(|l| Some(l.parent_id) == user_club);
+            if ours {
+                granted.push((p.id, p.person.full_name(), nation.clone(), p.loan.is_some()));
+            }
+        }
+    }
+    for (_pid, pname, nation, on_loan) in granted {
+        let nname = world.nation_name(&nation);
+        let note = if on_loan {
+            format!("{pname} has completed his residency while on loan and gained {nname} citizenship. He now holds {nname} nationality for registration and work-permit rules.")
+        } else {
+            format!("{pname} has completed his residency and gained {nname} citizenship. He now counts as a {nname} national for registration and work-permit rules.")
+        };
+        career.message("Club secretary", &format!("Citizenship granted: {pname}"), note);
     }
 }
 

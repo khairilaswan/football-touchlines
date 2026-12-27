@@ -357,6 +357,7 @@ pub fn daily(world: &mut World, career: &mut Career, pack: &Pack) {
         loans::monthly(world, career);
         fairplay::monthly(world, career);
         contracts::monthly(world, career);
+        registration::monthly_residency(world, career);
     }
 }
 
