@@ -1,0 +1,482 @@
+{
+ "stroll": {
+  "at": 0,
+  "frames": 32,
+  "fps": 27.4286,
+  "loop": true,
+  "length": 1.217
+ },
+ "walk": {
+  "at": 2848,
+  "frames": 32,
+  "fps": 33.1034,
+  "loop": true,
+  "length": 1.442
+ },
+ "jog": {
+  "at": 5696,
+  "frames": 32,
+  "fps": 38.4,
+  "loop": true,
+  "length": 2.098
+ },
+ "run": {
+  "at": 8544,
+  "frames": 32,
+  "fps": 43.6364,
+  "loop": true,
+  "length": 2.37
+ },
+ "fast": {
+  "at": 11392,
+  "frames": 32,
+  "fps": 43.6364,
+  "loop": true,
+  "length": 2.585
+ },
+ "quick": {
+  "at": 14240,
+  "frames": 32,
+  "fps": 50.5263,
+  "loop": true,
+  "length": 2.804
+ },
+ "sprint": {
+  "at": 17088,
+  "frames": 32,
+  "fps": 50.5263,
+  "loop": true,
+  "length": 3.4
+ },
+ "walk2": {
+  "at": 19936,
+  "frames": 32,
+  "fps": 30.0,
+  "loop": true,
+  "length": 1.585
+ },
+ "jog2": {
+  "at": 22784,
+  "frames": 32,
+  "fps": 43.6364,
+  "loop": true,
+  "length": 2.013
+ },
+ "run2": {
+  "at": 25632,
+  "frames": 32,
+  "fps": 43.6364,
+  "loop": true,
+  "length": 2.279
+ },
+ "fast2": {
+  "at": 28480,
+  "frames": 32,
+  "fps": 48.0,
+  "loop": true,
+  "length": 2.589
+ },
+ "sprint2": {
+  "at": 31328,
+  "frames": 32,
+  "fps": 48.0,
+  "loop": true,
+  "length": 3.3
+ },
+ "side": {
+  "at": 34176,
+  "frames": 32,
+  "fps": 51.8919,
+  "loop": true,
+  "length": 0.833
+ },
+ "shuffle": {
+  "at": 37024,
+  "frames": 32,
+  "fps": 83.4783,
+  "loop": true,
+  "length": 0.972
+ },
+ "skip": {
+  "at": 39872,
+  "frames": 32,
+  "fps": 91.4286,
+  "loop": true,
+  "length": 0.804
+ },
+ "back": {
+  "at": 42720,
+  "frames": 32,
+  "fps": 33.1034,
+  "loop": true,
+  "length": 1.442
+ },
+ "backjog": {
+  "at": 45568,
+  "frames": 32,
+  "fps": 43.6364,
+  "loop": true,
+  "length": 2.013
+ },
+ "stand": {
+  "at": 48416,
+  "frames": 78,
+  "fps": 8.0,
+  "loop": true,
+  "length": 0.0
+ },
+ "stand2": {
+  "at": 55358,
+  "frames": 80,
+  "fps": 8.0,
+  "loop": true,
+  "length": 0.0
+ },
+ "stand3": {
+  "at": 62478,
+  "frames": 80,
+  "fps": 8.0,
+  "loop": true,
+  "length": 0.0
+ },
+ "stand4": {
+  "at": 69598,
+  "frames": 62,
+  "fps": 8.0,
+  "loop": true,
+  "length": 0.0
+ },
+ "ready": {
+  "at": 75116,
+  "frames": 66,
+  "fps": 8.0,
+  "loop": true,
+  "length": 0.0
+ },
+ "plunge": {
+  "at": 80990,
+  "frames": 175,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.42,
+   "down": 0.8,
+   "up": 3.42
+  }
+ },
+ "headTwo": {
+  "at": 96565,
+  "frames": 88,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "off": 0.683,
+   "hit": 0.933,
+   "land": 1.2,
+   "rise": 0.3
+  }
+ },
+ "headRun": {
+  "at": 104397,
+  "frames": 81,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "off": 0.5,
+   "hit": 0.7,
+   "land": 1.017,
+   "rise": 0.247
+  }
+ },
+ "headStand": {
+  "at": 111606,
+  "frames": 76,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.75,
+   "rise": 0.0
+  }
+ },
+ "leap": {
+  "at": 118370,
+  "frames": 88,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "off": 0.683,
+   "hit": 0.933,
+   "land": 1.2,
+   "rise": 0.3
+  }
+ },
+ "slide": {
+  "at": 126202,
+  "frames": 85,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.52,
+   "down": 0.4,
+   "up": 1.55,
+   "x": -0.093,
+   "z": 1.169
+  }
+ },
+ "poke": {
+  "at": 133767,
+  "frames": 48,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.42,
+   "x": -0.103,
+   "z": 1.043
+  }
+ },
+ "block": {
+  "at": 138039,
+  "frames": 46,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.4,
+   "x": -0.202,
+   "z": 0.651
+  }
+ },
+ "trip": {
+  "at": 142133,
+  "frames": 166,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.06,
+   "down": 0.42,
+   "up": 3.2
+  }
+ },
+ "knock": {
+  "at": 156907,
+  "frames": 196,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.05,
+   "down": 0.4,
+   "up": 3.9
+  }
+ },
+ "tumble": {
+  "at": 174351,
+  "frames": 118,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.42,
+   "down": 1.1,
+   "up": 1.75
+  }
+ },
+ "dive0": {
+  "at": 184853,
+  "frames": 181,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "set": 0.0,
+   "off": 0.38,
+   "hit": 0.6,
+   "down": 0.63,
+   "up": 3.1,
+   "x": 1.852,
+   "y": 0.241,
+   "z": 0.399,
+   "hx": 0.86,
+   "hz": 0.1
+  }
+ },
+ "dive1": {
+  "at": 200962,
+  "frames": 190,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "set": 0.0,
+   "off": 0.38,
+   "hit": 0.6,
+   "down": 0.84,
+   "up": 3.31,
+   "x": 2.03,
+   "y": 1.184,
+   "z": 0.273,
+   "hx": 1.02,
+   "hz": 0.12
+  }
+ },
+ "dive2": {
+  "at": 217872,
+  "frames": 194,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "set": 0.0,
+   "off": 0.38,
+   "hit": 0.6,
+   "down": 0.93,
+   "up": 3.4,
+   "x": 1.54,
+   "y": 1.973,
+   "z": 0.242,
+   "hx": 0.88,
+   "hz": 0.12
+  }
+ },
+ "claim": {
+  "at": 235138,
+  "frames": 101,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "off": 0.62,
+   "hit": 0.937,
+   "land": 1.237,
+   "rise": 0.406,
+   "x": 0.464,
+   "y": 2.44,
+   "z": 0.047
+  }
+ },
+ "scoop": {
+  "at": 244127,
+  "frames": 66,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.34,
+   "up": 0.95,
+   "x": -0.001,
+   "y": 0.367,
+   "z": 0.804
+  }
+ },
+ "spread": {
+  "at": 250001,
+  "frames": 59,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.26,
+   "up": 0.9,
+   "x": 0.033,
+   "y": 0.972,
+   "z": 0.366
+  }
+ },
+ "guard": {
+  "at": 255252,
+  "frames": 23,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {}
+ },
+ "chest": {
+  "at": 257299,
+  "frames": 43,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.35,
+   "x": -0.006,
+   "y": 1.349,
+   "z": 0.048
+  }
+ },
+ "thigh": {
+  "at": 261126,
+  "frames": 41,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.35,
+   "x": -0.124,
+   "y": 1.101,
+   "z": 0.289
+  }
+ },
+ "shot": {
+  "at": 264775,
+  "frames": 46,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.4,
+   "up": 0.7,
+   "x": -0.153,
+   "y": 0.273,
+   "z": 0.504
+  }
+ },
+ "pass": {
+  "at": 268869,
+  "frames": 46,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.4,
+   "up": 0.62,
+   "x": -0.252,
+   "y": 0.099,
+   "z": 0.357
+  }
+ },
+ "volley": {
+  "at": 272963,
+  "frames": 48,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.4,
+   "up": 0.72,
+   "x": -0.41,
+   "y": 0.934,
+   "z": 0.85
+  }
+ },
+ "cushion": {
+  "at": 277235,
+  "frames": 42,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.35,
+   "x": -0.328,
+   "y": 0.282,
+   "z": 0.532
+  }
+ }
+}

@@ -1,0 +1,873 @@
+import * as T from "three";
+import type { MatchMove } from "../../../../types";
+import type { MatchFrame } from "../matchFrame";
+import { isBallImpact, moveFrame } from "../tracking";
+import { headOf, hipsAt, Pose, type Clip, type Motion } from "./capture";
+import { isControl, stopReach, touchIntensity } from "./dribble";
+import { contactPoint } from "./ik";
+import { ease } from "./motion";
+
+// Whole-body actions: what a player does with a header, a challenge or a
+// fall. The match records the instant and the place of each contact. A plan
+// picks a take, times it so its own contact falls on that instant, and works
+// out how far the body has to stray from the recorded track to be there.
+
+const { clamp } = T.MathUtils;
+const { sin, cos, PI } = Math;
+const wrap = (a: number) => Math.atan2(sin(a), cos(a));
+const GRAVITY = 9.81;
+
+/** What a player is doing at one moment, over and above running about. */
+export interface Act {
+  clip: Clip;
+  mirror: boolean;
+  /** Seconds into the take. */
+  at: number;
+  weight: number;
+  /** Metres to raise the body, or to sink the hips when below nought. */
+  lift: number;
+  /** Which way the take faces, in the world. */
+  yaw: number;
+  /** A second take running in step with the first, and how much of it to use. */
+  also?: Clip;
+  blend?: number;
+  /** The plan already moves the body along the take's own path. */
+  placed?: boolean;
+  /** Turn of the chest against the hips. */
+  twist?: number;
+  /** Bring one boot onto the ball. */
+  guide?: Guide;
+}
+
+export interface Guide {
+  /** 1 the left boot, -1 the right. */
+  side: number;
+  /** The ball, and how far the take's own swing misses it. */
+  x: number;
+  z: number;
+  dx: number;
+  dy: number;
+  dz: number;
+  /** Swing along the line the ball leaves on, where the hips face another way. */
+  angle: number;
+  weight: number;
+}
+
+/** One boot on the ball between strides, as when dribbling. */
+export interface Reach {
+  weight: number;
+  /** The ball. */
+  x: number;
+  y: number;
+  z: number;
+  /** Where it sits against the boot, from the ankle: towards the other foot, up, ahead. */
+  inside: number;
+  up: number;
+  ahead: number;
+  /** How far the toes turn out. */
+  open: number;
+  share: number;
+}
+
+const newReach = (): Reach => ({ share: 0, weight: 0, x: 0, y: 0, z: 0, inside: 0, up: 0, ahead: 0, open: 0 });
+const blank = newReach();
+/** inside, up, ahead, open */
+const SPOTS: Record<string, readonly [number, number, number, number]> = {
+  inside: [0.15, -0.03, 0.085, 0.62],
+  outside: [-0.14, -0.03, 0.115, -0.4],
+  sole: [0, -0.225, 0.1, 0.1],
+  instep: [0.02, -0.03, 0.29, -0.05],
+};
+
+export interface Plan {
+  move: MatchMove;
+  /** The moment of contact, in seconds of match time. */
+  time: number;
+  /** When the take starts and stops mattering, against that moment. */
+  from: number;
+  to: number;
+  yaw: number;
+  /** How far the body is from the recorded track, at a time against contact. */
+  offset(age: number, out: { x: number; z: number }): void;
+  /** How much the player turns to face the action, at a time against contact. */
+  face(age: number): number;
+  act(age: number): Act;
+}
+
+interface Body {
+  scale: number;
+  leg: number;
+  seed: number;
+  /** The stronger foot: 1 left, -1 right. */
+  preferred: number;
+}
+
+const head = new T.Vector3(),
+  ball = new T.Vector3(),
+  before = new T.Vector3(),
+  after = new T.Vector3(),
+  place = new T.Vector3(),
+  other = new T.Vector3();
+const pose = new Pose();
+
+/** Follow the track, slow down to a rest on the grass, and catch up again after rising.
+ * `own`: how the take itself carries the body on from there. */
+function settle(
+  f: MatchFrame, slot: number, time: number, dx: number, dz: number, early: number, down: number, up: number,
+  own?: (age: number) => { x: number; z: number },
+) {
+  const now = new T.Vector3(),
+    rest = new T.Vector3();
+  const slide = 0.3;
+  return (age: number, out: { x: number; z: number }) => {
+    const rise = ease((age + early) / early);
+    out.x = dx * rise;
+    out.z = dz * rise;
+    if (own && age > 0) {
+      const step = own(age);
+      out.x += step.x;
+      out.z += step.z;
+    }
+    if (age > down) {
+      // The track runs on without the body: hold the body where it came to rest.
+      const held = down + slide * (1 - Math.exp(-(age - down) / slide));
+      const at = Math.min(age, up + 2.6);
+      if (f.placeAt(slot, (time + held) * f.fps, rest) && f.placeAt(slot, (time + at) * f.fps, now)) {
+        out.x += rest.x - now.x;
+        out.z += rest.z - now.z;
+      }
+      const home = 1 - ease((age - up) / 2.6);
+      out.x *= home;
+      out.z *= home;
+    }
+  };
+}
+
+/** Stray from the track in time for the contact, land, and drift back to it. */
+export function stray(age: number, back: number) {
+  const early = 0.95,
+    late = 0.3,
+    over = 0.09;
+  if (age <= -early || age >= back) return 0;
+  // Two cubic pieces that meet at the contact with the same speed.
+  const speed = 0.55;
+  if (age < 0) {
+    const u = 1 + age / early;
+    return u * u * (3 - 2 * u) + u * u * (u - 1) * speed * early;
+  }
+  if (age < late) {
+    const u = age / late;
+    const u2 = u * u,
+      u3 = u2 * u;
+    return 2 * u3 - 3 * u2 + 1 + (u3 - 2 * u2 + u) * speed * late + (3 * u2 - 2 * u3) * (1 + over);
+  }
+  return (1 + over) * (1 - ease((age - late) / (back - late)));
+}
+
+/** The direction the ball was sent off in by a touch, and how hard. */
+function push(f: MatchFrame, time: number) {
+  const at = (t: number, out: T.Vector3) => f.placeAt(-1, (time + t) * f.fps, out);
+  at(-0.14, before);
+  at(-0.02, after);
+  const inX = (after.x - before.x) / 0.12,
+    inZ = (after.z - before.z) / 0.12;
+  at(0.03, before);
+  at(0.15, after);
+  const x = (after.x - before.x) / 0.12 - inX,
+    z = (after.z - before.z) / 0.12 - inZ;
+  const force = Math.hypot(x, z);
+  return force > 2.5 ? Math.atan2(x, z) : Math.hypot(inX, inZ) > 1 ? Math.atan2(-inX, -inZ) : undefined;
+}
+
+function nextTouch(f: MatchFrame, slot: number, time: number, within: number) {
+  const next = f
+    .movesFrom((time + 0.05) * f.fps, (time + within) * f.fps)
+    .find((m) => m.slot === slot && !isBallImpact(m) && (m.contact || m.kind === "tackle" || m.kind === "contact"));
+  return next ? moveFrame(next, f.fps) / f.fps - time : within;
+}
+
+/** Meet a ball in the air with the forehead. */
+function heading(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, residue: { x: number; z: number }): Plan | undefined {
+  const time = moveFrame(move, f.fps) / f.fps;
+  if (!f.placeAt(move.slot, time * f.fps, place)) return;
+  const winner = move.kind !== "jump";
+  const run = f.motionAt(move.slot, time * f.fps - 0.35 * f.fps);
+  const facing = run ? (run.speed > 1.2 ? Math.atan2(run.vx, run.vy) : PI / 2 - run.angle) : 0;
+  let yaw = facing,
+    lift = 0,
+    x = place.x + residue.x,
+    z = place.z + residue.z;
+  let clip = motion.headStand;
+  let pace = run?.speed ?? 0;
+  if (winner) {
+    contactPoint(f, move, ball);
+    const sent = push(f, time);
+    // The forehead pushes the ball the way it leaves. The neck does the rest.
+    yaw = sent === undefined ? Math.atan2(ball.x - place.x, ball.z - place.z) : sent;
+    yaw = facing + clamp(wrap(yaw - facing), -2.5, 2.5);
+    pace += Math.hypot(ball.x - x, ball.z - z) * 0.9;
+    // Meet it with the brow, or the top of the head when it is as high as they can get.
+    const meet = (c: Clip, rise: number) => {
+      headOf(pose.read(c, c.marks.hit), body.leg, head).multiplyScalar(body.scale);
+      const need = (angle: number) => ball.y - sin(angle) * REACH - head.y;
+      let angle = 0.55;
+      while (angle < 1.2 && need(angle) + rise > 0.62) angle += 0.05;
+      const out = REACH * cos(angle);
+      x = ball.x - sin(yaw) * (out + head.z) - cos(yaw) * head.x;
+      z = ball.z - cos(yaw) * (out + head.z) + sin(yaw) * head.x;
+      return need(angle);
+    };
+    if (ball.y < 1.28 * body.scale && pace > 2.6 && winner && nextTouch(f, move.slot, time, 3) > 2.4) return plunging(motion, f, move, body, time, facing, sent ?? yaw, x, z);
+    lift = meet(clip, 0);
+    if (lift > 0.035) {
+      clip = pace > 2.3 ? motion.headRun : motion.headTwo;
+      lift = meet(clip, clip.marks.rise * body.scale);
+    }
+  } else {
+    const won = f.movesFrom((time - 0.25) * f.fps, (time + 0.25) * f.fps).find((m) => m.kind === "header" && m.slot === move.opponent);
+    if (!won) return;
+    const rival = heading(motion, f, won, body, { x: 0, z: 0 });
+    if (!rival || !f.placeAt(won.slot, time * f.fps, other)) return;
+    // Beside the winner, close enough to lean on them.
+    rival.offset(0, gone);
+    const ox = other.x + gone.x,
+      oz = other.z + gone.z;
+    const apart = Math.hypot(x - ox, z - oz);
+    const a = apart > 0.12 ? Math.atan2(x - ox, z - oz) : rival.yaw + PI * 0.7;
+    const gap = clamp(apart, 0.5, 0.72);
+    x = ox + sin(a) * gap;
+    z = oz + cos(a) * gap;
+    contactPoint(f, won, ball);
+    yaw = Math.atan2(ball.x - x, ball.z - z);
+    clip = motion.leap;
+    lift = clamp(((move.jump ?? 20) / 100) * 0.95, 0.12, 0.6) - clip.marks.rise * body.scale;
+  }
+  const { hit, off, land } = clip.marks;
+  const jumping = off !== undefined;
+  const rise = jumping ? Math.max(0.03, clip.marks.rise * body.scale + lift) : 0;
+  // A body thrown up to this height hangs for just this long.
+  const hang = Math.sqrt((2 * rise) / GRAVITY);
+  const wind = jumping ? 0.36 : 0.42;
+  const back = Math.max(0.7, nextTouch(f, move.slot, time, 2));
+  const mirror = !!((body.seed ^ move.frame) & 1);
+  const dx = x - place.x - residue.x,
+    dz = z - place.z - residue.z;
+  return {
+    move,
+    time,
+    from: -hang - wind,
+    to: jumping ? hang + 0.62 : 0.75,
+    yaw,
+    offset(age, out) {
+      const s = stray(age, back);
+      out.x = dx * s;
+      out.z = dz * s;
+    },
+    face: (age) => ease((age + 1.0) / 0.55) * (1 - ease((age - 0.3) / 0.5)),
+    act(age) {
+      let at = hit + age,
+        up = lift;
+      if (jumping) {
+        if (age < -hang) at = off + age + hang;
+        else if (age < 0) at = hit + (age * (hit - off)) / hang;
+        else if (age < hang) at = hit + (age * (land - hit)) / hang;
+        else at = land + age - hang;
+        up = lift * Math.max(0, 1 - (age / hang) ** 2);
+      } else up = lift * ease(1 + age / 0.4) * (1 - ease((age - 0.1) / 0.45));
+      const weight = ease((age + hang + wind) / 0.2) * (1 - ease((age - hang - 0.16) / (jumping ? 0.42 : 0.5)));
+      return { clip, mirror, at, weight, lift: up, yaw };
+    },
+  };
+}
+
+/** Throw the whole body at a ball too low to head standing up. */
+function plunging(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, time: number, facing: number, sent: number, x: number, z: number): Plan {
+  const clip = motion.plunge;
+  const { hit, down, up } = clip.marks;
+  const yaw = facing + clamp(wrap(sent - facing), -0.8, 0.8);
+  const mirror = !!((body.seed ^ move.frame) & 1);
+  headOf(pose.read(clip, hit), body.leg, head).multiplyScalar(body.scale);
+  const hx = mirror ? -head.x : head.x,
+    hz = head.z + REACH * cos(0.15);
+  const dx = ball.x - (cos(yaw) * hx + sin(yaw) * hz) - x,
+    dz = ball.z - (cos(yaw) * hz - sin(yaw) * hx) - z;
+  const lift = clamp(ball.y - sin(0.15) * REACH - head.y, -0.4, 0.4);
+  return {
+    move, time, yaw,
+    from: -hit,
+    to: clip.frames / clip.fps - hit,
+    offset: settle(f, move.slot, time, dx, dz, 0.6, down - hit, up - hit),
+    face: (age) => ease((age + 0.75) / 0.4) * (1 - ease((age - up + hit) / 0.6)),
+    act: (age) => ({
+      clip, mirror, yaw, at: hit + age,
+      lift: lift * ease(1 + age / 0.26) * (1 - ease(age / 0.3)),
+      weight: ease((age + hit) / 0.16) * (1 - ease((age - up + hit) / 0.45)),
+    }),
+  };
+}
+
+/** Bring down a ball in the air: on the chest, the thigh or a raised boot. */
+function taking(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, residue: { x: number; z: number }): Plan | undefined {
+  // Keepers use their hands, and a ball that flies on was only in the way.
+  if (!move.contact || move.slot % 11 === 0 || (move.kind === "touch" && (move.speed ?? 0) > 14)) return;
+  const time = moveFrame(move, f.fps) / f.fps;
+  if (!f.placeAt(move.slot, time * f.fps, place)) return;
+  contactPoint(f, move, ball);
+  const { scale } = body;
+  const height = ball.y / scale;
+  if (height < 0.34) return;
+  if (height > 1.54) return heading(motion, f, move, body, residue);
+  const clip = motion[height > 1.18 ? "chest" : height > 0.8 ? "thigh" : "cushion"];
+  const x0 = place.x + residue.x,
+    z0 = place.z + residue.z;
+  f.placeAt(-1, (time - 0.14) * f.fps, before);
+  const bearing = Math.atan2(before.x - ball.x, before.z - ball.z);
+  const run = speedAt(f, move.slot, time - 0.3) ?? speedAt(f, move.slot, time);
+  const facing = run && run.speed > 1.4 ? Math.atan2(run.vx, run.vy) : bearing;
+  const yaw = facing + clamp(wrap(bearing - facing), -1.25, 1.25);
+  const toLeft = (ball.x - x0) * cos(yaw) - (ball.z - z0) * sin(yaw);
+  const mirror = move.left ?? (Math.abs(toLeft) > 0.1 ? toLeft > 0 : body.preferred > 0);
+  const { marks } = clip;
+  const { hit } = marks;
+  const mx = (mirror ? -1 : 1) * marks.x * scale,
+    mz = marks.z * scale;
+  let dx = ball.x - (cos(yaw) * mx + sin(yaw) * mz) - x0,
+    dz = ball.z - (cos(yaw) * mz - sin(yaw) * mx) - z0;
+  const short = Math.min(1, 0.7 / Math.max(0.01, Math.hypot(dx, dz)));
+  dx *= short;
+  dz *= short;
+  const miss = ball.y - marks.y * scale;
+  const boot = clip === motion.cushion;
+  const lift = boot ? 0 : clamp(miss, -0.24, 0.16);
+  const back = clamp(nextTouch(f, move.slot, time + 0.1, 0.8) + 0.1, 0.35, 0.8);
+  const { x, z } = ball;
+  return {
+    move, time, yaw,
+    from: -hit,
+    to: 0.55,
+    offset(age, o) {
+      const w = age < 0 ? ease(1 + age / 0.6) : 1 - ease((age - 0.04) / back);
+      o.x = dx * w;
+      o.z = dz * w;
+    },
+    face: (age) => ease((age + 0.8) / 0.45) * (1 - ease((age - 0.1) / 0.4)),
+    act(age) {
+      const near = age < 0 ? ease(1 + age / 0.2) : 1 - ease(age / 0.22);
+      return {
+        clip, mirror, yaw, at: hit + age,
+        lift: lift * (age < 0 ? ease(1 + age / 0.24) : 1 - ease(age / 0.26)),
+        weight: ease((age + hit) / 0.2) * (1 - ease((age - 0.1) / 0.34)),
+        guide: boot ? { side: mirror ? 1 : -1, x, z, dx: 0, dy: miss, dz: 0, angle: 0, weight: near } : undefined,
+      };
+    },
+  };
+}
+
+const speedAt = (f: MatchFrame, slot: number, time: number) => f.motionAt(slot, time * f.fps);
+
+/** Keep a tackler off the player they have just brought down. */
+function beside(f: MatchFrame, slot: number, foul: MatchMove, time: number) {
+  const at = moveFrame(foul, f.fps) / f.fps;
+  const run = speedAt(f, foul.slot, at - 0.1) ?? speedAt(f, foul.slot, at);
+  const lying = new T.Vector3(),
+    now = new T.Vector3();
+  if (!run || !f.placeAt(foul.slot, (at + 0.55) * f.fps, lying) || !f.placeAt(slot, (time + 0.5) * f.fps, now)) return;
+  const yaw = run.speed > 0.8 ? Math.atan2(run.vx, run.vy) : PI / 2 - run.angle;
+  const ax = sin(yaw),
+    az = cos(yaw);
+  const across = (now.x - lying.x) * az - (now.z - lying.z) * ax;
+  const side = Math.sign(across) || 1;
+  return (age: number, out: { x: number; z: number }) => {
+    const w = ease((age - 0.05) / 0.5) * (1 - ease((age - 2.6) / 1.2));
+    if (w <= 0 || !f.placeAt(slot, (time + age) * f.fps, now)) return;
+    const x = now.x + out.x - lying.x,
+      z = now.z + out.z - lying.z;
+    const along = Math.abs(x * ax + z * az);
+    const gap = Math.max(0, 0.72 - (x * az - z * ax) * side) * (1 - ease((along - 0.95) / 0.5)) * w * side;
+    out.x += gap * az;
+    out.z -= gap * ax;
+  };
+}
+
+/** Win the ball, or try to: slide in, stretch a toe at it, or block it square on. */
+function challenge(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, residue: { x: number; z: number }): Plan | undefined {
+  const time = moveFrame(move, f.fps) / f.fps;
+  if (!f.placeAt(move.slot, time * f.fps, place) || !f.placeAt(-1, time * f.fps, ball)) return;
+  const before = speedAt(f, move.slot, time - 0.3) ?? speedAt(f, move.slot, time);
+  if (!before) return;
+  const after = speedAt(f, move.slot, time + 1)?.speed ?? before.speed;
+  const next = nextTouch(f, move.slot, time, 3);
+  const foul = f.movesFrom((time - 0.3) * f.fps, (time + 0.5) * f.fps).find((m) => m.kind === "contact" && m.opponent === move.slot);
+  const aside = foul && beside(f, move.slot, foul, time);
+  const x = place.x + residue.x,
+    z = place.z + residue.z;
+  const far = Math.hypot(ball.x - x, ball.z - z);
+  const luck = (Math.imul(body.seed ^ (move.frame * 7919), 0x9e3779b1) >>> 0) / 2 ** 32;
+  // Go to ground at a run, when nothing asks for the feet again at once.
+  const slide = before.speed > 3.4 && next > 2.1 && (foul || after < 2.9) && far > 0.55 && luck < (foul ? 0.8 : 0.72);
+  const clip = slide ? motion.slide : far > 0.95 || before.speed > 4.6 ? motion.poke : motion.block;
+  const { hit } = clip.marks;
+  const travel = before.speed > 1 ? Math.atan2(before.vx, before.vy) : PI / 2 - before.angle;
+  // Face the ball from a stride back along the run.
+  const bx = ball.x - (x - before.vx * 0.3),
+    bz = ball.z - (z - before.vy * 0.3);
+  const yaw = travel + clamp(wrap(Math.atan2(bx, bz) - travel), -1.25, 1.25);
+  const mirror = luck * 4 - Math.floor(luck * 4) < 0.75 ? body.preferred > 0 : body.preferred < 0;
+  const reach = body.scale * (0.35 + 0.65 * body.leg);
+  const rx = (mirror ? -1 : 1) * clip.marks.x * reach,
+    rz = clip.marks.z * reach;
+  let dx = ball.x - (cos(yaw) * rx + sin(yaw) * rz) - x,
+    dz = ball.z - (cos(yaw) * rz - sin(yaw) * rx) - z;
+  const most = slide ? 0.95 : 0.75;
+  const short = Math.min(1, most / Math.max(0.01, Math.hypot(dx, dz)));
+  dx *= short;
+  dz *= short;
+  const length = clip.frames / clip.fps;
+  const base = { move, time, yaw, from: -hit, face: (age: number) => ease((age + 0.7) / 0.4) * (1 - ease((age - 0.2) / 0.5)) };
+  if (slide) {
+    const up = clip.marks.up - hit;
+    const rest = settle(f, move.slot, time, dx, dz, 0.7, 0.32, up - 0.35);
+    return {
+      ...base,
+      to: length - hit,
+      offset(age, o) {
+        rest(age, o);
+        aside?.(age, o);
+      },
+      face: (age) => ease((age + 0.7) / 0.4) * (1 - ease((age - up) / 0.6)),
+      act: (age) => ({ clip, mirror, at: hit + age, yaw, lift: 0, weight: ease((age + hit) / 0.18) * (1 - ease((age - up + 0.05) / 0.36)) }),
+    };
+  }
+  // A tackler who comes away with the ball gets straight back into stride.
+  const quick = next < 0.6;
+  const until = quick ? 0.12 : 0.24;
+  const back = clamp(next, 0.45, 1.3);
+  return {
+    ...base,
+    to: length - hit,
+    offset(age, out) {
+      const s = age < 0 ? ease((age + 0.6) / 0.6) : 1 - ease((age - 0.05) / back);
+      out.x = dx * s;
+      out.z = dz * s;
+      aside?.(age, out);
+    },
+    act: (age) => ({ clip, mirror, at: hit + age, yaw, lift: 0, weight: ease((age + hit) / 0.16) * (1 - ease((age - until) / (quick ? 0.24 : 0.34))) }),
+  };
+}
+
+/** Pass, cross, clear or shoot. The swing grows with the pace on the ball. */
+function kicking(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, residue: { x: number; z: number }): Plan | undefined {
+  if (move.left === undefined || !move.contact || move.surface === "heel" || move.surface === "sole") return;
+  const time = moveFrame(move, f.fps) / f.fps;
+  if (!f.placeAt(move.slot, time * f.fps, place)) return;
+  contactPoint(f, move, ball);
+  const power = move.speed ?? 12;
+  const high = ball.y > 0.5;
+  const swing = clamp((power - 11) / (move.surface === "inside" ? 16 : 9), 0, move.surface === "inside" && move.kind !== "shot" ? 0.6 : 1);
+  const clip = motion[high ? "volley" : "pass"];
+  const also = high ? undefined : motion.shot;
+  const mark = (k: string) => (also ? clip.marks[k] + (also.marks[k] - clip.marks[k]) * swing : clip.marks[k]);
+  const side = move.left ? 1 : -1;
+  const mirror = move.left;
+  const sent = PI / 2 - ((move.direction ?? 0) / 128 + Number(f.flip)) * PI;
+  const run = speedAt(f, move.slot, time - 0.35) ?? speedAt(f, move.slot, time);
+  const facing = !run ? sent : run.speed > 1.4 ? Math.atan2(run.vx, run.vy) : Math.atan2(ball.x - place.x, ball.z - place.z);
+  // A pass across the body leaves the hips behind; one to the other side needs them round.
+  const off = wrap(sent - facing);
+  const across = off * side < 0;
+  const lag = Math.sign(off) * Math.min(Math.abs(off), across ? 0.7 - 0.35 * swing : 0.34 - 0.2 * swing);
+  const yaw = sent - lag;
+  const twist = -Math.sign(off) * Math.min(Math.max(0, Math.abs(off) - Math.abs(lag)) * 0.35, 0.35);
+  const { scale } = body;
+  const mx = (mirror ? -1 : 1) * mark("x") * scale,
+    mz = mark("z") * scale;
+  const wantX = ball.x - (cos(yaw) * mx + sin(yaw) * mz),
+    wantZ = ball.z - (cos(yaw) * mz - sin(yaw) * mx);
+  let dx = wantX - place.x - residue.x,
+    dz = wantZ - place.z - residue.z;
+  const most = 0.6;
+  const short = Math.min(1, most / Math.max(0.01, Math.hypot(dx, dz)));
+  const missX = dx * (1 - short),
+    missZ = dz * (1 - short);
+  dx *= short;
+  dz *= short;
+  const last = f
+    .movesFrom((time - 0.6) * f.fps, (time - 0.02) * f.fps)
+    .filter((m) => m.slot === move.slot && m.contact && !isBallImpact(m))
+    .pop();
+  const since = last ? time - moveFrame(last, f.fps) / f.fps : 1;
+  const next = nextTouch(f, move.slot, time, 1.2);
+  const { hit } = clip.marks;
+  const wind = clamp(since - 0.02, 0.14, 0.36);
+  const lead = clamp(since, 0.2, 0.55);
+  const after = 0.12 + 0.1 * swing;
+  const back = clamp(next, 0.4, 0.75);
+  const x = ball.x,
+    y = ball.y,
+    z = ball.z;
+  return {
+    move, time, yaw,
+    from: -wind,
+    to: 0.62,
+    offset(age, o) {
+      const w = age < 0 ? ease(1 + age / lead) : 1 - ease(age / back);
+      o.x = dx * w;
+      o.z = dz * w;
+    },
+    face: (age) => ease((age + 0.75) / 0.5) * (1 - ease((age - 0.12) / 0.4)),
+    act(age) {
+      const near = age < 0 ? ease(1 + age / 0.17) : 1 - ease(age / 0.2);
+      return {
+        clip, also, blend: swing, mirror, at: hit + age, yaw, lift: 0, twist,
+        weight: ease((age + wind) / Math.min(0.16, wind * 0.8)) * (1 - ease((age - after) / 0.32)),
+        guide: { side, x, z, dx: missX, dy: y - mark("y") * scale, dz: missZ, angle: lag, weight: near },
+      };
+    },
+  };
+}
+
+/** Brought down by a foul: over the shoulder, flat on the front, or bundled over sideways. */
+function fall(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, residue: { x: number; z: number }): Plan | undefined {
+  const time = moveFrame(move, f.fps) / f.fps;
+  const run = speedAt(f, move.slot, time - 0.1) ?? speedAt(f, move.slot, time);
+  if (!run || !f.placeAt(move.slot, time * f.fps, place)) return;
+  const luck = (Math.imul(body.seed ^ (move.frame * 5779), 0x9e3779b1) >>> 0) / 2 ** 32;
+  const clip = run.speed > 3 ? (luck < 0.4 ? motion.tumble : luck < 0.85 ? motion.trip : motion.knock) : luck < 0.8 ? motion.knock : motion.trip;
+  const { hit, down, up } = clip.marks;
+  const yaw = run.speed > 0.8 ? Math.atan2(run.vx, run.vy) : PI / 2 - run.angle;
+  // Fall away from whoever did it.
+  let mirror = luck * 8 - Math.floor(luck * 8) < 0.5;
+  if (move.opponent !== undefined && f.placeAt(move.opponent, time * f.fps, other)) {
+    const side = (other.x - place.x) * cos(yaw) - (other.z - place.z) * sin(yaw);
+    if (Math.abs(side) > 0.12) mirror = side > 0;
+  }
+  const length = clip.frames / clip.fps;
+  const early = Math.min(hit, 0.22);
+  const p = new T.Vector3();
+  const own = (age: number) => {
+    hipsAt(clip, hit + age, p).multiplyScalar(body.scale);
+    const x = mirror ? -p.x : p.x;
+    return p.set(cos(yaw) * x + sin(yaw) * p.z, 0, cos(yaw) * p.z - sin(yaw) * x);
+  };
+  return {
+    move,
+    time,
+    from: -early,
+    to: length - hit,
+    yaw,
+    offset: settle(f, move.slot, time, -residue.x, -residue.z, 0.3, down - hit, up - hit, own),
+    face: (age) => ease((age + 0.2) / 0.2) * (1 - ease((age - up + hit) / 0.8)),
+    act: (age) => ({ clip, mirror, at: hit + age, yaw, lift: 0, placed: true, weight: ease((age + early) / 0.2) * (1 - ease((age - up + hit) / 0.55)) }),
+  };
+}
+const gone = { x: 0, z: 0 };
+
+const DIVES = ["dive0", "dive1", "dive2"] as const;
+/** Hands and hips of a dive that meets the ball at this height, at full stretch. */
+function stretch(motion: Motion, height: number, scale: number) {
+  const [low, mid, high] = DIVES.map((name) => motion[name]);
+  const h = height / scale;
+  const [a, b] = h < mid.marks.y ? [low, mid] : [mid, high];
+  const u = clamp((h - a.marks.y) / (b.marks.y - a.marks.y), 0, 1);
+  const at = (k: string) => a.marks[k] + (b.marks[k] - a.marks[k]) * u;
+  return { a, b, u, at };
+}
+
+/** A keeper's save: a dive timed so the gloves reach the ball on the instant
+ * the match recorded, or a claim, a gather or a big spread for the rest. */
+function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, residue: { x: number; z: number }): Plan | undefined {
+  const start = moveFrame(move, f.fps) / f.fps;
+  const slot = move.slot;
+  const diving = (m: MatchMove) => m.kind === "dive" && (m.save === "collapse" || m.save === "extension" || m.save === "high");
+  const touch =
+    move.kind === "keeper_touch"
+      ? move
+      : f.movesFrom(start * f.fps, (start + 1.3) * f.fps).find((m) => m.slot === slot && m.kind === "keeper_touch");
+  if (move.kind === "keeper_touch") {
+    // The dive or the spread that led to this touch already has it covered.
+    const led = f.movesFrom((start - 1.3) * f.fps, start * f.fps).some((m) => m.slot === slot && (diving(m) || (m.kind === "dive" && m.save === "spread")));
+    if (led) return;
+  } else if (!diving(move) && move.save !== "spread") return;
+  if (!f.placeAt(slot, start * f.fps, place)) return;
+  const x0 = place.x + residue.x,
+    z0 = place.z + residue.z;
+  const out = x0 < f.L / 2 ? 1 : -1;
+  const upfield = (out * PI) / 2;
+  let time = touch ? moveFrame(touch, f.fps) / f.fps : 0;
+  if (touch) contactPoint(f, touch, ball);
+  const { scale } = body;
+  const next = touch ? nextTouch(f, slot, time, 5) : 5;
+
+  if (move.kind === "keeper_touch") {
+    const { save } = move;
+    const height = ball.y;
+    const side = (ball.z - z0) * -out;
+    const low = height < 0.62;
+    if (!low || Math.abs(side) < 0.4 || save === "catch") {
+      const high = height > 1.98;
+      const clip = high ? motion.claim : low ? motion.scoop : motion.guard;
+      const bearing = Math.atan2(ball.x - x0, ball.z - z0);
+      const yaw = upfield + clamp(wrap(bearing - upfield), -0.8, 0.8) * (Math.hypot(ball.x - x0, ball.z - z0) > 0.5 ? 1 : 0);
+      const { marks } = clip;
+      const mirror = high && !!(body.seed & 1);
+      const hx = high ? (mirror ? -1 : 1) * marks.x * scale : 0,
+        hz = (high || low ? marks.z : 0.5) * scale;
+      const dx = ball.x - (cos(yaw) * hx + sin(yaw) * hz) - x0,
+        dz = ball.z - (cos(yaw) * hz - sin(yaw) * hx) - z0;
+      const face = (age: number) => ease((age + 0.8) / 0.4) * (1 - ease((age - 0.7) / 0.6));
+      const back = clamp(next, 0.6, 2);
+      const offset = (age: number, o: { x: number; z: number }) => {
+        const s = stray(age, back);
+        o.x = dx * s;
+        o.z = dz * s;
+      };
+      if (high) {
+        const lift = clamp(ball.y - marks.y * scale, -0.45, 0.35);
+        const rise = Math.max(0.05, marks.rise * scale + lift);
+        const hang = Math.sqrt((2 * rise) / GRAVITY);
+        const { hit, off, land } = marks;
+        return {
+          move, time, yaw, offset, face,
+          from: -hang - off,
+          to: hang + 1.0,
+          act(age) {
+            const at =
+              age < -hang ? off + age + hang : age < 0 ? hit + (age * (hit - off)) / hang : age < hang ? hit + (age * (land - hit)) / hang : land + age - hang;
+            const weight = ease((age + hang + 0.42) / 0.24) * (1 - ease((age - hang - 0.3) / 0.5));
+            return { clip, mirror, at, yaw, weight, lift: lift * Math.max(0, 1 - (age / hang) ** 2) };
+          },
+        };
+      }
+      const sink = low ? 0 : clamp((height - 1.2) * 0.42, -0.24, 0.02);
+      const { hit = 0, up = 0 } = marks;
+      return {
+        move, time, yaw, offset, face,
+        from: low ? -hit : -0.4,
+        to: low ? clip.frames / clip.fps - hit : 0.7,
+        act: (age) => ({
+          clip, mirror: low && !!(body.seed & 1), yaw,
+          at: low ? hit + age : 0,
+          lift: sink * ease((age + 0.35) / 0.3) * (1 - ease((age - 0.15) / 0.4)),
+          weight: low ? ease((age + hit) / 0.18) * (1 - ease((age - up + hit) / 0.4)) : ease((age + 0.4) / 0.3) * (1 - ease((age - 0.2) / 0.45)),
+        }),
+      };
+    }
+    // Wide and along the ground: go down to it, close to the body.
+  }
+
+  if (move.save === "spread") {
+    const clip = motion.spread;
+    const { hit, up } = clip.marks;
+    if (!touch) f.placeAt(-1, (start + 0.3) * f.fps, ball);
+    const side = (ball.z - z0) * -out;
+    time = Math.min(touch ? time : start + 0.3, start + 0.45);
+    const yaw = upfield + clamp(wrap(Math.atan2(ball.x - x0, ball.z - z0) - upfield), -0.75, 0.75);
+    const length = clip.frames / clip.fps;
+    const fast = next < 1 ? 1.35 : 1;
+    const at = (age: number) => (age < 0 ? hit + age : hit + age * fast);
+    return {
+      move, time, yaw,
+      from: -hit,
+      to: (length - hit) / fast,
+      offset(_, o) {
+        o.x = o.z = 0;
+      },
+      face: (age) => ease((age + 0.5) / 0.3) * (1 - ease((age - 0.6) / 0.5)),
+      act: (age) => ({ clip, mirror: side < 0, at: at(age), yaw, lift: 0, weight: ease((age + hit) / 0.12) * (1 - ease((at(age) - up) / 0.35)) }),
+    };
+  }
+
+  if (!touch) {
+    // Beaten, or the ball never came: still go for where it crossed.
+    let found = false;
+    const line = x0 + out * 0.4;
+    for (let t = 0.12; t < 1.25 && !found; t += 0.03) {
+      f.placeAt(-1, (start + t) * f.fps, ball);
+      if ((ball.x - line) * out <= 0) {
+        found = true;
+        time = start + t;
+      }
+    }
+    if (!found || Math.abs(ball.z - z0) > 4.5) {
+      time = start + 0.6;
+      const way = sin((move.direction ?? 0) * (PI / 128)) * (f.flip ? -1 : 1) || 1;
+      ball.set(x0 + out * 0.5, move.save === "high" ? 1.9 : move.save === "extension" ? 0.95 : 0.24, z0 + Math.sign(way) * 2.4);
+    }
+    // A save that fails falls short of the ball rather than through it.
+    const reach = Math.hypot(ball.x - x0, ball.z - z0);
+    if (reach > 2.9) {
+      ball.x = x0 + ((ball.x - x0) * 2.9) / reach;
+      ball.z = z0 + ((ball.z - z0) * 2.9) / reach;
+    }
+    ball.y = clamp(ball.y + 0.1, 0.14, 2.3);
+  }
+  const reachAt = stretch(motion, ball.y, scale);
+  const { a: clip, b: also, u: blend, at: mark } = reachAt;
+  const vx = ball.x - x0,
+    vz = ball.z - z0;
+  const left = cos(upfield) * vx - sin(upfield) * vz;
+  const mirror = left < 0;
+  const m = mirror ? -1 : 1;
+  // The dive as keyed: hips travel, then arms beyond them.
+  const hipsX = mark("hx") * scale,
+    hipsZ = mark("hz") * scale,
+    armX = mark("x") * scale - hipsX,
+    armZ = mark("z") * scale - hipsZ;
+  const wide = Math.hypot(vx, vz);
+  const travel = clamp((wide - Math.hypot(armX, armZ)) / Math.hypot(hipsX, hipsZ), 0.42, 1);
+  const hx = m * (hipsX * travel + armX),
+    hz = hipsZ * travel + armZ;
+  const yaw = upfield + clamp(wrap(Math.atan2(vx, vz) - Math.atan2(hx, hz) - upfield), -0.6, 0.6);
+  // Where the feet have to push off from, for the gloves to get there.
+  const fromX = ball.x - (cos(yaw) * hx + sin(yaw) * hz),
+    fromZ = ball.z - (cos(yaw) * hz - sin(yaw) * hx);
+  const { hit } = clip.marks;
+  const lead = time - start;
+  const rush = clamp(hit / Math.max(0.05, lead + 0.24), 1, 1.75);
+  const wind = hit / rush;
+  const down = mark("down") - hit,
+    rest = mark("up") - hit;
+  // Straight back up for a second save; no hurry when the danger is over.
+  let chased = next < rest + 0.4;
+  if (f.placeAt(-1, (time + 1.6) * f.fps, other) && f.placeAt(slot, (time + 1.6) * f.fps, before)) chased ||= Math.hypot(other.x - before.x, other.z - before.z) < 9 && !(touch && (touch.save === "catch" || touch.save === "claim" || touch.save === "smother"));
+  const hurry = chased ? clamp((rest - down) / Math.max(0.3, next - down - 0.6), 1.5, 2.3) : 1;
+  const inTake = (age: number) => (age < 0 ? hit + age * rush : age < down + 0.15 ? hit + age : hit + down + 0.15 + (age - down - 0.15) * hurry);
+  const up = Math.max(down + 0.1, Math.min(down + 0.15 + (rest - down - 0.15) / hurry, next - 0.42));
+  const setOff = Math.min(-wind - 0.3, start - time - 0.05);
+  const length = clip.frames / clip.fps;
+  const lift = clamp(ball.y - mark("y") * scale, -0.1, 0.4);
+  const p = new T.Vector3(),
+    q = new T.Vector3();
+  const path = (age: number) => {
+    const at = inTake(age);
+    hipsAt(clip, at, p);
+    hipsAt(also, at, q);
+    p.lerp(q, blend).multiplyScalar(scale * travel);
+    return p;
+  };
+  return {
+    move, time, yaw,
+    from: -wind,
+    to: down + 0.15 + (length - hit - down - 0.15) / hurry,
+    offset(age, o) {
+      o.x = o.z = 0;
+      const now = clamp(age, setOff, up + 2.2);
+      if (age <= setOff || age >= up + 2.2 || !f.placeAt(slot, (time + now) * f.fps, q)) return;
+      const tx = q.x,
+        tz = q.z;
+      const w = age < -wind ? ease((age - setOff) / (-wind - setOff)) : 1 - ease((age - up) / 2.2);
+      const h = path(Math.max(-wind, age));
+      const px = fromX + cos(yaw) * m * h.x + sin(yaw) * h.z,
+        pz = fromZ + cos(yaw) * h.z - sin(yaw) * m * h.x;
+      o.x = (px - tx) * w;
+      o.z = (pz - tz) * w;
+    },
+    face: (age) => ease((age + wind + 0.35) / 0.3) * (1 - ease((age - up) / 0.7)),
+    act: (age) => ({
+      clip, also, blend, mirror, yaw, placed: true,
+      at: inTake(age),
+      lift: lift * Math.max(0, 1 - (age / (age < 0 ? wind * 0.4 : Math.max(0.2, down))) ** 2),
+      weight: ease((age + wind) / 0.14) * (1 - ease((age - up) / 0.4)),
+    }),
+  };
+}
+
+/** From the middle of the head to the middle of a ball on the forehead. */
+const REACH = 0.215;
+
+/** One player's actions around now. Keeps each plan it has made, since a
+ * plan looks at the match well before and after its own contact. */
+export class Actions {
+  private plans = new Map<MatchMove, Plan | null>();
+  /** How far the body is from the recorded track, and what it is doing. */
+  x = 0;
+  z = 0;
+  acts: Act[] = [];
+  /** Where the action wants the player to face, and how much. */
+  yaw = 0;
+  face = 0;
+  /** What the left and the right boot do with the ball on the ground. */
+  readonly reaches = [newReach(), newReach()];
+
+  constructor(
+    private motion: Motion,
+    private body: Body,
+  ) {}
+
+  update(f: MatchFrame, slot: number) {
+    const now = f.viewFrame / f.fps;
+    this.x = this.z = this.face = 0;
+    this.acts.length = 0;
+    const near = f.movesFrom(f.viewFrame - 4.5 * f.fps, f.viewFrame + 1.25 * f.fps);
+    if (this.plans.size > 24) this.plans.clear();
+    for (const move of near) {
+      if (move.slot !== slot) continue;
+      let plan = this.plans.get(move);
+      if (plan === undefined) this.plans.set(move, (plan = this.make(f, move, near) ?? null));
+      if (!plan) continue;
+      const age = now - plan.time;
+      plan.offset(age, gone);
+      this.x += gone.x;
+      this.z += gone.z;
+      const face = plan.face(age);
+      if (face > 0) {
+        this.yaw = this.face > 0 ? this.yaw + wrap(plan.yaw - this.yaw) * face : plan.yaw;
+        this.face = Math.max(this.face, face);
+      }
+      if (age > plan.from && age < plan.to) this.acts.push(plan.act(age));
+    }
+    this.dribble(f, slot, near, now);
+    return this;
+  }
+
+  /** Each boot goes to the ball for its own touches. Touches that follow
+   * close on each other share the boot, so it never jumps between them. */
+  private dribble(f: MatchFrame, slot: number, near: MatchMove[], now: number) {
+    for (const r of this.reaches) Object.assign(r, blank);
+    const speed = f.coords[slot]?.speed ?? 0;
+    const last = [-Infinity, -Infinity];
+    for (const m of near) {
+      if (m.slot !== slot || !isControl(m) || m.left === undefined || !m.contact || m.contact[2] > 34) continue;
+      const at = moveFrame(m, f.fps) / f.fps;
+      const age = now - at;
+      // A boot that is not busy sets off for the ball early.
+      const early = clamp(at - last[Number(m.left)] - 0.02, 0.17, 0.3);
+      last[Number(m.left)] = at;
+      const w = (age < 0 ? ease(1 + age / early) : 1 - ease(age / 0.16)) * Math.max(touchIntensity(m, speed), stopReach(f, m));
+      if (w <= 0.001) continue;
+      const r = this.reaches[m.left ? 0 : 1];
+      contactPoint(f, m, ball);
+      const [inside, up, ahead, open] = SPOTS[m.surface ?? "instep"] ?? SPOTS.instep;
+      // A running average, with the nearest touch counting the most.
+      const share = w ** 2 / (r.share += w ** 2);
+      r.x += (ball.x - r.x) * share;
+      r.y += (ball.y - r.y) * share;
+      r.z += (ball.z - r.z) * share;
+      r.inside += (inside - r.inside) * share;
+      r.up += (up - r.up) * share;
+      r.ahead += (ahead - r.ahead) * share;
+      r.open += (open - r.open) * share;
+      r.weight = 1 - (1 - r.weight) * (1 - w);
+    }
+  }
+
+  /** Whether an action here already shows this move. */
+  covers(move: MatchMove | undefined) {
+    return !!move && !!this.plans.get(move);
+  }
+
+  private make(f: MatchFrame, move: MatchMove, near: MatchMove[]) {
+    const kind = { header: heading, jump: heading, tackle: challenge, contact: fall, dive: saving, keeper_touch: saving, pass: kicking, cross: kicking, shot: kicking, clear: kicking, control: taking, touch: taking }[move.kind as string];
+    if (!kind) return;
+    // A second action starts from wherever the first has left the body.
+    const time = moveFrame(move, f.fps) / f.fps;
+    const residue = { x: 0, z: 0 };
+    for (const [m, p] of this.plans) {
+      if (!p || !near.includes(m) || p.time >= time) continue;
+      p.offset(time - p.time, gone);
+      residue.x += gone.x;
+      residue.z += gone.z;
+    }
+    return kind(this.motion, f, move, this.body, residue);
+  }
+}

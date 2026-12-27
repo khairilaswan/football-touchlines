@@ -38,6 +38,8 @@ import { strikePose, techniqueFor, strikeTravel } from "./kicks";
 import { closeStride, carryPhase, contactWeight, dribblePose, oppositeControl, isControl, touchIntensity } from "./dribble";
 import { party, type Party } from "./celebrations";
 import { captains, coldWear } from "./coldWear";
+import { Mover } from "./mover";
+import { Actions } from "./actions";
 import { kitChoice, PLAIN, wearFit } from "./kitChoices";
 
 const { sin, cos, PI } = Math;
@@ -142,6 +144,8 @@ export function buildPlayers(
     const chest = bones[16],
       neck = bones[17];
     let profile = identity(-i);
+    let mover: Mover | undefined;
+    let actions: Actions | undefined;
     let id: number | undefined,
       phase = 0,
       strideIndex = -1,
@@ -163,6 +167,8 @@ export function buildPlayers(
       pivot = 0,
       lastX = 0,
       lastZ = 0,
+      strayX = 0,
+      strayZ = 0,
       arms = 0,
       fall = 0,
       gaze = 0,
@@ -199,8 +205,6 @@ export function buildPlayers(
       if (!reset && elapsed === 0) return;
       const dt = reset ? 0 : elapsed;
       const damp = (a: number, b: number, rate: number) => (reset ? b : lerp(a, b, 1 - Math.exp(-dt * rate)));
-      const x = pos?.xm ?? (i === 22 ? officials.refX : i === 23 ? officials.ar1X : officials.ar2X);
-      const z = pos?.ym ?? (i === 22 ? officials.refY : i === 23 ? -1.55 : f.W + 1.55);
       mesh.visible = true;
       if (id !== pid) {
         id = pid;
@@ -214,10 +218,22 @@ export function buildPlayers(
         } else painter!.dress(player, portraits, profile, shirt, trim, outfit.shorts, keeper);
         fitRig(mesh, profile, keeper, !!modelled);
         wearFit(mesh, choices[i]);
+        mover = modelled?.motion && new Mover(modelled.motion, profile.scale, profile.leg, profile.seed, keeper);
+        actions = official || !modelled?.motion ? undefined : new Actions(modelled.motion, profile);
       }
       modelSurface?.captain(leader);
+      // An action can take the body a stride off the recorded track.
+      const action = f.tracked ? actions?.update(f, i) : undefined;
+      const x = (pos?.xm ?? (i === 22 ? officials.refX : i === 23 ? officials.ar1X : officials.ar2X)) + (action?.x ?? 0);
+      const z = (pos?.ym ?? (i === 22 ? officials.refY : i === 23 ? -1.55 : f.W + 1.55)) + (action?.z ?? 0);
+      const extraX = action && dt > 0 ? (action.x - strayX) / dt : 0,
+        extraZ = action && dt > 0 ? (action.z - strayZ) / dt : 0;
+      strayX = action?.x ?? 0;
+      strayZ = action?.z ?? 0;
+      const acting = action?.acts.reduce((most, a) => Math.max(most, a.weight), 0) ?? 0;
       const { preferred, movement } = profile;
-      const strike = f.tracked ? release(f, i) : legacyStrike?.index === i ? legacyStrike : undefined;
+      const recorded = f.tracked ? release(f, i) : legacyStrike?.index === i ? legacyStrike : undefined;
+      const strike = action?.covers(recorded?.move) ? undefined : recorded;
       const technique = strike?.move ? techniqueFor(strike.move, profile.seed) : undefined;
       const form = strike?.move && technique ? swingFor(strike.move, profile.seed, technique) : undefined;
       const touch = closestTouch(f, i);
@@ -227,7 +243,7 @@ export function buildPlayers(
       const glove = keeper && touch?.kind === "keeper_touch";
       const holding = keeper && f.carrierIdx === i && f.bz > 0.35;
       const caught = glove && keeperCatch(f, touch);
-      const header = touch?.kind === "header";
+      const header = !action && touch?.kind === "header";
       const bootTouch = !!touch && !glove && !header && impact.y < 1.04;
       const fitness = pos?.condition?.fitness ?? profile.condition;
       const reserve = pos?.condition?.reserve ?? 1;
@@ -238,9 +254,11 @@ export function buildPlayers(
       const kneel = act?.kneel ?? 0;
       const posed = poses.get(i);
       // The scoring side has poses of its own here; the 2D view shares these.
-      const pose = act && (posed === "arms_up" || posed === "jump") ? undefined : posed;
+      const pose = (act && (posed === "arms_up" || posed === "jump")) || (action && (posed === "down" || posed === "dive")) ? undefined : posed;
       const moved = Math.hypot(x - lastX, z - lastZ);
-      const pace = pos?.speed ?? (reset ? 0 : dt > 0 ? Math.min(8, moved / dt) : speed);
+      const vx = (pos?.vx ?? 0) + extraX,
+        vz = (pos?.vy ?? 0) + extraZ;
+      const pace = action ? Math.hypot(vx, vz) : pos?.speed ?? (reset ? 0 : dt > 0 ? Math.min(8, moved / dt) : speed);
       lastX = x;
       lastZ = z;
       const delivery = !official && f.moves.length ? throwIn(f, i, preferred, profile.scale) : undefined;
@@ -256,7 +274,8 @@ export function buildPlayers(
         stride = ease(speed / 1.18);
       const plan = stridePlan(f, i, reset ? -1 : strideIndex, reset ? undefined : yaw);
       strideIndex = plan?.sample.index ?? -1;
-      const naturalLength = plan?.length ?? 1.16 + speed * 0.331;
+      const planned = plan?.length ?? 1.16 + speed * 0.331;
+      const naturalLength = mover ? mover.strideLength(speed, planned) : planned;
       const carryingLength = Math.min(naturalLength, 0.85 + 0.36 * speed);
       const nextLength = onBall ? closeStride(f, i, speed, carryingLength) : carryingLength;
       strideLength = damp(strideLength, lerp(naturalLength, nextLength, control), 11 - 4 * control);
@@ -270,7 +289,7 @@ export function buildPlayers(
       const proximity = dribble?.weight ?? (touch ? contactWeight(f, touch, touchAge, touch === strike?.move ? contactWindow : 0.17) : 0);
       // A control with the other foot may overlap the pass wind-up.
       const kickingSide = strike?.left !== undefined ? (strike.left ? 1 : -1) : touchSide;
-      const duel = official || keeper ? undefined : duelPose(f, i, preferred, profile.seed);
+      const duel = official || keeper || action ? undefined : duelPose(f, i, preferred, profile.seed);
       const challenge = duel?.form ? duel.weight : 0;
       const tumble = duel?.fall ? duel : undefined;
       const accel = pos ? clamp((pos.ax * pos.vx + pos.ay * pos.vy) / Math.max(1, pos.speed), -6, 6) : 0;
@@ -282,7 +301,7 @@ export function buildPlayers(
       plantLoad = damp(plantLoad, plan?.plant ?? 0, 12);
       brake = damp(brake, Math.max(plan?.brake ?? 0, plantLoad, ease(-effortChange / 6)), 10 - 5 * control);
       start = damp(start, Math.max(plan?.start ?? 0, stride * ease(effortChange / 6)), 10 - 5 * control);
-      const save = keeper ? interception(f, events, i) : undefined;
+      const save = keeper && !action ? interception(f, events, i) : undefined;
       const dive = save?.weight ?? 0;
       const diveSide = (save?.side ?? 1) * (x < f.L / 2 ? 1 : -1);
       const gloveSide =
@@ -298,8 +317,8 @@ export function buildPlayers(
       });
       const catchAge = gathering ? (viewFrame - moveFrame(gathering, fps)) / fps : Infinity;
       const gather = gathering ? collect(gathering, catchAge) : undefined;
-      const scoop = (gather?.depth ?? 0) * (1 - dive);
-      const cover = (gather?.cover ?? 0) * (1 - dive);
+      const scoop = action ? 0 : (gather?.depth ?? 0) * (1 - dive);
+      const cover = action ? 0 : (gather?.cover ?? 0) * (1 - dive);
       const secured = !delivery && (holding || (!!gather && catchAge >= 0 && catchAge < 0.16));
       const distribute = secured && strike ? ease((strike.age + 0.265) / 0.235) : 0;
       cradle = damp(cradle, Number(secured) * (1 - distribute), 18);
@@ -320,6 +339,7 @@ export function buildPlayers(
         target += clamp(wrap(bearing - target), -1.45, 1.45) * (1 - ease(Math.abs(touchAge) / 0.35));
       }
       if (act) target += wrap(act.yaw - target) * act.turn;
+      if (action?.face) target += wrap(action.yaw - target) * action.face;
       const turn = wrap(target - yaw);
       bank = damp(bank, clamp(turn + 0.65 * (plan?.curve ?? 0), -1, 1), 7);
       if (reset) bank = 0;
@@ -372,7 +392,7 @@ export function buildPlayers(
         pose === "hands_head",
         Math.max(dive, fall),
       );
-      const jump = actors.jumps.get(i) ?? act?.lift ?? (pose === "jump" ? 0.245 * Math.max(0, sin(time * 6.1 + i)) ** 2 : 0);
+      const jump = (action ? undefined : actors.jumps.get(i)) ?? act?.lift ?? (pose === "jump" ? 0.245 * Math.max(0, sin(time * 6.1 + i)) ** 2 : 0);
       const drive = stride * (1 - dive) * (1 - fall) * (1 - plantThrow) * (1 - scoop);
       const travelSpeed = Math.max(0.24, pos?.speed ?? 0);
       forward = damp(forward, pos ? (pos.vx * sin(yaw) + pos.vy * cos(yaw)) / travelSpeed : 1, 18);
@@ -624,6 +644,25 @@ export function buildPlayers(
         0.064 * bank - steadyHead * (0.58 * roll + 0.025 * swing),
       );
       skull.rotation.x -= 0.46 * scoop + 0.08 * close * ready + 0.73 * (delivery?.lean ?? 0) * plantThrow;
+      // Ordinary movement comes from recordings of real people. Actions with
+      // the ball still in the formulas above take over as they begin.
+      const natural = mover
+        ? acting + (1 - acting) * (1 - kick) * (1 - throwing) * (1 - plantThrow) * (1 - challenge) * (1 - fall) * (1 - dive) * (1 - scoop) * (1 - block) * (1 - aerial) * (1 - kneel) * (1 - (act?.turn ?? 0))
+        : 0;
+      if (mover) {
+        mover.stride({
+          x: strideX, z: strideZ, yaw, speed, phase, length, pivot, time, dt, reset,
+          vx: pos ? vx : sin(yaw) * speed, vz: pos ? vz : cos(yaw) * speed,
+          acts: action?.acts ?? [],
+          reaches: action?.reaches,
+          ax: pos?.ax ?? 0, az: pos?.ay ?? 0,
+          ready: Math.max(ready, 0.6 * contain, 0.45 * shielding),
+          watch, gaze,
+          nod: clamp((f.bz - 1.3) / Math.max(5, Math.hypot(bm - x, bym - z)), -0.12, 0.34),
+          tired: Math.max(fatigue, strain),
+        });
+        mover.wearBody(bones, natural);
+      }
       root.updateMatrixWorld(true);
       if (header || glove) aerialReach(root, skull, bones[12], bones[6], impact, touchAge, header ? "header" : caught ? "catch" : "parry");
       const otherPose = dribble && touch ? oppositeControl(f, touch, profile.seed, touchSide, speed) : undefined;
@@ -770,6 +809,7 @@ export function buildPlayers(
           shin.rotation.x = lerp(shin.rotation.x, savePose?.knee ?? bend, prone);
           ankle.rotation.x = lerp(ankle.rotation.x, 0.56, prone);
         }
+        mover?.wearLeg(bones, side, Math.max(acting, natural * (1 - legBlend) * (1 - contest) * (action ? 1 : 1 - blend)));
         if (kneel) kneelLeg(hip, shin, ankle, side, kneel);
         if (scoop && side === preferred) kneelLeg(hip, shin, ankle, side, scoop);
         if (block && side !== blockSide) kneelLeg(hip, shin, ankle, side, block);
@@ -930,6 +970,7 @@ export function buildPlayers(
           targetHand.y = 0.025;
           reachHand(shoulder, elbow, wrist, targetHand, side, ease(fall / 0.82));
         }
+        mover?.wearArm(bones, side, Math.max(acting, natural * (1 - liftArm) * (1 - (keeper ? Math.max(ready, cradle) : 0))));
         shrug(bones[side === 1 ? 19 : 18], shoulder, side);
         if (delivery && throwing) {
           // Both palms share a centre until release. Their paths continue
