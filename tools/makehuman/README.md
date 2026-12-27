@@ -55,10 +55,21 @@ python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/th
   - creases, seams, padding and eyelets are worked out in 3D and drawn into
     one shared picture, `kit.webp`: slope in red and green, depth in blue,
     1.52 m across. The fine knit is added by the shader;
-  - `detail` on the kit: x is the distance from the hem or cuff over 5 cm
-    (on boots: the dark inside), y the sleeve (on boots: 13 tongue, 30
-    plate, 100 studs, 200 laces, 0 upper), z on boots the distance from the
-    opening over 4 cm, w a soft shadow in tight corners.
+  - `detail` on the kit: x is the distance from the hem, cuff or top of the
+    sock over 5 cm (on boots: the dark inside), y the sleeve (on boots: 13
+    tongue, 30 plate, 100 studs, 160 the band of a boot without laces, 200
+    laces, 0 upper; on socks: 255 a boot's collar), z on boots the distance
+    from the opening over 4 cm, w a soft shadow in tight corners.
+- Players don't all wear the kit alike, and `kit.py` makes what they choose from:
+  - the shirt and shorts are cut a second time with `LOOSE` at 1. The way
+    from the usual cut to that one is a morph (`shirt`, `shorts`), which the
+    game also uses a little below 0 for a tight fit;
+  - three socks (`SOCK`): up to the knee, over it, and pushed down the calf.
+    The body has no skin inside its socks, so `cut_calf` adds bare calves;
+  - three boots: laces, a stretchy band instead (`cut_band`), and laces with
+    a knitted collar (`cut_collar`);
+  - `worn` in `athlete.json` lists the triangles of each, per detail level.
+    A player's geometry holds only what they wear.
 
 - `limbs.py` is called by `kit.py` before it cuts the kit. It shapes what the
   kit leaves bare: arms, hands, thighs, knees and neck.
@@ -77,9 +88,10 @@ python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/th
 
 The game draws it with `athleteModel.ts` (loading, per-player hair style)
 and `athleteSurface.ts` (one material per player: kit pattern, trim, name,
-number and crest, skin tint, joints, arm and leg hair, beard, mud, rain,
-keeper gloves). If the files
-fail to load, the code-built body in `athlete.ts` is used.
+number and crest, boot design, skin tint, joints, arm and leg hair, beard,
+mud, rain, keeper gloves). `kitChoices.ts` settles who wears what, from the
+player's id, position and flair. If the files fail to load, the code-built
+body in `athlete.ts` is used.
 
 ## Front-row fans
 

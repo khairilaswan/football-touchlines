@@ -36,6 +36,7 @@ import { strikePose, techniqueFor, strikeTravel } from "./kicks";
 import { closeStride, carryPhase, contactWeight, dribblePose, oppositeControl, isControl, touchIntensity } from "./dribble";
 import { party, type Party } from "./celebrations";
 import { captains, coldWear } from "./coldWear";
+import { kitChoice, PLAIN, wearFit } from "./kitChoices";
 
 const { sin, cos, PI } = Math;
 const { clamp, lerp } = T.MathUtils;
@@ -65,6 +66,7 @@ export function buildPlayers(
   // The MakeHuman body has four levels; the closest two views share the first.
   const modelLevel = (level: number) => Math.max(0, level);
   const styles = new Int8Array(25).fill(-1);
+  const choices = Array.from({ length: 25 }, () => PLAIN);
   const models: T.SkinnedMesh[] = [];
   const profiles: ReturnType<typeof identity>[] = [];
   const levels = new Int8Array(25).fill(1);
@@ -199,10 +201,12 @@ export function buildPlayers(
         profile = identity(pid, player, looks?.[pid], modelled?.meta);
         profiles[i] = profile;
         if (modelSurface) {
-          styles[i] = modelSurface.dress(player, profile, outfit, coldWear(pid, keeper, official, conditions));
-          mesh.geometry = modelled!.geometry(modelLevel(levels[i]), styles[i]);
+          choices[i] = official ? PLAIN : kitChoice(pid, player);
+          styles[i] = modelSurface.dress(player, profile, outfit, coldWear(pid, keeper, official, conditions), choices[i]);
+          mesh.geometry = modelled!.geometry(modelLevel(levels[i]), styles[i], choices[i]);
         } else painter!.dress(player, portraits, profile, shirt, trim, outfit.shorts, keeper);
         fitRig(mesh, profile, keeper, !!modelled);
+        wearFit(mesh, choices[i]);
       }
       modelSurface?.captain(leader);
       const { preferred, movement } = profile;
@@ -837,7 +841,7 @@ export function buildPlayers(
       const distance = camera.position.distanceTo(centres[i]);
       const level = playerLevel(projected / Math.max(1, distance), budget.detail, levels[i]);
       if (level !== levels[i]) {
-        model.geometry = modelled ? modelled.geometry(modelLevel(level), styles[i]) : geometry(level);
+        model.geometry = modelled ? modelled.geometry(modelLevel(level), styles[i], choices[i]) : geometry(level);
         levels[i] = level;
       }
     }

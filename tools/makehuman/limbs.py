@@ -86,9 +86,12 @@ LEG_MUSCLES = [
     ([(150, -.200, .042, .0060), (146, -.290, .036, .0070), (136, -.350, .022, .0062), (126, -.400, .012, .0056), (118, -.445, .009, .0040), (112, -.480, .008, .0014)], 1.1),
     ([(-150, -.200, .042, .0060), (-148, -.290, .036, .0070), (-140, -.350, .021, .0062), (-130, -.400, .012, .0054), (-120, -.445, .010, .0036), (-108, -.485, .010, .0014)], 1.1),
     ([(-92, -.200, .036, .0040), (-92, -.300, .030, .0046), (-94, -.370, .021, .0040), (-92, -.430, .015, .0032), (-80, -.480, .013, .0016)], 1.0),
-    # the two heads of the calf, just showing above the sock
-    ([(152, -.455, .014, .0012), (152, -.500, .030, .0060), (150, -.560, .034, .0080)], 1.0),
-    ([(-150, -.450, .014, .0012), (-150, -.495, .031, .0064), (-148, -.560, .036, .0084)], 1.0),
+    # the two heads of the calf: just showing above a sock, and bare above a low one
+    ([(152, -.455, .014, .0012), (152, -.500, .030, .0060), (150, -.560, .034, .0080), (150, -.605, .030, .0066), (154, -.645, .020, .0030), (160, -.690, .012, .0008)], 1.0),
+    ([(-150, -.450, .014, .0012), (-150, -.495, .031, .0064), (-148, -.560, .036, .0084), (-148, -.620, .032, .0074), (-152, -.665, .022, .0036), (-160, -.710, .012, .0008)], 1.0),
+    # beside the shin bone, and the flat muscle under the calf
+    ([(34, -.500, .010, .0008), (32, -.545, .017, .0030), (28, -.600, .018, .0036), (22, -.660, .014, .0024), (14, -.720, .009, .0010)], 1.0),
+    ([(100, -.520, .012, .0010), (100, -.580, .017, .0026), (104, -.650, .015, .0024), (110, -.715, .010, .0010)], 1.0),
 ]
 LEG_BONES = [  # kneecap, the soft pads under it, the ends of the thigh bone, and the hollows round them
     (2, -.4360, .0240, .0074), (4, -.4220, .0190, .0026), (-24, -.4720, .0140, .0026), (28, -.4720, .0140, .0026), (-78, -.4400, .0230, .0040), (74, -.4420, .0200, .0030),
@@ -99,6 +102,7 @@ LEG_VEINS = [
     [(-100, -.480), (-88, -.430), (-98, -.380), (-86, -.330), (-92, -.260)],
     [(172, -.480), (166, -.430), (176, -.390), (160, -.350)],
     [(60, -.300), (66, -.345), (58, -.390), (70, -.430)],
+    [(-72, -.560), (-64, -.600), (-74, -.645), (-62, -.700)],
 ]
 LEG_CREASES = [
     ([(138, -.4430), (160, -.4400), (182, -.4415), (204, -.4390), (224, -.4430)], .0007, .0019),
@@ -125,7 +129,7 @@ class Limb:
         a, y = self.place(p)
         r = np.hypot(np.abs(p[:, 0]) - self.axis[0], p[:, 2] - self.axis[1])
         at = np.concatenate([np.stack([a + k, y * 9], 1) for k in (-2 * np.pi, 0, 2 * np.pi)])
-        rows, columns = 120, 180
+        rows, columns = round((self.top - self.bottom) * 375), 180
         gy, ga = np.meshgrid(np.linspace(self.bottom, self.top, rows), np.linspace(-np.pi, np.pi, columns, endpoint=False), indexing="ij")
         grid = LinearNDInterpolator(at, np.tile(r, 3))(np.stack([ga.ravel(), gy.ravel() * 9], 1)).reshape(rows, columns)
         # Rows past the last ring of points repeat the nearest whole one.
@@ -198,7 +202,7 @@ class Limb:
 
 
 ARM = Limb((.197, .024), -.090, .360, False, ARM_MUSCLES, ARM_BONES, ARM_TENDONS, ARM_VEINS, ARM_CREASES, 3)
-LEG = Limb((.108, .008), -.560, -.240, True, LEG_MUSCLES, LEG_BONES, LEG_TENDONS, LEG_VEINS, LEG_CREASES, 40)
+LEG = Limb((.108, .008), -.730, -.240, True, LEG_MUSCLES, LEG_BONES, LEG_TENDONS, LEG_VEINS, LEG_CREASES, 40)
 MESH = .0065  # what is finer than this, in metres, is left to the picture
 
 tables = {}
@@ -212,16 +216,18 @@ def noise(p, size, seed=0):
     return map_coordinates(tables[seed], q.T % 32, order=3, mode="grid-wrap", prefilter=False) * 2.2
 
 
-def flat(limb, rows, columns, margin=0):
+def flat(limb, rows, columns, margin=0, span=None):
     """Every pixel of a limb's chart: its angle, height and point on the skin."""
+    bottom, top = span or (limb.bottom, limb.top)
     a = ((np.arange(-margin, columns + margin) + .5) / columns - .5) * 2 * np.pi
-    y = limb.bottom + (np.arange(rows) + .5) / rows * (limb.top - limb.bottom)
+    y = bottom + (np.arange(rows) + .5) / rows * (top - bottom)
     yy, aa = np.meshgrid(y, a, indexing="ij")
     return aa, yy, limb.points(aa.ravel(), yy.ravel())
 
 
-def split(limb, rows=450, columns=320):
+def split(limb, columns=320):
     """The limb's forms in two layers: what the mesh can carry, and what is left for the picture."""
+    rows = round((limb.top - limb.bottom) * 1405)
     aa, yy, p = flat(limb, rows, columns)
     full = limb.forms(p).reshape(rows, columns)
     across = 2 * np.pi * limb.radius.mean() / columns
@@ -330,14 +336,16 @@ def sculpt(body, morphs, weights, levels):
     p = body["position"].astype(float)
     arm, leg, _ = (w & skin for w in on_limb(p, body["detail"][:, 1]))
     ARM.fit(p[arm])
-    LEG.fit(p[leg])
+    # The body has no skin inside its socks, which stand 4 mm off the calf.
+    shell = (body["part"][:, 0] == 3) & (p[:, 1] < -.565) & (p[:, 1] > -.80) & (np.abs(p[:, 0]) < .2)
+    LEG.fit(np.concatenate([p[leg], p[shell] - unit(body["normal"][shell] / 127.0) * .004]))
     for limb in (ARM, LEG):
         split(limb)
     near = levels[0]
     c, hand = p[near].mean(1), body["detail"][near, 1].max(1)
     a, l, _ = on_limb(c, hand)
     # Only what shows between the kit's edges gets the finer mesh.
-    chosen = skin[near[:, 0]] & ((a & (c[:, 1] < .285) & (c[:, 1] > -.065)) | (l & (c[:, 1] < -.278) & (c[:, 1] > -.490)))
+    chosen = skin[near[:, 0]] & ((a & (c[:, 1] < .285) & (c[:, 1] > -.065)) | (l & (c[:, 1] < -.272) & (c[:, 1] > -.490)))
     weights, near = refine(body, morphs, weights, near, chosen)
     levels = [near, *levels[1:]]
 
@@ -377,7 +385,8 @@ def sculpt(body, morphs, weights, levels):
 
 # --- the flat pictures -------------------------------------------------------------------
 # Where each chart lies in the kit's shared picture, in metres: x, y, width, height.
-CHARTS = {"arm": (1.160, 1.082, .290, .425), "leg": (.022, 1.346, .420, .164), "hand": (.840, 1.334, .185, .172)}
+CHARTS = {"arm": (1.160, 1.082, .290, .425), "leg": (.022, 1.359, .420, .152), "calf": (.476, 1.376, .330, .130), "hand": (.840, 1.334, .185, .172)}
+SPANS = {"arm": (-.090, .360), "leg": (-.560, -.240), "calf": (-.730, -.560)}  # the heights each covers
 HAND = (.018, .140, -.260, -.090)  # the back of the hand is flat: middle, width, bottom and top
 KNUCKLES = [(-.030, -.168), (-.009, -.182), (.011, -.191), (.034, -.190)]
 
@@ -419,13 +428,13 @@ def draw(metres, pixels):
             high, tone = (v.reshape(yy.shape) for v in hand_detail(zz.ravel(), yy.ravel()))
             across, up = np.full(yy.shape, HAND[1] / columns), (HAND[3] - HAND[2]) / rows
         else:
-            limb = {"arm": ARM, "leg": LEG}[name]
-            aa, yy, p = flat(limb, rows, columns, margin)
+            limb, span = ARM if name == "arm" else LEG, SPANS[name]
+            aa, yy, p = flat(limb, rows, columns, margin, span)
             high, tone = (v.reshape(yy.shape) for v in limb.detail(p, yy.ravel()))
             # Shallow muscle edges would drown in a match, so they are drawn a little deeper.
             high = high + 1.35 * lookup(limb, limb.fine, aa.ravel(), yy.ravel()).reshape(yy.shape)
             grid = p.reshape(*yy.shape, 3)
-            across, up = np.linalg.norm(np.gradient(grid, axis=1), axis=2), (limb.top - limb.bottom) / rows
+            across, up = np.linalg.norm(np.gradient(grid, axis=1), axis=2), (span[1] - span[0]) / rows
             c, r = np.arange(-margin, columns + margin), np.arange(rows)
         slope = np.stack([-np.gradient(high, axis=1) / across, -np.gradient(high, axis=0) / up], -1)
         slope /= np.sqrt(1 + (slope ** 2).sum(-1, keepdims=True))

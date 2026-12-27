@@ -8,6 +8,11 @@
 # second or fourth row and column of the same vertices. Bone weights and body
 # morphs come from the fitted shells of fit.py. Creases, seams and padding are
 # drawn into one shared picture, maps/athlete/kit.webp (see `relief`).
+#
+# Players don't all wear it alike. The shirt and shorts are cut twice, and the
+# way from the usual cut to a loose one is a morph; a tight fit goes a little
+# the other way. Three socks and three boots are separate groups of triangles
+# (`worn` in athlete.json), so nobody pays for what they don't wear.
 import json, sys
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
@@ -321,23 +326,54 @@ def wear(garment, parts, bones, turns, guess, soften=6, smooth=12, steady=None):
     return bind, weights, morphs
 
 
+# --- fit --------------------------------------------------------------------------
+LOOSE = 0.0  # 0 cuts the usual kit, 1 the loose one
+
+
+def loosely(cut):
+    global LOOSE, ARM, ALONG, OUT
+    usual = ARM, ALONG, OUT
+    LOOSE, (ARM, ALONG, OUT) = 1.0, hold_arms(LOOSE_ARM)  # wide sleeves would touch the shirt's sides
+    garment = cut()
+    LOOSE, (ARM, ALONG, OUT) = 0.0, usual
+    return garment
+
+
+def looser(garment, loose, bind, weights, turns):
+    """The morph from the usual cut to the loose one, in the bind pose."""
+    points = np.zeros_like(garment.points)
+    points[garment.ids] = np.concatenate([p.points.reshape(-1, 3) for p in loose.patches])
+    move = unpose(points, weights, turns) - bind
+    print("a loose fit moves the cloth by up to", round(float(np.linalg.norm(move, axis=1).max()), 3), "m")
+    return move / meta["morphStep"]
+
+
 # --- shirt ----------------------------------------------------------------------
 # Cut with the arms a little away from the body, as a standing player holds them.
-ARM = 0.26
+LOOSE_ARM = 0.46
+hold_arms = lambda angle: (angle, np.array([np.sin(angle), -np.cos(angle), 0]), np.array([np.cos(angle), np.sin(angle), 0]))
+ARM, ALONG, OUT = hold_arms(0.26)
 SHOULDER = joints[12] - [.004, 0, 0]  # the middle of the upper arm is a little inside the joint
-ALONG = np.array([np.sin(ARM), -np.cos(ARM), 0])
-OUT = np.array([np.cos(ARM), np.sin(ARM), 0])
 HEM, CUFF = 0.0465, 0.166  # the shirt's lower edge, and the sleeve's length from the shoulder
 TORSO = np.array([
     [.040, .047, .053, .062, .078, .11, .16, .21, .27, .33, .38, .43, .47, .52, .545, .575, .64],
     [.139, .149, .1555, .1600, .1625, .1590, .1545, .1530, .1545, .1575, .158, .150, .130, .088, .069, .060, .058],
     [.106, .116, .1225, .1265, .1275, .1210, .1130, .1090, .1125, .1185, .1180, .1070, .090, .066, .059, .054, .052],
     [.018, .021, .024, .026, .029, .033, .035, .034, .033, .028, .022, .015, .012, .012, .015, .019, .024]])
+# How much wider and deeper a loose shirt is, by the same heights; it is longer too.
+ROOM = np.array([
+    [.010, .012, .0135, .015, .016, .017, .0175, .0170, .0145, .0095, .005, .001, 0, 0, 0, 0, 0],
+    [.010, .011, .0120, .013, .014, .015, .0155, .0150, .0125, .0080, .004, .001, 0, 0, 0, 0, 0]])
+DROP, REACH = .024, .020  # the hem and the cuffs of a loose shirt
 down_arm = lambda u, z: SHOULDER + ALONG * u + [0, 0, z]
+hanging = lambda y: np.where(y < .165, .165 - (.165 - y) * (1 + LOOSE * DROP / (.165 - HEM)), y)
+cuff_at = lambda: CUFF + LOOSE * REACH
 
 
 def torso_shape(p):
-    d = tube(p, TORSO, 2.35)
+    y = np.where(p[:, 1] < .165, .165 - (.165 - p[:, 1]) / (1 + LOOSE * DROP / (.165 - HEM)), p[:, 1])
+    table = TORSO + LOOSE * np.array([0 * TORSO[0], *ROOM, 0 * TORSO[0]])
+    d = tube(np.stack([p[:, 0], y, p[:, 2]], 1), table, 2.35)
     return blend(d, capsule(mirrored(p), (.085, .41, -.045), (.085, .33, -.045), .048, .045), .04)
 
 
@@ -345,7 +381,8 @@ def shirt_shape(p):
     q = mirrored(p)
     yoke = [(.056, .508, -.010), (.108, .478, -.002), (.156, .460, .004), (.189, .433, .008)]  # out to the round of the shoulder
     arm = [*yoke, down_arm(.10, -.004), down_arm(.17, .0055), down_arm(.30, .020)]
-    girth, deep = [.0455, .0470, .0490, .0505, .0530, .0530, .0530], [1.10, 1.10, 1.10, 1.12, 1.13, 1.14, 1.14]
+    girth = np.array([.0455, .0470, .0490, .0505, .0530, .0530, .0530]) + LOOSE * np.array([0, 0, .0005, .0025, .0065, .0095, .0110])
+    deep = [1.10, 1.10, 1.10, 1.12, 1.13, 1.14, 1.14]
     sleeve = np.full(len(p), 9.0)
     for a, b, ra, rb, dz in zip(arm, arm[1:], girth, girth[1:], deep):
         sleeve = np.minimum(sleeve, capsule(q, a, b, ra, rb, dz))
@@ -375,7 +412,7 @@ def cut_shirt():
     across, below, above, shoulder_cells, neck_cells, sleeve_rows = 28, 12, 12, 8, 12, 8
     f = shirt_shape
     # Rings round the body from the hem to the armpit, starting at the right side seam.
-    heights = np.array([HEM, .054, .064, .080, .105, .135, .165, .195, .225, .255, .285, .313, .340])
+    heights = hanging(np.array([HEM, .054, .064, .080, .105, .135, .165, .195, .225, .255, .285, .313, .340]))
     front, back = np.zeros((below + 1, across + 1, 3)), np.zeros((below + 1, across + 1, 3))
     turnabout = np.linspace(-np.pi / 2, np.pi / 2, 181)
     for r, y in enumerate(heights):
@@ -413,7 +450,7 @@ def cut_shirt():
     for side in (1, -1):
         loop = np.concatenate([holes[side][0], holes[side][1][::-1][1:]])
         mirror = np.array([side, 1, 1])
-        end = down_arm(CUFF, .0055)
+        end = down_arm(cuff_at(), .0055)
         a = np.linspace(0, 2 * np.pi, 2 * above + 1)
         cuff = cast(f, end * mirror, (-np.cos(a)[:, None] * OUT + np.sin(a)[:, None] * [0, 0, 1]) * mirror)
         cuff[-1] = cuff[0]
@@ -434,7 +471,7 @@ def cut_shirt():
     # Trim at the cuffs, by distance from the edge.
     for patch in g.patches[4:]:
         u = (np.abs(patch.points[..., 0]) - SHOULDER[0]) * ALONG[0] + (patch.points[..., 1] - SHOULDER[1]) * ALONG[1]
-        patch.detail[..., 0] = np.clip((CUFF - u) / .05, 0, 1)
+        patch.detail[..., 0] = np.clip((cuff_at() - u) / .05, 0, 1)
     return g
 
 
@@ -505,15 +542,17 @@ def shorts_shape(p):
     q, y = mirrored(p), p[:, 1]
     outer = interp(-y, [.05, .10, .156, .209, .262, .300, .34], [.1735, .1812, .1875, .1935, .1985, .2020, .2055])
     inner = interp(-y, [.05, .10, .156, .170, .209, .262, .300, .34], [-.03, -.02, -.006, .0025, .0085, .0195, .0275, .035])
+    outer, inner = outer + LOOSE * interp(-y, [.05, .15, .25, .33], [0, .004, .008, .011]), inner - LOOSE * interp(-y, [.17, .33], [0, .004])
     centre, half = (outer + inner) / 2, (outer - inner) / 2
-    deep, z = interp(-y, [.03, .10, .156, .300], [.1235, .1190, .1140, .1050]), interp(-y, [.05, .30], [.007, .012])
+    deep, z = interp(-y, [.03, .10, .156, .300], [.1235, .1190, .1140, .1050]) + LOOSE * interp(-y, [.05, .18, .33], [0, .005, .010]), interp(-y, [.05, .30], [.007, .012])
     leg = ((np.abs((q[:, 0] - centre) / half) ** 2.3 + np.abs((p[:, 2] - z) / deep) ** 2.3) ** (1 / 2.3) - 1) * np.minimum(half, deep)
     w = ease(-.085, -.160, y)
-    return tube(p, HIPS, 2.5) * (1 - w) + leg * w
+    hips = HIPS + LOOSE * np.array([[0], [1], [1], [0]]) * interp(HIPS[0], [-.13, 0], [.005, 0])
+    return tube(p, hips, 2.5) * (1 - w) + leg * w
 
 
 def leg_hem(x):
-    return LEG_HEM - .013 * np.clip((.19 - np.abs(x)) / .16, 0, 1)
+    return LEG_HEM - .032 * LOOSE - .013 * np.clip((.19 - np.abs(x)) / .16, 0, 1)
 
 
 def cut_shorts():
@@ -538,7 +577,7 @@ def cut_shorts():
     # Each leg: the outside carries on from the hips, the inside starts at the crotch.
     top = np.concatenate([pelvis[-1], under[::-1][1:]])
     a = np.linspace(0, 2 * np.pi, 361)
-    hem = cast(f, np.array([.1147, LEG_HEM - .006, .012]), np.stack([-np.cos(a), 0 * a, np.sin(a)], 1))
+    hem = cast(f, np.array([.1147, LEG_HEM - .032 * LOOSE - .006, .012]), np.stack([-np.cos(a), 0 * a, np.sin(a)], 1))
     start = np.argmin(np.abs(np.r_[0, np.cumsum(np.linalg.norm(np.diff(hem, axis=0), axis=1))] - .125 * np.linalg.norm(np.diff(hem, axis=0), axis=1).sum()))
     hem = np.concatenate([hem[start:-1], hem[:start + 1]])
     hem = even(hem, outside + between)
@@ -584,12 +623,30 @@ def shorts_edges(g):
 SOCK_TOP, SOCK_END = -.474, -.905
 
 
-def cut_socks():
+# Up to the knee as most players wear them, pulled up over it, or pushed down to
+# the middle of the calf: height of every ring, how far it stands off the leg,
+# the rings kept at each detail level, and where the ring meets the usual sock's.
+REGULAR, HIGH, LOW = range(3)
+SOCK = {
+    REGULAR: (SOCK_TOP, [-.482, -.4745, -.480, -.495, -.512, -.5275, -.5335, -.545, -.575, -.612, -.655, -.70, -.745, -.79, -.825, -.855, -.88, -.905],
+              None, [range(18), [1, 3, 5, 6, 8, 10, 12, 14, 16, 17], [1, 5, 9, 13, 17], [1, 5, 9, 13, 17]]),
+    HIGH: (-.366, [-.374, -.3665, -.372, -.388, -.405, -.420, -.436, -.452, -.470, -.490, -.515, -.545, -.575, -.612, -.655, -.70, -.745, -.79, -.825, -.855, -.88, -.905],
+           [.0012, .0050, .0052, .0048] + [.0042] * 18, [range(22), [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21], [1, 5, 8, 11, 13, 17, 21], [1, 5, 8, 11, 17, 21]]),
+    LOW: (-.655, [-.664, -.6555, -.673, -.6950, -.7010, -.7085, -.7155, -.7225, -.7295, -.7370, -.7445, -.7530, -.79, -.825, -.855, -.88, -.905],
+          [.0010, .0063, .0062, .0062, .0040, .0092, .0042, .0088, .0040, .0080, .0042, .0060] + [.0042] * 5,
+          [range(17), [1, 3, 5, 8, 10, 12, 14, 16], [1, 5, 10, 12, 16], [1, 5, 10, 12, 16]]),
+}
+JOIN = {HIGH: 11, LOW: 12}  # from this ring down, a sock lies where the usual one does in the shared picture
+
+
+def cut_socks(kind=REGULAR):
     """A folded cuff under the knee, a shin pad behind the knit and loose cloth at the ankle."""
-    p = body["position"][(body_part == SOCKS) | ((body_part == 0) & (body["position"][:, 1] > -.52) & (body["position"][:, 1] < -.38))]
+    top, heights, off, keep = SOCK[kind]
+    p = body["position"][(body_part == SOCKS) | ((body_part == 0) & (body["position"][:, 1] > -.52) & (body["position"][:, 1] < top + .094))]
     p = p[(p[:, 0] > 0) & (p[:, 0] < .2)].astype(float)
     snug = np.where(p[:, 1] < -.517, -.004, 0.0)  # today's socks already stand 4 mm off the skin
-    y, th = np.linspace(SOCK_TOP, SOCK_END, 300), np.linspace(0, 2 * np.pi, 96, endpoint=False)
+    y, th = np.linspace(top, SOCK_END, 300), np.linspace(0, 2 * np.pi, 96, endpoint=False)
+    even_out = 20 if kind == REGULAR else 9
 
     def smooth(a, sigma):
         k = np.exp(-np.arange(-3 * sigma, 3 * sigma + 1) ** 2 / (2 * sigma * sigma))
@@ -598,7 +655,7 @@ def cut_socks():
     centre, radius = np.zeros((300, 2)), np.zeros((300, 96))
     rows = []
     for i, h in enumerate(y):
-        w = .016
+        w = .016 if kind == REGULAR else .007
         while (np.abs(p[:, 1] - h) < w).sum() < 16:
             w += .004
         rows.append(np.abs(p[:, 1] - h) < w)
@@ -610,33 +667,126 @@ def cut_socks():
         r, a = np.hypot(*q.T) + snug[k], np.arctan2(q[:, 0], q[:, 1]) % (2 * np.pi)
         o = np.argsort(a)
         radius[i] = interp(th, np.r_[a[o] - 2 * np.pi, a[o], a[o] + 2 * np.pi], np.tile(r[o], 3))
-    radius = np.stack([smooth(c, 20) for c in radius.T], 1)
+    radius = np.stack([smooth(c, even_out) for c in radius.T], 1)
     around = np.exp(-np.linspace(-2, 2, 13) ** 2 / 2)
     radius = np.stack([np.convolve(np.r_[r[-6:], r, r[:6]], around / around.sum(), "valid") for r in radius])
     ankle = 1 - .10 * ease(-.835, -.885, y)  # slim enough to disappear into the boot
-    heights = np.array([-.482, -.4745, -.480, -.495, -.512, -.5275, -.5335, -.545, -.575, -.612, -.655, -.70, -.745, -.79, -.825, -.855, -.88, -.905])
+    heights = np.array(heights)
     a = np.linspace(-np.pi, np.pi, 21)
-    off = .0042 + .0030 * ease(-.533, -.5285, heights)
-    off[0], off[1] = .0010, .0052
-    grid = []
+    if kind == REGULAR:
+        off = .0042 + .0030 * ease(-.533, -.5285, heights)
+        off[0], off[1] = .0010, .0052
+    grid, dark = [], []
     for h, o in zip(heights, off):
+        bunch, wave = 0 * a, 0 * a
+        if kind == LOW:  # pushed down, it piles up in soft rolls, less so over the pad
+            pile = ease(-.692, -.701, h) * ease(-.761, -.747, h)
+            wave = pile * (.0030 * np.sin(2 * a + 1.1) + .0016 * np.sin(3 * a + h * 90))
+            bunch = pile * (o - .0062) * (.35 * np.sin(2 * a + h * 160) - .55 * np.exp(-(a / .65) ** 2))
         r = np.array([map_coordinates(np.c_[radius, radius[:, :1]], [[interp(-h, -y, np.arange(300))], [(t % (2 * np.pi)) / (2 * np.pi) * 96]], order=1)[0] for t in a])
-        r = r * interp(-h, -y, ankle) + o + pad_bulge(a * r, h)
+        r = r * interp(-h, -y, ankle) + o + bunch + pad_bulge(a * r, h, kind)
         c = [interp(-h, -y, q) for q in centre.T]
-        grid.append(np.stack([c[0] + np.sin(a) * r, 0 * a + h, c[1] + np.cos(a) * r], 1))
-    grid = np.array(grid)
+        grid.append(np.stack([c[0] + np.sin(a) * r, h + wave, c[1] + np.cos(a) * r], 1))
+        dark.append(np.full(21, .30 * np.clip((.0062 - o) / .0022, 0, 1) if kind == LOW and -.755 < h < -.69 else 0))
+    grid, dark = np.array(grid), np.array(dark)
     grid[:, -1] = grid[:, 0]
-    keep = [range(18), [1, 3, 5, 6, 8, 10, 12, 14, 16, 17], [1, 5, 9, 13, 17], [1, 5, 9, 13, 17]]
-    g = Garment([Patch(grid * [side, 1, 1], SOCKS, levels=[(r, range(0, 21, s)) for r, s in zip(keep, [1, 2, 2, 2])]) for side in (1, -1)])
+    detail = np.zeros((*grid.shape[:2], 4))
+    detail[..., 0], detail[..., 3] = np.clip((top - heights) / .05, 0, 1)[:, None], dark
+    halves, n = [], len(heights)
+    cuts = [(0, n - 1)] if kind == REGULAR else [(0, JOIN[kind]), (JOIN[kind], n - 1)]
+    for side in (1, -1):
+        for lo, hi in cuts:
+            levels = [([r - lo for r in rows if lo <= r <= hi], range(0, 21, step)) for rows, step in zip(keep, [1, 2, 2, 2])]
+            halves.append(Patch(grid[lo:hi + 1] * [side, 1, 1], SOCKS, detail=detail[lo:hi + 1], levels=levels))
+    g = Garment(halves)
     leg = lambda q: np.hypot(np.abs(q[:, 0]) - .12, q[:, 2] + .02) - .001
     return g.face(leg)
 
 
-def pad_bulge(arc, height):
+def pad_bulge(arc, height, kind=REGULAR):
     """How far the shin pad pushes the sock out, by distance from the middle of the shin."""
+    if kind == LOW:  # a small one
+        corner = np.hypot(np.maximum(np.abs(arc) - .031 + .012, 0), max(max(height + .672, -.772 - height) + .012, 0)) - .012
+        return .0050 * (1 - ease(-.0035, .0045, corner))
     half = .040 - .008 * np.clip((-.60 - height) / .2, 0, 1)
     corner = np.hypot(np.maximum(np.abs(arc) - half + .018, 0), np.maximum(np.maximum(height + .600, -.800 - height) + .018, 0)) - .018
     return .0056 * (1 - ease(-.0035, .0045, corner))
+
+
+CALF_ROWS = np.array([0, .20, .46, .76, 1])
+
+
+def cut_calf(side):
+    """Bare skin from where the body ends, inside its socks, to just below the top of a low sock."""
+    points = np.unique(np.round(body["position"], 6), axis=0, return_inverse=True)[1].ravel()
+
+    def border(faces):
+        f = faces[(body_part[faces[:, 0]] == 0)]
+        e = np.sort(np.concatenate([points[f[:, [k, (k + 1) % 3]]] for k in range(3)]), 1)
+        e, times = np.unique(e, axis=0, return_counts=True)
+        return e[times == 1]
+
+    first = np.zeros(points.max() + 1, int)
+    first[points[::-1]] = np.arange(len(points))[::-1]
+    here = lambda e: e[((body["position"][first[e], 1] < -.5) & (body["position"][first[e], 0] * side > 0)).all(1)]
+    edges = here(border(body_levels[0]))
+    if any(set(here(border(l)).ravel()) != set(edges.ravel()) for l in body_levels):
+        raise SystemExit("The detail levels of the leg end on different points")
+    # Walk round the edge, towards a growing angle.
+    walk = [*edges[0]]
+    while len(walk) < len(edges):
+        a, b = edges[(edges == walk[-1]).any(1)]
+        walk.append(((set(a) | set(b)) - {walk[-1], walk[-2]}).pop())
+    angle, _ = limbs.LEG.place(body["position"][first[walk]].astype(float))
+    if np.median(np.angle(np.exp(1j * np.diff(angle)))) < 0:
+        walk = walk[::-1]
+    # Start at the seam of the skin texture, whose points come twice.
+    twins = [np.flatnonzero((points == i) & (body_part == 0)) for i in walk]
+    seam = max(range(len(twins)), key=lambda k: np.ptp(body["uv"][twins[k], 0]))
+    twins = twins[seam:] + twins[:seam + 1]
+    around = body["uv"][[t[0] for t in twins]].copy()
+    a, b = body["uv"][twins[0][0]], body["uv"][twins[0][-1]]
+    if np.linalg.norm(around[1] - a) > np.linalg.norm(around[1] - b):
+        a, b = b, a
+    around[0], around[-1] = a, b
+    ring = np.array([t[0] for t in twins])
+    p = body["position"][ring].astype(float)
+    angle, y0 = limbs.LEG.place(p)
+    # The texture runs on down the leg as it does just above.
+    leg = np.flatnonzero((body_part == 0) & (body["position"][:, 1] < -.44) & (body["position"][:, 0] * side > 0) & (np.abs(body["position"][:, 0]) < .2))
+    slope = np.zeros((len(ring), 2))
+    for k in range(len(ring)):
+        near = leg[(np.linalg.norm(body["uv"][leg] - around[k], axis=1) < .05)]
+        fit = np.linalg.lstsq(np.c_[body["position"][near, 1] - y0[k], limbs.LEG.place(body["position"][near].astype(float))[0] - angle[k], np.ones(len(near))], body["uv"][near], rcond=None)[0]
+        slope[k] = np.clip(fit[0], -.6, .6)
+    slope = np.stack([np.convolve(np.pad(c, 3, "edge"), np.ones(7) / 7, "valid") for c in slope.T], 1)
+    # The body ends in a ragged edge; further down, the columns run straight.
+    angle = np.unwrap(angle)
+    steady = angle.copy()
+    for _ in range(200):
+        steady[1:-1] = .5 * steady[1:-1] + .25 * (steady[2:] + steady[:-2])
+    ragged = angle
+    grid, uv = [], []
+    for t in CALF_ROWS:
+        angle = ragged + (steady - ragged) * ease(0, .36, t)
+        y = y0 * (1 - t) + (SOCK[LOW][0] - .034) * t
+        q = limbs.LEG.points(angle, y)
+        out = q - np.stack([0 * y + limbs.LEG.axis[0], y, 0 * y + limbs.LEG.axis[1]], 1)
+        out /= np.linalg.norm(out, axis=1, keepdims=True)
+        q = q + out * (limbs.lookup(limbs.LEG, limbs.LEG.broad, angle, y) * .85 * ease(-.545, -.600, y))[:, None]
+        q = q - out * (.0045 * ease(SOCK[LOW][0] + .004, SOCK[LOW][0] - .014, y))[:, None]
+        q[:, 0] *= side
+        grid.append(q)
+        uv.append(around + slope * (y - y0)[:, None])
+    grid = np.array(grid) + (p - grid[0])[None] * (1 - ease(0, .56, CALF_ROWS))[:, None, None]
+    grid[:, -1] = grid[:, 0]
+    keep = [range(5), range(5), [0, 2, 3, 4], [0, 2, 4]]
+    columns = grid.shape[1]
+    patch = Patch(grid, 0, np.array(uv), detail=(0, 0, 0, 0), levels=[(r, range(columns)) for r in keep])
+    leg_axis = lambda q: np.hypot(np.abs(q[:, 0]) - limbs.LEG.axis[0], q[:, 2] - limbs.LEG.axis[1]) - .001
+    garment = Garment([patch]).face(leg_axis)
+    flipped = not np.allclose(garment.patches[0].points[0, 1], p[1], atol=1e-5)
+    return garment, ring[::-1] if flipped else ring
 
 
 # --- boots -----------------------------------------------------------------------
@@ -766,7 +916,7 @@ def boot_laces():
         up = up - (up * along).sum(1, keepdims=True) * along
         up /= np.linalg.norm(up, axis=1, keepdims=True)
         wide = np.cross(along, up)
-        ring = [(-1, -.35), (-.62, 1), (.62, 1), (1, -.35), (-1, -.35)]
+        ring = [(-1, -.35), (-.62, 1), (.62, 1), (1, -.35)]  # nobody sees the underside
         out.append(np.stack([p + wide * half * a + up * thick * b for a, b in ring], 1))
 
     t = np.array([0, .10, .25, .5, .75, .90, 1.0])[:, None]
@@ -796,7 +946,8 @@ def boot_laces():
 
 STUDS = [(-.056, -.0165, 1), (-.056, .0165, 1), (-.022, -.0200, 1), (-.022, .0200, 1), (.066, -.0265, .9), (.066, .0255, .9), (.100, -.0310, 1),
          (.100, .0310, 1), (.136, -.0315, 1), (.136, .0300, 1), (.170, -.0215, .9), (.170, .0195, .9), (.112, 0, .8)]
-TONGUE, PLATE, STUD, LACE = 13 / 255, 30 / 255, 100 / 255, 200 / 255  # detail.y
+TONGUE, PLATE, STUD, BAND, LACE = 13 / 255, 30 / 255, 100 / 255, 160 / 255, 200 / 255  # detail.y
+LACED, LACELESS, COLLARED = range(3)
 
 
 def cut_boots():
@@ -850,6 +1001,46 @@ def cut_boots():
         q = np.array([top + ring * .0080 * k, tip + ring * .0046 * k, tip + ring * 0])
         parts.append(Garment([Patch(q, BOOTS, detail=(0, STUD, 0, 0), levels=only_near(q))]))
     return parts
+
+
+def cut_band():
+    """For boots without laces: a stretchy knitted band closes the throat over the tongue."""
+    z, across = np.linspace(.0615, .1360, 10), np.linspace(-1, 1, 9)
+    rows = [np.stack([middle_x(q) + across * (max(throat(q), .004) + .0118), 0 * across, 0 * across + q], 1) for q in z]
+    lift = [.0026 * (1 - abs(x) ** 6) * (1 - ((k - 4.5) / 4.5) ** 8 * .8) + .0002 for k in range(10) for x in across]
+    p, _ = on_boot(np.concatenate(rows), lift)
+    p = p.reshape(10, 9, 3)
+    levels = [(range(10), range(9)), ([0, 3, 6, 9], range(0, 9, 2)), None, None]
+    patch = Patch(p, BOOTS, detail=(0, BAND, 0, 0), levels=levels)
+    patch.detail[..., 0] = 1 - np.maximum(np.abs(across)[None], np.abs(np.linspace(-1, 1, 10))[:, None])
+    return Garment([patch]).face(last_shape)
+
+
+def cut_collar(socks, bind, weights, morphs):
+    """A knitted collar for the high boots, drawn over the sock from inside the boot to above the ankle."""
+    normal, made = socks.normals(bind), []
+    heights = np.array([-.8245, -.8215, -.8255, -.838, -.850, -.862, -.874, -.892])
+    off = np.array([.0004, .0030, .0036, .0034, .0033, .0032, .0030, .0014])
+    patches, columns = [], socks.patches[0].shape[1]
+    values = [bind + 0, normal, weights] + [morphs[k] for k in morphs]
+    for k in (0, 1):
+        ids = socks.ids[socks.starts[k]:socks.starts[k] + socks.patches[k].shape[0] * columns].reshape(-1, columns)
+        y = bind[ids][:, :, 1].mean(1)
+        order = np.argsort(y)
+        rows = [np.stack([[interp(h, y[order], v[ids[order, c], d]) for d in range(v.shape[1])] for h in heights for c in range(columns)]).reshape(len(heights), columns, -1) for v in values]
+        p = rows[0] + rows[1] / np.linalg.norm(rows[1], axis=2, keepdims=True) * off[:, None, None]
+        p[:, :, 1] = heights[:, None]
+        detail = np.zeros((len(heights), columns, 4))
+        detail[..., 0], detail[..., 1] = np.clip((heights[1] - heights) / .05, 0, 1)[:, None], 1
+        patches.append(Patch(p, SOCKS, detail=detail, levels=[(r, range(0, columns, s)) for r, s in zip([[0, 1, 4, 7], [1, 3, 5, 7], [1, 4, 7], [1, 7]], [1, 2, 2, 2])]))
+        made.append(rows[2:])
+    g = Garment(patches)
+    leg = lambda q: np.hypot(np.abs(q[:, 0]) - .12, q[:, 2] + .02) - .001
+    first = g.face(leg)
+    # What it is sewn to says how it moves.
+    near = cKDTree(np.concatenate([q.points.reshape(-1, 3) for q in patches])).query(first.points)[1]
+    flat = [np.concatenate([m[k].reshape(-1, m[k].shape[2]) for m in made])[near] for k in range(len(made[0]))]
+    return first, flat[0], dict(zip(morphs, flat[1:]))
 
 
 # --- the shared picture: creases, seams and padding ----------------------------------
@@ -1077,8 +1268,9 @@ SPARE = np.array([.004, .004]) / ATLAS  # a flat, empty corner
 
 
 
-def tuck(garment, bind, morphs, patches, bones, clear, margin, far, edges):
+def tuck(garment, bind, morphs, patches, bones, clear, margin, far, edges, hidden=None, draw_in=True):
     """Skin under a garment: drawn in a little near the edges, and left out further in."""
+    hidden = under_kit if hidden is None else hidden
     normal = garment.normals(bind)
     t = np.array([(a, b) for a in (0, .25, .5, .75, 1) for b in (0, .25, .5, .75, 1)])
     mix = np.stack([(1 - t[:, 0]) * (1 - t[:, 1]), (1 - t[:, 0]) * t[:, 1], t[:, 0] * t[:, 1], t[:, 0] * (1 - t[:, 1])], 1)
@@ -1096,13 +1288,15 @@ def tuck(garment, bind, morphs, patches, bones, clear, margin, far, edges):
     depth, aside, n = depth[at], aside[at], n[at]
     inside = cKDTree(np.concatenate(edges)).query(p)[0]
     under = (aside < .007) & (depth > -.07) & (depth < .016)
-    push = np.where(under, np.maximum(depth + clear * ease(0, .02, inside), 0), 0)
-    body["position"][skin] = (p - n * push[:, None]).astype("<f4")
-    # It grows with the cloth on a heavier body, or it would come through there.
-    share = np.where(under, 1, ease(.030, 0, inside) * (aside < 9))[:, None]
-    nearest = cKDTree(bind).query(p)[1]
-    for name, change in body_morphs.items():
-        change[skin] = np.round(change[skin] * (1 - share) + morphs[name][nearest] * share).astype("<i2")
+    push = np.where(under, np.maximum(depth + clear * ease(0, .02, inside), 0), 0) * draw_in
+    if draw_in:
+        body["position"][skin] = (p - n * push[:, None]).astype("<f4")
+        # It grows with the cloth on a heavier body, or it would come through there.
+        share = np.where(under, 1, ease(.030, 0, inside) * (aside < 9))[:, None]
+        nearest = cKDTree(bind).query(p)[1]
+        for name, change in body_morphs.items():
+            if name not in ("shirt", "shorts"):  # skin doesn't care how loose the kit is
+                change[skin] = np.round(change[skin] * (1 - share) + morphs[name][nearest] * share).astype("<i2")
     hidden[0, skin[under & (inside > margin)]] = True
     hidden[1, skin[under & (inside > far)]] = True  # coarse cloth, far away, can't hide much
     print("tucked", len(skin), "skin points,", int(under.sum()), "covered,", int((push > 0).sum()), "drawn in by up to", round(float(push.max()), 4), "hidden", int(hidden[0].sum()))
@@ -1131,19 +1325,26 @@ def shade(garment, places, reach):
 
 
 with ProcessPoolExecutor(mp_context=get_context("fork")) as pool:
-    shirt, shorts, socks, right = [job.result() for job in [pool.submit(cut) for cut in (cut_shirt, cut_shorts, cut_socks, cut_boots)]]
+    jobs = [pool.submit(cut) for cut in (cut_shirt, cut_shorts, cut_socks, cut_boots, cut_band)]
+    jobs += [pool.submit(loosely, cut) for cut in (cut_shirt, cut_shorts)] + [pool.submit(cut_socks, kind) for kind in (HIGH, LOW)]
+    shirt, shorts, socks, right, band, loose_shirt, loose_shorts, high_socks, low_socks = [job.result() for job in jobs]
+for name in ("shirt", "shorts"):
+    body_morphs[name] = np.zeros((len(body_part), 3), "<i2")
+    meta["morphs"].append({"name": name})
 lay(.010, shirt.patches[:3])
 lay(.303, [shirt.patches[3], shorts.patches[0], shirt.patches[4]])
 lay(.591, [shorts.patches[3], shirt.patches[5], shorts.patches[2], shorts.patches[5]])
 lay(.872, [socks.patches[0], shorts.patches[1], shorts.patches[4]])
 drawings = [(shirt, shirt_relief, range(6))]
-made = []  # (garment, bind-pose points, weights, morphs) per part
-hidden = np.zeros((2, len(body_part)), bool)  # close up, and far away
+made = []  # (garment, bind-pose points, weights, morphs, who wears it) per part
+under_kit = np.zeros((2, len(body_part)), bool)  # close up, and far away
+under_socks = {kind: np.zeros((2, len(body_part)), bool) for kind in (REGULAR, HIGH)}
 shade(shirt, [(s * .166, .345, z) for s in (1, -1) for z in (-.02, .01, .04)], .035)
 folds, collar = shirt_edges(shirt)
 collar.uv[:] = SPARE
 turns = {12: ARM, 6: -ARM}
 bind, weights, morphs = wear(shirt, [SHIRT, 0], [0, 1, 2, 3, 6, 9, 12, 16, 17, 18, 19], turns, shirt_pose, steady=printed)
+morphs["shirt"] = looser(shirt, loose_shirt, bind, weights, {12: LOOSE_ARM, 6: -LOOSE_ARM})
 made.append((shirt, bind, weights, morphs))
 for trim in (Garment(folds), Garment([collar])):
     w, m = follow(trim.points, shirt, weights, morphs)
@@ -1156,21 +1357,50 @@ drawings.append((shorts, shorts_relief, range(6)))
 shade(shorts, [(0, -.165, z) for z in np.linspace(-.08, .10, 7)], .032)
 turns = {9: STANCE, 3: -STANCE}
 bind, weights, morphs = wear(shorts, [SHORTS, 0], [0, 1, 2, 3, 4, 9, 10], turns, lambda p: p)
+morphs["shorts"] = looser(shorts, loose_shorts, bind, weights, turns)
 made.append((shorts, bind, weights, morphs))
-tuck(shorts, bind, morphs, range(6), [0, 3, 9], .009, .045, .045, [rim(shorts, bind, k, -1) for k in (1, 2, 4, 5)])
+# Short shorts end higher up, so the thigh goes on further inside.
+tuck(shorts, bind, morphs, range(6), [0, 3, 9], .009, .060, .048, [rim(shorts, bind, k, -1) for k in (1, 2, 4, 5)])
 trim = Garment(shorts_edges(shorts))
 w, m = follow(trim.points, shorts, weights, morphs)
 made.append((trim, unpose(trim.points, w, turns), w, m))
 
 socks.patches[1].uv = socks.patches[0].uv[:, ::-1]
 drawings.append((socks, socks_relief, [0]))
-bind, weights, morphs = wear(socks, [SOCKS, 0], [4, 5, 10, 11, 20, 21], {}, lambda p: p, 2, 3)
-bind, foot = into_boot(bind)
-for bone, x in ((11, 1), (5, -1)):  # what the boot covers moves with it
-    share = (foot * (bind[:, 0] * x > 0))[:, None]
-    weights = weights * (1 - share) + share * (np.arange(23) == bone)
-made.append((socks, bind, weights, morphs))
-tuck(socks, bind, morphs, range(2), [4, 10], .004, .022, .016, [bind[bind[:, 1] > bind[:, 1].max() - .006]])
+BLANK = 1.350  # an empty strip of the picture, for knitting with no creases of its own
+for kind, garment in ((HIGH, high_socks), (LOW, low_socks)):
+    for side in (0, 2):
+        for k, patch in enumerate(garment.patches[side:side + 2]):
+            rows, usual = patch.shape[0], socks.patches[side // 2].uv
+            patch.uv = np.repeat(usual[[-5]], rows, 0) if k == 0 else usual[-rows:].copy()
+            if k == 0:
+                patch.uv[..., 1] = BLANK / ATLAS
+for kind, garment in ((REGULAR, socks), (HIGH, high_socks), (LOW, low_socks)):
+    thighs = [3, 9] if kind == HIGH else []
+    bind, weights, morphs = wear(garment, [SOCKS, 0], [*thighs, 4, 5, 10, 11, 20, 21], {}, lambda p: p, 2, 3)
+    bind, foot = into_boot(bind)
+    for bone, x in ((11, 1), (5, -1)):  # what the boot covers moves with it
+        share = (foot * (bind[:, 0] * x > 0))[:, None]
+        weights = weights * (1 - share) + share * (np.arange(23) == bone)
+    made.append((garment, bind, weights, morphs, {"socks": [kind]}))
+    if kind != LOW:
+        tuck(garment, bind, morphs, range(len(garment.patches)), [*thighs, 4, 10], .004, .022, .016, [bind[bind[:, 1] > bind[:, 1].max() - .006]], under_socks[kind], kind == REGULAR)
+    if kind == REGULAR:
+        collared = cut_collar(garment, bind, weights, morphs)
+        for patch in collared[0].patches:
+            patch.uv[:] = np.repeat(socks.patches[0].uv[[-5]], patch.shape[0], 0)
+            patch.uv[..., 1] = BLANK / ATLAS
+        made.append((collared[0], collared[0].points, collared[1], collared[2], {"boots": [COLLARED]}))
+for side in (1, -1):
+    calf, ring = cut_calf(side)
+    bind, weights, morphs = wear(calf, [SOCKS, 0], [4, 5, 10, 11], {}, lambda p: p, 2, 3)
+    # Its first ring is the last one of the body.
+    top = calf.ids[:len(ring)]
+    weights[top] = body_weights[ring]
+    for name in morphs:
+        morphs[name][top] = body_morphs[name][ring]
+    calf.top = top, body["normal"][ring] / 127.0
+    made.append((calf, bind, weights, morphs, {"socks": [LOW]}))
 
 FINE = 2.2  # boots get more pixels
 upper = right[0].patches[0]
@@ -1181,6 +1411,7 @@ one_side = Garment([half])
 drawings.append((one_side, boots_relief, [0], FINE))
 right[1].patches[0].uv = np.repeat(upper.uv[-1][None], 3, 0)
 shade(right[0], [ANKLE + [0, GROUND + .075, 0]], .02)
+right.append(band)
 for garment in right:
     for patch in garment.patches:
         if patch is not upper and not patch.inside:
@@ -1194,7 +1425,8 @@ for side in (1, -1):
         toe = np.clip((g.points[:, 2] - joints[20][2]) / .03 + .5, 0, 1)
         w = np.zeros((len(g.points), 23))
         w[:, 11 if side > 0 else 5], w[:, 21 if side > 0 else 20] = 1 - toe, toe
-        made.append((g, g.points, w, {k: np.zeros((len(g.points), 3)) for k in body_morphs}))
+        worn_by = {"boots": [LACED, COLLARED]} if any(p.detail[0, 0, 1] == LACE for p in patches) else {"boots": [LACELESS]} if garment is band else {}
+        made.append((g, g.points, w, {k: np.zeros((len(g.points), 3)) for k in body_morphs}, worn_by))
 
 picture, covered = np.full((PIXELS, PIXELS, 3), [.5, .5, .75]), np.zeros((PIXELS, PIXELS), bool)
 with ProcessPoolExecutor(mp_context=get_context("fork")) as pool:
@@ -1203,15 +1435,17 @@ with ProcessPoolExecutor(mp_context=get_context("fork")) as pool:
 for y, x, colours in limbs.draw(ATLAS, PIXELS):
     assert not covered[y, x].any(), "a limb's chart overlaps a garment"
     picture[y, x], covered[y, x] = colours, True
+strip = np.s_[round(PIXELS * (1 - BLANK / ATLAS)) - 4:round(PIXELS * (1 - BLANK / ATLAS)) + 5, :round(.45 * PIXELS / ATLAS)]
+assert not covered[strip].any(), "the empty strip is taken"
 # Bleed the edges outwards, so the small mip levels stay clean.
 far, (iy, ix) = distance_transform_edt(~covered, return_indices=True)
 spill = (far > 0) & (far < 14)
 picture[spill] = picture[iy[spill], ix[spill]]
-picture[-14:, :14] = [.5, .5, .75]
+picture[-14:, :14] = picture[strip] = [.5, .5, .75]
 Image.fromarray(np.round(picture * 255).astype(np.uint8)).save(HOME / "kit.webp", lossless=True, quality=100, method=6)
 
 # --- one vertex buffer, as finish.py wrote it --------------------------------------------
-body_levels = [l[~hidden[int(k > 1)][l].all(1)] for k, l in enumerate(body_levels)]
+body_levels = [l[~under_kit[int(k > 1)][l].all(1)] for k, l in enumerate(body_levels)]
 keep = ~np.isin(body_part, [SHIRT, SHORTS, SOCKS, BOOTS])
 seen = np.zeros(len(keep), bool)
 for l in body_levels:
@@ -1220,10 +1454,19 @@ keep &= seen
 renumber = np.cumsum(keep) - 1
 columns = {k: [a[keep]] for k, a in body.items()}
 columns.update({k: [a[keep]] for k, a in body_morphs.items()})
-levels = [[renumber[l[keep[l[:, 0]]]]] for l in body_levels]
+# Everybody's triangles, and those that go with each kind of socks and boots.
+levels, worn = [], []
+for k, l in enumerate(body_levels):
+    l = l[keep[l[:, 0]]]
+    usual, high = (under_socks[kind][int(k > 1)][l].all(1) for kind in (REGULAR, HIGH))
+    knee, calf = renumber[l[high & ~usual]], renumber[l[usual]]
+    levels.append([renumber[l[~high & ~usual]]])
+    worn.append({"socks": [[knee], [], [knee, calf]], "boots": [[], [], []]})
 start = int(keep.sum())
-for garment, points, weights, morphs in made:
+for garment, points, weights, morphs, *worn_by in made:
     normal = garment.normals(points)
+    if hasattr(garment, "top"):
+        normal[garment.top[0]] = garment.top[1]
     top = np.argsort(-weights, 1)[:, :4]
     w = np.take_along_axis(weights, top, 1)
     w = np.round(w / w.sum(1, keepdims=True) * 255).astype(int)
@@ -1248,7 +1491,12 @@ for garment, points, weights, morphs in made:
             t = triangles(patch.quads(level))
             q = i[t]
             t = t[(q[:, 0] != q[:, 1]) & (q[:, 1] != q[:, 2]) & (q[:, 0] != q[:, 2])]
-            levels[level].append(t + start)
+            if worn_by and worn_by[0]:
+                for what, kinds in worn_by[0].items():
+                    for kind in kinds:
+                        worn[level][what][kind].append(t + start)
+            else:
+                levels[level].append(t + start)
         start += n
 
 blob = bytearray()
@@ -1265,14 +1513,19 @@ for name in body:
     meta[name] = write(np.concatenate(columns[name]))
 for target in meta["morphs"]:
     target["offset"] = write(np.concatenate(columns[target["name"]]))
-for entry, faces in zip(meta["levels"], levels):
-    faces = np.concatenate(faces).astype("<u4")
-    entry.update(count=int(faces.size), offset=write(faces))
+def listed(faces):
+    faces = np.concatenate([np.zeros((0, 3), int), *faces]).astype("<u4")
+    return dict(count=int(faces.size), offset=write(faces))
+
+
+for entry, faces, choices in zip(meta["levels"], levels, worn):
+    entry.update(listed(faces), worn={what: [listed(f) for f in kinds] for what, kinds in choices.items()})
 meta.update(count=start, kit=ATLAS, charts={name: [round(v / ATLAS, 6) for v in at] for name, at in limbs.CHARTS.items()})
 (HOME / "athlete.bin").write_bytes(blob)
 (HOME / "athlete.json").write_text(json.dumps(meta))
 part = np.concatenate(columns["part"])[:, 0]
 for l, faces in enumerate(levels):
     p = part[np.concatenate(faces)[:, 0].astype(int)]
-    print("level", l, {name: int((p == k).sum()) for name, k in (("skin", 0), ("shirt", 1), ("shorts", 2), ("socks", 3), ("boots", 4))}, "with hair", len(p))
+    choices = {what: [sum(map(len, f)) for f in kinds] for what, kinds in worn[l].items()}
+    print("level", l, {name: int((p == k).sum()) for name, k in (("skin", 0), ("shirt", 1), ("shorts", 2), ("socks", 3), ("boots", 4))}, "with hair", len(p), "and by choice", choices)
 print(start, "vertices,", len(blob), "bytes, picture", (HOME / "kit.webp").stat().st_size, "bytes, used", round(float(covered.mean()), 2))
