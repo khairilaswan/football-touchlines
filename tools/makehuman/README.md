@@ -60,12 +60,25 @@ python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/th
     plate, 100 studs, 200 laces, 0 upper), z on boots the distance from the
     opening over 4 cm, w a soft shadow in tight corners.
 
-  It takes the output of `finish.py`. To run it alone on the files of an
+- `limbs.py` is called by `kit.py` before it cuts the kit. It shapes what the
+  kit leaves bare: arms, hands, thighs, knees and neck.
+  - Each limb is laid flat, by angle round it and height up it. Muscles,
+    bones, tendons, veins and creases are strands and dots on that map
+    (`ARM_MUSCLES`, `LEG_BONES` and so on), in metres;
+  - the broad shape goes into the body, on a mesh twice as fine in the
+    closest level. It also goes into the `muscle` and `mass` morphs, so
+    strong players show more of it and heavy ones less;
+  - what the mesh can't carry goes into free corners of `kit.webp`: slope in
+    red and green, changes of tone in blue. `charts` in `athlete.json` says
+    where, and `limbAt` in the shader reads it by the same angle and height.
+
+  `kit.py` takes the output of `finish.py`. To run it alone on the files of an
   earlier commit, put those in a folder and pass `--from <folder>`.
 
 The game draws it with `athleteModel.ts` (loading, per-player hair style)
 and `athleteSurface.ts` (one material per player: kit pattern, trim, name,
-number and crest, skin tint, beard, mud, rain, keeper gloves). If the files
+number and crest, skin tint, joints, arm and leg hair, beard, mud, rain,
+keeper gloves). If the files
 fail to load, the code-built body in `athlete.ts` is used.
 
 ## Front-row fans

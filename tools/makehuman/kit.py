@@ -19,6 +19,8 @@ from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import distance_transform_edt, map_coordinates
 from scipy.spatial import cKDTree
 
+import limbs
+
 HOME = Path(__file__).resolve().parents[2] / "src/screens/career/live/three/maps/athlete"
 SOURCE = Path(sys.argv[sys.argv.index("--from") + 1]) if "--from" in sys.argv else HOME
 SHIRT, SHORTS, SOCKS, BOOTS = 1, 2, 3, 4
@@ -41,9 +43,10 @@ body = {k: read(meta[k], t, w) for k, t, w in [("position", "<f4", 3), ("normal"
                                               ("skinWeight", "u1", 4), ("part", "u1", 1), ("detail", "u1", 4)]}
 body_morphs = {m["name"]: read(m["offset"], "<i2", 3) for m in meta["morphs"]}
 body_levels = [np.frombuffer(data, "<u4", l["count"], l["offset"]).reshape(-1, 3) for l in meta["levels"]]
-body_part = body["part"][:, 0]
 body_weights = np.zeros((meta["count"], 23))
 np.put_along_axis(body_weights, body["skinIndex"].astype(int), body["skinWeight"] / 255.0, 1)
+body_weights, body_levels = limbs.sculpt(body, body_morphs, body_weights, body_levels)
+body_part = body["part"][:, 0]
 
 
 def joint(i):
@@ -340,9 +343,9 @@ def torso_shape(p):
 
 def shirt_shape(p):
     q = mirrored(p)
-    yoke = [(.056, .508, -.010), (.108, .476, -.002), (.158, .448, .004), (.1925, .4065, .008)]
+    yoke = [(.056, .508, -.010), (.108, .478, -.002), (.156, .460, .004), (.189, .433, .008)]  # out to the round of the shoulder
     arm = [*yoke, down_arm(.10, -.004), down_arm(.17, .0055), down_arm(.30, .020)]
-    girth, deep = [.0455, .0470, .0490, .0510, .0525, .0530, .0530], [1.10, 1.10, 1.10, 1.12, 1.13, 1.14, 1.14]
+    girth, deep = [.0455, .0470, .0490, .0505, .0530, .0530, .0530], [1.10, 1.10, 1.10, 1.12, 1.13, 1.14, 1.14]
     sleeve = np.full(len(p), 9.0)
     for a, b, ra, rb, dz in zip(arm, arm[1:], girth, girth[1:], deep):
         sleeve = np.minimum(sleeve, capsule(q, a, b, ra, rb, dz))
@@ -1197,6 +1200,9 @@ picture, covered = np.full((PIXELS, PIXELS, 3), [.5, .5, .75]), np.zeros((PIXELS
 with ProcessPoolExecutor(mp_context=get_context("fork")) as pool:
     for y, x, colours in pool.map(paint, *zip(*[(*d, 1.0)[:4] for d in drawings])):
         picture[y, x], covered[y, x] = colours, True
+for y, x, colours in limbs.draw(ATLAS, PIXELS):
+    assert not covered[y, x].any(), "a limb's chart overlaps a garment"
+    picture[y, x], covered[y, x] = colours, True
 # Bleed the edges outwards, so the small mip levels stay clean.
 far, (iy, ix) = distance_transform_edt(~covered, return_indices=True)
 spill = (far > 0) & (far < 14)
@@ -1262,7 +1268,7 @@ for target in meta["morphs"]:
 for entry, faces in zip(meta["levels"], levels):
     faces = np.concatenate(faces).astype("<u4")
     entry.update(count=int(faces.size), offset=write(faces))
-meta.update(count=start, kit=ATLAS)
+meta.update(count=start, kit=ATLAS, charts={name: [round(v / ATLAS, 6) for v in at] for name, at in limbs.CHARTS.items()})
 (HOME / "athlete.bin").write_bytes(blob)
 (HOME / "athlete.json").write_text(json.dumps(meta))
 part = np.concatenate(columns["part"])[:, 0]
