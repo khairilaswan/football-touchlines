@@ -119,12 +119,12 @@ export function saveLimb(style: MatchMove["save"], lead: boolean, landing: numbe
   const fold = style === "collapse" || style === "smother";
   const high = style === "high";
   const knee = fold ? (lead ? 1.32 : 0.65) : high ? (lead ? 0.76 : 0.24) : lead ? 0.3 : 0.61;
-  const gather = landing * (lead ? 0.12 : 0.47);
+  const gather = landing * (lead ? 0.25 : 0.76);
   return {
     hip: (fold ? -0.57 : high ? -0.23 : -0.06) + (lead ? -0.19 : 0.24) - gather,
     knee: knee + gather,
     spread: (fold ? 0.18 : high ? 0.34 : 0.22) * (1 - 0.7 * landing),
-    arm: (fold ? (lead ? 1.74 : 1.24) : high ? (lead ? 3 : 2.54) : lead ? 2.8 : 2.15) - landing * (lead ? 0.94 : 0.61),
-    curl: -(fold ? 0.49 : 0.14) - (lead ? 0.18 : 0.46) * landing,
+    arm: (fold ? (lead ? 1.52 : 0.74) : high ? (lead ? 2.81 : 1.26) : lead ? 2.48 : 0.93) - landing * (lead ? 0.94 : 0.57),
+    curl: -(lead ? (fold ? 0.49 : 0.14) : high ? 0.84 : 0.99) - (lead ? 0.18 : 0.26) * landing,
   };
 }

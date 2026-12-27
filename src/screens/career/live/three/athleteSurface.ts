@@ -73,6 +73,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const features = new T.Vector4(); // beard density, eye tilt, jaw length, hairline
   const skinMean = new T.Vector3();
   const expression = new T.Vector4(); // blink, horizontal gaze, vertical gaze, mouth opening
+  const grip = new T.Vector2(); // right, left
   const iris = new T.Color(),
     hair = new T.Color(),
     beard = new T.Color(),
@@ -107,6 +108,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       motionState: { value: state },
+      palmGrip: { value: grip },
       kitColours: { value: colours },
       kitStyle: { value: style },
       tracksuit: suit,
@@ -151,7 +153,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       varying float bindFacing;
       varying vec2 vSurfaceUv;
       uniform vec4 motionState, kitStyle, look, faceShape, expression, fit;
-      uniform vec2 over;
+      uniform vec2 over, palmGrip;
       uniform float tracksuit, longSleeves, armband, physique;
       // Cover on the skin: 1 on the forearms in long sleeves or a tracksuit,
       // 2 on the legs in a tracksuit.
@@ -186,6 +188,17 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       #include <morphtarget_vertex>
       vPart=part;
       vDetail=detail;
+      // The rig ends at the wrist. Curl the four fingers towards the
+      // palm in bind space, leaving the thumb and glove cuff free.
+      if(part<.5 && detail.y>.5 && position.y<-.152){
+        float grip=position.x<0.?palmGrip.x:palmGrip.y;
+        float fold=grip*smoothstep(.152,.234,-position.y)*(1.-smoothstep(.047,.076,position.z));
+        vec2 digit=vec2(abs(position.x)-.183,position.y+.161);
+        float turn=fold*.94;
+        vec2 curled=mat2(cos(turn),-sin(turn),sin(turn),cos(turn))*digit;
+        transformed.xy+=(curled-digit)*vec2(sign(position.x),1.);
+        transformed.z-=fold*(position.z-.013)*.19;
+      }
       // Warp both lids, brows and eyes together, before skinning. Keep
       // bindPoint fixed so the iris and beard stay attached to the face.
       if(position.y>.55 && position.z>.06 && (part<.5 || (part>4.5 && part<6.5))){
@@ -671,6 +684,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const textures = art.meta.hairStyles;
   return {
     material,
+    grip,
     /** The hair style this player wears, for the geometry. */
     dress(person: MatchPlayer | undefined, profile: Identity, outfit: Outfit, wear?: Wear, choice: KitChoice = PLAIN) {
       const cut = hairCut(textures, profile);

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as T from "three";
-import type { TeamSheet } from "../../../../types";
+import type { MatchMove, TeamSheet } from "../../../../types";
 import { sampleMatch, stageMatch } from "../matchFrame";
 import { createOfficialsState } from "../pitchDraw";
 import { parseAthlete, type AthleteMeta } from "./athleteModel";
 import { stridePlan } from "./locomotion";
 import { buildPlayers } from "./players";
+import { throwIn } from "./handling";
 import { Plant } from "./ik";
 import { armCycle, movementStyle, stepPose, strideDynamics, strideShape, supportLength } from "./gait";
 
@@ -82,7 +83,7 @@ test("a completed pivot replants without waiting for another walking cycle", () 
   assert.equal(ankle.x, 0.23);
 });
 
-test("the match skeleton gathers lateral steps and recovers from a sprint without knee lock", () => {
+function withRig(check: (players: ReturnType<typeof buildPlayers>) => void) {
   const dir = new URL("./maps/athlete/", import.meta.url);
   const meta: AthleteMeta = JSON.parse(readFileSync(new URL("athlete.json", dir), "utf8"));
   const file = readFileSync(new URL("athlete.bin", dir));
@@ -99,6 +100,15 @@ test("the match skeleton gathers lateral steps and recovers from a sprint withou
   Object.assign(globalThis, { document: { createElement: () => ({ getContext: () => ({ clearRect() {} }) }) } });
   try {
     const players = buildPlayers(new T.Scene(), team("#001199"), team("#bb0000"), {} as HTMLImageElement, undefined, undefined, false, art);
+    check(players);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "document", original);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+}
+
+test("the match skeleton gathers lateral steps and recovers from a sprint without knee lock", () => {
+  withRig(players => {
     const mesh = players.models[1];
     const bones = mesh.skeleton.bones;
     const point = (id: number) => new T.Vector3().setFromMatrixPosition(bones[id].matrixWorld);
@@ -134,8 +144,123 @@ test("the match skeleton gathers lateral steps and recovers from a sprint withou
         }
       }
     }
-  } finally {
-    if (original) Object.defineProperty(globalThis, "document", original);
-    else Reflect.deleteProperty(globalThis, "document");
+  });
+});
+
+function action(moves: MatchMove[], z: number, held: boolean) {
+  const slot = moves[0].slot;
+  const data = new Int16Array(47 * 42).fill(-1);
+  const motion = new Uint8Array(66 * 42);
+  const ball_state = new Uint8Array(42);
+  const restart = moves[0].kind === "throw";
+  const [bx, bz, h] = moves.at(-1)!.contact!;
+  for (let k = 0; k < 42; k++) {
+    const t = (k - 20) / 10;
+    const ball = restart ? [6, z + Math.max(0, t) * (z ? -10 : 10), Math.max(0, t * (5 - 5 * t))]
+      : t <= 0 ? [bx / 100 - 14 * t, bz / 100, h / 100] : [6.25, z, 1.04];
+    data.set(ball.map(v => Math.round(10 * v)), 47 * k);
+    data.set([60, z * 10], 47 * k + 3 + slot * 2);
+    ball_state[k] = t >= 0 && held ? 8 : restart && t < 0 ? 2 : 5;
   }
+  const state = createOfficialsState(105, 68);
+  return (players: ReturnType<typeof buildPlayers>, frame: number, dt: number) => {
+    const f = sampleMatch(pitch, data, [], [], frame, { moves, motion, ball_state })!;
+    const original = [f.bm, f.bym, f.bz];
+    players.step(f, stageMatch(f, [], [], state), [], dt);
+    assert.deepEqual([f.bm, f.bym, f.bz], original);
+    const mesh = players.models[slot];
+    mesh.updateMatrixWorld(true);
+    const point = (id: number, y = 0) => new T.Vector3(0, y, 0).applyMatrix4(mesh.skeleton.bones[id].matrixWorld);
+    return { f, point, ball: players.handBall?.clone(), hands: [point(8, -0.085), point(14, -0.085)] };
+  };
+}
+
+test("four throw-ins stay behind the line, carry between the palms and release at the recorded subframe", () => {
+  withRig(players => {
+    const styles = new Set<string>();
+    for (const z of [0, 68]) for (const speed of [9, 11, 14, 18]) {
+      const move: MatchMove = { frame: 20, early_ms: 50, slot: 1, kind: "throw", speed, direction: z ? -37 : 37, contact: [600, z * 100, 0] };
+      const at = action([move], z, false);
+      const load = at(players, 17.9, -1);
+      const p = throwIn(load.f, 1, 1, 1)!;
+      styles.add(p.style);
+      const forward = new T.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw));
+      assert.ok(load.ball!.clone().sub(load.point(2)).dot(forward) < -0.04, "ball goes behind the head");
+      const release = at(players, 19.5, 0.16);
+      assert.ok(release.ball!.y > release.point(2).y + 0.17);
+      assert.ok(release.ball!.clone().sub(release.point(2)).dot(forward) > 0.13);
+      for (const id of [5, 11]) {
+        const boot = release.point(id);
+        assert.ok((boot.z - z) * (z ? -1 : 1) <= 0);
+        assert.ok(boot.y > 0.064 && boot.y < 0.11);
+        assert.ok(boot.distanceTo(load.point(id)) < 0.008, "both boots planted through release");
+      }
+      for (const pose of [load, release]) for (const hand of pose.hands) {
+        const distance = hand.distanceTo(pose.ball!);
+        assert.ok(Math.abs(distance - 0.129) < 0.02, `grip distance ${distance}`);
+      }
+      assert.deepEqual(at(players, 19.5, 0).ball, release.ball);
+      assert.deepEqual(at(players, 19.5, -1).ball, release.ball);
+      assert.equal(at(players, 26.5, -1).ball, undefined);
+    }
+    assert.equal(styles.size, 4);
+  });
+});
+
+test("gloves stay on a low cover, a collapsing catch and a high claim without reversing the shoulder", () => {
+  withRig(players => {
+    for (const save of ["smother", "claim", "catch"] as const) {
+      const moves: MatchMove[] = [];
+      if (save === "catch") moves.push({ frame: 17, slot: 0, kind: "dive", save: "collapse", direction: -64 });
+      moves.push({ frame: 20, slot: 0, kind: "keeper_touch", surface: "glove", save,
+        contact: save === "smother" ? [671, 3400, 3] : save === "claim" ? [642, 3400, 210] : [671, 3353, 41] });
+      for (const hz of [30, 60, 120]) {
+        const at = action(moves, 34, true);
+        let previous: T.Vector3[] | undefined;
+        for (let k = -hz; k <= hz; k++) {
+          const { hands, point, ball } = at(players, 20 + 10 * k / hz, previous ? 1 / hz : -1);
+          if (previous) for (const [i, hand] of hands.entries()) {
+            const rate = hand.distanceTo(previous[i]) * hz;
+            assert.ok(rate < 22, `${save} hand speed ${rate} at ${k}/${hz}`);
+          }
+          if (k === 0) {
+            assert.ok(ball);
+            if (save === "smother") assert.ok(point(0).y < 0.56 && ball.y < 0.2);
+            if (save === "claim") assert.ok(ball.y > point(2).y + 0.32);
+          }
+          if (k > 0.32 * hz) {
+            assert.ok(ball);
+            for (const hand of hands) assert.ok(Math.abs(hand.distanceTo(ball) - 0.137) < 0.03);
+          }
+          previous = hands;
+        }
+      }
+    }
+  });
+});
+
+test("a set keeper tracks the near post and separates a one-handed deflection from a catch", () => {
+  withRig(players => {
+    for (const sign of [-1, 1]) {
+      const at = action([{ frame: 20, slot: 0, kind: "keeper_touch", save: "tip", contact: [642, 3400 + sign * 300, 206] }], 34, false);
+      const pose = at(players, 18, -1);
+      const facing = new T.Vector3(0, 0, 1).applyQuaternion(players.models[0].skeleton.bones[0].quaternion);
+      assert.ok(facing.z * sign > 0.42);
+      assert.ok(pose.point(0).y < 0.92);
+      for (const save of ["tip", "parry", "punch"] as const) {
+        const high = save === "tip", standing = save === "punch";
+        const moves: MatchMove[] = [];
+        if (!standing) moves.push({ frame: 17, slot: 0, kind: "dive", save: high ? "high" : "extension", direction: sign * 64 });
+        moves.push({ frame: 20, slot: 0, kind: "keeper_touch", surface: "glove", save,
+          contact: [high || standing ? 642 : 671, 3400 + sign * (standing ? 22 : 80), high ? 206 : standing ? 184 : 67] });
+        const deflect = action(moves, 34, false);
+        const { hands, ball, f } = deflect(players, 20, -1);
+        assert.equal(ball, undefined, "no attachment after a loose deflection");
+        const centre = new T.Vector3(f.bm, f.bz + 0.119, f.bym);
+        const reach = hands.map(h => h.distanceTo(centre));
+        assert.ok(Math.min(...reach) < 0.23 && Math.max(...reach) > 0.33, `${save} distances ${reach}`);
+        assert.equal(deflect(players, 23, 0.3).ball, undefined);
+      }
+    }
+  });
 });
