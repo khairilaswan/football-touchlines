@@ -103,12 +103,16 @@ export type ClipName = keyof typeof clips;
 // The neutral entry retains the original motion in each rotation.
 const headers = [
   undefined,
+  action(0.21, 0.32, [-3, 8, 4, 3, 8, -5, -2, -3], [4, -9, -5, 1, -6, 6, -6, 6], [6, -13, -3, 4, -7, 8, -2, 2]),
+  action(0.26, 0.28, [7, -5, -2, 3, -4, 9, -6, 2], [-5, 3, 5, 0, 5, -3, 1, -2], [3, 9, 3, 2, 9, 4, -3, -6]),
   action(0.22, 0.31, [-7, -9, 0, 2, -8, 15, -6, 3], [6, 6, 3, 0, 4, 10, -3, 4], [10, 15, 2, 3, 12, 0, 1, -3]),
   action(0.18, 0.25, [2, 13, -6, 1, 3, -4, 2, -5], [-3, -4, 6, -1, -3, 4, -6, 2], [1, -17, 9, 1, 4, 10, -7, 5]),
   action(0.27, 0.34, [-6, 3, 3, 4, -6, 8, -8, -7], [-4, 1, -2, -2, 0, 15, 4, -4], [4, -6, -4, 4, -10, 7, 3, 8]),
 ];
 const tackles = [
   undefined,
+  action(0.14, 0.31, [4, 7, -3, 1, -2, 6, -6, 3], [5, -4, -5, 3, 7, 9, -4, -3], [-6, -9, 2, 1, -3, -4, 4, 1]),
+  action(0.21, 0.4, [1, -8, 3, 2, 4, -4, 3, -1], [-4, 8, 6, 2, -3, 12, -6, 2], [8, 12, -6, 4, -8, 3, -5, 5]),
   action(0.17, 0.34, [2, -4, 0, 3, 1, 5, -2, 0], [9, 17, 6, 5, -11, 14, -3, -4], [5, 11, 5, 2, -5, 3, -9, 4]),
   action(0.2, 0.38, [-6, 12, 5, 2, 0, 4, 2, 3], [-8, -5, -5, 1, 7, 15, -4, 6], [4, -16, -8, 4, -8, 12, -7, -3]),
   action(0.13, 0.26, [5, -6, -2, 1, 7, -3, -6, 0], [1, 8, 3, -2, 8, -4, -9, 3], [-4, 14, 6, 0, -9, 3, -4, 1]),
@@ -117,6 +121,8 @@ const tackles = [
 ];
 const touches = [
   undefined,
+  action(0.15, 0.19, [-2, 4, -2, 1, -1, 6, -2, 2], [3, 5, 6, 2, -4, -3, -5, 3], [2, -8, -4, 1, 4, -1, 1, -4]),
+  action(0.19, 0.23, [1, -3, 4, 1, 4, -3, 1, 3], [-2, -8, -3, 1, 5, 6, -4, -2], [5, -12, 2, 3, -4, 8, -6, 1]),
   action(0.17, 0.22, [3, -6, -4, 1, -4, 4, 1, -2], [6, 5, 3, 3, -7, 8, -3, 1], [-3, 12, 4, 1, 3, 5, -4, -3]),
   action(0.18, 0.25, [-4, 10, 2, 0, 5, -3, -4, 3], [-5, -3, -3, 1, 4, 4, -5, 6], [2, -14, -6, 2, -5, 7, 2, 1]),
   action(0.13, 0.18, [1, 3, 4, 1, 4, -2, -6, 4], [-1, 12, 7, -1, 2, -4, -9, 4], [3, 8, 2, 0, 1, 0, -3, -4]),
@@ -124,11 +130,35 @@ const touches = [
 ];
 const saves = [
   undefined,
+  action(0.18, 0.32, [5, -3, 2, 2, 4, 9, -4, 3], [-1, 7, 4, 0, -6, 3, 2, 1], [2, 6, 1, 3, -8, -5, -7, 4]),
+  action(0.16, 0.25, [1, 4, -2, 1, -3, -2, -6, -2], [4, -3, -4, 2, 1, 5, -3, 3], [-1, -7, 4, 1, 4, -1, -3, -2]),
   action(0.19, 0.29, [4, 0, -2, 4, -8, 4, -7, 0], [1, 4, 2, 0, -3, 7, 0, 0], [7, 9, 2, 3, -11, -4, -15, 2]),
   action(0.15, 0.36, [-2, 6, 3, 2, -2, 10, 5, -3], [-4, -4, 1, -1, 0, 4, 3, 2], [3, -12, -3, 4, 3, 8, -4, 4]),
   action(0.21, 0.24, [3, -6, 3, 2, 0, -4, -8, 3], [2, 3, -3, 2, 0, -3, -6, -2], [-3, 8, -3, 0, -4, 2, -8, -2]),
 ];
+// Compact release, open shoulders, wrap across the standing foot, or
+// lean through the ball. The boot still follows the strike curve.
+const releases = [
+  undefined,
+  action(0.14, 0.21, [2, 4, 2, 0, -2, -2, -2, -2], [-1, -3, 1, 1, 2, -4, 3, 2], [-3, -6, -2, 0, 4, -3, 1, -1]),
+  action(0.22, 0.26, [1, -6, -3, 2, 2, 6, -4, 3], [-4, -5, 3, 0, 4, 7, -2, 1], [-1, 5, 1, 1, -2, 3, 2, -3]),
+  action(0.19, 0.31, [3, -5, 1, 1, -1, 3, -3, 1], [2, 4, -2, 2, -2, 1, -4, 2], [6, 11, -5, 2, -6, 6, -2, -2]),
+  action(0.2, 0.29, [-1, 3, -2, 1, 4, -3, 1, 1], [5, 2, 4, 2, -3, 3, -4, -3], [8, -3, 3, 3, -5, 5, -2, -4]),
+];
 const variations: Partial<Record<ClipName, typeof headers>> = {
+  layoff: releases,
+  pass: releases,
+  drive: releases,
+  switchPlay: releases,
+  cross: releases,
+  cutback: releases,
+  place: releases,
+  shoot: releases,
+  volley: releases,
+  clear: releases,
+  punt: releases,
+  throwIn: releases,
+  leap: headers,
   stoop: headers,
   risingHeader: headers,
   flick: headers,
@@ -143,6 +173,7 @@ const variations: Partial<Record<ClipName, typeof headers>> = {
   stumble: touches,
   cut: touches,
   tap: touches,
+  knockOn: touches,
   cushion: touches,
   receive: touches,
   chest: touches,
@@ -153,6 +184,9 @@ const variations: Partial<Record<ClipName, typeof headers>> = {
   block: saves,
   parry: saves,
   punch: saves,
+  splitStep: saves,
+  spread: saves,
+  pushOff: saves,
 };
 
 // Carry velocity through intermediate keys. Limit tangents at local
@@ -172,7 +206,9 @@ export class Layers {
     this.add(name, time, weight, side);
     const set = variations[name];
     if (!set || time <= -0.27 || time >= 0.42) return;
-    const take = set[eventIndex(move, seed, set.length)];
+    // Choose the trunk independently of the boot, including when both
+    // have the same take count. Replaying or mirroring keeps the pairing.
+    const take = set[eventIndex(move, seed ^ 0x5af2b81d, set.length)];
     if (take) this.sample(take, time, weight, side);
   }
   private sample(clip: ReturnType<typeof action>, time: number, weight: number, mirror: number) {

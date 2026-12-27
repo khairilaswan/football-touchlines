@@ -174,38 +174,67 @@ export function strideShape(style: Style, run: number, lateral = 0, reverse = 0,
     arm: blend("arm") * (1 + 0.085 * style.carriage) * (1 - turn * 0.49 - 0.12 * carry),
     elbow: blend("elbow") + 0.085 * style.carriage,
     lag: blend("lag"),
-    width: blend("width") + 0.009 * style.stance + 0.087 * turn,
+    width: blend("width") + 0.009 * style.stance + 0.061 * turn,
     sway: blend("sway") + 0.024 * turn,
     bounce: blend("bounce") * (1 - turn * 0.4),
     run,
+    lateral,
+    reverse,
+    span: (1 - 0.43 * lateral ** 2) * (1 - 0.16 * reverse),
   };
 }
 export type StrideShape = ReturnType<typeof strideShape>;
+
+// Continuous changes in effort over several strides. Both feet share the
+// same pulse, with a slight preference for one side. Never vary the phase
+// or the speed of the ground sweep to give two steps different character.
+export function strideDynamics(style: Style, seconds: number, start: number, brake: number, cut: number, carry: number) {
+  const t = seconds * (2.25 + 0.34 * style.stance) + 2 * Math.PI * style.phase;
+  const pulse = 0.61 * Math.sin(t) + 0.39 * Math.sin(1.73 * t + style.carriage);
+  const push = start * (1 - brake);
+  const check = Math.max(brake, cut, 0.58 * carry);
+  return {
+    recovery: 1 + 0.072 * pulse - 0.15 * push + 0.09 * check,
+    drive: 1 + 0.088 * pulse + 0.16 * push - 0.23 * check,
+    fold: 0.088 * Math.sin(t - 0.67) + 0.13 * push - 0.16 * check,
+    arm: 1 + 0.12 * Math.sin(t - 0.39) + 0.19 * push - 0.24 * check,
+    lag: 0.086 * pulse - 0.11 * push + 0.12 * check,
+    open: 0.033 * Math.sin(t * 0.77) + 0.09 * cut,
+    bias: style.asymmetry * (0.72 + 0.28 * pulse),
+  };
+}
+type Dynamics = ReturnType<typeof strideDynamics>;
 
 // Cubic Hermite with endpoint derivatives in units per segment.
 export function curve(a: number, b: number, da: number, db: number, t: number) {
   return mix(a, b, t) + t * (1 - t) * ((1 - t) * (da - b + a) + t * (b - a - db));
 }
 
-export function supportLength(length: number, run: number) {
+export function supportLength(length: number, run: number, span = 1) {
   // A sprinter rolls through the forefoot before toe-off. Include that
   // travel in the weight-bearing part of the stride.
-  return Math.min(0.57 - 0.2 * run, (0.69 + 0.134 * run) / length);
+  return Math.min(0.57 - 0.2 * run, ((0.62 + 0.155 * run) * span) / length);
 }
 
 // One full cycle starts at heel strike. The forward velocity on both sides
 // of stance cancels body travel. Trailing ankle -> folded heel -> knee drive
 // -> decelerating reach -> sweep back into the next plant.
-export function stepPose(phase: number, length: number, shape: StrideShape, control = 0) {
+export function stepPose(phase: number, length: number, shape: StrideShape, control = 0, side = 1, dynamics?: Dynamics) {
   const p = phase - Math.floor(phase);
-  const support = supportLength(length, shape.run);
+  const support = supportLength(length, shape.run, shape.span);
   const reach = (support * length) / 2;
   const swing = unit((p - support) / (1 - support));
   const distance = length * (1 - support);
-  const unload = Math.min(0.17, (2.8 * shape.trail) / distance);
-  const sweep = Math.min(0.16, (2.8 * shape.extension) / distance);
-  const trailing = -Math.min(0.59, reach + shape.trail),
-    front = reach + shape.extension;
+  // The leading foot opens the lane, the trailing foot gathers underneath
+  // the hips. A shuffle never reaches the width of two full running strides.
+  const lead = side * shape.lateral;
+  const bias = side * (dynamics?.bias ?? 0);
+  const trail = shape.trail * (1 - 0.27 * shape.run + 0.18 * lead + bias);
+  const extension = shape.extension * (1 - 0.15 * shape.run + 0.22 * lead - bias);
+  const unload = Math.min(0.17, (2.8 * trail) / distance);
+  const sweep = Math.min(0.16, (2.8 * extension) / distance);
+  const trailing = -Math.min(0.59, reach + trail),
+    front = reach + extension;
   const forward =
     p <= support
       ? reach - p * length
@@ -214,20 +243,32 @@ export function stepPose(phase: number, length: number, shape: StrideShape, cont
         : swing > 1 - sweep
           ? curve(front, reach, 0, -distance * sweep, (swing - 1 + sweep) / sweep)
           : mix(trailing, front, smooth((swing - unload) / (1 - sweep - unload)));
-  const heel = smooth(swing / shape.recovery) * (1 - smooth((swing - shape.recovery) / (1 - shape.recovery)));
-  const push = smooth((p / support - 0.51) / 0.49) * (1 - smooth(swing / 0.33));
-  const toe = smooth(swing / shape.recovery) * (1 - smooth((swing - shape.recovery) / 0.43));
+  const foldAt = Math.min(0.54, shape.recovery * (dynamics?.recovery ?? 1) * (1 - 0.13 * lead - bias));
+  const fold = smooth(swing / foldAt);
+  const heel = fold * (1 - smooth((swing - foldAt) / (1 - foldAt)));
+  const push = smooth((p / support - 0.48) / 0.52) * (1 - fold);
+  const toe = fold * (1 - smooth((swing - foldAt) / 0.43));
   const land = smooth((swing - 0.76) / 0.21) + 1 - smooth(p / (support * 0.23));
-  const pitch = shape.toe * (toe + (0.38 + shape.run * 0.22) * push) - (0.145 - 0.11 * shape.run) * land;
+  const pitch =
+    shape.toe * (toe + (0.38 + shape.run * 0.23) * push) * (1 - 0.58 * shape.reverse) +
+    (0.185 * shape.reverse - 0.145 + 0.11 * shape.run) * land;
   // Carry the knee ahead before unfolding the shin. Keep the toe clear
   // of the turf until the last part of the recovery.
   const knee = smooth((swing - 0.31) / 0.35) * (1 - smooth((swing - 0.66) / 0.32));
-  const lift = shape.heel * (heel + knee * shape.run * 0.42) + 0.008 * smooth((p / support - 0.76) / 0.24) * (1 - smooth(swing / 0.33));
+  const thigh = knee * shape.run * 0.35 * (dynamics?.drive ?? 1);
+  const recovery = heel * (1 + bias + 0.16 * lead + (dynamics?.fold ?? 0));
+  const lift = shape.heel * (recovery + thigh) + 0.008 * smooth((p / support - 0.76) / 0.24) * (1 - fold);
   // Carry the foot from one planted position to the next in pitch
   // space. Subtract the runner's travel to get rig coordinates. Both
   // ends match the stance velocity even as the stride shortens.
   const sweepThrough = reach - p * length + length * smooth(swing);
-  return { forward: mix(forward, sweepThrough, control * (0.8 - 0.65 * shape.run)), lift, pitch, stance: p < support, swing };
+  // Roll the ankle around the forefoot as the heel rises. Ease out the
+  // offset during recovery, before the next heel plant. The contact point
+  // itself is still anchored by Plant in pitch space.
+  const pivot = 0.153 * (1 - Math.cos(pitch)) + 0.079 * Math.sin(pitch);
+  const roll = pivot * smooth((p / support - 0.4) / 0.25) * (1 - smooth((swing - 0.08) / 0.46)) * (1 - shape.reverse);
+  const open = lead * 0.22 * Math.sin(Math.PI * swing) ** 2;
+  return { forward: mix(forward, sweepThrough, control * (0.8 - 0.65 * shape.run)), lift, pitch, roll, open, stance: p < support, swing };
 }
 
 // The studs stay on their pitch-space anchor until toe-off. A ball
@@ -246,16 +287,22 @@ export function soleHeight(pitch: number) {
 
 // The arm opposite the leading leg reaches forward. Elbow flexion precedes
 // the hand on the return. The trail arm opens as it passes behind the hip.
-export function armCycle(angle: number, shape: StrideShape, side: number, bias: number) {
-  const t = angle - shape.lag;
+export function armCycle(angle: number, shape: StrideShape, side: number, bias: number, dynamics?: Dynamics) {
+  const t = angle - shape.lag - (dynamics?.lag ?? 0);
   // The forearm folds as it travels up the chest, then opens behind
   // the body. The wrist trails the elbow by a fraction of the stride.
-  const swing = side * Math.cos(t);
+  const swing = side * Math.cos(t) * (1 - 1.78 * shape.reverse);
+  const pump = swing - 0.13 * shape.run * (1 - swing * swing);
+  const tuck = (1 - swing) * 0.5;
   return {
-    pitch: shape.arm * swing * (1 + side * bias),
-    elbow: -shape.elbow + (0.11 + 0.22 * shape.run) * side * Math.cos(t - 0.32),
-    inward: (0.06 + 0.22 * shape.run) * (1 - swing) * 0.5,
-    out: 0.05 * shape.run * (1 + swing) + bias * side,
+    pitch:
+      shape.arm * pump * (1 + side * bias) * (dynamics?.arm ?? 1) * (1 - 0.35 * shape.lateral ** 2) -
+      0.14 * shape.run * tuck * tuck,
+    elbow:
+      -shape.elbow + (0.11 + 0.22 * shape.run) * side * Math.cos(t - 0.32) * (1 - 1.78 * shape.reverse) -
+      ((dynamics?.fold ?? 0) + 0.13 * shape.run) * tuck,
+    inward: (0.06 + 0.22 * shape.run) * tuck,
+    out: 0.036 * shape.run * (1 + swing) + bias * side + (dynamics?.open ?? 0) + 0.12 * side * shape.lateral * Math.sin(t),
     wrist: 0.13 * side * Math.sin(t - 0.46),
   };
 }
@@ -263,12 +310,13 @@ export function armCycle(angle: number, shape: StrideShape, side: number, bias: 
 // Shape a broad weight transfer around landing. Solve for the maximum
 // height at heel strike once for both legs. Chasing the swinging ankle
 // frame by frame would yank the pelvis down just before landing.
-export function landingDrop(leg: number, length: number, run: number, angle: number) {
-  const half = supportLength(length, run) * length * 0.5;
+export function landingDrop(leg: number, length: number, run: number, angle: number, reach = 1) {
+  const support = supportLength(length, run, reach);
+  const half = support * length * 0.5;
   const span = 0.857 * leg;
   const ceiling = 0.097 + Math.sqrt(Math.max(0.01, span * span - half * half));
   const needed = Math.max(0, 0.967 + (leg - 1) * 0.87 - 0.055 - 0.022 * run - ceiling);
-  const impact = angle - Math.PI * supportLength(length, run) * 0.5;
+  const impact = angle - Math.PI * support * 0.5;
   const transfer = mix(-Math.cos(impact * 2), Math.cos(2 * angle - 0.42), run);
   // Absorb the extra reach of a long sprint in the resting knee angle.
   // Keep the oscillating component small on short legs.

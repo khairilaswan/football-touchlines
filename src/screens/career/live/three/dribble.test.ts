@@ -24,7 +24,7 @@ function sample(moves: MatchMove[], frame = moveFrame(tap)) {
   return sampleMatch(pitch, new Int16Array(47 * 12), [], [], frame, { moves })!;
 }
 
-test("every control has at least three distinct foot paths, mirrored and repeatable on replay", () => {
+test("every control has at least five distinct foot paths, mirrored and repeatable on replay", () => {
   const names = new Set<string>();
   for (const [control, takes] of Object.entries(dribbles)) {
     const m = { ...tap, control } as MatchMove;
@@ -46,10 +46,10 @@ test("every control has at least three distinct foot paths, mirrored and repeata
       assert.equal(a.lift, b.lift);
       paths.add(JSON.stringify([a.lift, a.across, at(0.075).across]));
     }
-    assert.ok(paths.size >= 3, control);
+    assert.ok(paths.size >= 5, control);
     assert.equal(paths.size, takes.length, control);
   }
-  assert.equal(names.size, 29);
+  assert.equal(names.size, 47);
 });
 
 test("nearby alternating taps overlap at the boots with no jump in the hips", () => {

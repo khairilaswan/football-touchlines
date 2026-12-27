@@ -38,6 +38,14 @@ export function sampleMatch(
   const sub = 2 + viewFrame * 3;
   const index = Math.floor(sub);
   const touches = hasFine ? movesBetween(track?.moves, f0, f1, fps).filter((m) => m.contact && m.early_ms) : [];
+  // Monotone tangents on the 30 Hz player track. Don't borrow a
+  // derivative across a missing player or a restart on either axis.
+  const connected = (a: number, b: number, pair: number) =>
+    !!fine && a >= 0 && b < fine.length &&
+    !(fine[a + pair] === -1 && fine[a + pair + 1] === -1) &&
+    !(fine[b + pair] === -1 && fine[b + pair + 1] === -1) &&
+    Math.abs(fine[b + pair] - fine[a + pair]) <= 155 &&
+    Math.abs(fine[b + pair + 1] - fine[a + pair + 1]) <= 155;
   const lerp = (k: number) => {
     if (hasFine && k < 47) {
       const i = index * 47;
@@ -45,24 +53,31 @@ export function sampleMatch(
       let x = fine[i + k],
         y = fine[j + k];
       const pair = k - ((k - 3) % 2);
-      if (k >= 3 && ((fine[i + pair] === -1 && fine[i + pair + 1] === -1) || (fine[j + pair] === -1 && fine[j + pair + 1] === -1)))
-        return x / 100;
-      if (Math.abs(y - x) > (k < 3 ? 550 : 155)) return x / 100;
+      if (k >= 3) {
+        const u = sub - index;
+        const d = y - x;
+        if (!u || !d || !connected(i, j, pair)) return x / 100;
+        const before = connected(i - 47, i, pair) ? x - fine[i - 47 + k] : d;
+        const after = connected(j, j + 47, pair) ? fine[j + 47 + k] - y : d;
+        const inSlope = before * d > 0 ? (2 * before * d) / (before + d) : 0;
+        const outSlope = after * d > 0 ? (2 * after * d) / (after + d) : 0;
+        return (x + d * u + u * (1 - u) * ((1 - u) * (inSlope - d) + u * (d - outSlope))) / 100;
+      }
+      if (Math.abs(y - x) > 550) return x / 100;
       let left = index,
         right = index + 1;
       // Preserve the contact point between samples on both sides of a deflection.
-      if (k < 3)
-        for (const move of touches) {
-          const hit = 2 + moveFrame(move, fps) * 3;
-          if (hit < left || hit > right) continue;
-          if (hit <= sub) {
-            left = hit;
-            x = move.contact![k];
-          } else {
-            right = hit;
-            y = move.contact![k];
-          }
+      for (const move of touches) {
+        const hit = 2 + moveFrame(move, fps) * 3;
+        if (hit < left || hit > right) continue;
+        if (hit <= sub) {
+          left = hit;
+          x = move.contact![k];
+        } else {
+          right = hit;
+          y = move.contact![k];
         }
+      }
       return (x + ((y - x) * (sub - left)) / Math.max(1e-8, right - left)) / 100;
     }
     const a = at(f0, k);
@@ -151,6 +166,20 @@ export function sampleMatch(
     }
   }
   const carrierIdx = possession.carrierIdx;
+  const continuous = (k: number, a: number, b: number) =>
+    a >= 0 && b < total && !absent(a, k) && !absent(b, k) &&
+    Math.abs(at(a, k) - at(b, k)) <= 16 && Math.abs(at(a, k + 1) - at(b, k + 1)) <= 16;
+  // Use recorded velocity for anticipation and action selection. A 10 cm
+  // rounding error in a short position chord can look like a sudden stop.
+  const motionAt = (i: number, frame: number) => {
+    if (!tracked || frame < (entered.get(i) ?? 0) || frame >= (leaving.get(i) ?? total)) return;
+    const k = 3 + 2 * i;
+    const tick = Math.floor(frame);
+    if (absent(tick, k)) return;
+    for (let a = Math.min(f0, tick); a < Math.max(f0, tick); a++) if (!continuous(k, a, a + 1)) return;
+    const fraction = tick + 1 !== leaving.get(i) && continuous(k, tick, tick + 1) ? frame - tick : 0;
+    return trackedMotion(motion, i, tick, fraction, fps, flip, continuous(k, tick - 1, tick));
+  };
   const prev = Math.max(0, f0 - 2);
   const coords = Array.from({ length: 22 }, (_, i) => {
     const k = 3 + i * 2;
@@ -165,9 +194,7 @@ export function sampleMatch(
         : undefined;
     const player = { condition, xm, ym, team: i < 11 ? 0 : 1, gk: i % 11 === 0 };
     if (tracked) {
-      const continuous = (a: number, b: number) =>
-        a >= 0 && !absent(a, k) && !absent(b, k) && Math.abs(at(a, k) - at(b, k)) <= 16 && Math.abs(at(a, k + 1) - at(b, k + 1)) <= 16;
-      return { ...player, ...trackedMotion(motion, i, f0, continuous(f0, f1) ? t : 0, fps, flip, continuous(f0 - 1, f0)) };
+      return { ...player, ...trackedMotion(motion, i, f0, continuous(k, f0, f1) ? t : 0, fps, flip, continuous(k, f0 - 1, f0)) };
     }
     const dx = xm - fx(at(prev, k) / 10),
       dy = ym - fy(at(prev, k + 1) / 10);
@@ -201,6 +228,7 @@ export function sampleMatch(
     carrierIdx,
     possession,
     tracked,
+    motionAt,
     looks,
     recordedScans: !!scans,
     moves,

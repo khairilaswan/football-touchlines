@@ -32,7 +32,9 @@ export class Plant {
     }
     const cycle = phase < this.lastPhase;
     this.lastPhase = phase;
-    if (!stance || cycle) this.stepping = false;
+    // A pivot can end before the next gait cycle. Once the corrective
+    // step has landed the new support must be able to hold immediately.
+    if (!stance || cycle || this.fade === 0) this.stepping = false;
     if (this.held && stance && (Math.abs(turn) > 0.42 || error > 0.2)) this.stepping = true;
     if (stance && !this.stepping && (this.held || this.fade === 0)) {
       if (!this.held) {

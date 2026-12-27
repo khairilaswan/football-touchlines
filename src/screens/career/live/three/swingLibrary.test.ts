@@ -88,10 +88,15 @@ test("all 15 forms at each gait are reachable and persist across renders", () =>
 test("layered headers, tackles, touches and keeper actions retain distinct motion and settle back to neutral", () => {
   const layer = new Layers();
   for (const [name, count] of [
-    ["header", 4],
-    ["jab", 6],
-    ["tap", 5],
-    ["catch", 4],
+    ["header", 6],
+    ["jab", 8],
+    ["tap", 7],
+    ["catch", 6],
+    ["pass", 5],
+    ["shoot", 5],
+    ["cross", 5],
+    ["throwIn", 5],
+    ["knockOn", 7],
   ] as [ClipName, number][]) {
     const samples = new Set<string>();
     for (let frame = 0; frame < 120; frame++) {
