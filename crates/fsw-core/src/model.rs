@@ -423,15 +423,31 @@ impl Club {
     /// should not be promoted to the top flight or enter continental cups.
     pub fn is_reserve_team(&self) -> bool {
         if self.record.heritage.affiliations.iter().any(|a| {
-            a.kind == AffiliationKind::Parent && {
-                let t = a.terms.to_ascii_lowercase();
-                t.contains("reserve") || t.contains("b team") || t.contains("b-team") || t.contains("second team")
-            }
+            a.kind == AffiliationKind::Reserve
+                || (a.kind == AffiliationKind::Parent && {
+                    let t = a.terms.to_ascii_lowercase();
+                    t.contains("reserve") || t.contains("b team") || t.contains("b-team") || t.contains("second team")
+                })
         }) {
             return true;
         }
         is_reserve_club_name(&self.name) || is_reserve_club_name(&self.short_name)
     }
+}
+
+/// True when an affiliation's `terms` text describes a reserve / B-team /
+/// development squad rather than an independent feeder partnership.
+fn is_reserve_affiliation_terms(terms: &str) -> bool {
+    let t = terms.trim().to_ascii_lowercase();
+    t.is_empty()
+        || t.contains("reserve")
+        || t.contains("b team")
+        || t.contains("b-team")
+        || t.contains("second team")
+        || t.contains("development squad")
+        || t.contains("u23")
+        || t.contains("u21")
+        || t.contains("u19")
 }
 
 /// Name-based detector for reserve / B-team / youth-team clubs across world
@@ -1698,11 +1714,18 @@ impl World {
     }
 
     /// The senior parent club of a reserve/B-team, when recorded via a
-    /// same-nation `Parent` affiliation or matched by name stem.
+    /// same-nation `Reserve` / reserve-`Parent` affiliation or matched by name stem.
     pub fn parent_club(&self, club_id: Id) -> Option<Id> {
         let club = self.club(club_id)?;
         if let Some(aff) = club.record.heritage.affiliations.iter().find(|a| {
+            a.kind == AffiliationKind::Reserve
+                && self.club(a.club_id).is_some_and(|p| p.id != club.id && p.nation == club.nation)
+        }) {
+            return Some(aff.club_id);
+        }
+        if let Some(aff) = club.record.heritage.affiliations.iter().find(|a| {
             a.kind == AffiliationKind::Parent
+                && (club.is_reserve_team() || is_reserve_affiliation_terms(&a.terms))
                 && self.club(a.club_id).is_some_and(|p| p.id != club.id && p.nation == club.nation)
         }) {
             return Some(aff.club_id);
@@ -1738,16 +1761,20 @@ impl World {
             return true;
         }
         club.record.heritage.affiliations.iter().any(|a| {
+            let valid_parent = self.club(a.club_id).is_some_and(|parent| {
+                parent.id != club.id && parent.nation == club.nation && !parent.is_reserve_team() && club.tier > parent.tier
+            });
+            if !valid_parent {
+                return false;
+            }
+            if a.kind == AffiliationKind::Reserve {
+                return true;
+            }
             a.kind == AffiliationKind::Parent
+                && is_reserve_affiliation_terms(&a.terms)
                 && self.club(a.club_id).is_some_and(|parent| {
-                    parent.id != club.id
-                        && parent.nation == club.nation
-                        && !parent.is_reserve_team()
-                        && club.tier > parent.tier
-                        && {
-                            let pn = parent.short_name.trim().to_ascii_lowercase();
-                            pn.len() >= 4 && club.name.to_ascii_lowercase().starts_with(&pn)
-                        }
+                    let pn = parent.short_name.trim().to_ascii_lowercase();
+                    pn.len() >= 4 && club.name.to_ascii_lowercase().starts_with(&pn)
                 })
         })
     }

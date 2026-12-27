@@ -187,7 +187,7 @@ fn naming_rights_and_affiliate_renewals_book_into_new_season_ledger_after_reset(
     let affiliate_club = world
         .clubs
         .iter()
-        .find(|x| x.id != club && x.nation == world.club(club).unwrap().nation && x.tier == 2 && !world.is_reserve_club(x.id))
+        .find(|x| x.id != club && x.nation == world.club(club).unwrap().nation && x.tier == 3 && !world.is_reserve_club(x.id))
         .unwrap()
         .id;
 

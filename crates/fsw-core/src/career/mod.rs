@@ -1302,6 +1302,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
     training::ensure(world, &mut career);
     duties::ensure(world, &mut career);
     dynamics::ensure(world, &mut career);
+    extra::clubhouse::seed_affiliates_from_heritage(world, &mut career);
 
     let club = world.club(club_id).unwrap();
     let club_name = club.name.clone();

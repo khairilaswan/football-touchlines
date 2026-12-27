@@ -240,7 +240,7 @@ pub fn retire(world: &mut World, career: &mut Career) -> Result<RetirementSummar
         seasons_managed,
         trophies: prof.trophies,
         reputation: prof.reputation,
-        reputation_word: prof.reputation_word,
+        reputation_word: prof.reputation_word.to_string(),
         date: today,
     })
 }
@@ -818,8 +818,21 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     {
         career.extra.discipline.club_id = career.club_id;
     }
-    // Preserve the old club's active FFP embargo and strikes before switching clubs.
+    // Preserve the old club's active FFP embargo, strikes, affiliates and scouting partners before switching clubs.
     let old_club = career.club_id;
+    if career.extra.clubhouse.affiliates_club == 0
+        && (!career.extra.clubhouse.affiliates.is_empty() || career.extra.clubhouse.affiliate_asked.is_some())
+    {
+        career.extra.clubhouse.affiliates_club = old_club;
+    }
+    let old_partners = std::mem::take(&mut career.scouting.partners);
+    if old_club != 0 {
+        if old_partners.is_empty() {
+            career.extra.clubhouse.ai_partners.remove(&old_club);
+        } else {
+            career.extra.clubhouse.ai_partners.insert(old_club, old_partners);
+        }
+    }
     archive_outgoing_fairplay(career, old_club);
     crate::career::scouting::network::flush_spend(world, career);
     career.club_id = club;
@@ -852,6 +865,10 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
         c.open = false;
     }
     super::reset_club(career);
+    super::clubhouse::seed_affiliates_from_heritage(world, career);
+    if let Some(partners) = career.extra.clubhouse.ai_partners.remove(&club) {
+        career.scouting.partners = partners;
+    }
     if let Some(until) = career.extra.fairplay.embargoes.get(&club).copied().filter(|d| *d >= career.date) {
         career.extra.fairplay.embargo_until = Some(until);
     }

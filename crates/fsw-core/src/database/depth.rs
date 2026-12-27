@@ -406,8 +406,16 @@ const MOTTOS: &[&str] = &[
 
 fn fill_clubs(world: &mut World, names: &HashMap<String, (Vec<String>, Vec<String>)>) {
     let seed = world.meta.seed;
-    let snapshot: Vec<(Id, String, String, u8, u8, Option<Id>, u32)> =
-        world.clubs.iter().map(|c| (c.id, c.town.clone(), c.region.clone(), c.tier, c.reputation, c.record.city_id, c.fan_base)).collect();
+    let snapshot: Vec<(Id, String, String, String, u8, Vec<Id>, bool)> = world
+        .clubs
+        .iter()
+        .map(|c| (c.id, c.town.clone(), c.region.clone(), c.nation.clone(), c.tier, c.rival_ids.clone(), world.is_reserve_club(c.id)))
+        .collect();
+    let mut claimed_feeders: std::collections::HashSet<Id> = world
+        .clubs
+        .iter()
+        .flat_map(|c| c.record.heritage.affiliations.iter().filter(|a| a.kind == AffiliationKind::Feeder).map(|a| a.club_id))
+        .collect();
     let region_of_city: BTreeMap<Id, Option<Id>> = world.cities.iter().map(|c| (c.id, c.region_id)).collect();
     let owner_kind: BTreeMap<Id, (OwnerKind, Option<String>)> = world.owners.iter().map(|o| (o.id, (o.kind, Some(o.person.full_name())))).collect();
     let year = world.meta.start_date.year;
@@ -489,10 +497,25 @@ fn fill_clubs(world: &mut World, names: &HashMap<String, (Vec<String>, Vec<Strin
             h.former_names.push((format!("{} {suffix}", club.town), until));
         }
         // A big club takes a smaller club in its region as a feeder.
-        if tier <= 2 && rng.chance(0.25) {
-            let candidates: Vec<Id> = snapshot.iter().filter(|x| x.0 != club.id && x.3 >= tier + 2 && x.2 == club.region).map(|x| x.0).collect();
+        let club_is_reserve = snapshot.get(i).is_some_and(|x| x.6);
+        if tier <= 2 && !club_is_reserve && !club.region.is_empty() && rng.chance(0.25) {
+            let candidates: Vec<Id> = snapshot
+                .iter()
+                .filter(|x| {
+                    x.0 != club.id
+                        && x.3 == club.nation
+                        && x.2 == club.region
+                        && x.4 >= tier + 2
+                        && !x.6
+                        && !claimed_feeders.contains(&x.0)
+                        && !club.rival_ids.contains(&x.0)
+                        && !x.5.contains(&club.id)
+                })
+                .map(|x| x.0)
+                .collect();
             if !candidates.is_empty() {
                 let f = *rng.pick(&candidates);
+                claimed_feeders.insert(f);
                 h.affiliations.push(Affiliation {
                     club_id: f,
                     kind: AffiliationKind::Feeder,
@@ -1576,7 +1599,7 @@ pub fn club_facts(world: &World, out: &mut Vec<Fact>, c: &Club) {
     fact(out, "Heritage", "Legends", h.legends.join(", "));
     for a in &h.affiliations {
         if let Some(other) = world.club(a.club_id) {
-            fact(out, "Heritage", &format!("{} club", a.kind.label()), other.name.clone());
+            fact(out, "Heritage", a.kind.label(), other.name.clone());
         }
     }
     for r in &h.rivalries {

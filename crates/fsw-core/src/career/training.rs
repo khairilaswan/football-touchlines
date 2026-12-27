@@ -876,10 +876,6 @@ where
     Ok(out)
 }
 
-fn default_true() -> bool {
-    true
-}
-
 /// Which squads deliver a weekly "Training Week In Review" email to the Inbox.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TrainingEmailPrefs {
