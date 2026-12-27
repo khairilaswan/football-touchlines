@@ -291,7 +291,7 @@ export interface DeepReport extends FullReport {
   references_status: string;
   private_life: string[];
   states: StateView[];
-  medical: { checked: boolean; risk: string; summary: string; history: [string, string, number][]; injured_days: number };
+  medical: { checked: boolean; can_physical_medical?: boolean; risk: string; summary: string; history: [string, string, number][]; injured_days: number };
   adaptation: { chance: number; verdict: string; lines: string[] };
   projection: { year: number; age: number; lo: number; mid: number; hi: number }[];
   prices: [string, number][];

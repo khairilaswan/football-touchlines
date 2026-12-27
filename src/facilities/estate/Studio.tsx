@@ -82,34 +82,54 @@ function Stage({
     api = useRef<Viewer>();
   const [failed, setFailed] = useState(false),
     [map, setMap] = useState(false),
+    [loading3d, setLoading3d] = useState(true),
     [stats, setStats] = useState("");
   const current = useRef({ plan, mode, plot, sky });
   current.current = { plan, mode, plot, sky };
   useEffect(() => {
-    if (map) return;
+    if (map) {
+      setLoading3d(false);
+      return;
+    }
     let live = true;
+    let rafMount = 0;
+    let rafReady = 0;
+    setLoading3d(true);
     const fallback = () => {
       if (live) {
         setFailed(true);
         setMap(true);
+        setLoading3d(false);
       }
     };
     import("./viewer")
       .then(({ mountEstate }) => {
         if (!live) return;
-        const canvas = document.createElement("canvas");
-        canvas.setAttribute("aria-label", "Club Estate camera. Use arrows to look around and W A S D to travel in walk and drone modes.");
-        host.current!.replaceChildren(canvas);
-        const { plan, mode, plot, sky } = current.current;
-        const quality = savedQuality(localStorage.getItem("fsw.match.quality"), navigator.hardwareConcurrency);
-        const v = mountEstate(canvas, document.createElement("div"), plan, quality, () => {}, fallback);
-        api.current = v;
-        v.angle(mode, plot);
-        v.sky(sky);
+        rafMount = requestAnimationFrame(() => {
+          if (!live || !host.current) return;
+          try {
+            const canvas = document.createElement("canvas");
+            canvas.setAttribute("aria-label", "Club Estate camera. Use arrows to look around and W A S D to travel in walk and drone modes.");
+            host.current.replaceChildren(canvas);
+            const { plan, mode, plot, sky } = current.current;
+            const quality = savedQuality(localStorage.getItem("fsw.match.quality"), navigator.hardwareConcurrency);
+            const v = mountEstate(canvas, document.createElement("div"), plan, quality, () => {}, fallback);
+            api.current = v;
+            v.angle(mode, plot);
+            v.sky(sky);
+            rafReady = requestAnimationFrame(() => {
+              if (live) setLoading3d(false);
+            });
+          } catch {
+            fallback();
+          }
+        });
       })
       .catch(fallback);
     return () => {
       live = false;
+      if (rafMount) cancelAnimationFrame(rafMount);
+      if (rafReady) cancelAnimationFrame(rafReady);
       api.current?.dispose();
       api.current = undefined;
     };
@@ -133,6 +153,13 @@ function Stage({
     <div className="mp-drawing">
       <div className="mp-surface mp-paper">
         {map ? children : <div className="estate-orbit" ref={host} />}
+        {!map && loading3d && (
+          <div className="estate-loading" role="status" aria-live="polite">
+            <span className="estate-spinner" aria-hidden="true" />
+            <strong>Loading 3D view…</strong>
+            <span>Preparing club grounds</span>
+          </div>
+        )}
         <div className="studio-overlay">
           {!map && (
             <>

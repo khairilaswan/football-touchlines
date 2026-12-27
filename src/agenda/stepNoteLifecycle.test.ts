@@ -5,6 +5,7 @@ import {
   shouldClearStepNoteForAgenda,
   shouldClearStepNoteForEntryAction,
   shouldClearStepNoteOnConversationClose,
+  stepNoteAutoDismissMs,
 } from "./stepNoteLifecycle";
 import type { AgendaView, EntryView } from "./types";
 
@@ -109,4 +110,11 @@ test("clears event toast when matching conversation closes or entry action fires
   assert.equal(shouldClearStepNoteOnConversationClose(meta, 44, true), true);
   assert.equal(shouldClearStepNoteForEntryAction(meta, 10), true);
   assert.equal(shouldClearStepNoteForEntryAction(meta, 11), false);
+});
+
+test("stepNoteAutoDismissMs returns 4s for passive notes, 5s for warnings, and null for interactive prompts", () => {
+  assert.equal(stepNoteAutoDismissMs(null, false), null);
+  assert.equal(stepNoteAutoDismissMs("Evening (18:00). Free time until you move to tomorrow.", false), 4000);
+  assert.equal(stepNoteAutoDismissMs("Warning: Player fatigue is high.", false), 5000);
+  assert.equal(stepNoteAutoDismissMs("Someone is knocking at your door.", true), null);
 });

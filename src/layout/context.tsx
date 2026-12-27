@@ -29,6 +29,8 @@ export interface CareerModuleContextValue {
   onWatchSaved: (m: { played: PlayedMatch; info: SavedMatchInfo }) => void;
   onWatchLast?: (played: PlayedMatch) => void;
   onReadKickfeed: () => void;
+  /** Lightweight header-only refresh (updates badges without re-indexing world names or re-fetching all panels). */
+  onHeaderSync?: () => void;
   pendingInboxKey?: string | null;
   onOpenInboxItem?: (key: string) => void;
   onConsumeInboxKey?: () => void;

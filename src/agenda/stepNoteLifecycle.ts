@@ -99,3 +99,17 @@ export function shouldClearStepNoteForEntryAction(
   if (!meta) return false;
   return meta.entryId !== null && meta.entryId === entryId;
 }
+
+/**
+ * Duration in milliseconds before a passive bottom-right notification auto-dismisses.
+ * Returns null when there is no message or when the toast contains interactive action buttons
+ * (e.g., someone knocking at your door) that require a user choice.
+ */
+export function stepNoteAutoDismissMs(
+  message: string | null,
+  hasInteractiveActions: boolean,
+): number | null {
+  if (!message || hasInteractiveActions) return null;
+  if (/warning:/i.test(message)) return 5000;
+  return 4000;
+}

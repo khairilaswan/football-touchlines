@@ -79,6 +79,8 @@ pub struct Reference {
 #[derive(Debug, Clone, Serialize)]
 pub struct Medical {
     pub checked: bool,
+    /// True when an in-person physical medical is permitted (free agent, active trial, or agreed fee).
+    pub can_physical_medical: bool,
     /// Low, moderate, high or unknown.
     pub risk: String,
     pub summary: String,
@@ -352,8 +354,25 @@ fn private_life(world: &World, career: &Career, p: &Player) -> Vec<String> {
 
 // ---------------------------------------------------------------- medical
 
+/// Real-world rule: a club can only run a physical medical when the player is unattached,
+/// currently on trial with us, or his club has agreed transfer terms (personal terms / agreed).
+pub(crate) fn physical_medical_allowed(career: &Career, p: &Player) -> bool {
+    if p.club_id.is_none() || p.club_id == Some(career.club_id) {
+        return true;
+    }
+    if career.scouting.trials.iter().any(|t| t.player == p.id && !t.done) {
+        return true;
+    }
+    career.market.deals.iter().any(|d| {
+        d.player_id == p.id
+            && d.to == career.club_id
+            && matches!(d.stage, crate::career::market::Stage::PersonalTerms | crate::career::market::Stage::Agreed)
+    })
+}
+
 fn medical(world: &World, career: &Career, p: &Player) -> Medical {
     let checked = career.scouting.checks.get(&p.id).is_some_and(|c| c.medical.is_some()) || p.club_id == Some(career.club_id);
+    let can_physical_medical = physical_medical_allowed(career, p);
     let history: Vec<(Date, String, u16)> =
         career.chronicle.injuries.iter().filter(|i| i.player_id == p.id).rev().take(8).map(|i| (i.date, i.label().to_string(), i.days)).collect();
     let active_days = career.players.get(&p.id).map(|s| s.injury_days).unwrap_or(0);
@@ -371,11 +390,27 @@ fn medical(world: &World, career: &Career, p: &Player) -> Medical {
     } else if k >= recruit::KNOWN() {
         match prone {
             0..=35 => ("Low", "The scouts haven't seen him miss many games."),
-            36..=65 => ("Unknown", "Nothing obvious. A medical check would tell us more."),
-            _ => ("Moderate", "He seems to pick up knocks. A medical check is a good idea."),
+            36..=65 => (
+                "Unknown",
+                if can_physical_medical {
+                    "Nothing obvious. A physical medical would tell us more."
+                } else {
+                    "Nothing obvious. An injury-record review would tell us more before we make a bid."
+                },
+            ),
+            _ => (
+                "Moderate",
+                if can_physical_medical {
+                    "He seems to pick up knocks. A physical medical is a good idea."
+                } else {
+                    "He seems to pick up knocks. Ask the medical team to review his injury history."
+                },
+            ),
         }
+    } else if can_physical_medical {
+        ("Unknown", "Ask the medical team for a physical medical to find out more.")
     } else {
-        ("Unknown", "Ask the medical team for a check to find out more.")
+        ("Unknown", "Ask the medical team to review his injury records and match workload.")
     };
     let mut summary = summary.to_string();
     if long >= 2 {
@@ -385,7 +420,7 @@ fn medical(world: &World, career: &Career, p: &Player) -> Medical {
         summary.push_str(&format!(" Injured now: about {active_days} more days."));
     }
     let _ = world;
-    Medical { checked, risk: risk.into(), summary, history, injured_days }
+    Medical { checked, can_physical_medical, risk: risk.into(), summary, history, injured_days }
 }
 
 // ------------------------------------------------------------ adaptation

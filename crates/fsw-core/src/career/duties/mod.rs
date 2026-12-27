@@ -1199,6 +1199,7 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
         Change::Approve { id } => approve(world, career, id),
         Change::Decline { id } => {
             let p = take_proposal(career, id)?;
+            resolve_proposal_inbox_message(career, &p, "Declined");
             log(career, p.duty, "You", format!("Declined: {}", p.title));
             Ok("Declined.".into())
         }
@@ -1228,7 +1229,11 @@ fn assign(world: &mut World, career: &mut Career, duty: Duty, h: Holder) -> Resu
         _ => {}
     }
     // Proposals from someone who no longer has the job are withdrawn.
+    let withdrawn: Vec<Proposal> = career.duties.proposals.iter().filter(|p| p.duty == duty && h == Holder::Me).cloned().collect();
     career.duties.proposals.retain(|p| p.duty != duty || h != Holder::Me);
+    for p in &withdrawn {
+        resolve_proposal_inbox_message(career, p, "Withdrawn");
+    }
     matchday::sync_settings(world, career);
     Ok(())
 }
@@ -1306,8 +1311,28 @@ fn take_proposal(career: &mut Career, id: u32) -> Result<Proposal, String> {
     Ok(career.duties.proposals.remove(pos))
 }
 
+fn resolve_proposal_inbox_message(career: &mut Career, p: &Proposal, status: &str) {
+    let subjects = [
+        format!("For your approval: {}", p.title),
+        format!("Suggestion: {}", p.title),
+        format!("Over your limit: {}", p.title),
+    ];
+    let today = career.date;
+    for m in career.inbox.iter_mut() {
+        if m.from == p.from && subjects.iter().any(|s| s == &m.subject) {
+            m.read = true;
+            if let Some(pos) = m.body.find("Approve or decline it on the Responsibilities screen.") {
+                m.body.replace_range(pos.., &format!("Resolved: {status} ({today})."));
+            } else if let Some(pos) = m.body.find("If you agree, use it from the Responsibilities screen with one click; otherwise ignore it.") {
+                m.body.replace_range(pos.., &format!("Resolved: {status} ({today})."));
+            }
+        }
+    }
+}
+
 fn approve(world: &mut World, career: &mut Career, id: u32) -> Result<String, String> {
     let p = take_proposal(career, id)?;
+    resolve_proposal_inbox_message(career, &p, if p.advice { "Used" } else { "Approved" });
     let result = run(world, career, &p.action);
     let verb = if p.advice { "Used the suggestion" } else { "Approved" };
     let text = match &result {
@@ -1586,6 +1611,7 @@ pub(crate) fn daily(world: &mut World, career: &mut Career) {
         .collect();
     for id in lapsed {
         if let Ok(p) = take_proposal(career, id) {
+            resolve_proposal_inbox_message(career, &p, "Expired");
             let text = if p.advice { format!("Suggestion not taken up: {}", p.title) } else { format!("Lapsed without an answer: {}", p.title) };
             log(career, p.duty, &p.from, text);
         }

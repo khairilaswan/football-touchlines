@@ -53,6 +53,32 @@
 .estate-detail .fac-metrics { grid-template-columns: 1fr; }
 .estate-detail .fac-asset { padding: 10px 10px 0; }
 .estate-detail .fac-asset-details { margin-inline: -10px; }
+.estate-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  background: radial-gradient(circle at center, rgba(17, 47, 52, 0.92), rgba(11, 28, 34, 0.97));
+  color: #f0f6f8;
+  text-align: center;
+  padding: 20px;
+}
+.estate-loading strong { font-size: 14px; font-weight: 700; letter-spacing: 0.01em; }
+.estate-loading span { font-size: 12px; color: rgba(240, 246, 248, 0.72); }
+.estate-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.22);
+  border-top-color: #dcff64;
+  animation: estate-spin 0.8s linear infinite;
+}
+@keyframes estate-spin {
+  to { transform: rotate(360deg); }
+}
 @media(max-width: 1040px) {
  .estate-body { grid-template-columns: minmax(0,1fr) 224px; }
  .estate .estate-rail .estate-row { padding-inline: 3px; gap: 5px; }

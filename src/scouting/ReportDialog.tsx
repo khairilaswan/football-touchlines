@@ -11,6 +11,7 @@ import { scoutApi } from "./api";
 import ClipPlayer from "./ClipPlayer";
 import type { Clips, DecoyCandidate, DeepReport, ScoutCard, SimilarMode } from "./types";
 import { Meter, PlainTable, RecBadge, Stars, TagChips, confidenceTone } from "./ui";
+import { describeMedicalAction } from "./medicalPolicy";
 
 type Sub = "summary" | "scouts" | "character" | "medical" | "future" | "data" | "clips" | "similar";
 
@@ -468,6 +469,7 @@ function Character({ r, busy, act }: { r: DeepReport; busy: boolean; act: Act })
 
 function MedicalTab({ r, busy, act }: { r: DeepReport; busy: boolean; act: Act }) {
   const m = r.medical;
+  const action = describeMedicalAction(r, money);
   return (
     <div className="sc-report-grid">
       <section className="sc-box">
@@ -477,9 +479,12 @@ function MedicalTab({ r, busy, act }: { r: DeepReport; busy: boolean; act: Act }
         </p>
         <p>{m.summary}</p>
         {!m.checked && (
-          <button className="small" disabled={busy} onClick={() => act(() => scoutApi.medical(r.player.id))}>
-            Run a medical ({money(r.costs.medical)})
-          </button>
+          <>
+            <p className="muted small">{action.explanation}</p>
+            <button className="small" disabled={busy} onClick={() => act(() => scoutApi.medical(r.player.id))}>
+              {action.buttonLabel}
+            </button>
+          </>
         )}
       </section>
       <section className="sc-box">

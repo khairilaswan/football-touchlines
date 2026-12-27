@@ -20,6 +20,7 @@ export interface ChatPresentRequest {
 export interface GameNav {
   openClub: (id: Id) => void;
   openPlayer: (id: Id) => void;
+  openScoutReport?: (playerId: Id) => void;
   openNpc: (who: Who) => void;
   openCompetition?: (competitionId: Id | null, intlKey?: string | null) => void;
   openMatch?: (fixtureId: number, played?: boolean) => void;

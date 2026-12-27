@@ -1,9 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { niceDate } from "../api";
-import { RichText } from "../comms/names";
+import { RichText, useNameIndex, whoByName } from "../comms/names";
 import { formatInboxWhen } from "../screens/career/inboxHelpers";
 import EuroBadge from "../ui/EuroBadge";
+import { useGameNav } from "../ui/GameNav";
 import { buildEmailDocument } from "./emailParser";
+import { extractScoutReportPlayerName } from "./inboxOptimistic";
 import type {
   EmailBlock,
   EmailDataTableBlock,
@@ -487,6 +489,16 @@ export default function EmailCardView({
   extraFooterActions,
 }: EmailCardViewProps) {
   const doc = useMemo(() => buildEmailDocument(item), [item]);
+  const nav = useGameNav();
+  const nameIndex = useNameIndex();
+  const scoutPlayerName = useMemo(() => extractScoutReportPlayerName(item), [item]);
+  const scoutPlayerId = useMemo(() => {
+    if (item.player_id != null && item.player_id > 0) return item.player_id;
+    if (!scoutPlayerName) return null;
+    const hit = whoByName(nameIndex, scoutPlayerName);
+    return hit && hit.kind === "player" ? hit.id : null;
+  }, [item.player_id, scoutPlayerName, nameIndex]);
+  const hasQuickReportLink = scoutPlayerId !== null && !!(nav?.openScoutReport || nav?.openPlayer);
   const leadsWithFocalCard = doc.blocks[0]?.type === "hero" || doc.blocks[0]?.type === "deal_summary";
   const whenText = formatInboxWhen(item, niceDate, !compact);
 
@@ -549,8 +561,8 @@ export default function EmailCardView({
         </div>
       )}
 
-      {/* 5. Contextual Footer Actions (Phase 3 Inline Decisions + Screen Jump) */}
-      {(doc.inlineActions.length > 0 || (canOpenScreen && item.screen) || extraFooterActions || item.kind !== "message") && (
+      {/* 5. Contextual Footer Actions (Phase 3 Inline Decisions + Quick Report Link + Screen Jump) */}
+      {(doc.inlineActions.length > 0 || hasQuickReportLink || (canOpenScreen && item.screen) || extraFooterActions || item.kind !== "message") && (
         <footer className="ec-footer">
           <div className="ec-footer-actions">
             {doc.inlineActions.map((act) => {
@@ -575,10 +587,32 @@ export default function EmailCardView({
               );
             })}
 
-            {canOpenScreen && item.screen && onOpenScreen && (
+            {scoutPlayerId !== null && nav?.openScoutReport && (
               <button
                 type="button"
                 className={`ec-action-btn ${doc.inlineActions.some((a) => a.intent === "primary") ? "secondary" : "ec-btn-primary"} ${compact ? "small" : ""}`}
+                onClick={() => nav.openScoutReport!(scoutPlayerId)}
+                data-tip="Open the full scouting report right here"
+              >
+                View Scout Report
+              </button>
+            )}
+
+            {scoutPlayerId !== null && nav?.openPlayer && (
+              <button
+                type="button"
+                className={`ec-action-btn ${!nav.openScoutReport && !doc.inlineActions.some((a) => a.intent === "primary") ? "ec-btn-primary" : "secondary"} ${compact ? "small" : ""}`}
+                onClick={() => nav.openPlayer(scoutPlayerId)}
+                data-tip="Open the player profile"
+              >
+                Player Profile
+              </button>
+            )}
+
+            {canOpenScreen && item.screen && onOpenScreen && (
+              <button
+                type="button"
+                className={`ec-action-btn ${hasQuickReportLink || doc.inlineActions.some((a) => a.intent === "primary") ? "secondary" : "ec-btn-primary"} ${compact ? "small" : ""}`}
                 onClick={() => onOpenScreen(item.screen!)}
                 data-tip="Enter"
               >

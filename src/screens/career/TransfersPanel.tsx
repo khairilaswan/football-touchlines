@@ -11,6 +11,7 @@ import { DealCard, ProspectDialog, abilityText } from "./market";
 import { EntityLink } from "../../ui/EntityCard";
 import { ListOrValueChart } from "../../recruitment/ValueScatter";
 import { usePrefs } from "../../ui/prefs";
+import { isActivelyScouting, useHighlightVersion } from "../../ui/PlayerHighlightStore";
 import { computeTransfersPulse } from "./v4BroadcastHelpers";
 
 type Sub = "search" | "deals" | "news";
@@ -30,6 +31,7 @@ export default function TransfersPanel({
 }) {
   const [prefs] = usePrefs();
   const isV4 = prefs.uiVersion === "v4";
+  useHighlightVersion();
   const [view, setView] = useState<MarketView | null>(null);
   const [sub, setSub] = useState<Sub>(() => (header.bids_waiting > 0 && !sessionStorage.getItem("fsw.finder") ? "deals" : "search"));
   // The assistant opened the player search with a filter on.
@@ -231,6 +233,7 @@ export default function TransfersPanel({
                   <td className="num">{p.wage ? money(p.wage) : "–"}</td>
                   <td className="small">{p.contract_expires ? p.contract_expires.slice(0, 4) : "Free"}</td>
                   <td>
+                    {isActivelyScouting(p.id) && <span className="tag good">Scouting</span>}
                     {p.listed && <span className="tag warn">Listed</span>}
                     {p.loan_listed && <span className="tag">Loan</span>}
                     {p.on_loan && <span className="tag">On loan</span>}

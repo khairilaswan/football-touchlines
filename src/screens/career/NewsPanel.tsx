@@ -62,12 +62,19 @@ export default function NewsPanel({
 
   const current = items.find((i) => i.id === open) ?? items[0] ?? null;
 
-  async function select(i: NewsView) {
+  function select(i: NewsView) {
     setOpen(i.id);
     if (!i.read) {
-      await api.newsRead(i.id);
-      setFeed((f) => f && { ...f, items: f.items.map((x) => (x.id === i.id ? { ...x, read: true } : x)), unread_ours: f.unread_ours - (i.ours ? 1 : 0) });
-      if (i.ours) onChange();
+      setFeed((f) =>
+        f && {
+          ...f,
+          items: f.items.map((x) => (x.id === i.id ? { ...x, read: true } : x)),
+          unread_ours: Math.max(0, f.unread_ours - (i.ours ? 1 : 0)),
+        },
+      );
+      void api.newsRead(i.id).then(() => {
+        if (i.ours) onChange();
+      });
     }
   }
 
@@ -130,15 +137,18 @@ export default function NewsPanel({
           </div>
           <div className="inbox news">
             <ul className="messages list">
-              {items.slice(0, 300).map((i) => (
-                <li key={i.id} className={`${i.read ? "" : "unread"} ${current?.id === i.id ? "active" : ""} imp-${i.importance}`} onClick={() => select(i)}>
-                  <span className="muted small">
-                    {niceDate(i.date, false)} · <span className={`news-cat cat-${i.category}`}>{catName(i.category)}</span>
-                    {i.ours && <span className="tag good">Your club</span>}
-                  </span>
-                  <strong>{i.headline}</strong>
-                </li>
-              ))}
+              {items.slice(0, 300).map((i) => {
+                const Headline = i.read ? "span" : "strong";
+                return (
+                  <li key={i.id} className={`${i.read ? "" : "unread"} ${current?.id === i.id ? "active" : ""} imp-${i.importance}`} onClick={() => select(i)}>
+                    <span className="muted small">
+                      {niceDate(i.date, false)} · <span className={`news-cat cat-${i.category}`}>{catName(i.category)}</span>
+                      {i.ours && <span className="tag good">Your club</span>}
+                    </span>
+                    <Headline className="news-headline">{i.headline}</Headline>
+                  </li>
+                );
+              })}
               {items.length === 0 && <li className="muted">No stories here yet.</li>}
             </ul>
             <article className="card message-body">

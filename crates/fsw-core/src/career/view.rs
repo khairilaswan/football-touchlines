@@ -2759,19 +2759,25 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
 #[derive(Debug, Clone, Serialize)]
 pub struct PlayerInterestMarkers {
     pub scouted: Vec<Id>,
+    pub scouting_active: Vec<Id>,
     pub shortlisted: Vec<Id>,
     pub active_bid: Vec<Id>,
 }
 
 /// Returns external player IDs that are scouted (including as soon as a scout
-/// is assigned), shortlisted, or have an open bid from the user's club.
+/// is assigned), actively being watched right now, shortlisted, or have an open bid.
 pub fn player_interest_markers(world: &World, career: &Career) -> PlayerInterestMarkers {
     let club = career.club_id;
+    let today = career.date;
     let is_ext = |pid: Id| world.player(pid).is_some_and(|p| p.club_id != Some(club));
     let mut scouted = std::collections::BTreeSet::new();
+    let mut scouting_active = std::collections::BTreeSet::new();
     for r in &career.market.scouting {
         if is_ext(r.player_id) {
             scouted.insert(r.player_id);
+            if r.ready > today {
+                scouting_active.insert(r.player_id);
+            }
         }
     }
     for r in &career.recruit.reports {
@@ -2794,6 +2800,7 @@ pub fn player_interest_markers(world: &World, career: &Career) -> PlayerInterest
         .collect();
     PlayerInterestMarkers {
         scouted: scouted.into_iter().collect(),
+        scouting_active: scouting_active.into_iter().collect(),
         shortlisted,
         active_bid,
     }

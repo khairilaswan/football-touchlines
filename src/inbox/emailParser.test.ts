@@ -219,3 +219,23 @@ test("Phase 3 inline actions extract cleanly for bids, duties, sponsors, facilit
   const press = buildEmailDocument(makeItem({ key: "press", kind: "decision", category: "media" }));
   assert.deepEqual(press.inlineActions[0].command, { kind: "send_assistant_press" });
 });
+
+test("Scout report template builds hero and KPI strip for player report emails", () => {
+  const item = makeItem({
+    category: "scouting",
+    from: "Chief scout",
+    subject: "Report: Triston Rowe",
+    body: "The report on Triston Rowe (Aston Villa) is ready. Verdict: SIGN. Open his scout report to see the full assessment.",
+    screen: "recruitment",
+    action: "Open Scouting",
+    player_id: 777,
+  });
+  const doc = buildEmailDocument(item);
+  assert.equal(doc.templateId, "scout_report");
+  assert.equal(doc.blocks[0].type, "hero");
+  const kpi = doc.blocks.find((b) => b.type === "kpi_strip");
+  assert.ok(kpi && kpi.type === "kpi_strip");
+  assert.equal(kpi.items[0].value, "Triston Rowe");
+  assert.equal(kpi.items[1].value, "Aston Villa");
+  assert.equal(kpi.items[2].value, "SIGN");
+});

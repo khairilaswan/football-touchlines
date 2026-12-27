@@ -222,6 +222,8 @@ export interface InboxItem {
   screen: string | null;
   action: string | null;
   message_id: number | null;
+  /** Optional subject player id (e.g. for scouting reports and references). */
+  player_id?: number | null;
   /** Optional native structured blocks from backend (Phase 1+ forward compatibility). */
   blocks?: EmailBlock[];
   masthead?: EmailMasthead;

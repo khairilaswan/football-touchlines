@@ -146,6 +146,9 @@ pub struct Item {
     pub action: Option<String>,
     /// For stored messages: the id to mark read, flag or archive.
     pub message_id: Option<u32>,
+    /// Optional subject player id (e.g. for scouting reports and references).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub player_id: Option<crate::model::Id>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -192,7 +195,40 @@ fn item(key: String, kind: Kind, category: Category, date: Date, due: Option<Dat
         screen: category.screen().map(String::from),
         action: None,
         message_id: None,
+        player_id: None,
     }
+}
+
+fn resolve_scout_report_player_id(world: &World, career: &Career, subject: &str, category: Category) -> Option<crate::model::Id> {
+    let raw = subject
+        .strip_prefix("Report: ")
+        .or_else(|| subject.strip_prefix("References: "))?
+        .trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if category != Category::Scouting && !subject.starts_with("References: ") {
+        return None;
+    }
+    // Prefer players already tracked by our scouting department to disambiguate common names.
+    for id in career
+        .scouting
+        .opinions
+        .iter()
+        .rev()
+        .map(|o| o.player)
+        .chain(career.recruit.reports.iter().rev().map(|r| r.player_id))
+        .chain(career.market.scouting.iter().rev().map(|r| r.player_id))
+    {
+        if world.player(id).is_some_and(|p| p.person.full_name().eq_ignore_ascii_case(raw)) {
+            return Some(id);
+        }
+    }
+    world
+        .players
+        .iter()
+        .find(|p| p.person.full_name().eq_ignore_ascii_case(raw))
+        .map(|p| p.id)
 }
 
 fn with_action(mut it: Item, screen: &str, action: &str) -> Item {
@@ -450,12 +486,29 @@ pub fn view(world: &World, career: &Career) -> InboxView {
         it.archived = m.archived;
         it.urgent = false;
         it.message_id = Some(m.id);
+        it.player_id = resolve_scout_report_player_id(world, career, &m.subject, category);
         items.push(it);
     }
+    // Priority order: Flagged -> Open Decisions -> Urgent deadlines (today/tomorrow)
+    // -> Unread messages (newest first) -> Upcoming deadlines -> Read messages (newest first).
+    // This keeps new scout reports and unread mail visible at the top of Everything
+    // instead of burying them underneath two weeks of routine calendar deadlines.
     items.sort_by(|a, b| {
-        let rank = |i: &Item| (!i.flagged, i.kind);
-        rank(a).cmp(&rank(b)).then_with(|| match a.kind {
-            Kind::Message => b.date.cmp(&a.date),
+        let bucket = |i: &Item| -> u8 {
+            if i.flagged {
+                0
+            } else {
+                match i.kind {
+                    Kind::Decision => 1,
+                    Kind::Deadline if i.urgent => 2,
+                    Kind::Message if !i.read => 3,
+                    Kind::Deadline => 4,
+                    Kind::Message => 5,
+                }
+            }
+        };
+        bucket(a).cmp(&bucket(b)).then_with(|| match a.kind {
+            Kind::Message => b.date.cmp(&a.date).then_with(|| b.message_id.cmp(&a.message_id)),
             _ => a.due.cmp(&b.due),
         })
     });

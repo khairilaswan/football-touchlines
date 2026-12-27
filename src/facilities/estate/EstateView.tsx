@@ -53,7 +53,8 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
   const [identity, setIdentity] = useState<Identity | null | undefined>();
   const [key, select] = useState<FacilityKind>();
   const [map, setMap] = useState(false),
-    [failed, setFailed] = useState(false);
+    [failed, setFailed] = useState(false),
+    [viewerReady, setViewerReady] = useState(false);
   const [pins, setPins] = useState(true),
     [wide, setWide] = useState(false);
   const surface = useRef<HTMLDivElement>(null),
@@ -88,28 +89,48 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
 
   const known = identity !== undefined;
   useEffect(() => {
-    if (planning || studio || map || !known) return;
+    if (planning || studio || map || !known) {
+      setViewerReady(false);
+      return;
+    }
     let live = true;
+    let rafMount = 0;
+    let rafReady = 0;
+    setViewerReady(false);
     function fallback() {
       if (live) {
         setFailed(true);
         setMap(true);
+        setViewerReady(false);
       }
     }
     import("./viewer")
       .then(({ mountEstate }) => {
         if (!live) return;
-        // A released WebGL context cannot be used again.
-        const canvas = document.createElement("canvas");
-        canvas.setAttribute("aria-label", "3D club estate. Drag to orbit, right-drag to pan, scroll to zoom or choose a facility.");
-        surface.current!.replaceChildren(canvas);
-        const { plan, selected } = latest.current;
-        viewer.current = mountEstate(canvas, markers.current!, plan, quality, select, fallback);
-        viewer.current.focus(selected, false);
+        // Let the browser paint the loading overlay before synchronous WebGL/Three.js scene construction.
+        rafMount = requestAnimationFrame(() => {
+          if (!live || !surface.current || !markers.current) return;
+          try {
+            // A released WebGL context cannot be used again.
+            const canvas = document.createElement("canvas");
+            canvas.setAttribute("aria-label", "3D club estate. Drag to orbit, right-drag to pan, scroll to zoom or choose a facility.");
+            surface.current.replaceChildren(canvas);
+            const { plan, selected } = latest.current;
+            viewer.current = mountEstate(canvas, markers.current, plan, quality, select, fallback);
+            viewer.current.focus(selected, false);
+            rafReady = requestAnimationFrame(() => {
+              if (live) setViewerReady(true);
+            });
+          } catch {
+            fallback();
+          }
+        });
       })
       .catch(fallback);
     return () => {
       live = false;
+      if (rafMount) cancelAnimationFrame(rafMount);
+      if (rafReady) cancelAnimationFrame(rafReady);
       viewer.current?.dispose();
       viewer.current = undefined;
     };
@@ -271,7 +292,11 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
             style={map ? { aspectRatio: plan.frame.width + "/260", width: "min(100cqw," + plan.frame.width / 2.6 + "cqh)" } : undefined}
           >
             {map ? <Blueprint plan={plan} selected={selected} choose={choose} /> : <div className="estate-surface" ref={surface} />}
-            <div key={map ? "plan" : "3d"} ref={markers} className={"estate-markers" + (pins || map ? "" : " estate-hide")}>
+            <div
+              key={map ? "plan" : "3d"}
+              ref={markers}
+              className={"estate-markers" + (map || (pins && viewerReady) ? "" : " estate-hide")}
+            >
               {list.map((p, i) => (
                 <button
                   key={p.row.kind}
@@ -295,6 +320,13 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
               ))}
             </div>
           </div>
+          {!map && !viewerReady && (
+            <div className="estate-loading" role="status" aria-live="polite">
+              <span className="estate-spinner" aria-hidden="true" />
+              <strong>Loading Club Estate…</strong>
+              <span>Preparing 3D grounds and facilities</span>
+            </div>
+          )}
           {!map && (
             <div className="estate-tools">
               <button onClick={overview} aria-label="Reset camera">

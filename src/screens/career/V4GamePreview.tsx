@@ -34,6 +34,7 @@ import { ClubLink, GameNavProvider, PlayerLink } from "../../ui/GameNav";
 import ChatFace from "../../ui/ChatFace";
 import { resolveTurnSpeakerName } from "../../talk/chatHelpers";
 import { buildVipPhoneMessage, dismissVipArrival, formatVipAlertCopy } from "../../agenda/vipAlerts";
+import { stepNoteAutoDismissMs } from "../../agenda/stepNoteLifecycle";
 import "../../talk/room.css";
 import Modal from "../../ui/Modal";
 import Tabs from "../../ui/Tabs";
@@ -771,10 +772,18 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [liveCinemaOpen, setLiveCinemaOpen] = useState(false);
   const [toast, setToastState] = useState<string | null>(null);
   const [toastSeq, setToastSeq] = useState(0);
+  const [toastHovered, setToastHovered] = useState(false);
   const setToast = useCallback((msg: string | null) => {
     setToastState(msg);
     if (msg !== null) setToastSeq((n) => n + 1);
   }, []);
+  useEffect(() => {
+    if (toastHovered) return;
+    const ms = stepNoteAutoDismissMs(toast, false);
+    if (ms === null) return;
+    const timer = window.setTimeout(() => setToastState(null), ms);
+    return () => window.clearTimeout(timer);
+  }, [toast, toastSeq, toastHovered]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [visibleNavCount, setVisibleNavCount] = useState(10);
   const topbarRef = useRef<HTMLDivElement>(null);
@@ -1433,6 +1442,10 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
     <GameNavProvider
       value={{
         openPlayer: () => openEntityModal("player"),
+        openScoutReport: () => {
+          setToast("Opened full Scout Report.");
+          openEntityModal("player");
+        },
         openClub: () => openEntityModal("club"),
         openNpc: () => {},
         openCompetition: () => openEntityModal("league"),
@@ -2591,7 +2604,13 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
         {/* Unified Bottom-Right Notification Stack (Option 1) */}
         <BottomRightStack compactBottom>
           {toast && (
-            <div key={toastSeq} className={`step-note${/warning:/i.test(toast) ? " is-warn" : ""}`} role="status">
+            <div
+              key={toastSeq}
+              className={`step-note${/warning:/i.test(toast) ? " is-warn" : ""}`}
+              role="status"
+              onMouseEnter={() => setToastHovered(true)}
+              onMouseLeave={() => setToastHovered(false)}
+            >
               <div style={{ display: "grid", gap: 6, flex: 1, minWidth: 0 }}>
                 <span>{toast}</span>
               </div>

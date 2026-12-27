@@ -65,8 +65,10 @@ import {
   shouldClearStepNoteForAgenda,
   shouldClearStepNoteForEntryAction,
   shouldClearStepNoteOnConversationClose,
+  stepNoteAutoDismissMs,
   type StepNoteMeta,
 } from "../../agenda/stepNoteLifecycle";
+import ScoutReportDialog from "../../scouting/ReportDialog";
 import Tour from "../../intro/Tour";
 import LocationBar from "../../agenda/LocationBar";
 import OpenChatsPill from "../../talk/OpenChatsPill";
@@ -276,8 +278,10 @@ export default function CareerScreen({
   const contentRef = useRef<HTMLElement>(null);
   // Each new screen fades in.
   useScreenFade(contentRef, tab);
+  const [scoutReportPlayer, setScoutReportPlayer] = useState<number | null>(null);
   const [stepNote, setStepNoteState] = useState<string | null>(null);
   const [stepNoteSeq, setStepNoteSeq] = useState(0);
+  const [stepNoteHovered, setStepNoteHovered] = useState(false);
   const stepNoteMetaRef = useRef<StepNoteMeta | null>(null);
   const setStepNote = useCallback((msg: string | null, meta?: Partial<StepNoteMeta>) => {
     setStepNoteState(msg);
@@ -348,6 +352,21 @@ export default function CareerScreen({
       setStepKnock(null);
     }
   }, [agendaView, stepNote, setStepNote]);
+
+  // Auto-dismiss passive bottom-right notifications after 4–5 seconds (pauses while hovered).
+  useEffect(() => {
+    if (stepNoteHovered) return;
+    const ms = stepNoteAutoDismissMs(stepNote, !!stepKnock);
+    if (ms === null) return;
+    const timer = window.setTimeout(() => {
+      setStepNote(null);
+    }, ms);
+    return () => window.clearTimeout(timer);
+  }, [stepNote, stepNoteSeq, stepKnock, stepNoteHovered, setStepNote]);
+
+  const syncHeader = useCallback(() => {
+    void api.careerHeader().then(setHeader).catch(() => {});
+  }, []);
 
   const reload = useCallback(async () => {
     setHeader(await api.careerHeader());
@@ -851,16 +870,6 @@ export default function CareerScreen({
     }, []),
     () => contentRef.current,
   );
-  const placeName = (p: { tab: Tab; player: number | null; club: number | null }) =>
-    p.player !== null ? "the player profile" : p.club !== null ? "the club page" : (labels[p.tab] ?? p.tab);
-
-  // The Undo prompt goes away on its own after a few seconds.
-  const { left, dismiss } = history;
-  useEffect(() => {
-    if (!left) return;
-    const t = window.setTimeout(dismiss, 5000);
-    return () => window.clearTimeout(t);
-  }, [left]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const goPending = useCareerKeys(overlay === null, screens, {
     proceed: () => {
@@ -1053,6 +1062,7 @@ export default function CareerScreen({
       setClubPage(id);
     },
     openPlayer: setPlayer,
+    openScoutReport: setScoutReportPlayer,
     openNpc: setNpc,
     openCompetition: (id?: number | null, intlKey?: string | null) => setCompDetail({ id: id ?? null, intlKey: intlKey ?? null }),
     openChat: (who: Who) => {
@@ -1247,9 +1257,8 @@ export default function CareerScreen({
     onOpenAnalytics: openAnalytics,
     onWatchSaved: (m: { played: PlayedMatch; info: SavedMatchInfo }) => setOverlay({ kind: "match", played: m.played, watch: true, saved: m.info }),
     onWatchLast: (played: PlayedMatch) => setOverlay({ kind: "match", played, watch: true }),
-    onReadKickfeed: () => {
-      void api.careerHeader().then(setHeader);
-    },
+    onReadKickfeed: syncHeader,
+    onHeaderSync: syncHeader,
     pendingInboxKey,
     onOpenInboxItem: (key: string) => {
       setPendingInboxKey(key);
@@ -1572,7 +1581,13 @@ export default function CareerScreen({
         />
         <BottomRightStack phoneOpen={phoneDrawerOpen}>
           {stepNote && (
-            <div key={stepNoteSeq} className={`step-note${/warning:/i.test(stepNote) ? " is-warn" : ""}`} role="status">
+            <div
+              key={stepNoteSeq}
+              className={`step-note${/warning:/i.test(stepNote) ? " is-warn" : ""}`}
+              role="status"
+              onMouseEnter={() => setStepNoteHovered(true)}
+              onMouseLeave={() => setStepNoteHovered(false)}
+            >
               <div style={{ display: "grid", gap: 8, flex: 1, minWidth: 0 }}>
                 <span>{stepNote}</span>
                 {stepKnock && (
@@ -1918,17 +1933,6 @@ export default function CareerScreen({
           onClose={() => setGoToOpen(false)}
         />
       )}
-      {prefs.undo && history.left && (
-        <div className="undo-toast" role="status">
-          <span>Left {placeName(history.left)}.</span>
-          <button className="secondary small" onClick={history.back}>
-            Undo
-          </button>
-          <button className="link small" aria-label="Dismiss" onClick={history.dismiss}>
-            ×
-          </button>
-        </div>
-      )}
       {studioOverlays}
       {goPending && <div className="go-pending">Go to… press a letter (? lists them)</div>}
       {npc && <NpcCardDialog key={`${npc.kind}:${"id" in npc ? npc.id : 0}`} who={npc} onClose={() => setNpc(null)} />}
@@ -1953,6 +1957,21 @@ export default function CareerScreen({
             trades
               ? (id) => {
                   setPlayer(null);
+                  setManage(id);
+                }
+              : undefined
+          }
+        />
+      )}
+      {scoutReportPlayer !== null && (
+        <ScoutReportDialog
+          key={scoutReportPlayer}
+          playerId={scoutReportPlayer}
+          onClose={() => setScoutReportPlayer(null)}
+          onTalks={
+            trades
+              ? (id) => {
+                  setScoutReportPlayer(null);
                   setManage(id);
                 }
               : undefined

@@ -11,6 +11,7 @@ import type {
   InboxCategory,
   InboxItem,
 } from "./types";
+import { extractScoutReportPlayerName } from "./inboxOptimistic";
 
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -1081,6 +1082,48 @@ function parseOppositionReportTemplate(item: InboxItem): EmailBlock[] | null {
   ];
 }
 
+/** 10. Player Scouting Report Ready ("Report: Triston Rowe"). */
+function parseScoutReportTemplate(item: InboxItem): EmailBlock[] | null {
+  const playerName = extractScoutReportPlayerName(item);
+  if (!playerName || !/^report:/i.test(item.subject.trim())) return null;
+
+  const verdictMatch = /\bverdict:\s*(sign|consider|monitor|avoid)\b/i.exec(item.body);
+  const verdict = verdictMatch ? verdictMatch[1].toUpperCase() : null;
+  const verdictTone: EmailTone =
+    verdict === "SIGN"
+      ? "positive"
+      : verdict === "CONSIDER"
+        ? "accent"
+        : verdict === "AVOID"
+          ? "danger"
+          : "neutral";
+
+  const clubMatch = /\(([^()]+)\)\s+is ready/i.exec(item.body);
+  const clubName = clubMatch ? clubMatch[1].trim() : null;
+
+  const kpis: { label: string; value: string; tone?: EmailTone }[] = [
+    { label: "Player", value: playerName, tone: "accent" },
+  ];
+  if (clubName) {
+    kpis.push({ label: "Club", value: clubName, tone: "neutral" });
+  }
+  if (verdict) {
+    kpis.push({ label: "Verdict", value: verdict, tone: verdictTone });
+  }
+  kpis.push({ label: "Filed By", value: item.from, tone: "neutral" });
+
+  return [
+    {
+      type: "hero",
+      kicker: "Scouting Report Ready",
+      title: playerName,
+      subtitle: humanizeDatesInText(item.body),
+      tone: verdictTone === "neutral" ? "accent" : verdictTone,
+    },
+    { type: "kpi_strip", items: kpis },
+  ];
+}
+
 // ---------------------------------------------------------------------------
 // Phase 2: Universal Smart Fallback Formatter (for all other ~200 emails)
 // ---------------------------------------------------------------------------
@@ -1178,6 +1221,7 @@ export function buildEmailDocument(item: InboxItem): EmailDocument {
     ["deal", parseDealTemplate],
     ["medical", parseMedicalTemplate],
     ["opposition", parseOppositionReportTemplate],
+    ["scout_report", parseScoutReportTemplate],
   ];
 
   for (const [templateId, fn] of matchers) {

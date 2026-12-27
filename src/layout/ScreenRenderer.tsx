@@ -106,6 +106,7 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
     onWatchSaved,
     onWatchLast,
     onReadKickfeed,
+    onHeaderSync,
     pendingInboxKey,
     onConsumeInboxKey,
   } = ctx;
@@ -132,13 +133,14 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
         <InboxPanel
           refresh={refresh}
           onChange={onChange}
+          onHeaderSync={onHeaderSync ?? onReadKickfeed}
           screens={screens}
           onOpen={(s) => onTab(s as Tab)}
           initialSelectedKey={pendingInboxKey}
           onConsumeInitialKey={onConsumeInboxKey}
         />
       )}
-      {screenKey === "news" && <NewsPanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} />}
+      {screenKey === "news" && <NewsPanel refresh={refresh} onChange={onHeaderSync ?? onReadKickfeed} onPlayer={onPlayer} />}
       {screenKey === "calendar" && <CalendarPanel refresh={refresh} onContinue={onContinue} busy={busy} />}
       {screenKey === "squad" && (
         <SquadPanel refresh={refresh} onPlayer={onPlayer} onManage={trades ? onManage : undefined} today={header.date} />

@@ -1003,6 +1003,7 @@ pub fn medical(world: &mut World, career: &mut Career, player: Id) -> Result<Str
     if p.club_id == Some(career.club_id) {
         return Err("He already plays for you.".into());
     }
+    let can_physical = super::report::physical_medical_allowed(career, p);
     let name = p.person.full_name();
     let medics = world.club_staff(career.club_id).any(|s| matches!(s.role.base(), crate::model::StaffRole::Physio) || s.attributes.medical >= 50);
     if !medics {
@@ -1012,10 +1013,15 @@ pub fn medical(world: &mut World, career: &mut Career, player: Id) -> Result<Str
         return Err("The medical team already checked him.".into());
     }
     let cost = money::MEDICAL()[tier(world, career)];
-    network::afford(career, cost, "A medical check")?;
+    let label = if can_physical { "A physical medical" } else { "An injury-record review" };
+    network::afford(career, cost, label)?;
     network::spend(world, career, "References and medicals", cost);
     career.scouting.checks.entry(player).or_default().medical = Some(career.date);
-    Ok(format!("The medical team went through {name}'s records. The result is under Medical in his report."))
+    if can_physical {
+        Ok(format!("The medical team completed a physical medical on {name}. The result is under Medical in his report."))
+    } else {
+        Ok(format!("The medical team reviewed {name}'s injury records and match workload. The assessment is under Medical in his report."))
+    }
 }
 
 // ------------------------------------------------------------ monthly

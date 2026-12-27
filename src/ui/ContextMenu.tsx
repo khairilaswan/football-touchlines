@@ -5,6 +5,7 @@ import type { Id } from "../types";
 import { useGameNav } from "./GameNav";
 import { openPage } from "../intl/NationLink";
 import { isFollowed, toggleFollow } from "./FollowStore";
+import { isActivelyScouting } from "./PlayerHighlightStore";
 
 type MenuEntry =
   | { kind: "item"; label: string; action: () => void; danger?: boolean }
@@ -109,22 +110,33 @@ export default function ContextMenu({
           if (nav.openApproach) {
             items.push({ kind: "item", label: "Make Transfer / Loan Offer", action: () => nav.openApproach?.(pid) });
           }
-          items.push({
-            kind: "item",
-            label: "Scout Player",
-            action: () => {
-              void api
-                .scoutPlayer(pid)
-                .then((due) =>
-                  onToast?.(
-                    due
-                      ? `Scout assigned to watch ${label} — report due ${niceDate(due, false)} (see Transfers → Scouting).`
-                      : `Scout assigned to watch ${label}.`,
-                  ),
-                )
-                .catch((err) => onToast?.(String(err)));
-            },
-          });
+          if (isActivelyScouting(pid)) {
+            items.push({
+              kind: "item",
+              label: "Scouting in Progress — View Scouting",
+              action: () => {
+                if (onNavigate) onNavigate("recruitment");
+                else onToast?.(`Scouts are already watching ${label}. See Transfers → Scouting.`);
+              },
+            });
+          } else {
+            items.push({
+              kind: "item",
+              label: "Scout Player",
+              action: () => {
+                void api
+                  .scoutPlayer(pid)
+                  .then((due) =>
+                    onToast?.(
+                      due
+                        ? `Scout assigned to watch ${label} — report due ${niceDate(due, false)} (see Transfers → Scouting).`
+                        : `Scout assigned to watch ${label}.`,
+                    ),
+                  )
+                  .catch((err) => onToast?.(String(err)));
+              },
+            });
+          }
           items.push({
             kind: "item",
             label: "Add / Remove Shortlist",

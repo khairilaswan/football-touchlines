@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { niceDate } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, niceDate } from "../api";
 import Tabs from "../ui/Tabs";
 import { inboxApi } from "./api";
 import EmailCardView from "./EmailCardView";
 import { executeInlineEmailAction } from "./inboxActions";
+import {
+  applyInboxChangeLocally,
+  isLightweightInboxChange,
+  matchesInboxItem,
+  type InboxFilter as Filter,
+} from "./inboxOptimistic";
 import type { EmailInlineAction, InboxCategory, InboxChange, InboxItem, InboxView } from "./types";
 import "./inbox.css";
-
-type Filter = "all" | "unread" | "decision" | "deadline" | "message" | "flagged" | "archived";
 
 const FILTERS: Filter[] = ["all", "unread", "decision", "deadline", "message", "flagged", "archived"];
 
@@ -47,24 +51,11 @@ const CAT_SHORT: Record<InboxCategory, string> = {
   other: "Club",
 };
 
-function matches(i: InboxItem, filter: Filter, category: InboxCategory | "", q: string, seen: ReadonlySet<string>) {
-  if (filter === "archived" ? !i.archived : i.archived) return false;
-  // Read on this visit: stays in Unread until you leave, so it does not vanish under the pointer.
-  if (filter === "unread" && i.read && !seen.has(i.key)) return false;
-  if (filter === "flagged" && !i.flagged) return false;
-  if ((filter === "decision" || filter === "deadline" || filter === "message") && i.kind !== filter) return false;
-  if (category && i.category !== category) return false;
-  if (q) {
-    const text = `${i.from} ${i.subject} ${i.body}`.toLowerCase();
-    if (!q.split(/\s+/).every((w) => text.includes(w))) return false;
-  }
-  return true;
-}
-
 /** Every message, decision and deadline in one place, with composable broadcast email templates. */
 export default function InboxPanel({
   refresh,
   onChange,
+  onHeaderSync,
   onOpen,
   screens,
   previewView,
@@ -75,6 +66,8 @@ export default function InboxPanel({
 }: {
   refresh: number;
   onChange: () => void;
+  /** Lightweight header-badge refresh for read/flag/archive changes without re-indexing the whole world. */
+  onHeaderSync?: () => void;
   /** Opens a career screen (a Tab key). */
   onOpen: (screen: string) => void;
   /** Screens this seat can open. */
@@ -96,12 +89,14 @@ export default function InboxPanel({
   const [category, setCategory] = useState<InboxCategory | "">("");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(initialSelectedKey ?? null);
-  /** Opened during this visit to the inbox. */
-  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+  /** Only the single message currently being read in the Unread tab stays pinned until you move on. */
+  const [pinnedUnreadKey, setPinnedUnreadKey] = useState<string | null>(null);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const changeSeqRef = useRef(0);
+  const headerSyncTimerRef = useRef<number | null>(null);
 
   const view = previewView ?? liveView;
 
@@ -116,9 +111,35 @@ export default function InboxPanel({
   useEffect(() => sessionStorage.setItem("fsw.inbox.filter", filter), [filter]);
   useEffect(() => sessionStorage.setItem("fsw.inbox.sort", sort), [sort]);
 
+  useEffect(() => {
+    return () => {
+      if (headerSyncTimerRef.current !== null) {
+        window.clearTimeout(headerSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleHeaderSync = useCallback(() => {
+    const sync = onHeaderSync ?? onChange;
+    if (headerSyncTimerRef.current !== null) {
+      window.clearTimeout(headerSyncTimerRef.current);
+    }
+    headerSyncTimerRef.current = window.setTimeout(() => {
+      headerSyncTimerRef.current = null;
+      sync();
+    }, 220);
+  }, [onHeaderSync, onChange]);
+
+  const changeFilter = useCallback((next: Filter) => {
+    setFilter(next);
+    // Switching tabs clears any read-pin so previously read messages never linger in Unread.
+    setPinnedUnreadKey(null);
+  }, []);
+
   const q = query.trim().toLowerCase();
   const shown = useMemo(() => {
-    const items = view?.items.filter((i) => matches(i, filter, category, q, seen)) ?? [];
+    const activePin = filter === "unread" ? pinnedUnreadKey : null;
+    const items = view?.items.filter((i) => matchesInboxItem(i, filter, category, q, activePin)) ?? [];
     if (sort === "priority") return items;
 
     const byDeadline = sort === "due_asc" || sort === "due_desc";
@@ -131,7 +152,7 @@ export default function InboxPanel({
       if (second === null) return -1;
       return (first < second ? -1 : 1) * direction;
     });
-  }, [view, filter, category, q, sort, seen]);
+  }, [view, filter, category, q, sort, pinnedUnreadKey]);
 
   const current = shown.find((i) => i.key === open) ?? null;
 
@@ -148,15 +169,15 @@ export default function InboxPanel({
     const target = view.items.find((i) => i.key === initialSelectedKey);
     if (!target) return;
     appliedInitialKey.current = initialSelectedKey;
-    if (!matches(target, filter, category, q, seen)) {
+    if (!matchesInboxItem(target, filter, category, q, null)) {
       setFilter(target.archived ? "archived" : "all");
       setCategory("");
       setQuery("");
     }
     setOpen(target.key);
-    setSeen((prev) => (prev.has(target.key) ? prev : new Set(prev).add(target.key)));
+    setPinnedUnreadKey(filter === "unread" && !target.read ? target.key : null);
     onConsumeInitialKey?.();
-  }, [initialSelectedKey, view, filter, category, q, seen, onConsumeInitialKey]);
+  }, [initialSelectedKey, view, filter, category, q, onConsumeInitialKey]);
 
   // Auto-open the first visible item on initial load when nothing is selected yet,
   // or clear if the open message disappears from the current filter.
@@ -181,14 +202,45 @@ export default function InboxPanel({
   async function change(c: InboxChange) {
     if (previewView && onPreviewChange) {
       onPreviewChange(c);
-      onChange();
+      if (isLightweightInboxChange(c)) {
+        scheduleHeaderSync();
+      } else {
+        onChange();
+      }
       return;
     }
+
+    const seq = ++changeSeqRef.current;
+    if (isLightweightInboxChange(c)) {
+      setLiveView((prev) => (prev ? applyInboxChangeLocally(prev, c) : prev));
+    }
+
     try {
-      setLiveView(await inboxApi.change(c));
-      onChange();
+      if (c.kind === "read" && c.read) {
+        // Fast O(n) backend mutation that does not rebuild decisions/deadlines/schedule.
+        await api.markRead(c.id);
+        scheduleHeaderSync();
+        return;
+      }
+      if (c.kind === "read_all") {
+        await api.markRead(null);
+        setPinnedUnreadKey(null);
+        scheduleHeaderSync();
+        return;
+      }
+      const updated = await inboxApi.change(c);
+      if (changeSeqRef.current === seq) {
+        setLiveView(updated);
+      }
+      if (isLightweightInboxChange(c)) {
+        scheduleHeaderSync();
+      } else {
+        onChange();
+      }
     } catch (e) {
       setError(String(e));
+      // Re-sync truth from backend if an optimistic update failed.
+      inboxApi.view().then(setLiveView).catch(() => {});
     }
   }
 
@@ -216,7 +268,9 @@ export default function InboxPanel({
 
   function select(i: InboxItem) {
     setOpen(i.key);
-    setSeen((s) => (s.has(i.key) ? s : new Set(s).add(i.key)));
+    // Only keep this exact message visible in Unread while the user is reading it;
+    // selecting any other message immediately lets the previous read message leave Unread.
+    setPinnedUnreadKey(filter === "unread" && !i.read ? i.key : null);
   }
 
   const readKey = useRef<string | null>(null);
@@ -345,7 +399,7 @@ export default function InboxPanel({
         </div>
       </header>
 
-      <Tabs small tabs={FILTERS.map((f) => [f, label[f], count(f), tips[f]])} value={filter} onChange={setFilter} />
+      <Tabs small tabs={FILTERS.map((f) => [f, label[f], count(f), tips[f]])} value={filter} onChange={changeFilter} />
 
       <div className="inbox-tools">
         <select aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value as InboxCategory | "")}>

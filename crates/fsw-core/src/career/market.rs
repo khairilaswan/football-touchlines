@@ -2866,7 +2866,7 @@ pub fn exercise_option(world: &mut World, career: &mut Career, player_id: Id) ->
 /// Starts a scout's targeted check on a player.
 pub fn scout(world: &World, career: &mut Career, player_id: Id) -> Result<Date, String> {
     if let Some(r) = career.market.scouting.iter().find(|r| r.player_id == player_id && r.ready > career.date) {
-        return Ok(r.ready);
+        return Err(format!("Scouts are already watching him — report due {}.", r.ready));
     }
     let (ready, _, _) = super::scouting::work::dispatch_targeted(world, career, player_id, false)?;
     Ok(ready)
@@ -2985,18 +2985,25 @@ pub fn daily(world: &mut World, career: &mut Career) {
     for id in cold {
         collapse(career, id, "Talks went cold.".into());
     }
-    // Finished scout reports (use <= today so skipped days never drop the inbox alert).
-    let ready: Vec<Id> = career
-        .market
-        .scouting
-        .iter()
-        .filter(|r| r.ready <= today && !career.scouting.opinions.iter().any(|o| o.player == r.player_id && o.date >= r.ready))
-        .map(|r| r.player_id)
-        .collect();
+    // Finished scout reports.
+    let ready: Vec<Id> = career.market.scouting.iter().filter(|r| r.ready == today).map(|r| r.player_id).collect();
     for id in ready {
         if let Some(p) = world.player(id) {
             let name = p.person.full_name();
-            career.message("Chief scout", &format!("Report: {name}"), format!("The report on {name} is ready. Open the player to see it."));
+            let club = p.club_id.and_then(|cid| world.club(cid)).map(|c| c.name.as_str()).unwrap_or("Free agent");
+            let verdict = career
+                .scouting
+                .opinions
+                .iter()
+                .rev()
+                .find(|o| o.player == id)
+                .map(|o| format!(" — Verdict: {}.", o.rec.label()))
+                .unwrap_or_else(|| ".".into());
+            career.message(
+                "Chief scout",
+                &format!("Report: {name}"),
+                format!("The scouting report on {name} ({club}) is ready{verdict} Use View Scout Report below to inspect it right away."),
+            );
         }
     }
     // Expiring contracts warning for the player's own squad.

@@ -891,7 +891,10 @@ input.search { min-width: 200px; }
 .cat-match, .cat-competition { color: var(--accent); }
 .cat-injury, .cat-discipline { color: var(--negative); }
 .cat-transfer, .cat-manager { color: var(--bar-high); }
-.inbox.news .messages li.imp-5 strong, .inbox.news .messages li.imp-4 strong { font-size: 15px; }
+.inbox.news .messages li .news-headline { display: block; line-height: 1.35; }
+.inbox.news .messages li.unread .news-headline { font-weight: 700; color: var(--text); }
+.inbox.news .messages li:not(.unread) .news-headline { font-weight: 400; color: color-mix(in srgb, var(--text) 72%, var(--muted)); }
+.inbox.news .messages li.imp-5 .news-headline, .inbox.news .messages li.imp-4 .news-headline { font-size: 15px; }
 .inbox.news .messages { max-height: 70vh; overflow-y: auto; }
 .rumour-box { border: 1px solid var(--border); border-left: 4px solid var(--bar-low); border-radius: 8px; padding: 10px 12px; margin: 10px 0; background: var(--surface-2); }
 .rumour-box.confirmed { border-left-color: var(--accent); }
