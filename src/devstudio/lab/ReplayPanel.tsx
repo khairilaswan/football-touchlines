@@ -4,12 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_OVERLAYS, type Overlays } from "./LabPitch";
 import LabStage from "./LabStage";
 import { labApi } from "./labApi";
-import { buildLabLiveMatchFromReplay, defaultLabScene, type LabSceneSettings, sceneRebuildKey } from "./labScene";
+import { buildLabLiveMatchFromReplay, clubVenueFromVisuals, defaultLabScene, type LabSceneSettings, sceneRebuildKey } from "./labScene";
 import type { LabView, Mark, ReplayView } from "./labTypes";
 import SceneBar from "./SceneBar";
 import { eventText, PlayerTable } from "./WatchPanel";
 
 const SPEEDS = [0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32];
+const UI_THROTTLE_MS = 100;
 
 export default function ReplayPanel({
   seed,
@@ -46,6 +47,7 @@ export default function ReplayPanel({
   const [overlays, setOverlays] = useState<Overlays>(DEFAULT_OVERLAYS);
   const [highlight, setHighlight] = useState<number | null>(null);
   const pos = useRef(0);
+  const stageDrawRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -75,12 +77,18 @@ export default function ReplayPanel({
     if (!playing || !replay) return;
     let raf = 0;
     let last = performance.now();
+    let lastUi = 0;
     const tick = (t: number) => {
       const dt = Math.min(0.1, (t - last) / 1000);
       last = t;
       pos.current = Math.min(total - 1, pos.current + dt * replay.fps * speed);
-      setFrame(Math.floor(pos.current));
-      if (pos.current >= total - 1) {
+      stageDrawRef.current?.();
+      const atEnd = pos.current >= total - 1;
+      if (atEnd || t - lastUi >= UI_THROTTLE_MS) {
+        lastUi = t;
+        setFrame(Math.floor(pos.current));
+      }
+      if (atEnd) {
         setPlaying(false);
         return;
       }
@@ -129,6 +137,7 @@ export default function ReplayPanel({
     const f = Math.max(0, m.frame - 30);
     pos.current = f;
     setFrame(f);
+    stageDrawRef.current?.();
     setPlaying(true);
     const k = m.player != null ? slots.indexOf(m.player) : -1;
     setHighlight(k >= 0 ? k : null);
@@ -138,10 +147,15 @@ export default function ReplayPanel({
     setPlaying(false);
     pos.current = nextFrame;
     setFrame(nextFrame);
+    stageDrawRef.current?.();
   }, []);
 
+  const clubVenue = useMemo(
+    () => clubVenueFromVisuals(view?.stadium ?? lab?.stadium, view?.visuals ?? lab?.visuals),
+    [view?.stadium, view?.visuals, lab?.stadium, lab?.visuals],
+  );
   const effectiveWeather = scene.weatherOverride === "match" ? (lab?.setup.conditions.weather ?? "clear") : scene.weatherOverride;
-  const sceneKey = replay ? sceneRebuildKey(scene, effectiveWeather, replay.pitch_length, replay.pitch_width) : "";
+  const sceneKey = replay ? sceneRebuildKey(scene, effectiveWeather, replay.pitch_length, replay.pitch_width, clubVenue) : "";
 
   const liveMatch = useMemo(() => {
     if (!view || !replay) return null;
@@ -154,13 +168,13 @@ export default function ReplayPanel({
     return {
       data: replay.frames,
       offset: 0,
-      frame,
+      frame: Math.floor(pos.current),
       maxFrame: Math.max(0, total - 1),
       periods: replay.periods.length ? replay.periods : [{ frame: 0, start_minute: 0, length_minutes: 45 }],
       events: view.events,
       track: replay,
     };
-  }, [view, replay, frame, total]);
+  }, [view, replay, total]);
 
   const stageWidth = expanded ? Math.max(360, width - 24) : Math.min(Math.max(360, width - 280), 900);
 
@@ -186,7 +200,7 @@ export default function ReplayPanel({
       {view && !replay && <p className="muted">This match has no positions to show (it was a quick result).</p>}
       {view && replay && liveMatch && (
         <>
-          <SceneBar scene={scene} onChange={onScene} compact today={today} />
+          <SceneBar scene={scene} onChange={onScene} compact today={today} clubVenue={clubVenue} />
           <div className={`lab-stage${expanded ? " expanded" : ""}`}>
             <div>
               <div className="lab-runbar wrap">
@@ -206,6 +220,8 @@ export default function ReplayPanel({
               <LabStage
                 liveMatch={liveMatch}
                 trackSource={trackSource}
+                frameRef={pos}
+                externalDrawRef={stageDrawRef}
                 frame2D={current}
                 trail2D={trail}
                 pitch={[replay.pitch_length, replay.pitch_width]}
@@ -230,11 +246,7 @@ export default function ReplayPanel({
                 min={0}
                 max={Math.max(1, total - 1)}
                 value={frame}
-                onChange={(e) => {
-                  setPlaying(false);
-                  pos.current = Number(e.target.value);
-                  setFrame(Number(e.target.value));
-                }}
+                onChange={(e) => handleStepFrame(Number(e.target.value))}
               />
               <div className="lab-row wrap">
                 {(Object.keys(overlays) as (keyof Overlays)[]).map((k) => (
@@ -264,6 +276,7 @@ export default function ReplayPanel({
                       const f = Math.max(0, e.frame - 50);
                       pos.current = f;
                       setFrame(f);
+                      stageDrawRef.current?.();
                       setPlaying(true);
                     }}
                   >

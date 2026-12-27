@@ -2,12 +2,14 @@
 // using the exact SceneBar, LabStage (2D + all 22 3D cameras), overlays, and frame stepping
 // over a deterministic synthetic Chelsea vs Arsenal match track.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MatchEvent, PeriodMark } from "../../types";
+import type { MatchEvent, MatchVisuals, PeriodMark } from "../../types";
 import "../devstudio.css";
 import { DEFAULT_OVERLAYS, type Overlays } from "./LabPitch";
 import LabStage from "./LabStage";
 import {
   buildLabLiveMatch,
+  buildProceduralBowl,
+  clubVenueFromVisuals,
   defaultLabScene,
   type LabSceneSettings,
   loadLabScene,
@@ -18,6 +20,8 @@ import type { SlotPlayer } from "./labTypes";
 import SceneBar from "./SceneBar";
 import { SPEEDS } from "./WatchPanel";
 import "./lab.css";
+
+const UI_THROTTLE_MS = 100;
 
 const L = 105;
 const W = 68;
@@ -93,19 +97,35 @@ const KITS: [[string, string], [string, string]] = [
 ];
 const PERIODS: PeriodMark[] = [{ frame: 0, start_minute: 0, length_minutes: 45 }];
 const EVENTS: MatchEvent[] = [{ frame: 0, team: 0, minute: 0, stoppage: 0, kind: { type: "kickoff" } }];
+const PREVIEW_STADIUM = "Stamford Bridge";
+const PREVIEW_VISUALS: MatchVisuals = {
+  capacity: 40341,
+  covered_pct: 95,
+  surface: "hybrid",
+  kickoff: 15 * 60,
+  bowl: { design: buildProceduralBowl(40341, 95, "contemporary"), closed: [false, false, false, false] },
+  supporter_nations: ["ENG", "ENG"],
+  looks: {},
+  brands: [
+    { code: "CHE", primary: "#034694", secondary: "#ffffff" },
+    { code: "ARS", primary: "#ef0107", secondary: "#ffffff" },
+  ],
+};
+const PREVIEW_CLUB_VENUE = clubVenueFromVisuals(PREVIEW_STADIUM, PREVIEW_VISUALS);
 
 export default function MatchLabPreview() {
   const trackData = useMemo(() => buildSyntheticTrack(), []);
   const [scene, setScene] = useState<LabSceneSettings>(() => loadLabScene("2026-10-18"));
-  const [speed, setSpeed] = useState<number | "fastest">(1);
+  const [speed, setSpeed] = useState<number | "fastest">(2);
   const [playing, setPlaying] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [shown, setShown] = useState(40);
+  const [shown, setShown] = useState(20);
   const [overlays, setOverlays] = useState<Overlays>(DEFAULT_OVERLAYS);
   const [highlight, setHighlight] = useState<number | null>(null);
   const [width, setWidth] = useState(1180);
   const rootRef = useRef<HTMLDivElement>(null);
-  const posRef = useRef(40);
+  const posRef = useRef(20);
+  const stageDrawRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const el = rootRef.current;
@@ -123,27 +143,26 @@ export default function MatchLabPreview() {
   useEffect(() => {
     if (!playing) return;
     let id = 0;
-    let timer = 0;
     let last = performance.now();
+    let lastUi = 0;
     const tick = (now: number) => {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       const mult = speed === "fastest" ? 12 : speed;
       posRef.current = (posRef.current + dt * FPS * mult) % (TOTAL_FRAMES - 1);
-      setShown(Math.floor(posRef.current));
-      timer = window.setTimeout(() => {
-        id = requestAnimationFrame(tick);
-      }, 80);
+      stageDrawRef.current?.();
+      if (now - lastUi >= UI_THROTTLE_MS) {
+        lastUi = now;
+        setShown(Math.floor(posRef.current));
+      }
+      id = requestAnimationFrame(tick);
     };
     id = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(id);
-      window.clearTimeout(timer);
-    };
+    return () => cancelAnimationFrame(id);
   }, [playing, speed]);
 
   const effectiveWeather = scene.weatherOverride === "match" ? "clear" : scene.weatherOverride;
-  const sceneKey = sceneRebuildKey(scene, effectiveWeather, L, W);
+  const sceneKey = sceneRebuildKey(scene, effectiveWeather, L, W, PREVIEW_CLUB_VENUE);
 
   const liveMatch = useMemo(
     () =>
@@ -158,6 +177,8 @@ export default function MatchLabPreview() {
         roster: ROSTER,
         conditions: { weather: "clear", pitch: 85, temperature: 14, home_advantage: true },
         scene,
+        baseStadium: PREVIEW_STADIUM,
+        baseVisuals: PREVIEW_VISUALS,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sceneKey],
@@ -181,18 +202,19 @@ export default function MatchLabPreview() {
     () => ({
       data: trackData,
       offset: 0,
-      frame: shown,
+      frame: Math.floor(posRef.current),
       maxFrame: TOTAL_FRAMES - 1,
       periods: PERIODS,
       events: EVENTS,
     }),
-    [trackData, shown],
+    [trackData],
   );
 
   const handleStepFrame = useCallback((next: number) => {
     setPlaying(false);
     posRef.current = next;
     setShown(next);
+    stageDrawRef.current?.();
   }, []);
 
   const stageWidth = expanded ? Math.max(480, width) : Math.min(Math.max(480, width - 300), 980);
@@ -238,7 +260,7 @@ export default function MatchLabPreview() {
             </div>
           </div>
 
-          <SceneBar scene={scene} onChange={onScene} compact today="2026-10-18" />
+          <SceneBar scene={scene} onChange={onScene} compact today="2026-10-18" clubVenue={PREVIEW_CLUB_VENUE} />
 
           <div className={`lab-stage${expanded ? " expanded" : ""}`}>
             <div>
@@ -257,6 +279,8 @@ export default function MatchLabPreview() {
               <LabStage
                 liveMatch={liveMatch}
                 trackSource={trackSource}
+                frameRef={posRef}
+                externalDrawRef={stageDrawRef}
                 frame2D={frame2D}
                 trail2D={trail2D}
                 pitch={[L, W]}

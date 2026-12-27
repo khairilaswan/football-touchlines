@@ -2,7 +2,7 @@
 // Reuses the live match engine's `useMatchView` (2D + all 22 3D cameras + quality presets)
 // while preserving Match Lab's tactical overlays, frame stepping, player locking,
 // screenshot export, and automatic 2D fallback during high-speed fast-forward.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sampleMatch, stageMatch, tacticalFrame } from "../../screens/career/live/matchFrame";
 import { useMatchView } from "../../screens/career/live/MatchView";
 import { createOfficialsState, fitPitch } from "../../screens/career/live/pitchDraw";
@@ -12,9 +12,9 @@ import { formatKickoffTime, type LabSceneSettings, shouldAutoFallbackTo2D, stepF
 
 export interface TrackSource {
   data: ArrayLike<number>;
-  /** Frame index corresponding to element 0 in `data`. */
+  /** Frame index corresponding to element 0 in `data` (always 0 for monotonic LabTrackStream / replays). */
   offset: number;
-  /** Current frame index in global match coordinates. */
+  /** Current frame index in global match coordinates (fallback when `frameRef` is not passed). */
   frame: number;
   /** Highest available global frame index. */
   maxFrame: number;
@@ -26,6 +26,8 @@ export interface TrackSource {
 export default function LabStage({
   liveMatch,
   trackSource,
+  frameRef,
+  externalDrawRef,
   frame2D,
   trail2D,
   pitch,
@@ -46,6 +48,10 @@ export default function LabStage({
 }: {
   liveMatch: LiveStart;
   trackSource: TrackSource | null;
+  /** Live floating-point global frame updated every rAF so 3D draws smoothly at 60 fps without React commits. */
+  frameRef?: MutableRefObject<number>;
+  /** Optional ref populated with LabStage's direct 3D draw trigger for the parent's rAF playback loop. */
+  externalDrawRef?: MutableRefObject<(() => void) | null>;
   frame2D: number[] | null;
   trail2D?: number[][];
   pitch: [number, number];
@@ -173,74 +179,112 @@ export default function LabStage({
 
   const activeTrack = trackSource ?? previewTrack;
 
+  // Keep latest render parameters in a ref so rAF callers draw at 60 fps without stale closures or React re-renders.
+  const drawStateRef = useRef({
+    show3D,
+    stadium,
+    liveMatch,
+    trackSource,
+    activeTrack,
+    frameRef,
+    overlays,
+    lockedPlayerId,
+    lockedPlayerName,
+    stageWidth,
+    stageH,
+  });
+  drawStateRef.current = {
+    show3D,
+    stadium,
+    liveMatch,
+    trackSource,
+    activeTrack,
+    frameRef,
+    overlays,
+    lockedPlayerId,
+    lockedPlayerName,
+    stageWidth,
+    stageH,
+  };
+
+  const drawNow = useCallback(() => {
+    const s = drawStateRef.current;
+    if (!s.show3D || !s.stadium) return;
+    const hud = hudCanvasRef.current;
+    const box = viewport3DRef.current ?? stageWrapRef.current;
+    if (!hud || !box) return;
+    const ctx = hud.getContext("2d");
+    if (!ctx) return;
+
+    const w = Math.max(320, Math.round(box.clientWidth || s.stageWidth));
+    const h = Math.max(240, Math.round(box.clientHeight || s.stageH));
+    const tr = s.activeTrack;
+    const globalFrame = s.trackSource && s.frameRef ? s.frameRef.current : tr.frame;
+    const localFrame = Math.max(0, globalFrame - tr.offset);
+    const periods =
+      tr.offset === 0
+        ? tr.periods.length
+          ? tr.periods
+          : [{ frame: 0, start_minute: 0, length_minutes: 45 }]
+        : tr.periods.length
+          ? tr.periods.map((p) => ({ ...p, frame: Math.max(0, p.frame - tr.offset) }))
+          : [{ frame: 0, start_minute: 0, length_minutes: 45 }];
+    const events =
+      tr.offset === 0
+        ? tr.events
+        : tr.events.filter((e) => e.frame >= tr.offset - 120).map((e) => ({ ...e, frame: e.frame - tr.offset }));
+
+    const sample = sampleMatch(s.liveMatch, tr.data, periods, events, localFrame, tr.track);
+    if (!sample) return;
+
+    const actors = stageMatch(sample, events, [], officialsRef.current);
+    const blockView = s.overlays.block ? "both" : s.overlays.lines ? "lines" : "off";
+    const colours = [s.liveMatch.home.kit_primary, s.liveMatch.away.kit_primary];
+    const tactics = blockView === "off" ? undefined : tacticalFrame(sample, blockView, 0, colours);
+
+    const hits = s.stadium.draw(ctx, sample, actors, events, {
+      width: w,
+      height: h,
+      names: s.overlays.names ? "all" : "auto",
+      side: 0,
+      tactics,
+      blockLabels: s.overlays.lines || s.overlays.block,
+      trails: s.overlays.trails,
+      focus:
+        s.lockedPlayerId != null
+          ? {
+              fixture_id: 0,
+              minute: 0,
+              second: 0,
+              category: "standout_play",
+              verdict_tag: "focus",
+              actor_id: s.lockedPlayerId,
+              actor_name: s.lockedPlayerName ?? "",
+              target_id: null,
+              title: s.lockedPlayerName ?? "",
+              detail: "",
+              starter_question: "",
+              severity: 0,
+              can_mediate: false,
+            }
+          : null,
+    });
+    lastHitsRef.current = hits;
+  }, []);
+
+  drawRef.current = drawNow;
   useEffect(() => {
-    const draw = () => {
-      if (!show3D || !stadium) return;
-      const hud = hudCanvasRef.current;
-      const box = viewport3DRef.current ?? stageWrapRef.current;
-      if (!hud || !box) return;
-      const ctx = hud.getContext("2d");
-      if (!ctx) return;
-
-      const w = Math.max(320, Math.round(box.clientWidth || stageWidth));
-      const h = Math.max(240, Math.round(box.clientHeight || stageH));
-      const localFrame = Math.max(0, activeTrack.frame - activeTrack.offset);
-      const shiftedPeriods = activeTrack.periods.map((p) => ({
-        ...p,
-        frame: Math.max(0, p.frame - activeTrack.offset),
-      }));
-      const shiftedEvents = activeTrack.events
-        .filter((e) => e.frame >= activeTrack.offset - 120)
-        .map((e) => ({ ...e, frame: e.frame - activeTrack.offset }));
-
-      const sample = sampleMatch(
-        liveMatch,
-        activeTrack.data,
-        shiftedPeriods.length ? shiftedPeriods : [{ frame: 0, start_minute: 0, length_minutes: 45 }],
-        shiftedEvents,
-        localFrame,
-        activeTrack.track,
-      );
-      if (!sample) return;
-
-      const actors = stageMatch(sample, shiftedEvents, [], officialsRef.current);
-      const blockView = overlays.block ? "both" : overlays.lines ? "lines" : "off";
-      const colours = [liveMatch.home.kit_primary, liveMatch.away.kit_primary];
-      const tactics = blockView === "off" ? undefined : tacticalFrame(sample, blockView, 0, colours);
-
-      const hits = stadium.draw(ctx, sample, actors, shiftedEvents, {
-        width: w,
-        height: h,
-        names: overlays.names ? "all" : "auto",
-        side: 0,
-        tactics,
-        blockLabels: overlays.lines || overlays.block,
-        trails: overlays.trails,
-        focus:
-          lockedPlayerId != null
-            ? {
-                fixture_id: 0,
-                minute: 0,
-                second: 0,
-                category: "standout_play",
-                verdict_tag: "focus",
-                actor_id: lockedPlayerId,
-                actor_name: lockedPlayerName ?? "",
-                target_id: null,
-                title: lockedPlayerName ?? "",
-                detail: "",
-                starter_question: "",
-                severity: 0,
-                can_mediate: false,
-              }
-            : null,
-      });
-      lastHitsRef.current = hits;
+    if (!externalDrawRef) return;
+    externalDrawRef.current = drawNow;
+    return () => {
+      if (externalDrawRef.current === drawNow) externalDrawRef.current = null;
     };
+  }, [externalDrawRef, drawNow]);
 
-    drawRef.current = draw;
-    draw();
+  useEffect(() => {
+    drawNow();
   }, [
+    drawNow,
     show3D,
     stadium,
     liveMatch,
@@ -288,12 +332,13 @@ export default function LabStage({
       const el = document.activeElement as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
       e.preventDefault();
+      const cur = Math.round(frameRef?.current ?? trackSource.frame);
       const delta = (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 10 : 1);
-      onStepFrame(stepFrame(trackSource.frame, delta, trackSource.maxFrame));
+      onStepFrame(stepFrame(cur, delta, trackSource.maxFrame));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onStepFrame, trackSource, mode]);
+  }, [onStepFrame, trackSource, frameRef, mode]);
 
   const handle3DClick = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -320,7 +365,8 @@ export default function LabStage({
 
   const handleScreenshot = useCallback(() => {
     const out = document.createElement("canvas");
-    const filename = `match-lab-${seedLabel ?? "preview"}-f${trackSource?.frame ?? 0}-${mode}-${formatKickoffTime(scene.kickoff).replace(":", "")}.png`;
+    const curFrame = Math.round(frameRef?.current ?? trackSource?.frame ?? 0);
+    const filename = `match-lab-${seedLabel ?? "preview"}-f${curFrame}-${mode}-${formatKickoffTime(scene.kickoff).replace(":", "")}.png`;
     if (show3D && stadiumCanvas && hudCanvasRef.current) {
       drawRef.current();
       out.width = stadiumCanvas.width || stageWidth;
@@ -346,7 +392,7 @@ export default function LabStage({
     a.href = out.toDataURL("image/png");
     a.download = filename;
     a.click();
-  }, [show3D, stadiumCanvas, stageWidth, stageH, seedLabel, trackSource?.frame, mode, scene.kickoff]);
+  }, [show3D, stadiumCanvas, stageWidth, stageH, seedLabel, frameRef, trackSource?.frame, mode, scene.kickoff]);
 
   return (
     <div className="lab-stage-viewer" data-view-mode={mode} data-3d-active={show3D ? "1" : "0"}>
@@ -366,7 +412,7 @@ export default function LabStage({
                 type="button"
                 className="secondary small"
                 title="Back 10 frames (Shift + Left)"
-                onClick={() => onStepFrame(stepFrame(trackSource.frame, -10, trackSource.maxFrame))}
+                onClick={() => onStepFrame(stepFrame(Math.round(frameRef?.current ?? trackSource.frame), -10, trackSource.maxFrame))}
               >
                 −10f
               </button>
@@ -374,7 +420,7 @@ export default function LabStage({
                 type="button"
                 className="secondary small"
                 title="Back 1 frame (Left arrow)"
-                onClick={() => onStepFrame(stepFrame(trackSource.frame, -1, trackSource.maxFrame))}
+                onClick={() => onStepFrame(stepFrame(Math.round(frameRef?.current ?? trackSource.frame), -1, trackSource.maxFrame))}
               >
                 −1f
               </button>
@@ -382,7 +428,7 @@ export default function LabStage({
                 type="button"
                 className="secondary small"
                 title="Forward 1 frame (Right arrow)"
-                onClick={() => onStepFrame(stepFrame(trackSource.frame, 1, trackSource.maxFrame))}
+                onClick={() => onStepFrame(stepFrame(Math.round(frameRef?.current ?? trackSource.frame), 1, trackSource.maxFrame))}
               >
                 +1f
               </button>
@@ -390,7 +436,7 @@ export default function LabStage({
                 type="button"
                 className="secondary small"
                 title="Forward 10 frames (Shift + Right)"
-                onClick={() => onStepFrame(stepFrame(trackSource.frame, 10, trackSource.maxFrame))}
+                onClick={() => onStepFrame(stepFrame(Math.round(frameRef?.current ?? trackSource.frame), 10, trackSource.maxFrame))}
               >
                 +10f
               </button>

@@ -10,14 +10,18 @@ import { labApi } from "./labApi";
 import {
   buildLabLiveMatch,
   buildLabLiveMatchFromWatch,
-  buildTrackWindow,
+  clubVenueFromVisuals,
   defaultLabScene,
   type LabSceneSettings,
+  LabTrackStream,
   sceneRebuildKey,
 } from "./labScene";
 import PlanDialog, { instructionCount, roleWords } from "./PlanDialog";
 import SceneBar from "./SceneBar";
 import type { Final, LabCatalogue, LabView, Mark, MatchEvent, PeriodMark, Step, Values, WatchStart } from "./labTypes";
+
+const UI_THROTTLE_MS = 100;
+const MEASURE_INTERVAL_MS = 900;
 
 export const SPEEDS: (number | "fastest")[] = [0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, "fastest"];
 
@@ -99,27 +103,27 @@ export default function WatchPanel({
   const [paused, setPaused] = useState<Mark | null>(null);
   const [final, setFinal] = useState<Final | null>(null);
   const [highlight, setHighlight] = useState<number | null>(null);
-  // Frames received so far, by frame number (thinned at high speeds).
-  const buffer = useRef<Map<number, number[]>>(new Map());
-  const order = useRef<number[]>([]);
+  const [streamTick, setStreamTick] = useState(0);
+  // Contiguous append-only track buffer indexed from global frame 0 (monotonic viewFrame + dense MatchTrack channels).
+  const streamRef = useRef<LabTrackStream | null>(null);
+  const stageDrawRef = useRef<(() => void) | null>(null);
   const pos = useRef(0);
   const fetching = useRef(false);
   const finished = useRef(false);
+  const lastMeasureMs = useRef(0);
   const playingRef = useRef(false);
   playingRef.current = playing;
   const speedRef = useRef(speed);
   speedRef.current = speed;
+  const hasPauseRulesRef = useRef(false);
+  hasPauseRulesRef.current = lab.rules.pause_on.length > 0 || lab.rules.metric_rules.length > 0;
 
   const name = useCallback((id: number) => start?.players.find((p) => p.id === id)?.short ?? `#${id}`, [start]);
 
   const take = useCallback(
-    (s: Step, fl: number) => {
-      for (let i = 0; i < s.frame_numbers.length; i++) {
-        const n = s.frame_numbers[i];
-        if (!buffer.current.has(n)) {
-          buffer.current.set(n, s.frames.slice(i * fl, (i + 1) * fl));
-          order.current.push(n);
-        }
+    (s: Step) => {
+      if (streamRef.current?.pushStep(s)) {
+        setStreamTick((t) => t + 1);
       }
       if (s.events.length) setEvents((e) => [...e, ...s.events]);
       if (s.marks.length) setMarks((m) => [...m, ...s.marks]);
@@ -142,6 +146,7 @@ export default function WatchPanel({
         const f = Math.max(0, s.paused.frame - 30);
         pos.current = f;
         setShown(f);
+        stageDrawRef.current?.();
       }
       if (s.finished) finished.current = true;
     },
@@ -153,10 +158,10 @@ export default function WatchPanel({
     try {
       const seed = seedText.trim() ? Number(seedText) : null;
       const st = await labApi.liveStart(Number.isFinite(seed as number) ? seed : null);
-      buffer.current = new Map();
-      order.current = [];
+      streamRef.current = new LabTrackStream(st.frame_len);
       pos.current = 0;
       finished.current = false;
+      lastMeasureMs.current = performance.now();
       setMarks([]);
       setEvents([]);
       setPeriods([{ frame: 0, start_minute: 0, length_minutes: 45 }]);
@@ -165,7 +170,7 @@ export default function WatchPanel({
       setFinal(null);
       setStart(st);
       setSeedText(String(st.seed));
-      take(st.first, st.frame_len);
+      take(st.first);
       setShown(0);
       setPlaying(true);
     } catch (e) {
@@ -180,15 +185,18 @@ export default function WatchPanel({
       const sp = speedRef.current;
       if (sp === "fastest") {
         const s = await labApi.liveStep(300, "none", true);
-        take(s, start.frame_len);
+        take(s);
         if (s.snapshot) {
           pos.current = s.snapshot.frame;
         }
       } else {
-        const seconds = Math.min(600, Math.max(1, sp * 1.5));
+        const seconds = Math.min(600, Math.max(2, sp * 2.5));
         const frames = sp <= 32 ? "all" : (`thin:${Math.ceil(sp / 6)}` as const);
-        const s = await labApi.liveStep(seconds, frames, true);
-        take(s, start.frame_len);
+        const now = performance.now();
+        const wantMeasure = hasPauseRulesRef.current || now - lastMeasureMs.current >= MEASURE_INTERVAL_MS;
+        if (wantMeasure) lastMeasureMs.current = now;
+        const s = await labApi.liveStep(seconds, frames, wantMeasure);
+        take(s);
       }
     } catch (e) {
       onError(String(e));
@@ -198,27 +206,43 @@ export default function WatchPanel({
     }
   }, [start, take, onError]);
 
-  // The playback loop.
+  // Smooth 60 fps playback loop: advances fractional frame + draws 3D directly without React commits;
+  // React UI state (scoreline, scrubber, 2D fallback) updates gently every 100 ms.
   useEffect(() => {
     if (!playing || !start) return;
     let raf = 0;
     let prev = performance.now();
+    let lastUi = 0;
     const tick = (now: number) => {
-      const dt = Math.min(0.25, (now - prev) / 1000);
+      const dt = Math.min(0.1, (now - prev) / 1000);
       prev = now;
       const sp = speedRef.current;
-      const lastFrame = order.current.length ? order.current[order.current.length - 1] : 0;
+      const lastFrame = streamRef.current?.maxFrame ?? 0;
       if (sp === "fastest") {
         fetchMore();
-        setShown(lastFrame);
+        if (now - lastUi >= UI_THROTTLE_MS) {
+          lastUi = now;
+          setShown(lastFrame);
+        }
       } else {
         const want = pos.current + start.fps * sp * dt;
         pos.current = Math.min(want, lastFrame);
-        if (lastFrame - pos.current < start.fps * sp * 1.5) fetchMore();
-        setShown(Math.floor(pos.current));
-        if (finished.current && pos.current >= lastFrame) setPlaying(false);
+        if (lastFrame - pos.current < start.fps * sp * 2.5) fetchMore();
+        stageDrawRef.current?.();
+        const atEnd = finished.current && pos.current >= lastFrame;
+        if (atEnd || now - lastUi >= UI_THROTTLE_MS) {
+          lastUi = now;
+          setShown(Math.floor(pos.current));
+        }
+        if (atEnd) {
+          setPlaying(false);
+          return;
+        }
       }
-      if (finished.current && sp === "fastest") setPlaying(false);
+      if (finished.current && sp === "fastest") {
+        setPlaying(false);
+        return;
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -240,32 +264,12 @@ export default function WatchPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [start]);
 
-  // The frame on show: the nearest received one at or before the position.
-  const frame = useMemo(() => {
-    if (!order.current.length) return null;
-    const o = order.current;
-    let lo = 0,
-      hi = o.length - 1,
-      best = o[0];
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (o[mid] <= shown) {
-        best = o[mid];
-        lo = mid + 1;
-      } else hi = mid - 1;
-    }
-    return buffer.current.get(best) ?? null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, last]);
-  const trail = useMemo(() => {
-    if (!overlays.trails || !order.current.length) return undefined;
-    const out: number[][] = [];
-    for (let k = shown - 30; k <= shown; k += 2) {
-      const f = buffer.current.get(k);
-      if (f) out.push(f);
-    }
-    return out;
-  }, [overlays.trails, shown]);
+  // 2D pitch snapshot & trails from the contiguous LabTrackStream.
+  const frame = useMemo(() => streamRef.current?.frameAt(shown) ?? null, [shown, streamTick]);
+  const trail = useMemo(
+    () => (overlays.trails ? streamRef.current?.trailAt(shown, 30, 2) : undefined),
+    [overlays.trails, shown, streamTick],
+  );
 
   const numbers = useMemo(() => {
     if (!start || !last) return undefined;
@@ -300,15 +304,18 @@ export default function WatchPanel({
   };
 
   const snap = last?.snapshot;
-  const jump = (m: Mark) => {
+  const seekTo = useCallback((f: number) => {
     setPlaying(false);
-    const f = Math.max(0, m.frame - 30);
     pos.current = f;
     setShown(f);
+    stageDrawRef.current?.();
+  }, []);
+  const jump = (m: Mark) => {
+    seekTo(Math.max(0, m.frame - 30));
     const p = m.player != null ? snap?.players.find((x) => x.id === m.player) : undefined;
     setHighlight(p && p.slot !== null ? p.team * 11 + p.slot : null);
   };
-  const lastFrame = order.current.length ? order.current[order.current.length - 1] : 0;
+  const lastFrame = streamRef.current?.maxFrame ?? 0;
   const minuteAt = (f: number) => (start ? Math.floor(f / start.fps / 60) : 0);
   const kits = start?.kits ?? [
     [lab.sides[0]?.kit[0] ?? "#c33", lab.sides[0]?.kit[1] ?? "#fff"],
@@ -316,8 +323,12 @@ export default function WatchPanel({
   ];
   const matchNames: [string, string] = start?.names ?? [lab.sides[0]?.name ?? "Home", lab.sides[1]?.name ?? "Away"];
   const activePitch: [number, number] = start?.pitch ?? [lab.setup.conditions.pitch_length, lab.setup.conditions.pitch_width];
+  const clubVenue = useMemo(
+    () => clubVenueFromVisuals(start?.stadium ?? lab.stadium, start?.visuals ?? lab.visuals),
+    [start?.stadium, start?.visuals, lab.stadium, lab.visuals],
+  );
   const effectiveWeather = scene.weatherOverride === "match" ? lab.setup.conditions.weather : scene.weatherOverride;
-  const sceneKey = sceneRebuildKey(scene, effectiveWeather, activePitch[0], activePitch[1]);
+  const sceneKey = sceneRebuildKey(scene, effectiveWeather, activePitch[0], activePitch[1], clubVenue);
   const stageWidth = expanded ? Math.max(360, width) : Math.min(Math.max(360, width - 300), 980);
 
   const liveMatch = useMemo(() => {
@@ -353,30 +364,27 @@ export default function WatchPanel({
       conditions: lab.setup.conditions,
       scene,
       lab,
+      baseStadium: lab.stadium,
+      baseVisuals: lab.visuals,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [start, sceneKey, matchNames[0], matchNames[1], kits[0][0], kits[1][0]]);
 
+  // Contiguous global track (offset === 0) so viewFrame advances monotonically from 0..end.
+  // Memoized on streamTick/periods/events (not `shown`) so 10 Hz HUD updates never stall or double-draw 3D.
   const trackSource = useMemo(() => {
-    if (!start || !order.current.length) return null;
-    const win = buildTrackWindow(buffer.current, order.current, shown, start.frame_len, 40);
-    if (!win) return null;
+    const stream = streamRef.current;
+    if (!start || !stream || stream.length === 0) return null;
     return {
-      data: win.data,
-      offset: win.offset,
-      frame: shown,
-      maxFrame: lastFrame,
+      data: stream.view,
+      offset: 0,
+      frame: Math.floor(pos.current),
+      maxFrame: stream.maxFrame,
       periods,
       events,
+      track: stream.toTrack(),
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [start, shown, last, lastFrame, periods, events]);
-
-  const handleStepFrame = useCallback((nextFrame: number) => {
-    setPlaying(false);
-    pos.current = nextFrame;
-    setShown(nextFrame);
-  }, []);
+  }, [start, streamTick, periods, events]);
 
   return (
     <div className="lab-watch">
@@ -400,7 +408,7 @@ export default function WatchPanel({
           Play to the end
         </button>
       </div>
-      <SceneBar scene={scene} onChange={onScene} compact today={today} />
+      <SceneBar scene={scene} onChange={onScene} compact today={today} clubVenue={clubVenue} />
       {paused && (
         <div className="lab-paused">
           Paused at {paused.minute}': <strong>{paused.label}</strong> {paused.text}
@@ -432,6 +440,8 @@ export default function WatchPanel({
             <LabStage
               liveMatch={liveMatch}
               trackSource={trackSource}
+              frameRef={pos}
+              externalDrawRef={stageDrawRef}
               frame2D={frame}
               trail2D={trail}
               pitch={activePitch}
@@ -445,7 +455,7 @@ export default function WatchPanel({
               scene={scene}
               speed={speed}
               playing={playing}
-              onStepFrame={start ? handleStepFrame : undefined}
+              onStepFrame={start ? seekTo : undefined}
               expanded={expanded}
               onToggleExpanded={() => setExpanded((v) => !v)}
               seedLabel={start?.seed ?? "preview"}
@@ -458,11 +468,7 @@ export default function WatchPanel({
               min={0}
               max={Math.max(1, lastFrame)}
               value={Math.min(shown, lastFrame)}
-              onChange={(e) => {
-                setPlaying(false);
-                pos.current = Number(e.target.value);
-                setShown(Number(e.target.value));
-              }}
+              onChange={(e) => seekTo(Number(e.target.value))}
             />
           )}
           <div className="lab-row wrap">
@@ -493,7 +499,7 @@ export default function WatchPanel({
             .reverse()
             .slice(0, 60)
             .map(([e, t], i) => (
-              <button key={i} className={`lab-event ${e.team === 0 ? "home" : "away"}`} onClick={() => (setPlaying(false), (pos.current = e.frame), setShown(e.frame))}>
+              <button key={i} className={`lab-event ${e.team === 0 ? "home" : "away"}`} onClick={() => seekTo(e.frame)}>
                 <span className="muted">{e.minute}'</span> {t}
               </button>
             ))}

@@ -201,7 +201,7 @@ details.lab-block > summary { cursor: pointer; font-size: 13px; font-weight: 600
 .lab-scene-bar input.lab-time-input,
 .lab-scene-full input.lab-time-input { width: 108px; min-width: 108px; max-width: 118px; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
 .lab-scene-bar select.lab-stadium-select,
-.lab-scene-full select.lab-stadium-select { width: auto; max-width: 230px; flex: 0 1 auto; }
+.lab-scene-full select.lab-stadium-select { width: auto; max-width: 275px; flex: 0 1 auto; }
 .lab-crowd-group { flex: 1 1 280px; min-width: 240px; flex-wrap: nowrap; }
 .lab-scene-bar input.lab-crowd-number,
 .lab-scene-full input.lab-crowd-number { width: 82px; min-width: 82px; max-width: 82px; flex: 0 0 82px; font-variant-numeric: tabular-nums; }
@@ -249,11 +249,20 @@ details.lab-block > summary { cursor: pointer; font-size: 13px; font-weight: 600
 }
 .lab-stage-viewer { display: grid; gap: 6px; min-width: 0; }
 .lab-camera-bar {
+  position: relative;
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
+}
+.lab-camera-bar.controls .match-resources section {
+  top: calc(100% + 6px);
+  bottom: auto;
+  left: 0;
+  right: auto;
+  z-index: 40;
 }
 .lab-camera-left,
 .lab-camera-right {
@@ -268,7 +277,7 @@ details.lab-block > summary { cursor: pointer; font-size: 13px; font-weight: 600
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.lab-viewport-host { position: relative; min-width: 0; width: 100%; }
+.lab-viewport-host { position: relative; z-index: 1; min-width: 0; width: 100%; }
 .lab-3d-wrap {
   position: relative;
   display: block;

@@ -1,7 +1,7 @@
 // Types for the Match lab commands (src-tauri/src/lab.rs, fsw_core::lab).
-import type { Id, Instructions, LivePlayer, LiveSnapshot, MatchCommand, MatchEvent, Note, Position, Replay, Tactic, TacticView, TeamStats } from "../../types";
+import type { Id, Instructions, LivePlayer, LiveSnapshot, MatchCommand, MatchEvent, MatchMove, MatchVisuals, Note, Position, Replay, Tactic, TacticView, TeamStats } from "../../types";
 
-export type { MatchCommand, MatchEvent, Note, LiveSnapshot, LivePlayer, Tactic, TacticView, Instructions, Id, Position, Replay, TeamStats };
+export type { MatchCommand, MatchEvent, MatchMove, MatchVisuals, Note, LiveSnapshot, LivePlayer, Tactic, TacticView, Instructions, Id, Position, Replay, TeamStats };
 
 export type Weather = "clear" | "overcast" | "rain" | "wind" | "hot" | "snow";
 
@@ -166,6 +166,8 @@ export interface LabView {
   differs_from_game: number;
   watching: boolean;
   running: boolean;
+  stadium?: string | null;
+  visuals?: MatchVisuals | null;
 }
 
 export type Combine = { kind: "sum" } | { kind: "mean" } | { kind: "home" } | { kind: "ratio"; num: string; den: string; scale: number };
@@ -295,6 +297,12 @@ export interface Step {
   frame_numbers: number[];
   first_frame: number;
   frame_count: number;
+  fine?: number[];
+  ball_state?: number[];
+  motion?: number[];
+  condition?: number[];
+  moves?: MatchMove[];
+  scans?: [number, number, number][];
   events: MatchEvent[];
   notes: Note[];
   periods: PeriodMark[];
@@ -326,6 +334,8 @@ export interface WatchStart {
   kits: [[string, string], [string, string]];
   slots: Id[];
   players: SlotPlayer[];
+  stadium?: string | null;
+  visuals?: MatchVisuals | null;
   first: Step;
 }
 
@@ -489,6 +499,8 @@ export interface ReplayView {
   kits: [[string, string], [string, string]];
   slots: Id[];
   roster: SlotPlayer[];
+  stadium?: string | null;
+  visuals?: MatchVisuals | null;
 }
 
 export interface About {

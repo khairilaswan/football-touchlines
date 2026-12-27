@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { fmt } from "../api";
 import type { Knob } from "../types";
 import { labApi, LabUpdate } from "./labApi";
-import type { LabSceneSettings } from "./labScene";
+import { clubVenueFromVisuals, type LabSceneSettings } from "./labScene";
 import type { LabCatalogue, LabConditions, LabView, MetricRule, Rules, Scope, Weather } from "./labTypes";
 import SceneBar from "./SceneBar";
 
@@ -88,7 +88,13 @@ export default function SetupDrawer({
           {scene && onScene && (
             <div className="lab-scene-drawer-section">
               <h4>Venue, kick-off time & crowd</h4>
-              <SceneBar scene={scene} onChange={onScene} compact={false} today={today} />
+              <SceneBar
+                scene={scene}
+                onChange={onScene}
+                compact={false}
+                today={today}
+                clubVenue={clubVenueFromVisuals(lab.stadium, lab.visuals)}
+              />
             </div>
           )}
           <div className="lab-grid2">

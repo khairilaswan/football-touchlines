@@ -130,6 +130,32 @@ pub struct LabView {
     differs_from_game: usize,
     watching: bool,
     running: bool,
+    /// Home club's real ground name and presentation metadata (looks, bowl, 3D pack, brands).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stadium: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visuals: Option<fsw_core::career::MatchVisuals>,
+}
+
+fn lab_match_visuals(lab: &Lab, extra_ids: &[Id]) -> (Option<String>, Option<fsw_core::career::MatchVisuals>) {
+    let mut ids: Vec<Id> = extra_ids.to_vec();
+    for s in [&lab.setup.home, &lab.setup.away] {
+        ids.extend(s.lineup.iter().flatten().copied());
+        ids.extend(s.bench.iter().copied());
+        if let Some(c) = s.club_id() {
+            ids.extend(lab.world.squad(c).map(|p| p.id));
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let (stadium, visuals) = fsw_core::career::lab_visuals(
+        &lab.world,
+        lab.career.as_deref(),
+        lab.setup.home.club_id(),
+        lab.setup.away.club_id(),
+        &ids,
+    );
+    (stadium, Some(visuals))
 }
 
 fn opponent_name(lab: &Lab, t: usize) -> String {
@@ -155,6 +181,7 @@ fn view(lab: &Lab, state: &LabState) -> LabView {
             }
         }
     }
+    let (stadium, visuals) = lab_match_visuals(lab, &[]);
     LabView {
         source: lab.source.clone(),
         setup: lab.setup.clone(),
@@ -164,6 +191,8 @@ fn view(lab: &Lab, state: &LabState) -> LabView {
         differs_from_game: apply::preview_numbers(&lab.setup.knobs).len(),
         watching: state.live.lock().map(|l| l.is_some()).unwrap_or(false),
         running: state.run.lock().map(|r| r.as_ref().is_some_and(|h| !h.ctrl.finished())).unwrap_or(false),
+        stadium,
+        visuals,
     }
 }
 
@@ -632,6 +661,10 @@ pub struct WatchStart {
     slots: Vec<Id>,
     players: Vec<SlotPlayer>,
     first: Step,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stadium: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visuals: Option<fsw_core::career::MatchVisuals>,
 }
 
 fn slot_players(seg: &Segment) -> (Vec<Id>, Vec<SlotPlayer>) {
@@ -653,7 +686,12 @@ fn slot_players(seg: &Segment) -> (Vec<Id>, Vec<SlotPlayer>) {
 #[tauri::command(async)]
 pub fn lab_live_start(state: State<LabState>, seed: Option<u64>) -> Result<WatchStart, String> {
     let seed = seed.unwrap_or_else(|| now().wrapping_mul(2_654_435_761) % 1_000_000_000);
-    let seg = state.with(|lab| segment_of(lab, &lab.setup.clone(), 0, "Watched"))?;
+    let (seg, stadium, visuals) = state.with(|lab| {
+        let seg = segment_of(lab, &lab.setup.clone(), 0, "Watched")?;
+        let extra: Vec<Id> = seg.sheets.iter().flat_map(|s| s.starters.iter().chain(&s.bench).map(|p| p.id)).collect();
+        let (stadium, visuals) = lab_match_visuals(lab, &extra);
+        Ok((seg, stadium, visuals))
+    })?;
     let mut m = LabMatch::new(&seg, seed);
     let first = m.step(0.0, Frames::All, true);
     let (slots, players) = slot_players(&seg);
@@ -670,6 +708,8 @@ pub fn lab_live_start(state: State<LabState>, seed: Option<u64>) -> Result<Watch
         slots,
         players,
         first,
+        stadium,
+        visuals,
     };
     *state.live.lock().map_err(|e| e.to_string())? = Some(Watch { m, seed });
     Ok(out)
@@ -1036,6 +1076,10 @@ pub struct ReplayView {
     kits: [(String, String); 2],
     slots: Vec<Id>,
     roster: Vec<SlotPlayer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stadium: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visuals: Option<fsw_core::career::MatchVisuals>,
 }
 
 /// Plays a match again from its seed, with its replay: one from the current
@@ -1047,6 +1091,8 @@ pub fn lab_replay(state: State<LabState>, seed: u64, group: Option<u32>) -> Resu
         Some(s) => s,
         None => Arc::new(state.with(|lab| segment_of(lab, &lab.setup.clone(), 0, "Replay"))?),
     };
+    let extra: Vec<Id> = seg.sheets.iter().flat_map(|s| s.starters.iter().chain(&s.bench).map(|p| p.id)).collect();
+    let (stadium, visuals) = state.with(|lab| Ok(lab_match_visuals(lab, &extra))).unwrap_or((None, None));
     let (f, replay) = fsw_core::lab::live::replay(&seg, seed);
     let (slots, roster) = slot_players(&seg);
     Ok(ReplayView {
@@ -1065,6 +1111,8 @@ pub fn lab_replay(state: State<LabState>, seed: u64, group: Option<u32>) -> Resu
         ],
         slots,
         roster,
+        stadium,
+        visuals,
     })
 }
 

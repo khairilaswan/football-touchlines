@@ -760,6 +760,95 @@ impl Prepared {
     }
 }
 
+/// Visual presentation metadata for Match Lab matches using the loaded world/career:
+/// home club stadium (bowl, 3D asset, coordinates), player appearances, dugout staff, and club brands.
+pub fn lab_visuals(
+    world: &World,
+    career: Option<&Career>,
+    home_club: Option<Id>,
+    away_club: Option<Id>,
+    player_ids: &[Id],
+) -> (Option<String>, MatchVisuals) {
+    let venue = home_club.and_then(|id| world.club(id)).and_then(|c| world.stadium(c.stadium_id));
+    let looks = player_ids
+        .iter()
+        .filter_map(|id| world.player(*id).map(|player| (*id, player.appearance.clone())))
+        .collect();
+    let nation_of = |club_id: Option<Id>| -> String {
+        let Some(id) = club_id else {
+            return world.meta.country.clone();
+        };
+        let nation = world.club_nation(id);
+        if nation.is_empty() {
+            world.club(id).and_then(|c| world.competition(c.competition_id)).map(|l| l.nation.clone()).unwrap_or_else(|| world.meta.country.clone())
+        } else {
+            nation.to_owned()
+        }
+    };
+    let collect_staff = |club_id: Id| -> Vec<DugoutStaff> {
+        bench::staff_on_bench_for_club(world, club_id)
+            .into_iter()
+            .filter_map(|(id, role)| {
+                let s = world.staff.iter().find(|st| st.id == id)?;
+                Some(DugoutStaff {
+                    id,
+                    name: s.person.full_name(),
+                    role: role.title().to_string(),
+                    station: bench::staff_station(role).to_string(),
+                    look: Some(s.appearance.clone()),
+                })
+            })
+            .collect()
+    };
+    let brand_of = |club_id: Id| -> Option<MatchBrand> {
+        if let Some(c) = career {
+            if let Some(b) = MatchBrand::of(world, c, club_id, c.date) {
+                return Some(b);
+            }
+        }
+        let cl = world.club(club_id)?;
+        Some(MatchBrand {
+            code: cl.code.clone(),
+            primary: cl.home_kit.primary.clone(),
+            secondary: cl.home_kit.secondary.clone(),
+            maker: None,
+            shirt: None,
+            sleeve: None,
+            training: None,
+            naming: None,
+            partner: None,
+        })
+    };
+    let brands = home_club.and_then(brand_of).zip(away_club.and_then(brand_of)).map(|(h, a)| [h, a]);
+    let bench_staff = home_club.zip(away_club).map(|(h, a)| [collect_staff(h), collect_staff(a)]);
+    let derby = home_club
+        .zip(away_club)
+        .is_some_and(|(h, a)| world.club(h).is_some_and(|c| c.rival_ids.contains(&a)) || world.club(a).is_some_and(|c| c.rival_ids.contains(&h)));
+    let place = venue.and_then(|v| {
+        let (latitude, longitude) = v.record.venue.latitude.zip(v.record.venue.longitude)?;
+        Some(MatchPlace { nation: nation_of(home_club), latitude, longitude })
+    });
+    let visuals = MatchVisuals {
+        supporter_nations: Some([nation_of(home_club), nation_of(away_club)]),
+        bowl: venue.map(crate::model::Stadium::bowl_view),
+        capacity: venue.map_or(34_000, |v| v.available()),
+        covered_pct: venue.map_or(92, |v| v.covered_pct),
+        surface: venue.map_or(crate::model::Surface::Hybrid, |v| v.surface),
+        kickoff: 900,
+        looks,
+        stadium_id: venue.map(|v| v.id),
+        stadium_asset: venue.and_then(|v| v.record.asset.clone()),
+        stadium_source_ids: venue.map(|v| v.record.source_ids.clone()).unwrap_or_default(),
+        bench_staff,
+        brands,
+        derby,
+        returning: Vec::new(),
+        date: career.map(|c| c.date),
+        place,
+    };
+    (venue.map(|v| v.name.clone()), visuals)
+}
+
 /// A match the player just played, kept in memory for the viewer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PlayedMatch {

@@ -15,6 +15,7 @@ import {
   FloodlightMode,
   formatKickoffTime,
   KICKOFF_PRESETS,
+  type LabClubVenue,
   LabSceneSettings,
   PitchSurface,
   PLACE_PRESETS,
@@ -57,12 +58,15 @@ export default function SceneBar({
   onChange,
   compact = true,
   today,
+  clubVenue,
 }: {
   scene: LabSceneSettings;
   onChange: (next: LabSceneSettings) => void;
   /** Compact inline bar for Watch / Replay; false renders expanded form for SetupDrawer. */
   compact?: boolean;
   today?: string;
+  /** Home club's real ground (from the open world/career), offered as "Home club's ground". */
+  clubVenue?: LabClubVenue | null;
 }) {
   const [expanded, setExpanded] = useState(!compact);
   const [packs, setPacks] = useState<StadiumPackInfo[]>([]);
@@ -76,18 +80,27 @@ export default function SceneBar({
   }, []);
 
   const patch = (p: Partial<LabSceneSettings>) => onChange({ ...scene, ...p });
-  const resolved = resolveStadiumSpec(scene);
+  const resolved = resolveStadiumSpec(scene, clubVenue);
   const crowd = computeCrowdCounts(resolved.capacity, scene.crowdFillPct, scene.awaySharePct);
 
   const stadiumValue =
-    scene.stadiumKind === "preset"
-      ? `preset:${scene.stadiumPresetId}`
-      : scene.stadiumKind === "pack"
-        ? `pack:${scene.stadiumAsset}`
-        : "custom";
+    scene.stadiumKind === "club" && clubVenue
+      ? "club"
+      : scene.stadiumKind === "preset" || scene.stadiumKind === "club"
+        ? `preset:${scene.stadiumPresetId}`
+        : scene.stadiumKind === "pack"
+          ? `pack:${scene.stadiumAsset}`
+          : "custom";
 
   const onStadiumSelect = (val: string) => {
-    if (val.startsWith("preset:")) {
+    if (val === "club" && clubVenue) {
+      patch({
+        stadiumKind: "club",
+        stadiumName: clubVenue.name,
+        capacity: clubVenue.capacity,
+        coveredPct: clubVenue.coveredPct,
+      });
+    } else if (val.startsWith("preset:")) {
       const id = val.slice("preset:".length);
       const found = STADIUM_PRESETS.find((p) => p.id === id) ?? STADIUM_PRESETS[3];
       patch({
@@ -160,6 +173,13 @@ export default function SceneBar({
             onChange={(e) => onStadiumSelect(e.target.value)}
             className="lab-stadium-select"
           >
+            {clubVenue && (
+              <optgroup label="Home club's ground">
+                <option value="club">
+                  Club: {clubVenue.name} ({clubVenue.capacity.toLocaleString()})
+                </option>
+              </optgroup>
+            )}
             <optgroup label="Procedural grounds">
               {STADIUM_PRESETS.map((p) => (
                 <option key={p.id} value={`preset:${p.id}`}>

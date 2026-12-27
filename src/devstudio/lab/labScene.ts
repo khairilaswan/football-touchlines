@@ -2,13 +2,25 @@
 // plus pure adapters that turn Match Lab's live/replay state into the LiveStart payload
 // expected by the 3D match engine (`useMatchView` / `createStadium`).
 import type { Bowl, BowlView, Stand } from "../../facilities/estate/stadium";
-import type { LiveStart, MatchPlayer, TeamSheet } from "../../types";
-import type { LabConditions, LabView, ReplayView, SlotPlayer, WatchStart, Weather } from "./labTypes";
+import type { LiveStart, MatchMove, MatchPlayer, MatchTrack, MatchVisuals, TeamSheet } from "../../types";
+import type { LabConditions, LabView, ReplayView, SlotPlayer, Step, WatchStart, Weather } from "./labTypes";
 
 export type FloodlightMode = "auto" | "on" | "off";
 export type PitchSurface = "grass" | "hybrid" | "artificial";
 export type AtmosphereLevel = "quiet" | "normal" | "electric" | "cauldron";
-export type StadiumKind = "preset" | "pack" | "custom";
+export type StadiumKind = "club" | "preset" | "pack" | "custom";
+
+export interface LabClubVenue {
+  name: string;
+  capacity: number;
+  coveredPct: number;
+  bowl?: BowlView;
+  stadiumAsset?: string;
+  stadiumId?: number;
+  stadiumSourceIds?: Record<string, string>;
+  surface?: PitchSurface;
+  place?: { nation: string; latitude: number; longitude: number };
+}
 
 export interface PlacePreset {
   id: string;
@@ -177,7 +189,7 @@ export function defaultLabScene(today?: string): LabSceneSettings {
     date: today && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : "2026-10-18",
     placeId: "london",
     floodlights: "auto",
-    stadiumKind: "preset",
+    stadiumKind: "club",
     stadiumPresetId: "classic",
     stadiumAsset: "",
     stadiumName: "Classic Stadium",
@@ -239,14 +251,49 @@ export function formatKickoffTime(minutes: number): string {
   return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
 }
 
-export function resolveStadiumSpec(scene: LabSceneSettings): {
+export function clubVenueFromVisuals(stadium?: string | null, visuals?: MatchVisuals | null): LabClubVenue | null {
+  const cleanName = stadium?.trim() || "";
+  if (!cleanName && !visuals?.bowl && !visuals?.stadium_asset) return null;
+  return {
+    name: cleanName || "Home Club Ground",
+    capacity: clampInt(visuals?.capacity ?? 34000, 500, 110_000),
+    coveredPct: clampInt(visuals?.covered_pct ?? 90, 0, 100),
+    bowl: visuals?.bowl,
+    stadiumAsset: visuals?.stadium_asset,
+    stadiumId: visuals?.stadium_id,
+    stadiumSourceIds: visuals?.stadium_source_ids,
+    surface: visuals?.surface,
+    place: visuals?.place,
+  };
+}
+
+export function resolveStadiumSpec(
+  scene: LabSceneSettings,
+  clubVenue?: LabClubVenue | null,
+): {
   name: string;
   capacity: number;
   coveredPct: number;
   bowl: BowlView;
   asset?: string;
+  stadiumId?: number;
+  stadiumSourceIds?: Record<string, string>;
 } {
-  if (scene.stadiumKind === "preset") {
+  if (scene.stadiumKind === "club" && clubVenue) {
+    return {
+      name: clubVenue.name,
+      capacity: clubVenue.capacity,
+      coveredPct: clubVenue.coveredPct,
+      bowl: clubVenue.bowl ?? {
+        design: buildProceduralBowl(clubVenue.capacity, clubVenue.coveredPct, scene.bowlStyle),
+        closed: [false, false, false, false],
+      },
+      asset: clubVenue.stadiumAsset,
+      stadiumId: clubVenue.stadiumId,
+      stadiumSourceIds: clubVenue.stadiumSourceIds,
+    };
+  }
+  if (scene.stadiumKind === "preset" || scene.stadiumKind === "club") {
     const preset = STADIUM_PRESETS.find((p) => p.id === scene.stadiumPresetId) ?? STADIUM_PRESETS[3];
     return {
       name: preset.label.replace(/\s*\([^)]*\)$/, ""),
@@ -311,7 +358,17 @@ export function shouldAutoFallbackTo2D(speed: number | "fastest", playing: boole
 }
 
 /** Build a stable key that changes only when 3D scene geometry/lighting/crowd needs rebuilding. */
-export function sceneRebuildKey(scene: LabSceneSettings, effectiveWeather: Weather, pitchLen: number, pitchWid: number): string {
+export function sceneRebuildKey(
+  scene: LabSceneSettings,
+  effectiveWeather: Weather,
+  pitchLen: number,
+  pitchWid: number,
+  clubVenue?: LabClubVenue | null,
+): string {
+  const clubKey =
+    scene.stadiumKind === "club" && clubVenue
+      ? `${clubVenue.name}:${clubVenue.capacity}:${clubVenue.stadiumId ?? ""}:${clubVenue.stadiumAsset ?? ""}`
+      : "";
   return [
     scene.kickoff,
     scene.date,
@@ -334,6 +391,7 @@ export function sceneRebuildKey(scene: LabSceneSettings, effectiveWeather: Weath
     scene.kitOverrideAway,
     pitchLen,
     pitchWid,
+    clubKey,
   ].join("|");
 }
 
@@ -427,6 +485,8 @@ export interface BuildLabLiveMatchInput {
   conditions?: Pick<LabConditions, "weather" | "pitch" | "temperature" | "home_advantage">;
   scene: LabSceneSettings;
   lab?: LabView | null;
+  baseStadium?: string | null;
+  baseVisuals?: MatchVisuals | null;
 }
 
 /**
@@ -435,8 +495,11 @@ export interface BuildLabLiveMatchInput {
  */
 export function buildLabLiveMatch(input: BuildLabLiveMatchInput): LiveStart {
   const { names, kits, pitch, fps, frameLen, slots, roster, conditions, scene, lab } = input;
+  const baseVisuals = input.baseVisuals ?? lab?.visuals ?? null;
+  const baseStadium = input.baseStadium ?? lab?.stadium ?? null;
+  const clubVenue = clubVenueFromVisuals(baseStadium, baseVisuals);
   const place = PLACE_PRESETS.find((p) => p.id === scene.placeId) ?? PLACE_PRESETS[0];
-  const venue = resolveStadiumSpec(scene);
+  const venue = resolveStadiumSpec(scene, clubVenue);
   const crowd = computeCrowdCounts(venue.capacity, scene.crowdFillPct, scene.awaySharePct);
   const effectiveWeather: Weather = scene.weatherOverride === "match" ? (conditions?.weather ?? "clear") : scene.weatherOverride;
 
@@ -447,6 +510,12 @@ export function buildLabLiveMatch(input: BuildLabLiveMatchInput): LiveStart {
       for (const p of side.players) {
         if (p.height_cm) heightById.set(p.id, p.height_cm);
       }
+    }
+  }
+  if (baseVisuals?.looks) {
+    for (const [idStr, look] of Object.entries(baseVisuals.looks)) {
+      const id = Number(idStr);
+      if (look.height_cm && !heightById.has(id)) heightById.set(id, look.height_cm);
     }
   }
 
@@ -496,12 +565,16 @@ export function buildLabLiveMatch(input: BuildLabLiveMatchInput): LiveStart {
         latitude: place.latitude,
         longitude: place.longitude,
       },
-      supporter_nations: [place.nation, place.nation],
+      supporter_nations: baseVisuals?.supporter_nations ?? [place.nation, place.nation],
       bowl: venue.bowl,
+      stadium_id: venue.stadiumId,
       stadium_asset: venue.asset,
-      derby: scene.derby,
+      stadium_source_ids: venue.stadiumSourceIds,
+      brands: baseVisuals?.brands,
+      bench_staff: baseVisuals?.bench_staff,
+      derby: scene.derby || Boolean(baseVisuals?.derby),
       floodlights: scene.floodlights,
-      looks: {},
+      looks: baseVisuals?.looks ?? {},
     },
   };
 }
@@ -518,6 +591,8 @@ export function buildLabLiveMatchFromWatch(start: WatchStart, lab: LabView, scen
     conditions: lab.setup.conditions,
     scene,
     lab,
+    baseStadium: start.stadium ?? lab.stadium,
+    baseVisuals: start.visuals ?? lab.visuals,
   });
 }
 
@@ -534,13 +609,230 @@ export function buildLabLiveMatchFromReplay(view: ReplayView, scene: LabSceneSet
     conditions: lab?.setup.conditions,
     scene,
     lab,
+    baseStadium: view.stadium ?? lab?.stadium,
+    baseVisuals: view.visuals ?? lab?.visuals,
   });
 }
 
+function growI16(buf: Int16Array, used: number, need: number): Int16Array {
+  if (buf.length >= need) return buf;
+  const next = new Int16Array(Math.max(need, Math.ceil(buf.length * 1.5), 4096));
+  if (used > 0) next.set(buf.subarray(0, used));
+  return next;
+}
+
+function growU8(buf: Uint8Array, used: number, need: number): Uint8Array {
+  if (buf.length >= need) return buf;
+  const next = new Uint8Array(Math.max(need, Math.ceil(buf.length * 1.5), 4096));
+  if (used > 0) next.set(buf.subarray(0, used));
+  return next;
+}
+
+export type TrackStepChunk = Pick<
+  Step,
+  "frames" | "frame_numbers" | "first_frame" | "frame_count" | "fine" | "ball_state" | "motion" | "condition" | "moves" | "scans"
+>;
+
 /**
- * Extracts a compact contiguous window around `targetFrame` from WatchPanel's sparse
- * `Map<frameNumber, number[]>` buffer so `sampleMatch()` can interpolate smoothly
- * even after thinned high-speed segments, without allocating a full-match Int16Array.
+ * Contiguous, append-only Match Lab track stream indexed from global frame `0`.
+ * Keeps `offset === 0` so `sampleMatch()` / `stadium.ts` always receive a monotonically
+ * advancing `viewFrame`, preventing frozen 3D bodies and `"Warming up"` FPS stalls.
+ * Accumulates full Career-grade `MatchTrack` channels (`fine`, `ball_state`, `motion`,
+ * `condition`, `moves`, `scans`) while contiguous `Frames::All` steps arrive, and
+ * gracefully fills gaps if the user fast-forwards through thinned (`64×+`) or `Fastest` modes.
+ */
+export class LabTrackStream {
+  readonly stride: number;
+  private framesBuf: Int16Array = new Int16Array(0);
+  private frameCount = 0;
+  private lastFrame: Int16Array | null = null;
+
+  private dense = true;
+  private fineBuf: Int16Array = new Int16Array(0);
+  private fineLen = 0;
+  private ballStateBuf: Uint8Array = new Uint8Array(0);
+  private ballStateLen = 0;
+  private motionBuf: Uint8Array = new Uint8Array(0);
+  private motionLen = 0;
+  private conditionBuf: Uint8Array = new Uint8Array(0);
+  private conditionLen = 0;
+  private movesList: MatchMove[] = [];
+  private scansList: [number, number, number][] = [];
+
+  constructor(stride: number) {
+    this.stride = Math.max(47, stride);
+  }
+
+  get length(): number {
+    return this.frameCount;
+  }
+
+  get maxFrame(): number {
+    return Math.max(0, this.frameCount - 1);
+  }
+
+  get isDense(): boolean {
+    return this.dense;
+  }
+
+  get view(): Int16Array {
+    return this.framesBuf.subarray(0, this.frameCount * this.stride);
+  }
+
+  pushStep(step: TrackStepChunk): boolean {
+    const nums = step.frame_numbers;
+    const count = nums.length;
+    if (count === 0) {
+      if (step.frame_count > 0) this.dense = false;
+      return false;
+    }
+
+    const stride = this.stride;
+    const expectedStart = this.frameCount;
+    const isContiguous =
+      nums[0] === expectedStart &&
+      nums[count - 1] === expectedStart + count - 1 &&
+      step.frames.length >= count * stride;
+
+    if (this.dense && isContiguous) {
+      const need = (this.frameCount + count) * stride;
+      this.framesBuf = growI16(this.framesBuf, this.frameCount * stride, need);
+      this.framesBuf.set(step.frames.length === count * stride ? step.frames : step.frames.slice(0, count * stride), this.frameCount * stride);
+      if (!this.lastFrame) this.lastFrame = new Int16Array(stride);
+      this.lastFrame.set(this.framesBuf.subarray((this.frameCount + count - 1) * stride, (this.frameCount + count) * stride));
+
+      // Lockstep optional dense MatchTrack channels.
+      if (step.fine && step.fine.length === count * 141 && this.fineLen === expectedStart * 141) {
+        this.fineBuf = growI16(this.fineBuf, this.fineLen, this.fineLen + step.fine.length);
+        this.fineBuf.set(step.fine, this.fineLen);
+        this.fineLen += step.fine.length;
+      } else if (this.fineLen > 0) {
+        this.dense = false;
+      }
+
+      if (step.ball_state && step.ball_state.length === count && this.ballStateLen === expectedStart) {
+        this.ballStateBuf = growU8(this.ballStateBuf, this.ballStateLen, this.ballStateLen + count);
+        this.ballStateBuf.set(step.ball_state, this.ballStateLen);
+        this.ballStateLen += count;
+      } else if (this.ballStateLen > 0) {
+        this.dense = false;
+      }
+
+      if (step.motion && step.motion.length === count * 66 && this.motionLen === expectedStart * 66) {
+        this.motionBuf = growU8(this.motionBuf, this.motionLen, this.motionLen + step.motion.length);
+        this.motionBuf.set(step.motion, this.motionLen);
+        this.motionLen += step.motion.length;
+      } else if (this.motionLen > 0) {
+        this.dense = false;
+      }
+
+      if (step.condition && step.condition.length > 0) {
+        this.conditionBuf = growU8(this.conditionBuf, this.conditionLen, this.conditionLen + step.condition.length);
+        this.conditionBuf.set(step.condition, this.conditionLen);
+        this.conditionLen += step.condition.length;
+      }
+
+      if (step.moves && step.moves.length > 0) {
+        for (const m of step.moves) this.movesList.push(m);
+      }
+      if (step.scans && step.scans.length > 0) {
+        for (const sc of step.scans) this.scansList.push(sc);
+      }
+
+      this.frameCount += count;
+      return true;
+    }
+
+    // Sparse/thinned frames or post-Fastest jump: preserve contiguous global indexing
+    // from frame 0 by holding the last known positions across skipped frames.
+    this.dense = false;
+    const maxIncoming = nums[count - 1];
+    if (maxIncoming + 1 > this.frameCount) {
+      this.framesBuf = growI16(this.framesBuf, this.frameCount * stride, (maxIncoming + 1) * stride);
+    }
+    if (!this.lastFrame) this.lastFrame = new Int16Array(stride);
+
+    let changed = false;
+    for (let i = 0; i < count; i++) {
+      const fNum = nums[i];
+      if (fNum < 0) continue;
+      const srcBase = i * stride;
+      if (srcBase + stride > step.frames.length) break;
+
+      if (this.frameCount === 0 && fNum > 0) {
+        // Seed missing leading frames with the first observed frame rather than zeros.
+        for (let k = 0; k < stride; k++) this.lastFrame[k] = step.frames[srcBase + k];
+      }
+      if (fNum > this.frameCount) {
+        for (let g = this.frameCount; g < fNum; g++) {
+          this.framesBuf.set(this.lastFrame, g * stride);
+        }
+      }
+      const dstBase = fNum * stride;
+      for (let k = 0; k < stride; k++) {
+        const v = step.frames[srcBase + k];
+        this.framesBuf[dstBase + k] = v;
+        this.lastFrame[k] = v;
+      }
+      if (fNum + 1 > this.frameCount) this.frameCount = fNum + 1;
+      changed = true;
+    }
+    return changed;
+  }
+
+  toTrack(): Partial<MatchTrack> | undefined {
+    if (!this.dense || this.frameCount === 0) return undefined;
+    const out: Partial<MatchTrack> = {};
+    let any = false;
+    if (this.fineLen === this.frameCount * 141) {
+      out.fine = this.fineBuf.subarray(0, this.fineLen);
+      any = true;
+    }
+    if (this.ballStateLen === this.frameCount) {
+      out.ball_state = this.ballStateBuf.subarray(0, this.ballStateLen);
+      any = true;
+    }
+    if (this.motionLen === this.frameCount * 66) {
+      out.motion = this.motionBuf.subarray(0, this.motionLen);
+      any = true;
+    }
+    if (this.conditionLen > 0) {
+      out.condition = this.conditionBuf.subarray(0, this.conditionLen);
+      any = true;
+    }
+    if (this.movesList.length > 0) {
+      out.moves = this.movesList;
+      any = true;
+    }
+    if (this.scansList.length > 0) {
+      out.scans = this.scansList;
+      any = true;
+    }
+    return any ? out : undefined;
+  }
+
+  frameAt(index: number): number[] | null {
+    if (this.frameCount === 0) return null;
+    const f = Math.max(0, Math.min(this.frameCount - 1, Math.floor(index)));
+    return Array.from(this.framesBuf.subarray(f * this.stride, (f + 1) * this.stride));
+  }
+
+  trailAt(index: number, lookback = 30, step = 2): number[][] {
+    if (this.frameCount === 0) return [];
+    const end = Math.max(0, Math.min(this.frameCount - 1, Math.floor(index)));
+    const start = Math.max(0, end - lookback);
+    const out: number[][] = [];
+    for (let k = start; k <= end; k += step) {
+      out.push(Array.from(this.framesBuf.subarray(k * this.stride, (k + 1) * this.stride)));
+    }
+    return out;
+  }
+}
+
+/**
+ * Extracts a compact contiguous window around `targetFrame` from a sparse
+ * `Map<frameNumber, number[]>` buffer. Kept exported for backwards compatibility;
+ * live Match Lab playback uses `LabTrackStream` for monotonic global `viewFrame`.
  */
 export function buildTrackWindow(
   buffer: Map<number, number[]>,

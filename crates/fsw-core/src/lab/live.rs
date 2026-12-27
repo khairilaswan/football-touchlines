@@ -10,6 +10,7 @@ use super::probe::Probe;
 use super::side::Mood;
 use super::watch::{Mark, Rules, Tracker};
 use crate::matchsim::engine::{LiveChunk, LiveMatch, LiveSnapshot, MatchCommand, Note, SlotPositions};
+use crate::matchsim::presentation::Move;
 use crate::matchsim::{MatchAnalysis, MatchConditions, MatchEvent, MatchOutcome, PeriodMark, Replay, TeamSheet};
 use crate::model::{Id, Position};
 use crate::tuning::{with_values, Values};
@@ -54,6 +55,19 @@ pub struct Step {
     pub frames: Vec<i16>,
     /// The replay frame number of each sent frame.
     pub frame_numbers: Vec<u32>,
+    /// Three centimetre sub-samples per frame when `Frames::All` is active.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fine: Vec<i16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ball_state: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motion: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub condition: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<Move>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scans: Vec<[u32; 3]>,
     pub first_frame: u32,
     pub frame_count: u32,
     pub events: Vec<MatchEvent>,
@@ -242,6 +256,12 @@ impl LabMatch {
         let mut left = seconds.max(0.0);
         let mut out_frames = Vec::new();
         let mut numbers = Vec::new();
+        let mut out_fine = Vec::new();
+        let mut out_ball_state = Vec::new();
+        let mut out_motion = Vec::new();
+        let mut out_condition = Vec::new();
+        let mut out_moves = Vec::new();
+        let mut out_scans = Vec::new();
         let mut events = Vec::new();
         let mut notes = Vec::new();
         let mut periods = Vec::new();
@@ -265,6 +285,12 @@ impl LabMatch {
                 Frames::All => {
                     out_frames.extend_from_slice(&chunk.frames);
                     numbers.extend((0..n).map(|k| chunk.first_frame + k));
+                    out_fine.extend_from_slice(&chunk.fine);
+                    out_ball_state.extend_from_slice(&chunk.ball_state);
+                    out_motion.extend_from_slice(&chunk.motion);
+                    out_condition.extend_from_slice(&chunk.condition);
+                    out_moves.extend(chunk.moves);
+                    out_scans.extend(chunk.scans);
                 }
                 Frames::Thin(every) => {
                     let every = every.max(1);
@@ -315,6 +341,12 @@ impl LabMatch {
         Step {
             frames: out_frames,
             frame_numbers: numbers,
+            fine: out_fine,
+            ball_state: out_ball_state,
+            motion: out_motion,
+            condition: out_condition,
+            moves: out_moves,
+            scans: out_scans,
             first_frame,
             frame_count: self.frames,
             events,
