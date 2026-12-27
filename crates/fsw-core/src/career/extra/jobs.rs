@@ -240,7 +240,7 @@ pub fn retire(world: &mut World, career: &mut Career) -> Result<RetirementSummar
         seasons_managed,
         trophies: prof.trophies,
         reputation: prof.reputation,
-        reputation_word: prof.reputation_word,
+        reputation_word: prof.reputation_word.to_string(),
         date: today,
     })
 }
