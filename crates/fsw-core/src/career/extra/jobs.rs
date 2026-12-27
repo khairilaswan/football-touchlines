@@ -162,6 +162,7 @@ pub fn resign(world: &mut World, career: &mut Career) -> Result<String, String> 
     let name = world.club(career.club_id).map(|c| c.name.clone()).unwrap_or_default();
     career.extra.jobs.out_of_work_since = Some(today);
     career.sacked = true;
+    career.retired_spectator = false;
     career.board.ultimatum = None;
     shift_standing(career, -2.0);
     let old = career.club_id;
@@ -171,6 +172,129 @@ pub fn resign(world: &mut World, career: &mut Career) -> Result<String, String> 
     career.seat.manager = true;
     career.message("Board", "Resignation accepted", format!("The board of {name} has accepted your resignation and wishes you well."));
     Ok(format!("You have resigned as manager of {name}."))
+}
+
+/// Career legacy snapshot returned when a manager formally retires.
+#[derive(Debug, Clone, Serialize)]
+pub struct RetirementSummary {
+    pub name: String,
+    pub role: String,
+    pub club: String,
+    pub days_in_job: i64,
+    pub clubs_managed: usize,
+    pub seasons_managed: usize,
+    pub trophies: Vec<crate::career::profile::Trophy>,
+    pub reputation: u8,
+    pub reputation_word: String,
+    pub date: Date,
+}
+
+/// Formally retires the current manager and enters Spectator Mode in the same living world.
+/// From Spectator Mode, the player can keep simulating/watching the world or start a new manager
+/// in the same world while preserving all history, trophies, records, and current date.
+pub fn retire(world: &mut World, career: &mut Career) -> Result<RetirementSummary, String> {
+    let prof = crate::career::profile::my_profile(world, career);
+    let today = career.date;
+    let club_name = world.club(career.club_id).map(|c| c.name.clone()).unwrap_or_default();
+
+    if !out_of_work(career) && !career.sacked {
+        ensure_spell(career);
+        if let Some(s) = career.extra.jobs.spells.last_mut() {
+            s.to = Some(today);
+            s.ended = "Retired".into();
+        }
+        career.board.ultimatum = None;
+        let old = career.club_id;
+        archive_outgoing_fairplay(career, old);
+        let was_manager = career.seat.manager;
+        if was_manager {
+            career.seat.manager = false;
+            super::super::replace_manager(world, career, old, None);
+            career.seat.manager = true;
+        }
+    }
+
+    career.extra.jobs.out_of_work_since = Some(today);
+    career.sacked = true;
+    career.retired_spectator = true;
+
+    let clubs_managed = career.extra.jobs.spells.len().max(1);
+    let seasons_managed = career.history.len();
+
+    career.message(
+        "Football World",
+        "Retirement announced",
+        format!(
+            "{} has officially retired from management{}. You are now in Spectator Mode — you can continue watching this football world unfold or start a new manager in the same world at any time.",
+            prof.name,
+            if club_name.is_empty() { String::new() } else { format!(" after leaving {club_name}") }
+        ),
+    );
+
+    Ok(RetirementSummary {
+        name: prof.name,
+        role: prof.role,
+        club: prof.club,
+        days_in_job: prof.days_in_job,
+        clubs_managed,
+        seasons_managed,
+        trophies: prof.trophies,
+        reputation: prof.reputation,
+        reputation_word: prof.reputation_word,
+        date: today,
+    })
+}
+
+/// Starts a fresh manager career inside the same living world (preserving date, history, Elo,
+/// competitions, and player/staff records) at `club`.
+pub fn start_new_manager_in_world(
+    world: &mut World,
+    career: &mut Career,
+    pack: &Pack,
+    club: Id,
+    first_name: Option<String>,
+    last_name: Option<String>,
+) -> Result<String, String> {
+    let club_name = world.club(club).map(|c| c.name.clone()).ok_or("No such club.")?;
+    let today = career.date;
+
+    // If still actively employed at another club, vacate it cleanly first.
+    if !out_of_work(career) && !career.sacked && career.club_id != club {
+        let old = career.club_id;
+        career.seat.manager = false;
+        super::super::replace_manager(world, career, old, None);
+    }
+
+    if let Some(f) = first_name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        career.profile.first_name = f;
+    }
+    if let Some(l) = last_name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        career.profile.last_name = l;
+    }
+    career.seat = crate::career::Seat::club(false, true);
+    career.retired_spectator = false;
+    career.extra.jobs.spells = vec![Spell { club, from: today, to: None, ended: String::new() }];
+    career.extra.jobs.standing = None;
+    career.extra.jobs.openings.retain(|x| x.club != club);
+
+    move_to(world, career, pack, club);
+    crate::career::profile::start(world, career);
+
+    let comp = world
+        .club(club)
+        .and_then(|c| world.competition(c.competition_id))
+        .map(|c| c.name.clone())
+        .unwrap_or_default();
+    news::manager_change(world, career, club, None, career.profile.name());
+    career.message(
+        "Board",
+        "Welcome",
+        format!(
+            "Welcome to {club_name}. You begin a new chapter in {comp} today. The board has set out its expectations on the Board screen."
+        ),
+    );
+    super::super::agenda::schedule_milestone_press(career, format!("New appointment press conference — {club_name}"), 1);
+    Ok(format!("You are now the manager of {club_name}."))
 }
 
 /// A club the game runs is about to sack its manager. Returns true when
@@ -701,6 +825,7 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     career.club_id = club;
     career.seat.manager = true;
     career.sacked = false;
+    career.retired_spectator = false;
     career.extra.jobs.out_of_work_since = None;
     // Everything that belonged to the old job starts again.
     career.training = Default::default();

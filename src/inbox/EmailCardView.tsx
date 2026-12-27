@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { niceDate } from "../api";
 import { RichText, useNameIndex, whoByName } from "../comms/names";
+import Face, { lookFromSeed } from "../components/Face";
 import { formatInboxWhen } from "../screens/career/inboxHelpers";
 import EuroBadge from "../ui/EuroBadge";
 import { useGameNav } from "../ui/GameNav";
@@ -16,6 +17,8 @@ import type {
   EmailMasthead,
   EmailMastheadArchetype,
   EmailRosterGridBlock,
+  EmailTrainingPlayerRating,
+  EmailTrainingReviewBlock,
   InboxItem,
 } from "./types";
 import "./emailCards.css";
@@ -456,7 +459,258 @@ function renderBlock(block: EmailBlock, idx: number, compact: boolean): ReactNod
           ))}
         </div>
       );
+    case "training_review":
+      return <TrainingReviewBlockView key={idx} block={block} compact={compact} />;
   }
+}
+
+function TrainingDonut({ sessions }: { sessions: EmailTrainingReviewBlock["sessions"] }) {
+  const total = sessions.reduce((acc, s) => acc + s.count, 0) || 1;
+  const radius = 34;
+  const circ = 2 * Math.PI * radius;
+  let offset = 0;
+
+  return (
+    <svg className="ec-tr-donut" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label={`Sessions breakdown, ${total} total`}>
+      <circle cx="48" cy="48" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="14" />
+      {sessions.map((s) => {
+        const seg = (s.count / total) * circ;
+        const dashArray = `${Math.max(1.5, seg - 1.5)} ${circ}`;
+        const dashOffset = -offset;
+        offset += seg;
+        return (
+          <circle
+            key={s.label}
+            cx="48"
+            cy="48"
+            r={radius}
+            fill="none"
+            stroke={s.color}
+            strokeWidth="14"
+            strokeDasharray={dashArray}
+            strokeDashoffset={dashOffset}
+            transform="rotate(-90 48 48)"
+          />
+        );
+      })}
+      <text x="48" y="46" textAnchor="middle" className="ec-tr-donut-num">
+        {total}
+      </text>
+      <text x="48" y="58" textAnchor="middle" className="ec-tr-donut-lbl">
+        SESSIONS
+      </text>
+    </svg>
+  );
+}
+
+function TrainingPerformerCard({
+  player,
+  tone,
+}: {
+  player: EmailTrainingPlayerRating;
+  tone: "best" | "worst";
+}) {
+  const nav = useGameNav();
+  const look = useMemo(() => lookFromSeed(`tr-${player.id ?? player.name}`), [player.id, player.name]);
+  const deltaUp = player.delta >= 0.05;
+  const deltaDown = player.delta <= -0.05;
+
+  return (
+    <div className={`ec-tr-featured is-${tone}`}>
+      <div className="ec-tr-avatar">
+        <Face look={look} size={42} shirt={tone === "best" ? "#1e3a5f" : "#3f242a"} />
+      </div>
+      <div className="ec-tr-featured-info">
+        <div className="ec-tr-featured-name">
+          {player.id !== null && nav?.openPlayer ? (
+            <button type="button" className="link inline ec-tr-name-btn" onClick={() => nav.openPlayer(player.id!)}>
+              {player.name}
+            </button>
+          ) : (
+            <strong>{player.name}</strong>
+          )}
+        </div>
+        <div className="ec-tr-featured-meta">
+          <span>Rating</span>
+          <strong className={`ec-tr-score is-${tone}`}>{player.rating.toFixed(2)}</strong>
+          {deltaUp && (
+            <span className="ec-tr-trend is-up" title={`Up ${player.delta.toFixed(2)} from last week`}>
+              ▲
+            </span>
+          )}
+          {deltaDown && (
+            <span className="ec-tr-trend is-down" title={`Down ${Math.abs(player.delta).toFixed(2)} from last week`}>
+              ▼
+            </span>
+          )}
+          {!deltaUp && !deltaDown && (
+            <span className="ec-tr-trend is-flat" title="Steady from last week">
+              —
+            </span>
+          )}
+        </div>
+      </div>
+      {player.id !== null && nav?.openChat && (
+        <button
+          type="button"
+          className="secondary small ec-tr-talk-btn"
+          onClick={() => nav.openChat!({ kind: "player", id: player.id! })}
+          data-tip={tone === "best" ? `Praise ${player.name} for training` : `Speak to ${player.name} about training`}
+        >
+          {tone === "best" ? "Praise" : "Talk"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function TrainingReviewBlockView({
+  block,
+  compact,
+}: {
+  block: EmailTrainingReviewBlock;
+  compact: boolean;
+}) {
+  const nav = useGameNav();
+  const intensityTone =
+    block.intensityLevel === "High" ? "danger" : block.intensityLevel === "Medium" ? "warning" : "positive";
+
+  return (
+    <div className={`ec-tr-wrap ${compact ? "is-compact" : ""}`}>
+      <p className="ec-tr-intro">{block.intro}</p>
+
+      {/* Top Grid: Sessions Donut + Intensity Load */}
+      <div className="ec-tr-top-grid">
+        <section className="ec-tr-panel">
+          <h4 className="ec-tr-head">Sessions</h4>
+          <div className="ec-tr-sessions-body">
+            <TrainingDonut sessions={block.sessions} />
+            <ul className="ec-tr-legend">
+              {block.sessions.map((s) => (
+                <li key={s.label}>
+                  <span className="ec-tr-count" style={{ background: s.color }}>
+                    {s.count}
+                  </span>
+                  <span className="ec-tr-cat">{s.label}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
+        <section className="ec-tr-panel">
+          <h4 className="ec-tr-head">Intensity</h4>
+          <div className="ec-tr-intensity-row">
+            <div>
+              <span className="ec-tr-sublabel">Training Load</span>
+              <div className={`ec-tr-intensity-val ec-text-${intensityTone}`}>{block.intensityLevel}</div>
+            </div>
+            <div className="ec-tr-load-track" aria-label={`Training load ${block.intensityLevel}`}>
+              <div
+                className={`ec-tr-load-fill is-${intensityTone}`}
+                style={{ width: `${block.intensityScore}%` }}
+              />
+            </div>
+          </div>
+          {block.intensityNote && <p className="ec-tr-note">{block.intensityNote}</p>}
+        </section>
+      </div>
+
+      {/* Training Performance: Summary + Avg Rating + Best/Worst */}
+      <section className="ec-tr-panel">
+        <div className="ec-tr-perf-head">
+          <div>
+            <h4 className="ec-tr-head">Training Performance</h4>
+            <p className="ec-tr-note">{block.performanceNote}</p>
+          </div>
+          <div className="ec-tr-avg-box">
+            <span className="ec-tr-sublabel">Avg. Training Rating</span>
+            <strong className="ec-tr-avg-val">{block.avgRating.toFixed(2)}</strong>
+          </div>
+        </div>
+
+        <div className="ec-tr-bw-grid">
+          <div className="ec-tr-bw-col">
+            <div className="ec-tr-bw-title is-best">Best</div>
+            {block.best[0] && <TrainingPerformerCard player={block.best[0]} tone="best" />}
+            {!compact && block.best.slice(1).length > 0 && (
+              <ul className="ec-tr-runner-list">
+                {block.best.slice(1).map((p) => (
+                  <li key={`${p.id ?? p.name}`}>
+                    {p.id !== null && nav?.openPlayer ? (
+                      <button type="button" className="link inline ec-tr-name-btn" onClick={() => nav.openPlayer(p.id!)}>
+                        {p.name}
+                      </button>
+                    ) : (
+                      <span>{p.name}</span>
+                    )}
+                    <span className="ec-tr-runner-score is-best">{p.rating.toFixed(2)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="ec-tr-bw-col">
+            <div className="ec-tr-bw-title is-worst">Worst</div>
+            {block.worst[0] ? (
+              <TrainingPerformerCard player={block.worst[0]} tone="worst" />
+            ) : (
+              <p className="ec-tr-note">No players fell below training standards this week.</p>
+            )}
+            {!compact && block.worst.slice(1).length > 0 && (
+              <ul className="ec-tr-runner-list">
+                {block.worst.slice(1).map((p) => (
+                  <li key={`${p.id ?? p.name}`}>
+                    {p.id !== null && nav?.openPlayer ? (
+                      <button type="button" className="link inline ec-tr-name-btn" onClick={() => nav.openPlayer(p.id!)}>
+                        {p.name}
+                      </button>
+                    ) : (
+                      <span>{p.name}</span>
+                    )}
+                    <span className="ec-tr-runner-score is-worst">{p.rating.toFixed(2)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Tactical Familiarity + Weekly Gains/Injuries */}
+      {!compact && (
+        <section className="ec-tr-panel">
+          <div className="ec-tr-fam-head">
+            <h4 className="ec-tr-head">Tactical Familiarity</h4>
+            <span className="ec-tr-fam-pct">
+              {block.familiarityPct}% · {block.familiaritySessions} {block.familiaritySessions === 1 ? "session" : "sessions"}
+            </span>
+          </div>
+          <div className="ec-tr-fam-track">
+            <div className="ec-tr-fam-fill" style={{ width: `${block.familiarityPct}%` }} />
+          </div>
+          {block.familiarityNote && <p className="ec-tr-note">{block.familiarityNote}</p>}
+          {(block.gains.length > 0 || block.injuries.length > 0) && (
+            <div className="ec-tr-extras">
+              {block.gains.length > 0 && (
+                <div>
+                  <span className="ec-tr-sublabel">Notable Gains: </span>
+                  <span className="ec-tr-extra-val">{block.gains.join(" · ")}</span>
+                </div>
+              )}
+              {block.injuries.length > 0 && (
+                <div>
+                  <span className="ec-tr-sublabel">Training Injuries: </span>
+                  <span className="ec-text-danger">{block.injuries.join(" · ")}</span>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
 }
 
 export interface EmailCardViewProps {
@@ -491,19 +745,74 @@ export default function EmailCardView({
   const doc = useMemo(() => buildEmailDocument(item), [item]);
   const nav = useGameNav();
   const nameIndex = useNameIndex();
+  const isDutyProposal = /^duty\d+$/.test(item.key);
   const scoutPlayerName = useMemo(() => extractScoutReportPlayerName(item), [item]);
   const scoutPlayerId = useMemo(() => {
-    if (item.player_id != null && item.player_id > 0) return item.player_id;
+    if (isDutyProposal) return null;
+    if (item.player_id != null && item.player_id > 0 && (item.category === "scouting" || !!scoutPlayerName)) {
+      return item.player_id;
+    }
     if (!scoutPlayerName) return null;
     const hit = whoByName(nameIndex, scoutPlayerName);
     return hit && hit.kind === "player" ? hit.id : null;
-  }, [item.player_id, scoutPlayerName, nameIndex]);
+  }, [isDutyProposal, item.player_id, item.category, scoutPlayerName, nameIndex]);
   const hasQuickReportLink = scoutPlayerId !== null && !!(nav?.openScoutReport || nav?.openPlayer);
+  const trainingReviewBlock = doc.blocks.find((b): b is EmailTrainingReviewBlock => b.type === "training_review") ?? null;
+
+  // For staff approval proposals ("For your approval: Help Geovany Quenda and his family settle"),
+  // resolve any named player and sender staff so the manager can talk to them directly instead of
+  // seeing a redundant "Approve or turn down" button.
+  const proposalContacts = useMemo(() => {
+    if (!isDutyProposal) return { player: null as { id: number; name: string } | null, sender: null as { who: import("../types").Who; name: string } | null };
+    const extractSubjectPlayerName = (): string | null => {
+      const m = /for your approval:\s*(?:help|offer|give|rest|fine|praise|support|send|loan move for)\s+([A-ZÀ-Ý][\wÀ-ÿ'-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'-]+)+?)(?:\s+(?:and|a|an|to|for|on|with|in|extra|time|his|her)\b|[.,]|$)/i.exec(item.subject);
+      return m?.[1] ? m[1].trim() : null;
+    };
+    let playerHit: { id: number; name: string } | null = null;
+    if (item.player_id != null && item.player_id > 0) {
+      const ref = nameIndex.targets.get(`player:${item.player_id}`);
+      playerHit = { id: item.player_id, name: ref?.name || extractSubjectPlayerName() || "player" };
+    }
+    const haystack = `${item.subject} ${item.body}`;
+    if (!playerHit) {
+      for (const entry of nameIndex.targets.values()) {
+        if (entry.kind === "player" && entry.name.length >= 4 && haystack.includes(entry.name)) {
+          playerHit = { id: entry.id, name: entry.name };
+          break;
+        }
+      }
+    }
+    const cleanSender = item.from.replace(/\s*\([^)]*\)\s*$/, "").split(/\s*·\s*/)[0].trim();
+    const senderWho = whoByName(nameIndex, cleanSender);
+    const senderHit = senderWho
+      ? { who: senderWho, name: cleanSender }
+      : cleanSender
+        ? { who: null as unknown as import("../types").Who, name: cleanSender }
+        : null;
+    if (!playerHit) {
+      const fallbackName = extractSubjectPlayerName();
+      if (fallbackName) {
+        playerHit = { id: 0, name: fallbackName };
+      }
+    }
+    return { player: playerHit, sender: senderHit };
+  }, [isDutyProposal, item.player_id, item.subject, item.body, item.from, nameIndex]);
+
   const leadsWithFocalCard = doc.blocks[0]?.type === "hero" || doc.blocks[0]?.type === "deal_summary";
   const whenText = formatInboxWhen(item, niceDate, !compact);
 
   // In compact Portal preview, show the most informative 2 blocks so the pane stays crisp.
   const renderedBlocks = compact ? doc.blocks.slice(0, 2) : doc.blocks;
+
+  const showPrimaryScreenCta = !doc.hidePrimaryScreenCta && canOpenScreen && !!item.screen && !!onOpenScreen;
+  const showFooter =
+    doc.inlineActions.length > 0 ||
+    hasQuickReportLink ||
+    showPrimaryScreenCta ||
+    !!trainingReviewBlock ||
+    (isDutyProposal && (!!proposalContacts.player || !!proposalContacts.sender)) ||
+    !!extraFooterActions ||
+    item.kind !== "message";
 
   return (
     <div
@@ -561,8 +870,8 @@ export default function EmailCardView({
         </div>
       )}
 
-      {/* 5. Contextual Footer Actions (Phase 3 Inline Decisions + Quick Report Link + Screen Jump) */}
-      {(doc.inlineActions.length > 0 || hasQuickReportLink || (canOpenScreen && item.screen) || extraFooterActions || item.kind !== "message") && (
+      {/* 5. Contextual Footer Actions (Phase 3 Inline Decisions + Quick Talk/Profile + Screen Jump) */}
+      {showFooter && (
         <footer className="ec-footer">
           <div className="ec-footer-actions">
             {doc.inlineActions.map((act) => {
@@ -587,6 +896,74 @@ export default function EmailCardView({
               );
             })}
 
+            {/* Contextual Talk & Inspect actions on Staff Approval Proposals */}
+            {isDutyProposal && proposalContacts.player && (
+              <button
+                type="button"
+                className={`ec-action-btn secondary ${compact ? "small" : ""}`}
+                onClick={() => {
+                  if (proposalContacts.player!.id > 0 && nav?.openChat) {
+                    nav.openChat({ kind: "player", id: proposalContacts.player!.id });
+                  } else if (onOpenScreen) {
+                    onOpenScreen("contacts");
+                  }
+                }}
+                data-tip={`Speak directly with ${proposalContacts.player.name} before deciding`}
+              >
+                Talk to {proposalContacts.player.name}
+              </button>
+            )}
+
+            {isDutyProposal && proposalContacts.player && proposalContacts.player.id > 0 && nav?.openPlayer && (
+              <button
+                type="button"
+                className={`ec-action-btn secondary ${compact ? "small" : ""}`}
+                onClick={() => nav.openPlayer(proposalContacts.player!.id)}
+                data-tip={`Inspect ${proposalContacts.player.name}'s profile and morale`}
+              >
+                Player Profile
+              </button>
+            )}
+
+            {isDutyProposal && proposalContacts.sender && (
+              <button
+                type="button"
+                className={`ec-action-btn secondary ${compact ? "small" : ""}`}
+                onClick={() => {
+                  if (proposalContacts.sender!.who && nav?.openChat) {
+                    nav.openChat(proposalContacts.sender!.who);
+                  } else if (onOpenScreen) {
+                    onOpenScreen("contacts");
+                  }
+                }}
+                data-tip={`Ask ${proposalContacts.sender.name} about this recommendation`}
+              >
+                Talk to {proposalContacts.sender.name}
+              </button>
+            )}
+
+            {/* FM24-style shortcuts on Training Week In Review emails */}
+            {trainingReviewBlock && onOpenScreen && (
+              <>
+                <button
+                  type="button"
+                  className={`ec-action-btn ec-btn-primary ${compact ? "small" : ""}`}
+                  onClick={() => onOpenScreen(trainingReviewBlock.squadKey === "first_team" ? "training" : "academy")}
+                  data-tip="Open the weekly training schedule"
+                >
+                  Edit Training
+                </button>
+                <button
+                  type="button"
+                  className={`ec-action-btn secondary ${compact ? "small" : ""}`}
+                  onClick={() => onOpenScreen("duties")}
+                  data-tip="Adjust staff training responsibilities"
+                >
+                  Staff Responsibilities
+                </button>
+              </>
+            )}
+
             {scoutPlayerId !== null && nav?.openScoutReport && (
               <button
                 type="button"
@@ -609,11 +986,11 @@ export default function EmailCardView({
               </button>
             )}
 
-            {canOpenScreen && item.screen && onOpenScreen && (
+            {showPrimaryScreenCta && (
               <button
                 type="button"
                 className={`ec-action-btn ${hasQuickReportLink || doc.inlineActions.some((a) => a.intent === "primary") ? "secondary" : "ec-btn-primary"} ${compact ? "small" : ""}`}
-                onClick={() => onOpenScreen(item.screen!)}
+                onClick={() => onOpenScreen!(item.screen!)}
                 data-tip="Enter"
               >
                 {doc.primaryCtaLabel}

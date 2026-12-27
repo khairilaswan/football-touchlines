@@ -107,6 +107,9 @@ pub struct CareerHeader {
     pub pages: Vec<super::pages::PageInfo>,
     /// A manager between jobs.
     pub out_of_work: bool,
+    /// True when the player retired and is watching the world in Spectator Mode.
+    #[serde(default)]
+    pub retired_spectator: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -510,6 +513,7 @@ pub fn header(world: &World, career: &Career) -> CareerHeader {
         facility_alerts: career.facilities.situations.len(),
         pages: super::pages::list(world, career),
         out_of_work: super::extra::jobs::out_of_work(career),
+        retired_spectator: career.retired_spectator,
     }
 }
 

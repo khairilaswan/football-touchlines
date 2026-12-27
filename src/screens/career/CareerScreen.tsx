@@ -56,7 +56,7 @@ import { NameIndexProvider } from "../../comms/names";
 import { NpcCardDialog } from "../../npc/NpcCard";
 import ChatDialog from "./ChatDialog";
 import ProcessingCalendarOverlay, { type ProcessingCalendarView } from "./ProcessingCalendarOverlay";
-import AssistantDock from "../../assistant/AssistantDock";
+import AssistantDock, { loadAssistantDockSide, type AssistantDockSide } from "../../assistant/AssistantDock";
 import type { AssistantAction } from "../../assistant/types";
 import type { TalkKind, Who } from "../../types";
 import type { KnockInfo } from "../../agenda/types";
@@ -74,6 +74,7 @@ import LocationBar from "../../agenda/LocationBar";
 import OpenChatsPill from "../../talk/OpenChatsPill";
 import PhoneDock from "../../phone/PhoneDock";
 import BottomRightStack from "../../ui/BottomRightStack";
+import RetireLegacyModal from "../../profile/RetireLegacyModal";
 import { openPhone } from "../../phone/api";
 import type { Opening } from "../../comms/types";
 import ChatFace from "../../ui/ChatFace";
@@ -111,7 +112,7 @@ import { ReportDialog } from "../../agenda/MeetingReport";
 import { useMoveGuard } from "../../agenda/MoveGuard";
 import type { AgendaView, Ongoing, Report, Upcoming, VipArrival } from "../../agenda/types";
 
-export type Tab = "home" | "location" | "team_overview" | "academy_overview" | "competitions_overview" | "data_overview" | "transfers_overview" | "club_overview" | "social_overview" | "world_overview" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}` | `custom:${string}`;
+export type Tab = "home" | "location" | "team_overview" | "academy_overview" | "competitions_overview" | "data_overview" | "transfers_overview" | "club_overview" | "social_overview" | "world_overview" | "inbox" | "schedule" | "profile" | "holiday" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}` | `custom:${string}`;
 
 type Overlay =
   | { kind: "prematch" }
@@ -147,8 +148,9 @@ export default function CareerScreen({
     setAnLink(section === "dash" ? { section, ask: sub === "ask" ? String(args.q ?? "") : undefined } : { section, tab: sub, args });
     setTab(`an:${section}` as Tab);
   };
-  /** The career has ended (a manager between jobs carries on). */
-  const over = header.sacked && !header.out_of_work;
+  /** The career has ended (a manager between jobs or watching as a retired spectator carries on). */
+  const over = header.sacked && !header.out_of_work && !header.retired_spectator;
+  const [newManagerOpen, setNewManagerOpen] = useState(false);
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -214,7 +216,7 @@ export default function CareerScreen({
     false | { target?: Target; picture?: string | null; kind?: string; mode?: "create" | "edit" | "quick" | "upload" }
   >(false);
   useEffect(() => {
-    if (header.out_of_work) {
+    if (header.out_of_work || header.retired_spectator) {
       setOwnPlayerIds(new Set());
       return;
     }
@@ -223,12 +225,22 @@ export default function CareerScreen({
       .then((list) => setOwnPlayerIds(new Set(list.map((p) => p.id))))
       .catch(() => {});
     import("../../ui/PlayerHighlightStore").then((m) => m.refreshPlayerHighlights()).catch(() => {});
-  }, [dayRefresh, header.club_id, header.out_of_work]);
+  }, [dayRefresh, header.club_id, header.out_of_work, header.retired_spectator]);
+  const onExitRef = useRef(onExit);
+  onExitRef.current = onExit;
   useEffect(() => {
     const onSquadChanged = () => {
       setRefresh((r) => r + 1);
       setDayRefresh((r) => r + 1);
     };
+    const onCareerHeader = (e: Event) => {
+      const next = (e as CustomEvent<CareerHeader>).detail;
+      if (next) setHeader(next);
+      setOverlay(null);
+      setRefresh((r) => r + 1);
+      setDayRefresh((r) => r + 1);
+    };
+    const onCareerExit = () => onExitRef.current();
     const settings = () => setArtOpen(true);
     const studio = (e: Event) => {
       const d = (e as CustomEvent).detail as
@@ -244,12 +256,18 @@ export default function CareerScreen({
     // Any screen can ask to open another: detail is the tab key.
     const go = (e: Event) => setTab((e as CustomEvent).detail as Tab);
     window.addEventListener("fsw-squad-changed", onSquadChanged);
+    window.addEventListener("fsw-inbox-prefs-changed", onSquadChanged);
+    window.addEventListener("fsw-career-header", onCareerHeader);
+    window.addEventListener("fsw-career-exit", onCareerExit);
     window.addEventListener("fsw-go", go);
     window.addEventListener("fsw-studio-settings", settings);
     window.addEventListener("fsw-studio-open", studio);
     window.addEventListener("fsw-studio-browse", browse);
     return () => {
       window.removeEventListener("fsw-squad-changed", onSquadChanged);
+      window.removeEventListener("fsw-inbox-prefs-changed", onSquadChanged);
+      window.removeEventListener("fsw-career-header", onCareerHeader);
+      window.removeEventListener("fsw-career-exit", onCareerExit);
       window.removeEventListener("fsw-studio-settings", settings);
       window.removeEventListener("fsw-studio-open", studio);
       window.removeEventListener("fsw-studio-browse", browse);
@@ -258,6 +276,14 @@ export default function CareerScreen({
   }, []);
   const openStudioHub = () => window.dispatchEvent(new CustomEvent("fsw-studio-open"));
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [assistantDock, setAssistantDock] = useState<AssistantDockSide>(loadAssistantDockSide);
+  const [assistantLayout, setAssistantLayout] = useState<{ dock: AssistantDockSide; open: boolean; expanded: boolean }>({
+    dock: assistantDock,
+    open: true,
+    expanded: false,
+  });
+  const assistantRightOffset =
+    assistantLayout.dock === "right" ? (assistantLayout.open ? (assistantLayout.expanded ? 460 : 360) : 38) : 0;
   const [talk, setTalk] = useState<TalkKind | null>(null);
   const [phoneCall, setPhoneCall] = useState<{ kind: TalkKind; opening: Opening } | null>(null);
   // Open conversations belong to one career: reset and hydrate any open talks saved in this career.
@@ -327,7 +353,7 @@ export default function CareerScreen({
   }, []);
 
   useEffect(() => {
-    if (header.out_of_work || header.seat.person) {
+    if (header.out_of_work || header.retired_spectator || header.seat.person) {
       setAgendaView(null);
       return;
     }
@@ -342,7 +368,7 @@ export default function CareerScreen({
         reportVipArrivals(v.vip_arrivals);
       })
       .catch(() => setAgendaView(null));
-  }, [refresh, header.out_of_work, header.seat.person]);
+  }, [refresh, header.out_of_work, header.retired_spectator, header.seat.person]);
 
   // Automatically dismiss event-linked bottom-right notices once the event finishes or moves off today's schedule.
   useEffect(() => {
@@ -380,9 +406,9 @@ export default function CareerScreen({
   useIdleWriting(!over);
 
   useEffect(() => {
-    if (header.sacked && !header.out_of_work) setOverlay({ kind: "sacked" });
-    else if (header.out_of_work) setTab((t) => (t === "inbox" || t === "news" || t === "history" || t === "tables" || t === "comp_analysis" || t === "profile" ? t : "page:jobs"));
-  }, [header.sacked, header.out_of_work, header.club_id]);
+    if (header.sacked && !header.out_of_work && !header.retired_spectator) setOverlay({ kind: "sacked" });
+    else if (header.out_of_work) setTab((t) => (t === "inbox" || t === "news" || t === "history" || t === "tables" || t === "comp_analysis" || t === "profile" || t === "holiday" ? t : "page:jobs"));
+  }, [header.sacked, header.out_of_work, header.retired_spectator, header.club_id]);
 
   const [procCal, setProcCal] = useState<ProcessingCalendarView | null>(null);
   const [showProcOverlay, setShowProcOverlay] = useState(false);
@@ -502,8 +528,8 @@ export default function CareerScreen({
     } else if (stop.kind === "intl_match_day") setOverlay({ kind: "intl_prematch", fixture: stop.fixture_id });
     else if (stop.kind === "season_end") setOverlay({ kind: "season_end", year: stop.year });
     else if (stop.kind === "week") {
-      if (h.decisions > 0) setTab("job");
-    } else setOverlay({ kind: "sacked" });
+      if (h.decisions > 0 && !h.retired_spectator) setTab("job");
+    } else if (!h.retired_spectator) setOverlay({ kind: "sacked" });
   };
 
   // Continue: club seats step through today's diary using Option A (auto-flow routines)
@@ -664,6 +690,20 @@ export default function CareerScreen({
   const proceed = (mode?: ContinueMode) => {
     if (advancingRef.current || busy !== null || over) return;
     const effectiveMode: ContinueMode = typeof mode === "string" ? mode : "smart";
+    if (header.retired_spectator) {
+      return guard(
+        "Advancing…",
+        async () => {
+          const res = await api.advance();
+          setHeader(res.header);
+          setSaved(false);
+          setRefresh((r) => r + 1);
+          setDayRefresh((r) => r + 1);
+          afterDay(res.stop, res.header);
+        },
+        { rollsDay: true },
+      );
+    }
     if (header.out_of_work) {
       // Between jobs: a day passes and the clubs get on with their decisions.
       return guard(
@@ -1507,6 +1547,7 @@ export default function CareerScreen({
           </div>
         </header>
         )}
+        <div className={`career-workspace ${assistantDock === "right" ? "is-assistant-right" : ""}`}>
         <HeaderSlotProvider value={tabSlot}>
         <main className="content" ref={contentRef}>
           {knockChat && (
@@ -1523,6 +1564,27 @@ export default function CareerScreen({
           )}
           {(isV3Topbar || (activeHub?.item.subtabs && activeHub.item.subtabs.length > 1)) && (
             <div className={`child-tabs-slot ${isV3Topbar ? "v3-screen-tabs" : ""}`} ref={setTabSlot} />
+          )}
+          {header.retired_spectator && (
+            <div className="car-spectator-banner" role="region" aria-label="Spectator mode">
+              <div className="car-spectator-copy">
+                <span className="car-spectator-kicker">Spectator Mode · Retired</span>
+                <span className="car-spectator-sub">
+                  Watching the football world unfold ({niceDate(header.date)}). Continue day by day, simulate ahead, or step back in as a new manager.
+                </span>
+              </div>
+              <div className="car-spectator-actions">
+                <button type="button" className="secondary small" onClick={() => setTab("holiday")}>
+                  Simulate / Holiday
+                </button>
+                <button type="button" className="small" onClick={() => setNewManagerOpen(true)}>
+                  Start New Manager
+                </button>
+                <button type="button" className="secondary small" onClick={exit}>
+                  Main Menu
+                </button>
+              </div>
+            </div>
           )}
           <div className="career-content-inner">
             <ErrorBoundary
@@ -1572,6 +1634,26 @@ export default function CareerScreen({
           </div>
         </main>
         </HeaderSlotProvider>
+        <AssistantDock
+          key={header.career_uid || `${header.club_id}-${header.seat_title}`}
+          logKey={header.career_uid || `${header.club_id}-${header.seat_title}`}
+          date={header.date}
+          screens={[
+            ...flatScreens.map((s) => ({ key: s.key, label: s.label, tip: s.tip, group: s.where })),
+            {
+              key: "studio",
+              label: "Image studio",
+              tip: "Create, edit or upload pictures: AI portraits, action shots and celebrations for any player, staff member or contact; put anyone in the club kit with crest and sponsor; and the club's crest, logo, kits, stadium and facility pictures. Open it from a profile picture or Club info",
+            },
+          ]}
+          onAction={assistantAction}
+          onChanged={reload}
+          disabled={header.sacked}
+          dock={assistantDock}
+          onDockChange={setAssistantDock}
+          onLayoutChange={setAssistantLayout}
+        />
+        </div>
         {!person && !header.sacked && <SituationAlert refresh={dayRefresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
         <OpenChatsPill
           onResume={(c) => {
@@ -1579,7 +1661,11 @@ export default function CareerScreen({
             setResume({ id: c.id, kind: c.kind });
           }}
         />
-        <BottomRightStack phoneOpen={phoneDrawerOpen}>
+        <BottomRightStack
+          phoneOpen={phoneDrawerOpen}
+          compactBottom={assistantDock === "right"}
+          rightOffset={assistantRightOffset}
+        >
           {stepNote && (
             <div
               key={stepNoteSeq}
@@ -1745,22 +1831,6 @@ export default function CareerScreen({
             onOpenChange={setPhoneDrawerOpen}
           />
         </BottomRightStack>
-        <AssistantDock
-          key={header.career_uid || `${header.club_id}-${header.seat_title}`}
-          logKey={header.career_uid || `${header.club_id}-${header.seat_title}`}
-          date={header.date}
-          screens={[
-            ...flatScreens.map((s) => ({ key: s.key, label: s.label, tip: s.tip, group: s.where })),
-            {
-              key: "studio",
-              label: "Image studio",
-              tip: "Create, edit or upload pictures: AI portraits, action shots and celebrations for any player, staff member or contact; put anyone in the club kit with crest and sponsor; and the club's crest, logo, kits, stadium and facility pictures. Open it from a profile picture or Club info",
-            },
-          ]}
-          onAction={assistantAction}
-          onChanged={reload}
-          disabled={header.sacked}
-        />
         {liveEditActive && (
           <LiveEditBar tab={tab} today={header.date} onTab={setTab} onOpenStudioLayout={openLayoutStudio} />
         )}
@@ -2113,6 +2183,26 @@ export default function CareerScreen({
             setRefresh((n) => n + 1);
             setDayRefresh((n) => n + 1);
           }}
+        />
+      )}
+      {newManagerOpen && (
+        <RetireLegacyModal
+          initialStep="new_manager"
+          currentDate={header.date}
+          onContinueSpectator={() => setNewManagerOpen(false)}
+          onStartedNewManager={(nextHeader) => {
+            setNewManagerOpen(false);
+            setHeader(nextHeader);
+            setOverlay(null);
+            setTab("home");
+            setRefresh((n) => n + 1);
+            setDayRefresh((n) => n + 1);
+          }}
+          onMainMenu={() => {
+            setNewManagerOpen(false);
+            exit();
+          }}
+          onClose={() => setNewManagerOpen(false)}
         />
       )}
       {quickChat && (

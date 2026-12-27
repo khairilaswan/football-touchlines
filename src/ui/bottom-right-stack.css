@@ -2,7 +2,7 @@
 
 .br-notif-stack {
   position: fixed;
-  right: 18px;
+  right: calc(18px + var(--br-right-offset, 0px));
   bottom: 50px;
   z-index: 640;
   display: flex;
@@ -20,7 +20,7 @@
 
 @media (min-width: 860px) {
   .br-notif-stack.is-phone-open {
-    right: 424px;
+    right: calc(424px + var(--br-right-offset, 0px));
   }
 }
 

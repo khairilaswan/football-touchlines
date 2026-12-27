@@ -8,6 +8,9 @@ import type {
   EmailRosterPerson,
   EmailTableRow,
   EmailTone,
+  EmailTrainingPlayerRating,
+  EmailTrainingReviewBlock,
+  EmailTrainingSessionSlice,
   InboxCategory,
   InboxItem,
 } from "./types";
@@ -379,6 +382,21 @@ export function parseInlineActions(item: InboxItem): EmailInlineAction[] {
         intent: "secondary",
         tip: "Delegate this press conference to your assistant manager",
         command: { kind: "send_assistant_press" },
+      },
+    ];
+  }
+
+  const trSquadMatch = /\[TRAINING_REVIEW\][\s\S]*?squad_key:\s*(first_team|u21|u18)/i.exec(item.body);
+  if (trSquadMatch) {
+    const squad = trSquadMatch[1].toLowerCase() as "first_team" | "u21" | "u18";
+    const squadLabel = squad === "first_team" ? "First Team" : squad === "u21" ? "U21s" : "U18s";
+    return [
+      {
+        id: `toggle-training-emails-${squad}`,
+        label: `Toggle ${squadLabel} Training Emails`,
+        intent: "secondary",
+        tip: `Mute or re-enable weekly Training Week In Review emails for ${squadLabel}`,
+        command: { kind: "toggle_training_emails", squad },
       },
     ];
   }
@@ -1124,6 +1142,115 @@ function parseScoutReportTemplate(item: InboxItem): EmailBlock[] | null {
   ];
 }
 
+const TRAINING_SESSION_COLORS: Record<string, string> = {
+  General: "#64748b",
+  "Match Preparation": "#6366f1",
+  "Set Pieces": "#0284c7",
+  Physical: "#06b6d4",
+  "Match Focus": "#7c3aed",
+  Tactical: "#3b82f6",
+  Defending: "#22c55e",
+  Attacking: "#f59e0b",
+  Technical: "#14b8a6",
+};
+
+function parseTrainingPlayerList(raw: string | undefined): EmailTrainingPlayerRating[] {
+  if (!raw || raw.trim().toLowerCase() === "none") return [];
+  const out: EmailTrainingPlayerRating[] = [];
+  for (const entry of raw.split(";")) {
+    const parts = entry.split("|").map((s) => s.trim());
+    if (parts.length >= 3) {
+      const idNum = Number(parts[0]);
+      const name = parts[1];
+      const rating = Number(parts[2]);
+      const delta = parts[3] ? Number(parts[3]) : 0;
+      if (name && Number.isFinite(rating)) {
+        out.push({
+          id: Number.isFinite(idNum) && idNum > 0 ? idNum : null,
+          name,
+          rating,
+          delta: Number.isFinite(delta) ? delta : 0,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** 11. "Training Week In Review - ..." — FM24-style weekly squad training summary card. */
+export function parseTrainingReviewTemplate(item: InboxItem): EmailBlock[] | null {
+  const m = /\[TRAINING_REVIEW\]([\s\S]*?)\[\/TRAINING_REVIEW\]/.exec(item.body);
+  if (!m) return null;
+
+  const intro = item.body.slice(0, m.index).trim() || "I have compiled a report on this week's training.";
+  const fields: Record<string, string> = {};
+  for (const line of m[1].split("\n")) {
+    const idx = line.indexOf(":");
+    if (idx <= 0) continue;
+    const k = line.slice(0, idx).trim().toLowerCase();
+    const v = line.slice(idx + 1).trim();
+    fields[k] = v;
+  }
+
+  const rawSquadKey = (fields.squad_key || "first_team").toLowerCase();
+  const squadKey: "first_team" | "u21" | "u18" =
+    rawSquadKey === "u21" || rawSquadKey === "u18" ? rawSquadKey : "first_team";
+  const squadTitle =
+    fields.squad_title ||
+    item.subject.replace(/^Training Week In Review\s*[-–—]\s*/i, "").trim() ||
+    "First Team";
+
+  const sessions: EmailTrainingSessionSlice[] = [];
+  for (const part of (fields.sessions || "").split(",")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const label = part.slice(0, eq).trim();
+    const count = Number(part.slice(eq + 1).trim());
+    if (label && Number.isFinite(count) && count > 0) {
+      sessions.push({
+        label,
+        count,
+        color: TRAINING_SESSION_COLORS[label] ?? "#38bdf8",
+      });
+    }
+  }
+
+  const rawLevel = (fields.intensity_level || "Medium").toLowerCase();
+  const intensityLevel: "Low" | "Medium" | "High" =
+    rawLevel === "low" ? "Low" : rawLevel === "high" ? "High" : "Medium";
+  const intensityScore = Number(fields.intensity_score) || (intensityLevel === "Low" ? 35 : intensityLevel === "High" ? 82 : 58);
+  const avgRating = Number(fields.avg_rating) || 7.25;
+  const familiarityPct = Number(fields.familiarity_pct) || 70;
+  const familiaritySessions = Number(fields.familiarity_sessions) || 0;
+
+  const parseCsvNone = (raw: string | undefined): string[] => {
+    if (!raw || raw.trim().toLowerCase() === "none") return [];
+    return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  };
+
+  const block: EmailTrainingReviewBlock = {
+    type: "training_review",
+    squadKey,
+    squadTitle,
+    intro,
+    sessions,
+    intensityLevel,
+    intensityScore: Math.max(0, Math.min(100, intensityScore)),
+    intensityNote: fields.intensity_note || "",
+    avgRating,
+    performanceNote: fields.performance_note || "",
+    best: parseTrainingPlayerList(fields.best),
+    worst: parseTrainingPlayerList(fields.worst),
+    familiarityPct: Math.max(0, Math.min(100, familiarityPct)),
+    familiaritySessions,
+    familiarityNote: fields.familiarity_note || "",
+    gains: parseCsvNone(fields.gains),
+    injuries: parseCsvNone(fields.injuries),
+  };
+
+  return [block];
+}
+
 // ---------------------------------------------------------------------------
 // Phase 2: Universal Smart Fallback Formatter (for all other ~200 emails)
 // ---------------------------------------------------------------------------
@@ -1206,12 +1333,16 @@ export function buildEmailDocument(item: InboxItem): EmailDocument {
   const inlineActions = parseInlineActions(item);
   const primaryCtaLabel = inferContextualActionLabel(item);
   const subject = humanizeDatesInText(item.subject);
+  const isDutyProposal = /^duty\d+$/.test(item.key);
+  // Staff proposals already have Approve Proposal + Decline inline, so hide the redundant "Approve or turn down" button.
+  const hidePrimaryScreenCta = isDutyProposal;
 
   if (item.blocks && item.blocks.length > 0) {
-    return { masthead, subject, blocks: item.blocks, primaryCtaLabel, inlineActions, templateId: "native" };
+    return { masthead, subject, blocks: item.blocks, primaryCtaLabel, hidePrimaryScreenCta, inlineActions, templateId: "native" };
   }
 
   const matchers: [string, (i: InboxItem) => EmailBlock[] | null][] = [
+    ["training_review", parseTrainingReviewTemplate],
     ["loans", parseLoansTemplate],
     ["pay_rises", parsePayRisesTemplate],
     ["backroom_staff", parseBackroomStaffTemplate],
@@ -1227,7 +1358,15 @@ export function buildEmailDocument(item: InboxItem): EmailDocument {
   for (const [templateId, fn] of matchers) {
     const blocks = fn(item);
     if (blocks && blocks.length > 0) {
-      return { masthead, subject, blocks, primaryCtaLabel, inlineActions, templateId };
+      return {
+        masthead,
+        subject,
+        blocks,
+        primaryCtaLabel,
+        hidePrimaryScreenCta: hidePrimaryScreenCta || templateId === "training_review",
+        inlineActions,
+        templateId,
+      };
     }
   }
 
@@ -1236,6 +1375,7 @@ export function buildEmailDocument(item: InboxItem): EmailDocument {
     subject,
     blocks: parseUniversalFallback(item),
     primaryCtaLabel,
+    hidePrimaryScreenCta,
     inlineActions,
     templateId: "universal",
   };

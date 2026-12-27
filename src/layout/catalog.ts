@@ -41,6 +41,7 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "inbox", label: "Inbox", category: "office", icon: "inbox", tip: "Every message, decision and deadline in one place", kind: "screen", large: true },
   { key: "contacts", label: "Contacts", category: "office", icon: "contacts", tip: "Talk to players, staff, agents, board or press", kind: "screen", large: true },
   { key: "profile", label: "My Profile", category: "office", icon: "profile", tip: "Bio, reputation, career history, trophies, relationships and contract", kind: "screen", large: true },
+  { key: "holiday", label: "Holiday", category: "office", icon: "calendar", tip: "Go on holiday and leave staff in charge, or simulate forward in Spectator Mode", kind: "screen", large: true },
   { key: "job", label: "My Job", category: "office", icon: "job", tip: "Decisions waiting for you in your role", kind: "screen" },
   { key: "page:jobs", label: "Job Centre", category: "office", icon: "page:jobs", tip: "Vacancies, job applications and career moves", kind: "core-page" },
 
@@ -124,7 +125,7 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   // World
   { key: "world_overview", label: "World Overview", category: "world", icon: "world_overview", tip: "World football overview: other nations' leagues, continental & World Cup tournaments and other competitions", kind: "screen", large: true },
   { key: "page:international", label: "International", category: "world", icon: "group:world", tip: "National teams, world rankings and tournaments", kind: "core-page" },
-  { key: "page:world", label: "World Hub", category: "world", icon: "group:world", tip: "Go on holiday, competition rules, nations and glossary", kind: "core-page" },
+  { key: "page:world", label: "World Hub", category: "world", icon: "group:world", tip: "Club Elo, coefficients, competition rules, nations and glossary", kind: "core-page" },
   { key: "page:awards", label: "Awards", category: "world", icon: "cups", tip: "Player of the season, Team of the season and honours", kind: "core-page" },
   { key: "companies", label: "Companies", category: "world", icon: "companies", tip: "Sponsor companies, kit makers and commercial partners", kind: "screen" },
   { key: "people", label: "Who Knows What", category: "world", icon: "people", tip: "What people around the game know and think", kind: "screen" },

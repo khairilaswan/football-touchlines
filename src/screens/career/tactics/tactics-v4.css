@@ -1473,7 +1473,13 @@
 }
 
 .v4t-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 24px;
+  padding: 0 6px;
+  line-height: 1;
+  white-space: nowrap;
   border-radius: 5px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.04);

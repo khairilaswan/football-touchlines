@@ -690,6 +690,10 @@ pub struct Agenda {
     /// Active VIP arrival alerts recorded today, cleared each morning.
     #[serde(default)]
     pub vip_alerts: Vec<VipArrival>,
+    /// When true, routine diary/meeting/match/scouting schedule reminders are mirrored into the Inbox Deadlines list.
+    /// Off by default so the inbox stays focused on real decisions and transfer/contract/board deadlines.
+    #[serde(default)]
+    pub inbox_reminders: bool,
 }
 
 /// A notable on-site arrival (club owner, visiting director, or agent) surfaced as both
@@ -785,6 +789,11 @@ pub fn set_start_place(career: &mut Career, place: Option<Place>) -> Result<(), 
     }
     career.agenda.start_place = place;
     Ok(())
+}
+
+/// Toggles whether routine diary/meeting reminders appear as Deadline items in the Inbox.
+pub fn set_inbox_reminders(career: &mut Career, on: bool) {
+    career.agenda.inbox_reminders = on;
 }
 
 fn match_today(career: &Career, date: Date) -> Option<&super::Fixture> {
@@ -5626,6 +5635,8 @@ pub struct AgendaView {
     pub can_watch: bool,
     /// Significant VIPs currently on site today (triggers assistant toast/banner & phone alert).
     pub vip_arrivals: Vec<VipArrival>,
+    /// Whether routine diary/meeting reminders are sent to the Inbox Deadlines list.
+    pub inbox_reminders: bool,
 }
 
 /// One routine, explained.
@@ -6810,6 +6821,7 @@ fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaV
         match_today: match_today_info,
         can_watch: can_watch_here,
         vip_arrivals,
+        inbox_reminders: career.agenda.inbox_reminders,
     }
 }
 

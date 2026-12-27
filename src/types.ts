@@ -333,6 +333,8 @@ export interface CareerHeader {
   pages: import("./pages/types").PageInfo[];
   /** A manager between jobs: the career goes on from the job centre. */
   out_of_work: boolean;
+  /** True when the manager formally retired and is watching the living world in Spectator Mode. */
+  retired_spectator?: boolean;
 }
 
 export type Stop =
@@ -3507,6 +3509,13 @@ export interface TrainingView {
   today?: string;
   season_end?: string;
   early_planned_weeks?: string[];
+  email_prefs?: TrainingEmailPrefs;
+}
+
+export interface TrainingEmailPrefs {
+  first_team: boolean;
+  u21: boolean;
+  u18: boolean;
 }
 
 /** How well drilled the team is in each part of the tactic, 0.5 to 1. */
@@ -3537,7 +3546,8 @@ export type TrainingChange =
   | { kind: "unit"; player: Id; unit: TrainingUnit | null }
   | { kind: "learn"; player: Id; position: Position | null }
   | { kind: "mentor"; player: Id; mentor: Id | null }
-  | { kind: "resolve_clash"; player: Id; date: string; excuse: boolean };
+  | { kind: "resolve_clash"; player: Id; date: string; excuse: boolean }
+  | { kind: "email_prefs"; prefs: TrainingEmailPrefs };
 
 // ---------------------------------------------------------------- tactical analysis
 

@@ -166,6 +166,39 @@ export interface EmailProseBlock {
   paragraphs: string[];
 }
 
+export interface EmailTrainingSessionSlice {
+  label: string;
+  count: number;
+  color: string;
+}
+
+export interface EmailTrainingPlayerRating {
+  id: number | null;
+  name: string;
+  rating: number;
+  delta: number;
+}
+
+export interface EmailTrainingReviewBlock {
+  type: "training_review";
+  squadKey: "first_team" | "u21" | "u18";
+  squadTitle: string;
+  intro: string;
+  sessions: EmailTrainingSessionSlice[];
+  intensityLevel: "Low" | "Medium" | "High";
+  intensityScore: number;
+  intensityNote: string;
+  avgRating: number;
+  performanceNote: string;
+  best: EmailTrainingPlayerRating[];
+  worst: EmailTrainingPlayerRating[];
+  familiarityPct: number;
+  familiaritySessions: number;
+  familiarityNote: string;
+  gains: string[];
+  injuries: string[];
+}
+
 export type EmailBlock =
   | EmailHeroBlock
   | EmailKpiStripBlock
@@ -176,7 +209,8 @@ export type EmailBlock =
   | EmailChecklistBlock
   | EmailProgressionBarBlock
   | EmailCalloutBlock
-  | EmailProseBlock;
+  | EmailProseBlock
+  | EmailTrainingReviewBlock;
 
 export type EmailInlineActionCommand =
   | { kind: "answer_bid"; dealId: number; answer: "accept" | "reject" }
@@ -185,7 +219,8 @@ export type EmailInlineActionCommand =
   | { kind: "duty_decision"; proposalId: number; approve: boolean }
   | { kind: "sponsor_decision"; offerId: number; accept: boolean }
   | { kind: "facility_answer"; situationId: number; answer: "fix" | "patch" | "leave" }
-  | { kind: "send_assistant_press" };
+  | { kind: "send_assistant_press" }
+  | { kind: "toggle_training_emails"; squad: "first_team" | "u21" | "u18" };
 
 export interface EmailInlineAction {
   id: string;
@@ -200,6 +235,8 @@ export interface EmailDocument {
   subject: string;
   blocks: EmailBlock[];
   primaryCtaLabel: string;
+  /** Suppress the generic fallback screen-jump button when richer inline actions replace it (e.g. staff proposals). */
+  hidePrimaryScreenCta?: boolean;
   inlineActions: EmailInlineAction[];
   templateId: string;
 }

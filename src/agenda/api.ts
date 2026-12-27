@@ -29,6 +29,8 @@ export const agendaApi = {
   setAuto: (id: number, auto: boolean) => invoke<AgendaView>("agenda_set_auto", { id, auto }),
   /** Where the day starts at eight; null = the job's usual place. */
   setStartPlace: (place: Place | null) => invoke<AgendaView>("agenda_start_place", { place }),
+  /** Toggles routine diary/meeting reminders in Inbox Deadlines. */
+  setInboxReminders: (on: boolean) => invoke<AgendaView>("agenda_set_inbox_reminders", { on }),
   hold: (id: number, topic: Topic) => invoke<{ text: string; open_press: boolean; view: AgendaView }>("agenda_hold", { id, topic }),
   routine: (index: number, routine: Routine) => invoke<AgendaView>("agenda_routine", { index, routine }),
   /** Changes the routine of one kind. */

@@ -876,6 +876,27 @@ where
     Ok(out)
 }
 
+fn default_true() -> bool {
+    true
+}
+
+/// Which squads deliver a weekly "Training Week In Review" email to the Inbox.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrainingEmailPrefs {
+    #[serde(default = "default_true")]
+    pub first_team: bool,
+    #[serde(default = "default_true")]
+    pub u21: bool,
+    #[serde(default = "default_true")]
+    pub u18: bool,
+}
+
+impl Default for TrainingEmailPrefs {
+    fn default() -> Self {
+        Self { first_team: true, u21: true, u18: true }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Training {
     /// The club this training belongs to; reset when the career's club changes.
@@ -938,6 +959,12 @@ pub struct Training {
     /// tactic (the shape is `familiarity`).
     #[serde(default)]
     pub areas: super::familiarity::Areas,
+    /// Per-squad preferences for weekly Training Week In Review inbox emails.
+    #[serde(default)]
+    pub email_prefs: TrainingEmailPrefs,
+    /// Previous week's training rating (1.0–10.0) per player, used for trend arrows.
+    #[serde(default)]
+    pub last_ratings: BTreeMap<Id, f32>,
 }
 
 /// Where a club's tactical drilling starts (and where older saves start).
@@ -978,6 +1005,8 @@ impl Default for Training {
             current: WeekReport::default(),
             drilled: drill_start(),
             areas: Default::default(),
+            email_prefs: TrainingEmailPrefs::default(),
+            last_ratings: BTreeMap::new(),
         }
     }
 }
@@ -3211,6 +3240,8 @@ pub fn weekly(world: &mut World, career: &mut Career) {
     // Roles and units for the user's players, worked out before borrowing.
     let units: BTreeMap<Id, Unit> = world.squad(club).map(|p| (p.id, unit_of(&career.training, p))).collect();
     let mentors: BTreeMap<Id, (u8, u8)> = world.squad(club).map(|p| (p.id, (p.hidden.personality.professionalism, p.hidden.personality.ambition))).collect();
+    let prev_ratings: BTreeMap<Id, f32> = career.training.last_ratings.clone();
+    let mut week_ratings: BTreeMap<Id, (f32, f32)> = BTreeMap::new();
     let mut loads = Vec::new();
     // The career club's players first, one by one (their training report
     // and plans change as they go)...
@@ -3267,6 +3298,7 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             let new_total: f64 = weights.iter().sum();
             let norm = if new_total.abs() > 1e-9 { base_total / new_total } else { 1.0 };
             let growth_mult = volume * intensity * mentor_boost;
+            let mut week_delta_sum: f32 = 0.0;
             for (i, name) in names.iter().enumerate() {
                 let cat = category_of(name, unit);
                 let coach = if academy.contains(&p.id) { academy_factor } else { coach_factor(q.get(&cat).copied().unwrap_or(50.0)) * facility_factor };
@@ -3280,6 +3312,7 @@ pub fn weekly(world: &mut World, career: &mut Career) {
                 let at_cap = !declining && p.ability >= p.hidden.potential;
                 let noise = rng.normal(0.0, if at_cap { 0.03 } else { 0.06 });
                 d += if at_cap { noise.min(0.0) } else { noise };
+                week_delta_sum += d as f32;
                 let acc = &mut pt.progress[i];
                 *acc += d as f32;
                 while *acc >= 1.0 {
@@ -3333,6 +3366,18 @@ pub fn weekly(world: &mut World, career: &mut Career) {
                 if prof > p.hidden.personality.professionalism && rng.chance(rub_chance) {
                     p.hidden.personality.professionalism += 1;
                 }
+            }
+            if pt.days_trained > 0 {
+                let prof_n = (f32::from(p.hidden.personality.professionalism) - 50.0) / 50.0;
+                let det_n = (f32::from(p.attributes.determination) - 50.0) / 50.0;
+                let att_score = (f32::from(pt.days_trained.min(6)) / 5.0 - 0.8) * 1.1;
+                let prog_score = (week_delta_sum * 1.6).clamp(-0.85, 1.35);
+                let fresh_score = (pt.sharpness - 0.72) * 0.55 - jaded_excess(pt.jaded) * 0.95;
+                let jitter = (rng.normal(0.0, 0.32) as f32).clamp(-0.65, 0.65);
+                let raw = (6.85 + att_score + prof_n * 0.65 + det_n * 0.35 + prog_score + fresh_score + jitter).clamp(4.4, 9.75);
+                let rating = (raw * 20.0).round() / 20.0;
+                let delta = prev_ratings.get(&p.id).map(|prev| rating - *prev).unwrap_or(0.0);
+                week_ratings.insert(p.id, (rating, delta));
             }
             loads.push(pt.acute);
             pt.work.iter_mut().for_each(|w| *w = 0.0);
@@ -3448,13 +3493,295 @@ pub fn weekly(world: &mut World, career: &mut Career) {
     }
     settle_weekly_presence(world, career, &mut report);
     let gained_ids: Vec<Id> = report.changes.iter().filter(|c| c.2 > 0).map(|c| c.0).collect();
+    let report_changes = report.changes.clone();
+    let report_injuries = report.injuries.clone();
+    let report_avg_load = report.average_load;
     let t = &mut career.training;
+    for (&pid, &(rating, _)) in &week_ratings {
+        t.last_ratings.insert(pid, rating);
+    }
     t.reports.push(report);
     while t.reports.len() > REPORTS_KEPT {
         t.reports.remove(0);
     }
+    emit_weekly_review_emails(world, career, &week_ratings, &report_changes, &report_injuries, report_avg_load);
     weekly_player_reactions(world, career, &gained_ids);
     delegate_week(world, career);
+}
+
+fn review_session_bucket(s: Session) -> Option<&'static str> {
+    match s {
+        Session::Rest | Session::FreeEasy => None,
+        Session::BallMastery | Session::TeamBonding | Session::SquadMeeting | Session::StaffBriefing => Some("General"),
+        Session::OpponentReview | Session::GamePlanMeeting | Session::PostMatchReview => Some("Match Preparation"),
+        Session::SetPieces => Some("Set Pieces"),
+        Session::Endurance | Session::Power | Session::Speed | Session::Recovery => Some("Physical"),
+        Session::MatchPractice => Some("Match Focus"),
+        Session::Shape | Session::GameReading | Session::PressingDrills | Session::BuildUpPlay | Session::Transitions => Some("Tactical"),
+        Session::Defending | Session::DefensiveShape => Some("Defending"),
+        Session::Finishing | Session::AttackingPlay | Session::AttackingShape => Some("Attacking"),
+    }
+}
+
+fn is_familiarity_session(s: Session) -> bool {
+    matches!(
+        s,
+        Session::Shape
+            | Session::MatchPractice
+            | Session::GamePlanMeeting
+            | Session::AttackingShape
+            | Session::DefensiveShape
+            | Session::PressingDrills
+            | Session::BuildUpPlay
+            | Session::Transitions
+    )
+}
+
+fn emit_weekly_review_emails(
+    world: &World,
+    career: &mut Career,
+    week_ratings: &BTreeMap<Id, (f32, f32)>,
+    changes: &[(Id, String, i8)],
+    injuries: &[(Id, u16)],
+    avg_load: f32,
+) {
+    if !career.seat.manager || career.sacked {
+        return;
+    }
+    let club = career.club_id;
+    let club_name = world.club(club).map(|c| c.name.clone()).unwrap_or_else(|| "First Team".into());
+    let prefs = career.training.email_prefs.clone();
+    let (asst_name, _, _, _) = assistant_coverage(world, club);
+    let youth_head = world
+        .club_staff(club)
+        .find(|s| s.role == StaffRole::HeadOfYouthDevelopment)
+        .or_else(|| world.club_staff(club).find(|s| s.role == StaffRole::YouthCoach))
+        .map(|s| s.person.full_name())
+        .unwrap_or_else(|| asst_name.clone());
+    let u18_coach = world
+        .club_staff(club)
+        .find(|s| s.role == StaffRole::YouthCoach)
+        .map(|s| s.person.full_name())
+        .unwrap_or_else(|| youth_head.clone());
+
+    let formation = career
+        .clubs
+        .get(&club)
+        .map(|c| c.tactic.formation.clone())
+        .unwrap_or_else(|| "4-3-3".into());
+    let oop_formation = career
+        .clubs
+        .get(&club)
+        .and_then(|c| c.tactic.oop_formation.clone())
+        .filter(|o| *o != formation);
+    let fam_pct = (team_familiarity(&career.training, &formation, oop_formation.as_deref()) * 100.0).round() as u32;
+    let base = baseline().max(0.5);
+
+    struct SquadSpec {
+        key: &'static str,
+        role: SquadRole,
+        title: String,
+        sender: String,
+        enabled: bool,
+        sessions: Vec<Session>,
+        intensity: Intensity,
+    }
+
+    let collect_sessions = |tr: &Training| -> Vec<Session> {
+        if !tr.recent.is_empty() {
+            tr.recent.iter().flatten().copied().collect()
+        } else {
+            tr.schedule.iter().flatten().copied().collect()
+        }
+    };
+
+    let first_sessions = collect_sessions(&career.training);
+    let u21_sessions = career
+        .extra
+        .develop
+        .u21_training
+        .as_ref()
+        .map(&collect_sessions)
+        .unwrap_or_else(|| first_sessions.clone());
+    let u18_sessions = career
+        .extra
+        .develop
+        .u18_training
+        .as_ref()
+        .map(&collect_sessions)
+        .unwrap_or_else(|| first_sessions.clone());
+
+    let u21_intensity = career.extra.develop.u21_training.as_ref().map(|t| t.intensity).unwrap_or(career.training.intensity);
+    let u18_intensity = career.extra.develop.u18_training.as_ref().map(|t| t.intensity).unwrap_or(career.training.intensity);
+
+    let specs = [
+        SquadSpec {
+            key: "first_team",
+            role: SquadRole::Senior,
+            title: club_name.clone(),
+            sender: format!("{asst_name} (Assistant Manager)"),
+            enabled: prefs.first_team,
+            sessions: first_sessions,
+            intensity: career.training.intensity,
+        },
+        SquadSpec {
+            key: "u21",
+            role: SquadRole::Reserve,
+            title: format!("{club_name} U21s"),
+            sender: format!("{youth_head} (U21 Coach)"),
+            enabled: prefs.u21,
+            sessions: u21_sessions,
+            intensity: u21_intensity,
+        },
+        SquadSpec {
+            key: "u18",
+            role: SquadRole::Youth,
+            title: format!("{club_name} U18s"),
+            sender: format!("{u18_coach} (U18 Coach)"),
+            enabled: prefs.u18,
+            sessions: u18_sessions,
+            intensity: u18_intensity,
+        },
+    ];
+
+    let mut outgoing: Vec<(String, String, String)> = Vec::new();
+
+    for spec in specs {
+        if !spec.enabled {
+            continue;
+        }
+        let mut rated: Vec<(Id, String, f32, f32)> = world
+            .squad(club)
+            .filter(|p| p.squad == spec.role)
+            .filter_map(|p| week_ratings.get(&p.id).map(|&(r, d)| (p.id, p.person.full_name(), r, d)))
+            .collect();
+        if rated.is_empty() {
+            continue;
+        }
+        rated.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+        let avg_rating = rated.iter().map(|x| x.2).sum::<f32>() / rated.len() as f32;
+
+        let mut buckets: BTreeMap<&'static str, usize> = BTreeMap::new();
+        let mut fam_sessions = 0usize;
+        for &s in &spec.sessions {
+            if let Some(b) = review_session_bucket(s) {
+                *buckets.entry(b).or_insert(0) += 1;
+            }
+            if is_familiarity_session(s) {
+                fam_sessions += 1;
+            }
+        }
+        let mut bucket_vec: Vec<(&'static str, usize)> = buckets.into_iter().collect();
+        bucket_vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        let sessions_line = if bucket_vec.is_empty() {
+            "General=2, Tactical=2, Physical=1".to_string()
+        } else {
+            bucket_vec.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ")
+        };
+
+        let load_ratio = (avg_load / base).clamp(0.3, 1.8);
+        let (intensity_level, intensity_score, intensity_note) = match (spec.intensity, load_ratio) {
+            (Intensity::Light, _) => (
+                "Low",
+                32u32,
+                "This is a light level of training that keeps the players fresh and helps prevent fatigue between fixtures.",
+            ),
+            (Intensity::Hard, _) => (
+                "High",
+                84u32,
+                "Training workload has been demanding this week. Keep an eye on heavy legs and jadedness before matchday.",
+            ),
+            (_, r) if r < 0.85 => (
+                "Low",
+                38u32,
+                "This is a good level of training for managing freshness while maintaining sharpness for upcoming fixtures.",
+            ),
+            (_, r) if r > 1.2 => (
+                "High",
+                78u32,
+                "Workload ran high across the week. Consider easing intensity ahead of congested fixtures.",
+            ),
+            _ => (
+                "Medium",
+                58u32,
+                "A well-balanced workload across the week, giving steady development without overstretching the squad.",
+            ),
+        };
+
+        let best: Vec<&(Id, String, f32, f32)> = rated.iter().take(3).collect();
+        let mut worst: Vec<&(Id, String, f32, f32)> = rated.iter().rev().take(3).filter(|x| x.2 < 7.25).collect();
+        if worst.is_empty() && rated.len() > 3 {
+            if let Some(last) = rated.last() {
+                worst.push(last);
+            }
+        }
+
+        let perf_note = if avg_rating >= 8.0 {
+            "It has been a very good week overall in training. Most players have responded well to the sessions and are applying themselves on the training ground.".to_string()
+        } else if avg_rating >= 7.2 {
+            if let Some(w) = worst.first() {
+                format!("It has been a good week overall in training. Most players have responded well to the sessions. {} was the quietest performer of the week, and you may wish to have a word or adjust his focus to help him improve.", w.1)
+            } else {
+                "It has been a solid week overall in training, with steady application across the squad.".to_string()
+            }
+        } else {
+            "Training standards dipped slightly this week. Reviewing individual workloads or speaking to underperforming players could sharpen focus.".to_string()
+        };
+
+        let fam_note = if fam_sessions >= 5 {
+            "There have been plenty of sessions this week that proved beneficial to tactical familiarity."
+        } else if fam_sessions >= 2 {
+            "There have been an average number of sessions that proved beneficial to tactical familiarity."
+        } else {
+            "Few sessions focused directly on tactical shape this week; familiarity stayed mostly steady."
+        };
+
+        let squad_ids: BTreeSet<Id> = rated.iter().map(|x| x.0).collect();
+        let gains_list: Vec<String> = changes
+            .iter()
+            .filter(|(pid, _, d)| *d > 0 && squad_ids.contains(pid))
+            .take(5)
+            .filter_map(|(pid, attr, d)| world.player(*pid).map(|p| format!("{} (+{} {})", p.person.full_name(), d, attr.replace('_', " "))))
+            .collect();
+        let inj_list: Vec<String> = injuries
+            .iter()
+            .filter(|(pid, _)| squad_ids.contains(pid))
+            .filter_map(|(pid, days)| world.player(*pid).map(|p| format!("{} ({}d)", p.person.full_name(), days)))
+            .collect();
+
+        let fmt_players = |slice: &[&(Id, String, f32, f32)]| -> String {
+            slice
+                .iter()
+                .map(|(id, name, r, d)| format!("{id}|{name}|{r:.2}|{d:+.2}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+
+        let body = format!(
+            "I have compiled a report on this week's training.\n\n[TRAINING_REVIEW]\nsquad_key: {}\nsquad_title: {}\nsessions: {}\nintensity_level: {}\nintensity_score: {}\nintensity_note: {}\navg_rating: {:.2}\nperformance_note: {}\nbest: {}\nworst: {}\nfamiliarity_pct: {}\nfamiliarity_sessions: {}\nfamiliarity_note: {}\ngains: {}\ninjuries: {}\n[/TRAINING_REVIEW]",
+            spec.key,
+            spec.title,
+            sessions_line,
+            intensity_level,
+            intensity_score,
+            intensity_note,
+            avg_rating,
+            perf_note,
+            fmt_players(&best),
+            fmt_players(&worst),
+            fam_pct,
+            fam_sessions,
+            fam_note,
+            if gains_list.is_empty() { "None".into() } else { gains_list.join(", ") },
+            if inj_list.is_empty() { "None".into() } else { inj_list.join(", ") },
+        );
+
+        outgoing.push((spec.sender, format!("Training Week In Review - {}", spec.title), body));
+    }
+
+    for (sender, subject, body) in outgoing {
+        career.message(&sender, &subject, body);
+    }
 }
 
 /// Settles the manager's weekly training-pitch presence: excused club duties incur no trust penalty,
@@ -3910,6 +4237,8 @@ pub enum Change {
     Mentor { player: Id, mentor: Option<Id> },
     /// Manager decision on a player's training-vs-personal-event clash request.
     ResolveClash { player: Id, date: Date, excuse: bool },
+    /// Toggle which squads send weekly Training Week In Review emails to Inbox.
+    EmailPrefs { prefs: TrainingEmailPrefs },
 }
 
 fn default_team_training(club: Id) -> Training {
@@ -3946,6 +4275,7 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
     let mut realign_meetings = false;
     let mut clash_dates: Vec<Date> = Vec::new();
     let mut clash_resolution: Option<(Id, Date, bool)> = None;
+    let mut email_prefs_update: Option<TrainingEmailPrefs> = None;
     {
         let t = match team {
             Some("reserve") => career.extra.develop.u21_training.get_or_insert_with(|| default_team_training(club)),
@@ -4172,7 +4502,13 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
                 player(id)?;
                 clash_resolution = Some((id, date, excuse));
             }
+            Change::EmailPrefs { prefs } => {
+                email_prefs_update = Some(prefs);
+            }
         }
+    }
+    if let Some(prefs) = email_prefs_update {
+        career.training.email_prefs = prefs;
     }
     if let Some((pid, date, excuse)) = clash_resolution {
         crate::talk::life::resolve_training_clash(world, career, pid, date, excuse);
@@ -4294,6 +4630,8 @@ pub struct TrainingView {
     pub season_end: Date,
     /// Week start dates (Mondays) beyond 2 weeks explicitly planned early.
     pub early_planned_weeks: Vec<Date>,
+    /// Per-squad preferences for weekly Training Week In Review emails.
+    pub email_prefs: TrainingEmailPrefs,
 }
 
 pub fn view(world: &World, career: &Career) -> TrainingView {
@@ -4466,6 +4804,7 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
         today: career.date,
         season_end: season_end_date(career),
         early_planned_weeks: t.early_planned_weeks.clone(),
+        email_prefs: career.training.email_prefs.clone(),
     }
 }
 

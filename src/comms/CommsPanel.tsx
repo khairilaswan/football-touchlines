@@ -15,6 +15,14 @@ import { useMoveGuard } from "../agenda/MoveGuard";
 import { MEDIATION_TOTAL_MINUTES, evaluateActivityRisk, evaluatePostActionAlert } from "../agenda/matchdayGuard";
 import { useGameNav } from "../ui/GameNav";
 import { humanizeSnakeTokens } from "../talk/chatHelpers";
+import Face, { lookFromSeed } from "../components/Face";
+import {
+  countPeopleCategories,
+  filterAndGroupContacts,
+  shirtColorForGroup,
+  trustMeta,
+  type PeopleCategory,
+} from "./peopleHelpers";
 import "./comms.css";
 
 type View = "people" | "requests" | "promises" | "contracts" | "public" | "history";
@@ -23,13 +31,6 @@ const MEDIATE_PRESETS = [
   "Clear the air between you two",
   "Set up a mentoring partnership",
   "Talk through your positional competition",
-];
-
-const GROUPS: [Contact["group"], string][] = [
-  ["board", "Board"],
-  ["staff", "Staff"],
-  ["squad", "Squad"],
-  ["agents", "Agents"],
 ];
 
 function moodWord(m: number | null) {
@@ -52,6 +53,7 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
   const [view, setView] = useState<CommsView | null>(null);
   const [tab, setTab] = useState<View>("people");
   const [filter, setFilter] = useState("");
+  const [peopleCat, setPeopleCat] = useState<PeopleCategory>("all");
   const [contact, setContact] = useState<{ c: Contact; initial?: Partial<Opening> } | null>(null);
   const [chat, setChat] = useState<{ kind: TalkKind; opening?: Opening; resumeId?: number; initialView?: TalkView } | null>(null);
   const [neg, setNeg] = useState<number | null>(null);
@@ -254,62 +256,168 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
         onChange={setTab}
       />
 
-      {tab === "people" && (
-        <>
-          <div className="row tight wrap">
-            <input className="grow" placeholder="Find someone…" value={filter} onChange={(e) => setFilter(e.target.value)} />
-            {squadPlayers.length >= 2 && (
-              <button type="button" className="secondary" onClick={openMediationModal} data-tip="Bring two squad players into your office together to clear the air or pair them up for mentoring.">
-                Mediate / Pair up
-              </button>
-            )}
-            {view.can_meet_team && (
-              <button onClick={() => setChat({ kind: { kind: "team" }, opening: { method: "team_meeting", subject: "performance", urgent: false } })} data-tip="Talk to the whole senior squad. Best at the training ground.">
-                Call a team meeting
-              </button>
-            )}
-          </div>
-          {encounters.length > 0 && !q && (
-            <section className="card micro-strip">
-              <div className="spread">
-                <h3>Around the training ground</h3>
-                <span className="small muted">Passing 1–2 line exchanges · takes no diary time</span>
+      {tab === "people" && (() => {
+        const catCounts = countPeopleCategories(view.contacts);
+        const sections = filterAndGroupContacts(view.contacts, peopleCat, filter);
+        const catButtons: [PeopleCategory, string, number][] = [
+          ["all", "All", catCounts.all],
+          ...(catCounts.attention > 0 ? ([["attention", "Needs attention", catCounts.attention]] as [PeopleCategory, string, number][]) : []),
+          ["squad", "Squad", catCounts.squad],
+          ["staff", "Staff", catCounts.staff],
+          ["board", "Board", catCounts.board],
+          ...(catCounts.agents > 0 ? ([["agents", "Agents", catCounts.agents]] as [PeopleCategory, string, number][]) : []),
+        ];
+        return (
+          <div className="ppl-page">
+            <div className="ppl-toolbar">
+              <div className="ppl-search-row">
+                <input
+                  className="grow ppl-search-input"
+                  placeholder="Search by name or role…"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  aria-label="Search contacts by name or role"
+                />
+                {squadPlayers.length >= 2 && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={openMediationModal}
+                    data-tip="Bring two squad players into your office together to clear the air or pair them up for mentoring."
+                  >
+                    Mediate / Pair up
+                  </button>
+                )}
+                {view.can_meet_team && (
+                  <button
+                    type="button"
+                    onClick={() => setChat({ kind: { kind: "team" }, opening: { method: "team_meeting", subject: "performance", urgent: false } })}
+                    data-tip="Talk to the whole senior squad. Best at the training ground."
+                  >
+                    Call a team meeting
+                  </button>
+                )}
               </div>
-              <div className="micro-grid">
-                {encounters.map((enc) => (
-                  <button key={enc.id} type="button" className="micro-card" onClick={() => launchEncounter(enc)}>
-                    <span className="tag">{enc.setting}</span>
-                    <strong>{enc.title}</strong>
-                    <span className="small muted">{enc.teaser}</span>
+              <div className="ppl-cat-bar" role="tablist" aria-label="Filter contacts by group">
+                {catButtons.map(([catKey, label, count]) => (
+                  <button
+                    key={catKey}
+                    type="button"
+                    role="tab"
+                    aria-selected={peopleCat === catKey}
+                    className={`ppl-cat-btn ${peopleCat === catKey ? "is-active" : ""} ${catKey === "attention" ? "is-attn" : ""}`}
+                    onClick={() => setPeopleCat(catKey)}
+                  >
+                    <span>{label}</span>
+                    <span className="ppl-cat-count">{count}</span>
                   </button>
                 ))}
               </div>
-            </section>
-          )}
-          {GROUPS.map(([g, label]) => {
-            const rows = view.contacts.filter((c) => c.group === g && (!q || c.name.toLowerCase().includes(q) || c.role.toLowerCase().includes(q)));
-            if (rows.length === 0) return null;
-            return (
-              <section key={g} className="card">
-                <h3>{label}</h3>
-                <table className="contacts">
-                  <tbody>
-                    {rows.map((c) => (
-                      <tr key={whoKey(c.who)}>
-                        <td>
-                          <strong>{c.name}</strong>
-                          {c.wants_talk && <span className="tag warn">Wants a word</span>}
-                          {c.injured && <span className="tag bad">Injured</span>}
-                          {c.on_leave && <span className="tag">On leave</span>}
-                          <div className="small muted">{c.role}</div>
-                        </td>
-                        <td className="small">{moodWord(c.mood)}</td>
-                        <td className="small" data-tip="How much they trust you, -100 to 100">
-                          Trust {c.trust}
-                        </td>
-                        <td className="small muted">{c.talks_this_week > 0 ? `${c.talks_this_week}× this week` : ""}</td>
-                        <td className="end">
-                          <div className="row tight end">
+            </div>
+
+            {encounters.length > 0 && !q && (
+              <section className="ppl-encounters">
+                <div className="ppl-enc-head">
+                  <h3>Around the {PLACE_LABEL[view.place].toLowerCase()}</h3>
+                  <span className="small muted">Passing 1–2 line exchanges · no diary time</span>
+                </div>
+                <div className="ppl-enc-grid">
+                  {encounters.map((enc) => (
+                    <button key={enc.id} type="button" className="ppl-enc-card" onClick={() => launchEncounter(enc)}>
+                      <span className="ppl-enc-setting">{enc.setting}</span>
+                      <strong className="ppl-enc-title">{enc.title}</strong>
+                      <span className="ppl-enc-teaser">{enc.teaser}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {sections.length === 0 ? (
+              <section className="card ppl-empty">
+                <p className="muted">No contacts match your current filter.</p>
+                {(filter || peopleCat !== "all") && (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => {
+                      setFilter("");
+                      setPeopleCat("all");
+                    }}
+                  >
+                    Reset filters
+                  </button>
+                )}
+              </section>
+            ) : (
+              sections.map((sec) => (
+                <section key={sec.group} className="card ppl-group">
+                  <div className="ppl-group-head">
+                    <h3>{sec.label}</h3>
+                    <span className="ppl-group-count">{sec.contacts.length}</span>
+                  </div>
+                  <div className="ppl-list">
+                    {sec.contacts.map((c) => {
+                      const tm = trustMeta(c.trust);
+                      const moodLabel = moodWord(c.mood);
+                      const seed = whoKey(c.who);
+                      const openProfile = () => {
+                        if (c.who.kind === "player" && nav?.openPlayer) {
+                          nav.openPlayer(c.who.id);
+                        } else if (nav?.openNpc) {
+                          nav.openNpc(c.who);
+                        }
+                      };
+                      const canOpenProfile = (c.who.kind === "player" && Boolean(nav?.openPlayer)) || Boolean(nav?.openNpc);
+                      return (
+                        <div key={seed} className={`ppl-row ${c.wants_talk ? "is-attn" : ""}`}>
+                          <div className="ppl-person">
+                            <span className="ppl-avatar" aria-hidden>
+                              <Face look={lookFromSeed(seed)} size={34} shirt={shirtColorForGroup(c.group)} />
+                            </span>
+                            <div className="ppl-identity">
+                              <div className="ppl-name-line">
+                                {canOpenProfile ? (
+                                  <button type="button" className="link ppl-name-btn" onClick={openProfile}>
+                                    {c.name}
+                                  </button>
+                                ) : (
+                                  <strong className="ppl-name-text">{c.name}</strong>
+                                )}
+                                {c.wants_talk && <span className="ppl-flag is-warn">Wants a word</span>}
+                                {c.injured && <span className="ppl-flag is-bad">Injured</span>}
+                                {c.on_leave && <span className="ppl-flag is-muted">On leave</span>}
+                              </div>
+                              <div className="ppl-role">{c.role}</div>
+                            </div>
+                          </div>
+
+                          <div className="ppl-meta">
+                            {moodLabel && (
+                              <span
+                                className={`ppl-mood ${(c.mood ?? 0) >= 15 ? "is-good" : (c.mood ?? 0) <= -15 ? "is-bad" : ""}`}
+                                title="Current morale / mood"
+                              >
+                                {moodLabel}
+                              </span>
+                            )}
+                            {c.talks_this_week > 0 && (
+                              <span className="ppl-talks">{c.talks_this_week}× this wk</span>
+                            )}
+                          </div>
+
+                          <div className="ppl-trust" data-tip="How much they trust you (-100 to +100)">
+                            <div className="ppl-trust-top">
+                              <span className="ppl-trust-label">Trust · {tm.label}</span>
+                              <span className={`ppl-trust-val is-${tm.band}`}>{tm.signed}</span>
+                            </div>
+                            <div className="ppl-trust-track" aria-hidden>
+                              <div className="ppl-trust-mid" />
+                              <div className={`ppl-trust-fill is-${tm.band}`} style={{ width: `${tm.pct}%` }} />
+                            </div>
+                          </div>
+
+                          <div className="ppl-actions">
                             <button
                               type="button"
                               className="secondary small"
@@ -318,20 +426,20 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
                             >
                               Quick word
                             </button>
-                            <button className="secondary small" onClick={() => setContact({ c })}>
+                            <button type="button" className="secondary small" onClick={() => setContact({ c })}>
                               Contact
                             </button>
                           </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
-            );
-          })}
-        </>
-      )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))
+            )}
+          </div>
+        );
+      })()}
 
       {tab === "requests" && (
         <>

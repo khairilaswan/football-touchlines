@@ -404,6 +404,8 @@ export interface AgendaView {
   can_watch?: boolean;
   /** Significant VIPs (e.g. club owner) who arrived on campus today. */
   vip_arrivals?: VipArrival[];
+  /** When true, routine diary/meeting reminders are mirrored into Inbox Deadlines (off by default). */
+  inbox_reminders?: boolean;
 }
 
 export interface TimeOption {

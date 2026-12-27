@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Modal from "./Modal";
 import Tabs from "./Tabs";
+import { agendaApi } from "../agenda/api";
 import {
   DISPLAY_MODE_OPTIONS,
   LAYOUTS,
@@ -30,6 +31,21 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
   const zoomState = useDisplayZoomState();
   const [tab, setTab] = useState<"look" | "ai" | "voice" | "bugs">("look");
   const [saved, setSaved] = useState(0);
+  const [inboxReminders, setInboxReminders] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!name) return;
+    let alive = true;
+    agendaApi
+      .view()
+      .then((v) => {
+        if (alive && v.active) setInboxReminders(Boolean(v.inbox_reminders));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [name]);
   const motionNote =
     prefs.motion === "reduce"
       ? "Animations are off."
@@ -559,7 +575,7 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
         </p>
       </section>
       <section>
-        <h3>Confirmations</h3>
+        <h3>Confirmations &amp; Inbox</h3>
         <label className="check">
           <input type="checkbox" checked={prefs.confirmMove} onChange={(e) => save({ ...prefs, confirmMove: e.target.checked })} />
           Ask before going to another place
@@ -568,6 +584,28 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
           <input type="checkbox" checked={prefs.confirmWalkOut} onChange={(e) => save({ ...prefs, confirmWalkOut: e.target.checked })} />
           Warn before walking out of a conversation face to face or a meeting (it upsets the people there)
         </label>
+        {inboxReminders !== null && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={inboxReminders}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setInboxReminders(next);
+                agendaApi
+                  .setInboxReminders(next)
+                  .then((v) => {
+                    setInboxReminders(Boolean(v.inbox_reminders));
+                    if (typeof window !== "undefined") {
+                      window.dispatchEvent(new CustomEvent("fsw-inbox-prefs-changed"));
+                    }
+                  })
+                  .catch(() => setInboxReminders(!next));
+              }}
+            />
+            Send routine meeting, training &amp; diary reminders to Inbox Deadlines (off by default; transfer, contract, board &amp; promise deadlines stay on)
+          </label>
+        )}
       </section>
       <section>
         <h3>Performance Dynamics, Schedule &amp; Developer</h3>

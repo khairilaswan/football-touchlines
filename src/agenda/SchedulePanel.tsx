@@ -105,6 +105,18 @@ export default function SchedulePanel({
       <header className={embedded ? "row spread section-head" : "page-head spread"}>
         {embedded ? <h2>Personal Diary</h2> : <h1>Diary &amp; Schedule</h1>}
         <div className="row tight">
+          <label
+            className="check small"
+            style={{ margin: "0 8px 0 0", whiteSpace: "nowrap" }}
+            data-tip="Off by default. When checked, routine meetings, training reminders, and scout report ETAs also appear in Inbox Deadlines. Transfer, contract, board, and promise deadlines always appear."
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(view.inbox_reminders)}
+              onChange={(e) => run(() => agendaApi.setInboxReminders(e.target.checked))}
+            />
+            Send meeting &amp; diary reminders to Inbox
+          </label>
           <button
             type="button"
             className="secondary"

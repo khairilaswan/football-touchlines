@@ -1,13 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { money, niceDate, ordinal } from "../api";
 import type { CareerHeader } from "../types";
 import type { Tab } from "../screens/career/CareerScreen";
 import Face, { lookFromSeed } from "../components/Face";
 import PortraitFrame from "../studio/PortraitFrame";
 import Tabs from "../ui/Tabs";
+import Modal from "../ui/Modal";
 import { introApi } from "../intro/api";
-import type { MyProfile } from "../intro/types";
+import type { MyProfile, RetirementSummary } from "../intro/types";
+import RetireLegacyModal from "./RetireLegacyModal";
 import "../intro/intro.css";
+import "./profileActions.css";
 
 type View = "overview" | "career" | "people" | "money";
 
@@ -25,6 +28,12 @@ export default function MyProfilePanel({ refresh, header, onTab }: { refresh: nu
   const [p, setP] = useState<MyProfile | null>(null);
   const [view, setView] = useState<View>("overview");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmKind, setConfirmKind] = useState<"resign" | "retire" | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [legacyModal, setLegacyModal] = useState<{ summary: RetirementSummary | null; step: "legacy" | "new_manager" } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     introApi
@@ -33,13 +42,78 @@ export default function MyProfilePanel({ refresh, header, onTab }: { refresh: nu
       .catch((e) => setError(String(e)));
   }, [refresh]);
 
-  if (error) return <p className="error">{error}</p>;
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
+  if (error && !p) return <p className="error">{error}</p>;
   if (!p) return <p className="muted">Loading…</p>;
 
   const pr = p.profile;
   const look = pr.look.hair_style ? { ...pr.look, build: "athletic" } : { ...lookFromSeed(`me-${header.club_id}`) };
   const born = [pr.birth_city, pr.birth_country].filter(Boolean).join(", ");
   const conf = Math.round(p.board_confidence);
+  const isSpectator = Boolean(header.retired_spectator);
+  const canResign = Boolean(header.seat.manager && !header.seat.owner && !header.out_of_work && !header.sacked);
+
+  const syncHeader = (next: CareerHeader) => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("fsw-career-header", { detail: next }));
+    }
+  };
+
+  const exitToMainMenu = () => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("fsw-career-exit"));
+    }
+  };
+
+  const handleConfirmResign = async () => {
+    if (actionBusy) return;
+    setActionBusy(true);
+    setError(null);
+    try {
+      const res = await introApi.resign();
+      setConfirmKind(null);
+      setNotice(res.message);
+      syncHeader(res.header);
+      onTab("page:jobs");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleConfirmRetire = async () => {
+    if (actionBusy) return;
+    setActionBusy(true);
+    setError(null);
+    try {
+      const res = await introApi.retire();
+      setConfirmKind(null);
+      syncHeader(res.header);
+      setLegacyModal({ summary: res.summary, step: "legacy" });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
 
   return (
     <>
@@ -48,16 +122,96 @@ export default function MyProfilePanel({ refresh, header, onTab }: { refresh: nu
         <div>
           <h1 className="keep">{p.name}</h1>
           <p className="muted">
-            {p.role} of {p.club} · {years(p.days_in_job)} in the job
+            {isSpectator
+              ? `Retired · Spectator Mode`
+              : header.out_of_work
+                ? `Unemployed Manager · Looking for next role`
+                : `${p.role} of ${p.club} · ${years(p.days_in_job)} in the job`}
           </p>
         </div>
+        <div className="car-actions-menu" ref={menuRef}>
+          <button
+            type="button"
+            className="secondary car-actions-trigger"
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            onClick={() => setMenuOpen((o) => !o)}
+          >
+            Career Actions ▾
+          </button>
+          {menuOpen && (
+            <div className="car-actions-pop" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className="car-actions-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onTab("holiday");
+                }}
+              >
+                <strong>{isSpectator ? "Simulate Forward / Holiday" : "Go on Holiday"}</strong>
+                <span className="small muted">{isSpectator ? "Advance the living world" : "Leave staff in charge"}</span>
+              </button>
+              {isSpectator ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="car-actions-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setLegacyModal({ summary: null, step: "new_manager" });
+                  }}
+                >
+                  <strong>Start New Manager in Same World</strong>
+                  <span className="small muted">Take charge of any club today</span>
+                </button>
+              ) : (
+                <>
+                  {canResign && (
+                    <>
+                      <div className="car-actions-sep" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="car-actions-item is-warn"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setConfirmKind("resign");
+                        }}
+                      >
+                        <strong>Resign from {p.club}</strong>
+                        <span className="small muted">Leave your post &amp; enter the Job Centre</span>
+                      </button>
+                    </>
+                  )}
+                  <div className="car-actions-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="car-actions-item is-danger"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setConfirmKind("retire");
+                    }}
+                  >
+                    <strong>Retire from Career</strong>
+                    <span className="small muted">Watch as spectator or start new manager</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </header>
+      {notice && <div className="notice small">{notice}</div>}
+      {error && <p className="error small">{error}</p>}
       <Tabs<View> header
         tabs={[
           ["overview", "Overview", undefined, "Bio and reputation"],
           ["career", "Career", p.trophies.length || undefined, "Clubs, seasons and trophies"],
           ["people", "Relationships", undefined, "How key people feel about you"],
-          ["money", "Contract and money", undefined, "Your contract, job security and personal finances"],
+          ["money", "Contract & Status", undefined, "Your contract, job security, personal finances, resign and retire"],
         ]}
         value={view}
         onChange={setView}
@@ -247,7 +401,137 @@ export default function MyProfilePanel({ refresh, header, onTab }: { refresh: nu
             </dl>
             <p className="small muted">Savings are what you started with plus your pay so far. Spending them comes later.</p>
           </section>
+
+          <section className="card car-decisions-card">
+            <h3>Career Decisions</h3>
+            {isSpectator ? (
+              <div className="car-decision-rows">
+                <div className="car-decision-box">
+                  <div>
+                    <h4>Start New Manager in Same World</h4>
+                    <p className="small muted">
+                      Step back into the dugout with a brand-new manager at any playable club while keeping today&apos;s date, league history, and player records intact.
+                    </p>
+                  </div>
+                  <div className="row tight">
+                    <button type="button" className="primary small" onClick={() => setLegacyModal({ summary: null, step: "new_manager" })}>
+                      Start New Manager
+                    </button>
+                  </div>
+                </div>
+                <div className="car-decision-box">
+                  <div>
+                    <h4>Return to Main Menu</h4>
+                    <p className="small muted">Exit Spectator Mode and return to the title screen.</p>
+                  </div>
+                  <div className="row tight">
+                    <button type="button" className="secondary small" onClick={exitToMainMenu}>
+                      Main Menu
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="car-decision-rows">
+                <div className="car-decision-box">
+                  <div>
+                    <h4>Resign from {p.club}</h4>
+                    <p className="small muted">
+                      {canResign
+                        ? `Step down from ${p.club} immediately. Your career continues — you can apply for vacancies in the Job Centre or go on holiday while waiting for offers.`
+                        : header.seat.owner
+                          ? "Club owners cannot resign as manager here."
+                          : "You are already out of work — visit the Job Centre to apply for your next post."}
+                    </p>
+                  </div>
+                  <div className="row tight">
+                    <button
+                      type="button"
+                      className="small car-btn-warn"
+                      disabled={!canResign}
+                      onClick={() => setConfirmKind("resign")}
+                    >
+                      Resign from {p.club}
+                    </button>
+                  </div>
+                </div>
+                <div className="car-decision-box is-danger">
+                  <div>
+                    <h4>Retire from Career</h4>
+                    <p className="small muted">
+                      End this manager&apos;s career and view your Legacy Summary. Afterwards, you can keep watching the world in Spectator Mode or start a new manager in the same world.
+                    </p>
+                  </div>
+                  <div className="row tight">
+                    <button type="button" className="small car-btn-danger" onClick={() => setConfirmKind("retire")}>
+                      Retire from Career
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
         </div>
+      )}
+
+      {confirmKind === "resign" && (
+        <Modal title={`Resign from ${p.club}?`} onClose={() => !actionBusy && setConfirmKind(null)}>
+          <p>
+            Are you sure you want to resign as manager of <strong>{p.club}</strong> today?
+          </p>
+          <p className="small muted">
+            The board will accept your resignation immediately and appoint a replacement. Your career stays active — you&apos;ll be taken to the Job Centre where you can apply for open positions.
+          </p>
+          <div className="row" style={{ justifyContent: "flex-end", marginTop: 12 }}>
+            <button type="button" className="secondary" disabled={actionBusy} onClick={() => setConfirmKind(null)}>
+              Cancel
+            </button>
+            <button type="button" className="car-btn-warn" disabled={actionBusy} onClick={handleConfirmResign}>
+              {actionBusy ? "Resigning…" : `Confirm Resignation`}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {confirmKind === "retire" && (
+        <Modal title="Retire from Management?" onClose={() => !actionBusy && setConfirmKind(null)}>
+          <p>
+            Are you sure you want to retire <strong>{p.name}</strong> from management?
+          </p>
+          <p className="small muted">
+            You will vacate your current post and record your final career legacy. You&apos;ll immediately be able to continue watching this living world in Spectator Mode or start a new manager in the same world.
+          </p>
+          <div className="row" style={{ justifyContent: "flex-end", marginTop: 12 }}>
+            <button type="button" className="secondary" disabled={actionBusy} onClick={() => setConfirmKind(null)}>
+              Cancel
+            </button>
+            <button type="button" className="car-btn-danger" disabled={actionBusy} onClick={handleConfirmRetire}>
+              {actionBusy ? "Retiring…" : "Confirm Retirement"}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {legacyModal && (
+        <RetireLegacyModal
+          summary={legacyModal.summary}
+          initialStep={legacyModal.step}
+          currentDate={header.date}
+          onContinueSpectator={() => {
+            setLegacyModal(null);
+            setNotice("You are now in Spectator Mode. Use Holiday or Continue to watch the world unfold.");
+          }}
+          onStartedNewManager={(nextHeader) => {
+            setLegacyModal(null);
+            syncHeader(nextHeader);
+            onTab("home");
+          }}
+          onMainMenu={() => {
+            setLegacyModal(null);
+            exitToMainMenu();
+          }}
+          onClose={() => setLegacyModal(null)}
+        />
       )}
     </>
   );

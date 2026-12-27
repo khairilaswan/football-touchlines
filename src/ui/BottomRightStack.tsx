@@ -7,6 +7,8 @@ interface BottomRightStackProps {
   phoneOpen?: boolean;
   /** Use lower bottom offset (18px) when no AssistantDock footer bar is mounted. */
   compactBottom?: boolean;
+  /** Extra right offset in px (e.g. when AssistantDock is docked on the right side). */
+  rightOffset?: number;
 }
 
 /**
@@ -17,10 +19,12 @@ export default function BottomRightStack({
   children,
   phoneOpen = false,
   compactBottom = false,
+  rightOffset = 0,
 }: BottomRightStackProps) {
   return (
     <div
       className={`br-notif-stack${phoneOpen ? " is-phone-open" : ""}${compactBottom ? " is-compact-bottom" : ""}`}
+      style={rightOffset > 0 ? ({ "--br-right-offset": `${rightOffset}px` } as React.CSSProperties) : undefined}
       data-testid="bottom-right-stack"
     >
       {children}

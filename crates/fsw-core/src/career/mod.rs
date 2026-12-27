@@ -884,6 +884,9 @@ pub struct Career {
     pub next_message_id: u32,
     /// Set when the board sacks the player; the career is over.
     pub sacked: bool,
+    /// True when the user formally retired and is watching the living world in spectator mode.
+    #[serde(default)]
+    pub retired_spectator: bool,
     /// Club coefficient points from European seasons.
     #[serde(default)]
     pub euro_record: euro::EuroRecord,
@@ -1220,6 +1223,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         next_fixture_id: 1,
         next_message_id: 1,
         sacked: false,
+        retired_spectator: false,
         euro_record: Default::default(),
         club_elo: Default::default(),
         intl: Default::default(),
@@ -1782,6 +1786,14 @@ fn archive_stats(career: &mut Career) {
 /// season, or a sacking.
 pub fn advance(world: &mut World, career: &mut Career, pack: &Pack) -> Stop {
     if career.sacked {
+        if career.retired_spectator || extra::jobs::out_of_work(career) {
+            let rolled = end_day(world, career, pack);
+            if let Some(year) = rolled {
+                career.role.wake = false;
+                return Stop::SeasonEnd { year };
+            }
+            return Stop::Week { date: career.date };
+        }
         return Stop::Sacked;
     }
     for _ in 0..400 {
@@ -1822,6 +1834,14 @@ pub fn advance(world: &mut World, career: &mut Career, pack: &Pack) -> Stop {
 /// player's match is today and still to be played.
 pub fn advance_day(world: &mut World, career: &mut Career, pack: &Pack) -> Stop {
     if career.sacked {
+        if career.retired_spectator || extra::jobs::out_of_work(career) {
+            let rolled = end_day(world, career, pack);
+            if let Some(year) = rolled {
+                career.role.wake = false;
+                return Stop::SeasonEnd { year };
+            }
+            return Stop::Week { date: career.date };
+        }
         return Stop::Sacked;
     }
     if let Some(f) =

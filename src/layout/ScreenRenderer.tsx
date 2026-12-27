@@ -14,6 +14,7 @@ import InboxPanel from "../inbox/InboxPanel";
 import PagePanel from "../pages/PagePanel";
 import PdsPanel from "../pds/PdsPanel";
 import MyProfilePanel from "../profile/MyProfilePanel";
+import HolidayPanel from "../profile/HolidayPanel";
 import CalendarPanel from "../screens/career/CalendarPanel";
 import ClubPanel from "../screens/career/ClubPanel";
 import CompaniesPanel from "../screens/career/CompaniesPanel";
@@ -129,6 +130,7 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
       {screenKey === "world_overview" && <WorldOverview header={header} refresh={refresh} onTab={onTab} />}
       {screenKey === "schedule" && <SchedulePanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} onGoToMatch={onContinue} />}
       {screenKey === "profile" && <MyProfilePanel refresh={refresh} header={header} onTab={onTab} />}
+      {screenKey === "holiday" && <HolidayPanel header={header} onChange={onChange} />}
       {screenKey === "inbox" && (
         <InboxPanel
           refresh={refresh}

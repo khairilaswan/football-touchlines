@@ -421,7 +421,18 @@ pub fn deadlines(world: &World, career: &Career) -> Vec<Item> {
     let today = career.date;
     let mut out = Vec::new();
     let to = today.add_days(DEADLINE_DAYS());
+    let include_routine = career.agenda.inbox_reminders;
     for (i, e) in schedule::events(world, career, today, to).into_iter().enumerate() {
+        // Routine diary/meeting/scouting/match reminders are off by default so Inbox stays focused on
+        // true deadlines (transfers, windows, contracts, board, money, press, cups, promises).
+        if !include_routine
+            && matches!(
+                e.kind,
+                EventKind::Reminder | EventKind::Meeting | EventKind::Plan | EventKind::Scouting | EventKind::Match
+            )
+        {
+            continue;
+        }
         let category = match e.kind {
             EventKind::Match | EventKind::Cup | EventKind::Season | EventKind::Award => Category::Matches,
             EventKind::Press => Category::Media,

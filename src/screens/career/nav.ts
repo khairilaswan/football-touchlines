@@ -118,10 +118,11 @@ const HUBS: HubSpec[] = [
     group: "office",
     label: "My Career",
     icon: "profile",
-    tip: "Your manager profile, role decisions and the Job Centre",
+    tip: "Your manager profile, holiday, role decisions and the Job Centre",
     keys: [
       { key: "job", tabLabel: "My Job" },
       { key: "profile", tabLabel: "Profile" },
+      { key: "holiday", tabLabel: "Holiday" },
       { key: "page:jobs", tabLabel: "Job Centre" },
     ],
   },
@@ -475,6 +476,7 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
         { key: "inbox", label: "Inbox", tip: "Every message, decision and deadline in one place", badge: count(header.unread + header.inbox_decisions) },
         { key: "contacts", label: "Contacts", tip: "Talk to anyone: in person, by phone, on social media or to the press" },
         !person && { key: "profile", label: "My Profile", tip: "Bio, reputation, career history, trophies, relationships and contract" },
+        !person && { key: "holiday", label: "Holiday", tip: "Go on holiday and leave staff in charge, or simulate forward in Spectator Mode" },
         (person || !!header.seat.director) && { key: "job", label: "My Job", tip: "Decisions waiting for you in your role", badge: count(header.decisions) },
       ],
     },
@@ -601,7 +603,7 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
     g.items.push({ key: `page:${p.key}`, label: p.label, tip: p.tip, badge: count(p.badge) });
   }
   if (header.out_of_work) {
-    const keep = new Set<string>(["inbox", "profile", "social_overview", "news", "kickfeed", "world_overview", "competitions_overview", "tables", "comp_analysis", "history", "page:jobs", "people"]);
+    const keep = new Set<string>(["inbox", "profile", "holiday", "social_overview", "news", "kickfeed", "world_overview", "competitions_overview", "tables", "comp_analysis", "history", "page:jobs", "people"]);
     for (const g of groups) g.items = g.items.filter((i) => !!i && keep.has(i.key));
   }
   return groups.flatMap((g) => g.items.filter((i): i is NavItem => !!i).map((item) => ({ group: g.key, item })));

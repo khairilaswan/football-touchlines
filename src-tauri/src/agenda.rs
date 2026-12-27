@@ -182,6 +182,14 @@ pub(crate) fn agenda_start_place(state: State<AppState>, place: Option<Place>) -
 }
 
 #[tauri::command(async)]
+pub(crate) fn agenda_set_inbox_reminders(state: State<AppState>, on: bool) -> Result<AgendaView, String> {
+    with_career(&state, |w, c, _| {
+        agenda::set_inbox_reminders(c, on);
+        Ok(agenda::view(w, c))
+    })
+}
+
+#[tauri::command(async)]
 pub(crate) fn agenda_hold(state: State<AppState>, id: u32, topic: Topic) -> Result<HeldResult, String> {
     with_career(&state, |w, c, _| {
         let held = agenda::hold(w, c, id, topic)?;

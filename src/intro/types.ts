@@ -92,6 +92,29 @@ export interface MyProfile {
   owner_wealth: number | null;
 }
 
+export interface RetirementSummary {
+  name: string;
+  role: string;
+  club: string;
+  days_in_job: number;
+  clubs_managed: number;
+  seasons_managed: number;
+  trophies: { year: number; name: string }[];
+  reputation: number;
+  reputation_word: string;
+  date: string;
+}
+
+export interface ResignResult {
+  message: string;
+  header: import("../types").CareerHeader;
+}
+
+export interface RetireResult {
+  summary: RetirementSummary;
+  header: import("../types").CareerHeader;
+}
+
 export interface FoundServer {
   provider: string;
   base_url: string;

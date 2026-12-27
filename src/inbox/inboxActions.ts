@@ -66,5 +66,17 @@ export async function executeInlineEmailAction(
       await inboxApi.change({ kind: "send_assistant_press" });
       return { message: "Assistant manager sent to handle the press conference." };
     }
+    case "toggle_training_emails": {
+      const current = await api.trainingView();
+      const prefs = current.email_prefs ?? { first_team: true, u21: true, u18: true };
+      const next = { ...prefs, [command.squad]: !prefs[command.squad] };
+      await api.trainingChange({ kind: "email_prefs", prefs: next });
+      const squadLabel = command.squad === "first_team" ? "First Team" : command.squad === "u21" ? "U21s" : "U18s";
+      return {
+        message: next[command.squad]
+          ? `Weekly training review emails enabled for ${squadLabel}.`
+          : `Weekly training review emails muted for ${squadLabel}.`,
+      };
+    }
   }
 }

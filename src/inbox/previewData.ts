@@ -52,6 +52,131 @@ export function createPreviewInboxView(): InboxView {
   const today = "2026-07-02";
   const items: InboxItem[] = [
     {
+      key: "m120",
+      kind: "message",
+      category: "squad",
+      date: "2026-07-02",
+      due: null,
+      days_left: null,
+      from: "Sebastián Parrilla · Assistant Manager",
+      subject: "Training Week In Review - Chelsea",
+      body:
+        "I have compiled a report on this week's training.\n\n[TRAINING_REVIEW]\n" +
+        "squad_key: first_team\n" +
+        "squad_title: Chelsea\n" +
+        "sessions: General=2, Match Preparation=1, Set Pieces=2, Physical=1, Match Focus=2\n" +
+        "intensity_level: Medium\n" +
+        "intensity_score: 56\n" +
+        "intensity_note: This is a good level of training for the current phase of the season and should help to keep the players fresh for matches.\n" +
+        "avg_rating: 8.25\n" +
+        "performance_note: It has been a very good week overall in training. Most players have responded well to the sessions and seem to be applying themselves on the training ground.\n" +
+        "best: 101|Cole Palmer|8.80|0.45;102|Moisés Caicedo|8.50|0.20;103|Estêvão|8.35|0.30\n" +
+        "worst: 104|Pedro Neto|7.00|-0.35\n" +
+        "familiarity_pct: 84\n" +
+        "familiarity_sessions: 3\n" +
+        "familiarity_note: There have been an average number of sessions that proved beneficial to tactical familiarity.\n" +
+        "gains: Cole Palmer (+1 Vision), Estêvão (+1 Dribbling)\n" +
+        "injuries: none\n" +
+        "[/TRAINING_REVIEW]",
+      read: false,
+      flagged: false,
+      archived: false,
+      urgent: false,
+      screen: "training",
+      action: null,
+      message_id: 120,
+    },
+    {
+      key: "m121",
+      kind: "message",
+      category: "squad",
+      date: "2026-07-02",
+      due: null,
+      days_left: null,
+      from: "Sebastián Parrilla · Assistant Manager",
+      subject: "Training Week In Review - Chelsea Under 21s",
+      body:
+        "I have compiled a report on this week's training.\n\n[TRAINING_REVIEW]\n" +
+        "squad_key: u21\n" +
+        "squad_title: Chelsea Under 21s\n" +
+        "sessions: General=3, Match Preparation=2, Technical=1, Set Pieces=1, Match Focus=1\n" +
+        "intensity_level: Medium\n" +
+        "intensity_score: 54\n" +
+        "intensity_note: This is a good level of training for development squads and should keep match sharpness high.\n" +
+        "avg_rating: 7.68\n" +
+        "performance_note: It has been a very good week overall in training. Most players have responded well to the sessions and seem to be applying themselves on the training ground.\n" +
+        "best: 201|Josh Acheampong|8.60|0.35;202|Tyrique George|8.45|0.15;203|Shumaira Mheuka|7.75|0.20\n" +
+        "worst: 204|Kiano Dyer|6.95|-0.25\n" +
+        "familiarity_pct: 76\n" +
+        "familiarity_sessions: 2\n" +
+        "familiarity_note: There have been a good number of sessions that proved beneficial to tactical familiarity.\n" +
+        "gains: Josh Acheampong (+1 Positioning)\n" +
+        "injuries: none\n" +
+        "[/TRAINING_REVIEW]",
+      read: false,
+      flagged: false,
+      archived: false,
+      urgent: false,
+      screen: "training",
+      action: null,
+      message_id: 121,
+    },
+    {
+      key: "m122",
+      kind: "message",
+      category: "squad",
+      date: "2026-07-02",
+      due: null,
+      days_left: null,
+      from: "Sebastián Parrilla · Assistant Manager",
+      subject: "Training Week In Review - Chelsea Under 18s",
+      body:
+        "I have compiled a report on this week's training.\n\n[TRAINING_REVIEW]\n" +
+        "squad_key: u18\n" +
+        "squad_title: Chelsea Under 18s\n" +
+        "sessions: General=1, Match Preparation=3, Defending=2, Tactical=1, Match Focus=1\n" +
+        "intensity_level: Low\n" +
+        "intensity_score: 36\n" +
+        "intensity_note: This is a lighter level of training for the youth group to manage workloads ahead of academy fixtures.\n" +
+        "avg_rating: 7.26\n" +
+        "performance_note: It has been a good week overall in training. Most players have responded well to the sessions and seem to be applying themselves on the training ground.\n" +
+        "best: 301|Reggie Walsh|8.40|0.30;302|Ibrahim Rabbaj|7.60|0.10;303|Ryan Kavuma-McQueen|7.35|0.05\n" +
+        "worst: 304|Freddy Bernal|6.75|-0.20;305|Leo Cardoso|6.80|-0.15\n" +
+        "familiarity_pct: 68\n" +
+        "familiarity_sessions: 3\n" +
+        "familiarity_note: There have been a good number of sessions that proved beneficial to tactical familiarity.\n" +
+        "gains: Reggie Walsh (+1 Passing)\n" +
+        "injuries: none\n" +
+        "[/TRAINING_REVIEW]",
+      read: false,
+      flagged: false,
+      archived: false,
+      urgent: false,
+      screen: "training",
+      action: null,
+      message_id: 122,
+    },
+    {
+      key: "duty1",
+      kind: "decision",
+      category: "staff",
+      date: "2026-07-02",
+      due: "2026-07-04",
+      days_left: 2,
+      from: "Austin MacPhee",
+      subject: "For your approval: Help Geovany Quenda and his family settle",
+      body:
+        "Geovany Quenda moved from abroad 109 days ago. A family liaison (house, schools, language lessons) helps him feel at home.",
+      read: false,
+      flagged: false,
+      archived: false,
+      urgent: false,
+      screen: "duties",
+      action: "Approve or turn down",
+      message_id: null,
+      player_id: 109,
+    },
+    {
       key: "bid42",
       kind: "decision",
       category: "transfers",
@@ -457,6 +582,11 @@ export function applyPreviewInlineAction(
     case "facility_answer":
       feedback = `Facilities decision submitted (${action.command.answer}).`;
       break;
+    case "toggle_training_emails":
+      return {
+        view,
+        message: `Toggled weekly training review emails for ${action.command.squad}.`,
+      };
   }
 
   return { view: recalcCounts(view.today, remaining), message: feedback };

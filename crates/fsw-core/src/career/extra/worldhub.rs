@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::career::pages::{self, act, actions, ccell, cell, fact, facts, note, number, pcell, row, select, tab, table, text_input, Block, Page};
+use crate::career::pages::{self, act, actions, ccell, cell, fact, facts, note, pcell, row, select, tab, table, text_input, Block, Page};
 use crate::career::{self, market, Career, FixtureKind, Stop};
 use crate::date::Date;
 use crate::model::{CompetitionKind, Id, World};
@@ -284,7 +284,7 @@ pub struct HolidayOptions {
 /// Advances one day of a holiday so the UI can show live progress and let the
 /// player click "Return immediately" at any moment.
 pub fn holiday_step(world: &mut World, career: &mut Career, pack: &Pack, until: Date, opts: Option<HolidayOptions>) -> Result<HolidayStep, String> {
-    if career.sacked {
+    if career.sacked && !career.retired_spectator && !super::jobs::out_of_work(career) {
         return Err("There is no club to leave in anyone's hands.".into());
     }
     if let Some(o) = opts {
@@ -306,6 +306,28 @@ pub fn holiday_step(world: &mut World, career: &mut Career, pack: &Pack, until: 
     }
     if career.date >= until {
         return Ok(HolidayStep { date: career.date, done: true, played_today: false, match_summary: None, reason: Some("You are back.".into()) });
+    }
+    // Retired spectators and out-of-work managers simulate the living world directly without a club.
+    if career.retired_spectator || super::jobs::out_of_work(career) {
+        let was = career.speed.skipping;
+        career.speed.skipping = true;
+        let rolled = career::end_day(world, career, pack);
+        career.speed.skipping = was;
+        let mut done = false;
+        let mut reason = None;
+        if rolled.is_some() {
+            career.role.wake = false;
+            done = true;
+            reason = Some("The season has ended.".into());
+        } else if career.date >= until {
+            done = true;
+            reason = Some(if career.retired_spectator {
+                "Finished simulating forward.".into()
+            } else {
+                "You are back.".into()
+            });
+        }
+        return Ok(HolidayStep { date: career.date, done, played_today: false, match_summary: None, reason });
     }
     let club = career.club_id;
     let bids_before = career.market.deals.iter().filter(|d| d.open() && d.from == Some(club)).count();
@@ -915,25 +937,6 @@ fn club_coeff_tab(world: &World, career: &Career, args: &Value) -> Vec<Block> {
 }
 
 pub fn page(world: &World, career: &Career, args: &Value) -> Page {
-    let h = &career.extra.worldhub;
-    let onoff = |b: bool| if b { "on" } else { "off" }.to_string();
-    let opts = || vec![("on".to_string(), "Yes".to_string()), ("off".to_string(), "No".to_string())];
-    let holiday_tab = if career.sacked {
-        vec![note("You have no club to leave. Let the days pass from the job centre.")]
-    } else {
-        vec![
-            note("Go away and leave the club to your staff. Matches are played with the team the assistant picks, the days go by, and you come back on the date you choose, or sooner if something below calls you back. The end of the season always calls you back."),
-            facts("Call me back when", vec![fact("A club bids for one of my players", if h.stop_on_bid { "Yes" } else { "No" }), fact("A player is injured for two weeks or more", if h.stop_on_injury { "Yes" } else { "No" })]),
-            actions(
-                "",
-                vec![
-                    act("Go on holiday (choose days, date or calendar)", "holiday_picker").primary(),
-                    act("Quick holiday by days", "holiday").input(number("days", "Days away", 7, 1, 180)),
-                    act("Change what calls me back", "settings").input(select("bid", "A bid for one of my players", opts(), &onoff(h.stop_on_bid))).input(select("injury", "A serious injury", opts(), &onoff(h.stop_on_injury))),
-                ],
-            ),
-        ]
-    };
     let glossary = vec![table("What the words mean", &["Word", "Meaning"], GLOSSARY.iter().map(|(a, b)| row(vec![cell(*a), cell(*b)])).collect(), "")];
     let mut tabs = vec![
         tab("search", "Search", search_tab(world, career, args)),
@@ -942,7 +945,6 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
         tab("nations", "Nations", nations_tab(world, args)),
         tab("international", "International", international_tab(world, career)),
         tab("rules", "Competition rules", rules_tab(world, career)),
-        tab("holiday", "Holiday", holiday_tab),
         tab("glossary", "Glossary", glossary),
     ];
     let open = if args.get("elo_nation").is_some() {
@@ -960,7 +962,7 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
     }
     Page {
         title: "World".into(),
-        intro: "Global Club Elo ranking, UEFA-style club & nation coefficients, international football, competition rules, search, glossary and holidays."
+        intro: "Global Club Elo ranking, UEFA-style club & nation coefficients, international football, competition rules, search and glossary."
             .into(),
         tabs,
         ..Default::default()

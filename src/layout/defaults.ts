@@ -73,10 +73,11 @@ export function createDefaultMenus(): MenuGroupConfig[] {
           "job",
           "My Career",
           "profile",
-          "Your manager profile, role decisions and the Job Centre",
+          "Your manager profile, holiday, role decisions and the Job Centre",
           [
             { target: "job", label: "My Job" },
             { target: "profile", label: "Profile" },
+            { target: "holiday", label: "Holiday" },
             { target: "page:jobs", label: "Job Centre" },
           ],
         ),

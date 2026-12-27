@@ -138,6 +138,16 @@ function AssistantSettings({ onClose }: { onClose: () => void }) {
  * collapsed to a slim bar. `onAction` carries out what the assistant asks
  * for (open a screen, save, a call) and may return a note to show.
  */
+export type AssistantDockSide = "bottom" | "right";
+
+export function loadAssistantDockSide(): AssistantDockSide {
+  try {
+    return localStorage.getItem("fsw.assistant.dock") === "right" ? "right" : "bottom";
+  } catch {
+    return "bottom";
+  }
+}
+
 export default function AssistantDock({
   logKey,
   date,
@@ -145,6 +155,9 @@ export default function AssistantDock({
   onAction,
   onChanged,
   disabled,
+  dock = "bottom",
+  onDockChange,
+  onLayoutChange,
 }: {
   /** Where this career's conversation is kept. */
   logKey: string;
@@ -154,6 +167,11 @@ export default function AssistantDock({
   onAction: (a: AssistantAction) => Promise<string | void> | string | void;
   onChanged: () => void;
   disabled?: boolean;
+  /** Dock position: bottom bar (default) or right-side docked panel. */
+  dock?: AssistantDockSide;
+  onDockChange?: (side: AssistantDockSide) => void;
+  /** Notifies host layout when dock side, open, or expanded size changes (so floating controls never overlap). */
+  onLayoutChange?: (state: { dock: AssistantDockSide; open: boolean; expanded: boolean }) => void;
 }) {
   const storeKey = `${PREFS}.log.${logKey}`;
   const [open, setOpen] = useState(loadOpen);
@@ -175,6 +193,18 @@ export default function AssistantDock({
       return next;
     });
   };
+  const toggleDock = () => {
+    const next: AssistantDockSide = dock === "right" ? "bottom" : "right";
+    try {
+      localStorage.setItem("fsw.assistant.dock", next);
+    } catch {
+      /* ignore */
+    }
+    onDockChange?.(next);
+  };
+  useEffect(() => {
+    onLayoutChange?.({ dock, open, expanded });
+  }, [dock, open, expanded, onLayoutChange]);
   const [log, setLog] = useState<AssistantLine[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [text, setText] = useState("");
@@ -419,10 +449,31 @@ export default function AssistantDock({
   };
   const last = [...log].reverse().find((l) => !l.mine);
 
+  const isRight = dock === "right";
+
   if (!open) {
+    if (isRight) {
+      return (
+        <section className="assistant-dock dock-right closed" aria-label="Assistant">
+          <button
+            type="button"
+            className="assistant-rail"
+            onClick={() => setOpen(true)}
+            data-tip="Open docked assistant (Ctrl+J)"
+            aria-label="Open docked assistant"
+          >
+            <span className="assistant-dot" aria-hidden />
+            <span className="assistant-rail-label">Assistant</span>
+            <span className="assistant-chevron" aria-hidden>
+              ◂
+            </span>
+          </button>
+        </section>
+      );
+    }
     return (
       <section className="assistant-dock closed" aria-label="Assistant">
-        <button className="assistant-bar" onClick={() => setOpen(true)} data-tip="Open the assistant (Ctrl+J)">
+        <button type="button" className="assistant-bar" onClick={() => setOpen(true)} data-tip="Open the assistant (Ctrl+J)">
           <span className="assistant-dot" aria-hidden />
           <strong>Assistant</strong>
           <span className="muted small assistant-preview">{last ? last.text.split("\n")[0] : "Ask me to open screens, save, sum up the news or contact people"}</span>
@@ -435,16 +486,21 @@ export default function AssistantDock({
   }
 
   return (
-    <section className={`assistant-dock ${expanded ? "expanded" : ""}`} aria-label="Assistant">
+    <section
+      className={`assistant-dock ${isRight ? "dock-right" : "dock-bottom"} ${expanded ? "expanded" : ""}`}
+      aria-label="Assistant"
+      data-dock={dock}
+    >
       <header className="assistant-head">
         <span className="assistant-dot" aria-hidden />
         <strong>Assistant</strong>
-        <span className="muted small">Errands, diary and contacts. Football decisions stay with the people in charge.</span>
+        {!isRight && <span className="muted small">Errands, diary and contacts. Football decisions stay with the people in charge.</span>}
         <span className="spacer" />
-        <button className="link small" onClick={() => setSettings((v) => !v)} data-tip="Personality, reply language, remembered preferences and light mode" aria-expanded={settings}>
+        <button type="button" className="link small" onClick={() => setSettings((v) => !v)} data-tip="Personality, reply language, remembered preferences and light mode" aria-expanded={settings}>
           Settings
         </button>
         <button
+          type="button"
           className="link small"
           onClick={() => {
             setLog([]);
@@ -459,17 +515,62 @@ export default function AssistantDock({
         >
           Clear
         </button>
+        {onDockChange && (
+          <button
+            type="button"
+            className="secondary assistant-toggle assistant-dock-btn"
+            onClick={toggleDock}
+            data-tip={isRight ? "Dock assistant to bottom" : "Dock assistant to right side"}
+            aria-label={isRight ? "Dock assistant to bottom" : "Dock assistant to right side"}
+          >
+            {isRight ? (
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+                <rect x="1.5" y="2" width="13" height="12" rx="1.8" />
+                <line x1="1.5" y1="10" x2="14.5" y2="10" />
+                <rect x="2.5" y="10.5" width="11" height="2.8" fill="currentColor" stroke="none" opacity="0.55" />
+              </svg>
+            ) : (
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+                <rect x="1.5" y="2" width="13" height="12" rx="1.8" />
+                <line x1="10" y1="2" x2="10" y2="14" />
+                <rect x="10.5" y="2.8" width="3.2" height="10.4" fill="currentColor" stroke="none" opacity="0.55" />
+              </svg>
+            )}
+          </button>
+        )}
         <button
           type="button"
           className="secondary assistant-toggle"
           onClick={toggleExpand}
-          data-tip={expanded ? "Restore assistant height" : "Expand assistant chat"}
-          aria-label={expanded ? "Restore assistant height" : "Expand assistant chat"}
+          data-tip={
+            isRight
+              ? expanded
+                ? "Restore sidebar width"
+                : "Widen assistant sidebar"
+              : expanded
+                ? "Restore assistant height"
+                : "Expand assistant chat"
+          }
+          aria-label={
+            isRight
+              ? expanded
+                ? "Restore sidebar width"
+                : "Widen assistant sidebar"
+              : expanded
+                ? "Restore assistant height"
+                : "Expand assistant chat"
+          }
         >
           {expanded ? "⤡" : "⤢"}
         </button>
-        <button className="secondary assistant-toggle" onClick={() => setOpen(false)} data-tip="Hide the assistant (Esc)" aria-label="Hide the assistant">
-          ▾
+        <button
+          type="button"
+          className="secondary assistant-toggle"
+          onClick={() => setOpen(false)}
+          data-tip="Hide the assistant (Esc)"
+          aria-label="Hide the assistant"
+        >
+          {isRight ? "▸" : "▾"}
         </button>
       </header>
       {settings && <AssistantSettings onClose={() => setSettings(false)} />}

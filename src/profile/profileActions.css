@@ -1,0 +1,332 @@
+/* Holiday, Profile Career Actions dropdown, Career Decisions, and Retirement / Spectator Mode */
+
+.car-actions-menu {
+  position: relative;
+  margin-left: auto;
+}
+
+.car-actions-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.car-actions-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 220px;
+  padding: 5px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+  display: grid;
+  gap: 2px;
+  z-index: 40;
+}
+
+.car-actions-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.car-actions-item:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.car-actions-item.is-warn strong {
+  color: #fbbf24;
+}
+
+.car-actions-item.is-danger strong {
+  color: #f87171;
+}
+
+.car-actions-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+
+.car-decisions-card {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+}
+
+.car-decision-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.car-decision-box {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.car-decision-box.is-danger {
+  border-color: rgba(239, 68, 68, 0.28);
+}
+
+.car-decision-box h4 {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+}
+
+.car-decision-box p {
+  margin: 0;
+  line-height: 1.4;
+}
+
+button.car-btn-warn {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fde68a;
+}
+
+button.car-btn-warn:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.24);
+}
+
+button.car-btn-danger {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.42);
+  color: #fecaca;
+}
+
+button.car-btn-danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.25);
+}
+
+/* Holiday page */
+.car-holiday-page {
+  display: grid;
+  gap: 14px;
+  padding-bottom: 84px;
+}
+
+.car-holiday-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.car-holiday-card {
+  display: grid;
+  gap: 12px;
+}
+
+.car-holiday-card h3 {
+  margin: 0;
+}
+
+.car-holiday-field-group {
+  display: grid;
+  gap: 10px;
+}
+
+.car-holiday-checks {
+  display: grid;
+  gap: 7px;
+}
+
+.car-holiday-progress {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.car-holiday-matches {
+  display: grid;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.car-holiday-card button.is-selected {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* Retire Legacy & New Manager modal */
+.car-legacy-wrap,
+.car-newmgr-wrap {
+  display: grid;
+  gap: 14px;
+}
+
+.car-legacy-hero {
+  display: grid;
+  gap: 4px;
+}
+
+.car-legacy-hero h2 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.car-legacy-hero p {
+  margin: 0;
+}
+
+.car-legacy-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.car-legacy-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.car-legacy-stat {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.car-legacy-stat strong {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.car-legacy-choices {
+  display: grid;
+  gap: 8px;
+}
+
+.car-legacy-choice {
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.car-legacy-choice:hover {
+  border-color: var(--accent);
+}
+
+.car-legacy-choice.is-primary {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.car-newmgr-name-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.car-club-list {
+  display: grid;
+  gap: 5px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.car-club-row {
+  display: grid;
+  grid-template-columns: 14px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.car-club-row:hover {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
+
+.car-club-row.is-picked {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
+  border-color: var(--accent);
+}
+
+.car-club-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+}
+
+.car-club-main {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.car-club-meta {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Spectator mode bar in CareerScreen */
+.car-spectator-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+}
+
+.car-spectator-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.car-spectator-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
