@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import * as T from "three";
 import type { Identity } from "./identity";
+import { BOOTS, SOCKS, type KitChoice } from "./kitChoices";
 import rigData from "./maps/athlete/athlete.json";
 
 // The match athlete built from MakeHuman by tools/makehuman (see its README).
@@ -10,6 +11,11 @@ import rigData from "./maps/athlete/athlete.json";
 
 /** What `part` holds for each vertex. Hair styles are HAIR + style index. */
 export const PART = { skin: 0, shirt: 1, shorts: 2, socks: 3, boots: 4, eyes: 5, brows: 6, hair: 10 } as const;
+
+interface Triangles {
+  offset: number;
+  count: number;
+}
 
 export interface AthleteMeta {
   /** Rig bind pose: [parent, x, y, z] per bone, like athlete.ts. */
@@ -23,8 +29,8 @@ export interface AthleteMeta {
   features: number[];
   /** Metres across the kit's shared picture. */
   kit: number;
-  /** Where bare arms, legs and hands lie in that picture: x, y, width, height, from 0 to 1. */
-  charts: Record<"arm" | "leg" | "hand", number[]>;
+  /** Where bare arms, legs, calves and hands lie in that picture: x, y, width, height, from 0 to 1. */
+  charts: Record<"arm" | "leg" | "calf" | "hand", number[]>;
   /** Pelvis-relative mouth height, front of the face, nose height. */
   face: [number, number, number];
   height: number;
@@ -36,13 +42,15 @@ export interface AthleteMeta {
   part: number;
   detail: number;
   morphs: { name: string; offset: number }[];
-  levels: { offset: number; count: number }[];
+  /** What everybody wears, then what each kind of socks and boots adds: also
+   * the knees and calves that some socks leave bare. */
+  levels: (Triangles & { worn: { socks: Triangles[]; boots: Triangles[] } })[];
 }
 
 export interface AthleteArt {
   meta: AthleteMeta;
-  /** One geometry per detail level and hair style (-1 for none), shared by every player. */
-  geometry(level: number, hair: number): T.BufferGeometry;
+  /** One geometry per detail level, hair style (-1 for none), socks and boots, shared by every player. */
+  geometry(level: number, hair: number, choice?: Pick<KitChoice, "socks" | "boots">): T.BufferGeometry;
   geometries: Map<number, T.BufferGeometry>;
   features: T.Texture;
   /** Creases, seams and padding of the kit: slopes in red and green, depth in blue. */
@@ -72,7 +80,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
   });
   const part = attributes.part.array as Uint8Array;
   // Per level: the indices of everything but hair, and of each hair style.
-  const levels = meta.levels.map(({ offset, count }) => {
+  const levels = meta.levels.map(({ offset, count, worn }) => {
     const all = new Uint32Array(bin, offset, count);
     const body: number[] = [];
     const hair: number[][] = meta.hairStyles.map(() => []);
@@ -81,7 +89,8 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
       const into = p >= PART.hair ? hair[p - PART.hair] : body;
       into.push(all[t], all[t + 1], all[t + 2]);
     }
-    return { body, hair };
+    const added = (list: Triangles[]) => list.map((t) => Array.from(new Uint32Array(bin, t.offset, t.count)));
+    return { body, hair, socks: added(worn.socks), boots: added(worn.boots) };
   });
   // The far export drops the eyeballs and brows completely, exposing pink
   // inner lids. Keep the small reduced eye set even on Low and at distance.
@@ -97,18 +106,21 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
   }
   const geometries = new Map<number, T.BufferGeometry>();
   let bounds: T.Sphere | undefined;
-  function geometry(level: number, hair: number) {
+  function geometry(level: number, hair: number, choice?: Pick<KitChoice, "socks" | "boots">) {
     const l = T.MathUtils.clamp(level, 0, levels.length - 1);
     const h = hair >= 0 && hair < meta.hairStyles.length ? hair : -1;
-    const key = l * 16 + h + 1;
+    const socks = choice?.socks ?? SOCKS.regular;
+    // Laces are too small to draw from a distance, so boots with and without them are one there.
+    const boots = choice && (levels[l].boots[choice.boots].length || levels[l].boots[BOOTS.laced].length) ? choice.boots : BOOTS.laced;
+    const key = (l * 16 + h + 1) * 9 + socks * 3 + boots;
     let g = geometries.get(key);
     if (!g) {
       g = new T.BufferGeometry();
       for (const [name, attribute] of Object.entries(attributes)) g.setAttribute(name, attribute);
       g.morphAttributes.position = morphs;
       g.morphTargetsRelative = true;
-      const { body, hair: styles } = levels[l];
-      const index = h < 0 ? body : body.concat(styles[h]);
+      const { body, hair: styles, ...worn } = levels[l];
+      const index = body.concat(worn.socks[socks], worn.boots[boots], h < 0 ? [] : styles[h]);
       g.setIndex(n < 65536 ? new T.Uint16BufferAttribute(index, 1) : new T.Uint32BufferAttribute(index, 1));
       // Every player shares one bounding sphere, set per mesh in players.ts.
       bounds ??= new T.Sphere(new T.Vector3(0, 0, 0), 1.2);

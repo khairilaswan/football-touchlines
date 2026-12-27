@@ -7,6 +7,7 @@ import type { Identity } from "./identity";
 import type { Budget } from "./quality";
 import { headwear, MARKS, markShader, paintMarks, planMarks } from "./skinMarks";
 import { armbandColour, type Wear } from "./coldWear";
+import { BOOTS, PLAIN, SOCKS, type KitChoice } from "./kitChoices";
 
 /** Everything a player wears, as colours. */
 export interface Outfit {
@@ -60,6 +61,11 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   // How clearly muscles and tendons show under the skin.
   const physique = { value: 1 },
     bodyHair = { value: 0 };
+  // How loose the shirt and shorts are, and how deep their creases go.
+  const fit = new T.Vector4(0, 0, 1, 1);
+  const over = new T.Vector2(); // 1 where the socks cover the knees, and where a boot's collar covers the socks
+  const bootDesign = { value: 0 },
+    bootSecond = new T.Color();
   const armband = { value: 0 },
     armbandInk = new T.Color(),
     armbandCloth = new T.Color();
@@ -107,6 +113,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       longSleeves: sleeves,
       physique,
       bodyHair,
+      fit: { value: fit },
+      over: { value: over },
+      bootDesign,
+      bootSecond: { value: bootSecond },
       armband,
       armbandCloth: { value: armbandCloth },
       armbandInk: { value: armbandInk },
@@ -132,6 +142,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       #define KIT_SPAN ${meta.kit.toFixed(4)}
       #define ARM_CHART ${chart(meta.charts.arm)}
       #define LEG_CHART ${chart(meta.charts.leg)}
+      #define CALF_CHART ${chart(meta.charts.calf)}
       #define HAND_CHART ${chart(meta.charts.hand)}
       #define RELIEF_SCALE ${(1536 / meta.kit).toFixed(1)}
       varying float vPart;
@@ -139,7 +150,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       varying vec3 bindPoint;
       varying float bindFacing;
       varying vec2 vSurfaceUv;
-      uniform vec4 motionState, kitStyle, look, faceShape, expression;
+      uniform vec4 motionState, kitStyle, look, faceShape, expression, fit;
+      uniform vec2 over;
       uniform float tracksuit, longSleeves, armband, physique;
       // Cover on the skin: 1 on the forearms in long sleeves or a tracksuit,
       // 2 on the legs in a tracksuit.
@@ -216,6 +228,23 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       // No cuff above the elbow: draw the short sleeve in, until the long one comes out of it.
       float hem=max(tracksuit,longSleeves)*step(.5,part)*step(part,1.5)*smoothstep(.45,.55,detail.y)*(1.-smoothstep(.272,.312,position.y));
       transformed-=normal*.010*hem;
+      if(part>.5&&part<2.5){
+        // A tight fit is shorter, but skin must not come through at its hems.
+        // A loose short sleeve has to fit inside the long one too.
+        float shorts=step(1.5,part);
+        vec2 middle=mix(vec2(.197,.022),vec2(.112,.012),shorts)*vec2(sign(position.x),1.);
+        float room=mix(.007*max(0.,-fit.x)*detail.y*(1.-smoothstep(.29,.35,position.y))-.013*max(0.,fit.x)*hem,.007*max(0.,-fit.y)*(1.-smoothstep(-.20,-.12,position.y)),shorts);
+        transformed.xz+=normalize(position.xz-middle)*room;
+      }
+      // Whatever lies underneath is drawn in, or it would come through the
+      // coarser cloth of a distant player.
+      if(tracksuit<.5&&position.y<-.15&&abs(position.x)<.25){
+        float hemline=-.306-.032*fit.y;
+        float covered=part<.5?.006*(1.-detail.y)*max(smoothstep(hemline+.004,hemline+.022,position.y),
+            over.x*smoothstep(-.368,-.378,position.y)):
+          part>2.5&&part<3.5?.004*over.y*(1.-detail.y)*smoothstep(-.822,-.830,position.y):0.;
+        transformed-=normal*covered;
+      }
       transformed+=normal*.004*bandOn(position,part,detail.y)*step(abs(position.y-.335),.024);
       // Trousers are the shorts, the thighs and the socks in one: draw all three
       // to one round leg, and let each go under the next where they meet.
@@ -237,8 +266,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       varyings +
       `
       uniform vec3 kitColours[8];
-      uniform float bodyHair;
-      uniform vec3 eyeColour, hairColour, beardColour, skinTint, skinMean, armbandCloth, armbandInk;
+      uniform float bodyHair, bootDesign;
+      uniform vec3 bootSecond, eyeColour, hairColour, beardColour, skinTint, skinMean, armbandCloth, armbandInk;
       uniform sampler2D skinMap, features, prints, front, kitRelief;
       uniform float fronted;
       uniform vec2 headwear;
@@ -250,14 +279,17 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         return (1.-smoothstep(r-aa,r+aa,abs(d)))*min(1.,r/aa);
       }
       // Where bare skin lies in the charts of the kit's shared picture: xy the
-      // place, z how much of it shows there, w 1 on an arm, 2 on a leg, 3 on a hand.
+      // place, z how much of it shows there, w 1 on an arm, 2 on a leg, 3 on a calf, 4 on a hand.
       vec4 limbAt(vec3 b, float hand){
         float ax=abs(b.x);
         if(ax>.12&&b.y>-.26&&b.y<.36){
-          if(hand>.5||b.y<-.09)return vec4((b.z-.018)/.14+.5,(b.y+.26)/.17,smoothstep(.0,.008,ax-.198-.236*(b.y+.1))*smoothstep(-.232,-.205,b.y),3.);
+          if(hand>.5||b.y<-.09)return vec4((b.z-.018)/.14+.5,(b.y+.26)/.17,smoothstep(.0,.008,ax-.198-.236*(b.y+.1))*smoothstep(-.232,-.205,b.y),4.);
           return vec4(atan(b.z-.024,ax-.197)/6.28319+.5,(b.y+.09)/.45,smoothstep(-.09,-.075,b.y),1.);
         }
-        if(hand<.5&&b.y<-.24&&b.y>-.56)return vec4(atan(ax-.108,b.z-.008)/6.28319+.5,(b.y+.56)/.32,1.,2.);
+        if(hand<.5&&b.y<-.24&&b.y>-.73){
+          float around=atan(ax-.108,b.z-.008)/6.28319+.5;
+          return b.y>-.56?vec4(around,(b.y+.56)/.32,1.,2.):vec4(around,(b.y+.73)/.17,1.,3.);
+        }
         return vec4(0.);
       }
       float grain(vec2 st){
@@ -296,12 +328,15 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       #ifdef FOLDS
       if(p>.5&&p<4.5)relief=texture2D(kitRelief,vSurfaceUv).rgb;
       // Trousers have no hem above the knee, and hide the shin pads.
+      // Loose cloth folds deeper than tight cloth, and a knitted boot is nearly smooth.
+      float fold=p<.5?1.:p<1.5?fit.z:p<2.5?fit.w:p>3.5&&abs(bootDesign-1.)<.5?.35:1.;
+      relief=mix(vec3(.5,.5,.75),relief,fold);
       if(tracksuit>.5&&p>1.5&&p<3.5)relief=mix(vec3(.5,.5,.75),relief,p>2.5?0.:smoothstep(.4,1.,vDetail.x));
       if(p<.5&&suitOn(b,0.,vDetail.y)<.5){
         limb=limbAt(b,vDetail.y);
         if(limb.z>0.){
           // Level by hand: the wrap round a limb would confuse the automatic one.
-          vec4 chart=limb.w<1.5?ARM_CHART:limb.w<2.5?LEG_CHART:HAND_CHART;
+          vec4 chart=limb.w<1.5?ARM_CHART:limb.w<2.5?LEG_CHART:limb.w<3.5?CALF_CHART:HAND_CHART;
           relief=textureLod(kitRelief,chart.xy+clamp(limb.xy,.002,.998)*chart.zw,clamp(log2(max(texel*RELIEF_SCALE,1.)),0.,3.)).rgb;
           relief=mix(vec3(.5,.5,.75),relief,limb.z);
         }
@@ -431,8 +466,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         }
       }else if(p<3.5){
         cloth=1.;
-        float welt=max(stripe(b.y+.490,.0055),stripe(b.y+.509,.0055));
-        col=tracksuit>.5?kitColours[3]:mix(kitColours[4],kitColours[2],welt);
+        float down=vDetail.x*.05; // metres below the top
+        if(vDetail.y>.5)col=mix(kitColours[5]*.78,bootSecond,stripe(down-.004,.0032)); // a high boot's collar
+        else col=tracksuit>.5?kitColours[3]:mix(kitColours[4],kitColours[2],max(stripe(down-.016,.0055),stripe(down-.035,.0055)));
       }else if(p<4.5){
         boot=1.;
         float u=b.z,h=b.y+.967,piece=vDetail.y;
@@ -440,13 +476,38 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         if(piece<.03){
           // The upper: a heel panel behind a swept seam, a knitted collar and a dark lining.
           float seam=u+.012-.62*(h-.02)-4.5*(h-.05)*(h-.05), aa=max(.0004,fwidth(seam));
-          col=mix(accent,main,smoothstep(-aa,aa,seam));
+          if(bootDesign<.5)col=mix(bootSecond,main,smoothstep(-aa,aa,seam));
+          else if(bootDesign<1.5){
+            // Slanted hairlines that thin out from the heel to the toe.
+            float much=clamp(1.12-(u+.4*(h-.03)+.06)/.235,0.,1.);
+            float at=(.62*u-h)*170., wide=fwidth(at)*1.4;
+            float lines=smoothstep(-wide,wide,much-abs(fract(at)-.5)*2.);
+            col=mix(main,bootSecond,mix(lines,much,smoothstep(.35,.9,wide)));
+          }else if(bootDesign<2.5){
+            // Two blocks that meet on a slant, with a fine line in front.
+            float slant=u-.066-1.15*(h-.035);
+            col=mix(bootSecond,main,smoothstep(-aa,aa,slant));
+            col=mix(col,bootSecond,stripe(slant-.0062,.0011));
+          }else{
+            // Raised contour lines round the striking side of the foot.
+            float from=length((vec3(ax,h,u)-vec3(.140,.034,.142))*vec3(1.,1.25,.72));
+            float ring=abs(fract(from/.0092+.22*sin(u*52.+h*70.))-.5)*.0092;
+            float shown=smoothstep(.052,.080,u-.35*(h-.03));
+            float lines=1.-smoothstep(.0011-aa*.5,.0011+aa*.8,ring);
+            col=mix(main,bootSecond,shown*mix(lines,.24,smoothstep(.0018,.004,texel)));
+            col=mix(bootSecond,col,smoothstep(-aa,aa,seam+.020));
+          }
           col=mix(col,main*.42,(1.-smoothstep(.29,.32,vDetail.z))*step(u,.052));
           col=mix(col,vec3(.012),vDetail.x);
-        }else if(piece<.08)col=mix(main*.42,vec3(.62),smoothstep(.0011,.004,texel)*.55);
+        }else if(piece<.08)col=abs(bootDesign-1.)<.5?main*.62:mix(main*.42,vec3(.62),smoothstep(.0011,.004,texel)*.55);
         else if(piece<.2)col=accent*.92;
         else if(piece<.6)col=mix(main,accent*.92,smoothstep(.0075,.0085,h));
-        else col=vec3(.86);
+        else if(piece<.7){
+          // The stretchy band of a boot without laces.
+          col=main*.70*mix(.62,1.,smoothstep(0.,.16,vDetail.x));
+          cloth=.6;
+          boot=.25;
+        }else col=vec3(.86);
       }else{
         vec4 t=texture2D(features,vSurfaceUv);
         if(p>5.5){
@@ -554,7 +615,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       else if(limb.z>0.){
         // The same on bare arms, legs and hands, measured round the limb and along it.
         vec2 along=dFdx(limb.xy), up=dFdy(limb.xy);
-        if(limb.w<2.5){along.x-=floor(along.x+.5);up.x-=floor(up.x+.5);} // over the join at the back
+        if(limb.w<3.5){along.x-=floor(along.x+.5);up.x-=floor(up.x+.5);} // over the join at the back
         vec3 a=cross(dpy,normal), c=cross(normal,dpx);
         vec3 across=normalize(a*along.x+c*up.x+1e-12), down=normalize(a*along.y+c*up.y+1e-12);
         vec2 slope=(relief.rg*2.-1.)*physique;
@@ -573,7 +634,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           h=.00028*bump*(.55+.45*sin(thread.y*21.+sin(thread.x*13.)*1.4))*smoothstep(.30,.42,vDetail.x);
           h+=.0002*sin(thread.x*1500.)*(1.-smoothstep(.22,.34,vDetail.x));
         }else if(p>1.5&&p<2.5)h=.00007*sin(thread.x*2100.+thread.y*1300.);
-        else if(p>2.5&&tracksuit<.5)h=.00016*sin(thread.x*1500.);
+        else if(p>2.5&&p<3.5&&tracksuit<.5)h=.00016*sin(thread.x*1500.);
+        else if(p>3.5)h=.00012*sin(bindPoint.x*2600.);
         h*=knit*(1.-smoothstep(.15,.45,length(relief.rg*2.-1.)));
         if((tracksuit>.5&&p!=1.)||(longSleeves>.5&&p<.5)){
           float joints=1.-smoothstep(.02,.15,min(abs(b.y+.46),abs(b.y-.18)));
@@ -610,12 +672,15 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   return {
     material,
     /** The hair style this player wears, for the geometry. */
-    dress(person: MatchPlayer | undefined, profile: Identity, outfit: Outfit, wear?: Wear) {
+    dress(person: MatchPlayer | undefined, profile: Identity, outfit: Outfit, wear?: Wear, choice: KitChoice = PLAIN) {
       const cut = hairCut(textures, profile);
       const { shirt, trim, pattern, shorts, socks, keeper, official } = outfit;
       // Staff wear plain dark trainers; players their own boots.
-      const boot = official || (outfit.tracksuit && !person) ? "#111111" : profile.boot;
-      const sole = new T.Color(boot).getHSL({ h: 0, s: 0, l: 0 }).l > 0.55 ? "#1a1a1a" : "#f2f2f2";
+      const [boot, second, sole] = official || (outfit.tracksuit && !person) ? PLAIN.colours : choice.colours;
+      bootSecond.set(second);
+      bootDesign.value = choice.design;
+      over.set(Number(choice.socks === SOCKS.high), Number(choice.boots === BOOTS.collared));
+      fit.set(choice.shirt, choice.shorts, 1 + 0.45 * choice.shirt, 1 + 0.4 * choice.shorts);
       [shirt, trim, trim, shorts, socks, boot, sole, keeper ? "#ecf0ea" : "#17191d"].forEach((c, i) => colours[i].set(c));
       if (pattern === "plain") colours[1].set(shirt);
       style.set(PATTERNS.indexOf(pattern), Number(keeper || !!wear?.gloves), Number(official), Number(rain));
