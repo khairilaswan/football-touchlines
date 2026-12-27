@@ -254,7 +254,12 @@ fn send_enforces_eligibility_guards_cleans_registration_and_logs_transfer_histor
 
     let kid = world
         .squad(club)
-        .find(|p| p.loan.is_none() && p.contract.is_some() && (18..=22).contains(&world.age(&p.person)))
+        .find(|p| {
+            p.loan.is_none()
+                && p.contract.is_some()
+                && (18..=22).contains(&world.age(&p.person))
+                && clubhouse::loan_willingness(&world, club, feeder, p) != clubhouse::LoanWillingness::Refuses
+        })
         .unwrap()
         .id;
 

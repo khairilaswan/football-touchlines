@@ -1393,7 +1393,57 @@ fn open_terms(world: &World, career: &mut Career, deal_id: u32) -> Result<(), St
     deal.demand = Some(dem);
     deal.agent_fee = fee;
     deal.stage = Stage::PersonalTerms;
+    super::extra::clubhouse::maybe_trigger_first_option(world, career, deal_id);
     Ok(())
+}
+
+/// Exercises an active first-option matching-bid right on a player at an
+/// affiliated/partner club: matches the rival club's accepted fee and opens
+/// PersonalTerms directly without club-to-club talks.
+pub fn exercise_first_option(world: &mut World, career: &mut Career, player_id: Id) -> Result<String, String> {
+    let club = user_check(career)?;
+    let notice = career
+        .extra
+        .clubhouse
+        .first_options
+        .iter()
+        .find(|f| f.player_id == player_id)
+        .cloned()
+        .ok_or("There is no active first-option notice for that player.")?;
+    if notice.expires < career.date {
+        career.extra.clubhouse.first_options.retain(|f| f.player_id != player_id);
+        return Err("The first-option window to match that bid has expired.".into());
+    }
+    let p = world.player(player_id).ok_or("unknown player")?.clone();
+    if p.club_id != Some(notice.seller) {
+        career.extra.clubhouse.first_options.retain(|f| f.player_id != player_id);
+        return Err("That player has already left the selling club.".into());
+    }
+    if career.market.deals.iter().any(|d| d.open() && d.player_id == player_id && d.to == club) {
+        return Err("You already have talks running for this player.".into());
+    }
+    if busy(career, player_id) {
+        return Err(format!("{} has already agreed terms with another club.", p.person.full_name()));
+    }
+    let offer = Offer::fee(notice.fee);
+    validate_offer(&offer, DealKind::Permanent, career.date)?;
+    super::extra::registration::permit_check(world, career, club, &p)?;
+    let check_fee = committed_fee(DealKind::Permanent, &offer);
+    super::extra::fairplay::signing_check(career, check_fee)?;
+    super::extra::clubhouse::signing_check(career, check_fee)?;
+    player_interest(world, career, club, &p)?;
+    can_afford(world, career, club, DealKind::Permanent, &offer, None, 0, 0)?;
+    let id = new_deal(world, career, &p, club, DealKind::Permanent, offer);
+    if let Ok(deal) = deal_mut(career, id) {
+        deal.note = format!("First-option bid matched at {}; open contract talks with the player.", money(notice.fee));
+    }
+    open_terms(world, career, id)?;
+    career.extra.clubhouse.first_options.retain(|f| f.player_id != player_id);
+    Ok(format!(
+        "Matched the {} bid for {} under your first-option clause. Head to Transfers to agree personal terms.",
+        money(notice.fee),
+        p.person.full_name()
+    ))
 }
 
 pub(crate) fn collapse(career: &mut Career, deal_id: u32, why: String) {

@@ -160,8 +160,34 @@ pub fn free_dates(career: &Career, n: usize) -> Vec<Date> {
     out
 }
 
+/// Books an annual pre-season friendly against an affiliate club on the next
+/// mutually free friendly date (prefers pre-season dates before league start).
+pub(crate) fn book_affiliate_friendly(world: &World, career: &mut Career, opponent: Id, home: bool) -> Result<String, String> {
+    let mut dates = free_dates(career, 24);
+    if let Some(start) = league_start(career) {
+        let pre: Vec<Date> = dates.iter().copied().filter(|d| d.days_until(start) >= 4).collect();
+        if !pre.is_empty() {
+            let mut ordered = pre;
+            for d in dates {
+                if !ordered.contains(&d) {
+                    ordered.push(d);
+                }
+            }
+            dates = ordered;
+        }
+    }
+    for date in dates {
+        if !busy(career, opponent, date) {
+            return book(world, career, opponent, date, home);
+        }
+    }
+    let name = world.club(opponent).map(|c| c.name.clone()).unwrap_or_default();
+    Err(format!("No mutually free date is left this season for a friendly against {name}."))
+}
+
 /// The assistant's summer programme: up to four friendlies on free
-/// Saturdays and Wednesdays, a step up in opposition each time.
+/// Saturdays and Wednesdays, starting with any agreed annual affiliate
+/// friendlies and then stepping up in opposition.
 fn auto_arrange(world: &World, career: &mut Career) {
     let Some(start) = league_start(career) else { return };
     let dates: Vec<Date> = free_dates(career, 12).into_iter().filter(|d| d.days_until(start) >= 4).collect();
@@ -173,9 +199,48 @@ fn auto_arrange(world: &World, career: &mut Career) {
     let mut opponents = suggestions(world, career, 30);
     // Weakest first, so the programme builds up.
     opponents.sort_by_key(|id| world.club(*id).map(|c| c.reputation).unwrap_or(0));
+
+    // Priority annual affiliate friendlies: away at junior feeders, home vs senior affiliate.
+    let year = career.season.year;
+    let club = career.club_id;
+    let mut aff_queue: Vec<(Id, bool)> = career
+        .extra
+        .clubhouse
+        .affiliates
+        .iter()
+        .filter(|a| a.clauses.annual_friendly && a.friendly_year != year)
+        .map(|a| (a.club, false))
+        .collect();
+    for (parent, a) in super::clubhouse::senior_affiliates_of(career, club) {
+        if a.clauses.annual_friendly && a.friendly_year != year && !aff_queue.iter().any(|(id, _)| *id == parent) {
+            aff_queue.push((parent, true));
+        }
+    }
+
     let mut made = Vec::new();
     let mut k = 0usize;
+    let mut aff_idx = 0usize;
     for (i, date) in picks.iter().enumerate() {
+        let mut booked = false;
+        while aff_idx < aff_queue.len() {
+            let (opp, home) = aff_queue[aff_idx];
+            aff_idx += 1;
+            if book(world, career, opp, *date, home).is_ok() {
+                if let Some(a) = career.extra.clubhouse.affiliates.iter_mut().find(|a| a.club == opp) {
+                    a.friendly_year = year;
+                } else if let Some(list) = career.extra.clubhouse.ai_affiliates.get_mut(&opp) {
+                    if let Some(a) = list.iter_mut().find(|a| a.club == club) {
+                        a.friendly_year = year;
+                    }
+                }
+                made.push(format!("{} ({date}, affiliate)", world.club(opp).map(|c| c.name.clone()).unwrap_or_default()));
+                booked = true;
+                break;
+            }
+        }
+        if booked {
+            continue;
+        }
         while k < opponents.len() {
             let opp = opponents[k];
             k += 1;
