@@ -388,8 +388,62 @@ pub fn briefing_for_slot(world: &World, career: &Career, m: &Mention, focused_sl
                         _ => {}
                     }
                 }
-            } else if !p.other_positions.is_empty() {
-                s.push_str(&format!("; {}", super::screen::positions_summary(p)));
+            } else {
+                if !p.other_positions.is_empty() {
+                    s.push_str(&format!("; {}", super::screen::positions_summary(p)));
+                }
+                if p.caps > 0 {
+                    s.push_str(&format!("; {} intl caps", p.caps));
+                }
+                let rep_tier = match p.reputation.world.max(p.reputation.current) {
+                    80.. => "world-class rep",
+                    62..=79 => "continental rep",
+                    42..=61 => "national rep",
+                    22..=41 => "regional rep",
+                    _ => "local rep",
+                };
+                let mut econ: Vec<String> = Vec::new();
+                if p.value > 0 {
+                    econ.push(format!("est. value {}", fmt_money_short(p.value)));
+                }
+                if let Some(c) = &p.contract {
+                    if c.wage_weekly > 0 {
+                        econ.push(format!("wage {}/wk", fmt_money_short(c.wage_weekly)));
+                    }
+                }
+                econ.push(rep_tier.into());
+                let their_club = p.club_id.and_then(|cid| world.club(cid));
+                if let Some(tc) = their_club {
+                    if let Some(comp) = world.competition(tc.competition_id) {
+                        econ.push(comp.name.clone());
+                    }
+                }
+                s.push_str(&format!("; {}", econ.join(", ")));
+                if let Some(uc) = world.club(career.club_id) {
+                    let budget = uc.finances.transfer_budget.max(0);
+                    let wr = crate::career::market::wage_room(world, career.club_id).max(0);
+                    let wage = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
+                    let club_rep_gap = their_club.map(|tc| i32::from(tc.reputation) - i32::from(uc.reputation)).unwrap_or(0);
+                    let player_rep_gap = i32::from(p.reputation.world.max(p.reputation.current)) - i32::from(uc.reputation);
+                    let way_too_expensive = (p.value > 0 && p.value > budget.saturating_mul(3).max(250_000))
+                        || (wage > 0 && wage > wr.saturating_mul(2).max(5_000));
+                    let way_above_level = club_rep_gap >= 20 || player_rep_gap >= 20;
+                    if way_too_expensive || way_above_level {
+                        s.push_str(&format!(
+                            "; NOTE: far beyond {}'s budget/stature (our transfer budget {}, spare wage {}/wk)",
+                            uc.name,
+                            fmt_money_short(budget),
+                            fmt_money_short(wr)
+                        ));
+                    } else if p.value > budget && budget > 0 {
+                        s.push_str(&format!(
+                            "; stretches {}'s budget ({} transfer budget, {}/wk wage room)",
+                            uc.name,
+                            fmt_money_short(budget),
+                            fmt_money_short(wr)
+                        ));
+                    }
+                }
             }
             s
         }
@@ -403,6 +457,18 @@ pub fn briefing_for_slot(world: &World, career: &Career, m: &Mention, focused_sl
         MentionKind::Nation => format!("{}: a nation", m.label),
         MentionKind::Competition => format!("{}: a competition", m.label),
         _ => m.who().map(|w| format!("{}: {}", name(world, career, w), role_text(world, career, w))).unwrap_or_default(),
+    }
+}
+
+fn fmt_money_short(n: i64) -> String {
+    let a = n.abs();
+    let sign = if n < 0 { "-" } else { "" };
+    if a >= 1_000_000 {
+        format!("{sign}£{:.1}m", a as f64 / 1_000_000.0)
+    } else if a >= 1_000 {
+        format!("{sign}£{}k", (a as f64 / 1_000.0).round() as i64)
+    } else {
+        format!("{sign}£{a}")
     }
 }
 

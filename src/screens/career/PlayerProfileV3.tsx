@@ -312,11 +312,14 @@ export default function PlayerProfileV3Overview({
       ? seasonTotals.ratingSum / seasonTotals.ratingApps
       : null;
 
-  // Career spells grouped by consecutive club stints (newest first)
+  // Career spells grouped by consecutive club stints (newest first).
+  // `p.history` arrives newest-first from the backend, so sort ascending first
+  // to keep `fromYear <= toYear` before reversing into newest-first display order.
   const { careerSpells, careerTotals, uniqueClubCount } = useMemo(() => {
+    const chronological = [...p.history].sort((a, b) => a.year - b.year);
     const spells: CareerSpell[] = [];
     const clubIds = new Set<Id>();
-    for (const h of p.history) {
+    for (const h of chronological) {
       clubIds.add(h.club_id);
       const last = spells[spells.length - 1];
       if (last && last.club_id === h.club_id) {

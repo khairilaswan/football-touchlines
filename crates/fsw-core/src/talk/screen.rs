@@ -874,6 +874,45 @@ pub fn resolve_cue(
     })
 }
 
+/// Deterministic screen cue inference for explicit manager commands to open or
+/// pull up a screen (e.g. "Pull up the tactics screen", "Show me the league table"),
+/// used as a safety net in AI-led mode when the model omits `changes.show_screen`.
+pub fn infer_explicit_request(
+    world: &World,
+    career: &Career,
+    conv: &Conversation,
+    user_text: &str,
+) -> Option<ScreenCue> {
+    if matches!(conv.kind, Kind::Press { .. }) {
+        return None;
+    }
+    let tl = user_text.to_lowercase();
+    let asks_to_show = [
+        "pull up",
+        "bring up",
+        "put up",
+        "open the",
+        "open up",
+        "show me",
+        "let's see the",
+        "lets see the",
+        "let's look at the",
+        "lets look at the",
+        "tactics screen",
+        "tactics board",
+        "training screen",
+        "medical screen",
+        "scouting screen",
+        "finances screen",
+    ]
+    .iter()
+    .any(|k| tl.contains(k));
+    if !asks_to_show {
+        return None;
+    }
+    infer_classic_cue(world, career, conv, Approach::Other, user_text)
+}
+
 /// Deterministic screen cue inference for Classic mode (AI off) or explicit
 /// approaches/keywords when the model did not return a `show_screen` directive.
 pub fn infer_classic_cue(

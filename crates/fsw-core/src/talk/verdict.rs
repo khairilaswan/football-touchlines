@@ -330,10 +330,12 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                 }
             }
             Change::TrainingAdjust => {
-                if let Some(t) = text(val).map(|s| s.to_lowercase().replace(' ', "_")) {
+                if let Some(t) = text(val).map(|s| s.to_lowercase().replace([' ', '-'], "_")) {
                     let clean = match t.as_str() {
-                        "recovery" | "rest" | "lighter" => "recovery",
-                        "light_technical" | "technical" | "ball_work" => "light_technical",
+                        "recovery" | "rest" | "lighter" | "recovery_session" => "recovery",
+                        "light_technical" | "technical" | "ball_work" | "light" | "light_intensity" | "low_intensity" | "drop_intensity" | "lighter_training" => {
+                            "light_technical"
+                        }
                         "set_pieces" | "set_piece" => "set_pieces",
                         "tactical" | "tactics" | "shape" => "tactical",
                         "rest_tired" | "rest_players" => "rest_tired",
@@ -853,7 +855,7 @@ fn format_instructions(kind: Kind, ok: &[Change], shareable: &[u32]) -> String {
             Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"...\", \"photo_scene\": \"optional scene\"} ONLY if asked to post on KickFeed AND you agree; else null".into(),
             Change::ShowScreen => "\"show_screen\": screen key or {\"target\": \"...\", \"reason\": \"short label\"} ONLY when pulling up a screen from your allowed list; else null".into(),
             Change::SuggestOffer => "\"suggest_offer\": {\"fee\": 135000000, \"installments\": 2, \"sell_on_pct\": 15, \"loan\": false, \"loan_wage_pct\": 80, \"option_to_buy\": null, \"label\": \"short label\"} ONLY when proposing concrete transfer/loan numbers; else null".into(),
-            Change::SuggestTactic => "\"suggest_tactic\": {\"formation\": \"4-3-3\", \"style\": \"High press\", \"pressing\": 85, \"mentality\": 65, \"line_height\": 75, \"label\": \"High-pressing 4-3-3\"} ONLY when the manager asks to switch formation/pressing/style or you propose a concrete tactical change (you CANNOT silently edit tactics yourself — queue this card for the manager to apply); else null".into(),
+            Change::SuggestTactic => "\"suggest_tactic\": {\"formation\": \"4-3-3\", \"style\": \"High press\", \"pressing\": 85, \"mentality\": 65, \"line_height\": 75, \"label\": \"High-pressing 4-3-3\"} ONLY when the manager orders or asks to switch formation/pressing/style or you propose a concrete tactical change (you CANNOT silently edit tactics yourself — accept their call and queue this card for them to apply; never refuse on approval grounds when they just ordered it); else null".into(),
             Change::Summon => "\"summon\": \"office\"|\"training_ground\"|\"here\" ONLY when on the phone and asked to come meet now; else null".into(),
             Change::Share if !shareable.is_empty() => "\"share\": id of a [may share] fact you decide to reveal; else null".into(),
             Change::Share => continue,
@@ -865,15 +867,17 @@ fn format_instructions(kind: Kind, ok: &[Change], shareable: &[u32]) -> String {
     format!(
         "You decide how you react, from who you are, what you know, how you feel and the whole conversation so far. \
          Judge what they meant, not single words: a mixed or sarcastic line is not praise. Repeating the same thing again works less each time. \
-         Then say what changed. Use 0 or leave a key out when nothing changed; most replies change little, big swings are for big moments. \
+         Then say what changed. Leave a key out or 0 when truly routine, but real moments (a harsh lecture, genuine praise, a pay-rise promise, or empty spin against a straight-talker) SHOULD move morale/relationship/respect/patience by 1-3 points rather than staying flat. \
          Allowed changes:\n{}\n\
-         Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm|warm|annoyed|angry|evasive|excited\", \"pace\": \"slow|normal|fast\", \"changes\": {{...}}}} (use \"annoyed\" for blunt or sarcastic pushback; use \"evasive\" ONLY when dodging a question).",
+         Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm|warm|annoyed|angry|evasive|excited\", \"pace\": \"slow|normal|fast\", \"changes\": {{...}}}} \
+         (pick the real emotional tone — do NOT default to \"calm\" on emotional turns: use \"warm\"/\"excited\" when pleased by praise, big targets, or a pay rise; \"annoyed\"/\"angry\" for blunt pushback, lectures, or frustration; \"evasive\" ONLY when dodging a question).",
         lines.join("\n")
     )
 }
 
-/// Strips leaked JSON verdict key-value fragments (e.g. `"morale": -2, "happiness": -1, "patience": -2`)
-/// from a spoken AI reply and attempts to recover them as a `serde_json::Value` object.
+/// Strips leaked JSON verdict/metadata key-value fragments (e.g. `"morale": -2, "happiness": -1`
+/// or `" {"tone": "calm", "pace": "normal",`) from a spoken AI reply and attempts to recover
+/// any verdict changes as a `serde_json::Value` object.
 pub fn strip_leaked_verdict(raw: &str) -> (String, Option<Value>) {
     const KEYS: &[&str] = &[
         "\"morale\":",
@@ -889,10 +893,17 @@ pub fn strip_leaked_verdict(raw: &str) -> (String, Option<Value>) {
         "\"show_screen\":",
         "\"suggest_offer\":",
         "\"suggest_tactic\":",
+        "\"training_adjust\":",
+        "\"promise\":",
+        "\"contract_interest\":",
         "\"summon\":",
         "\"resolved\":",
         "\"coaching_imprint\":",
         "\"changes\":",
+        "\"tone\":",
+        "\"pace\":",
+        "\"intent\":",
+        "\"reply\":",
     ];
     let lower = raw.to_lowercase();
     let mut cut: Option<usize> = None;
@@ -904,17 +915,28 @@ pub fn strip_leaked_verdict(raw: &str) -> (String, Option<Value>) {
     let Some(pos) = cut else {
         return (raw.trim().to_string(), None);
     };
-    // Back up slightly if there's an opening `{` or `VERDICT:` right before the key.
+    // Back up past an opening `{`, stray unmatched trailing quote, or `VERDICT:` right before the key.
     let prefix = raw[..pos].trim_end();
-    let clean = prefix
-        .trim_end_matches('{')
+    let mut cleaned = prefix.trim_end_matches('{').trim_end();
+    if cleaned.ends_with('"') && cleaned.chars().filter(|&c| c == '"').count() % 2 == 1 {
+        cleaned = cleaned.trim_end_matches('"').trim_end();
+    }
+    let clean = cleaned
         .trim_end_matches("VERDICT:")
         .trim_end_matches("verdict:")
         .trim()
         .to_string();
     let tail = raw[pos..].trim().trim_end_matches('}').trim();
     let candidate = format!("{{{tail}}}");
-    let recovered = serde_json::from_str::<Value>(&candidate).ok();
+    let recovered = serde_json::from_str::<Value>(&candidate).ok().and_then(|v| {
+        if let Some(c) = v.get("changes").filter(|c| c.is_object()) {
+            Some(c.clone())
+        } else if v.is_object() {
+            Some(v)
+        } else {
+            None
+        }
+    });
     (clean, recovered)
 }
 

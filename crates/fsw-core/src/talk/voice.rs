@@ -47,7 +47,7 @@ const QUIET: &[&str] = &[
 
 /// Habits anyone can have.
 const ANY: &[&str] = &[
-    "you often say 'to be fair'",
+    "you prefer blunt football talk over fancy jargon",
     "you start important points with 'listen'",
     "when you have several points to make, you sometimes number them",
     "you quote an old coach you once worked under",

@@ -88,7 +88,8 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
     let remote_block = || Some("Too serious for a phone call or KickChat — meet face to face in the office or at the training ground.".to_string());
     if let Some(pid) = target_player(conv) {
         let Some(p) = world.player(pid) else { return out };
-        let ours = p.club_id == Some(career.club_id) && p.loan.is_none();
+        let in_squad = p.club_id == Some(career.club_id);
+        let ours = in_squad && p.loan.is_none();
         let is_club_rep = matches!(conv.kind, Kind::ClubRep { .. });
         let deal = career
             .market
@@ -118,49 +119,49 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
             };
             out.push(def(Action::Negotiate, label, "Opens the contract negotiation. You can save a draft and decide later.", Some("contract"), block));
         }
+        if !is_club_rep && in_squad && matches!(conv.kind, Kind::Player { .. }) {
+            let block = if !career.seat.manager {
+                Some("The manager decides time off.".to_string())
+            } else if comms::on_leave(career, pid) {
+                Some("He is already on leave.".to_string())
+            } else {
+                None
+            };
+            out.push(def(
+                Action::GrantLeave { days: 3 },
+                "Grant time off",
+                "A few days away. He misses training and any games in that time.",
+                Some("leave"),
+                block,
+            ));
+            let train_block = if !career.seat.manager {
+                Some("The manager runs training.".to_string())
+            } else if remote {
+                Some("Arrange extra training face to face at the training ground.".to_string())
+            } else if career.players.get(&pid).is_some_and(|s| s.injury_days > 0) {
+                Some("He is currently injured.".to_string())
+            } else if comms::on_leave(career, pid) {
+                Some("He is away on leave.".to_string())
+            } else {
+                None
+            };
+            out.push(def(
+                Action::ExtraTraining,
+                "Ask for extra training today",
+                "Ask him to stay back after the session for extra drills (boosts sharpness and progress; adds slight fatigue).",
+                None,
+                train_block,
+            ));
+            out.push(def(
+                Action::RequestKickfeedPost,
+                "Ask to post on KickFeed",
+                "Ask him to share a candid training photo with the supporters on KickFeed (depends on his trust and personality).",
+                None,
+                None,
+            ));
+        }
         if !is_club_rep && ours {
             let who = Who::Player(pid);
-            if matches!(conv.kind, Kind::Player { .. }) {
-                let block = if !career.seat.manager {
-                    Some("The manager decides time off.".to_string())
-                } else if comms::on_leave(career, pid) {
-                    Some("He is already on leave.".to_string())
-                } else {
-                    None
-                };
-                out.push(def(
-                    Action::GrantLeave { days: 3 },
-                    "Grant time off",
-                    "A few days away. He misses training and any games in that time.",
-                    Some("leave"),
-                    block,
-                ));
-                let train_block = if !career.seat.manager {
-                    Some("The manager runs training.".to_string())
-                } else if remote {
-                    Some("Arrange extra training face to face at the training ground.".to_string())
-                } else if career.players.get(&pid).is_some_and(|s| s.injury_days > 0) {
-                    Some("He is currently injured.".to_string())
-                } else if comms::on_leave(career, pid) {
-                    Some("He is away on leave.".to_string())
-                } else {
-                    None
-                };
-                out.push(def(
-                    Action::ExtraTraining,
-                    "Ask for extra training today",
-                    "Ask him to stay back after the session for extra drills (boosts sharpness and progress; adds slight fatigue).",
-                    None,
-                    train_block,
-                ));
-                out.push(def(
-                    Action::RequestKickfeedPost,
-                    "Ask to post on KickFeed",
-                    "Ask him to share a candid training photo with the supporters on KickFeed (depends on his trust and personality).",
-                    None,
-                    None,
-                ));
-            }
             let block = seat_block
                 .clone()
                 .or_else(|| if remote && matches!(conv.kind, Kind::Player { .. }) { remote_block() } else { None })

@@ -16,8 +16,8 @@ use crate::model::{Id, World};
 
 crate::knobs! {
     KNOBS in "prompt", group "ai", section "Prompt size";
-    /// Context budget for one NPC reply, in tokens: everything the model is told (who they are, the scene, what they know, the chat so far). Trimmed to fit.
-    pub MAX_TOKENS: u32 = 2400 => [600, 4000];
+    /// Upper context budget for one NPC reply, in tokens (scaled down automatically for smaller local context windows).
+    pub MAX_TOKENS: u32 = 6000 => [600, 8000];
     /// Most facts the person is reminded of in one reply.
     MAX_FACTS: usize = 12;
     /// Longest line from the manager sent to the model, in characters.
@@ -74,10 +74,11 @@ pub fn personality(world: &World, who: Who) -> Option<&crate::model::Personality
     }
 }
 
-/// Up to four words for how someone comes across: the role-specific ones,
-/// then their most marked personality traits.
+/// Up to four words for how someone comes across: up to two role-specific ones,
+/// then their most marked personality traits (so staff coaching attributes never
+/// crowd out core character traits like honest/ambitious).
 fn trait_words(world: &World, who: Who) -> Vec<&'static str> {
-    let mut words = role_words(world, who);
+    let mut words: Vec<&'static str> = role_words(world, who).into_iter().take(2).collect();
     if let Some(p) = personality(world, who) {
         let mut marked: Vec<(&str, u8)> = crate::model::Personality::NAMES.iter().map(|n| (*n, p.get(n).unwrap_or(0))).filter(|(_, v)| *v > 0).collect();
         marked.sort_by_key(|(n, v)| (std::cmp::Reverse((i32::from(*v) - 50).abs()), *n));
@@ -224,25 +225,29 @@ fn with_article(s: &str) -> String {
     format!("{} {s}", if vowel { "an" } else { "a" })
 }
 
-/// Behavioural pushback cues matching the player tells surfaced in the UI
-/// (`quick::build_standing`), so small local LLMs do not fold meekly against
-/// strong negative traits (e.g. casual streak / self-interested).
+/// Behavioural pushback cues matching the personality tells surfaced in the UI
+/// (`quick::build_standing`), so small local LLMs react in character across
+/// players, staff, owners, and agents instead of nodding along flatly.
 fn trait_behavior_cues(world: &World, who: Who) -> String {
-    let Who::Player(id) = who else { return String::new() };
-    let Some(p) = world.player(id) else { return String::new() };
-    let h = &p.hidden.personality;
+    let Some(h) = personality(world, who) else { return String::new() };
     let mut cues: Vec<&'static str> = Vec::new();
-    if h.professionalism <= 32 {
-        cues.push("You have a casual streak and hate heavy lectures or rigid micromanagement: if lectured sternly, bristle, push back, or get defensive — do NOT fold meekly with 'Understood, sir', and lower morale/patience.");
+    if h.professionalism > 0 && h.professionalism <= 32 {
+        cues.push("You have a casual streak and hate heavy lectures or rigid micromanagement: if lectured sternly, bristle, push back, or get defensive — do NOT fold meekly with 'Understood, sir', set tone \"annoyed\" or \"angry\", and lower morale/patience.");
     }
-    if h.loyalty <= 32 {
+    if h.loyalty > 0 && h.loyalty <= 32 {
         cues.push("You are self-interested: team-first speeches leave you cold, and you put your own game first.");
     }
-    if h.temperament <= 35 {
-        cues.push("You have a fiery temperament: blunt criticism stings and makes you answer back sharply.");
+    if h.temperament > 0 && h.temperament <= 35 {
+        cues.push("You have a fiery temperament: blunt criticism stings and makes you answer back sharply (use tone \"annoyed\" or \"angry\").");
     }
     if h.controversy >= 68 {
         cues.push("You are outspoken and say what you really think rather than placating authority.");
+    }
+    if h.honesty >= 72 {
+        cues.push("You are a straight-talker who hates evasion, vague cliches, or empty spin: if the manager feeds you hollow platitudes (like 'one game at a time'), call it out bluntly rather than nodding along.");
+    }
+    if h.ambition >= 75 {
+        cues.push("You are highly ambitious: concrete big club targets fire you up, while cautious or unambitious talk leaves you unimpressed.");
     }
     if cues.is_empty() {
         String::new()
@@ -873,6 +878,12 @@ pub(crate) fn situation_focused(world: &World, career: &Career, who: Who, focus:
     match who {
         Who::Player(i) => {
         if let Some(p) = world.player(i).filter(|p| p.club_id == Some(career.club_id)) {
+            if focus.tactics {
+                if let Some(fit) = super::screen::player_tactic_fit_note(world, career, p, None) {
+                    let formation = career.clubs.get(&career.club_id).map(|cs| cs.tactic.formation.as_str()).unwrap_or("current shape");
+                    out.push(format!("Your tactical fit in {formation}: {fit}."));
+                }
+            }
             if focus.morale || focus.contracts || focus.recruitment || focus.medical || has_request || career.talk.mood(i) <= -15 {
                 let ctx = crate::career::dynamics::Context::new(world, career);
                 let mut f = crate::career::dynamics::factors(world, career, &ctx, p);
@@ -1040,7 +1051,7 @@ pub(crate) fn situation_focused(world: &World, career: &Career, who: Who, focus:
                             fam,
                         ));
                         out.push(format!(
-                            "Coaching discipline: work within {} by default (player picks, roles, team/opposition instructions); only suggest changing formation if asked, hit by injuries, or stuck in a poor run. You CANNOT silently edit the club's formation or tactics yourself — if asked for a tactical switch, populate changes.suggest_tactic so the manager can apply it with one click, and never claim you already switched the formation or press yourself.",
+                            "Coaching discipline: work within {} by default (player picks, roles, team/opposition instructions); only suggest changing formation if asked, hit by injuries, or stuck in a poor run. You CANNOT silently edit the club's formation or tactics yourself — when the manager orders or asks for a tactical switch, accept their direction, populate changes.suggest_tactic so they can apply it with one click, and tell them you've set it up on the board for them to confirm (never claim you need their approval after they just ordered it, and never claim the switch is already saved).",
                             t.formation
                         ));
                         let opp_heading = |f: &crate::career::Fixture| -> (&'static str, String) {
@@ -1173,6 +1184,22 @@ pub fn build(world: &World, career: &Career, conv: &Conversation, user_text: &st
 /// person's situation and decides the reaction and a verdict of changes
 /// (see [`super::verdict`]) instead of wording an outcome the game chose.
 pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text: &str, extra: &str, led: bool) -> (Prompt, Vec<u32>) {
+    build_with_budget(world, career, conv, user_text, extra, led, None)
+}
+
+/// [`build_with`] with an explicit per-call token budget (for scaling dynamically
+/// to the player's local model context window while capping at [`MAX_TOKENS`]).
+pub fn build_with_budget(
+    world: &World,
+    career: &Career,
+    conv: &Conversation,
+    user_text: &str,
+    extra: &str,
+    led: bool,
+    budget: Option<u32>,
+) -> (Prompt, Vec<u32>) {
+    let limit = budget.unwrap_or_else(MAX_TOKENS).max(600);
+    let compact_budget = limit < 2200;
     let who = conv.with;
     let first = person_line(world, who).map(|(n, _, _)| n.split(' ').next().unwrap_or("them").to_string()).unwrap_or_else(|| name(world, career, who));
     let (people, clubs, topics) = focus(world, career, conv);
@@ -1195,11 +1222,14 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
     let include_world_facts = brief_focus.any()
         || has_request
         || matches!(conv.kind, Kind::Press { .. } | Kind::Agent { .. } | Kind::ClubRep { .. });
-    let facts = if include_world_facts {
+    let mut facts = if include_world_facts {
         ranked_facts(world, career, who, &people, &clubs, &topics)
     } else {
         Vec::new()
     };
+    if compact_budget && facts.len() > 6 {
+        facts.truncate(6);
+    }
     let brief = super::role_brief::build_focused(world, career, who, brief_focus);
     let scene = scene(world, career, conv, brief_focus);
     let scene_has_match = scene.contains("MATCHDAY TODAY") || scene.contains("MATCH ALREADY PLAYED TODAY") || scene.contains("NEXT MATCH (");
@@ -1217,7 +1247,11 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
             trimmed_u.trim_end_matches(|c: char| !c.is_alphanumeric()),
             "hi" | "hello" | "hey" | "morning" | "good morning" | "afternoon" | "good afternoon" | "evening" | "how are you" | "how are things" | "alright" | "you alright" | "hi sir"
         );
-    let include_roster = !is_greeting || extra.contains("Fact check:") || extra.contains("Mentioned:");
+    let include_roster = if compact_budget {
+        extra.contains("Fact check:") || extra.contains("Mentioned:") || brief_focus.tactics || brief_focus.recruitment
+    } else {
+        !is_greeting || extra.contains("Fact check:") || extra.contains("Mentioned:")
+    };
     for line in club_lines(world, career, who, brief_focus, include_roster) {
         if !fact_lines.iter().any(|existing| existing == &line) {
             fact_lines.push(line);
@@ -1281,7 +1315,13 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
         rules(&first, &intents_text(conv, &shareable))
     };
     let user = cut(user_text, MAX_USER_CHARS());
-    let keep = if led { HISTORY_TURNS() } else { 4 };
+    let keep = if compact_budget {
+        HISTORY_TURNS().min(4)
+    } else if led {
+        HISTORY_TURNS()
+    } else {
+        4
+    };
     let mut history: Vec<(bool, String)> = conv.turns.iter().rev().take(keep).map(|t| (t.user, cut(&t.text, MAX_TURN_CHARS()))).collect();
     // Who said each line, for the record of the chat (a meeting has several voices).
     let mut speakers: Vec<Option<String>> = conv.turns.iter().rev().take(keep).map(|t| t.speaker.clone()).collect();
@@ -1293,10 +1333,13 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
         speakers.pop();
     }
 
+    let fresh_on = super::fresh::on();
+    let me = career.profile.name().unwrap_or_else(|| "Manager".to_string());
+
     // Order static blocks first (persona, scene, memories, facts, summary, rules)
     // and dynamic per-turn blocks last (said_before, extra, transcript) so local
     // LLM KV-cache prefix reuse survives across turns.
-    let assemble = |facts: &[String], summary: &str, memories: &str, said_before: &str| {
+    let assemble = |facts: &[String], summary: &str, memories: &str, said_before: &str, hist: &[(bool, String)], spks: &[Option<String>]| {
         let mut s = format!("{persona}\n{scene}\n");
         if !memories.is_empty() {
             s.push_str(memories);
@@ -1320,14 +1363,31 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
             s.push('\n');
             s.push_str(extra);
         }
+        // The chat so far goes in as a labelled record, not as the model's own
+        // turns: small models copy their earlier replies word for word otherwise.
+        if fresh_on && !hist.is_empty() {
+            let skip = spks.len().saturating_sub(hist.len());
+            let lines: Vec<(String, String)> = hist
+                .iter()
+                .zip(spks.iter().skip(skip))
+                .map(|((u, t), sp)| (if *u { me.clone() } else { sp.clone().unwrap_or_else(|| first.clone()) }, t.clone()))
+                .collect();
+            s.push_str(&super::fresh::transcript("The conversation so far", &lines));
+        }
         s
     };
-    let total = |system: &str, history: &[(bool, String)]| estimate(system) + history.iter().map(|(_, t)| estimate(t) + 4).sum::<u32>() + estimate(&user) + 12;
+    let total = |system: &str, hist: &[(bool, String)]| {
+        let hist_toks: u32 = if fresh_on { 0 } else { hist.iter().map(|(_, t)| estimate(t) + 4).sum() };
+        estimate(system) + hist_toks + estimate(&user) + 12
+    };
 
-    let mut system = assemble(&fact_lines, &summary, &memories, &said);
-    while total(&system, &history) > MAX_TOKENS() {
+    let mut system = assemble(&fact_lines, &summary, &memories, &said, &history, &speakers);
+    while total(&system, &history) > limit {
         if !history.is_empty() && history.len() > 2 {
             history.remove(0);
+            if !speakers.is_empty() {
+                speakers.remove(0);
+            }
         } else if fact_lines.len() > 2 {
             fact_lines.pop();
         } else if !said.is_empty() {
@@ -1338,27 +1398,20 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
             memories.clear();
         } else if !history.is_empty() {
             history.remove(0);
+            if !speakers.is_empty() {
+                speakers.remove(0);
+            }
         } else if !fact_lines.is_empty() {
             fact_lines.pop();
         } else {
             break;
         }
-        system = assemble(&fact_lines, &summary, &memories, &said);
+        system = assemble(&fact_lines, &summary, &memories, &said, &history, &speakers);
     }
     // Facts that were cut are no longer shareable.
     shareable.retain(|id| fact_lines.iter().any(|l| l.starts_with(&format!("- [{id}]"))));
     let tokens = total(&system, &history);
-    // The chat so far goes in as a labelled record, not as the model's own
-    // turns: small models copy their earlier replies word for word otherwise.
-    if super::fresh::on() && !history.is_empty() {
-        let me = career.profile.name().unwrap_or_else(|| "Manager".to_string());
-        let skip = speakers.len().saturating_sub(history.len());
-        let lines: Vec<(String, String)> = history
-            .iter()
-            .zip(speakers.iter().skip(skip))
-            .map(|((u, t), sp)| (if *u { me.clone() } else { sp.clone().unwrap_or_else(|| first.clone()) }, t.clone()))
-            .collect();
-        system.push_str(&super::fresh::transcript("The conversation so far", &lines));
+    if fresh_on {
         history.clear();
     }
     let big = matches!(conv.kind, Kind::Press { .. } | Kind::Agent { .. } | Kind::ClubRep { .. } | Kind::Owner { .. });
