@@ -522,7 +522,7 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                     conv_id,
                     LogKind::Info,
                     "Put something up on KickFeed for the supporters today.",
-                    "Honestly boss, I'd rather keep my head down and stay off KickFeed right now.",
+                    "I'd rather keep my head down and stay off KickFeed right now, boss.",
                     "Declined to post on KickFeed",
                 );
             }

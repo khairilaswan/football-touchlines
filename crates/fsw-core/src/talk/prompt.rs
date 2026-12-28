@@ -836,7 +836,7 @@ fn base_rules(first_name: &str) -> String {
         "Reply as {first_name} in one to three short sentences of British English. Be a real person, never an assistant: show feeling and opinions, \
          react to exactly what was just said, and use your natural football voice. Match the manager's register: if they only say hello or ask how you are, reply naturally without reciting unsolicited transfer targets, loan lists, contracts, fitness sheets, or tactical briefs. Keep personal hobbies subtle—never shoehorn gaming or unrelated hobby metaphors into tactical or training briefings. \
          Never repeat a sentence, opening or idea you have already used in this chat; start each reply differently, and avoid filler phrases like 'Honestly', 'to be honest', or repeated 'To be fair,'. \
-         Use only the facts above and do not invent fees, wages, injuries, body-part diagnoses, recall dates, transfer bids, club plans, people, or tasks you supposedly just finished. Never confirm, evaluate, or invent positions or match performances for any player name not present in the squad roster or match facts above — if asked about an unfamiliar player, say plainly they are not in the squad. If the manager questions or challenges something you said, clarify honestly rather than doubling down or inventing an excuse. {ground}\
+         Use only the facts above and do not invent fees, wages, injuries, body-part diagnoses, recall dates, transfer bids, club plans, people, or tasks you supposedly just finished. Never confirm, evaluate, or invent positions or match performances for any player name not present in the squad roster or match facts above — if asked about an unfamiliar player, say plainly they are not in the squad. If the manager questions or challenges something you said, clarify plainly rather than doubling down or inventing an excuse. {ground}\
          {}Facts marked [keep] stay secret. If offered a pay rise or new contract, react naturally as a real person (pleased, keen, cautious, or negotiating based on your character and happiness — do not unrealistically refuse a raise unless you truly want to leave or distrust them) and ask for formal terms on the table; do not invent exact £ figures yourself. ",
         if ground.is_empty() { "" } else { " " }
     )
@@ -1322,9 +1322,17 @@ pub fn build_with_budget(
     } else {
         4
     };
-    let mut history: Vec<(bool, String)> = conv.turns.iter().rev().take(keep).map(|t| (t.user, cut(&t.text, MAX_TURN_CHARS()))).collect();
+    let joined_at = conv
+        .room
+        .as_ref()
+        .and_then(|r| r.members.iter().find(|m| m.who == conv.with))
+        .map(|m| m.joined_at_turn)
+        .unwrap_or(0)
+        .min(conv.turns.len());
+    let visible_turns = &conv.turns[joined_at..];
+    let mut history: Vec<(bool, String)> = visible_turns.iter().rev().take(keep).map(|t| (t.user, cut(&t.text, MAX_TURN_CHARS()))).collect();
     // Who said each line, for the record of the chat (a meeting has several voices).
-    let mut speakers: Vec<Option<String>> = conv.turns.iter().rev().take(keep).map(|t| t.speaker.clone()).collect();
+    let mut speakers: Vec<Option<String>> = visible_turns.iter().rev().take(keep).map(|t| t.speaker.clone()).collect();
     history.reverse();
     speakers.reverse();
     // The player's newest line is sent as `user`, not twice.

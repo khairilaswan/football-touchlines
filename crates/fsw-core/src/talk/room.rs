@@ -1040,7 +1040,7 @@ pub fn aside_line(key: &str, seed: u64) -> &'static str {
             "Can we talk about that one to one, gaffer? Not like this.",
             "I know I can do better. I don't need it in front of everyone, though.",
         ],
-        "aside_thanks" => &["Cheers, boss. Means a lot.", "Thanks, gaffer. I'll keep it going.", "Appreciate that. The lads helped, to be fair."],
+        "aside_thanks" => &["Cheers, boss. Means a lot.", "Thanks, gaffer. I'll keep it going.", "Appreciate that. The lads helped plenty."],
         "aside_push" => &["It's not all on us, though, is it?", "We're doing what we're told, boss.", "Some of that's fair. Not all of it."],
         "aside_back" => &["He's right, lads. We all know it.", "Listen to the gaffer. We've been off it.", "No excuses. It's on us to fix it."],
         "aside_rally" => &["Come on then! Let's have it!", "That's it, lads. Saturday, we go for them!", "Yes! Let's show them!"],

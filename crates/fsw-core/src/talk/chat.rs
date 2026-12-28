@@ -414,6 +414,10 @@ pub struct Member {
     /// Individual reactive tension (-5 to +5) in a meeting.
     #[serde(default)]
     pub tension: i32,
+    /// Turn index in `Conversation::turns` when this member entered the room
+    /// (0 for original participants / legacy saves).
+    #[serde(default)]
+    pub joined_at_turn: usize,
 }
 
 fn full_patience() -> i32 {
@@ -2856,6 +2860,24 @@ fn led_extra(
     if conv.micro {
         extra.push_str("\nThis is a brief passing exchange (1-2 turns) — answer naturally and concisely.");
     }
+    let joined_at = conv
+        .room
+        .as_ref()
+        .and_then(|r| r.members.iter().find(|m| m.who == conv.with))
+        .map(|m| m.joined_at_turn)
+        .unwrap_or(0)
+        .min(conv.turns.len());
+    let mention_visible_to_speaker = |m: &Mention| -> bool {
+        if joined_at == 0 {
+            return true;
+        }
+        let lbl = m.label.to_lowercase();
+        let last = lbl.split_whitespace().last().unwrap_or(&lbl);
+        conv.turns[joined_at..].iter().any(|t| {
+            let low = t.text.to_lowercase();
+            low.contains(&lbl) || (last.len() >= 3 && low.contains(last))
+        })
+    };
     let now = mentions_in_text(world, career, text);
     if !now.is_empty() {
         let lines: Vec<String> = now
@@ -2872,6 +2894,7 @@ fn led_extra(
             .mentions
             .iter()
             .rev()
+            .filter(|m| mention_visible_to_speaker(m))
             .take(2)
             .map(|m| mentions::briefing_for_slot(world, career, m, focused_slot))
             .filter(|s| !s.is_empty())
@@ -2888,8 +2911,14 @@ fn led_extra(
     }
     if let Kind::Staff { staff } = conv.kind {
         if let Some(s) = world.staff.iter().find(|x| x.id == staff) {
-            let reports: Vec<String> =
-                conv.mentions.iter().rev().filter(|m| m.kind == mentions::MentionKind::Player).take(2).map(|m| staff_report(world, career, s, m)).collect();
+            let reports: Vec<String> = conv
+                .mentions
+                .iter()
+                .rev()
+                .filter(|m| m.kind == mentions::MentionKind::Player && mention_visible_to_speaker(m))
+                .take(2)
+                .map(|m| staff_report(world, career, s, m))
+                .collect();
             if !reports.is_empty() {
                 extra.push_str(&format!("\nYour view, if asked (say it in your own words): {}", reports.join(" ")));
             }
@@ -2905,6 +2934,9 @@ fn led_extra(
             conv.with_name,
             if others.is_empty() { "nobody else".to_string() } else { others.join(", ") }
         ));
+        if joined_at > 0 {
+            extra.push_str("\nYou only joined this conversation mid-way — you did NOT hear anything said privately before you arrived, so only refer to what has been said since you entered.");
+        }
     }
     if conv.method == Method::Phone {
         extra.push_str("\nThis is a phone call: no gestures, looks or body language.");
@@ -2988,6 +3020,24 @@ fn turn_extra(world: &World, career: &Career, conv: &Conversation, text: &str, o
         },
         _ => format!("The outcome is decided: {}. Word your reply to fit it.", outcome_hint(o)),
     };
+    let joined_at = conv
+        .room
+        .as_ref()
+        .and_then(|r| r.members.iter().find(|m| m.who == conv.with))
+        .map(|m| m.joined_at_turn)
+        .unwrap_or(0)
+        .min(conv.turns.len());
+    let mention_visible = |m: &Mention| -> bool {
+        if joined_at == 0 {
+            return true;
+        }
+        let lbl = m.label.to_lowercase();
+        let last = lbl.split_whitespace().last().unwrap_or(&lbl);
+        conv.turns[joined_at..].iter().any(|t| {
+            let low = t.text.to_lowercase();
+            low.contains(&lbl) || (last.len() >= 3 && low.contains(last))
+        })
+    };
     let now = mentions_in_text(world, career, text);
     if !now.is_empty() {
         let lines: Vec<String> = now
@@ -3004,6 +3054,7 @@ fn turn_extra(world: &World, career: &Career, conv: &Conversation, text: &str, o
             .mentions
             .iter()
             .rev()
+            .filter(|m| mention_visible(m))
             .take(2)
             .map(|m| mentions::briefing_for_slot(world, career, m, focused_slot))
             .filter(|s| !s.is_empty())
@@ -3836,6 +3887,7 @@ pub fn apply_led_with_context(
     // The transcript.
     let by_ai = ai.is_some();
     let cleaned_primary = strip_speaker_prefix(&sanitized_reply, &conv.with_name);
+    let cleaned_primary = if by_ai { strip_filler_phrases(&cleaned_primary) } else { cleaned_primary };
     let mut reply = (!cleaned_primary.is_empty())
         .then(|| cleaned_primary.chars().take(700).collect::<String>())
         .unwrap_or(fallback.clone());
@@ -4137,7 +4189,7 @@ pub fn apply_led_with_context(
                 .as_deref()
                 .map(|t| {
                     let (clean_json, _) = super::verdict::strip_leaked_verdict(t);
-                    strip_speaker_prefix(&clean_json, &m.name)
+                    strip_filler_phrases(&strip_speaker_prefix(&clean_json, &m.name))
                 })
                 .filter(|t| !t.trim().is_empty());
             let maybe_text = if led && by_ai {
@@ -5603,7 +5655,7 @@ pub fn capitalise(s: &str) -> String {
 fn pick(key: &str, rng: &mut Rng) -> &'static str {
     let lines: &[&str] = match key {
         "player_open" => &["You wanted to see me, boss?", "Boss. What's this about?", "{greeting}, gaffer. Everything all right?"],
-        "player_open_happy" => &["Boss! Good to see you. What's up?", "{greeting}, gaffer. Loving it at the moment, to be honest."],
+        "player_open_happy" => &["Boss! Good to see you. What's up?", "{greeting}, gaffer. Loving it at the moment."],
         "player_open_matchday" => &["Big game today, boss. Ready when you are.", "{greeting}, gaffer — buzzing for kick-off today. What's up?", "Boss. Everything set for today's match?"],
         "player_open_unhappy" => &["You wanted to see me.", "Gaffer. I was hoping we'd have a word, actually."],
         "agent_open" => &[
@@ -5852,6 +5904,7 @@ fn member(world: &World, career: &Career, who: Who, urgent: bool) -> Member {
         ai_moved: BTreeMap::new(),
         mood_moved: 0,
         tension: 0,
+        joined_at_turn: 0,
     }
 }
 
@@ -6342,7 +6395,8 @@ pub fn bring_into_room(world: &World, career: &mut Career, conv_id: u32, who: Wh
     if already {
         return Err("They are already part of this conversation.".into());
     }
-    let newcomer = member(world, career, who, career.talk.conversations[i].urgent);
+    let mut newcomer = member(world, career, who, career.talk.conversations[i].urgent);
+    newcomer.joined_at_turn = career.talk.conversations[i].turns.len();
     let newcomer_name = newcomer.name.clone();
     let newcomer_role = newcomer.role.clone();
     let phone = career.talk.conversations[i].method == Method::Phone;
@@ -6640,6 +6694,101 @@ pub(crate) fn strip_speaker_prefix(raw: &str, speaker_name: &str) -> String {
         }
         s = next;
         stripped_label = false;
+    }
+    s.trim().to_string()
+}
+
+/// Surgically strips unambiguous filler discourse markers (`"Honestly, "`,
+/// `" and honestly, "`, `", to be honest, "`, `"To be fair, "`, etc.) from AI
+/// replies while leaving meaningful phrases like `"an honest answer"` untouched.
+pub(crate) fn strip_filler_phrases(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    if s.is_empty() {
+        return s;
+    }
+    // 1. Mid-sentence parentheticals and conjunctions (case-insensitive ASCII).
+    const MID_REPLACES: &[(&str, &str)] = &[
+        (", honestly, ", ", "),
+        (" and honestly, ", " and "),
+        (" but honestly, ", " but "),
+        (" — honestly, ", " — "),
+        (", to be honest, ", ", "),
+        (" and to be honest, ", " and "),
+        (" but to be honest, ", " but "),
+        (", to be fair, ", ", "),
+        (" and to be fair, ", " and "),
+        (" but to be fair, ", " but "),
+        (", honestly.", "."),
+        (", honestly!", "!"),
+        (", honestly?", "?"),
+        (", to be honest.", "."),
+        (", to be honest!", "!"),
+        (", to be honest?", "?"),
+        (", to be fair.", "."),
+        (", to be fair!", "!"),
+        (", to be fair?", "?"),
+    ];
+    for &(pat, rep) in MID_REPLACES {
+        loop {
+            let low = s.to_ascii_lowercase();
+            let Some(pos) = low.find(pat) else { break };
+            s.replace_range(pos..pos + pat.len(), rep);
+        }
+    }
+    // 2. Leading / sentence-start filler openers ("Honestly, ...", "To be fair, ...", "To be honest, ...").
+    const OPENERS: &[&str] = &[
+        "honestly, ",
+        "honestly — ",
+        "honestly - ",
+        "to be honest, ",
+        "to be honest — ",
+        "to be fair, ",
+        "to be fair — ",
+    ];
+    let cap_at = |text: &mut String, idx: usize| {
+        if let Some(ch) = text[idx..].chars().next() {
+            if ch.is_ascii_lowercase() {
+                let up = ch.to_ascii_uppercase().to_string();
+                text.replace_range(idx..idx + ch.len_utf8(), &up);
+            }
+        }
+    };
+    loop {
+        let low = s.to_ascii_lowercase();
+        let mut changed = false;
+        // Start of entire reply.
+        for &op in OPENERS {
+            if low.starts_with(op) && s.len() > op.len() {
+                s.replace_range(0..op.len(), "");
+                cap_at(&mut s, 0);
+                changed = true;
+                break;
+            }
+        }
+        if changed {
+            continue;
+        }
+        // Start of a subsequent sentence after `. `, `! `, or `? `.
+        for sep in [". ", "! ", "? "] {
+            for &op in OPENERS {
+                let needle = format!("{sep}{op}");
+                if let Some(pos) = low.find(&needle) {
+                    let after = pos + sep.len();
+                    if s.len() > pos + needle.len() {
+                        s.replace_range(after..after + op.len(), "");
+                        cap_at(&mut s, after);
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if changed {
+                break;
+            }
+        }
+        if !changed {
+            break;
+        }
     }
     s.trim().to_string()
 }
@@ -7346,7 +7495,7 @@ pub fn apply_handoff(
         .map(|t| t.text.clone())
         .unwrap_or_default();
     let (stripped_verdict, recovered_changes) = super::verdict::strip_leaked_verdict(&ai.reply);
-    let sanitized_reply = strip_speaker_prefix(&stripped_verdict, &conv.with_name);
+    let sanitized_reply = strip_filler_phrases(&strip_speaker_prefix(&stripped_verdict, &conv.with_name));
     if sanitized_reply.trim().is_empty() {
         let c = career.talk.conversations[i].clone();
         return Ok(view(world, career, &c));
