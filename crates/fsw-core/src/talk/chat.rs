@@ -2534,11 +2534,27 @@ pub fn prepare_led_with_context(
     user_tone: Option<&str>,
     screen_ctx: Option<&super::screen::ScreenContext>,
 ) -> Result<Plan, String> {
+    prepare_led_with_budget(world, career, conv_id, text, approach, level, led, user_tone, screen_ctx, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_led_with_budget(
+    world: &World,
+    career: &Career,
+    conv_id: u32,
+    text: &str,
+    approach: Option<Approach>,
+    level: u8,
+    led: bool,
+    user_tone: Option<&str>,
+    screen_ctx: Option<&super::screen::ScreenContext>,
+    budget: Option<u32>,
+) -> Result<Plan, String> {
     let i = conv_index(career, conv_id)?;
     let (legacy_tone, clean_text) = parse_user_tone(text);
     let tone = user_tone.filter(|s| !s.trim().is_empty()).or(legacy_tone);
     if led && career.talk.conversations[i].presser.is_none() {
-        return prepare_ai_led(world, career, i, clean_text, approach, level, tone, screen_ctx);
+        return prepare_ai_led(world, career, i, clean_text, approach, level, tone, screen_ctx, budget);
     }
     if career.talk.conversations[i].presser.is_some() {
         let conv = &career.talk.conversations[i];
@@ -2595,7 +2611,7 @@ pub fn prepare_led_with_context(
             }
         }
     }
-    let (prompt, _shareable) = prompt::build(world, career, conv, &mentions::plain(&said), &extra);
+    let (prompt, _shareable) = prompt::build_with_budget(world, career, conv, &mentions::plain(&said), &extra, false, budget);
     Ok(Plan { approach: a, prompt, fallback, led: false })
 }
 
@@ -2609,6 +2625,7 @@ fn prepare_ai_led(
     level: u8,
     user_tone: Option<&str>,
     screen_ctx: Option<&super::screen::ScreenContext>,
+    budget: Option<u32>,
 ) -> Result<Plan, String> {
     let mentioned = with_mentions(world, career, &career.talk.conversations[i], text);
     // No keyword reading for the verdict itself; use a lightweight topic hint purely
@@ -2657,7 +2674,7 @@ fn prepare_ai_led(
             }
         }
     }
-    let (prompt, _shareable) = prompt::build_with(world, career, conv, &mentions::plain(&said), &extra, true);
+    let (prompt, _shareable) = prompt::build_with_budget(world, career, conv, &mentions::plain(&said), &extra, true, budget);
     Ok(Plan { approach: a, prompt, fallback, led: true })
 }
 
@@ -2917,31 +2934,78 @@ fn outcome_hint(o: &Outcome) -> String {
 /// taken as the reply, unless it looks like a broken JSON answer (then
 /// `None`, and the game's own reply is used). The model's thinking never
 /// counts, even when it was cut off before its closing tag.
-/// Strips non-JSON key-value formatting leaks some local models emit, e.g.
-/// `Sebastián: "I'm your right-hand man." tone: warm pace: slow changes:`.
+/// Strips non-JSON and trailing malformed JSON metadata leaks some local models emit, e.g.:
+/// - `Sebastián: "I'm your right-hand man." tone: warm pace: slow changes:`
+/// - `Not bad, boss... everything kick off soon? " {"tone": "calm", "pace": "normal",`
 fn parse_loose_reply(s: &str) -> Option<NpcReply> {
     let lower = s.to_ascii_lowercase();
-    let markers = [" tone:", " pace:", " changes:", " intent:", " aside:", " question:", "\ntone:", "\npace:", "\nchanges:"];
-    let cut = markers.iter().filter_map(|m| lower.find(m)).min();
+    let markers = [
+        " tone:",
+        " pace:",
+        " changes:",
+        " intent:",
+        " aside:",
+        " question:",
+        "\ntone:",
+        "\npace:",
+        "\nchanges:",
+        "\"tone\":",
+        "\"pace\":",
+        "\"changes\":",
+        "\"intent\":",
+        "\"aside\":",
+        "\"question\":",
+        "\"reply\":",
+        "{\"tone\"",
+        "{\"pace\"",
+        "{\"changes\"",
+        "{\"intent\"",
+        "{\"reply\"",
+    ];
+    let mut cut = markers.iter().filter_map(|m| lower.find(m)).min();
+    // If the marker started at `"tone":` right after `{`, back up to include the `{`.
+    if let Some(idx) = cut {
+        let before = s[..idx].trim_end();
+        if let Some(stripped) = before.strip_suffix('{') {
+            cut = Some(stripped.len());
+        }
+    }
     let (head, tail) = match cut {
         Some(idx) => (&s[..idx], Some(&s[idx..])),
         None => (s, None),
     };
     let mut tone: Option<String> = None;
     let mut pace: Option<String> = None;
+    let mut changes: Option<serde_json::Value> = None;
     if let Some(meta) = tail {
         let mlow = meta.to_ascii_lowercase();
-        let extract_word = |key: &str| -> Option<String> {
-            let pos = mlow.find(key)? + key.len();
-            let rest = meta[pos..].trim_start();
-            let word: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_alphabetic() || *c == '_' || *c == '-')
-                .collect();
-            (!word.is_empty()).then(|| word.to_ascii_lowercase())
+        let extract_word = |keys: &[&str]| -> Option<String> {
+            for key in keys {
+                let Some(pos) = mlow.find(key).map(|i| i + key.len()) else { continue };
+                let rest = meta[pos..].trim_start().trim_start_matches(['"', '\'']);
+                let word: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphabetic() || *c == '_' || *c == '-')
+                    .collect();
+                if !word.is_empty() {
+                    return Some(word.to_ascii_lowercase());
+                }
+            }
+            None
         };
-        tone = extract_word("tone:");
-        pace = extract_word("pace:");
+        tone = extract_word(&["\"tone\":", "tone:"]);
+        pace = extract_word(&["\"pace\":", "pace:"]);
+        if let Some(cpos) = mlow.find("\"changes\":").or_else(|| mlow.find("changes:")) {
+            let rest = &meta[cpos..];
+            if let Some(brace) = rest.find('{') {
+                let mut it = serde_json::Deserializer::from_str(&rest[brace..]).into_iter::<serde_json::Value>();
+                if let Some(Ok(v)) = it.next() {
+                    if v.is_object() {
+                        changes = Some(v);
+                    }
+                }
+            }
+        }
     }
     let mut speech = head.trim();
     // Strip leading `reply:` or `SpeakerName: "..."` wrapper when present.
@@ -2962,12 +3026,14 @@ fn parse_loose_reply(s: &str) -> Option<NpcReply> {
     }
     let speech = speech
         .trim()
+        .trim_end_matches(|c: char| matches!(c, '{' | ',' | ':'))
+        .trim()
         .trim_matches(|c| matches!(c, '"' | '\u{201c}' | '\u{201d}'))
         .trim();
     if speech.is_empty() {
         return None;
     }
-    Some(NpcReply { reply: speech.to_string(), tone, pace, ..NpcReply::default() })
+    Some(NpcReply { reply: speech.to_string(), tone, pace, changes, ..NpcReply::default() })
 }
 
 pub fn parse_reply(raw: &str) -> Option<NpcReply> {
@@ -3108,18 +3174,49 @@ pub fn apply_led_with_context(
         .map(|r| super::verdict::strip_leaked_verdict(&r.reply))
         .unwrap_or_default();
     if led {
-        let verdict = ai
+        let mut verdict = ai
             .as_ref()
             .and_then(|r| r.changes.as_ref())
             .or(recovered_changes.as_ref())
             .and_then(|c| super::verdict::read(c, conv.kind));
+        let own_staff = matches!(conv.kind, Kind::Staff { staff } if world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)));
+        let own_training_staff = matches!(
+            conv.kind,
+            Kind::Staff { staff } if world.staff.iter().any(|s| {
+                s.id == staff
+                    && s.club_id == Some(career.club_id)
+                    && matches!(
+                        s.role,
+                        StaffRole::Manager
+                            | StaffRole::AssistantManager
+                            | StaffRole::Coach
+                            | StaffRole::GoalkeepingCoach
+                            | StaffRole::FitnessCoach
+                            | StaffRole::Physio
+                            | StaffRole::HeadPhysio
+                            | StaffRole::SportsScientist
+                            | StaffRole::HeadOfSportsScience
+                            | StaffRole::SetPieceCoach
+                            | StaffRole::YouthCoach
+                    )
+            })
+        );
+        // Safety net for explicit training-intensity/session directives to own coaching staff
+        // when a local model omits `changes.training_adjust` (e.g. "drop training intensity to light").
+        if own_training_staff {
+            if let Some(inferred_adj) = infer_requested_training_adjust(&said) {
+                let target = verdict.get_or_insert_with(Default::default);
+                if target.training_adjust.is_none() {
+                    target.training_adjust = Some(inferred_adj.to_string());
+                }
+            }
+        }
         if let Some(v) = verdict {
             v_resolved = v.resolved.clone();
             explicit_imprint = v.coaching_imprint.clone();
             if v.nums.get(&super::verdict::Change::Happiness).is_some_and(|&h| h < 0.0) {
                 had_negative_happiness = true;
             }
-            let own_staff = matches!(conv.kind, Kind::Staff { staff } if world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)));
             let training_ok = v.training_adjust.is_some() && own_staff && training_adjust_authorised(&conv, &said);
             let real_promise = v.promise.as_deref().is_some_and(|p| !is_player_directive(p));
             if real_promise || v.grant_leave.is_some() || training_ok || v.extra_training.is_some() || v.coaching_imprint.is_some() || (v.action.is_some() && own_staff) || v.contract_interest || (v.suggest_tactic.is_some() && own_tactical_staff) {
@@ -3141,20 +3238,24 @@ pub fn apply_led_with_context(
             if own_tactical_staff {
                 npc_tactic = v.suggest_tactic.clone();
             }
+            let log_before = career.talk.conversations[i].log.len();
             led_patience = apply_verdict(world, career, i, speaker, &conv, &said, &v, &mut o, &mut npc_ends, &mut led_notes);
-            if o.promise {
+            if o.promise || career.talk.conversations[i].log.len() > log_before {
                 made_promise_or_action = true;
             }
         } else if ai.as_ref().and_then(|r| r.changes.as_ref()).is_none()
             && recovered_changes.is_none()
-            && matches!(conv.kind, Kind::Player { .. })
-            && !conv.promised
-            && !o.promise
         {
-            if let Some(games) = detect_playing_time_promise(&said) {
-                o.promise = true;
-                o.promise_games = games;
-                made_promise_or_action = true;
+            if matches!(conv.kind, Kind::Player { .. }) && !conv.promised && !o.promise {
+                if let Some(games) = detect_playing_time_promise(&said) {
+                    o.promise = true;
+                    o.promise_games = games;
+                    made_promise_or_action = true;
+                }
+            } else if own_staff && detect_staff_raise_promise(&said) {
+                if log_staff_raise_promise(world, career, i, conv.with, conv.id, &mut led_notes) {
+                    made_promise_or_action = true;
+                }
             }
         }
         // Option 1B safety net: if the manager asked tactical staff to switch formation/pressing,
@@ -3281,10 +3382,13 @@ pub fn apply_led_with_context(
         }
     }
     if npc_show.is_none() {
-        // Classic mode (AI off) or explicit approach/topic trigger when AI didn't emit a screen cue.
+        // Classic mode (AI off), explicit approach button, or explicit manager command
+        // ("Pull up the tactics screen") when the AI didn't emit `changes.show_screen`.
         let infer_approach = if led { approach.unwrap_or(Approach::Other) } else { a };
         if !led || matches!(infer_approach, Approach::DiscussTactics | Approach::AskReport | Approach::ScoutRequest | Approach::AskBudget) {
             npc_show = super::screen::infer_classic_cue(world, career, &conv, infer_approach, clean_text);
+        } else {
+            npc_show = super::screen::infer_explicit_request(world, career, &conv, clean_text);
         }
     }
     // Avoid redundantly auto-opening the exact same screen the manager is already looking at.
@@ -4640,7 +4744,7 @@ fn apply_verdict(
         // If the manager explicitly committed to offering a new deal soon and the LLM left promise null, log it!
         if v.promise.is_none() && !external_no_deal {
             let low_said = said.to_lowercase();
-            let committed = ["will", "soon", "promise", "offer", "sort", "give you", "new contract", "new deal"]
+            let committed = ["will", "soon", "promise", "offer", "sort", "give you", "new contract", "new deal", "pay rise", "payraise", "raise"]
                 .iter()
                 .any(|w| low_said.contains(w));
             if committed {
@@ -4665,6 +4769,8 @@ fn apply_verdict(
                         notes.push(format!("Promise logged: {label} (due {}).", due));
                         career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: label });
                     }
+                } else if own_staff {
+                    log_staff_raise_promise(world, career, i, who, conv.id, notes);
                 }
             }
         }
@@ -4870,15 +4976,22 @@ fn apply_verdict(
                     } else {
                         Some(("Submit a transfer bid within 14 days".to_string(), Some(career.date.add_days(14)), None))
                     }
-                } else if matches!(low.as_str(), "new_contract" | "new contract" | "pay rise" | "raise") {
-                    if let Some(tid) = resolve_squad_player("") {
+                } else if matches!(
+                    low.as_str(),
+                    "new_contract" | "new contract" | "pay rise" | "pay_rise" | "payraise" | "raise" | "improved_contract" | "improved contract" | "improved_terms"
+                ) {
+                    if matches!(conv.kind, Kind::Staff { .. } | Kind::Owner { .. }) {
+                        // Never bind a staff/owner pay-rise promise to an unrelated @mentioned player,
+                        // and keep the "An improved contract" prefix aligned with `actions::available`.
+                        Some(("An improved contract and pay rise".to_string(), Some(career.date.add_days(30)), None))
+                    } else if let Some(tid) = resolve_squad_player("") {
                         Some((
                             "A new contract offer within 30 days".to_string(),
                             Some(career.date.add_days(30)),
                             Some(comms::PromiseSpec::NewContract { player: tid }),
                         ))
                     } else {
-                        Some(("An improved contract offer within 30 days".to_string(), Some(career.date.add_days(30)), None))
+                        Some(("An improved contract and pay rise".to_string(), Some(career.date.add_days(30)), None))
                     }
                 } else if matches!(low.as_str(), "no_sale" | "not to sell" | "keep") {
                     resolve_squad_player("").map(|tid| {
@@ -4898,7 +5011,11 @@ fn apply_verdict(
                     }
                 };
             if let Some((text, due, spec)) = parsed_commit {
-                let already = career.talk.comms.commitments.iter().any(|c| c.who == who && c.conv == Some(conv.id) && c.text == text);
+                let already = career.talk.comms.commitments.iter().any(|c| {
+                    c.who == who
+                        && c.status == comms::CommitStatus::Open
+                        && (c.text == text || (text.starts_with("An improved contract") && c.text.starts_with("An improved contract")))
+                });
                 if !already {
                     comms::commit_with_spec(world, career, who, comms::CommitKind::Promise, text.clone(), due, Some(conv.id), spec);
                     career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: text.clone() });
@@ -4920,6 +5037,14 @@ fn apply_verdict(
         if let Some(games) = detect_playing_time_promise(said) {
             o.promise = true;
             o.promise_games = games;
+        }
+    }
+    // Deterministic staff pay-rise promise safety net when the manager explicitly commits
+    // to a pay rise / improved contract face-to-face and the local model omits `promise`.
+    if let Kind::Staff { staff } = conv.kind {
+        let own_staff = world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id));
+        if own_staff && v.promise.is_none() && o.trust >= -1 && o.respect >= -1 && detect_staff_raise_promise(said) {
+            log_staff_raise_promise(world, career, i, who, conv.id, notes);
         }
     }
     // NPC agreed to come meet the manager at their office / training ground during a phone call.
@@ -5011,7 +5136,7 @@ fn apply_verdict(
                 apply_one(career, player, 0.055, 0.12, 0.08);
                 let msg = format!("{} stayed back for extra {} training today.", conv.with_name, focus.replace('_', " "));
                 notes.push(msg.clone());
-                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: msg });
+                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: msg });
                 let mem = format!("stayed back for extra {focus} training");
                 super::memory::remember(career, who, super::memory::Kind::Talk, &[Who::User], &mem, 1, 5);
             }
@@ -5028,7 +5153,7 @@ fn apply_verdict(
                 }
                 let msg = format!("The squad stayed back for an extra {} session today.", focus.replace('_', " "));
                 notes.push(msg.clone());
-                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: msg });
+                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: msg });
             }
             _ => {}
         }
@@ -5047,7 +5172,7 @@ fn apply_verdict(
             format!("{} posted on KickFeed: \"{}\"", conv.with_name, draft.caption)
         };
         notes.push(msg.clone());
-        career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: msg });
+        career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: msg });
         super::memory::remember(career, who, super::memory::Kind::Talk, &[Who::User], "shared a post on KickFeed at the manager's request", 1, 5);
     }
     // Days off / leave granted in chat (registers real leave in comms.leave, C1.4 / Audit #7).
@@ -6287,10 +6412,11 @@ fn is_tactical_staff_role(role: StaffRole) -> bool {
     )
 }
 
-/// Remaps misclassified "evasive" tone badges to "annoyed" when the reply is a
-/// sharp/sarcastic refusal or accompanied by negative reaction deltas.
+/// Remaps misclassified "evasive" or overly sticky "calm" tone badges to match
+/// sharp/sarcastic refusals or clear negative reaction deltas.
 pub(crate) fn refine_npc_tone(tone: Option<String>, reply: &str, negative_reaction: bool) -> Option<String> {
-    if tone.as_deref() == Some("evasive") {
+    let t = tone.as_deref();
+    if t == Some("evasive") {
         let low = reply.to_lowercase();
         let sharp_refusal = [
             "i'm a goalkeeper",
@@ -6314,6 +6440,9 @@ pub(crate) fn refine_npc_tone(tone: Option<String>, reply: &str, negative_reacti
         if negative_reaction || sharp_refusal {
             return Some("annoyed".into());
         }
+    }
+    if negative_reaction && matches!(t, Some("calm") | None) {
+        return Some("annoyed".into());
     }
     tone
 }
@@ -6479,6 +6608,146 @@ fn parse_small_count(tok: &str) -> Option<u8> {
     }
 }
 
+/// Detects clear, unconditional manager commitments to offer a staff member
+/// a pay rise or improved contract (e.g. "I'll sort you out with a pay rise")
+/// when a local model omits `changes.promise`.
+pub(crate) fn detect_staff_raise_promise(said: &str) -> bool {
+    let trimmed = said.trim();
+    let low = trimmed.to_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if trimmed.ends_with('?') {
+        return false;
+    }
+    let blocked = [
+        "if you",
+        "if we",
+        "unless ",
+        "can't",
+        "cannot",
+        "won't",
+        "will not",
+        "no pay rise",
+        "no raise",
+        "not yet",
+        "earn it",
+        "we'll see",
+    ];
+    if blocked.iter().any(|k| low.contains(k)) {
+        return false;
+    }
+    let mentions_raise = [
+        "pay rise",
+        "payraise",
+        "salary increase",
+        "wage rise",
+        "wage increase",
+        "improved contract",
+        "improved terms",
+        "better contract",
+        "new contract",
+        "new deal",
+        "a raise",
+    ]
+    .iter()
+    .any(|k| low.contains(k));
+    if !mentions_raise {
+        return false;
+    }
+    [
+        "i'll",
+        "i will",
+        "we'll",
+        "we will",
+        "sort you out",
+        "give you",
+        "offer you",
+        "get you",
+        "promise",
+        "draw up",
+        "arrange",
+        "put forward",
+    ]
+    .iter()
+    .any(|k| low.contains(k))
+}
+
+fn log_staff_raise_promise(
+    world: &World,
+    career: &mut Career,
+    conv_idx: usize,
+    who: Who,
+    conv_id: u32,
+    notes: &mut Vec<String>,
+) -> bool {
+    let already = career.talk.comms.commitments.iter().any(|c| {
+        c.who == who && c.status == comms::CommitStatus::Open && c.text.starts_with("An improved contract")
+    });
+    if already {
+        return false;
+    }
+    let label = "An improved contract and pay rise".to_string();
+    let due = career.date.add_days(30);
+    comms::commit_with_spec(world, career, who, comms::CommitKind::Promise, label.clone(), Some(due), Some(conv_id), None);
+    career.talk.conversations[conv_idx].log.push(LogEntry { kind: LogKind::Promise, text: label.clone() });
+    notes.push(format!("You promised: {}.", label.to_lowercase()));
+    true
+}
+
+/// Extracts an explicit imperative training-schedule/intensity order to own coaching staff
+/// (e.g. "drop training intensity to light", "switch tomorrow's training to recovery")
+/// when a local model omits `changes.training_adjust`.
+pub(crate) fn infer_requested_training_adjust(said: &str) -> Option<&'static str> {
+    let trimmed = said.trim();
+    let low = trimmed.to_lowercase();
+    if low.is_empty() || trimmed.ends_with('?') {
+        return None;
+    }
+    let has_training_word = ["training", "session", "sessions", "workload", "intensity", "drill", "drills"]
+        .iter()
+        .any(|k| low.contains(k));
+    if !has_training_word {
+        return None;
+    }
+    let has_order = [
+        "drop ",
+        "lower ",
+        "cut ",
+        "reduce ",
+        "ease ",
+        "lighten",
+        "switch ",
+        "change ",
+        "set ",
+        "make ",
+        "move ",
+        "focus ",
+        "put ",
+    ]
+    .iter()
+    .any(|k| low.contains(k));
+    if !has_order {
+        return None;
+    }
+    if low.contains("recovery") || low.contains("rest day") {
+        return Some("recovery");
+    }
+    if low.contains("light") || low.contains("lighter") || low.contains("ease off") || low.contains("ball mastery") {
+        return Some("light_technical");
+    }
+    if low.contains("set piece") || low.contains("set-piece") {
+        return Some("set_pieces");
+    }
+    if low.contains("tactical") || low.contains("shape") {
+        return Some("tactical");
+    }
+    if low.contains("rest tired") || low.contains("rest the tired") {
+        return Some("rest_tired");
+    }
+    None
+}
+
 /// Extracts an explicit tactical-change request from the manager's message so
 /// own-club tactical staff can always surface a clickable `SuggestedTactic` card
 /// (Option 1B) instead of making unbacked verbal promises.
@@ -6486,9 +6755,16 @@ pub(crate) fn infer_requested_tactic(said: &str) -> Option<super::verdict::Sugge
     let low = said.to_lowercase();
     let asks_change = [
         "switch to",
+        "switch us to",
         "change to",
+        "change us to",
         "move to",
+        "move us to",
         "shift to",
+        "shift us to",
+        "put us in",
+        "line up in",
+        "line us up",
         "go to",
         "go with",
         "play a ",
@@ -6500,6 +6776,8 @@ pub(crate) fn infer_requested_tactic(said: &str) -> Option<super::verdict::Sugge
         "adopt ",
         "let's play",
         "lets play",
+        "let's switch",
+        "lets switch",
         "let's press",
         "lets press",
         "higher press",
@@ -6733,6 +7011,17 @@ pub fn prepare_handoff(
     target_who: Who,
     screen_ctx: Option<&super::screen::ScreenContext>,
 ) -> Result<Plan, String> {
+    prepare_handoff_with_budget(world, career, conv_id, target_who, screen_ctx, None)
+}
+
+pub fn prepare_handoff_with_budget(
+    world: &World,
+    career: &Career,
+    conv_id: u32,
+    target_who: Who,
+    screen_ctx: Option<&super::screen::ScreenContext>,
+    budget: Option<u32>,
+) -> Result<Plan, String> {
     let i = conv_index(career, conv_id)?;
     let conv_base = &career.talk.conversations[i];
     let room = conv_base.room.as_ref().ok_or("Not in a room conversation.")?;
@@ -6765,7 +7054,7 @@ pub fn prepare_handoff(
         last_npc.0,
         last_user.chars().take(140).collect::<String>()
     ));
-    let (prompt, _shareable) = prompt::build_with(world, career, &conv, &trigger, &extra, true);
+    let (prompt, _shareable) = prompt::build_with_budget(world, career, &conv, &trigger, &extra, true, budget);
     Ok(Plan { approach: Approach::Other, prompt, fallback, led: true })
 }
 

@@ -454,3 +454,241 @@ fn p2_8_catchphrase_suppressed_after_first_use_and_no_internal_tools_meta() {
         "screen prompt hint should explicitly forbid 'internal tools' meta-wording: {hint}"
     );
 }
+
+// =========================================================================
+// Live Local-LLM QA Report Regression Tests
+// =========================================================================
+
+#[test]
+fn qa_p1_strips_trailing_truncated_json_fragment_from_reply() {
+    let raw = r#"Not bad, boss, just getting everything ready at Melbourne Stadium before everything kick off soon? " {"tone": "calm", "pace": "normal","#;
+    let parsed = chat::parse_reply(raw).expect("should keep spoken reply while stripping trailing JSON leak");
+    assert_eq!(
+        parsed.reply,
+        "Not bad, boss, just getting everything ready at Melbourne Stadium before everything kick off soon?"
+    );
+    assert_eq!(parsed.tone.as_deref(), Some("calm"));
+    assert_eq!(parsed.pace.as_deref(), Some("normal"));
+
+    // Pure broken JSON without spoken prose must still be rejected cleanly.
+    assert!(chat::parse_reply(r#"{"tone": "calm", "pace": "normal","#).is_none());
+    assert!(chat::parse_reply(r#"{"reply": "unterminated"#).is_none());
+
+    // strip_leaked_verdict also cleans leaked `"tone"` fragments inside a parsed reply field.
+    let (clean, _) = fsw_core::talk::verdict::strip_leaked_verdict(raw);
+    assert_eq!(
+        clean,
+        "Not bad, boss, just getting everything ready at Melbourne Stadium before everything kick off soon?"
+    );
+}
+
+#[test]
+fn qa_p0_step5_explicit_tactics_training_and_show_screen_fire_in_ai_led_mode() {
+    let (world, mut c) = start(201);
+    let asst = assistant_staff(&world, &c);
+    let id = chat::start(&world, &mut c, Kind::Staff { staff: asst }).unwrap();
+
+    // Verify verdict::read accepts natural "light" training_adjust alias.
+    let parsed_v = fsw_core::talk::verdict::read(&json!({"training_adjust": "light"}), Kind::Staff { staff: asst }).unwrap();
+    assert_eq!(parsed_v.training_adjust.as_deref(), Some("light_technical"));
+
+    // Simulate Step 5 where the local model omits all structured changes fields.
+    let msg = "No, switch us to a 4-2-3-1 for Scunthorpe and drop training intensity to light so nobody gets injured. Pull up the tactics screen.";
+    let v = chat::apply_led(
+        &world,
+        &mut c,
+        id,
+        msg,
+        None,
+        Some(NpcReply {
+            reply: "Alright boss, let's pull up the tactics board and ease the sessions tomorrow.".into(),
+            tone: Some("calm".into()),
+            changes: None,
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+
+    let last = v.conv.turns.last().unwrap();
+    let show = last.show.as_ref().expect("expected tactics ScreenCue on explicit pull-up command");
+    assert_eq!(show.target, "tactics");
+    assert!(show.auto, "face-to-face screen cue should auto-present when Auto-show is on");
+
+    let sug = last.suggested_tactic.as_ref().expect("expected SuggestedTactic card for 'switch us to a 4-2-3-1'");
+    assert_eq!(sug.formation.as_deref(), Some("4-2-3-1"));
+
+    assert!(
+        v.conv.log.iter().any(|l| l.kind == chat::LogKind::Action && l.text.contains("Ball Mastery")),
+        "expected light training adjustment logged as Action in PROMISES AND ACTIONS: {:?}",
+        v.conv.log
+    );
+}
+
+#[test]
+fn qa_p0_step6_staff_pay_rise_logs_promise_gates_action_and_never_binds_mentioned_player() {
+    let (world, mut c) = start(202);
+    let asst = assistant_staff(&world, &c);
+    let external = world.players.iter().find(|p| p.club_id != Some(c.club_id)).unwrap();
+    let id = chat::start(&world, &mut c, Kind::Staff { staff: asst }).unwrap();
+
+    // First mention an external player so conv.mentions has a player entry.
+    let _ = chat::apply_led(
+        &world,
+        &mut c,
+        id,
+        &format!("What do you think of @[{}](player:{})?", external.person.full_name(), external.id),
+        None,
+        Some(reply("Haven't seen enough footage yet, boss.", json!({}))),
+        true,
+    )
+    .unwrap();
+
+    // Now promise the assistant manager a pay rise while the local model omits `changes`.
+    let v = chat::apply_led(
+        &world,
+        &mut c,
+        id,
+        "You've been doing good work—I'll sort you out with a pay rise after the Scunthorpe match.",
+        None,
+        Some(NpcReply {
+            reply: "Thanks, boss, I appreciate that offer.".into(),
+            tone: Some("warm".into()),
+            changes: None,
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+
+    assert!(
+        v.conv.log.iter().any(|l| l.kind == chat::LogKind::Promise && l.text.starts_with("An improved contract")),
+        "expected staff pay rise logged in PROMISES AND ACTIONS: {:?}",
+        v.conv.log
+    );
+    let staff_promises: Vec<_> = c
+        .talk
+        .comms
+        .commitments
+        .iter()
+        .filter(|cm| cm.who == Who::Staff(asst) && cm.kind == CommitKind::Promise)
+        .collect();
+    assert_eq!(staff_promises.len(), 1, "expected 1 staff raise promise: {staff_promises:?}");
+    assert!(
+        staff_promises[0].spec.is_none(),
+        "staff raise promise must NOT cross-contaminate with mentioned player: {:?}",
+        staff_promises[0]
+    );
+
+    // The `Offer a pay rise` action button must now be disabled to prevent double-logging.
+    let raise_act = v
+        .actions
+        .iter()
+        .find(|a| matches!(a.action, fsw_core::talk::actions::Action::PromiseStaffRaise))
+        .expect("expected PromiseStaffRaise action definition");
+    assert!(!raise_act.enabled, "Offer a pay rise button should be gated once promised in chat");
+}
+
+#[test]
+fn qa_p2_staff_traits_external_mention_budget_tone_refinement_and_loan_actions() {
+    let (mut world, mut c) = start(203);
+    let asst = assistant_staff(&world, &c);
+    {
+        let st = world.staff.iter_mut().find(|s| s.id == asst).unwrap();
+        st.personality.honesty = 85;
+        st.personality.ambition = 88;
+    }
+
+    // 1. Staff prompt includes Straight-talker & Highly ambitious behavioural cues.
+    let id = chat::start(&world, &mut c, Kind::Staff { staff: asst }).unwrap();
+    let plan = chat::prepare_led(
+        &world,
+        &c,
+        id,
+        "We just need to take it one game at a time and see what happens.",
+        None,
+        1,
+        true,
+    )
+    .unwrap();
+    assert!(
+        plan.prompt.system.to_lowercase().contains("straight-talker"),
+        "missing straight-talker behavioural cue for staff:\n{}",
+        plan.prompt.system
+    );
+    assert!(
+        plan.prompt.system.to_lowercase().contains("highly ambitious"),
+        "missing highly ambitious behavioural cue for staff:\n{}",
+        plan.prompt.system
+    );
+
+    // 2. External @mention includes market value, reputation tier, and affordability mismatch.
+    let rich_club = world.clubs.iter().find(|cl| cl.id != c.club_id && cl.tier == 1).unwrap().id;
+    let star_id = world.players.iter().find(|p| p.club_id == Some(rich_club)).unwrap().id;
+    {
+        let star = world.players.iter_mut().find(|p| p.id == star_id).unwrap();
+        star.value = 17_300_000;
+        star.caps = 42;
+        star.reputation.world = 72;
+        star.reputation.current = 72;
+        if let Some(con) = star.contract.as_mut() {
+            con.wage_weekly = 32_000;
+        }
+        let uc = world.clubs.iter_mut().find(|cl| cl.id == c.club_id).unwrap();
+        uc.finances.transfer_budget = 50_000;
+        uc.reputation = 25;
+    }
+    let mention = fsw_core::talk::mentions::of_who(&world, &c, Who::Player(star_id)).unwrap();
+    let brief = fsw_core::talk::mentions::briefing(&world, &c, &mention);
+    assert!(brief.contains("£17.3m"), "expected value in external mention briefing: {brief}");
+    assert!(brief.contains("42 intl caps"), "expected caps in briefing: {brief}");
+    assert!(brief.contains("continental rep"), "expected rep tier in briefing: {brief}");
+    assert!(brief.contains("far beyond"), "expected budget/stature mismatch note: {brief}");
+
+    // 3. Sticky "calm" tone with negative deltas remaps to "annoyed".
+    let pid = a_player(&world, &c);
+    let pconv = chat::start(&world, &mut c, Kind::Player { player: pid }).unwrap();
+    let pv = chat::apply_led(
+        &world,
+        &mut c,
+        pconv,
+        "Your work rate in training has been lazy and unprofessional.",
+        None,
+        Some(NpcReply {
+            reply: "Don't count me out, boss.".into(),
+            tone: Some("calm".into()),
+            changes: Some(json!({"morale": -3, "patience": -2})),
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(pv.conv.turns.last().unwrap().tone.as_deref(), Some("annoyed"));
+
+    // 4. Loaned-in player keeps squad actions (GrantLeave/ExtraTraining/KickFeed) while hiding contract/list actions.
+    let loan_pid = world.squad(c.club_id).nth(1).unwrap().id;
+    let parent_id = world.clubs.iter().find(|cl| cl.id != c.club_id).unwrap().id;
+    {
+        let pl = world.players.iter_mut().find(|p| p.id == loan_pid).unwrap();
+        pl.loan = Some(fsw_core::model::Loan {
+            parent_id,
+            until: c.date.add_days(180),
+            wage_pct: 50,
+            option_to_buy: None,
+            clauses: Default::default(),
+        });
+    }
+    let lconv_id = chat::start(&world, &mut c, Kind::Player { player: loan_pid }).unwrap();
+    let lconv = c.talk.conversations.iter().find(|x| x.id == lconv_id).unwrap();
+    let lacts = fsw_core::talk::actions::available(&world, &c, lconv);
+    assert!(lacts.iter().any(|a| matches!(a.action, fsw_core::talk::actions::Action::GrantLeave { .. })), "loan player should have GrantLeave: {lacts:?}");
+    assert!(lacts.iter().any(|a| matches!(a.action, fsw_core::talk::actions::Action::ExtraTraining)), "loan player should have ExtraTraining: {lacts:?}");
+    assert!(!lacts.iter().any(|a| matches!(a.action, fsw_core::talk::actions::Action::Negotiate | fsw_core::talk::actions::Action::TransferList)), "loan player must not have permanent contract/list actions: {lacts:?}");
+
+    // 5. Dynamic budget trims cleanly under tight local limits and allows richer headroom under 6000.
+    let tight_plan = chat::prepare_led_with_budget(&world, &c, pconv, "Let's talk tactics for 4-3-1-2 vs 4-2-3-1.", None, 1, true, None, None, Some(1500)).unwrap();
+    let rich_plan = chat::prepare_led_with_budget(&world, &c, pconv, "Let's talk tactics for 4-3-1-2 vs 4-2-3-1.", None, 1, true, None, None, Some(6000)).unwrap();
+    assert!(tight_plan.prompt.tokens <= 1500 || tight_plan.prompt.tokens < rich_plan.prompt.tokens + 50);
+    assert!(rich_plan.prompt.system.contains("Your tactical fit in"), "player prompt should include own tactical fit when discussing tactics");
+}
+

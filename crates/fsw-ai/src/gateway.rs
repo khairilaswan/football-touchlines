@@ -21,6 +21,23 @@ use serde_json::{json, Value};
 use crate::catalogue::{Catalogue, ProviderKind};
 use crate::config::{Advanced, AiConfig, Mode};
 
+/// Computes the smart-trim prompt token budget for a single conversation turn
+/// from the effective AI configuration and the configured upper `ceiling`.
+///
+/// Leaves a 15% safety margin under the model's context window (after reserving
+/// reply/thinking tokens) so `talk::prompt`'s priority trimmer runs cleanly
+/// before `fit::squeeze` ever needs to slice the middle of the system prompt.
+pub fn prompt_budget(cfg: &AiConfig, ceiling: u32) -> u32 {
+    let ceiling = ceiling.max(600);
+    if cfg.mode == Mode::Local && cfg.context > 0 {
+        let reserve = cfg.advanced.max_reply_tokens.unwrap_or(if cfg.advanced.thinking { 2048 } else { 512 });
+        let room = (cfg.context.saturating_sub(reserve) as f64 * 0.85) as u32;
+        room.min(ceiling).max(600)
+    } else {
+        ceiling
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Request {
     pub system: String,
@@ -525,10 +542,11 @@ impl Gateway {
         }
         if route.local {
             // Qwen3 and similar: answer directly, no visible reasoning, unless asked.
-            body["temperature"] = json!(0.8);
-            // Small local models loop on the same phrases; nudge them off it.
-            body["presence_penalty"] = json!(0.4);
-            body["frequency_penalty"] = json!(0.3);
+            body["temperature"] = json!(0.7);
+            // Small local models loop on the same phrases; nudge them off it
+            // without pushing them off valid JSON syntax/braces.
+            body["presence_penalty"] = json!(0.3);
+            body["frequency_penalty"] = json!(0.25);
             body["chat_template_kwargs"] = json!({"enable_thinking": adv.thinking});
         }
         if let Some(t) = adv.temperature {
@@ -572,7 +590,13 @@ impl Gateway {
 
     async fn openai_stream<F: FnMut(&str)>(&self, route: &Route, req: &Request, adv: &Advanced, on_text: &mut F) -> Result<Completion, AiError> {
         use futures_util::StreamExt;
-        let body = Self::openai_body(route, req, adv, true);
+        let mut body = Self::openai_body(route, req, adv, true);
+        // Bundled llama-server supports GBNF json_object decoding with streaming.
+        // Skip when thinking is enabled because `<think>` tags precede the `{`,
+        // and only apply when the prompt requests JSON output.
+        if route.provider == "local" && !adv.thinking && req.system.contains("JSON") {
+            body["response_format"] = json!({"type": "json_object"});
+        }
         let url = format!("{}/chat/completions", route.base_url.trim_end_matches('/'));
         let mut r = self.http.post(&url).json(&body);
         if let Some(k) = &route.key {
@@ -833,5 +857,30 @@ mod stream_tests {
         assert_eq!(extract_reply_prefix("<THINK>x</THINK><think>more"), None);
         // A block the prompt opened: everything up to the closing tag is thinking.
         assert_eq!(extract_reply_prefix("draft {\"reply\": \"no\"}</think>{\"reply\": \"Yes"), Some("Yes".into()));
+    }
+
+    #[test]
+    fn prompt_budget_scales_dynamically_with_local_context() {
+        use crate::config::{AiConfig, Mode};
+        use crate::gateway::prompt_budget;
+
+        let mut cfg = AiConfig { mode: Mode::Local, context: 2048, ..AiConfig::default() };
+        assert_eq!(prompt_budget(&cfg, 6000), 1305);
+
+        cfg.context = 4096;
+        assert_eq!(prompt_budget(&cfg, 6000), 3046);
+
+        cfg.context = 8192;
+        assert_eq!(prompt_budget(&cfg, 6000), 6000);
+
+        cfg.advanced.thinking = true;
+        assert_eq!(prompt_budget(&cfg, 6000), 5222);
+
+        cfg.context = 20480;
+        assert_eq!(prompt_budget(&cfg, 6000), 6000);
+
+        cfg.mode = Mode::Api;
+        cfg.context = 2048;
+        assert_eq!(prompt_budget(&cfg, 6000), 6000);
     }
 }

@@ -509,6 +509,8 @@ pub async fn talk_say(
     screen_ctx: Option<fsw_core::talk::screen::ScreenContext>,
 ) -> Result<TalkView, String> {
     let cfg = ai.config();
+    let eff = ai.effective();
+    let budget = fsw_ai::gateway::prompt_budget(&eff, fsw_core::talk::prompt::MAX_TOKENS());
     let level = match cfg.intensity {
         fsw_ai::Intensity::Low => 0,
         fsw_ai::Intensity::Normal => 1,
@@ -519,7 +521,7 @@ pub async fn talk_say(
     let led = cfg.mode != Mode::Off && chat::ai_decides();
     let plan = with_career(&state, |w, c, _| {
         ai.gateway.reset_season(c.season.year);
-        chat::prepare_led_with_context(w, c, id, &text, approach, level, led, tone.as_deref(), screen_ctx.as_ref())
+        chat::prepare_led_with_budget(w, c, id, &text, approach, level, led, tone.as_deref(), screen_ctx.as_ref(), Some(budget))
     })?;
     let mut note = None;
     let mut tps: Option<f32> = None;
@@ -602,7 +604,7 @@ pub async fn talk_say(
             .unwrap_or_default();
         let handoff_who = with_career(&state, |w, c, _| Ok(chat::handoff_target(w, c, id, &text, &primary_reply_text))).ok().flatten();
         if let Some(target_who) = handoff_who {
-            if let Ok(hp) = with_career(&state, |w, c, _| chat::prepare_handoff(w, c, id, target_who, screen_ctx.as_ref())) {
+            if let Ok(hp) = with_career(&state, |w, c, _| chat::prepare_handoff_with_budget(w, c, id, target_who, screen_ctx.as_ref(), Some(budget))) {
                 let hreq = Request {
                     system: hp.prompt.system.clone(),
                     history: hp.prompt.history.clone(),
