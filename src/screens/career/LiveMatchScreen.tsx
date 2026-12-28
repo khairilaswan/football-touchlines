@@ -8,7 +8,7 @@ import { answers, sayLines } from "../../voice/say";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ConditionsStrip from "../../components/ConditionsStrip";
 import { api } from "../../api";
-import type { Catalogue, ConfrontView, Id, Incident, LiveSnapshot, LiveStart, MatchCommand, MatchDetails, MatchEvent, MatchTrack, Note, PeriodMark, PlayedMatch, TableView, TeamStats } from "../../types";
+import type { Catalogue, ConfrontView, Id, Incident, LiveChunk, LiveSnapshot, LiveStart, MatchCommand, MatchDetails, MatchEvent, MatchTrack, Note, PeriodMark, PlayedMatch, TableView, TeamStats } from "../../types";
 import Tabs from "../../ui/Tabs";
 import { eventMinute, ink } from "./MatchScreen";
 import { resolveAwayKit } from "./live/kitColors";
@@ -39,7 +39,7 @@ import {
   PHYSIO_TREAT,
 } from "./live/pitchDraw";
 import { hull } from "./live/teamShape";
-import { buildCommentary, DEFAULT_MOMENTS, keyFrames, MOMENT_CHOICES, type Line, type MomentKind, type OffsideMark, type Who } from "./live/commentary";
+import { buildCommentary, type Line, type MomentKind, type OffsideMark, type Who } from "./live/commentary";
 import { drawLiveOffsideLine, drawOffsideLine } from "./live/offside";
 import TouchlineDock from "./live/TouchlineDock";
 import { Spoken } from "./live/TeamTalk";
@@ -91,19 +91,41 @@ import {
   shouldShowLiveChrome,
   type PreMatchStage,
 } from "./live/preMatchSequence";
-
-const SPEEDS = [1, 2, 4, 8, 16, 32];
+import BetweenHighlightsPanel from "./live/BetweenHighlightsPanel";
+import {
+  BETWEEN_SPEEDS,
+  DEFAULT_BETWEEN_SPEED,
+  DEFAULT_FULL_MATCH_SPEED,
+  DEFAULT_WATCH_MODE,
+  FULL_MATCH_SPEEDS,
+  HIGHLIGHT_LOOKAHEAD_SEC,
+  WATCH_MODES,
+  buildHighlightClips,
+  findActiveHighlight,
+  findDeadBallSpans,
+  momentsForWatchMode,
+  normalizeBetweenSpeed,
+  normalizeFullMatchSpeed,
+  normalizeWatchMode,
+  resolveHardCut,
+  type BetweenSpeed,
+  type FullMatchSpeed,
+  type HighlightClip,
+  type WatchMode,
+} from "./live/highlightDirector";
 
 interface MatchPrefs {
-  speed: number;
-  smart: boolean;
+  /** Full Match continuous playback speed. */
+  speed: FullMatchSpeed;
+  /** Between-highlights 2D playback speed (2x / 8x / 16x / 36x; 16x default). */
+  betweenSpeed: BetweenSpeed;
+  /** FM-style watch mode preset: Key / Extended / Comprehensive / Full Match. */
+  watchMode: WatchMode;
   replays: boolean;
   /** Which match events trigger automatic instant replays. */
   replayTriggers: ReplayTriggerKind[];
   /** Playback rate for instant replays (0.5x, 0.75x, or 1x). */
   replaySpeed: ReplaySpeed;
-  /** Which kinds of moment slow the match down. */
-  moments: MomentKind[];
   /** The live feed: everything, or key moments only. */
   feed: "all" | "key";
 }
@@ -111,27 +133,25 @@ interface MatchPrefs {
 function loadMatchPrefs(): MatchPrefs {
   try {
     const v = JSON.parse(localStorage.getItem("fsw.match") ?? "{}");
-    const kinds = MOMENT_CHOICES.map(([k]) => k);
-    const moments = Array.isArray(v.moments) ? (v.moments as MomentKind[]).filter((k) => kinds.includes(k)) : DEFAULT_MOMENTS;
     const replayTriggers = normalizeReplayTriggers(v.replayTriggers, v.replays);
     const replaySpeed = normalizeReplaySpeed(v.replaySpeed);
     return {
-      speed: SPEEDS.includes(v.speed) ? v.speed : 4,
-      smart: v.smart ?? true,
+      speed: normalizeFullMatchSpeed(v.speed),
+      betweenSpeed: normalizeBetweenSpeed(v.betweenSpeed),
+      watchMode: normalizeWatchMode(v.watchMode, v.smart),
       replays: replayTriggers.length > 0,
       replayTriggers,
       replaySpeed,
-      moments,
       feed: v.feed === "key" ? "key" : "all",
     };
   } catch {
     return {
-      speed: 4,
-      smart: true,
+      speed: DEFAULT_FULL_MATCH_SPEED,
+      betweenSpeed: DEFAULT_BETWEEN_SPEED,
+      watchMode: DEFAULT_WATCH_MODE,
       replays: true,
       replayTriggers: [...DEFAULT_REPLAY_TRIGGERS],
       replaySpeed: 1 as ReplaySpeed,
-      moments: DEFAULT_MOMENTS,
       feed: "all",
     };
   }
@@ -200,7 +220,21 @@ type DialogState = { tab: TouchTab; notice: string | null; preselectOff: Id | nu
 /** How often, in milliseconds, the screen around the pitch catches up while the match plays. */
 const SCREEN_MS = 100;
 
-export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: LiveStart; onDone: (played: PlayedMatch) => void; onPlayer?: (id: Id) => void }) {
+export default function LiveMatchScreen({
+  start,
+  onDone,
+  onPlayer,
+  stepOverride,
+  skipPreMatch = false,
+}: {
+  start: LiveStart;
+  onDone: (played: PlayedMatch) => void;
+  onPlayer?: (id: Id) => void;
+  /** Optional browser-preview chunk provider replacing api.matchStep. */
+  stepOverride?: (seconds: number) => Promise<LiveChunk>;
+  /** Optional preview flag to start immediately at kick-off. */
+  skipPreMatch?: boolean;
+}) {
   const { home, away, fps, frame_len: fl } = start;
   const side = start.side;
   const mine = side === 0 ? home : away;
@@ -221,18 +255,20 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const frameRef = useRef(0);
   const prefs0 = useMemo(loadMatchPrefs, []);
   const presence = start.presence;
-  const atKickoff = !presence || presence.kind === "at_ground";
+  const atKickoff = !skipPreMatch && (!presence || presence.kind === "at_ground");
   const [playing, setPlaying] = useState(!atKickoff);
-  const [speed, setSpeed] = useState(prefs0.speed);
-  const [smart, setSmart] = useState(prefs0.smart);
+  const [speed, setSpeed] = useState<FullMatchSpeed>(prefs0.speed);
+  const [betweenSpeed, setBetweenSpeed] = useState<BetweenSpeed>(prefs0.betweenSpeed);
+  const [watchMode, setWatchMode] = useState<WatchMode>(prefs0.watchMode);
+  const [skippedClipIds, setSkippedClipIds] = useState<Set<number>>(() => new Set());
+  const [cutNotice, setCutNotice] = useState<{ text: string; key: number } | null>(null);
   const [replayTriggers, setReplayTriggers] = useState<ReplayTriggerKind[]>(prefs0.replayTriggers);
   const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>(prefs0.replaySpeed);
   const autoReplay = replayTriggers.length > 0;
   const [replaysOpen, setReplaysOpen] = useState(false);
   const replaysMenuRef = useRef<HTMLDivElement>(null);
-  const [moments, setMoments] = useState<MomentKind[]>(prefs0.moments);
+  const moments = useMemo(() => momentsForWatchMode(watchMode), [watchMode]);
   const [feedMode, setFeedMode] = useState<"all" | "key">(prefs0.feed);
-  const [momentsOpen, setMomentsOpen] = useState(false);
   const [overlaysOpen, setOverlaysOpen] = useState(false);
   const overlaysMenuRef = useRef<HTMLDivElement>(null);
   const [colourLines, setColourLines] = useState<Line[]>([]);
@@ -395,18 +431,29 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const varTimers = useRef<number[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  const pitchBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    api.tacticsCatalogue().then(setCatalogue);
-    if (start.league) api.leagueTable(start.competition_id).then(setBaseTable);
-  }, [start.league, start.competition_id]);
+    if (stepOverride) return;
+    api.tacticsCatalogue().then(setCatalogue).catch(() => undefined);
+    if (start.league) api.leagueTable(start.competition_id).then(setBaseTable).catch(() => undefined);
+  }, [start.league, start.competition_id, stepOverride]);
 
   useEffect(() => {
     localStorage.setItem(
       "fsw.match",
-      JSON.stringify({ speed, smart, replays: replayTriggers.length > 0, replayTriggers, replaySpeed, moments, feed: feedMode }),
+      JSON.stringify({
+        speed,
+        betweenSpeed,
+        watchMode,
+        smart: watchMode !== "full",
+        replays: replayTriggers.length > 0,
+        replayTriggers,
+        replaySpeed,
+        feed: feedMode,
+      }),
     );
-  }, [speed, smart, replayTriggers, replaySpeed, moments, feedMode]);
+  }, [speed, betweenSpeed, watchMode, replayTriggers, replaySpeed, feedMode]);
 
   useEffect(() => {
     localStorage.setItem("fsw.crowd.vol", String(crowdVol));
@@ -498,15 +545,16 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       .catch(() => undefined);
   }, []);
 
-  // The pitch fills whatever room the centre column leaves.
+  // The pitch fills whatever room the pitch host leaves (full stage in highlights/Full Match, left pane between highlights).
   useEffect(() => {
-    const el = wrap.current;
+    const el = pitchBoxRef.current ?? wrap.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
+    const sync = () => setBox({ w: el.clientWidth, h: el.clientHeight });
+    const ro = new ResizeObserver(sync);
     ro.observe(el);
-    setBox({ w: el.clientWidth, h: el.clientHeight });
+    sync();
     return () => ro.disconnect();
-  }, []);
+  }, [watchMode, preMatch]);
 
   // The match waits while a dialog is open, then carries on as it was.
   const resume = useRef(false);
@@ -578,11 +626,83 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     return () => window.clearTimeout(t);
   }, [marks, known, home, away]);
 
+  const isHighlightMode = watchMode !== "full";
+
+  // Highlight Director: build 20–30s lead-in clips and dead-ball hard-cut maps from the lookahead buffer.
+  const deadSpans = useMemo(() => findDeadBallSpans(stream.ball_state, fps), [frameCount, fps, stream]);
+  const highlightClips = useMemo<HighlightClip[]>(
+    () =>
+      buildHighlightClips({
+        mode: watchMode,
+        events,
+        notes,
+        ballState: stream.ball_state,
+        totalFrames: frameCount,
+        fps,
+      }),
+    [watchMode, events, notes, frameCount, fps, stream],
+  );
+  const ended = engineDone && frame >= frameCount - 1.01;
+  const activeHighlight = useMemo(
+    () => (isHighlightMode && !preMatch && !ended ? findActiveHighlight(highlightClips, frame, skippedClipIds) : null),
+    [isHighlightMode, preMatch, ended, highlightClips, frame, skippedClipIds],
+  );
+  const betweenHighlights = isHighlightMode && !preMatch && !ended && !replay && activeHighlight === null;
+
+  const effSpeed = isHighlightMode ? (activeHighlight ? 1 : betweenSpeed) : speed;
+  const effRef = useRef(effSpeed);
+  effRef.current = effSpeed;
+
+  const directorRef = useRef({
+    watchMode,
+    highlightClips,
+    deadSpans,
+    notes,
+    events,
+    breakAt,
+    incidentFrame: incident?.frame ?? null,
+    skippedClipIds,
+    activeHighlightId: activeHighlight?.id ?? null,
+  });
+  directorRef.current = {
+    watchMode,
+    highlightClips,
+    deadSpans,
+    notes,
+    events,
+    breakAt,
+    incidentFrame: incident?.frame ?? null,
+    skippedClipIds,
+    activeHighlightId: activeHighlight?.id ?? null,
+  };
+
+  useEffect(() => {
+    if (!cutNotice) return;
+    const t = window.setTimeout(() => setCutNotice(null), 1600);
+    return () => window.clearTimeout(t);
+  }, [cutNotice]);
+
+  // Keep pitch box size synced whenever switching between 2D overview split and full-stage highlight.
+  useEffect(() => {
+    const sync = () => {
+      const el = pitchBoxRef.current ?? wrap.current;
+      if (el) setBox({ w: el.clientWidth, h: el.clientHeight });
+    };
+    sync();
+    const raf = requestAnimationFrame(sync);
+    return () => cancelAnimationFrame(raf);
+  }, [betweenHighlights]);
+
   const fetchMore = useCallback(async () => {
     if (fetching.current) return;
     fetching.current = true;
     try {
-      const chunk = await api.matchStep(Math.max(15, speed * 2));
+      const stepSec = isHighlightMode
+        ? activeHighlight
+          ? 15
+          : Math.max(35, betweenSpeed * 2)
+        : Math.max(15, speed * 2);
+      const chunk = stepOverride ? await stepOverride(stepSec) : await api.matchStep(stepSec);
       stream.push(chunk);
       snaps.current.push(chunk.snapshot);
       if (snaps.current.length > 600) snaps.current.splice(1, snaps.current.length - 600);
@@ -601,10 +721,13 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     } finally {
       fetching.current = false;
     }
-  }, [speed, fl, stream]);
+  }, [isHighlightMode, activeHighlight, betweenSpeed, speed, fl, stream, stepOverride]);
 
-  // Keep a little match time buffered ahead of the picture (never before kick-off).
+  // Keep a lookahead buffer ahead of the picture (62s between highlights so 20–30s lead-ins
+  // and 30–45s set-piece dead-ball waits are known without ever rewinding the clock).
+  // Pause advancing the frontier while playing a highlight so manager commands land right after it.
   useEffect(() => {
+    const pauseAhead = Boolean(activeHighlight && frameCount - activeHighlight.endFrame >= fps * 8);
     if (
       !shouldBufferMatchFrames({
         preMatch,
@@ -615,22 +738,15 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         frameCount,
         frame,
         fps,
-        speed,
+        speed: isHighlightMode ? betweenSpeed : speed,
+        lookaheadSec: isHighlightMode ? (activeHighlight ? 12 : HIGHLIGHT_LOOKAHEAD_SEC) : 0,
+        pauseAhead,
       })
     ) {
       return;
     }
     fetchMore();
-  }, [preMatch, frame, frameCount, engineDone, breakAt, incident, fetchMore, fps, speed, error]);
-
-  // Smart highlights: back to normal speed around chances, set pieces and cards.
-  const keys = useMemo(() => keyFrames(events, notes, moments), [events, notes, moments]);
-  const effSpeed = useMemo(() => {
-    if (!smart || speed <= 1) return speed;
-    return keys.some((k) => frame >= k.frame - fps * k.before && frame <= k.frame + fps * k.after) ? 1 : speed;
-  }, [smart, speed, keys, frame, fps]);
-  const effRef = useRef(effSpeed);
-  effRef.current = effSpeed;
+  }, [preMatch, frame, frameCount, engineDone, breakAt, incident, fetchMore, fps, speed, betweenSpeed, isHighlightMode, activeHighlight, error]);
   // The pitch is drawn straight from the animation loop at the screen's own
   // rate; the rest of the screen (clock, score, banners) catches up about ten
   // times a second, and at once whenever something happens.
@@ -702,7 +818,16 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       toggleDelegate: (on) => commandRef.current({ type: "delegate", on }),
     };
   }, [start.controls, interactionDisabled, nowMinute, touch, delegatedNow, latest, side, home.short_name, away.short_name, known]);
-  const { layer, selector, stadium } = useMatchView(start, !showPreMatchCard ? start : null, drawRef, false, managerInteraction);
+  const { layer, selector, stadium } = useMatchView(
+    start,
+    !showPreMatchCard ? start : null,
+    drawRef,
+    false,
+    managerInteraction,
+    undefined,
+    betweenHighlights,
+  );
+  const activeStadium = betweenHighlights ? null : stadium;
   // Single synthetic centre-spot frame so 3D stadium pan/walkout/huddle can render
   // before `matchStep` buffers frame 1.
   const preMatchTrack = useMemo<MatchTrack>(() => {
@@ -761,7 +886,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     return hit(breakAt) || hit(incident?.frame) || hit(pendingReplay.current?.at) || events.some((e) => hit(e.frame)) || notes.some((n) => hit(n.frame));
   };
 
-  // Animation.
+  // Animation with Highlight Director hard-cut dead-ball skipping.
   useEffect(() => {
     if (!playing || replay) return;
     let last = performance.now();
@@ -772,10 +897,43 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       const limit = Math.max(0, stream.frames.length / fl - 1);
-      const next = Math.min(limit, frameRef.current + dt * fps * effRef.current);
+      const prev = frameRef.current;
+      const rawNext = Math.min(limit, prev + dt * fps * effRef.current);
+      const dir = directorRef.current;
+      const curClip = dir.watchMode !== "full" ? findActiveHighlight(dir.highlightClips, prev, dir.skippedClipIds) : null;
+      const { frame: resolved, cut } = resolveHardCut({
+        mode: dir.watchMode,
+        prevFrame: prev,
+        nextFrame: rawNext,
+        activeClip: curClip,
+        clips: dir.highlightClips,
+        deadSpans: dir.deadSpans,
+        notes: dir.notes,
+        events: dir.events,
+        fps,
+        breakAt: dir.breakAt,
+        incidentFrame: dir.incidentFrame,
+        skippedIds: dir.skippedClipIds,
+      });
+      const next = Math.min(limit, resolved);
       frameRef.current = next;
+
+      if (cut && next > rawNext + 1) {
+        // Hard cut over a dead-ball wait: snap camera & skip stale banners/VAR checks from skipped dead air.
+        camRef.current = null;
+        lastSeen.current = Math.max(lastSeen.current, next - 0.5);
+        varSeen.current = Math.max(varSeen.current, next - 0.5);
+        setCutNotice({ text: `Cut to ${cut.reason.toLowerCase()}`, key: Date.now() });
+      }
+
+      const nextClip = dir.watchMode !== "full" ? findActiveHighlight(dir.highlightClips, next, dir.skippedClipIds) : null;
+      const clipChanged = (nextClip?.id ?? null) !== dir.activeHighlightId;
+      if (clipChanged) {
+        camRef.current = null;
+      }
+
       drawRef.current();
-      if (now - pushedAt >= SCREEN_MS || next >= limit || crossRef.current(pushed, next)) {
+      if (cut || clipChanged || now - pushedAt >= SCREEN_MS || next >= limit || crossRef.current(pushed, next)) {
         pushedAt = now;
         pushed = next;
         setFrame(next);
@@ -958,7 +1116,21 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     }
   }, [frame, incident, dialog, replay, start.controls, side, name, teamName]);
 
-  const ended = engineDone && frame >= frameCount - 1.01;
+  const skipActiveHighlight = useCallback(() => {
+    if (!activeHighlight) return;
+    const target = Math.min(Math.max(0, frameCount - 1), activeHighlight.endFrame);
+    setSkippedClipIds((prev) => {
+      const next = new Set(prev);
+      next.add(activeHighlight.id);
+      return next;
+    });
+    camRef.current = null;
+    lastSeen.current = Math.max(lastSeen.current, target);
+    varSeen.current = Math.max(varSeen.current, target);
+    frameRef.current = target;
+    setFrame(target);
+  }, [activeHighlight, frameCount]);
+
   // Spacebar toggles pause/play during live match (and skips active replay),
   // ignored while typing or when a modal/dialog is open.
   useEffect(() => {
@@ -967,7 +1139,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const el = document.activeElement as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
-      if (dialog || winOpen || fullTime || ordering !== null || momentsOpen || incident !== null) return;
+      if (dialog || winOpen || fullTime || ordering !== null || incident !== null) return;
       if (ended || atBreak) return;
       e.preventDefault();
       if (replay) {
@@ -984,7 +1156,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dialog, winOpen, fullTime, ordering, momentsOpen, incident, ended, atBreak, replay, showPreMatchCard, preStage, startWalkout, kickOffNow]);
+  }, [dialog, winOpen, fullTime, ordering, incident, ended, atBreak, replay, showPreMatchCard, preStage, startWalkout, kickOffNow]);
   // The crowd: follows events & notes as they appear on screen, scaled by away support share & atmosphere.
   const atmoMult =
     start.atmosphere === "cauldron" ? 1.35 : start.atmosphere === "electric" ? 1.24 : start.atmosphere === "heated" ? 1.12 : 1.0;
@@ -995,7 +1167,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const zoomListener = useRef(touchline(start.pitch_length, start.pitch_width));
   const triggerCrowd = useCrowd({
     referee: officialsRef.current,
-    listener: stadium?.listener ?? (cameraMode === "zoom" ? zoomListener.current : undefined),
+    listener: activeStadium?.listener ?? (cameraMode === "zoom" ? zoomListener.current : undefined),
     track: stream, fps,
     events,
     notes,
@@ -1005,7 +1177,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     playing,
     quiet: !!replay || atBreak,
     ended: fullTime,
-    speed,
+    speed: effSpeed,
     lastFrame: engineDone ? frameCount - 1 : undefined,
     pitchLength: start.pitch_length, pitchWidth: start.pitch_width, stride: fl, periods,
     stadium: {
@@ -1025,7 +1197,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     const from = varSeen.current;
     if (frame <= from) return;
     varSeen.current = frame;
-    if (!varEnabled || speed > 8 || replay) return;
+    if (!varEnabled || effSpeed > 8 || replay) return;
     const disallowed = notes.find((n) => n.frame > from && n.frame <= frame && n.kind.type === "var_disallowed");
     if (disallowed && disallowed.kind.type === "var_disallowed") {
       varTimers.current.forEach((t) => window.clearTimeout(t));
@@ -1037,7 +1209,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       setVarBanner({ text: `VAR CHECK — Reviewing ${scorerName}'s goal…`, tone: "check", key });
       triggerCrowd("var_check");
       // Brief dramatic playback hold when watching live at normal speed so the VAR check lands!
-      const shouldHold = playing && speed <= 4;
+      const shouldHold = playing && effSpeed <= 4;
       if (shouldHold) setPlaying(false);
       const t1 = window.setTimeout(() => {
         setVarBanner({ text: `NO GOAL! VAR DISALLOWED — ${reason}`, tone: "bad", key: key + 1 });
@@ -1072,7 +1244,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       varTimers.current.push(t2);
     }, 1500);
     varTimers.current.push(t1);
-  }, [frame, events, notes, varEnabled, speed, replay, playing, triggerCrowd, name]);
+  }, [frame, events, notes, varEnabled, effSpeed, replay, playing, triggerCrowd, name]);
 
   useEffect(() => {
     return () => {
@@ -1182,8 +1354,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     const awaySecondary = resolvedAway.secondary;
     const tactics = tacticalFrame(sample, blockView, side, [home.kit_primary, awayPrimary], shown.orders);
     const { blocks, lines, links } = tactics;
-    if (stadium) {
-      const hits = stadium.draw(ctx, sample, cast, events, {
+    if (activeStadium) {
+      const hits = activeStadium.draw(ctx, sample, cast, events, {
         width: box.w, height: box.h, names: nameMode, side, offside: replay?.offside,
         offsideView, tactics, blockLabels, trails, heat: replay ? null : liveHeatGrid,
         intro: undefined, clip: replay ?? undefined, replaySpeed,
@@ -1206,11 +1378,11 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     const bx = ox + bm * sx, by = oy + bym * sy;
     const coords = sample.coords.map(p => p && ({ ...p, x: ox + p.xm * sx, y: oy + p.ym * sy }));
 
-    // Broadcast Zoom camera (1.45x) smoothly tracking ball with clamped bounds.
+    // Broadcast Zoom camera (1.45x) smoothly tracking ball with clamped bounds (full pitch in between-highlights 2D).
     ctx.save();
     // Where the pitch sits on screen (the zoom camera moves and scales it).
     let cam = { tx: 0, ty: 0, z: 1 };
-    if (cameraMode === "zoom") {
+    if (cameraMode === "zoom" && !betweenHighlights) {
       const zoom = 1.45;
       const targetX = bx;
       const targetY = by;
@@ -1704,7 +1876,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       blockEase.current = null;
     }
     }
-  }, [stadium, stream, viewFrame, replay, replaySpeed, preMatch, preStage, inPreMatchBroadcast, preMatchTrack, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
+  }, [activeStadium, stadium, betweenHighlights, stream, viewFrame, replay, replaySpeed, preMatch, preStage, inPreMatchBroadcast, preMatchTrack, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, effSpeed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];
@@ -1869,6 +2041,14 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     setReplay(null);
     setPlaying(false);
     frameRef.current = f;
+    lastSeen.current = f;
+    varSeen.current = f;
+    setSkippedClipIds((prev) => {
+      if (prev.size === 0) return prev;
+      const next = new Set<number>();
+      for (const id of prev) if (id < f) next.add(id);
+      return next;
+    });
     setFrame(f);
   }
   const heatValue = useMemo(() => {
@@ -2593,7 +2773,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               </div>
             </div>
           )}
-          <div ref={wrap} className="canvas-wrap">
+          <div
+            ref={wrap}
+            className={`canvas-wrap ${betweenHighlights ? "is-between-highlights" : ""} ${activeHighlight && !replay ? "is-highlight-active" : ""}`}
+            data-watch-mode={watchMode}
+            data-highlight-state={betweenHighlights ? "between" : activeHighlight ? "highlight" : "full"}
+          >
             {showPreMatchCard && !ended && (preStage === "team_news" || preStage === "dressing_room") ? (
               <PreMatchDressingRoom
                 stage={preStage}
@@ -2619,93 +2804,129 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               />
             ) : (
               <>
-                {layer}
-                {!inPreMatchBroadcast && frameCount < 1 ? (
-                  <p className="muted">Kicking off…</p>
-                ) : (
-                  <canvas
-                    ref={canvas}
-                    aria-label="Match view"
-                    style={{ cursor: !inPreMatchBroadcast && start.controls && !ended && (stadium || cameraMode === "full") ? "pointer" : undefined }}
-                    onClick={(ev) => {
-                      if (inPreMatchBroadcast || !start.controls || ended || (!stadium && cameraMode !== "full")) return;
-                      const el = canvas.current;
-                      if (!el) return;
-                      const rect = el.getBoundingClientRect();
-                      const x = ev.clientX - rect.left;
-                      const y = ev.clientY - rect.top;
-                      let best: Id | null = null;
-                      let bestD2 = Infinity;
-                      for (const h of pitchHitsRef.current) {
-                        const d2 = (h.x - x) ** 2 + (h.y - y) ** 2;
-                        if (d2 <= h.r * h.r && d2 < bestD2) {
-                          bestD2 = d2;
-                          best = h.id;
+                <div ref={pitchBoxRef} className="live-pitch-box">
+                  {layer}
+                  {!inPreMatchBroadcast && frameCount < 1 ? (
+                    <p className="muted">Kicking off…</p>
+                  ) : (
+                    <canvas
+                      ref={canvas}
+                      aria-label="Match view"
+                      style={{ cursor: !inPreMatchBroadcast && start.controls && !ended && (activeStadium || cameraMode === "full" || betweenHighlights) ? "pointer" : undefined }}
+                      onClick={(ev) => {
+                        if (inPreMatchBroadcast || !start.controls || ended || (!activeStadium && cameraMode !== "full" && !betweenHighlights)) return;
+                        const el = canvas.current;
+                        if (!el) return;
+                        const rect = el.getBoundingClientRect();
+                        const x = ev.clientX - rect.left;
+                        const y = ev.clientY - rect.top;
+                        let best: Id | null = null;
+                        let bestD2 = Infinity;
+                        for (const h of pitchHitsRef.current) {
+                          const d2 = (h.x - x) ** 2 + (h.y - y) ** 2;
+                          if (d2 <= h.r * h.r && d2 < bestD2) {
+                            bestD2 = d2;
+                            best = h.id;
+                          }
                         }
-                      }
-                      if (best !== null) setOrdering(best);
-                    }}
-                  />
-                )}
-                {inPreMatchBroadcast && !ended && (preStage === "broadcast_lineups" || preStage === "walkout") && (
-                  <PreMatchBroadcastOverlay
-                    stage={preStage}
-                    start={start}
-                    details={preDetails}
-                    elapsedSec={preElapsed}
-                    onStartWalkout={startWalkout}
-                    onSkipToKickOff={kickOffNow}
-                    crowdMuted={audioMuted}
-                    onToggleCrowdMute={toggleAudioMute}
+                        if (best !== null) setOrdering(best);
+                      }}
+                    />
+                  )}
+                  {inPreMatchBroadcast && !ended && (preStage === "broadcast_lineups" || preStage === "walkout") && (
+                    <PreMatchBroadcastOverlay
+                      stage={preStage}
+                      start={start}
+                      details={preDetails}
+                      elapsedSec={preElapsed}
+                      onStartWalkout={startWalkout}
+                      onSkipToKickOff={kickOffNow}
+                      crowdMuted={audioMuted}
+                      onToggleCrowdMute={toggleAudioMute}
+                    />
+                  )}
+                  {activeHighlight && !replay && !ended && (
+                    <div className="highlight-badge" role="status" data-testid="highlight-badge">
+                      <span className="hl-dot" aria-hidden="true" />
+                      <strong>HIGHLIGHT</strong>
+                      <span className="hl-clock">{clock(periods, fps, frame)}</span>
+                      <span className="hl-rate">1×</span>
+                      <button type="button" className="secondary small hl-skip-btn" onClick={skipActiveHighlight}>
+                        Skip
+                      </button>
+                    </div>
+                  )}
+                  {cutNotice && !replay && !flash && (
+                    <div key={cutNotice.key} className="hardcut-pill" role="status" data-testid="hardcut-pill">
+                      {cutNotice.text}
+                    </div>
+                  )}
+                  {banner && (
+                    <div key={banner.key} className={`shout-banner side-${banner.team}`} role="status">
+                      <span aria-hidden="true">📣</span> {banner.text}
+                    </div>
+                  )}
+                  {varBanner && (
+                    <div key={varBanner.key} className={`var-banner var-${varBanner.tone}`} role="status">
+                      <span className="var-tag">VAR</span> {varBanner.text}
+                    </div>
+                  )}
+                  {eventPill && !varBanner && !flash && (
+                    <div key={eventPill.key} className={`pitch-event-pill pill-${eventPill.tone}`} role="status">
+                      <span className="pitch-event-pill-tag">{eventPill.tag}</span>
+                      <span className="pitch-event-pill-detail">{eventPill.detail}</span>
+                    </div>
+                  )}
+                  {replay && (
+                    <div className="replay-badge">
+                      <span>REPLAY</span> {replay.label}
+                      <button className="secondary small" onClick={() => setReplay(null)}>
+                        Skip
+                      </button>
+                    </div>
+                  )}
+                  {flash?.tone === "goal" && <div key={`glow-${flash.key}`} className="goal-glow" aria-hidden />}
+                  {flash && (
+                    <div key={flash.key} className={`moment moment-${flash.tone}`}>
+                      <strong>{flash.title}</strong>
+                      <span>{flash.sub}</span>
+                    </div>
+                  )}
+                  {showTicker && tickerPos !== "below" && tickerPos !== "hidden" && !betweenHighlights && (
+                    <div className={`ticker-overlay pos-${tickerPos}`} aria-live="polite">
+                      {lastLine ? (
+                        <>
+                          <span className="muted minute">{lastLine.minute}</span> {lastLine.speaker && <strong>🎙 {lastLine.speaker}: </strong>}
+                          {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
+                        </>
+                      ) : (
+                        <span className="muted">Waiting for kick-off.</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {betweenHighlights && (
+                  <BetweenHighlightsPanel
+                    watchMode={watchMode}
+                    betweenSpeed={betweenSpeed}
+                    onBetweenSpeed={setBetweenSpeed}
+                    clockText={clock(periods, fps, frame)}
+                    homeName={home.short_name}
+                    awayName={away.short_name}
+                    homeColor={home.kit_primary}
+                    awayColor={resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary).primary}
+                    score={[score[0], score[1]]}
+                    stats={shown.stats}
+                    snapshot={shown}
+                    lines={shownLines}
+                    side={side}
+                    playerName={short}
                   />
                 )}
               </>
             )}
-            {banner && (
-              <div key={banner.key} className={`shout-banner side-${banner.team}`} role="status">
-                <span aria-hidden="true">📣</span> {banner.text}
-              </div>
-            )}
-            {varBanner && (
-              <div key={varBanner.key} className={`var-banner var-${varBanner.tone}`} role="status">
-                <span className="var-tag">VAR</span> {varBanner.text}
-              </div>
-            )}
-            {eventPill && !varBanner && !flash && (
-              <div key={eventPill.key} className={`pitch-event-pill pill-${eventPill.tone}`} role="status">
-                <span className="pitch-event-pill-tag">{eventPill.tag}</span>
-                <span className="pitch-event-pill-detail">{eventPill.detail}</span>
-              </div>
-            )}
-            {replay && (
-              <div className="replay-badge">
-                <span>REPLAY</span> {replay.label}
-                <button className="secondary small" onClick={() => setReplay(null)}>
-                  Skip
-                </button>
-              </div>
-            )}
-            {flash?.tone === "goal" && <div key={`glow-${flash.key}`} className="goal-glow" aria-hidden />}
-            {flash && (
-              <div key={flash.key} className={`moment moment-${flash.tone}`}>
-                <strong>{flash.title}</strong>
-                <span>{flash.sub}</span>
-              </div>
-            )}
-            {showTicker && tickerPos !== "below" && tickerPos !== "hidden" && (
-              <div className={`ticker-overlay pos-${tickerPos}`} aria-live="polite">
-                {lastLine ? (
-                  <>
-                    <span className="muted minute">{lastLine.minute}</span> {lastLine.speaker && <strong>🎙 {lastLine.speaker}: </strong>}
-                    {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
-                  </>
-                ) : (
-                  <span className="muted">Waiting for kick-off.</span>
-                )}
-              </div>
-            )}
           </div>
-          {showTicker && tickerPos === "below" && (
+          {showTicker && tickerPos === "below" && !betweenHighlights && (
             <div className={`ticker-line ${expanded ? "expanded-ticker" : ""}`} aria-live="polite">
               {expanded ? (
                 shownLines.length > 0 ? (
@@ -2765,9 +2986,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
           {(showBottom || expanded) && !preMatch && frameCount > 1 && (
             <Timeline
               frame={frame}
-              total={frameCount}
-              events={events}
-              strip={strip}
+              total={isHighlightMode ? Math.max(2, Math.min(frameCount, Math.ceil(frame + 1))) : frameCount}
+              events={isHighlightMode ? shownEvents : events}
+              strip={isHighlightMode ? strip.slice(0, Math.max(1, Math.ceil((frame + 1) / Math.max(1, Math.round(fps * STRIP_SECONDS))))) : strip}
               home={home.name}
               away={away.name}
               minuteAt={(f) => clock(periods, fps, f)}
@@ -2818,62 +3039,56 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             >
               {playing ? "Pause" : "Play"}
             </button>
-            <div className="speeds" data-tip="Match speed">
-              {SPEEDS.map((s) => (
-                <button key={s} className={`secondary small ${speed === s ? "active" : ""}`} onClick={() => setSpeed(s)}>
-                  {s}×
+            <div className="watch-modes" role="group" aria-label="Highlight mode">
+              {WATCH_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`secondary small ${watchMode === m.id ? "active" : ""}`}
+                  aria-pressed={watchMode === m.id}
+                  data-tip={m.tip}
+                  onClick={() => setWatchMode(m.id)}
+                >
+                  {m.shortLabel}
                 </button>
               ))}
             </div>
-            {selector}
-            <div className="moments-menu">
-              <label className="check small" data-tip="Drop to normal speed for the key moments you choose.">
-                <input type="checkbox" checked={smart} onChange={(e) => setSmart(e.target.checked)} />
-                Key moments at 1×{smart && effSpeed !== speed && <span className="tag good">now</span>}
-              </label>
-              <button className="secondary small" onClick={() => setMomentsOpen((o) => !o)} aria-expanded={momentsOpen} data-tip="Choose which moments count as key">
-                {moments.length}/{MOMENT_CHOICES.length} ▾
-              </button>
-              {momentsOpen && (
-                <div className="moments-pop" role="dialog" aria-label="Key moments">
-                  <div className="row tight spread">
-                    <strong>Key moments</strong>
-                    <span className="row tight">
-                      <button className="link small" onClick={() => setMoments(MOMENT_CHOICES.map(([k]) => k))}>
-                        All
-                      </button>
-                      <button className="link small" onClick={() => setMoments(["goal"])}>
-                        Goals only
-                      </button>
-                      <button className="link small" onClick={() => setMoments(DEFAULT_MOMENTS)}>
-                        Default
-                      </button>
-                    </span>
-                  </div>
-                  <p className="muted small">The match slows to normal speed for these, and the Key moments feed shows them.</p>
-                  <div className="moments-grid">
-                    {MOMENT_CHOICES.map(([k, label, tip]) => (
-                      <label key={k} className="check small" data-tip={tip}>
-                        <input type="checkbox" checked={moments.includes(k)} onChange={(e) => setMoments((m) => (e.target.checked ? [...m, k] : m.filter((x) => x !== k)))} />
-                        {label}
-                      </label>
-                    ))}
-                  </div>
-                  <p className="muted small">Tight open-play goals can be reviewed and disallowed by VAR alongside flagged offsides.</p>
-                  <div className="row end">
-                    <button className="small" onClick={() => setMomentsOpen(false)}>
-                      Done
+            <div
+              className="speeds"
+              role="group"
+              aria-label={isHighlightMode ? "Between-highlights 2D speed" : "Match speed"}
+              data-tip={isHighlightMode ? "2D speed between highlights (highlights play at 1×)" : "Match speed"}
+            >
+              {isHighlightMode
+                ? BETWEEN_SPEEDS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      className={`secondary small ${betweenSpeed === s ? "active" : ""}`}
+                      aria-pressed={betweenSpeed === s}
+                      onClick={() => setBetweenSpeed(s)}
+                    >
+                      {s}×
                     </button>
-                  </div>
-                </div>
-              )}
+                  ))
+                : FULL_MATCH_SPEEDS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      className={`secondary small ${speed === s ? "active" : ""}`}
+                      aria-pressed={speed === s}
+                      onClick={() => setSpeed(s)}
+                    >
+                      {s}×
+                    </button>
+                  ))}
             </div>
+            {selector}
             <div className="overlays-menu" ref={replaysMenuRef}>
               <button
                 type="button"
                 className={`secondary small overlays-trigger ${replaysOpen || replayTriggers.length > 0 ? "has-active" : ""}`}
                 onClick={() => {
-                  setMomentsOpen(false);
                   setOverlaysOpen(false);
                   setReplaysOpen((o) => !o);
                 }}
@@ -2959,7 +3174,6 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 type="button"
                 className={`secondary small overlays-trigger ${overlaysOpen || activeOverlayCount > 0 ? "has-active" : ""}`}
                 onClick={() => {
-                  setMomentsOpen(false);
                   setReplaysOpen(false);
                   setOverlaysOpen((o) => !o);
                 }}
