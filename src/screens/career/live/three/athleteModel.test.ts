@@ -58,6 +58,39 @@ test("skin weights sum to exactly one, so players far from the origin do not tea
   }
 });
 
+test("the top of the shoulder goes with the collarbone, and the sleeve with the arm", () => {
+  const joint = (k: number): number[] => {
+    const [parent, x, y, z] = meta.config[k];
+    const up = parent < 0 ? [0, 0, 0] : joint(parent);
+    return [x + up[0], y + up[1], z + up[2]];
+  };
+  const { attributes } = parseAthlete(meta, bin).geometry(0, 1);
+  const p = attributes.position.array,
+    bones = attributes.skinIndex.array,
+    weights = attributes.skinWeight.array;
+  for (const [arm, blade] of [[6, 18], [12, 19]]) {
+    const [jx, jy, jz] = joint(arm);
+    let top = 0,
+      sleeve = 0;
+    for (let i = 0; i < meta.count; i++) {
+      const x = (p[i * 3] - jx) * Math.sign(jx),
+        y = p[i * 3 + 1] - jy,
+        z = p[i * 3 + 2] - jz;
+      const of = (bone: number) => [0, 1, 2, 3].reduce((n, k) => n + (bones[i * 4 + k] === bone ? weights[i * 4 + k] : 0), 0);
+      assert.equal([0, 1, 2, 3].reduce((n, k) => n + weights[i * 4 + k], 0), 255);
+      if (Math.hypot(x, z) < 0.03 && y > 0.04 && y < 0.12) {
+        top++;
+        assert.ok(of(arm) < 90, `${of(arm)} of 255 on the arm, right above the joint`);
+      }
+      if (Math.abs(x) < 0.08 && y < -0.18 && y > -0.24 && of(arm) + of(arm + 1) > 200) {
+        sleeve++;
+        assert.ok(of(blade) < 20, "the collarbone pulls the sleeve");
+      }
+    }
+    assert.ok(top > 5 && sleeve > 5, `${top} and ${sleeve} points`);
+  }
+});
+
 test("the MakeHuman rig keeps the gait's leg lengths and fits every identity", () => {
   const rig = skeleton(meta.config);
   for (const i of [4, 5, 10, 11]) assert.equal(rig.bones[i].position.y, -0.435);

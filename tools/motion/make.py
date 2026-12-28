@@ -8,6 +8,7 @@ import headers
 import keepers
 import kicks
 import numpy as np
+import setpieces
 import tackles
 from gaits import pack
 
@@ -42,6 +43,6 @@ def write(clips, folder):
 
 if __name__ == "__main__":
     takes = pack()
-    for kind in (headers, tackles, keepers, kicks):
+    for kind in (headers, tackles, keepers, kicks, setpieces):
         kind.put(takes)
     write(takes, sys.argv[1] if len(sys.argv) > 1 else OUT)

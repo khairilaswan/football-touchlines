@@ -1,4 +1,6 @@
 import { conditionInterval } from "../../../replayCodec";
+import { BallPath } from "./ballPath";
+import { person, Restarts } from "./deadBall";
 import { netHit, type NetHit } from "./impacts";
 import { isDive, moveFrame, movesBetween, possessionAt, trackedMotion } from "./tracking";
 import type { MatchMove, MatchTrack } from "../../../types";
@@ -102,9 +104,17 @@ export function sampleMatch(
       m1 = tangent(f1 + 1, 1);
     return (a + delta * t + t * (1 - t) * ((1 - t) * (m0 - delta) + t * (delta - m1))) / 10;
   };
-  const bm = fx(lerp(0)),
-    bym = fy(lerp(1)),
-    bz = Math.max(0, lerp(2), broughtDown(track?.moves, viewFrame, fps, hasFine ? fine[index * 47 + 2] / 100 : 0));
+  // Whole tracks run through every touch. Older recordings keep their own curve.
+  const path = BallPath.from(track, total, fps);
+  if (path) {
+    path.restarts ??= new Restarts();
+    path.restarts.grow(track as MatchTrack, total, fps, L, W, periods);
+  }
+  const spell = path?.restarts?.at(viewFrame, fps);
+  const spot = path?.at(track as MatchTrack, viewFrame, { x: 0, y: 0, z: 0 });
+  const bm = fx(spot ? spot.x : lerp(0)),
+    bym = fy(spot ? spot.y : lerp(1)),
+    bz = spot ? spot.z : Math.max(0, lerp(2), broughtDown(track?.moves, viewFrame, fps, hasFine ? fine[index * 47 + 2] / 100 : 0));
   const ballAt = (f: number) => data[Math.max(0, Math.min(total - 1, Math.floor(f))) * fl] / 10;
   const hits: NetHit[] = [];
   for (const m of movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame, fps)) {
@@ -172,9 +182,20 @@ export function sampleMatch(
   const continuous = (k: number, a: number, b: number) =>
     a >= 0 && b < total && !absent(a, k) && !absent(b, k) &&
     Math.abs(at(a, k) - at(b, k)) <= 16 && Math.abs(at(a, k + 1) - at(b, k + 1)) <= 16;
+  // Around a restart the taker moves as `deadBall.ts` has it.
+  const mover = spell?.mover ?? -1;
+  const sign = flip ? -1 : 1;
+  const shown = (i: number, frame: number) => {
+    if (i !== mover || i < 0 || !spell!.person(i, frame, taker)) return;
+    const { vx, vy, ax, ay, speed } = taker;
+    const angle = taker.angle === undefined ? 0 : taker.angle + Number(flip) * Math.PI;
+    return { angle, vx: vx * sign, vy: vy * sign, ax: ax * sign, ay: ay * sign, speed };
+  };
   // Use recorded velocity for anticipation and action selection. A 10 cm
   // rounding error in a short position chord can look like a sudden stop.
   const motionAt = (i: number, frame: number) => {
+    const plan = shown(i, frame);
+    if (plan) return plan;
     if (!tracked || frame < (entered.get(i) ?? 0) || frame >= (leaving.get(i) ?? total)) return;
     const k = 3 + 2 * i;
     const tick = Math.floor(frame);
@@ -185,12 +206,26 @@ export function sampleMatch(
   };
   // Where the ball (-1) or a player was, or will be, at another moment.
   // Whole-body actions start before the contact they are timed to.
+  const seen = { x: 0, y: 0, z: 0 };
   const placeAt = (i: number, frame: number, out: { x: number; y: number; z: number }) => {
     const k = 3 + 2 * i;
     const moment = Math.max(0, Math.min(total - 1, frame));
     const tick = Math.floor(moment);
     if (i >= 0 && (frame < (entered.get(i) ?? 0) || frame >= (leaving.get(i) ?? total) || absent(tick, k))) return false;
+    if (i === mover && i >= 0 && spell!.person(i, frame, taker)) {
+      out.x = fx(taker.x);
+      out.z = fy(taker.y);
+      out.y = 0;
+      return true;
+    }
     const ball = i < 0;
+    if (ball && path) {
+      path.at(track as MatchTrack, moment, seen);
+      out.x = fx(seen.x);
+      out.z = fy(seen.y);
+      out.y = seen.z;
+      return true;
+    }
     const [ax, ay] = ball ? [0, 1] : [k, k + 1];
     let a = tick * fl,
       b = Math.min(total - 1, tick + 1) * fl,
@@ -212,10 +247,14 @@ export function sampleMatch(
     return true;
   };
   /** Recorded moves between two moments, either side of now. */
-  const movesFrom = (from: number, to: number) =>
-    movesBetween(track?.moves, from, to, fps).filter(
+  const movesFrom = (from: number, to: number) => {
+    const found = movesBetween(track?.moves, from, to, fps).filter(
       (m) => m.frame >= (entered.get(m.slot) ?? 0) && m.frame < (leaving.get(m.slot) ?? total),
     );
+    const punt = spell?.punt;
+    if (punt && moveFrame(punt, fps) > from && moveFrame(punt, fps) <= to) found.push(punt);
+    return found;
+  };
   const prev = Math.max(0, f0 - 2);
   const coords = Array.from({ length: 22 }, (_, i) => {
     const k = 3 + i * 2;
@@ -229,8 +268,13 @@ export function sampleMatch(
         ? { fitness: bytes[offset] / 100, reserve: (bytes[offset + 1] & 127) / 100, overdrafting: !!(bytes[offset + 1] & 128) }
         : undefined;
     const player = { condition, xm, ym, team: i < 11 ? 0 : 1, gk: i % 11 === 0 };
+    const plan = shown(i, viewFrame);
+    if (plan) return { ...player, xm: fx(taker.x), ym: fy(taker.y), ...plan };
     if (tracked) {
-      return { ...player, ...trackedMotion(motion, i, f0, continuous(k, f0, f1) ? t : 0, fps, flip, continuous(k, f0 - 1, f0)) };
+      const moving = trackedMotion(motion, i, f0, continuous(k, f0, f1) ? t : 0, fps, flip, continuous(k, f0 - 1, f0));
+      const turned = spell?.turned(i, viewFrame);
+      if (turned !== undefined) moving.angle = turned + Number(flip) * Math.PI;
+      return { ...player, ...moving };
     }
     const dx = xm - fx(at(prev, k) / 10),
       dy = ym - fy(at(prev, k + 1) / 10);
@@ -241,10 +285,17 @@ export function sampleMatch(
     const pace = running ? speed : 0;
     return { ...player, angle, speed: pace, vx: Math.cos(angle) * pace, vy: Math.sin(angle) * pace, ax: 0, ay: 0 };
   });
+  const loose = { x: 0, y: 0, z: 0 };
+  const helping = spell?.helping(viewFrame);
+  const other = spell?.loose(viewFrame, loose) ? { x: fx(loose.x), y: loose.z, z: fy(loose.y) } : undefined;
   return {
     L,
     W,
     viewFrame,
+    /** At a restart: what the taker does with the ball, who throws it to them, and the ball that went out. */
+    taking: spell?.taking(viewFrame),
+    helping: helping && { ...helping, to: { x: fx(helping.x), z: fy(helping.y) } },
+    loose: other,
     periods,
     fps,
     flip,
@@ -270,8 +321,15 @@ export function sampleMatch(
     moves,
     placeAt,
     movesFrom,
+    /** Where a touch is shown, in metres. */
+    contactOf: (m: MatchMove) => {
+      const c = path?.contact(m);
+      return c && { x: fx(c.x), y: c.z, z: fy(c.y) };
+    },
   };
 }
+
+const taker = person();
 
 /** The recording puts a ball taken out of the air straight on the grass. Let
  * it drop there from the chest, the thigh or the boot, in time for the next touch.

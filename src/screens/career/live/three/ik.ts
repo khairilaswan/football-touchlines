@@ -60,6 +60,8 @@ export class Plant {
 }
 
 export function contactPoint(f: MatchFrame, m: MatchMove, target: T.Vector3) {
+  const shown = f.contactOf?.(m);
+  if (shown) return target.set(shown.x, 0.119 + shown.y, shown.z);
   const c = m.contact;
   return target.set(
     f.fx(c ? c[0] / 100 : f.at(m.frame, 0) / 10),
@@ -225,9 +227,9 @@ const armAxis = new T.Vector3(),
 /** Returns how far the arm is raised, 0 (by the side) to 1 (overhead). */
 export function shrug(clavicle: T.Bone, arm: T.Bone, side: number) {
   armAxis.copy(down).applyQuaternion(arm.quaternion).applyQuaternion(clavicle.quaternion);
-  const raised = smooth((Math.acos(clamp(-armAxis.y, -1, 1)) - 0.6) / 1.9);
+  const raised = smooth((Math.acos(clamp(-armAxis.y, -1, 1)) - 0.55) / 1.55);
   if (raised <= 0) return 0;
-  const lift = 0.44 * raised;
+  const lift = 0.66 * raised;
   clavicle.rotation.z += side * lift;
   arm.quaternion.premultiply(girdle.setFromAxisAngle(frontAxis, -side * lift));
   return raised;

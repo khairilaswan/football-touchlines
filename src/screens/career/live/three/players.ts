@@ -85,7 +85,9 @@ export function buildPlayers(
     targetHand = new T.Vector3(),
     localBall = new T.Vector3(),
     otherBall = new T.Vector3(),
-    footGoal = new T.Vector3();
+    footGoal = new T.Vector3(),
+    rolling = new T.Vector3(),
+    raised = new T.Quaternion();
   const boots: T.Bone[] = [],
     centres: T.Vector3[] = [];
   const rigs = Array.from({ length: 25 }, (_, i) => {
@@ -279,7 +281,7 @@ export function buildPlayers(
       const plan = stridePlan(f, i, reset ? -1 : strideIndex, reset ? undefined : yaw);
       strideIndex = plan?.sample.index ?? -1;
       const planned = plan?.length ?? 1.16 + speed * 0.331;
-      const naturalLength = mover ? mover.strideLength(speed, planned) : planned;
+      const naturalLength = mover ? mover.strideLength(speed, plan?.short) : planned;
       const carryingLength = Math.min(naturalLength, 0.85 + 0.36 * speed);
       const nextLength = onBall ? closeStride(f, i, speed, carryingLength) : carryingLength;
       strideLength = damp(strideLength, lerp(naturalLength, nextLength, control), 11 - 4 * control);
@@ -323,10 +325,12 @@ export function buildPlayers(
       const gather = gathering ? collect(gathering, catchAge) : undefined;
       const scoop = action ? 0 : (gather?.depth ?? 0) * (1 - dive);
       const cover = action ? 0 : (gather?.cover ?? 0) * (1 - dive);
+      // Fetching the ball and putting it down before a restart.
+      const taking = f.taking?.slot === i && action ? f.taking : undefined;
       const secured = !delivery && (holding || (!!gather && catchAge >= 0 && catchAge < 0.16));
       const distribute = secured && strike ? ease((strike.age + 0.265) / 0.235) : 0;
       cradle = damp(cradle, Number(secured) * (1 - distribute), 18);
-      guard = damp(guard, keeper && f.carrierIdx !== i ? ease((24 - distance) / 13) : 0, 12);
+      guard = damp(guard, keeper && f.carrierIdx !== i && !taking ? ease((24 - distance) / 13) : 0, 12);
       const ready = guard * (1 - dive) * (1 - scoop) * (1 - plantThrow);
       const toBall = Math.atan2(bm - x, bym - z);
       let target = plan?.yaw ?? PI / 2 - (pos?.angle ?? (i === 22 ? officials.refAngle : i === 23 ? PI / 2 : -PI / 2));
@@ -376,7 +380,9 @@ export function buildPlayers(
       const attentionWeight = 1 - Math.max(kick, challenge, fall, throwing, Number(header));
       watch = damp(watch, (look?.chest ?? 0) * attentionWeight, 9);
       const glance = look ? look.head * attentionWeight * (1 - (act?.turn ?? 0)) : clamp(wrap(toBall - yaw), -0.86, 0.86);
-      const nextGaze = damp(gaze, glance, look ? 16 : 9);
+      // Waiting to take a dead ball, they look for a team-mate here, then there.
+      const around = taking?.scan ? glance + (0.75 * sin(Math.floor(time / 1.6 + 7 * profile.seed) * 91.7 + i) - glance) * taking.scan : glance;
+      const nextGaze = damp(gaze, around, look ? 16 : 9);
       // A new marker can become closest mid-glance. Limit neck speed
       // when the target changes shoulders, including across the yaw seam.
       gaze = reset || !look ? nextGaze : gaze + clamp(nextGaze - gaze, -dt * 8, dt * 8);
@@ -659,10 +665,11 @@ export function buildPlayers(
           vx: pos ? vx : sin(yaw) * speed, vz: pos ? vz : cos(yaw) * speed,
           acts: action?.acts ?? [],
           reaches: action?.reaches,
+          ball: action && f.bz < 0.25 && distance < 1.6 ? rolling.set(bm, f.bz + 0.119, bym) : undefined,
           ax: pos?.ax ?? 0, az: pos?.ay ?? 0,
           ready: Math.max(ready, 0.6 * contain, 0.45 * shielding),
           watch, gaze,
-          nod: clamp((f.bz - 1.3) / Math.max(5, Math.hypot(bm - x, bym - z)), -0.12, 0.34),
+          nod: (1 - (taking?.scan ?? 0)) * clamp(Math.atan2(f.bz - 1.55, Math.hypot(bm - x, bym - z)), -0.32, 0.45),
           tired: Math.max(fatigue, strain),
         });
         mover.wearBody(bones, natural);
@@ -845,6 +852,15 @@ export function buildPlayers(
         displayBall.y = Math.max(0.119, 0.083 + inset * (gather?.tuck ?? 1), displayBall.y);
         handBall = displayBall;
       }
+      if (taking?.hands) {
+        // Held in front of the belt on the walk, and let down onto the grass
+        // or taken up over the head for a throw.
+        if (delivery) otherBall.copy(displayBall);
+        displayBall.set(bm, f.bz + 0.119, bym);
+        if (taking.grip) displayBall.lerp(targetHand.set(0, -0.13, 0.31).applyMatrix4(chest.matrixWorld), taking.grip);
+        if (delivery) displayBall.lerp(otherBall, throwing);
+        handBall = displayBall;
+      }
       for (const { shoulder, elbow, wrist, side, booking } of limbs) {
         const strikeFoot = kickingSide === side;
         const savePose = save && saveLimb(save.style, side === -diveSide, save.landing);
@@ -975,7 +991,31 @@ export function buildPlayers(
           reachHand(shoulder, elbow, wrist, targetHand, side, ease(fall / 0.82));
         }
         mover?.wearArm(bones, side, Math.max(acting, natural * (1 - liftArm) * (1 - (keeper ? Math.max(ready, cradle) : 0))));
+        if (taking?.arm && side === -preferred) {
+          // An arm straight up before a corner, for everybody in the box to see.
+          raised.setFromEuler(shoulder.rotation.clone().set(-0.12, 0, side * (2.82 + 0.05 * sin(time * 2.1)), "ZXY"));
+          shoulder.quaternion.slerp(raised, taking.arm);
+          elbow.quaternion.slerp(raised.setFromAxisAngle(ELBOW, -0.16), taking.arm);
+        }
+        if (taking?.wave && side === -preferred) {
+          // Go on, up the pitch: an arm out in front, waving them away.
+          const beat = 0.5 + 0.5 * sin(time * 6.4);
+          raised.setFromEuler(shoulder.rotation.clone().set(-2.05 - 0.28 * beat, 0, side * 0.32, "ZXY"));
+          shoulder.quaternion.slerp(raised, taking.wave);
+          elbow.quaternion.slerp(raised.setFromAxisAngle(ELBOW, -0.25 - 0.85 * beat), taking.wave);
+        }
         shrug(bones[side === 1 ? 19 : 18], shoulder, side);
+        if (taking?.hands) {
+          const alone = taking.hand && !taking.grip;
+          if (!alone || taking.hand === side) {
+            // Hands up in front of the chest first, and out to the ball as it arrives.
+            targetHand.set(0, 0.04, 0.36).applyMatrix4(chest.matrixWorld);
+            targetHand.lerp(displayBall, Math.max(taking.grip, ease((1.02 - footGoal.setFromMatrixPosition(chest.matrixWorld).distanceTo(displayBall)) / 0.36)));
+            targetHand.addScaledVector(footGoal.setFromMatrixColumn(chest.matrixWorld, 0).normalize(), side * (alone ? 0.05 : 0.127));
+            if (alone) targetHand.y += 0.115;
+            palmReach(shoulder, elbow, wrist, targetHand, side, taking.hands);
+          }
+        }
         if (delivery && throwing) {
           // Both palms share a centre until release. Their paths continue
           // forward and apart as the trunk folds over the planted foot.
@@ -1063,6 +1103,7 @@ export function buildPlayers(
   return { step, get handBall() { return handBall; }, celebration: () => celebrating, boots, centres, detail, geometries, geometry, models, profiles, grips, outfits: outfield };
 }
 
+const ELBOW = new T.Vector3(1, 0, 0);
 const OFFICIAL: Outfit = {
   shirt: "#171b24",
   trim: "#d8e552",

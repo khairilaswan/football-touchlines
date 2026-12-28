@@ -27,134 +27,127 @@
   "loop": true,
   "length": 2.37
  },
- "fast": {
-  "at": 11392,
-  "frames": 32,
-  "fps": 43.6364,
-  "loop": true,
-  "length": 2.585
- },
- "quick": {
-  "at": 14240,
-  "frames": 32,
-  "fps": 50.5263,
-  "loop": true,
-  "length": 2.804
- },
- "sprint": {
-  "at": 17088,
-  "frames": 32,
-  "fps": 50.5263,
-  "loop": true,
-  "length": 3.4
- },
  "walk2": {
-  "at": 19936,
+  "at": 11392,
   "frames": 32,
   "fps": 30.0,
   "loop": true,
   "length": 1.585
  },
  "jog2": {
-  "at": 22784,
+  "at": 14240,
   "frames": 32,
   "fps": 43.6364,
   "loop": true,
   "length": 2.013
  },
  "run2": {
-  "at": 25632,
+  "at": 17088,
   "frames": 32,
   "fps": 43.6364,
   "loop": true,
   "length": 2.279
  },
- "fast2": {
-  "at": 28480,
-  "frames": 32,
-  "fps": 48.0,
-  "loop": true,
-  "length": 2.589
- },
- "sprint2": {
-  "at": 31328,
-  "frames": 32,
-  "fps": 48.0,
-  "loop": true,
-  "length": 3.3
- },
  "side": {
-  "at": 34176,
+  "at": 19936,
   "frames": 32,
   "fps": 51.8919,
   "loop": true,
   "length": 0.833
  },
  "shuffle": {
-  "at": 37024,
+  "at": 22784,
   "frames": 32,
   "fps": 83.4783,
   "loop": true,
   "length": 0.972
  },
  "skip": {
-  "at": 39872,
+  "at": 25632,
   "frames": 32,
   "fps": 91.4286,
   "loop": true,
   "length": 0.804
  },
+ "quick": {
+  "at": 28480,
+  "frames": 32,
+  "fps": 50.7937,
+  "loop": true,
+  "length": 3.15
+ },
+ "sprint": {
+  "at": 31328,
+  "frames": 32,
+  "fps": 63.2099,
+  "loop": true,
+  "length": 4.05
+ },
+ "quick2": {
+  "at": 34176,
+  "frames": 32,
+  "fps": 50.7937,
+  "loop": true,
+  "length": 3.15
+ },
+ "sprint2": {
+  "at": 37024,
+  "frames": 32,
+  "fps": 63.2099,
+  "loop": true,
+  "length": 4.05
+ },
  "back": {
-  "at": 42720,
+  "at": 39872,
   "frames": 32,
   "fps": 33.1034,
   "loop": true,
   "length": 1.442
  },
  "backjog": {
-  "at": 45568,
+  "at": 42720,
   "frames": 32,
   "fps": 43.6364,
   "loop": true,
   "length": 2.013
  },
  "stand": {
-  "at": 48416,
+  "at": 45568,
   "frames": 78,
   "fps": 8.0,
   "loop": true,
   "length": 0.0
  },
  "stand2": {
-  "at": 55358,
+  "at": 52510,
   "frames": 80,
   "fps": 8.0,
   "loop": true,
   "length": 0.0
  },
  "stand3": {
-  "at": 62478,
+  "at": 59630,
   "frames": 80,
   "fps": 8.0,
   "loop": true,
   "length": 0.0
  },
  "stand4": {
-  "at": 69598,
+  "at": 66750,
   "frames": 62,
   "fps": 8.0,
   "loop": true,
   "length": 0.0
  },
  "ready": {
-  "at": 75116,
+  "at": 72268,
   "frames": 66,
   "fps": 8.0,
   "loop": true,
   "length": 0.0
  },
  "plunge": {
-  "at": 80990,
+  "at": 78142,
   "frames": 175,
   "fps": 45.0,
   "loop": false,
@@ -166,7 +159,7 @@
   }
  },
  "headTwo": {
-  "at": 96565,
+  "at": 93717,
   "frames": 88,
   "fps": 45.0,
   "loop": false,
@@ -179,7 +172,7 @@
   }
  },
  "headRun": {
-  "at": 104397,
+  "at": 101549,
   "frames": 81,
   "fps": 45.0,
   "loop": false,
@@ -192,7 +185,7 @@
   }
  },
  "headStand": {
-  "at": 111606,
+  "at": 108758,
   "frames": 76,
   "fps": 45.0,
   "loop": false,
@@ -203,7 +196,7 @@
   }
  },
  "leap": {
-  "at": 118370,
+  "at": 115522,
   "frames": 88,
   "fps": 45.0,
   "loop": false,
@@ -216,7 +209,7 @@
   }
  },
  "slide": {
-  "at": 126202,
+  "at": 123354,
   "frames": 85,
   "fps": 45.0,
   "loop": false,
@@ -230,7 +223,7 @@
   }
  },
  "poke": {
-  "at": 133767,
+  "at": 130919,
   "frames": 48,
   "fps": 45.0,
   "loop": false,
@@ -242,7 +235,7 @@
   }
  },
  "block": {
-  "at": 138039,
+  "at": 135191,
   "frames": 46,
   "fps": 45.0,
   "loop": false,
@@ -254,7 +247,7 @@
   }
  },
  "trip": {
-  "at": 142133,
+  "at": 139285,
   "frames": 166,
   "fps": 45.0,
   "loop": false,
@@ -266,7 +259,7 @@
   }
  },
  "knock": {
-  "at": 156907,
+  "at": 154059,
   "frames": 196,
   "fps": 45.0,
   "loop": false,
@@ -278,7 +271,7 @@
   }
  },
  "tumble": {
-  "at": 174351,
+  "at": 171503,
   "frames": 118,
   "fps": 45.0,
   "loop": false,
@@ -290,7 +283,7 @@
   }
  },
  "dive0": {
-  "at": 184853,
+  "at": 182005,
   "frames": 181,
   "fps": 45.0,
   "loop": false,
@@ -309,7 +302,7 @@
   }
  },
  "dive1": {
-  "at": 200962,
+  "at": 198114,
   "frames": 190,
   "fps": 45.0,
   "loop": false,
@@ -328,7 +321,7 @@
   }
  },
  "dive2": {
-  "at": 217872,
+  "at": 215024,
   "frames": 194,
   "fps": 45.0,
   "loop": false,
@@ -347,7 +340,7 @@
   }
  },
  "claim": {
-  "at": 235138,
+  "at": 232290,
   "frames": 101,
   "fps": 45.0,
   "loop": false,
@@ -363,7 +356,7 @@
   }
  },
  "scoop": {
-  "at": 244127,
+  "at": 241279,
   "frames": 66,
   "fps": 45.0,
   "loop": false,
@@ -377,7 +370,7 @@
   }
  },
  "spread": {
-  "at": 250001,
+  "at": 247153,
   "frames": 59,
   "fps": 45.0,
   "loop": false,
@@ -391,7 +384,7 @@
   }
  },
  "guard": {
-  "at": 255252,
+  "at": 252404,
   "frames": 23,
   "fps": 45.0,
   "loop": false,
@@ -399,7 +392,7 @@
   "marks": {}
  },
  "chest": {
-  "at": 257299,
+  "at": 254451,
   "frames": 43,
   "fps": 45.0,
   "loop": false,
@@ -412,7 +405,7 @@
   }
  },
  "thigh": {
-  "at": 261126,
+  "at": 258278,
   "frames": 41,
   "fps": 45.0,
   "loop": false,
@@ -425,7 +418,7 @@
   }
  },
  "shot": {
-  "at": 264775,
+  "at": 261927,
   "frames": 46,
   "fps": 45.0,
   "loop": false,
@@ -439,7 +432,7 @@
   }
  },
  "pass": {
-  "at": 268869,
+  "at": 266021,
   "frames": 46,
   "fps": 45.0,
   "loop": false,
@@ -453,7 +446,7 @@
   }
  },
  "volley": {
-  "at": 272963,
+  "at": 270115,
   "frames": 48,
   "fps": 45.0,
   "loop": false,
@@ -467,7 +460,7 @@
   }
  },
  "cushion": {
-  "at": 277235,
+  "at": 274387,
   "frames": 42,
   "fps": 45.0,
   "loop": false,
@@ -477,6 +470,34 @@
    "x": -0.328,
    "y": 0.242,
    "z": 0.532
+  }
+ },
+ "place": {
+  "at": 278125,
+  "frames": 70,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.66,
+   "up": 1.42,
+   "x": 0.0,
+   "y": 0.106,
+   "z": 0.49
+  }
+ },
+ "place1": {
+  "at": 284355,
+  "frames": 70,
+  "fps": 45.0,
+  "loop": false,
+  "length": 0.0,
+  "marks": {
+   "hit": 0.66,
+   "up": 1.42,
+   "x": -0.168,
+   "y": 0.147,
+   "z": 0.457
   }
  }
 }

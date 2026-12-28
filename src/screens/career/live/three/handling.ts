@@ -65,7 +65,8 @@ export function throwBall(f: MatchFrame, p: Delivery, scale: number, hips: numbe
     (hips - 0.056 - 0.065 * p.load + 0.45 + sin(angle) * reach) * scale,
     p.anchor + cos(p.yaw) * forward);
   if (p.age <= 0) {
-    if (p.grip < 1) out.lerp(recorded.set(f.bm, f.bz + 0.119, f.bym), 1 - p.grip);
+    // Someone who already has it in hand brings it up from there.
+    if (p.grip < 1 && !f.taking?.hands) out.lerp(recorded.set(f.bm, f.bz + 0.119, f.bym), 1 - p.grip);
     return;
   }
   const release = moveFrame(p.move, f.fps);

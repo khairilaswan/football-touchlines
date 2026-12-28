@@ -9,7 +9,9 @@ import { playerSurface } from "./playerSurface";
 import { athleteSurface, type Outfit } from "./athleteSurface";
 import type { ShirtFronts } from "./brand";
 import type { AthleteArt } from "./athleteModel";
+import { helperSpots } from "../deadBall";
 import { reachHand, shrug } from "./ik";
+import { ease } from "./motion";
 import { benchPose, holdBoard } from "./touchlinePose";
 import { followPath } from "./procession";
 import { Blocks } from "./surfaces";
@@ -629,27 +631,62 @@ export function touchline(
   });
 
   // Near-side ball attendants positioned along the touchline apron on pitchside folding stools
+  const nearby: ReturnType<typeof person>[] = [];
   for (const bb of ballBoyPositions(L, W)) {
     const { x: bx, z: bz } = bb;
-    const nearBallBoy = person("#15949c", trim);
+    nearby.push(person("#15949c", trim));
     const stool = createBallBoyStool(bx, bz + 0.04, colours[0] ?? "#15949c");
     scene.add(stool);
     const spareBall = new T.Mesh(new T.SphereGeometry(0.112, 12, 8), new T.MeshLambertMaterial({ color: 0xfafaf2 }));
     spareBall.position.set(bx + 0.38, 0.112, bz - 0.25);
     scene.add(spareBall);
     npcs.ballBoys.push({ x: bx, y: 1.25, z: bz });
-    updates.push((f, _, t) => nearBallBoy.pose(bx, bz, PI, t, 1, 0, Math.atan2(bx - f.bm, bz - f.bym)));
   }
+  // The rest stand round the pitch with a ball in hand, and throw it to whoever takes the restart.
+  const round = new T.SphereGeometry(0.119, 14, 10),
+    white = new T.MeshLambertMaterial({ color: 0xfafaf2 });
+  const palm = new T.Vector3();
+  helperSpots(L, W).forEach(({ x, z, seated }, index) => {
+    if (seated ? index >= npcs.ballBoys.length : !budget.detail) return;
+    const helper = seated ? nearby[index] : person("#15949c", trim);
+    const held = new T.Mesh(round, white);
+    held.castShadow = budget.detail >= 2;
+    scene.add(held);
+    const home = seated ? PI : Math.atan2(L / 2 - x, W / 2 - z);
+    updates.push((f, _, t) => {
+      const mine = f.helping?.index === index ? f.helping : undefined;
+      const age = mine?.age ?? -9;
+      const bearing = Math.atan2(f.bm - x, f.bym - z);
+      // Turned to them from just before the throw until just after it.
+      const aim = mine?.to ? Math.atan2(mine.to.x - x, mine.to.z - z) : home;
+      const turned = mine ? ease((age + 1.3) / 0.5) * (1 - ease((age - 1.2) / 0.8)) : 0;
+      const yaw = home + Math.atan2(sin(aim - home), Math.cos(aim - home)) * turned * (seated ? 0.35 : 1);
+      const look = Math.atan2(sin(bearing - yaw), Math.cos(bearing - yaw));
+      const stoop = mine?.rolled ? ease((age + 0.6) / 0.45) * (1 - ease((age - 0.15) / 0.6)) : 0;
+      helper.pose(x, z, yaw, t, Number(seated), 0, look, 0.5);
+      const b = helper.mesh.skeleton.bones;
+      b[1].rotation.x += 0.72 * stoop;
+      const load = ease((age + 0.5) / 0.32) * (1 - ease((age + 0.18) / 0.18)),
+        go = ease((age + 0.18) / 0.18);
+      const ahead = (seated ? 0.36 : 0.31) - 0.07 * load + 0.14 * go,
+        up = (seated ? 0.86 : 1.0) - 0.24 * load + 0.1 * go - 0.6 * stoop;
+      const dir = yaw + (seated ? turned * 0.65 * Math.atan2(sin(aim - home), Math.cos(aim - home)) : 0);
+      held.position.set(x + sin(dir) * ahead, up, z + Math.cos(dir) * ahead);
+      held.visible = !(age >= 0 && mine);
+      const away = age >= 0 ? 1 - ease((age - 0.12) / 0.5) : 1;
+      if (away <= 0) return;
+      for (const side of [-1, 1]) {
+        const at = side === 1 ? 12 : 6;
+        palm.set(held.position.x + side * Math.cos(dir) * 0.115, up, held.position.z - side * sin(dir) * 0.115);
+        reachHand(b[at], b[at + 1], b[at + 2], palm, side, away);
+      }
+    });
+  });
   if (budget.detail) {
     const gear = new Blocks();
     for (const x of [L * 0.16, L * 0.84]) {
       const marshal = person("#e6fa31", trim);
       updates.push((_, __, t) => marshal.pose(x, -6.6, PI, t, 0, 0, 0.42 * sin(0.65 * t + x)));
-      const attendant = person("#15949c", trim);
-      const spare = new T.Mesh(new T.SphereGeometry(0.112, 12, 8), new T.MeshLambertMaterial({ color: 0xfafaf2 }));
-      spare.position.set(x + 0.38, 0.112, -3.42);
-      scene.add(spare);
-      updates.push((f, _, t) => attendant.pose(x, -3.6, 0, t, 0, 0, Math.atan2(f.bm - x, f.bym + 3.6)));
     }
     for (const x of [-3.65, L + 3.65]) {
       for (const z of [W * 0.24, W * 0.76]) {

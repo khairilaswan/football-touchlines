@@ -32,7 +32,13 @@ export function possessionAt(data: ArrayLike<number>, stride: number, f: number,
 // Keep the integer frame for state lookups. Poses and sound follow the
 // fractional instant of contact within that decision interval.
 export function moveFrame(move: MatchMove, fps = 10) {
-  return Math.max(0, move.frame - ((move.early_ms ?? 0) * fps) / 1000);
+  return Math.max(0, move.frame - ((move.early_ms ?? early.get(move) ?? 0) * fps) / 1000);
+}
+const early = new WeakMap<MatchMove, number>();
+/** A touch at the very start of its interval is recorded without its own
+ * time, and would be shown a tenth of a second after the ball had left. */
+export function atStart(move: MatchMove, fps: number) {
+  early.set(move, 990 / fps);
 }
 
 /** The interval is open on the left so a paused clock never repeats contact. */

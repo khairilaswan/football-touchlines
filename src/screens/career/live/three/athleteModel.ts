@@ -62,6 +62,52 @@ export interface AthleteArt {
 }
 
 /** Build the shared attributes and the per-level index lists from the asset. */
+/** The top of the shoulder belongs to the shoulder blade, not to the arm. Skinned
+ * to the arm it folds in under the joint as the arm goes up, and leaves a
+ * notch between the neck and the sleeve. */
+export function capShoulders(meta: Pick<AthleteMeta, "count" | "config">, attributes: Record<string, T.BufferAttribute>) {
+  const joint = (k: number): number[] => {
+    const [parent, x, y, z] = meta.config[k];
+    const up = parent < 0 ? [0, 0, 0] : joint(parent);
+    return [x + up[0], y + up[1], z + up[2]];
+  };
+  const p = attributes.position.array as Float32Array,
+    bones = attributes.skinIndex.array as Uint8Array,
+    weights = attributes.skinWeight.array as Uint8Array;
+  for (const [arm, blade] of [[6, 18], [12, 19]]) {
+    const [jx, jy, jz] = joint(arm);
+    for (let i = 0; i < meta.count; i++) {
+      const x = (p[i * 3] - jx) * Math.sign(jx),
+        y = p[i * 3 + 1] - jy,
+        z = p[i * 3 + 2] - jz;
+      const far = Math.hypot(x, y, z);
+      if (far > 0.17 || far < 1e-4) continue;
+      let from = -1,
+        to = -1,
+        least = -1;
+      for (let k = i * 4; k < i * 4 + 4; k++) {
+        if (bones[k] === arm) from = k;
+        else if (bones[k] === blade) to = k;
+        else if (least < 0 || weights[k] < weights[least]) least = k;
+      }
+      if (from < 0 || !weights[from]) continue;
+      // From nothing at the side of the arm to most of it straight above the joint.
+      const share = 0.94 * T.MathUtils.smoothstep(y / far, -0.15, 0.85) * (1 - T.MathUtils.smoothstep(far, 0.13, 0.17));
+      let moved = Math.round(weights[from] * share);
+      if (!moved) continue;
+      if (to < 0) {
+        to = least;
+        moved += weights[to];
+        weights[from] += weights[to];
+        bones[to] = blade;
+        weights[to] = 0;
+      }
+      weights[from] -= moved;
+      weights[to] += moved;
+    }
+  }
+}
+
 export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
   const n = meta.count;
   const attributes: Record<string, T.BufferAttribute> = {
@@ -81,6 +127,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     attribute.name = name;
     return attribute;
   });
+  capShoulders(meta, attributes);
   const part = attributes.part.array as Uint8Array;
   // Per level: the indices of everything but hair, and of each hair style.
   const levels = meta.levels.map(({ offset, count, worn }) => {

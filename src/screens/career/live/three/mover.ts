@@ -13,8 +13,8 @@ const wrap = (a: number) => Math.atan2(sin(a), cos(a));
 
 /** Cycles from slow to fast, with the pace in metres a second that each was recorded at. */
 const AHEAD = [
-  [["stroll", 1.04], ["walk", 1.49], ["jog", 2.45], ["run", 3.23], ["quick", 4.5], ["sprint", 6.8]],
-  [["stroll", 1.04], ["walk2", 1.49], ["jog2", 2.5], ["run2", 3.2], ["fast2", 4.3], ["sprint2", 6.8]],
+  [["stroll", 1.04], ["walk", 1.49], ["jog", 2.45], ["run", 3.23], ["quick", 5], ["sprint", 8]],
+  [["stroll", 1.04], ["walk2", 1.49], ["jog2", 2.5], ["run2", 3.2], ["quick2", 5], ["sprint2", 8]],
 ] as const;
 const BACK = [["back", 1.3], ["backjog", 2.6]] as const;
 const SIDE = [["side", 1.25], ["skip", 2.4]] as const;
@@ -66,6 +66,8 @@ export interface Stride {
   acts: Act[];
   /** The ball at the left and the right boot. */
   reaches?: Reach[];
+  /** The middle of the ball, for the boots to keep out of it between touches. */
+  ball?: T.Vector3;
   time: number;
   dt: number;
   reset: boolean;
@@ -122,10 +124,18 @@ export class Mover {
     this.flip = !!((seed >>> 3) & 1);
   }
 
-  /** Metres one cycle would naturally cover at this pace, given how the last frame moved. */
-  strideLength(speed: number, ahead: number) {
+  /** Metres one cycle would naturally cover at this pace, given how the last frame moved.
+   * `short`: how much a cut or a check shortens a step forward. */
+  strideLength(speed: number, short = 1) {
     const [a, s, b] = this.weights;
-    return a * ahead + s * (0.66 + 0.125 * speed) + b * (0.72 + 0.34 * speed);
+    const ladder = AHEAD[this.set];
+    let k = 0;
+    while (k < ladder.length - 2 && speed > ladder[k + 1][1]) k++;
+    const metres = (j: number) => this.motion[ladder[j][0]].length;
+    const u = Math.max(0, (speed - ladder[k][1]) / (ladder[k + 1][1] - ladder[k][1]));
+    // Beyond the fastest recording, both the reach and the rhythm grow a little.
+    const ahead = metres(k) + (metres(k + 1) - metres(k)) * Math.min(1, u) * (1 + 0.5 * Math.max(0, u - 1));
+    return a * ahead * short + s * (0.66 + 0.125 * speed) + b * (0.72 + 0.34 * speed);
   }
 
   /** Work out this moment's body and where its boots go. */
@@ -201,8 +211,13 @@ export class Mover {
     const stoop = 0.09 * s.tired;
     pose.bend(TRUNK[0], 0.6 * stoop, 0.4 * twist + 0.3 * s.watch);
     pose.bend(TRUNK[1], 0.6 * stoop, 0.45 * twist + 0.55 * s.watch);
-    pose.bend(TRUNK[2], -0.5 * stoop, 0.38 * s.gaze);
-    pose.bend(TRUNK[3], -0.4 * stoop - s.nod, 0.55 * s.gaze);
+    // The people in the recordings watched the floor ahead of them. Players keep
+    // their eyes on the game: the head comes up to wherever they look.
+    q.fromArray(pose.turns);
+    for (const j of TRUNK) q.multiply(joined.fromArray(pose.turns, j * 4));
+    const lifted = 0.75 * clamp(s.nod - Math.asin(clamp(joint.set(0, 0, 1).applyQuaternion(q).y, -1, 1)), -0.5, 0.9);
+    pose.bend(TRUNK[2], -0.5 * stoop - 0.4 * lifted, 0.38 * s.gaze);
+    pose.bend(TRUNK[3], -0.4 * stoop - 0.6 * lifted, 0.55 * s.gaze);
 
     // A whole-body action takes over from the stride and hands back to it.
     let free = 1,
@@ -248,20 +263,25 @@ export class Mover {
 
     const ux = speed > 0.05 ? s.vx / Math.hypot(s.vx, s.vz || 1e-9) : 0,
       uz = speed > 0.05 ? s.vz / Math.hypot(s.vx || 1e-9, s.vz) : 0;
-    const warp = clamp(s.length / length, 0.25, 1.55) - 1;
+    // A stretched stride turns into a lunge, so a longer one is mostly time in the air.
+    const warp = clamp(s.length / length, 0.25, 1.1) - 1;
     for (const side of [1, -1]) {
       const boot = this.boot(side);
       footOf(pose, side, this.leg, foot);
       boot.want.copy(foot.ankle).multiplyScalar(this.scale).applyAxisAngle(UP, h);
       boot.ball.copy(foot.toe).multiplyScalar(this.scale).applyAxisAngle(UP, h);
       const raise = Math.max(0, lift);
+      // A leg in the air goes with the lean of the body; one on the grass stays under it.
+      const airy = 0.85 * ease((boot.want.y - 0.13 * this.scale) / (0.26 * this.scale));
+      const leanX = tiltX * up * airy,
+        leanZ = tiltZ * up * airy;
       boot.want.y += raise;
       boot.ball.y += raise;
       // Longer or shorter strides than the recording's, along the travel.
       const along = (boot.want.x * ux + boot.want.z * uz) * warp * (1 - still) * free;
       for (const p of [boot.want, boot.ball]) {
-        p.x += s.x + ux * along;
-        p.z += s.z + uz * along;
+        p.x += s.x + leanX + ux * along;
+        p.z += s.z + leanZ + uz * along;
       }
       boot.turn.setFromAxisAngle(UP, h).multiply(foot.turn);
       boot.flex.fromArray(pose.turns, (side === 1 ? LEFT : RIGHT)[3] * 4);
@@ -289,6 +309,7 @@ export class Mover {
         boot.want.add(foot.toe);
         boot.ball.add(foot.toe);
       }
+      if (s.ball && touch < 1) boot.avoid(s.ball, side, h, this.scale, 1 - touch);
       boot.settle(pose.feet[side === 1 ? 0 : 1] > 0.5 && touch < 0.25, h, this.scale, dt, reset, still * free * Number(this.boot(-side).planted));
     }
     // Sink a little when a planted boot would otherwise be out of reach.
@@ -344,6 +365,7 @@ const UP = new T.Vector3(0, 1, 0);
 const RIGHT = [13, 14, 15, 19],
   LEFT = [16, 17, 18, 20];
 const q = new T.Quaternion(),
+  joined = new T.Quaternion(),
   axis = new T.Vector3(),
   joint = new T.Vector3(),
   foot = newFoot(),
@@ -376,6 +398,35 @@ class Boot {
 
   get planted() {
     return this.down;
+  }
+
+  /** Pass beside the ball rather than through it. */
+  avoid(at: T.Vector3, side: number, heading: number, scale: number, weight: number) {
+    const { want } = this;
+    const up = want.y - 0.045 * scale - at.y;
+    const room = 0.168 ** 2 - up * up;
+    if (room <= 0) return;
+    joint.set(0, 0, 1).applyQuaternion(this.turn);
+    const flat = Math.hypot(joint.x, joint.z) || 1;
+    const ux = joint.x / flat,
+      uz = joint.z / flat;
+    const dx = want.x - at.x,
+      dz = want.z - at.z;
+    // The nearest part of the boot, between the heel and the toecap.
+    const along = clamp(-(dx * ux + dz * uz), -0.04 * scale, 0.16 * scale * flat);
+    const nx = dx + ux * along,
+      nz = dz + uz * along;
+    const near = Math.hypot(nx, nz);
+    const push = Math.sqrt(room) - near;
+    if (push <= 0) return;
+    // Mostly sideways, to the boot's own side of the ball.
+    const ox = side * cos(heading) * 0.08 + nx,
+      oz = -side * sin(heading) * 0.08 + nz;
+    const out = Math.hypot(ox, oz) || 1;
+    for (const p of [want, this.ball]) {
+      p.x += (ox / out) * push * weight;
+      p.z += (oz / out) * push * weight;
+    }
   }
 
   /** `rest`: the player has come to a stop, so tidy up a boot left behind. */

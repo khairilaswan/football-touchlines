@@ -27,8 +27,9 @@ Set `MOTION_LIBRARY` to use a copy from somewhere else.
   database was created with funding from NSF EIA-0196217."
 - The download is Google DeepMind's cleaned-up export of that library,
   named in the Apache-2.0 `dm-control` package.
-- Everything else (slide, toe poke, block, dives, scoop, spread, kicks,
-  chest, thigh and boot control, the diving header's flight) is ours.
+- Everything else (the legs of a fast run, slide, toe poke, block, dives,
+  scoop, spread, kicks, chest, thigh and boot control, the diving header's
+  flight, putting the ball down) is ours.
 
 `maps/motion/` holds only our own bake for our own rig. No recording of a
 known player, and no data from another game, is in it.
@@ -38,11 +39,15 @@ known player, and no data from another game, is in it.
 - `fit.py` reads a recording and turns its skeleton into the match rig's 21
   moving joints.
 - `gaits.py` finds one clean step in each recording, joins it to its mirror
-  image, and closes the cycle. Sprints carry the change from a run to a
-  fast run further on, with higher knees.
+  image, and closes the cycle.
+- `runs.py` builds the two fast runs and the two sprints. The library's quick
+  takes are of people who run crouched, so the trunk comes from a recorded run
+  and the legs and arms are worked out: the boot lands just ahead of the hips,
+  the hips stay high, and the leg behind folds up and comes through.
 - `keys.py` builds whole poses from directions ("the shin points here") and
   weaves them with recorded moments. Ankles stay within what an ankle can do.
-- `headers.py`, `tackles.py`, `keepers.py` and `kicks.py` hold the moves.
+- `headers.py`, `tackles.py`, `keepers.py`, `kicks.py` and `setpieces.py`
+  (putting the ball down with both hands, or with one) hold the moves.
   Each names its contact: when it happens, and where the ball is.
 - `make.py` packs them.
 

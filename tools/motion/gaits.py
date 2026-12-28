@@ -153,60 +153,11 @@ def rebuild(c, lo):
     return out
 
 
-def beyond(a, b, w):
-    """Carry the change from one pace to the next further on."""
-    out = b.copy()
-    for k in range(len(BONES)):
-        p, q_ = R.from_quat(a.rot[:, k]), R.from_quat(b.rot[:, k])
-        out.rot[:, k] = (q_ * R.from_rotvec((p.inv() * q_).as_rotvec() * w)).as_quat()
-    # World rotations do not add up along a chain, so extrapolate the joints instead.
-    la, lb = a.local(), b.local()
-    lo = np.zeros_like(la)
-    for k in range(len(BONES)):
-        p, q_ = R.from_quat(la[:, k]), R.from_quat(lb[:, k])
-        lo[:, k] = (q_ * R.from_rotvec((p.inv() * q_).as_rotvec() * w)).as_quat()
-    world = {}
-    for k, bn in enumerate(BONES):
-        r = R.from_quat(lo[:, k])
-        world[bn] = r if bn == 0 else world[PARENT[bn]] * r
-        out.rot[:, k] = world[bn].as_quat()
-    out.pos = b.pos + (b.pos - a.pos) * w
-    return out
-
-
 def reverse(c, info):
     r = Take(c.rot[::-1].copy(), c.pos[::-1].copy(), c.fps)
     r.rot = np.roll(r.rot, 1, 0)
     r.pos = np.roll(r.pos, 1, 0)
     return r, dict(info, name=info["name"] + " reversed")
-
-
-def knees(c, drive=0.3, fold=0.25, arm=0.25, upright=0.12):
-    """What a sprint adds to a fast run: higher knees, heels to the seat, harder arms, a straighter back."""
-    p = np.arange(N) / N
-    out = c.copy()
-    lo = c.local()
-    bump = lambda c0, w: np.clip(1 - np.abs((p - c0 + 0.5) % 1 - 0.5) / w, 0, 1)
-    sm = lambda x: x * x * (3 - 2 * x)
-
-    def add(b, x):
-        k = BONES.index(b)
-        lo[:, k] = (R.from_quat(lo[:, k]) * R.from_rotvec(np.outer(x, [1, 0, 0]))).as_quat()
-
-    for hip, shin, sh, off in ((9, 10, 6, 0), (3, 4, 12, 0.5)):
-        b = lambda c0, w: sm(bump((c0 + off) % 1, w))
-        add(hip, -drive * b(0.80, 0.26))
-        add(shin, fold * b(0.55, 0.22) + drive * 0.55 * b(0.78, 0.2))
-        add(sh, arm * (b(0.0, 0.3) - 0.9 * b(0.5, 0.3)))
-    add(1, -upright * np.ones(N))
-    add(17, upright * 0.4 * np.ones(N))
-    add(2, upright * 0.4 * np.ones(N))
-    w = {}
-    for k, bn in enumerate(BONES):
-        r = R.from_quat(lo[:, k])
-        w[bn] = r if bn == 0 else w[PARENT[bn]] * r
-        out.rot[:, k] = w[bn].as_quat()
-    return out
 
 
 def add(c, turns):
@@ -292,16 +243,10 @@ def gaits():
     put("jog", half("016_35"))
     put("run", half("009_01"))
     put("fast", half("016_45"))
-    put("quick", half("127_08"))
-    s = beyond(G["run"][0], G["quick"][0], 0.42)
-    G["sprint"] = (ground(s), dict(name="127_08 beyond 009_01", speed=6.6, dist=3.4, dur=0.515))
     put("stroll2", half("008_01"))
     put("walk2", half("007_11"))
     put("jog2", half("035_17"))
     put("run2", half("035_24"))
-    put("fast2", half("127_06"))
-    s = beyond(G["run2"][0], G["fast2"][0], 0.5)
-    G["sprint2"] = (ground(s), dict(name="127_06 beyond 035_24", speed=6.4, dist=3.3, dur=0.515))
     put("side", loop("006_09", 0, 80, 117))
     put("shuffle", loop("078_29", 0, 46, 69, True))
     put("skip", loop("143_07", 0.6, 60, 81, True))
@@ -309,23 +254,25 @@ def gaits():
 
 
 def pack():
+    from runs import SPRINT, SPRINT2, STRIDE, STRIDE2, runner
+
     G = gaits()
     clips = {}
-    for k in ("sprint", "sprint2"):
-        G[k] = (ground(knees(G[k][0])), G[k][1])
+    for k, donor, form in (("quick", "run", STRIDE), ("sprint", "run", SPRINT), ("quick2", "run2", STRIDE2), ("sprint2", "run2", SPRINT2)):
+        G[k] = runner(G[donor][0], dict(form, donor=G[donor][1]["name"]))
     G["back"] = reverse(*G["walk"])
     G["backjog"] = reverse(*G["jog2"])
     for k, (c, i) in G.items():
         i = dict(i)
         i["go"] = -1 if k.startswith("back") else 1
         i["lateral"] = k in ("side", "shuffle", "skip")
-        on = onfoot(c, i)
+        on = i["contact"] if "contact" in i else onfoot(c, i)
         if i["lateral"] or k.startswith("back"):
             # Every cycle starts as the left boot lands.
             j = next(j for j in range(N) if on[j, 0] and not on[j - 1, 0])
             c = Take(np.roll(c.rot, -j, 0), np.roll(c.pos, -j, 0), c.fps)
             on = np.roll(on, -j, 0)
-        if k != "stroll2":
+        if k not in ("stroll2", "fast"):
             clips[k] = dict(take=c, contact=on, loop=1, length=i["dist"], source=i["name"])
     for k, (n, a, b) in dict(
         stand=("077_02", 0.1, 5),
