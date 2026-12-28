@@ -81,6 +81,8 @@ type Chants = {
   away: { value: T.Color };
   /** Seconds since the last goal still on show, and the scoring side. */
   goal: { value: T.Vector2 };
+  /** How warmly both ends greet the teams as they come out, 0 to 1. */
+  welcome: { value: number };
 };
 function supporters(chant: Chants) {
   const mat = new T.MeshLambertMaterial();
@@ -303,8 +305,10 @@ export function hybridCrowd(
     home: { value: new T.Color(home) },
     away: { value: new T.Color(away) },
     goal: { value: new T.Vector2(1e4, -1) },
+    welcome: { value: 0 },
   };
-  function feel(time: number, team: number, age: number, pulse?: Pulse) {
+  function feel(time: number, team: number, age: number, pulse?: Pulse, welcome = 0) {
+    chant.welcome.value = welcome;
     chant.clock.value = time;
     chant.cheer.value = pulse?.reaction ?? team;
     chant.departures.value.set(pulse?.departures[0] ?? 0, pulse?.departures[1] ?? 0);
@@ -335,8 +339,8 @@ export function hybridCrowd(
     });
     const view = new T.Matrix4(),
       sight = new T.Frustum();
-    return (time: number, team: number, age: number, camera: T.PerspectiveCamera, _height: number, pulse?: Pulse) => {
-      feel(time, team, age, pulse);
+    return (time: number, team: number, age: number, camera: T.PerspectiveCamera, _height: number, pulse?: Pulse, welcome = 0) => {
+      feel(time, team, age, pulse, welcome);
       sight.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       // The count of front-row fans in view, for the metrics overlay.
       return rows.reduce((sum, mesh) => sum + (sight.intersectsSphere(mesh.boundingSphere!) ? mesh.count : 0), 0);
@@ -360,8 +364,8 @@ export function hybridCrowd(
   });
   const matrix = new T.Matrix4(),
     frustum = new T.Frustum();
-  return (time: number, team: number, age: number, camera: T.PerspectiveCamera, height: number, pulse?: Pulse) => {
-    feel(time, team, age, pulse);
+  return (time: number, team: number, age: number, camera: T.PerspectiveCamera, height: number, pulse?: Pulse, welcome = 0) => {
+    feel(time, team, age, pulse, welcome);
     frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const focal = 0.5 * height * camera.projectionMatrix.elements[5];
     for (const zone of zones) {

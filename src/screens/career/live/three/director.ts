@@ -1,15 +1,17 @@
 import * as T from "three";
-import { followPath } from "./procession";
 import type { Identity } from "./identity";
 import type { MatchActors, MatchFrame } from "../matchFrame";
 import type { ViewOptions } from "./overlays";
 import type { Pulse } from "./atmosphere";
 import type { Party } from "./celebrations";
 import { coachPosition } from "./touchline";
+import { ARCH, FRONT } from "./tunnel";
+import { PHOTO } from "./teamPhoto";
+import { WALKOUT_LINEUP_CUT, WALKOUT_LINEUP_END, WALKOUT_PROCESSION_CUT, WALKOUT_PROCESSION_END } from "../walkoutBeats";
 import { selectDynamicLiveAngle, type Angle, type CameraMode, type DynamicDirectorState } from "./cameras";
 
 export type { Angle, CameraMode };
-export const introDuration = 10;
+export const introDuration = WALKOUT_LINEUP_END;
 export function selectAngle(
   mode: CameraMode,
   f: Pick<MatchFrame, "bm" | "L" | "viewFrame" | "fps"> & Partial<Pick<MatchFrame, "bym" | "bz" | "W">>,
@@ -22,8 +24,8 @@ export function selectAngle(
 ): Angle {
   if (opts.introMode === "stadium_pan") return "stadium_pan";
   if (opts.introMode === "walkout" && opts.intro != null) {
-    if (opts.intro < 4) return "procession";
-    if (opts.intro < 7.4) return "photo";
+    if (opts.intro < WALKOUT_PROCESSION_END) return "procession";
+    if (opts.intro < WALKOUT_LINEUP_END) return "photo";
     return "huddle";
   }
   if (mode !== "director") return mode;
@@ -36,7 +38,7 @@ export function selectAngle(
     if (duration >= 4 && fraction < 0.69) return "touchline";
     return Math.min(f.bm, f.L - f.bm) < 28 ? "goalLine" : "broadcast";
   }
-  if (opts.intro != null && opts.intro < introDuration) return opts.intro < 4 ? "procession" : "photo";
+  if (opts.intro != null && opts.intro < introDuration) return opts.intro < WALKOUT_PROCESSION_END ? "procession" : "photo";
   // Only leave play while the ball is still inside the net. Older
   // recordings may reset to the centre spot without a kickoff event.
   if (pulse.goal && (f.bm <= 0 || f.bm >= f.L)) {
@@ -85,38 +87,6 @@ export function lead(f: Pick<MatchFrame, "fps" | "f0" | "viewFrame" | "bm" | "by
   return { x: dx * weight, z: dz * weight, speed };
 }
 
-// The first subsequent match frame resets the pose solver and officials.
-export function lineUp(models: T.SkinnedMesh[], profiles: Identity[], L: number, W: number, t: number) {
-  models.forEach((mesh, i) => {
-    mesh.visible = i < 22 && !!profiles[i];
-    if (!mesh.visible) return;
-    const bones = mesh.skeleton.bones;
-    const [root, spine, head] = bones;
-    const n = i % 11,
-      side = i < 11 ? -1 : 1;
-    if (t < 4) {
-      const distance = t * 1.52;
-      followPath(mesh, profiles[i], L / 2 + side * 0.96, W + 1.86 - distance + 0.66 * n, Math.PI, distance, 1.52, false);
-      return;
-    }
-    const front = n > 5;
-    const x = side * 4.85 + (front ? n - 8 : n - 2.5) * 0.72;
-    for (const bone of bones) if (bone !== bones[15]) bone.rotation.set(0, 0, 0);
-    root.position.set(L / 2 + x, (profiles[i].hips - 0.24 * Number(front)) * root.scale.y, W - 6 + (front ? 0.9 : 0));
-    spine.rotation.set(front ? 0.38 : 0.045, 0, 0);
-    head.rotation.set(front ? -0.39 : -0.04, 0.07 * Math.sin(t * 2 + i), 0);
-    for (const j of [3, 9]) {
-      const d = j === 3 ? -1 : 1;
-      bones[j].rotation.set(front ? -1.01 : 0, 0, 0.09 * d);
-      bones[j + 1].rotation.x = front ? 1.4 : 0;
-      bones[j + 2].rotation.x = front ? -0.39 : 0;
-      bones[j + 3].rotation.set(front ? -0.49 : 0, 0, d * 0.116);
-      bones[j + 4].rotation.x = -0.22;
-    }
-    mesh.boundingSphere!.center.copy(root.position);
-  });
-}
-
 /** Pre-match team huddles in each side's own half before kick-off. */
 export function huddlePose(models: T.SkinnedMesh[], profiles: Identity[], L: number, W: number, t: number) {
   models.forEach((mesh, i) => {
@@ -162,6 +132,7 @@ export function specialShot(
   models: T.SkinnedMesh[],
   stadiumCameras?: import("./stadiumModel").StadiumCamerasMeta,
   celebrating?: Pick<Party, "scorer" | "view" | "since">,
+  arch = FRONT + ARCH,
 ) {
   const { L, W } = f;
   const time = f.viewFrame / f.fps;
@@ -189,18 +160,29 @@ export function specialShot(
       span = 36;
     }
   } else if (angle === "procession") {
-    const t = opts.intro ?? 0;
-    camera.position.set(L / 2 - 2.9 + 0.4 * t, 1.45, W - 5.8 - t * 0.66);
-    aim.set(L / 2, 1.04, W + 2.45 - t * 1.52);
-    span = 6.15;
+    const t = opts.intro ?? 0,
+      mouth = W + arch;
+    if (t < WALKOUT_PROCESSION_CUT) {
+      // Low in front of the arch, backing away as the officials and captains come.
+      camera.position.set(L / 2 - 3.1 + 0.12 * t, 1.42, mouth - 6.6 - 0.62 * t);
+      aim.set(L / 2 + 0.15, 1.72 - 0.05 * t, mouth - 0.5 - 0.42 * t);
+      span = 6.7;
+    } else {
+      // Beside the way out, close to the players who follow, with the crowd above them.
+      const u = t - WALKOUT_PROCESSION_CUT;
+      camera.position.set(L / 2 + 2.75 - 0.05 * u, 1.55, mouth - 5.4 - 0.16 * u);
+      aim.set(L / 2 - 0.1 + 0.03 * u, 1.62, mouth + 0.4);
+      span = 5.6;
+    }
   } else if (angle === "photo") {
-    const t = (opts.intro ?? 4) - 4;
-    const x = L / 2 + (t < 1.7 ? -4.85 : 4.85);
-    camera.position.set(x, 1.45, W + 1.2);
-    aim.set(x, 0.8, W - 5.6);
-    span = 5.83 - 0.09 * (t % 3);
+    const t = (opts.intro ?? WALKOUT_PROCESSION_END) - WALKOUT_PROCESSION_END,
+      cut = WALKOUT_LINEUP_CUT - WALKOUT_PROCESSION_END;
+    const x = L / 2 + (t < cut ? -PHOTO.apart : PHOTO.apart);
+    camera.position.set(x, 1.32, W + 0.6);
+    aim.set(x, 0.93, W - PHOTO.back + 0.4);
+    span = 4.75 - 0.1 * (t % cut);
   } else if (angle === "huddle") {
-    const t = Math.max(0, (opts.intro ?? 7.4) - 7.4);
+    const t = Math.max(0, (opts.intro ?? WALKOUT_LINEUP_END) - WALKOUT_LINEUP_END);
     const orbit = Math.min(1, t / 3.2);
     camera.position.set(L * 0.25 + orbit * L * 0.14, 7.2, W * 0.84 - orbit * 4);
     aim.set(L * 0.46, 1.0, W * 0.5);

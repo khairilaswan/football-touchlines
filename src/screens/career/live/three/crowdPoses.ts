@@ -45,6 +45,7 @@ export function unlike(fan: number, neighbour: number, noise: () => number) {
 // Both kinds of seat card and the 3D fans share timing, reaction seeds and exit thresholds.
 export const sectionMotion = `
  uniform vec2 departures;
+ uniform float welcome;
  vec3 response(float team,float seed){
    float section=dot(instanceMatrix[3].xz,vec2(.13,.07));
    float chant=smoothstep(.66,1.,sin(clock*.37-section+team*3.14));
@@ -54,6 +55,8 @@ export const sectionMotion = `
    float lift=chant*(.16+.13*wave)+intensity*support;
    float slump=intensity*(1.-support);
    float gone=step(fract(seed*83.23)+.0001,mix(departures.x,departures.y,team));
+   // Both ends greet the teams: most clap and sing, the keenest are on their feet.
+   lift=max(lift,welcome*(.1+.8*fract(seed*29.7)));
    return vec3(min(1.,lift),slump,gone);
  }
 `;

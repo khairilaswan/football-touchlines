@@ -3,6 +3,7 @@ import type { MatchFrame } from "../matchFrame";
 import type { ViewOptions } from "./overlays";
 import type { Pulse } from "./atmosphere";
 import type { Angle } from "./director";
+import { WALKOUT_LINEUP_CUT } from "../walkoutBeats";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 export function tvClock(f: Pick<MatchFrame, "periods" | "fps" | "viewFrame">) {
@@ -106,7 +107,7 @@ export function drawBroadcast(
     eyebrow = "",
     bar = accent;
   if (intro || (!clip && f.viewFrame / f.fps < 4)) {
-    const side = angle === "photo" ? Number((opts.intro ?? 0) >= 7) : -1;
+    const side = angle === "photo" ? Number((opts.intro ?? 0) >= WALKOUT_LINEUP_CUT) : -1;
     eyebrow = venue.toUpperCase();
     title = side < 0 ? teams.map((t) => t.name).join("    v    ") : teams[side].name;
     sub = side < 0 ? "MATCHDAY" : `STARTING XI     /     ${teams[side].formation}`;

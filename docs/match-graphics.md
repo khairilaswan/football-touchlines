@@ -45,7 +45,7 @@ half-float colour and up to four hardware samples when supported.
 ## Watching the match
 
 Choose **3D · TV director** beside the playback speed. In a live match the
-director opens with a ten-second walkout and team photos before kick-off.
+director opens with a sixteen-second walk-out and team photos before kick-off.
 **Kick off** skips the remaining sequence. The intro only poses the render
 skeletons. It never advances the match clock. The operating system's reduced
 motion setting skips it automatically.
@@ -124,6 +124,30 @@ setting a minimum GPU or system memory requirement.
   deck starts behind the lower one where the stadium plot has room, and hangs
   over its back rows where it does not. Its parapet carries the name of the
   stand. A low open terrace, except the main stand, backs onto a grass bank.
+- `tunnel.ts` opens the middle of the main stand for the teams. `tunnelMouth`
+  works out how many rows have to make way, and `carve` takes the opening out of
+  every wall, row, seat bank and board that crosses it, so nothing is drawn where
+  people walk. `coveredTunnel` stands in front of it with the home club's arch, on
+  every ground of 8,000 seats and more, or as the stadium design says. An uploaded
+  stadium is one closed shell: `modelTunnel` measures where its wall stands and
+  leaves the pixels inside the tunnel out in the model's own shader. The model
+  files stay as they are. `tunnel.test.ts` walks both teams out of grounds of
+  every size and fails if anything solid is in their way.
+- `walkout.ts` moves the players until kick-off, on the recorded walk that matches
+  use. Behind the officials and the captain, each player has two of thirteen
+  habits, picked by their own number so that they keep them all season: waving,
+  clapping, praying, jumping, stretching and so on. The moments of the walk-out are
+  in `walkoutBeats.ts`, for the 3D view, the 2D view and the captions alike.
+- `teamPhoto.ts` poses the team photo after real ones. The tall players stand at
+  the back, with one arm over the shoulders of the smaller team-mate beside them
+  and that team-mate's arm low across their back. The front row squats and kneels,
+  or bends forward, by club. `limbs.ts` places hands and boots and lets knees and
+  elbows bend only as hinges, and squatting players lean forward until their elbows
+  rest on their thighs. `teamPhoto.test.ts` poses teams of all sizes on the real
+  body and fails if an arm goes through somebody, a joint bends too far or a boot
+  leaves the grass.
+- `flags.ts` waves club flags in the stands as the teams come out and after goals,
+  in one draw call. The crowd stands and claps the teams in.
 - `standSurfaces.ts` lists the surface behind each colour of the stands: brick,
   concrete, cladding, glass, steel, timber or grass. A new colour that is not
   painted or plastic belongs in that list. Matches read these surfaces from the

@@ -1,6 +1,9 @@
 import type { LivePlayer, LiveStart, MatchDetails, MatchPlayer, TeamSheet } from "../../../types";
 import type { MatchdayOverview } from "../../../pds/types";
 import { teamCodes } from "./three/television";
+import { WALKOUT_LINEUP_END, WALKOUT_PROCESSION_END, walkoutBeatAt, type WalkoutBeat } from "./walkoutBeats";
+
+export * from "./walkoutBeats";
 
 /**
  * Ordered pre-match opening sequence inside LiveMatchScreen.
@@ -46,11 +49,6 @@ export const BROADCAST_AWAY_START = 6.8;
 export const BROADCAST_AWAY_END = 12.2;
 export const BROADCAST_AUTO_DURATION = 12.6;
 
-export const WALKOUT_PROCESSION_END = 4.0;
-export const WALKOUT_LINEUP_END = 7.4;
-export const WALKOUT_HUDDLE_END = 10.6;
-export const WALKOUT_TOTAL_DURATION = 10.8;
-
 export type BroadcastCardState =
   | { kind: "establishing" }
   | { kind: "lineup"; team: 0 | 1; progress: number }
@@ -72,15 +70,6 @@ export function broadcastLineupState(elapsedSec: number, manualTeam: 0 | 1 | nul
   }
   const progress = Math.min(1, Math.max(0, (elapsedSec - BROADCAST_AWAY_START) / (BROADCAST_AWAY_END - BROADCAST_AWAY_START)));
   return { kind: "lineup", team: 1, progress };
-}
-
-export type WalkoutBeat = "procession" | "lineup" | "huddle" | "done";
-
-export function walkoutBeatAt(elapsedSec: number): WalkoutBeat {
-  if (elapsedSec < WALKOUT_PROCESSION_END) return "procession";
-  if (elapsedSec < WALKOUT_LINEUP_END) return "lineup";
-  if (elapsedSec < WALKOUT_HUDDLE_END) return "huddle";
-  return "done";
 }
 
 export function surname(full: string): string {
@@ -431,7 +420,7 @@ export function compute2DWalkoutFrame(L: number, W: number, elapsedSec: number):
 
     if (elapsedSec < WALKOUT_PROCESSION_END) {
       // Staggered emergence from bottom tunnel, walking north then fanning out into the line
-      const stagger = idx * 0.14;
+      const stagger = idx * 0.3;
       const localT = Math.max(0, Math.min(1, (elapsedSec - stagger) / (WALKOUT_PROCESSION_END - stagger)));
       const walkUp = smoothstep(Math.min(1, localT * 1.45));
       const fanOut = smoothstep(Math.max(0, (localT - 0.38) / 0.62));
@@ -470,7 +459,7 @@ export function compute2DWalkoutFrame(L: number, W: number, elapsedSec: number):
 
   const officials: Walkout2DActor[] = [-1.25, 0, 1.25].map((offset, k) => {
     if (elapsedSec < WALKOUT_PROCESSION_END) {
-      const localT = smoothstep(Math.min(1, elapsedSec / 2.6));
+      const localT = smoothstep(Math.min(1, elapsedSec / (WALKOUT_PROCESSION_END * 0.65)));
       return {
         xm: cx + offset * smoothstep(Math.max(0, (localT - 0.5) * 2)),
         ym: lerpNum(tunnelY, lineY, localT),
