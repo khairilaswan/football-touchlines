@@ -96,6 +96,7 @@ pub struct Extra {
 pub fn reset_club(career: &mut Career) {
     let e = &mut career.extra;
     e.medical = Default::default();
+    e.analytics.month_start.clear();
     e.preseason = Default::default();
     e.loans = Default::default();
     e.fairplay.strikes = 0;

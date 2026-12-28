@@ -280,7 +280,7 @@ pub(crate) fn record(world: &World, career: &mut Career, fixture: &Fixture, home
     let cat = cat_of(career, fixture);
     let tactic = career.clubs.get(&club).map(|c| c.tactic.clone());
 
-    let goals: Vec<BookGoal> = outcome
+    let mut goals: Vec<BookGoal> = outcome
         .events
         .iter()
         .filter_map(|e| match &e.kind {
@@ -296,10 +296,12 @@ pub(crate) fn record(world: &World, career: &mut Career, fixture: &Fixture, home
             _ => None,
         })
         .collect();
+    goals.sort_by_key(|g| (g.minute, g.stoppage));
 
     // Who came on and went off, and when.
     let mut on: BTreeMap<Id, u16> = BTreeMap::new();
     let mut off: BTreeMap<Id, u16> = BTreeMap::new();
+    let mut injured_at: BTreeMap<Id, u16> = BTreeMap::new();
     let mut reds = Vec::new();
     for e in &outcome.events {
         match &e.kind {
@@ -313,9 +315,13 @@ pub(crate) fn record(world: &World, career: &mut Career, fixture: &Fixture, home
                 }
                 reds.push((e.minute, e.team == side));
             }
+            EventKind::Injury { player } if e.team == side => {
+                injured_at.entry(*player).or_insert(e.minute);
+            }
             _ => {}
         }
     }
+    let match_len: u16 = if outcome.extra_time { 120 } else { 90 };
     let stats: BTreeMap<Id, _> = outcome.players.iter().filter(|l| l.team == side).map(|l| (l.id, l)).collect();
     let mut players = Vec::new();
     for (p, start) in us.starters.iter().map(|p| (p, true)).chain(us.bench.iter().map(|p| (p, false))) {
@@ -328,11 +334,20 @@ pub(crate) fn record(world: &World, career: &mut Career, fixture: &Fixture, home
         } else {
             Part::Unused
         };
+        let on_min = if start { 0 } else { on.get(&p.id).copied().unwrap_or(0) };
+        let off_min = off.get(&p.id).copied().or_else(|| {
+            // Forced off injured with no replacement: mark departure minute so `on_at()` stops counting him.
+            if (start || minutes > 0) && minutes > 0 && on_min.saturating_add(minutes) < match_len {
+                Some(injured_at.get(&p.id).copied().unwrap_or_else(|| on_min.saturating_add(minutes)))
+            } else {
+                None
+            }
+        });
         players.push(BookPlayer {
             id: p.id,
             part,
-            on: if start { 0 } else { on.get(&p.id).copied().unwrap_or(0) },
-            off: off.get(&p.id).copied(),
+            on: on_min,
+            off: off_min,
             minutes,
             goals: line.map(|l| l.goals).unwrap_or(0),
             assists: line.map(|l| l.assists).unwrap_or(0),
@@ -421,6 +436,20 @@ pub fn backfill(world: &World, career: &mut Career) {
         let opp = if side == 0 { f.away } else { f.home };
         let shape = career.tactics_lab.matches.iter().find(|m| m.date == f.date && m.opponent_id == opp);
         let rep = |id: Id| world.club(id).map(|c| c.reputation).unwrap_or(40);
+        let mut goals: Vec<BookGoal> = r
+            .goals
+            .iter()
+            .map(|g| BookGoal {
+                minute: g.minute,
+                stoppage: g.stoppage,
+                ours: g.team == side,
+                scorer: g.player,
+                assist: g.assist,
+                penalty: g.penalty,
+                own_goal: g.own_goal,
+            })
+            .collect();
+        goals.sort_by_key(|g| (g.minute, g.stoppage));
         let entry = BookMatch {
             fixture_id: f.id,
             club_id: club,
@@ -452,11 +481,7 @@ pub fn backfill(world: &World, career: &mut Career) {
             shots_for: shape.map(|m| m.shots_for).unwrap_or(0),
             shots_against: shape.map(|m| m.shots_against).unwrap_or(0),
             possession: shape.map(|m| m.possession).unwrap_or(0.0),
-            goals: r
-                .goals
-                .iter()
-                .map(|g| BookGoal { minute: g.minute, stoppage: g.stoppage, ours: g.team == side, scorer: g.player, assist: None, penalty: g.penalty, own_goal: false })
-                .collect(),
+            goals,
             players: Vec::new(),
             reds: Vec::new(),
             lineups: false,
@@ -466,10 +491,45 @@ pub fn backfill(world: &World, career: &mut Career) {
         remember(world, lab, &f, opp);
         for g in &entry.goals {
             name_player(world, lab, g.scorer);
+            if let Some(a) = g.assist {
+                name_player(world, lab, a);
+            }
         }
         lab.matches.push(entry);
     }
     career.statlab.matches.sort_by_key(|m| (m.date, m.fixture_id));
+}
+
+/// Resets club-bound StatLab state when the manager moves to a new club,
+/// and strips heavy detail payloads left behind by previous clubs.
+pub(crate) fn reset_club(career: &mut Career, old_club: Id) {
+    if old_club != 0 {
+        for w in &mut career.statlab.weeks {
+            if w.club_id == 0 {
+                w.club_id = old_club;
+            }
+        }
+    }
+    career.statlab.pending_talks.clear();
+    career.statlab.watched.clear();
+    career.statlab.alerts.clear();
+    career.statlab.pins.clear();
+    career.statlab.saved.clear();
+    career.statlab.backfilled = false;
+    detail::prune(career);
+}
+
+/// Weekly snapshots belonging to the current club (legacy snapshots with
+/// `club_id == 0` are treated as belonging to the current club until a club switch).
+pub(crate) fn club_weeks(career: &Career) -> impl Iterator<Item = &detail::Snapshot> {
+    let club = career.club_id;
+    career.statlab.weeks.iter().filter(move |w| w.club_id == club || w.club_id == 0)
+}
+
+/// Keeps save size bounded across long careers by stripping heavy spatial/replay
+/// blobs after a season closes and dropping detailed telemetry older than 3 seasons.
+pub(crate) fn season_end(career: &mut Career) {
+    detail::season_prune(career);
 }
 
 // ------------------------------------------------------------------ view

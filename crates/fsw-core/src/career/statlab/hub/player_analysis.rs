@@ -568,7 +568,25 @@ fn pos_scale(pos: Position) -> PosScale {
     }
 }
 
-/// Evaluates one radar metric for a player: `(value, is_match_measured, display_string, raw_detail)`.
+/// Shrinks a noisy small-sample per-90 rate toward the attribute-projected prior
+/// so a 1–2 match sample does not produce extreme 1st/99th percentile spikes
+/// against smooth projected peers.
+fn shrink_rate(obs: f32, mins: u32, prior: f32) -> f32 {
+    const PRIOR_MINS: f32 = 360.0;
+    let m = mins as f32;
+    (m * obs + PRIOR_MINS * prior) / (m + PRIOR_MINS)
+}
+
+/// Shrinks a small-sample ratio/percentage toward its projected prior using
+/// attempt count `n` and pseudo-count `prior_n`.
+fn shrink_ratio(obs: f32, n: u32, prior: f32, prior_n: f32) -> f32 {
+    let k = n as f32;
+    (k * obs + prior_n * prior) / (k + prior_n)
+}
+
+/// Evaluates one radar metric for a player: `(rank_value, is_match_measured, display_string, raw_detail)`.
+/// `rank_value` uses minute/attempt-weighted Bayesian shrinkage toward the projected prior
+/// for small samples while `display_string` keeps the honest observed figure.
 fn eval_metric(
     key: &str,
     pos: Position,
@@ -586,41 +604,41 @@ fn eval_metric(
     match key {
         // ---- Season-wide real stats (available for every player in the league)
         "goals" => {
+            let prior = sc.xg * (0.45 + 1.15 * (0.55 * a01(a, "finishing") + 0.25 * a01(a, "off_ball") + 0.2 * a01(a, "composure")));
             if has_season {
                 let v = per90(l.goals as f32, l.minutes);
-                (v, true, fmt_p90(v), format!("{} goals in {} mins", l.goals, l.minutes))
+                (shrink_rate(v, l.minutes, prior), true, fmt_p90(v), format!("{} goals in {} mins", l.goals, l.minutes))
             } else {
-                let v = sc.xg * (0.45 + 1.15 * (0.55 * a01(a, "finishing") + 0.25 * a01(a, "off_ball") + 0.2 * a01(a, "composure")));
-                (v, false, format!("~{v:.2} / 90"), "Attribute-projected rate".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Attribute-projected rate".into())
             }
         }
         "assists" => {
+            let prior = sc.chances * 0.16 * (0.45 + 1.1 * (0.45 * a01(a, "vision") + 0.35 * a01(a, "passing") + 0.2 * a01(a, "crossing")));
             if has_season {
                 let v = per90(l.assists as f32, l.minutes);
-                (v, true, fmt_p90(v), format!("{} assists in {} mins", l.assists, l.minutes))
+                (shrink_rate(v, l.minutes, prior), true, fmt_p90(v), format!("{} assists in {} mins", l.assists, l.minutes))
             } else {
-                let v = sc.chances * 0.16 * (0.45 + 1.1 * (0.45 * a01(a, "vision") + 0.35 * a01(a, "passing") + 0.2 * a01(a, "crossing")));
-                (v, false, format!("~{v:.2} / 90"), "Attribute-projected rate".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Attribute-projected rate".into())
             }
         }
         "ga" => {
+            let g = sc.xg * (0.5 + a01(a, "finishing"));
+            let asst = sc.chances * 0.16 * (0.5 + a01(a, "vision"));
+            let prior = g + asst;
             if has_season {
                 let v = per90((l.goals + l.assists) as f32, l.minutes);
-                (v, true, fmt_p90(v), format!("{} G + {} A in {} mins", l.goals, l.assists, l.minutes))
+                (shrink_rate(v, l.minutes, prior), true, fmt_p90(v), format!("{} G + {} A in {} mins", l.goals, l.assists, l.minutes))
             } else {
-                let g = sc.xg * (0.5 + a01(a, "finishing"));
-                let asst = sc.chances * 0.16 * (0.5 + a01(a, "vision"));
-                let v = g + asst;
-                (v, false, format!("~{v:.2} / 90"), "Attribute-projected rate".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Attribute-projected rate".into())
             }
         }
         "rating" => {
+            let prior = 6.2 + 1.4 * (avg_attr(a, &["decisions", "composure", "technique", "anticipation"]) / 100.0);
             if l.apps > 0 {
                 let v = l.rating_sum / l.apps as f32;
-                (v, true, format!("{v:.2}"), format!("Over {} appearances", l.apps))
+                (shrink_ratio(v, l.apps, prior, 4.0), true, format!("{v:.2}"), format!("Over {} appearances", l.apps))
             } else {
-                let v = 6.2 + 1.4 * (avg_attr(a, &["decisions", "composure", "technique", "anticipation"]) / 100.0);
-                (v, false, format!("~{v:.2}"), "Projected from attributes".into())
+                (prior, false, format!("~{prior:.2}"), "Projected from attributes".into())
             }
         }
         "minutes" => {
@@ -628,272 +646,274 @@ fn eval_metric(
             (v, l.apps > 0, format!("{}'", l.minutes), format!("{} appearances this season", l.apps))
         }
         "potm" => {
+            let prior = 0.15 * (0.4 * a01(a, "flair") + 0.3 * a01(a, "composure") + 0.3 * a01(a, "determination"));
             if has_season {
                 let v = per90(l.best as f32, l.minutes);
-                (v, true, fmt_p90(v), format!("{} Player of the Match awards", l.best))
+                (shrink_rate(v, l.minutes, prior), true, fmt_p90(v), format!("{} Player of the Match awards", l.best))
             } else {
-                let v = 0.15 * (0.4 * a01(a, "flair") + 0.3 * a01(a, "composure") + 0.3 * a01(a, "determination"));
-                (v, false, format!("~{v:.2} / 90"), "Projected from attributes".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from attributes".into())
             }
         }
         "clean_sheets" => {
+            let prior = 0.2 + 0.35 * (0.5 * a01(a, "reflexes") + 0.5 * a01(a, "gk_positioning"));
             if has_season {
                 let v = per90(l.clean_sheets as f32, l.minutes);
-                (v, true, fmt_p90(v), format!("{} clean sheets in {} mins", l.clean_sheets, l.minutes))
+                (shrink_rate(v, l.minutes, prior), true, fmt_p90(v), format!("{} clean sheets in {} mins", l.clean_sheets, l.minutes))
             } else {
-                let v = 0.2 + 0.35 * (0.5 * a01(a, "reflexes") + 0.5 * a01(a, "gk_positioning"));
-                (v, false, format!("~{v:.2} / 90"), "Projected from attributes".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from attributes".into())
             }
         }
 
-        // ---- Analysed match-event per-90 stats (real when seen.minutes >= 45, calibrated projection otherwise)
+        // ---- Analysed match-event per-90 stats (shrunk toward calibrated prior for small samples)
         "shots" => {
+            let boost = if has_season { (per90(l.goals as f32, l.minutes) * 2.4).clamp(0.0, 2.0) * 0.35 } else { 0.0 };
+            let prior = sc.shots * (0.45 + 1.05 * (0.4 * a01(a, "finishing") + 0.35 * a01(a, "off_ball") + 0.25 * a01(a, "long_shots"))) + boost;
             if has_seen {
                 let v = per90(s.shots as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} shots in {} mins", s.shots, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} shots in {} mins", s.shots, s.minutes))
             } else {
-                let boost = if has_season { (per90(l.goals as f32, l.minutes) * 2.4).clamp(0.0, 2.0) * 0.35 } else { 0.0 };
-                let v = sc.shots * (0.45 + 1.05 * (0.4 * a01(a, "finishing") + 0.35 * a01(a, "off_ball") + 0.25 * a01(a, "long_shots"))) + boost;
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "xg" => {
+            let g_hint = if has_season { per90(l.goals as f32, l.minutes) * 0.45 } else { 0.0 };
+            let prior = sc.xg * (0.45 + 1.0 * (0.45 * a01(a, "off_ball") + 0.35 * a01(a, "finishing") + 0.2 * a01(a, "anticipation"))) + g_hint * 0.4;
             if has_seen {
                 let v = per90(s.xg, s.minutes);
-                (v, true, fmt_p90(v), format!("{:.2} xG in {} mins", s.xg, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{:.2} xG in {} mins", s.xg, s.minutes))
             } else {
-                let g_hint = if has_season { per90(l.goals as f32, l.minutes) * 0.45 } else { 0.0 };
-                let v = sc.xg * (0.45 + 1.0 * (0.45 * a01(a, "off_ball") + 0.35 * a01(a, "finishing") + 0.2 * a01(a, "anticipation"))) + g_hint * 0.4;
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "sot" => {
+            let prior = sc.shots * 0.38 * (0.45 + 1.1 * (0.5 * a01(a, "finishing") + 0.3 * a01(a, "composure") + 0.2 * a01(a, "technique")));
             if has_seen {
                 let v = per90(s.shots_on_target as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} on target ({} shots)", s.shots_on_target, s.shots))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} on target ({} shots)", s.shots_on_target, s.shots))
             } else {
-                let v = sc.shots * 0.38 * (0.45 + 1.1 * (0.5 * a01(a, "finishing") + 0.3 * a01(a, "composure") + 0.2 * a01(a, "technique")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "xg_per_shot" => {
+            let prior = 0.08 + 0.14 * (0.5 * a01(a, "off_ball") + 0.3 * a01(a, "anticipation") + 0.2 * a01(a, "decisions"));
             if has_seen && s.shots >= 3 {
                 let v = s.xg / s.shots as f32;
-                (v, true, format!("{v:.2}"), format!("{:.2} xG across {} shots", s.xg, s.shots))
+                (shrink_ratio(v, s.shots, prior, 12.0), true, format!("{v:.2}"), format!("{:.2} xG across {} shots", s.xg, s.shots))
             } else {
-                let v = 0.08 + 0.14 * (0.5 * a01(a, "off_ball") + 0.3 * a01(a, "anticipation") + 0.2 * a01(a, "decisions"));
-                (v, false, format!("~{v:.2}"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2}"), "Projected from profile".into())
             }
         }
         "goals_per_shot" => {
+            let prior = 0.07 + 0.18 * (0.55 * a01(a, "finishing") + 0.3 * a01(a, "composure") + 0.15 * a01(a, "technique"));
             if has_seen && s.shots >= 3 {
                 let v = s.goals as f32 / s.shots as f32;
-                (v, true, format!("{v:.2}"), format!("{} goals from {} shots", s.goals, s.shots))
+                (shrink_ratio(v, s.shots, prior, 12.0), true, format!("{v:.2}"), format!("{} goals from {} shots", s.goals, s.shots))
             } else {
-                let v = 0.07 + 0.18 * (0.55 * a01(a, "finishing") + 0.3 * a01(a, "composure") + 0.15 * a01(a, "technique"));
-                (v, false, format!("~{v:.2}"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2}"), "Projected from profile".into())
             }
         }
         "np_goals" => {
+            let prior = sc.xg * 0.9 * (0.45 + 1.05 * (0.55 * a01(a, "finishing") + 0.45 * a01(a, "off_ball")));
             if has_seen {
                 let v = per90(s.np_goals as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} non-pen goals in {} mins", s.np_goals, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} non-pen goals in {} mins", s.np_goals, s.minutes))
             } else if has_season {
                 let v = per90(l.goals as f32, l.minutes) * 0.88;
-                (v, true, fmt_p90(v), format!("{} total goals in {} mins", l.goals, l.minutes))
+                (shrink_rate(v, l.minutes, prior), true, fmt_p90(v), format!("{} total goals in {} mins", l.goals, l.minutes))
             } else {
-                let v = sc.xg * 0.9 * (0.45 + 1.05 * (0.55 * a01(a, "finishing") + 0.45 * a01(a, "off_ball")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "touches_in_box" => {
+            let prior = sc.tib * (0.45 + 1.1 * (0.45 * a01(a, "off_ball") + 0.3 * a01(a, "anticipation") + 0.25 * a01(a, "dribbling")));
             if has_seen {
                 let v = per90(s.touches_in_box as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} box touches in {} mins", s.touches_in_box, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} box touches in {} mins", s.touches_in_box, s.minutes))
             } else {
-                let v = sc.tib * (0.45 + 1.1 * (0.45 * a01(a, "off_ball") + 0.3 * a01(a, "anticipation") + 0.25 * a01(a, "dribbling")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "aerials_won" => {
+            let prior = sc.aerials * (0.35 + 1.3 * (0.4 * a01(a, "jumping") + 0.35 * a01(a, "heading") + 0.25 * a01(a, "strength")));
             if has_seen && (s.aerials_won + s.aerials_lost > 0) {
                 let v = per90(s.aerials_won as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} won of {} aerial duels", s.aerials_won, s.aerials_won + s.aerials_lost))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} won of {} aerial duels", s.aerials_won, s.aerials_won + s.aerials_lost))
             } else {
-                let v = sc.aerials * (0.35 + 1.3 * (0.4 * a01(a, "jumping") + 0.35 * a01(a, "heading") + 0.25 * a01(a, "strength")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "aerial_pct" => {
-            if has_seen && s.aerials_won + s.aerials_lost >= 3 {
-                let v = s.aerials_won as f32 / (s.aerials_won + s.aerials_lost) as f32 * 100.0;
-                (v, true, fmt_pct(v), format!("{} / {} aerial duels won", s.aerials_won, s.aerials_won + s.aerials_lost))
+            let prior = 32.0 + 46.0 * (0.4 * a01(a, "jumping") + 0.35 * a01(a, "heading") + 0.25 * a01(a, "bravery"));
+            let att = s.aerials_won + s.aerials_lost;
+            if has_seen && att >= 3 {
+                let v = s.aerials_won as f32 / att as f32 * 100.0;
+                (shrink_ratio(v, att, prior, 12.0), true, fmt_pct(v), format!("{} / {} aerial duels won", s.aerials_won, att))
             } else {
-                let v = 32.0 + 46.0 * (0.4 * a01(a, "jumping") + 0.35 * a01(a, "heading") + 0.25 * a01(a, "bravery"));
-                (v, false, format!("~{v:.0}%"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.0}%"), "Projected from profile".into())
             }
         }
         "poss_won" => {
+            let prior = sc.poss_won * (0.4 + 1.2 * (0.35 * a01(a, "work_rate") + 0.35 * a01(a, "anticipation") + 0.3 * a01(a, "tackling")));
             if has_seen {
                 let v = per90(s.poss_won as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} recoveries in {} mins", s.poss_won, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} recoveries in {} mins", s.poss_won, s.minutes))
             } else {
-                let v = sc.poss_won * (0.4 + 1.2 * (0.35 * a01(a, "work_rate") + 0.35 * a01(a, "anticipation") + 0.3 * a01(a, "tackling")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "def_actions" => {
+            let prior = sc.def_acts * (0.35 + 1.25 * (0.35 * a01(a, "tackling") + 0.35 * a01(a, "positioning") + 0.3 * a01(a, "marking")));
             if has_seen {
                 let tot = s.tackles + s.interceptions + s.clearances;
                 let v = per90(tot as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} tkl, {} int, {} clr", s.tackles, s.interceptions, s.clearances))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} tkl, {} int, {} clr", s.tackles, s.interceptions, s.clearances))
             } else {
-                let v = sc.def_acts * (0.35 + 1.25 * (0.35 * a01(a, "tackling") + 0.35 * a01(a, "positioning") + 0.3 * a01(a, "marking")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "touches" => {
+            let prior = sc.touches * (0.55 + 0.9 * (0.35 * a01(a, "passing") + 0.35 * a01(a, "first_touch") + 0.3 * a01(a, "work_rate")));
             if has_seen {
                 let v = per90(s.touches as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} touches in {} mins", s.touches, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} touches in {} mins", s.touches, s.minutes))
             } else {
-                let v = sc.touches * (0.55 + 0.9 * (0.35 * a01(a, "passing") + 0.35 * a01(a, "first_touch") + 0.3 * a01(a, "work_rate")));
-                (v, false, format!("~{v:.1} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.1} / 90"), "Projected from profile".into())
             }
         }
         "dribbles_att" => {
+            let prior = sc.dribbles * (0.35 + 1.3 * (0.45 * a01(a, "dribbling") + 0.3 * a01(a, "flair") + 0.25 * a01(a, "agility")));
             if has_seen {
                 let v = per90(s.dribbles_attempted as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} attempted ({} won)", s.dribbles_attempted, s.dribbles))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} attempted ({} won)", s.dribbles_attempted, s.dribbles))
             } else {
-                let v = sc.dribbles * (0.35 + 1.3 * (0.45 * a01(a, "dribbling") + 0.3 * a01(a, "flair") + 0.25 * a01(a, "agility")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "dribbles_won" => {
+            let prior = sc.dribbles * 0.58 * (0.35 + 1.3 * (0.5 * a01(a, "dribbling") + 0.25 * a01(a, "balance") + 0.25 * a01(a, "agility")));
             if has_seen {
                 let v = per90(s.dribbles as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} completed in {} mins", s.dribbles, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} completed in {} mins", s.dribbles, s.minutes))
             } else {
-                let v = sc.dribbles * 0.58 * (0.35 + 1.3 * (0.5 * a01(a, "dribbling") + 0.25 * a01(a, "balance") + 0.25 * a01(a, "agility")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "dribble_pct" => {
+            let prior = 35.0 + 42.0 * (0.45 * a01(a, "dribbling") + 0.3 * a01(a, "balance") + 0.25 * a01(a, "technique"));
             if has_seen && s.dribbles_attempted >= 3 {
                 let v = s.dribbles as f32 / s.dribbles_attempted as f32 * 100.0;
-                (v, true, fmt_pct(v), format!("{} / {} dribbles won", s.dribbles, s.dribbles_attempted))
+                (shrink_ratio(v, s.dribbles_attempted, prior, 12.0), true, fmt_pct(v), format!("{} / {} dribbles won", s.dribbles, s.dribbles_attempted))
             } else {
-                let v = 35.0 + 42.0 * (0.45 * a01(a, "dribbling") + 0.3 * a01(a, "balance") + 0.25 * a01(a, "technique"));
-                (v, false, format!("~{v:.0}%"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.0}%"), "Projected from profile".into())
             }
         }
         "chances" => {
+            let prior = sc.chances * (0.4 + 1.2 * (0.45 * a01(a, "vision") + 0.35 * a01(a, "passing") + 0.2 * a01(a, "flair")));
             if has_seen {
                 let v = per90(s.key_passes as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} chances created ({} assists)", s.key_passes, s.assists))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} chances created ({} assists)", s.key_passes, s.assists))
             } else {
-                let v = sc.chances * (0.4 + 1.2 * (0.45 * a01(a, "vision") + 0.35 * a01(a, "passing") + 0.2 * a01(a, "flair")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "xa" => {
+            let prior = sc.chances * 0.13 * (0.4 + 1.2 * (0.45 * a01(a, "vision") + 0.35 * a01(a, "crossing") + 0.2 * a01(a, "passing")));
             if has_seen {
                 let v = per90(s.xa, s.minutes);
-                (v, true, fmt_p90(v), format!("{:.2} xA in {} mins", s.xa, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{:.2} xA in {} mins", s.xa, s.minutes))
             } else {
-                let v = sc.chances * 0.13 * (0.4 + 1.2 * (0.45 * a01(a, "vision") + 0.35 * a01(a, "crossing") + 0.2 * a01(a, "passing")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "passes" => {
+            let prior = sc.passes * (0.55 + 0.9 * (0.45 * a01(a, "passing") + 0.3 * a01(a, "vision") + 0.25 * a01(a, "decisions")));
             if has_seen {
                 let v = per90(s.passes as f32, s.minutes);
-                (v, true, format!("{v:.1} / 90"), format!("{} / {} completed", s.passes_completed, s.passes))
+                (shrink_rate(v, s.minutes, prior), true, format!("{v:.1} / 90"), format!("{} / {} completed", s.passes_completed, s.passes))
             } else {
-                let v = sc.passes * (0.55 + 0.9 * (0.45 * a01(a, "passing") + 0.3 * a01(a, "vision") + 0.25 * a01(a, "decisions")));
-                (v, false, format!("~{v:.1} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.1} / 90"), "Projected from profile".into())
             }
         }
         "pass_acc" => {
+            let prior = 64.0 + 26.0 * (0.5 * a01(a, "passing") + 0.3 * a01(a, "composure") + 0.2 * a01(a, "first_touch"));
             if has_seen && s.passes >= 10 {
                 let v = s.passes_completed as f32 / s.passes as f32 * 100.0;
-                (v, true, fmt_pct(v), format!("{} / {} passes completed", s.passes_completed, s.passes))
+                (shrink_ratio(v, s.passes, prior, 60.0), true, fmt_pct(v), format!("{} / {} passes completed", s.passes_completed, s.passes))
             } else {
-                let v = 64.0 + 26.0 * (0.5 * a01(a, "passing") + 0.3 * a01(a, "composure") + 0.2 * a01(a, "first_touch"));
-                (v, false, format!("~{v:.0}%"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.0}%"), "Projected from profile".into())
             }
         }
         "prog_passes" => {
+            let prior = sc.prog * (0.4 + 1.2 * (0.45 * a01(a, "passing") + 0.35 * a01(a, "vision") + 0.2 * a01(a, "technique")));
             if has_seen {
                 let v = per90(s.progressive as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} progressive passes", s.progressive))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} progressive passes", s.progressive))
             } else {
-                let v = sc.prog * (0.4 + 1.2 * (0.45 * a01(a, "passing") + 0.35 * a01(a, "vision") + 0.2 * a01(a, "technique")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "tackles" => {
+            let prior = sc.tackles * (0.35 + 1.3 * (0.5 * a01(a, "tackling") + 0.25 * a01(a, "aggression") + 0.25 * a01(a, "positioning")));
             if has_seen {
                 let v = per90(s.tackles as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} / {} tackles won", s.tackles, s.tackles_attempted))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} / {} tackles won", s.tackles, s.tackles_attempted))
             } else {
-                let v = sc.tackles * (0.35 + 1.3 * (0.5 * a01(a, "tackling") + 0.25 * a01(a, "aggression") + 0.25 * a01(a, "positioning")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "tackle_pct" => {
+            let prior = 42.0 + 38.0 * (0.55 * a01(a, "tackling") + 0.25 * a01(a, "anticipation") + 0.2 * a01(a, "decisions"));
             if has_seen && s.tackles_attempted >= 3 {
                 let v = s.tackles as f32 / s.tackles_attempted as f32 * 100.0;
-                (v, true, fmt_pct(v), format!("{} / {} tackles won", s.tackles, s.tackles_attempted))
+                (shrink_ratio(v, s.tackles_attempted, prior, 12.0), true, fmt_pct(v), format!("{} / {} tackles won", s.tackles, s.tackles_attempted))
             } else {
-                let v = 42.0 + 38.0 * (0.55 * a01(a, "tackling") + 0.25 * a01(a, "anticipation") + 0.2 * a01(a, "decisions"));
-                (v, false, format!("~{v:.0}%"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.0}%"), "Projected from profile".into())
             }
         }
         "interceptions" => {
+            let prior = sc.interceptions * (0.35 + 1.3 * (0.45 * a01(a, "anticipation") + 0.35 * a01(a, "positioning") + 0.2 * a01(a, "concentration")));
             if has_seen {
                 let v = per90(s.interceptions as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} interceptions in {} mins", s.interceptions, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} interceptions in {} mins", s.interceptions, s.minutes))
             } else {
-                let v = sc.interceptions * (0.35 + 1.3 * (0.45 * a01(a, "anticipation") + 0.35 * a01(a, "positioning") + 0.2 * a01(a, "concentration")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "clearances" => {
+            let prior = sc.clearances * (0.4 + 1.2 * (0.4 * a01(a, "heading") + 0.3 * a01(a, "positioning") + 0.3 * a01(a, "bravery")));
             if has_seen {
                 let v = per90(s.clearances as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} clearances in {} mins", s.clearances, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} clearances in {} mins", s.clearances, s.minutes))
             } else {
-                let v = sc.clearances * (0.4 + 1.2 * (0.4 * a01(a, "heading") + 0.3 * a01(a, "positioning") + 0.3 * a01(a, "bravery")));
-                (v, false, format!("~{v:.2} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
         "distance" => {
+            let prior = sc.dist_km * (0.8 + 0.35 * (0.55 * a01(a, "stamina") + 0.45 * a01(a, "work_rate")));
             if has_seen && s.distance > 0.0 {
                 let v = per90(s.distance / 1000.0, s.minutes);
-                (v, true, format!("{v:.1} km"), format!("{:.1} km total in {} mins", s.distance / 1000.0, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, format!("{v:.1} km"), format!("{:.1} km total in {} mins", s.distance / 1000.0, s.minutes))
             } else {
-                let v = sc.dist_km * (0.8 + 0.35 * (0.55 * a01(a, "stamina") + 0.45 * a01(a, "work_rate")));
-                (v, false, format!("~{v:.1} km"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.1} km"), "Projected from profile".into())
             }
         }
         "sprints" => {
+            let prior = sc.sprints * (0.55 + 0.9 * (0.45 * a01(a, "pace") + 0.35 * a01(a, "acceleration") + 0.2 * a01(a, "work_rate")));
             if has_seen && s.sprints > 0 {
                 let v = per90(s.sprints as f32, s.minutes);
-                (v, true, format!("{v:.1} / 90"), format!("{} sprints in {} mins", s.sprints, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, format!("{v:.1} / 90"), format!("{} sprints in {} mins", s.sprints, s.minutes))
             } else {
-                let v = sc.sprints * (0.55 + 0.9 * (0.45 * a01(a, "pace") + 0.35 * a01(a, "acceleration") + 0.2 * a01(a, "work_rate")));
-                (v, false, format!("~{v:.1} / 90"), "Projected from profile".into())
+                (prior, false, format!("~{prior:.1} / 90"), "Projected from profile".into())
             }
         }
         "header_threat" => {
+            // Keep observed and projected values in the same headed-shots-per-90 unit.
+            let prior = sc.shots * 0.22 * (0.35 + 1.3 * (0.45 * a01(a, "heading") + 0.35 * a01(a, "jumping") + 0.2 * a01(a, "strength")));
             if has_seen && s.headers > 0 {
                 let v = per90(s.headers as f32, s.minutes);
-                (v, true, fmt_p90(v), format!("{} headed shots in {} mins", s.headers, s.minutes))
+                (shrink_rate(v, s.minutes, prior), true, fmt_p90(v), format!("{} headed shots in {} mins", s.headers, s.minutes))
             } else {
-                let v = avg_attr(a, &["heading", "jumping", "strength"]);
-                (v, false, format!("{v:.0} / 100"), "Heading · Jumping · Strength".into())
+                (prior, false, format!("~{prior:.2} / 90"), "Projected from profile".into())
             }
         }
 
@@ -1348,7 +1368,7 @@ pub fn build(world: &World, career: &Career, player_id: Id) -> Result<PlayerAnal
     let p = world.player(player_id).ok_or_else(|| "There is no such player.".to_string())?;
     let an = analyst(world, career);
     let args = serde_json::Value::Null;
-    let ctx = Ctx { world, career, an, args: &args };
+    let ctx = Ctx::new(world, career, an, &args);
 
     let year = career.season.year;
     let seen_map = collect_seen_full(career, Some(year));
@@ -1862,18 +1882,26 @@ pub fn build(world: &World, career: &Career, player_id: Id) -> Result<PlayerAnal
         division_name,
     );
 
-    // ---- Compare candidates (same position peers from club + division, top by apps/ability)
-    let mut cands: Vec<&Player> = pool.iter().copied().filter(|q| q.id != p.id).collect();
-    cands.sort_by_key(|q| {
+    // ---- Compare candidates (same position peers from club + division, top by apps/known level/value)
+    let mut cands: Vec<(&Player, u8)> = pool
+        .iter()
+        .copied()
+        .filter(|q| q.id != p.id)
+        .map(|q| {
+            let est = if q.club_id == Some(career.club_id) { q.ability } else { crate::career::market::known_ability(world, career, q).0 };
+            (q, est)
+        })
+        .collect();
+    cands.sort_by_key(|(q, est)| {
         let ours = q.club_id == Some(career.club_id);
         let same_exact = q.position == p.position;
         let mins = season_map.get(&q.id).map(|l| l.minutes).unwrap_or(0);
-        (std::cmp::Reverse(ours), std::cmp::Reverse(same_exact), std::cmp::Reverse(mins > 0), std::cmp::Reverse(q.ability))
+        (std::cmp::Reverse(ours), std::cmp::Reverse(same_exact), std::cmp::Reverse(mins), std::cmp::Reverse(*est), std::cmp::Reverse(q.value), q.id)
     });
     let compare_candidates: Vec<CompareCandidate> = cands
         .into_iter()
         .take(30)
-        .map(|q| {
+        .map(|(q, _)| {
             let sl = season_map.get(&q.id);
             CompareCandidate {
                 id: q.id,
@@ -1925,7 +1953,7 @@ pub fn radar_compare(world: &World, career: &Career, base_player_id: Id, other_p
     let other = world.player(other_player_id).ok_or_else(|| "Comparison player not found.".to_string())?;
     let an = analyst(world, career);
     let args = serde_json::Value::Null;
-    let ctx = Ctx { world, career, an, args: &args };
+    let ctx = Ctx::new(world, career, an, &args);
 
     let year = career.season.year;
     let seen_map = collect_seen_full(career, Some(year));

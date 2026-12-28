@@ -295,6 +295,8 @@ impl MatchDetail {
 /// A weekly snapshot of the squad, for trends.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Snapshot {
+    #[serde(default)]
+    pub club_id: Id,
     pub date: Date,
     pub season: i32,
     pub fan_mood: i8,
@@ -659,26 +661,55 @@ fn cut_clips(outcome: &MatchOutcome, side: u8, home: &TeamSheet, away: &TeamShee
     })
 }
 
-/// Drops heat maps, dense spatial events and clips from older matches.
+fn strip_heavy(d: &mut MatchDetail) {
+    d.heat = None;
+    d.passes.clear();
+    d.touches.clear();
+    d.clips = None;
+    d.decisions.clear();
+    d.ring = None;
+}
+
+/// Drops heat maps, dense spatial events and clips from older matches, and
+/// strips heavy blobs from former clubs so saves do not grow unbounded.
 pub(crate) fn prune(career: &mut Career) {
     let club = career.club_id;
     let mut seen = 0usize;
-    for m in career.statlab.matches.iter_mut().rev().filter(|m| m.club_id == club) {
-        if let Some(d) = m.detail.as_mut() {
-            seen += 1;
-            if seen > KEEP_HEAT {
-                d.heat = None;
-            }
-            if seen > KEEP_EVENTS {
-                d.passes.clear();
-                d.touches.clear();
-            }
-            if seen > KEEP_CLIPS {
-                d.clips = None;
-            }
-            if seen > KEEP_FILM {
-                d.decisions.clear();
-                d.ring = None;
+    for m in career.statlab.matches.iter_mut().rev() {
+        let Some(d) = m.detail.as_mut() else { continue };
+        if m.club_id != club {
+            strip_heavy(d);
+            continue;
+        }
+        seen += 1;
+        if seen > KEEP_HEAT {
+            d.heat = None;
+        }
+        if seen > KEEP_EVENTS {
+            d.passes.clear();
+            d.touches.clear();
+        }
+        if seen > KEEP_CLIPS {
+            d.clips = None;
+        }
+        if seen > KEEP_FILM {
+            d.decisions.clear();
+            d.ring = None;
+        }
+    }
+}
+
+/// Season-end retention cap: strips heavy payloads from prior seasons and drops
+/// full `MatchDetail` blobs older than 3 seasons while keeping `BookMatch` history.
+pub(crate) fn season_prune(career: &mut Career) {
+    let year = career.season.year;
+    let club = career.club_id;
+    for m in &mut career.statlab.matches {
+        if m.season <= year - 3 {
+            m.detail = None;
+        } else if m.season < year || m.club_id != club {
+            if let Some(d) = m.detail.as_mut() {
+                strip_heavy(d);
             }
         }
     }
@@ -701,7 +732,7 @@ pub(crate) fn weekly(world: &World, career: &mut Career) {
         })
         .collect();
     let cohesion = career.dynamics.weeks.last().map(|w| w.cohesion).unwrap_or(50);
-    let snap = Snapshot { date: career.date, season: career.season.year, fan_mood: career.kickfeed.fan_mood, cohesion, players };
+    let snap = Snapshot { club_id: club, date: career.date, season: career.season.year, fan_mood: career.kickfeed.fan_mood, cohesion, players };
     let weeks = &mut career.statlab.weeks;
     weeks.push(snap);
     if weeks.len() > KEEP_WEEKS {

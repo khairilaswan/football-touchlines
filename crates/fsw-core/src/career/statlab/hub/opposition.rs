@@ -201,17 +201,17 @@ fn tendencies(ctx: &Ctx, opp: Id) -> Vec<Panel> {
     let league = league_numbers(ctx);
     let theirs = league.iter().find(|r| r.0 == opp);
     let n = league.len().max(1) as f32;
-    let avg = |f: &dyn Fn(&crate::career::calendar::ResultStats) -> f32| league.iter().map(|r| f(&r.2)).sum::<f32>() / n;
+    let avg = |f: &dyn Fn(&super::team::LeagueAvg) -> f32| league.iter().map(|r| f(&r.2)).sum::<f32>() / n;
     let mut style_rows = Vec::new();
     if let Some((_, games, a, b)) = theirs {
         let cmp: [(&str, f32, f32); 7] = [
             ("Possession %", a.possession, avg(&|s| s.possession)),
-            ("Shots", f32::from(a.shots), avg(&|s| f32::from(s.shots))),
+            ("Shots", a.shots, avg(&|s| s.shots)),
             ("xG", a.xg, avg(&|s| s.xg)),
             ("Pass accuracy %", a.pass_pct, avg(&|s| s.pass_pct)),
-            ("Fouls", f32::from(a.fouls), avg(&|s| f32::from(s.fouls))),
-            ("Corners", f32::from(a.corners), avg(&|s| f32::from(s.corners))),
-            ("Shots they allow", f32::from(b.shots), avg(&|s| f32::from(s.shots))),
+            ("Fouls", a.fouls, avg(&|s| s.fouls)),
+            ("Corners", a.corners, avg(&|s| s.corners)),
+            ("Shots they allow", b.shots, avg(&|s| s.shots)),
         ];
         for (label, v, l) in cmp {
             let diff = if l > 0.0 { (v - l) / l * 100.0 } else { 0.0 };
@@ -428,8 +428,29 @@ fn manager(ctx: &Ctx, opp: Id) -> Vec<Panel> {
     } else {
         habits.push(line("We have not faced him since the analysts started keeping records.", "muted"));
     }
-    if let Some(cs) = ctx.career.clubs.get(&opp) {
-        habits.push(line(format!("Current tactic: {}{}.", cs.tactic.formation, cs.tactic.style.as_ref().map(|s| format!(", {s}")).unwrap_or_default()), ""));
+    let last_seen = ms
+        .last()
+        .map(|x| {
+            let sty = x.detail.as_ref().and_then(|d| d.opp_style.as_deref());
+            (x.opp_formation.clone(), sty.map(str::to_string))
+        })
+        .filter(|(f, _)| !f.is_empty())
+        .or_else(|| {
+            ctx.career
+                .season
+                .fixtures
+                .iter()
+                .rev()
+                .filter(|f| f.home == opp || f.away == opp)
+                .find_map(|f| {
+                    let r = f.result.as_ref()?;
+                    let forms = r.formations.as_ref()?;
+                    let form = if f.home == opp { &forms[0] } else { &forms[1] };
+                    (!form.is_empty()).then(|| (form.clone(), None))
+                })
+        });
+    if let Some((form, sty)) = last_seen {
+        habits.push(line(format!("Last seen setup: {form}{}.", sty.map(|s| format!(", {s}")).unwrap_or_default()), ""));
     }
     vec![
         panel("mgr_tiles", "Rival manager profile", "xl", Chart::Tiles { tiles }).help("32. Rival manager profile"),

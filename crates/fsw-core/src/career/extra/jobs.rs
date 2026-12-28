@@ -865,6 +865,8 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
         c.open = false;
     }
     super::reset_club(career);
+    crate::career::statlab::reset_club(career, old_club);
+    crate::career::news::reset_club(career);
     super::clubhouse::seed_affiliates_from_heritage(world, career);
     if let Some(partners) = career.extra.clubhouse.ai_partners.remove(&club) {
         career.scouting.partners = partners;
