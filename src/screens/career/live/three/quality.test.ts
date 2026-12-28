@@ -5,7 +5,7 @@ import * as T from "three";
 import { athleteGeometry, skeleton } from "./athlete";
 import { fitRig, identity } from "./identity";
 import { skyMap } from "./lighting";
-import { pixelRatio, playerLevel, presets, ResolutionGovernor, savedQuality } from "./quality";
+import { pixelRatio, PlayClock, playerLevel, presets, ResolutionGovernor, savedQuality } from "./quality";
 import { hybridCrowd, seats, spectatorGeometry } from "./supporters";
 
 test("a saved preset takes priority over the first-run hardware hint", () => {
@@ -48,6 +48,62 @@ test("resolution ignores pauses, scales down under sustained load and recovers s
   assert.equal(g.scale, 0.86);
   sample(135, 16);
   assert.equal(g.scale, 1);
+});
+
+// A live match as the screen draws it: a new moment every `delta`, `work` of it
+// spent drawing, and the same moment again after every 100 ms.
+function play(g: ResolutionGovernor, seconds: number, delta: number, work = 5, from = 0) {
+  const clock = new PlayClock();
+  let now = from,
+    pushed = from;
+  const draw = (step: number) => {
+    const state = clock.read(now, step);
+    if (state !== "again") g.observe(now, state === "playing");
+    if (state === "playing") clock.drawn(now + work);
+  };
+  while (now < from + seconds * 1000) {
+    now += delta;
+    draw(delta / 1000);
+    if (now - pushed < 100) continue;
+    pushed = now;
+    now += work + 2;
+    draw(0);
+    now -= work + 2;
+  }
+  return now;
+}
+
+test("redrawing the same moment during a live match doesn't restart the readings", () => {
+  const g = new ResolutionGovernor();
+  play(g, 10, 45);
+  assert.equal(g.scale, 0.72);
+  const clock = new PlayClock();
+  assert.equal(clock.read(0, 0), "paused");
+  clock.drawn(1000);
+  assert.equal(clock.read(1100, 0), "again");
+  assert.equal(clock.read(1300, 0), "paused");
+  assert.equal(clock.read(1100, -1), "paused");
+});
+
+test("3D counts as too slow only after it stays slow at the smallest size", () => {
+  const slow = (seconds: number, delta: number, work?: number) => {
+    const g = new ResolutionGovernor();
+    play(g, seconds, delta, work);
+    return g.overloaded;
+  };
+  assert.equal(slow(60, 16), false);
+  assert.equal(slow(60, 33), false);
+  assert.equal(slow(60, 40), false);
+  assert.equal(slow(9, 50), false);
+  assert.equal(slow(13, 50), true);
+  // Three frames a second, nearly all of it spent drawing.
+  assert.equal(slow(90, 333, 320), true);
+  // The smaller size was enough.
+  const g = new ResolutionGovernor();
+  const now = play(g, 6, 50);
+  assert.equal(g.scale, 0.72);
+  play(g, 60, 30, 5, now);
+  assert.equal(g.overloaded, false);
 });
 
 test("player detail has separate entry and exit boundaries", () => {

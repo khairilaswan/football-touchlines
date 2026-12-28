@@ -1,5 +1,5 @@
 import { ResourceMonitor, useMatchResources } from "./ResourceMonitor";
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type SetStateAction } from "react";
 import type { LiveStart, MatchEvent, PlayedMatch, Shout } from "../../../types";
 import type { MatchActors, MatchFrame, Pitch } from "./matchFrame";
 import type { createStadium } from "./three/stadium";
@@ -9,9 +9,9 @@ import {
   CAMERA_MODE_MAP,
   CAMERA_MODES,
   createCameraControlInput,
-  type CameraMode,
 } from "./three/cameras";
 import { presets, savedQuality, type Quality } from "./three/quality";
+import { openingView, savedView, shortOfMemory, type ViewMode as Mode } from "./openingView";
 import type { FocusedInteractable, WorldInteractable } from "./three/managerInteract";
 import {
   createTrespassTracker,
@@ -33,9 +33,7 @@ const MANAGER_QUICK_SHOUTS: {
   { key: "Digit4", num: "4", shout: "focus", label: "Focus" },
 ];
 
-type Mode = "flat" | CameraMode;
 const ALL_3D_MODES = CAMERA_MODES.map((m) => m.id);
-const VALID_MODES = new Set<string>(["flat", ...ALL_3D_MODES]);
 const qualityKey = "fsw.match.quality";
 const preference = "fsw.match.view";
 
@@ -66,20 +64,33 @@ function isSoftwareRenderer(): boolean {
 }
 
 /** The existing canvas stays mounted as a transparent HUD, or takes back
- * the whole picture if WebGL is unavailable. Only the match owns the clock. */
+ * the whole picture if WebGL is unavailable. Only the match owns the clock.
+ * `first` is the view for a player who has never picked one, 3D by default. */
 export function useMatchView(
   match: LiveStart | PlayedMatch,
   pitch: Pitch | null,
   redraw: MutableRefObject<() => void>,
   expanded = false,
   managerInteraction?: ManagerInteractionBridge,
+  first?: Mode,
 ) {
-  const [mode, setMode] = useState<Mode>(() => {
-    const saved = localStorage.getItem(preference);
-    return saved && VALID_MODES.has(saved) ? (saved as Mode) : "flat";
-  });
+  const [mode, setMode] = useState<Mode>(() => openingView(localStorage.getItem(preference), isSoftwareRenderer, first));
+  // A view is settled once the player picks one, or once 3D proves too much
+  // for this PC. Only a settled view is saved, and only an unsettled one may
+  // go back to 2D for being slow.
+  const settled = useRef(savedView(localStorage.getItem(preference)) !== null);
   const [requested, setQuality] = useState<Quality>(() => savedQuality(localStorage.getItem(qualityKey), navigator.hardwareConcurrency));
-  const [failed, setFailed] = useState(false);
+  const [fallback, setFallback] = useState<string | null>(null);
+  const pick = useCallback((next: SetStateAction<Mode>) => {
+    settled.current = true;
+    setFallback(null);
+    setMode(next);
+  }, []);
+  const backTo2D = useCallback((why: string) => {
+    settled.current = true;
+    setFallback(why);
+    setMode("flat");
+  }, []);
   const [pointerLocked, setPointerLocked] = useState(false);
   const [autoLook, setAutoLook] = useState(false);
   const [binoculars, setBinoculars] = useState(false);
@@ -117,8 +128,12 @@ export function useMatchView(
   const interactiveKind = descriptor?.interactive;
 
   useEffect(() => {
-    localStorage.setItem(preference, mode);
+    if (settled.current) localStorage.setItem(preference, mode);
   }, [mode]);
+
+  useEffect(() => {
+    if (!settled.current && mode !== "flat" && shortOfMemory(plan)) backTo2D("Using 2D to save memory.");
+  }, [mode, plan, backTo2D]);
 
   useEffect(() => {
     const el = host.current;
@@ -126,17 +141,16 @@ export function useMatchView(
     const controller = new AbortController();
     let cancelled = false;
     let view: Awaited<ReturnType<typeof createStadium>> | undefined;
-    const fallback = (error: unknown) => {
+    const onError = (error: unknown) => {
       if (cancelled) return;
       console.warn("Returning to the 2D match", error);
-      setFailed(true);
-      setMode("flat");
+      backTo2D("3D unavailable. Using 2D.");
     };
     const resize = new ResizeObserver(() => redraw.current());
     import("./three/stadium")
       .then(async ({ createStadium }) => {
         if (cancelled) return;
-        view = await createStadium(match, pitch, fallback, quality, controller.signal);
+        view = await createStadium(match, pitch, onError, quality, controller.signal);
         if (cancelled) {
           view.dispose();
           return;
@@ -145,7 +159,7 @@ export function useMatchView(
         resize.observe(el);
         setEngine(view);
       })
-      .catch(fallback);
+      .catch(onError);
     return () => {
       cancelled = true;
       controller.abort();
@@ -153,7 +167,7 @@ export function useMatchView(
       view?.dispose();
       setEngine(null);
     };
-  }, [match, pitch, enabled, redraw, expanded, quality, ready]);
+  }, [match, pitch, enabled, redraw, expanded, quality, ready, backTo2D]);
 
   // Reset transient movement axes when switching cameras
   useEffect(() => {
@@ -280,7 +294,7 @@ export function useMatchView(
 
       // Cycle cameras with C (disabled while an interaction drawer is open)
       if (e.code === "KeyC" && !e.ctrlKey && !e.repeat && !activeNpcRef.current) {
-        setMode((prev) => {
+        pick((prev) => {
           if (prev === "flat") return "director";
           const idx = ALL_3D_MODES.indexOf(prev);
           return ALL_3D_MODES[(idx + 1) % ALL_3D_MODES.length];
@@ -521,7 +535,7 @@ export function useMatchView(
       stageEl?.removeEventListener("click", onClickCapture, true);
       stageEl?.removeEventListener("wheel", onWheel);
     };
-  }, [enabled, interactiveKind, mode, redraw, expanded, engine, toggleBinoculars, triggerQuickShout]);
+  }, [enabled, interactiveKind, mode, redraw, expanded, engine, pick, toggleBinoculars, triggerQuickShout]);
 
   const requestLock = useCallback(() => {
     const stageEl = host.current?.parentElement;
@@ -688,10 +702,12 @@ export function useMatchView(
       opts: ViewOptions,
     ) => {
       lastDrawMsRef.current = performance.now();
-      return engine.draw(mode, ctx, f, actors, events, opts, controlRef.current);
+      const hits = engine.draw(mode, ctx, f, actors, events, opts, controlRef.current);
+      if (!settled.current && engine.metrics.overloaded) backTo2D("3D ran too slowly here. Using 2D.");
+      return hits;
     };
     return { mode, draw, listener: engine.listener };
-  }, [enabled, engine, mode]);
+  }, [enabled, engine, mode, backTo2D]);
 
   const selector = (
     <>
@@ -701,9 +717,8 @@ export function useMatchView(
         title="Match view and camera (press C to cycle 3D cameras)"
         value={mode}
         onChange={(e) => {
-          setFailed(false);
           setReturnToManager(false);
-          setMode(e.target.value as Mode);
+          pick(e.target.value as Mode);
         }}
       >
         <option value="flat">2D · Tactical</option>
@@ -742,9 +757,9 @@ export function useMatchView(
         </select>
       )}
       {(live || enabled) && <ResourceMonitor engine={engine} pressure={pressure} />}
-      {failed && (
+      {fallback && (
         <span className="small" role="status">
-          3D unavailable. Using 2D.
+          {fallback}
         </span>
       )}
       {enabled && !stadium && (
@@ -758,8 +773,8 @@ export function useMatchView(
   const handleSwitchCamera = useCallback((next: "dugoutSeat" | "coOp" | "broadcast" | "director" | "managerPov") => {
     setActiveNpc(null);
     setReturnToManager(next !== "managerPov");
-    setMode(next);
-  }, []);
+    pick(next);
+  }, [pick]);
 
   const handleKickBottle = useCallback(() => {
     const ctrl = controlRef.current;
@@ -812,7 +827,7 @@ export function useMatchView(
                 className="match-cam-btn is-active"
                 onClick={() => {
                   setReturnToManager(false);
-                  setMode("managerPov");
+                  pick("managerPov");
                 }}
               >
                 {mode === "dugoutSeat" ? "Stand up (Manager POV)" : "Return to Manager POV"}

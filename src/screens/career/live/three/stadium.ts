@@ -42,7 +42,7 @@ import { loadStadiumArt } from "./art";
 import { loadAthlete, type AthleteArt } from "./athleteModel";
 import { lights } from "./lighting";
 import { minuteParts } from "../presentation";
-import { presets, ResolutionGovernor, pixelRatio, type Quality } from "./quality";
+import { presets, PlayClock, ResolutionGovernor, pixelRatio, type Quality } from "./quality";
 import { randomStream, texture } from "./surfaces";
 
 const clamp = T.MathUtils.clamp;
@@ -608,6 +608,7 @@ export async function createStadium(
   const canvas = renderer.domElement;
   canvas.dataset.quality = quality;
   const governor = new ResolutionGovernor();
+  const clock = new PlayClock();
   const maxSize = Math.min(
     renderer.capabilities.maxTextureSize,
     renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE),
@@ -768,6 +769,7 @@ export async function createStadium(
       triangles: 0,
       textureCount: 0,
       resolution: 1,
+      overloaded: false,
       angle: "broadcast" as Angle,
       povPlayer: "",
       interactTarget: null as FocusedInteractable | null,
@@ -802,12 +804,13 @@ export async function createStadium(
         const dt = (wasIntro && !intro) || last < 0 || time < last || time - last > 0.7 || flip !== f.flip ? -1 : time - last;
         last = time;
         flip = f.flip;
-        governor.observe(now, dt > 0);
+        const state = clock.read(now, dt);
+        if (state !== "again") governor.observe(now, state === "playing");
         const gap = now - lastDraw;
-        if (dt <= 0 || gap >= 1000) {
+        if (state === "paused" || gap >= 1000) {
           lastDraw = 0;
           intervals.length = 0;
-        } else {
+        } else if (state === "playing") {
           if (lastDraw && gap > 0) intervals.push(gap);
           lastDraw = now;
           if (intervals.length >= 45) {
@@ -943,6 +946,8 @@ export async function createStadium(
         metrics.triangles = renderer.info.render.triangles;
         metrics.textureCount = renderer.info.memory.textures;
         metrics.resolution = governor.scale;
+        metrics.overloaded = governor.overloaded;
+        if (state === "playing") clock.drawn(performance.now());
         metrics.angle = angle;
         // Sample the final transform after camera smoothing, POV movement and director cuts.
         listener.angle = angle;
