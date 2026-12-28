@@ -1,6 +1,6 @@
 import * as T from "three";
 import type { Act, Guide, Reach } from "./actions";
-import { ARM, footOf, hipHeight, newFoot, plantLeg, Pose, TRUNK, wear, type Motion } from "./capture";
+import { ARM, footOf, hipHeight, newFoot, plantLeg, Pose, SOLE, TOE, TRUNK, wear, type Motion } from "./capture";
 import { ease } from "./motion";
 
 // Carries one player across the pitch on recorded strides. The match track
@@ -264,6 +264,7 @@ export class Mover {
         p.z += s.z + uz * along;
       }
       boot.turn.setFromAxisAngle(UP, h).multiply(foot.turn);
+      boot.flex.fromArray(pose.turns, (side === 1 ? LEFT : RIGHT)[3] * 4);
       if (guide && guided > 0 && guide.side === side) {
         const turn = guide.angle * guided;
         for (const p of [boot.want, boot.ball]) {
@@ -273,7 +274,7 @@ export class Mover {
           p.z = guide.z + z * cos(turn) - x * sin(turn) + guide.dz * guided;
           p.y += guide.dy * guided;
         }
-        const low = 0.1 * this.scale - boot.want.y;
+        const low = 0.92 * SOLE * this.scale - boot.want.y;
         if (low > 0) boot.want.y += low;
         boot.turn.premultiply(q.setFromAxisAngle(UP, turn));
       }
@@ -360,6 +361,8 @@ class Boot {
   readonly want = new T.Vector3();
   readonly ball = new T.Vector3();
   readonly turn = new T.Quaternion();
+  /** The bend of the toes against the rest of the boot. */
+  readonly flex = new T.Quaternion();
   /** How much the boot is bearing weight on one spot, 0 to 1. */
   hold = 0;
   private down = false;
@@ -419,9 +422,26 @@ class Boot {
     want.x += this.dx;
     want.z += this.dz;
     want.y += 0.06 * sin(PI * this.lift);
-    // Neither the toes nor the heel go through the turf.
-    let low = 0;
-    for (const z of [-0.055, 0.15]) low = Math.min(low, joint.set(0, -0.104, z).multiplyScalar(scale).applyQuaternion(this.turn).y + want.y);
+    // Neither the toes nor the heel go through the turf, and a boot that
+    // bears weight stands on it, whatever the length of leg above.
+    let low = this.lowest(scale) + want.y;
+    if (low > 0) {
+      const upright = joint.set(0, 1, 0).applyQuaternion(this.turn).y;
+      low *= this.hold * ease((upright - 0.5) / 0.35) * (1 - ease((low - 0.03) / 0.05));
+    }
     want.y -= low;
   }
+
+  /** The lowest part of the boot, against its ankle. */
+  private lowest(scale: number) {
+    let low = Infinity;
+    for (const p of STUDS) low = Math.min(low, joint.copy(p).applyQuaternion(this.turn).y);
+    for (const p of TOES) low = Math.min(low, joint.copy(p).applyQuaternion(this.flex).add(KNUCKLE).applyQuaternion(this.turn).y);
+    return low * scale;
+  }
 }
+
+// What stands on the turf: the boot from the ankle, and the toes from their own joint.
+const STUDS = [-0.024, 0.024].flatMap((x) => [new T.Vector3(x, -SOLE, -0.055), new T.Vector3(x * 1.5, -SOLE, 0.115)]);
+const KNUCKLE = new T.Vector3(0, ...TOE),
+  TOES = [new T.Vector3(-0.03, -SOLE - TOE[0], 0.045), new T.Vector3(0.03, -SOLE - TOE[0], 0.045), new T.Vector3(0, 0.025, 0.085)];

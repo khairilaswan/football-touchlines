@@ -38,6 +38,7 @@ import { strikePose, techniqueFor, strikeTravel } from "./kicks";
 import { closeStride, carryPhase, contactWeight, dribblePose, oppositeControl, isControl, touchIntensity } from "./dribble";
 import { party, type Party } from "./celebrations";
 import { captains, coldWear } from "./coldWear";
+import { PRESS } from "./capture";
 import { Mover } from "./mover";
 import { Actions } from "./actions";
 import { kitChoice, PLAIN, wearFit } from "./kitChoices";
@@ -745,7 +746,7 @@ export function buildPlayers(
           contest < 0.1 &&
           swingKick < 0.04 &&
           (blend === 0 || !!footPose);
-        const clearance = soleHeight(pitch);
+        const clearance = soleHeight(pitch) - (mover ? PRESS : 0);
         targetFoot.set(
           strideX + (cos(yaw) * lateral + sin(yaw) * travel) * profile.scale,
           (clearance + lift) * profile.scale + 1.08 * jump,
@@ -779,7 +780,7 @@ export function buildPlayers(
           const step = delivery.stagger;
           targetFoot.lerp(footGoal.set(
             delivery.x + side * (0.146 * cos(yaw) + step * sin(yaw)) * profile.scale,
-            soleHeight(0) * profile.scale,
+            (soleHeight(0) - (mover ? PRESS : 0)) * profile.scale,
             delivery.anchor + side * (-0.146 * sin(yaw) + step * cos(yaw)) * profile.scale,
           ), plantThrow);
         }

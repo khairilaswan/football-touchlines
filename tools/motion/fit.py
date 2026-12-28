@@ -201,7 +201,7 @@ THEIRS = (0.404945 + 0.415693) * 1.2
 
 K = LEG / THEIRS
 
-SOLE = 0.108  # ankle joint above the grass in a flat stance
+SOLE = 0.067  # ankle joint above the grass in a flat boot: 79 mm to the studs, which press 12 mm into the turf
 
 FOOT = R.from_euler("x", 90, degrees=True)  # our foot frame (toes along +Z) inside theirs (toes along -Y)
 
@@ -352,12 +352,15 @@ SKIN = [
     (14, (0, -0.13, 0), 0.018),
     (4, (0, 0, 0.01), 0.058),
     (10, (0, 0, 0.01), 0.058),
-    (5, (0, -0.07, -0.05), 0.03),
-    (11, (0, -0.07, -0.05), 0.03),
-    (5, (0, -0.085, 0.13), 0.022),
-    (11, (0, -0.085, 0.13), 0.022),
-    (20, (0, -0.01, 0.07), 0.022),
-    (21, (0, -0.01, 0.07), 0.022),
+    # The boot, less what the turf swallows: heel, ball of the foot, toes and their tip.
+    (5, (0, -0.055, -0.045), 0.012),
+    (11, (0, -0.055, -0.045), 0.012),
+    (5, (0, -0.055, 0.12), 0.012),
+    (11, (0, -0.055, 0.12), 0.012),
+    (20, (0, 0.0176, 0.035), 0.012),
+    (21, (0, 0.0176, 0.035), 0.012),
+    (20, (0, 0.04, 0.075), 0.012),
+    (21, (0, 0.04, 0.075), 0.012),
 ]
 
 

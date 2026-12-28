@@ -35,8 +35,8 @@ def feet(t):
             pitch=pitch,
             yaw=yaw,
             bend=bend,
-            heel=P[:, ank] + t.bone(ank).apply([0, -0.085, -0.05]),
-            tip=P[:, ank] + t.bone(ank).apply([0, -0.085, 0.17]),
+            heel=P[:, ank] + t.bone(ank).apply([0, 0.023 - SOLE, -0.05]),
+            tip=P[:, ank] + t.bone(ank).apply([0, 0.023 - SOLE, 0.17]),
         )
     return out
 
@@ -270,8 +270,8 @@ def onfoot(c, info):
         P = c.world()
         ank, toe = ((11, 21), (5, 20))[k]
         tip = P[:, toe] - c.pos * [1, 0, 1]
-        heel = P[:, ank] + c.bone(ank).apply([0, -0.085, -0.05])
-        low = np.minimum(tip[:, 1] - 0.034, heel[:, 1])
+        heel = P[:, ank] + c.bone(ank).apply([0, 0.023 - SOLE, -0.05])
+        low = np.minimum(tip[:, 1] - (SOLE - 0.074), heel[:, 1])
         ax = 0 if lat else 2
         sg = np.sign(info.get("go", 1))
         v = np.roll(tip[:, ax], -1) - np.roll(tip[:, ax], 1)

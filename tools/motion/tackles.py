@@ -75,8 +75,7 @@ def slide():
     for s in (0, 0.09, 0.18, 0.28, 0.40, 0.54, 0.72, 0.92):
         q0, p0 = moment(tail, s)
         keys2.append((1.0 + s * 0.95, (q0, p0)))
-    t = weave(keys + keys2)
-    t = seat(t)
+    t = settle_down(seat(weave(keys + keys2)), 0.40)
     return still(t, 0.52, 0.40, 0.9), dict(hit=0.52, down=0.40, up=1.55)
 
 
@@ -256,7 +255,7 @@ def trip():
     b = r.cut(0.9, 4.0)
     b.pos -= b.pos[0] * [1, 0, 1]
     b = pace(b, 1.12)
-    t = seat(join(a.cut(0, 0.9), b, 0.02))
+    t = settle_down(seat(join(a.cut(0, 0.9), b, 0.02)), 0.47)
     return t, dict(hit=0.06, down=0.42, up=0.9 + 2.3)
 
 
@@ -314,14 +313,14 @@ def knock():
     b = r.cut(1.2, 5.0)
     b.pos -= b.pos[0] * [1, 0, 1] - np.array([0.36, 0, 0.02])
     b = pace(b, 1.12)
-    t = seat(join(a.cut(0, 0.95), b, 0.02))
+    t = settle_down(seat(join(a.cut(0, 0.95), b, 0.02)), 0.28)
     return t, dict(hit=0.05, down=0.40, up=0.95 + 2.95)
 
 
 def tumble():
     """Clipped at speed: over the shoulder, and up again out of the roll."""
     r = recording("127_24", 0, 2.6, 60)
-    t = still(r, 1.0, 1.0, 1.02)
+    t = settle_down(still(r, 1.0, 1.0, 1.02), 0.56)
     return t, dict(hit=0.42, down=1.1, up=1.75)
 
 
