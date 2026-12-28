@@ -77,6 +77,28 @@ export function shouldBufferMatchFrames(input: BufferGateInput): boolean {
   return buffered < input.fps * targetSec;
 }
 
+/**
+ * Monotonic high-water mark of the furthest match frame the viewer has actually reached.
+ * Keeping the timeline anchored to `liveFrame` instead of the current playhead lets
+ * users scrub backward and return forward without shrinking the timeline or spoiling
+ * the buffered lookahead ahead of live.
+ */
+export function computeLiveHighWater(prevLiveFrame: number, currentFrame: number, frameCount: number): number {
+  const maxValid = Math.max(0, frameCount - 1);
+  return Math.min(maxValid, Math.max(0, prevLiveFrame, currentFrame));
+}
+
+/** True when the viewer has scrubbed meaningfully behind their furthest watched moment. */
+export function isBehindLiveEdge(frame: number, liveFrame: number, fps: number): boolean {
+  return liveFrame - frame > Math.max(1, fps * 1.5);
+}
+
+/** Timeline scrubber length clamped to the furthest watched frame (no lookahead spoilers). */
+export function computeTimelineExtent(liveFrame: number, frameCount: number): number {
+  if (frameCount <= 1) return frameCount;
+  return Math.max(2, Math.min(frameCount, Math.ceil(liveFrame + 1)));
+}
+
 export interface SubAllowanceSummary {
   used: number;
   queued: number;

@@ -43,8 +43,29 @@ pub struct Registration {
     /// Cumulative days a player has resided at a club in each foreign nation:
     /// `(player_id, nation_code) -> days`. Grants naturalised second nationality
     /// once `NationRecord::naturalisation_years * 365` days are reached.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// Saved as a list (see `residency_as_list`), because JSON object keys must be strings.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "residency_as_list")]
     pub residency_days: BTreeMap<(Id, String), u16>,
+}
+
+/// JSON object keys must be text, so the `(player_id, nation_code)` residency map
+/// is stored as a list of `[player_id, nation_code, days]` entries.
+mod residency_as_list {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::model::Id;
+
+    pub fn serialize<S: Serializer>(map: &BTreeMap<(Id, String), u16>, s: S) -> Result<S::Ok, S::Error> {
+        let list: Vec<(Id, &str, u16)> = map.iter().map(|((player, nation), days)| (*player, nation.as_str(), *days)).collect();
+        list.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<(Id, String), u16>, D::Error> {
+        let list: Vec<(Id, String, u16)> = Vec::deserialize(d)?;
+        Ok(list.into_iter().map(|(player, nation, days)| ((player, nation), days)).collect())
+    }
 }
 
 fn is_zero_u8(n: &u8) -> bool {
@@ -1084,5 +1105,30 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
         }
         "auto_numbers" => auto_numbers(world, career),
         _ => Err("Unknown registration command.".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn residency_days_json_round_trip() {
+        let mut reg = Registration::default();
+        reg.residency_days.insert((42, "ENG".into()), 365);
+        reg.residency_days.insert((108, "ESP".into()), 1200);
+
+        let json = serde_json::to_string(&reg).expect("Registration with residency_days must serialize to JSON");
+        let decoded: Registration = serde_json::from_str(&json).expect("Registration with residency_days must deserialize from JSON");
+        assert_eq!(decoded, reg);
+    }
+
+    #[test]
+    fn empty_residency_days_omitted_and_defaults() {
+        let reg = Registration::default();
+        let json = serde_json::to_string(&reg).expect("empty Registration must serialize to JSON");
+        assert!(!json.contains("residency_days"));
+        let decoded: Registration = serde_json::from_str(&json).expect("empty Registration must deserialize from JSON");
+        assert_eq!(decoded, reg);
     }
 }

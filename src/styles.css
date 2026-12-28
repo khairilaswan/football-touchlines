@@ -1115,6 +1115,53 @@ td.score small.agg { display: block; font-size: 11px; }
 .watch-modes button.secondary.active,
 .watch-modes .active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700; }
 
+/* Live catch-up transport button (right beside Play/Pause) */
+.live-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.live-jump-btn .live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef4444;
+  flex: none;
+}
+.live-jump-btn.is-live {
+  opacity: 0.72;
+  color: var(--muted);
+  border-color: var(--border);
+  cursor: default;
+}
+.live-jump-btn.is-live .live-dot {
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.7);
+}
+.live-jump-btn.is-behind {
+  background: rgba(220, 38, 38, 0.22);
+  border-color: rgba(239, 68, 68, 0.78);
+  color: #fecaca;
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.28) inset;
+  cursor: pointer;
+}
+.live-jump-btn.is-behind:hover {
+  background: rgba(220, 38, 38, 0.36);
+  border-color: #f87171;
+  color: #fff;
+}
+.live-jump-btn.is-behind .live-dot {
+  background: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.9);
+  animation: pulse 0.95s infinite alternate;
+}
+
 /* Highlight Mode live badge & hard-cut notice */
 .highlight-badge {
   position: absolute;
@@ -1134,6 +1181,10 @@ td.score small.agg { display: block; font-size: 11px; }
   -webkit-backdrop-filter: blur(8px);
   font-size: 11.5px;
   line-height: 1.2;
+}
+.highlight-badge.is-3d {
+  left: 16px;
+  top: 72px;
 }
 .highlight-badge .hl-dot {
   width: 7px;
@@ -1191,6 +1242,10 @@ td.score small.agg { display: block; font-size: 11px; }
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
   backdrop-filter: blur(6px);
   animation: hardcut-in 160ms ease-out;
+}
+.hardcut-pill.is-3d {
+  right: 16px;
+  top: 46px;
 }
 @keyframes hardcut-in {
   from { opacity: 0; transform: translateY(-4px); }

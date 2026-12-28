@@ -662,6 +662,19 @@
   font-weight: 700;
 }
 
+[data-ui-version="v4"] button.secondary.live-jump-btn.is-behind {
+  background: rgba(220, 38, 38, 0.28);
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #fff;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.28);
+}
+
+[data-ui-version="v4"] button.secondary.live-jump-btn.is-behind:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.45);
+  border-color: #fca5a5;
+  color: #fff;
+}
+
 [data-ui-version="v4"] button.link {
   color: var(--v4-accent-2);
 }

@@ -78,7 +78,13 @@ import { useCrowd } from "../../voice/useCrowd";
 import { motionReduced } from "../../ui/prefs";
 import { useBump } from "../../ui/motion";
 import { CompetitionLink } from "../../ui/GameNav";
-import { countActiveOverlays, shouldBufferMatchFrames } from "./live/matchUiHelpers";
+import {
+  computeLiveHighWater,
+  computeTimelineExtent,
+  countActiveOverlays,
+  isBehindLiveEdge,
+  shouldBufferMatchFrames,
+} from "./live/matchUiHelpers";
 import PreMatchDressingRoom from "./live/PreMatchDressingRoom";
 import PreMatchBroadcastOverlay from "./live/PreMatchBroadcastOverlay";
 import { drawPreMatch2DCanvas } from "./live/preMatch2D";
@@ -246,6 +252,8 @@ export default function LiveMatchScreen({
   const snaps = useRef<LiveSnapshot[]>([start.snapshot]);
   const [latest, setLatest] = useState<LiveSnapshot>(start.snapshot);
   const [frame, setFrame] = useState(0);
+  /** Furthest match frame actually reached by the viewer (monotonic DVR live edge). */
+  const [liveFrame, setLiveFrame] = useState(0);
   const [trails, setTrails] = useState(false);
   const [heat, setHeat] = useState<{ team: number; player: Id | null } | null>(null);
   /** Live heat on the pitch: which side, over the whole match or the last 15 minutes. */
@@ -643,6 +651,11 @@ export default function LiveMatchScreen({
     [watchMode, events, notes, frameCount, fps, stream],
   );
   const ended = engineDone && frame >= frameCount - 1.01;
+  const liveEdge = computeLiveHighWater(liveFrame, frame, frameCount);
+  useEffect(() => {
+    if (liveEdge > liveFrame) setLiveFrame(liveEdge);
+  }, [liveEdge, liveFrame]);
+  const behindLive = !preMatch && frameCount > 1 && isBehindLiveEdge(frame, liveEdge, fps);
   const activeHighlight = useMemo(
     () => (isHighlightMode && !preMatch && !ended ? findActiveHighlight(highlightClips, frame, skippedClipIds) : null),
     [isHighlightMode, preMatch, ended, highlightClips, frame, skippedClipIds],
@@ -725,9 +738,9 @@ export default function LiveMatchScreen({
 
   // Keep a lookahead buffer ahead of the picture (62s between highlights so 20–30s lead-ins
   // and 30–45s set-piece dead-ball waits are known without ever rewinding the clock).
-  // Pause advancing the frontier while playing a highlight so manager commands land right after it.
+  // Pause advancing the frontier while playing a highlight or scrubbed back behind live (DVR pause).
   useEffect(() => {
-    const pauseAhead = Boolean(activeHighlight && frameCount - activeHighlight.endFrame >= fps * 8);
+    const pauseAhead = behindLive || Boolean(activeHighlight && frameCount - activeHighlight.endFrame >= fps * 8);
     if (
       !shouldBufferMatchFrames({
         preMatch,
@@ -2040,6 +2053,10 @@ export default function LiveMatchScreen({
   function seek(f: number) {
     setReplay(null);
     setPlaying(false);
+    setFlash(null);
+    setEventPill(null);
+    setCutNotice(null);
+    camRef.current = null;
     frameRef.current = f;
     lastSeen.current = f;
     varSeen.current = f;
@@ -2050,6 +2067,22 @@ export default function LiveMatchScreen({
       return next;
     });
     setFrame(f);
+  }
+  function goLive() {
+    const maxValid = Math.max(0, stream.frames.length / fl - 1);
+    const target = Math.min(maxValid, liveEdge);
+    setReplay(null);
+    setFlash(null);
+    setEventPill(null);
+    setCutNotice(null);
+    camRef.current = null;
+    frameRef.current = target;
+    lastSeen.current = target;
+    varSeen.current = target;
+    setFrame(target);
+    if (!ended && !atBreak && !incident && !preMatch) {
+      setPlaying(true);
+    }
   }
   const heatValue = useMemo(() => {
     if (!heat) return null;
@@ -2846,7 +2879,7 @@ export default function LiveMatchScreen({
                     />
                   )}
                   {activeHighlight && !replay && !ended && (
-                    <div className="highlight-badge" role="status" data-testid="highlight-badge">
+                    <div className={`highlight-badge ${activeStadium ? "is-3d" : ""}`} role="status" data-testid="highlight-badge">
                       <span className="hl-dot" aria-hidden="true" />
                       <strong>HIGHLIGHT</strong>
                       <span className="hl-clock">{clock(periods, fps, frame)}</span>
@@ -2857,7 +2890,7 @@ export default function LiveMatchScreen({
                     </div>
                   )}
                   {cutNotice && !replay && !flash && (
-                    <div key={cutNotice.key} className="hardcut-pill" role="status" data-testid="hardcut-pill">
+                    <div key={cutNotice.key} className={`hardcut-pill ${activeStadium ? "is-3d" : ""}`} role="status" data-testid="hardcut-pill">
                       {cutNotice.text}
                     </div>
                   )}
@@ -2986,9 +3019,9 @@ export default function LiveMatchScreen({
           {(showBottom || expanded) && !preMatch && frameCount > 1 && (
             <Timeline
               frame={frame}
-              total={isHighlightMode ? Math.max(2, Math.min(frameCount, Math.ceil(frame + 1))) : frameCount}
-              events={isHighlightMode ? shownEvents : events}
-              strip={isHighlightMode ? strip.slice(0, Math.max(1, Math.ceil((frame + 1) / Math.max(1, Math.round(fps * STRIP_SECONDS))))) : strip}
+              total={computeTimelineExtent(liveEdge, frameCount)}
+              events={events.filter((e) => e.frame <= liveEdge + 0.01)}
+              strip={strip.slice(0, Math.max(1, Math.ceil((liveEdge + 1) / Math.max(1, Math.round(fps * STRIP_SECONDS)))))}
               home={home.name}
               away={away.name}
               minuteAt={(f) => clock(periods, fps, f)}
@@ -3038,6 +3071,17 @@ export default function LiveMatchScreen({
               data-tip={preMatch ? "Head out from the dressing room to kick off first." : "Pause to think; you can make changes while paused."}
             >
               {playing ? "Pause" : "Play"}
+            </button>
+            <button
+              type="button"
+              className={`secondary small live-jump-btn ${behindLive ? "is-behind" : "is-live"}`}
+              disabled={preMatch || !behindLive}
+              onClick={goLive}
+              data-testid="go-live-btn"
+              data-tip={behindLive ? `Jump back to live (${clock(periods, fps, liveEdge)})` : "You are watching live"}
+            >
+              <span className="live-dot" aria-hidden="true" />
+              {behindLive ? `LIVE · ${clock(periods, fps, liveEdge)}` : "LIVE"}
             </button>
             <div className="watch-modes" role="group" aria-label="Highlight mode">
               {WATCH_MODES.map((m) => (

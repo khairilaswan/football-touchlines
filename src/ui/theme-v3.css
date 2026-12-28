@@ -1694,6 +1694,18 @@
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22) inset;
 }
 
+[data-ui-version="v3"] button.secondary.live-jump-btn.is-behind {
+  background: rgba(220, 38, 38, 0.24);
+  border-color: rgba(239, 68, 68, 0.8);
+  color: #fee2e2;
+}
+
+[data-ui-version="v3"] button.secondary.live-jump-btn.is-behind:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.4);
+  border-color: #f87171;
+  color: #fff;
+}
+
 [data-ui-version="v3"] button.link {
   background: none;
   border: none;

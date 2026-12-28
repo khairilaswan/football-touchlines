@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  computeLiveHighWater,
   computeSubAllowance,
+  computeTimelineExtent,
   countActiveOverlays,
   decodeTouchlineDragText,
   encodeTouchlineDragText,
   evaluateLiveSlotFit,
   formatQueuedTouchlineSummary,
+  isBehindLiveEdge,
   normalizeTouchTab,
   queueSubPair,
   resolveTouchlineDrop,
@@ -133,6 +136,22 @@ test("shouldBufferMatchFrames blocks match stepping while preMatch is active and
     shouldBufferMatchFrames({ ...base, preMatch: false, frameCount: 60, frame: 50, lookaheadSec: 62, pauseAhead: true }),
     true,
   );
+});
+
+test("live-edge high-water helpers preserve timeline span on rewind and detect behind-live cleanly", () => {
+  // Advances monotonically with playback, never exceeds buffered frameCount - 1
+  const atSixMin = computeLiveHighWater(0, 3600, 4200);
+  assert.equal(atSixMin, 3600);
+  // Dragging backward to 1' (600) preserves the 6' (3600) high-water mark
+  const afterRewind = computeLiveHighWater(atSixMin, 600, 4200);
+  assert.equal(afterRewind, 3600);
+  // Timeline extent stays at 6' (3601) — never shrinks to 1' and never reveals the 4200 lookahead
+  assert.equal(computeTimelineExtent(afterRewind, 4200), 3601);
+  // Behind-live triggers when scrubbed back > 1.5s, and clears once back within 1.5s of live
+  assert.equal(isBehindLiveEdge(600, afterRewind, 10), true);
+  assert.equal(isBehindLiveEdge(3580, afterRewind, 10), true);
+  assert.equal(isBehindLiveEdge(3590, afterRewind, 10), false);
+  assert.equal(isBehindLiveEdge(3600, afterRewind, 10), false);
 });
 
 test("swapPitchAssignment swaps two slots immutably and ignores out-of-bounds or identical indices", () => {
