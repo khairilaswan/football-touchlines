@@ -40,7 +40,7 @@ import { buildPlayers } from "./players";
 import { drawOverlays, heatLayer, type ViewOptions } from "./overlays";
 import { loadStadiumArt } from "./art";
 import { loadAthlete, type AthleteArt } from "./athleteModel";
-import { lights } from "./lighting";
+import { NEAR_SHADOWS, lights } from "./lighting";
 import { minuteParts } from "../presentation";
 import { WALKOUT_LINEUP_END } from "../walkoutBeats";
 import { beforeKickOff } from "./walkout";
@@ -620,8 +620,10 @@ export async function createStadium(
   renderer.shadowMap.enabled = !!budget.shadow;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   canvas.addEventListener("webglcontextlost", onError);
-  const lens = broadcastLens(renderer, camera, budget, { night, weather, glow: night });
+  const lens = broadcastLens(renderer, camera, budget, { night, weather, glow: night || budget.detail >= 2, film: true });
   const grades = [gradeFor(true, weather), gradeFor(false, weather)];
+  // A white shirt in the sun spreads a little light in the lens, too.
+  if (!night) lens.grade(grades[1], 0.03);
   const resources = new Set<{ dispose(): void }>();
   let shared: Map<number, T.BufferGeometry> | undefined;
   let athlete: AthleteArt | undefined;
@@ -732,6 +734,7 @@ export async function createStadium(
     const heat = heatLayer(scene, L, W);
     const follow = cameraOperator(camera);
     const foreground = new T.Vector3(),
+      aim = new T.Vector3(),
       shown = { x: 0, z: 0, half: 0 };
     const dynamicDirector = createDynamicDirectorState();
     const shadow = contactShadows(scene, players.boots, players.centres, staff.models, sun.state, !!budget.shadow);
@@ -751,6 +754,8 @@ export async function createStadium(
       targetBall = new T.Vector3();
     let lastRatio = 0;
     let lastAngle: Angle | undefined;
+    /** How far away a free camera is sharp. */
+    let sharp = 20;
     let wasIntro = false;
   let lastBottleKickToken = 0;
     const intervals: number[] = [];
@@ -926,7 +931,8 @@ export async function createStadium(
         }
         metrics.nearFans = crowd(time + (before ?? 0), pulse.reaction, pulse.age, camera, canvas.height, minute + extra, pulse.score.join(" – "), pulse, angle);
         staff.detail(camera, canvas.height);
-        const close = CLOSE_GRASS_ANGLES.has(angle);
+        // A free camera, or one that follows a celebration, can come down to the grass as well.
+        const close = CLOSE_GRASS_ANGLES.has(angle) || camera.position.y < 4;
         // Put the fine shadow map and the patch of individual blades in
         // front of low cameras, even when the ball is on the other wing.
         if (close && camera.position.y < 5) {
@@ -939,7 +945,14 @@ export async function createStadium(
           const wide = Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * Math.max(1, camera.aspect);
           Object.assign(shown, { x: f.bm, z: f.bym, half: foreground.distanceTo(camera.position) * wide });
         }
-        sun(day.clock(f.periods, f.fps, f.viewFrame), foreground.x, foreground.z, shown);
+        // The finest shadows of the sun start at the feet of a low camera and reach as far as they go.
+        let { x: crispX, z: crispZ } = foreground;
+        if (camera.position.y < 6) {
+          camera.getWorldDirection(aim).setY(0).normalize();
+          crispX = camera.position.x + aim.x * NEAR_SHADOWS * 0.72;
+          crispZ = camera.position.z + aim.z * NEAR_SHADOWS * 0.72;
+        }
+        sun(day.clock(f.periods, f.fps, f.viewFrame), crispX, crispZ, shown);
         if (night) lens.grade(mixGrades(grades[0], grades[1], sun.state.air), 0.07 * sun.state.lamps);
         pitchFx(f, close, players.boots, foreground);
         shadow(f, actors, intro);
@@ -950,8 +963,20 @@ export async function createStadium(
           const interactables = buildMatchInteractables(f, actors, [home, away], userSideNow, people, staff.npcs);
           focused = findFocusedInteractable(camera, interactables);
         }
+        if (angle === "freeDrone" && !special) {
+          let nearest = 20;
+          for (const p of f.coords) {
+            if (!p) continue;
+            const away = _aim.set(p.xm, 1.1, p.ym).distanceTo(camera.position);
+            if (away >= nearest) continue;
+            _aim.project(camera);
+            if (_aim.z < 1 && Math.abs(_aim.x) < 0.42 && Math.abs(_aim.y) < 0.95) nearest = away;
+          }
+          // Pull the focus from one player to the next, as a camera operator does.
+          sharp = cut || dt <= 0 ? nearest : T.MathUtils.damp(sharp, nearest, 7, dt);
+        }
         renderer.info.reset();
-        lens.render(scene, angle, focusDistance, cut ? -1 : dt, focused?.distance);
+        lens.render(scene, angle, focusDistance, cut ? -1 : dt, angle === "freeDrone" && !special ? sharp : focused?.distance);
         metrics.draws = renderer.info.render.calls;
         metrics.triangles = renderer.info.render.triangles;
         metrics.textureCount = renderer.info.memory.textures;

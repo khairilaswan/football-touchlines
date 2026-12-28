@@ -4,7 +4,8 @@ import { randomStream } from "./surfaces";
 
 // One instanced tuft batch around the play. Wrap existing blade roots in
 // world space as the camera tracks, shrinking them before they cross an edge.
-export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: number, W: number, count: number, wind: boolean) {
+// `fine` is for matches: narrow, bent blades that stand in the turf of `lawnShader`.
+export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: number, W: number, count: number, wind: boolean, fine = false) {
   if (!count) return () => {};
   const random = randomStream(813);
   const roots = new Float32Array(4 * count);
@@ -17,23 +18,17 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
   const geo = new T.InstancedBufferGeometry();
   geo.instanceCount = count;
   geo.setAttribute("rootData", new T.InstancedBufferAttribute(roots, 4));
-  geo.setAttribute(
-    "position",
-    new T.Float32BufferAttribute([
-      -0.005, 0, 0, 0.005, 0, 0, 0.004, 1, 0.012,
-      0, 0, -0.005, 0, 0, 0.005, -0.014, 0.84, 0.004,
-      0.003, 0, -0.004, 0.01, 0, 0.003, 0.019, 0.94, -0.013,
-      -0.009, 0, 0.003, -0.003, 0, -0.003, -0.011, 0.72, -0.014,
-    ], 3),
-  );
-  geo.setAttribute(
-    "normal",
-    new T.Float32BufferAttribute(
-      Array.from({ length: 36 }, (_, i) => +(i % 3 === 1)),
-      3,
-    ),
-  );
-  geo.setAttribute("uv", new T.Float32BufferAttribute(new Float32Array(24), 2));
+  const position = fine
+    ? bentBlades(random)
+    : [
+        -0.005, 0, 0, 0.005, 0, 0, 0.004, 1, 0.012,
+        0, 0, -0.005, 0, 0, 0.005, -0.014, 0.84, 0.004,
+        0.003, 0, -0.004, 0.01, 0, 0.003, 0.019, 0.94, -0.013,
+        -0.009, 0, 0.003, -0.003, 0, -0.003, -0.011, 0.72, -0.014,
+      ];
+  geo.setAttribute("position", new T.Float32BufferAttribute(position, 3));
+  geo.setAttribute("normal", new T.Float32BufferAttribute(position.map((_, i) => +(i % 3 === 1)), 3));
+  geo.setAttribute("uv", new T.Float32BufferAttribute(new Float32Array((position.length / 3) * 2), 2));
   const focus = new T.Vector2(),
     clock = { value: 0 };
   // Share colour, roughness and reflection response with the surface below.
@@ -66,10 +61,10 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
         offset+=diff*tread*.24*position.y;
         weight*=1.-.89*tread;
       }
-      vec3 transformed=vec3(base.x+offset.x,position.y*(.016+rootData.w*.017)*weight,base.y+offset.y);
+      vec3 transformed=vec3(base.x+offset.x,position.y*${fine ? "(.012+rootData.w*.016)" : "(.016+rootData.w*.017)"}*weight,base.y+offset.y);
       if(weight<=0.)transformed.y=-.04;
       vMapUv=(vec2(base.x,pitchSpan.y-base.y)+vec2(8.,-8.))/pitchSpan;
-      bladeShade=.63+position.y*.59+rootData.w*.12;
+      bladeShade=${fine ? ".50+position.y*.80+(fract(rootData.w*7.3)-.5)*.36" : ".63+position.y*.59+rootData.w*.12"};
     `,
       );
     // Both sides of a cut blade receive the same upward turf lighting.
@@ -78,6 +73,7 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
       "#include <normal_fragment_begin>\n normal *= faceDirection;",
     );
     s.fragmentShader =
+      (fine ? "#define BLADE\n" : "") +
       "varying float bladeShade;\n" +
       s.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n diffuseColor.rgb *= bladeShade;");
   };
@@ -100,4 +96,26 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
     focus.set(T.MathUtils.clamp(x, -4, L + 4), T.MathUtils.clamp(z, -4, W + 4));
     clock.value = time * (wind ? 5 : 2.3);
   };
+}
+
+/** A tuft of five blades, each of three triangles that lean over as they rise. The height is 0 to 1. */
+function bentBlades(random: () => number) {
+  const out: number[] = [];
+  for (let k = 0; k < 5; k++) {
+    const turn = random() * Math.PI * 2,
+      way = turn + (random() - 0.5) * 2;
+    const x = (random() - 0.5) * 0.044,
+      z = (random() - 0.5) * 0.044,
+      tall = 0.62 + 0.38 * random(),
+      lean = 0.006 + 0.012 * random(),
+      wide = 0.0019 + 0.0008 * random();
+    const at = (side: number, height: number, width: number) => [
+      x + side * width * Math.cos(turn) + lean * height * height * Math.sin(way),
+      height * tall,
+      z - side * width * Math.sin(turn) + lean * height * height * Math.cos(way),
+    ];
+    const [a, b, c, d, tip] = [at(-1, 0, wide), at(1, 0, wide), at(-1, 0.6, wide * 0.8), at(1, 0.6, wide * 0.8), at(0, 1, 0)];
+    out.push(...a, ...b, ...c, ...c, ...b, ...d, ...c, ...d, ...tip);
+  }
+  return out;
 }

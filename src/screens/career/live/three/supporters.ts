@@ -1,5 +1,6 @@
 import type { Pulse } from "./atmosphere";
 import * as T from "three";
+import type { Sunlight } from "./lighting";
 import type { Budget } from "./quality";
 import { fanAct, LOOKS, sectionMotion } from "./crowdPoses";
 
@@ -83,7 +84,44 @@ type Chants = {
   goal: { value: T.Vector2 };
   /** How warmly both ends greet the teams as they come out, 0 to 1. */
   welcome: { value: number };
-};
+} & Sunlight;
+// Sun on a flat picture of a person. The shadow map tells whether the sun gets to
+// their seat, and the picture is lit as if it went round: bright on the side
+// towards the sun, dark on the other.
+const sunVertex = /* glsl */ `
+#include <packing>
+  uniform sampler2D sunMap; uniform mat4 sunMatrix; uniform vec4 sunWay;
+  varying vec4 sunny;
+  void sunSeat(mat4 seated){
+    sunny=vec4(0.);
+    if(sunWay.w<=0.)return;
+    vec3 at=(sunMatrix*(seated*vec4(0.,.62,.1,1.))).xyz;
+    float lit=1.;
+    if(max(abs(at.x-.5),abs(at.y-.5))<.498){
+      lit=0.;
+      for(int i=0;i<4;i++)lit+=.25*step(at.z-.0022,unpackRGBAToDepth(textureLod(sunMap,at.xy+(vec2(float(i-2*(i/2)),float(i/2))-.5)*.0009,0.)));
+    }
+    vec3 ahead=normalize((seated*vec4(0.,0.,1.,0.)).xyz),right=normalize((seated*vec4(1.,0.,0.,0.)).xyz);
+    sunny=vec4(dot(ahead,sunWay.xyz),dot(right,sunWay.xyz),sunWay.y,1.+lit);
+  }`;
+const sunFragment = /* glsl */ `
+  varying vec4 sunny;
+  // The sheets were cut out against magenta, which still tints the edges.
+  vec3 clean(vec3 c){float spill=max(0.,min(c.r,c.b)-c.g*1.04);return c-vec3(spill,0.,spill);}
+  // No two people wear quite the same: their own clothes, hair and complexion differ a little.
+  vec3 own(vec3 c,float seed,float high){
+    float most=max(c.r,max(c.g,c.b)),grey=1.-smoothstep(.18,.5,(most-min(c.r,min(c.g,c.b)))/(most+.003));
+    float a=fract(seed*61.7),b=fract(seed*173.3);
+    vec3 dye=a<.3?vec3(.62,.80,1.30):a<.45?vec3(1.25,.86,.70):a<.58?vec3(.80,1.04,.78):a<.68?vec3(1.32,.70,.72):vec3(1.);
+    c*=mix(vec3(1.),dye*mix(.65,1.9,b*b),grey*(1.-smoothstep(.60,.70,high)));
+    return c*mix(vec3(1.),mix(vec3(.72,.66,.60),vec3(1.1,1.06,1.02),b),smoothstep(.62,.70,high));
+  }
+  vec3 sunOn(vec2 across){
+    if(sunny.w<.5)return vec3(1.);
+    float turn=clamp((across.x-.5)*2.7,-1.3,1.3);
+    float facing=max(0.,.86*(sunny.x*cos(turn)+sunny.y*sin(turn))+.5*sunny.z*smoothstep(.1,.9,across.y));
+    return mix(vec3(.80,.86,.98),vec3(.86,.88,.94)+vec3(2.7,2.45,2.05)*facing,sunny.w-1.);
+  }`;
 function supporters(chant: Chants) {
   const mat = new T.MeshLambertMaterial();
   mat.onBeforeCompile = (s) => {
@@ -169,7 +207,8 @@ function frontRow(chant: Chants, sheet: T.Texture) {
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, chant);
     s.vertexShader =
-      "attribute vec4 seat; uniform float clock, cheer, energy; uniform vec2 goal; varying vec3 fan;\n" +
+      "attribute vec4 seat; uniform float clock, cheer, energy; uniform vec2 goal; varying vec3 fan; varying float across, person;\n" +
+      sunVertex +
       sectionMotion +
       fanAct +
       s.vertexShader
@@ -184,7 +223,10 @@ function frontRow(chant: Chants, sheet: T.Texture) {
       vec2 cell=vec2(mod(seat.x,12.),4.-pose);
       vec2 localUV=vec2(mix(uv.x,1.-uv.x,step(.5,fract(seat.z*11.))),uv.y);
       vMapUv=(cell+localUV*vec2(.99,.995)+vec2(.005,.0025))/vec2(12.,5.);
-      fan=vec3(seat.y,seat.w,uv.y);`,
+      fan=vec3(seat.y,seat.w,uv.y);
+      across=uv.x;
+      person=seat.z;
+      sunSeat(modelMatrix*instanceMatrix);`,
         )
         .replace(
           "#include <begin_vertex>",
@@ -197,17 +239,18 @@ function frontRow(chant: Chants, sheet: T.Texture) {
       transformed.y+=.012*wave-100.*mood.z+standing*(.26+step(3.5,pose)*-.03+(1.-step(3.5,pose))*.07*abs(sin(clock*6.+phase)));`,
         );
     s.fragmentShader =
-      "varying vec3 fan; uniform vec3 home,away;\n" +
+      "varying vec3 fan; varying float across, person; uniform vec3 home,away;\n" +
+      sunFragment +
       s.fragmentShader.replace(
         "#include <map_fragment>",
         `
       #include <map_fragment>
       vec3 fabric=diffuseColor.rgb;
       float peak=max(fabric.r,fabric.b);
-      float club=smoothstep(.012,.05,min(fabric.r,fabric.b)-2.*fabric.g)*(1.-smoothstep(.18,.4,abs(fabric.r-fabric.b)/max(peak,.01)));
+      float club=smoothstep(.004,.04,min(fabric.r,fabric.b)-1.3*fabric.g)*(1.-smoothstep(.18,.4,abs(fabric.r-fabric.b)/max(peak,.01)));
       vec3 colour=mix(home,away,fan.x);
-      diffuseColor.rgb=mix(fabric,mix(colour,vec3(.065,.078,.105),.14)*(peak*1.55+.01),club);
-      diffuseColor.rgb*=vec3(.96,.98,1.04)*fan.y*(.36+.64*smoothstep(.04,.49,fan.z));
+      diffuseColor.rgb=mix(own(clean(fabric),person,fan.z),mix(colour,vec3(.065,.078,.105),.14)*(peak*1.55+.01),club);
+      diffuseColor.rgb*=vec3(.96,.98,1.04)*fan.y*(.36+.64*smoothstep(.04,.49,fan.z))*sunOn(vec2(across,fan.z));
       diffuseColor.a*=smoothstep(.0,.1,fan.z);`,
       );
   };
@@ -228,7 +271,9 @@ function farRows(chant: Chants, map: T.Texture) {
       uniform vec3 home, away;
       varying vec4 fan;
       varying vec3 cloth, hands;
+      varying float across, person;
       ` +
+      sunVertex +
       sectionMotion +
       fanAct +
       s.vertexShader
@@ -248,6 +293,9 @@ function farRows(chant: Chants, map: T.Texture) {
       // Three people celebrate in dark plain tops, which only a dye recolours.
       float plain=dye<.5?0.:who==1.?58.:who==15.?21.:who==18.?33.:0.;
       fan=vec4(localUV,seat.w,plain);
+      across=uv.x;
+      person=seat.z;
+      sunSeat(modelMatrix*instanceMatrix);
       float clapping=step(.5,now.x)*step(now.x,1.5);
       hands=vec3(.61,.45,clapping*.2*sin(clock*12.+seat.z*9.));`,
         )
@@ -259,7 +307,8 @@ function farRows(chant: Chants, map: T.Texture) {
       transformed.y+=.017*wave-.08*max(mood.y,step(3.5,now.x))-100.*mood.z+now.y*(.12+.03*singing)+joy*.13*abs(sin(clock*5.+phase));`,
         );
     s.fragmentShader =
-      "varying vec4 fan; varying vec3 cloth,hands;\n" +
+      "varying vec4 fan; varying vec3 cloth,hands; varying float across, person;\n" +
+      sunFragment +
       s.fragmentShader.replace(
         "#include <map_fragment>",
         `
@@ -272,7 +321,7 @@ function farRows(chant: Chants, map: T.Texture) {
       float red=smoothstep(.02,.1,fabric.r-2.25*fabric.g)*smoothstep(.01,.06,fabric.r-fabric.b);
       red*=1.-smoothstep(.64,.79,fan.y);
       vec3 worn=mix(cloth,vec3(.054,.067,.095),.16);
-      diffuseColor.rgb=mix(fabric,worn*(fabric.r*1.53+.012),red);
+      diffuseColor.rgb=mix(own(fabric,person,fan.y),worn*(fabric.r*1.53+.012),red);
       if(fan.w>0.){
         float most=max(fabric.r,max(fabric.g,fabric.b)),least=min(fabric.r,min(fabric.g,fabric.b));
         vec2 head=(fan.xy-vec2(.575,.76))/vec2(.24,.17);
@@ -280,7 +329,7 @@ function farRows(chant: Chants, map: T.Texture) {
         top*=(1.-smoothstep(.07,.13,most))*smoothstep(.9,1.1,dot(head,head))*smoothstep(.06,.09,fan.y);
         diffuseColor.rgb=mix(diffuseColor.rgb,worn*min(1.5,.75*fan.w*most),top);
       }
-      diffuseColor.rgb*=vec3(.92,.97,1.1)*fan.z*(.24+.76*smoothstep(.08,.72,fan.y));
+      diffuseColor.rgb*=vec3(.92,.97,1.1)*fan.z*(.24+.76*smoothstep(.08,.72,fan.y))*sunOn(vec2(across,fan.y));
       diffuseColor.a*=smoothstep(.0,.16,fan.y);`,
       );
   };
@@ -306,6 +355,7 @@ export function hybridCrowd(
     away: { value: new T.Color(away) },
     goal: { value: new T.Vector2(1e4, -1) },
     welcome: { value: 0 },
+    ...((scene.userData.sunlight as Sunlight | undefined) ?? { sunMap: { value: null }, sunMatrix: { value: new T.Matrix4() }, sunWay: { value: new T.Vector4() } }),
   };
   function feel(time: number, team: number, age: number, pulse?: Pulse, welcome = 0) {
     chant.welcome.value = welcome;

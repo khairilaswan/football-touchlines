@@ -159,3 +159,100 @@ export function eveningSky(cloudy: boolean, detail: number) {
     },
   });
 }
+
+/** The sky behind a match by day: blue that deepens overhead, a glow round the sun,
+ * fair-weather clouds with lit tops and grey bases, and hazy trees beyond the
+ * stands. A closed grey deck when it is `cloudy`. Like the evening sky it is one
+ * sheet, drawn last. */
+export function daySky(cloudy: boolean, detail: number) {
+  const uniforms = {
+    sun: { value: new T.Vector3(0, 1, 0) },
+    drift: { value: 0 },
+    cover: { value: cloudy ? 1 : 0 },
+  };
+  const dome = new T.Mesh(
+    new T.PlaneGeometry(2, 2),
+    new T.ShaderMaterial({
+      uniforms,
+      defines: { OCTAVES: [3, 4, 6, 7][detail] },
+      depthWrite: false,
+      vertexShader: `
+      varying vec3 vWay;
+      void main(){
+        vWay=(inverse(projectionMatrix)*vec4(position.xy,1.,1.)).xyz*mat3(viewMatrix);
+        gl_Position=vec4(position.xy,1.,1.);
+      }`,
+      fragmentShader: `
+      uniform vec3 sun;
+      uniform float drift,cover;
+      varying vec3 vWay;
+      float hash(vec2 p){
+        vec3 q=fract(p.xyx*.1031);
+        q+=dot(q,q.yzx+33.33);
+        return fract((q.x+q.y)*q.z);
+      }
+      float noise(vec2 p){
+        vec2 i=floor(p),f=fract(p);
+        f*=f*(3.-2.*f);
+        return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
+      }
+      // Billows: round on top of each other, as rising air makes them.
+      float cloud(vec2 p,int octaves){
+        float sum=0.,share=.5;
+        p+=.55*vec2(noise(p*.7+3.1),noise(p*.7+8.4));
+        for(int i=0;i<OCTAVES;i++){
+          if(i>=octaves)break;
+          float n=noise(p);
+          sum+=(i<2?n:1.-abs(2.*n-1.))*share;
+          p=mat2(1.6,1.2,-1.2,1.6)*p+5.7;
+          share*=.5;
+        }
+        return sum;
+      }
+      void main(){
+        vec3 way=normalize(vWay);
+        float up=max(way.y,0.),toward=max(dot(way,sun),0.);
+        vec3 haze=mix(vec3(.58,.79,1.04),vec3(.70,.75,.81),cover);
+        vec3 light=mix(haze,mix(vec3(.030,.17,.60),vec3(.50,.56,.63),cover),pow(up,mix(.52,.7,cover)));
+        float warm=1.-smoothstep(.25,.8,sun.y);
+        light+=(1.-cover)*(vec3(1.,.90,.72)*(.16*pow(toward,9.)+.45*pow(toward,90.))+vec3(9.,8.2,6.6)*smoothstep(.99985,.99996,toward));
+        light=mix(light,light*vec3(1.12,.97,.80),warm*exp(-up*5.)*.6);
+        if(way.y>.004){
+          vec2 at=way.xz/(way.y+.10)*1.15+vec2(drift,drift*.4)+13.7;
+          float shape=cloud(at,OCTAVES);
+          float thick=smoothstep(mix(.62,.24,cover),mix(.80,.66,cover),shape);
+          if(thick>0.){
+            // The side that faces the sun is white, and what lies behind it grey.
+            vec2 step_=sun.xz/max(length(sun.xz),.05)*.085;
+            float deep=.62*(cloud(at+step_,3)-cloud(at,3))+.38*(cloud(at+step_*2.2,3)-cloud(at,3));
+            float lit=clamp(.72-deep*4.6-.42*(thick-.5)*(1.-.6*cover),0.,1.);
+            vec3 body=mix(mix(vec3(.42,.50,.62),vec3(.44,.48,.54),cover),mix(vec3(1.18,1.15,1.09),vec3(.80,.84,.89),cover),lit);
+            // Thin edges let the sun through.
+            body+=(1.-cover)*vec3(.8,.72,.56)*pow(toward,14.)*(1.-thick);
+            light=mix(light,body,thick*mix(.95,.9,cover)*smoothstep(.004,.13,way.y));
+          }
+          light=mix(light,haze,exp(-up*mix(17.,9.,cover))*.75);
+        }
+        // Trees and roofs beyond the ground, pale with distance.
+        float round_=atan(way.z,way.x)*14.;
+        float crowns=.012+.013*noise(vec2(round_,1.))+.010*noise(vec2(round_*4.3,7.))+.005*noise(vec2(round_*17.,3.))+.002*noise(vec2(round_*61.,5.));
+        float edge=max(fwidth(way.y),.0004);
+        float land=smoothstep(crowns+edge,crowns-edge,way.y);
+        vec3 wood=mix(vec3(.105,.15,.085),vec3(.16,.21,.11),noise(vec2(round_*9.,way.y*900.)));
+        light=mix(light,mix(wood*mix(1.,.72,cover),haze,.46),land);
+        gl_FragColor=vec4(max(light,0.),1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    }),
+  );
+  dome.frustumCulled = false;
+  dome.renderOrder = 2;
+  dome.name = "day sky";
+  return Object.assign(dome, {
+    show(clock: number, sun: T.Vector3) {
+      uniforms.sun.value.copy(sun);
+      uniforms.drift.value = clock * 0.006;
+    },
+  });
+}

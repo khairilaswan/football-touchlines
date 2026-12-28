@@ -249,6 +249,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         vec2 middle=mix(vec2(.197,.022),vec2(.112,.012),shorts)*vec2(sign(position.x),1.);
         float room=mix(.007*max(0.,-fit.x)*detail.y*(1.-smoothstep(.29,.35,position.y))-.013*max(0.,fit.x)*hem,.007*max(0.,-fit.y)*(1.-smoothstep(-.20,-.12,position.y)),shorts);
         transformed.xz+=normalize(position.xz-middle)*room;
+        // The waistband stays inside the shirt when a player lunges or bends.
+        transformed.xz-=(transformed.xz-vec2(0.,.02))*.13*shorts*(1.-tracksuit)*smoothstep(.034,.070,position.y);
       }
       // Whatever lies underneath is drawn in, or it would come through the
       // coarser cloth of a distant player.
@@ -259,6 +261,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           part>2.5&&part<3.5?.004*over.y*(1.-detail.y)*smoothstep(-.822,-.830,position.y):0.;
         transformed-=normal*covered;
       }
+      // So is the upper arm inside a sleeve that lies on it when the arm is raised.
+      if(part<.5&&detail.y<.5&&abs(position.x)>.13)transformed-=normal*.007*smoothstep(.292,.314,position.y)*(1.-smoothstep(.44,.48,position.y));
+      // And the slope of the neck under the shirt, beside the collar.
+      if(part<.5&&position.y>.44&&position.y<.565)transformed-=normal*.009*smoothstep(.058,.078,abs(position.x))*(1.-smoothstep(.13,.17,abs(position.x)));
       transformed+=normal*.004*bandOn(position,part,detail.y)*step(abs(position.y-.335),.024);
       // Trousers are the shorts, the thighs and the socks in one: draw all three
       // to one round leg, and let each go under the next where they meet.
@@ -311,6 +317,36 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         vec3 v=fract(vec3(st.xyx)*vec3(.1031,.103,.0973));
         v+=dot(v,v.yzx+33.33);
         return fract((v.x+v.y)*v.z);
+      }
+      // Smooth noise through the body, for what has no edges: blood, oil and pores.
+      float mottle(vec3 p){
+        vec3 i=floor(p),f=fract(p);
+        f=f*f*(3.-2.*f);
+        vec4 n=i.x+i.y*57.+113.*i.z+vec4(0.,57.,113.,170.);
+        vec4 a=fract(sin(n)*43758.5453),c=fract(sin(n+1.)*43758.5453);
+        vec4 m=mix(a,c,f.x);
+        return mix(mix(m.x,m.y,f.y),mix(m.z,m.w,f.y),f.z);
+      }
+      // How much of a pixel is living skin, and how oily it is there.
+      float flesh=0.,oil=0.;
+      float hung=0.;
+      // How a shirt or a pair of shorts hangs on this player, in metres above the cloth: creases
+      // that run from the armpits to the waist, and folds that stack up where the cloth gathers.
+      // The second number is how open to the light the spot is, about 1.
+      vec2 drape(vec3 b, float shorts){
+        float ax=abs(b.x),who=skinMean.r*37.+look.w*91.+floor(b.x+1.)*13.+step(0.,b.z)*29.;
+        vec2 pull=shorts>.5?vec2(ax*.97-b.y*.24,b.y):vec2(ax*.92+b.y*.39,b.y*.92-ax*.39);
+        float n=mottle(vec3(pull.x*21.+4.*mottle(vec3(pull*9.,who)),pull.y*6.,b.z*9.+who));
+        float m=mottle(vec3(ax*9.+who,b.y*31.+ax*11.,b.z*8.));
+        float crease=1.-abs(2.*n-1.),stack=1.-abs(2.*m-1.);
+        crease*=crease;
+        stack*=stack;
+        if(shorts>.5){
+          float low=smoothstep(.09,-.03,b.y);
+          return vec2(.0084*crease*low,1.+.42*low*(crease-.55));
+        }
+        float hang=mix(.30,1.,smoothstep(.40,.16,b.y)),gather=smoothstep(.25,.06,b.y);
+        return vec2(.0105*crease*hang+.0088*stack*gather,1.+.40*hang*(crease-.55)+.30*gather*(stack-.55));
       }
       // 0 primary, 1 secondary: the club's pattern in bind space.
       float pattern(vec3 b, float sleeve){
@@ -402,17 +438,45 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         if(beardStyle>2.5 && beardStyle<3.5)mask*=smoothstep(.011,-.004,mouth);
         mask*=smoothstep(-.014,.006,mouth+.035+ax*.24);
         float lips=1.-smoothstep(.008,.014,length(vec2(b.x*.44,mouth)));
-        col*=mix(vec3(1.),vec3(1.02,.83,.85),lips*step(.14,b.z));
+        col*=mix(vec3(1.),mix(vec3(.90,.80,.80),vec3(.90,.73,.73),fair),lips*step(.14,b.z));
+        // Even a clean shave leaves a cool shadow of the beard.
+        float shaven=vDetail.z*smoothstep(.05,.012,mouth)*smoothstep(.010,.017,lip)*smoothstep(.536,.578,b.y);
         mask*=1.-smoothstep(.020,.040,mouth+.32*ax-.009);
         float stubble=clamp(mask*(.96+noise*.27)*faceShape.x,0.,1.);
         // Keep hue through highlights and let dark complexions retain
         // indirect light in the shade of the roof.
-        col*=mix(1.14,.91,smoothstep(.025,.46,lum(skinTint)))*(1.+noise*.085);
+        col*=mix(vec3(1.),vec3(.83,.88,.93),shaven*.42*fair);
+        col*=mix(1.42,.84,smoothstep(.015,.42,lum(skinTint)))*(1.+noise*.05);
+        // Players live outdoors: the face, neck and arms are tanned, the thighs under the shorts are not.
+        float browned=clamp(arms+step(.42,b.y),0.,1.)*(1.-.5*hands);
+        col*=mix(vec3(1.),mix(vec3(1.02,.98,.945),vec3(1.02,.905,.815),browned),fair);
+        #ifdef FOLDS
+        {
+          // Blood shows in the nose, the ears, the chin and in blotches everywhere.
+          vec3 nose=vec3(b.x/.017,(b.y-.643)/.015,(b.z-.168)/.02),chin=vec3(b.x/.022,(b.y-.587)/.012,(b.z-.145)/.03);
+          float ears=smoothstep(.071,.079,ax)*step(.63,b.y)*step(b.y,.705);
+          float red=clamp(.75*exp(-dot(nose,nose))+.4*exp(-dot(chin,chin))+.8*ears,0.,1.);
+          col*=mix(vec3(1.),mix(vec3(.95,.86,.84),vec3(1.0,.80,.77),fair),red);
+          vec2 bag=vec2((ax-.030)/.017,(b.y-.669)/.0055);
+          col*=1.-vec3(.10,.13,.10)*exp(-dot(bag,bag))*step(.11,b.z);
+          float near=1.-smoothstep(.0014,.005,texel);
+          if(near>0.){
+            float blotch=.6*mottle(b*88.)+.4*mottle(b*231.+17.)-.5;
+            col*=1.+near*blotch*mix(vec3(.30),vec3(.12,.34,.36),fair);
+          }
+          // Sweat and oil gather on the forehead, the nose and the cheekbones.
+          vec2 brow=vec2(b.x/.045,(b.y-.722)/.018),bone=vec2((ax-.046)/.018,(b.y-.668)/.010);
+          oil=step(.10,b.z)*clamp(exp(-dot(nose,nose)*.5)+.8*exp(-dot(brow,brow))+.6*exp(-dot(bone,bone)),0.,1.);
+        }
+        #endif
         col=mix(col,beardColour*(.82+noise*.35),stubble);
         float temples=smoothstep(.022,.064,ax);
         float edge=.736+faceShape.w+.012*temples-.074*(1.-smoothstep(.015,.14,b.z))+.002*sin(92.*b.x);
-        float root=grain(floor((b.xy+b.zy*.37)*438.))-.5;
-        float crop=smoothstep(edge-.009,edge+.006,b.y+root*.005*closeUp);
+        // Roots thin out one by one towards the skin.
+        float root=closeUp>0.?.5*mottle(b*vec3(1500.,620.,1500.))+.5*mottle(b*vec3(560.,330.,560.)+3.)-.5:0.;
+        float crop=smoothstep(edge-.009,edge+.014,b.y+root*.022*closeUp);
+        vec2 round=vec2((b.z-.045)/.027,(b.y-.668)/.040);
+        crop*=1.-smoothstep(.068,.0735,ax)*(1.-smoothstep(.85,1.2,length(round)));
         col=mix(col,hairColour*(1.+noise*.7),crop*look.z*smoothstep(.62,.682,b.y));
         // Contact shading at the socket, nostrils and below the jaw.
         vec2 eye=vec2((ax-.031)/.024,(b.y-.683)/.013);
@@ -424,6 +488,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         float glove=kitStyle.y*smoothstep(.45,.55,vDetail.y);
         col=mix(col,kitColours[7],glove);
         skin=1.-glove;
+        flesh=skin*(1.-crop*look.z*.8);
         cloth=glove*.6;
         float suit=suitOn(b,0.,vDetail.y);
         if(suit>.5){
@@ -432,7 +497,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           // A shirt's long sleeves carry its pattern down to a trim cuff.
           if(tracksuit<.5)col=mix(mix(kitColours[0],kitColours[1],pattern(b,1.))*.9,kitColours[2],1.-smoothstep(-.052,-.049,b.y));
           if(suit<1.5)col*=1.-.24*smoothstep(.04,.05,-b.y);
-          skin=0.;
+          skin=flesh=0.;
           cloth=1.;
         }
       }else if(p<2.5){
@@ -544,7 +609,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           vec2 e=vec2(b.x-sign(b.x)*.0302,b.y-.6834)-expression.yz;
           float r=length(e);
           float lid=1.-.52*smoothstep(.681,.688,b.y);
-          vec3 sclera=vec3(.42,.38,.35)*lid*(1.-.38*smoothstep(.007,.015,abs(e.x)));
+          // The white of an eye is grey, pink at the corners, and lies in the shade of the lid.
+          vec3 sclera=vec3(.30,.265,.24)*lid*(1.-vec3(.38,.52,.54)*smoothstep(.006,.014,abs(e.x)));
           float spokes=sin(atan(e.y,e.x+.000001)*32.+r*1280.);
           vec3 iris=eyeColour*(.86+.22*noise+.18*closeUp*spokes)*lid;
           iris*=1.-.66*smoothstep(.0045,.006,r);
@@ -575,6 +641,14 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         }
       }
       if(p>.5&&p<4.5)col*=clamp(1.+(relief.b/.75-1.)*.6,.6,1.08)*(1.-vDetail.w);
+      #ifdef FOLDS
+      if(p>.5&&p<2.5&&vDetail.y<.5&&tracksuit<.5){
+        vec2 folds=drape(b,step(1.5,p));
+        float near=1.-smoothstep(.004,.014,texel);
+        hung=folds.x*near;
+        col*=clamp(mix(1.,folds.y,near),.60,1.14);
+      }
+      #endif
       else if(p<.5)col*=1.+(relief.b*4.-3.)*vec3(.21,.36,.42);
       diffuseColor.rgb=col;
       float filth=motionState.w*(1.-smoothstep(-.87,-.20,b.y))*(1.-soft);
@@ -594,11 +668,24 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     `,
         )
         .replace(
+          "#include <lights_physical_pars_fragment>",
+          // Red light travels furthest under the skin and comes out past the edge of the shade.
+          T.ShaderChunk.lights_physical_pars_fragment.replace(
+            "reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );",
+            `vec3 under=flesh*vec3(.30,.115,.06);
+            reflectedLight.directDiffuse+=clamp((dot(geometryNormal,directLight.direction)+under)/(1.+under),0.,1.)*directLight.color*BRDF_Lambert(material.diffuseColor);`,
+          ),
+        )
+        .replace(
           "#include <opaque_fragment>",
           `
       #ifdef FOLDS
       // Light travels a little way under skin, so the edge of a shadow glows red.
       if(skin>.5){
+        // Grass throws green light up, but skin gives little of it back.
+        outgoingLight-=reflectedLight.indirectDiffuse*vec3(-.05,.07,.05);
+        // The sky's shine carries most of the light that dark skin gives back in the shade.
+        outgoingLight+=reflectedLight.indirectDiffuse*.55*(1.-smoothstep(.05,.26,lum(skinTint)));
         float lit=lum(reflectedLight.directDiffuse);
         lit/=lit+lum(reflectedLight.indirectDiffuse)+.0001;
         outgoingLight+=reflectedLight.indirectDiffuse*vec3(.27,.05,.015)*smoothstep(.02,.20,lit)*(1.-smoothstep(.22,.58,lit));
@@ -621,8 +708,14 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         vec3 across=a*along.x+c*up.x, down=a*along.y+c*up.y;
         float size=max(dot(across,across),dot(down,down));
         if(size>0.){
-          vec2 slope=(relief.rg*2.-1.)*.8;
+          vec2 slope=(relief.rg*2.-1.)*(p<2.5?1.12:.8);
           normal=normalize(normal*sqrt(1.-min(.9,dot(slope,slope)))+(across*slope.x+down*slope.y)*(gl_FrontFacing?1.:-1.)*inversesqrt(size));
+        }
+        if(hung>0.){
+          float h=hung*(p<1.5?fit.x:1.);
+          vec3 r1=cross(dpy,normal),r2=cross(normal,dpx);
+          float det=dot(dpx,r1);
+          normal=normalize(abs(det)*normal-sign(det)*(dFdx(h)*r1+dFdy(h)*r2));
         }
       }
       // A raised knit, and creases on sleeves and trousers that cover the
@@ -635,6 +728,14 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         vec3 across=normalize(a*along.x+c*up.x+1e-12), down=normalize(a*along.y+c*up.y+1e-12);
         vec2 slope=(relief.rg*2.-1.)*physique;
         normal=normalize(normal+(across*slope.x+down*slope.y)*(gl_FrontFacing?1.:-1.));
+      }
+      // Pores and fine lines break up the shine of skin seen from close by.
+      float fine=flesh*(1.-smoothstep(.00025,.0011,texel));
+      if(fine>.01){
+        float h=(.00009*mottle(b*vec3(1250.,1250.,1250.))+.00017*mottle(b*vec3(520.,390.,520.)+9.))*fine;
+        vec3 r1=cross(dpy,normal),r2=cross(normal,dpx);
+        float det=dot(dpx,r1);
+        normal=normalize(abs(det)*normal-sign(det)*(dFdx(h)*r1+dFdy(h)*r2));
       }
       float zoom=1.-smoothstep(.007,.02,texel);
       if(cloth*zoom>.01&&(p>.5||max(tracksuit,longSleeves)>.5)){
@@ -669,7 +770,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           "#include <roughnessmap_fragment>",
           `
       #include <roughnessmap_fragment>
-      roughnessFactor=skin>.5?.55+noise*.09:boot>.5?.39:soft>.5?.80:p>4.5?.25:.88;
+      roughnessFactor=skin>.5?mix(.56,.40,oil)+noise*.09:boot>.5?.39:soft>.5?.80:p>4.5?.25:.88;
       roughnessFactor=clamp(roughnessFactor-wetness*(.13+.19*skin+.12*boot)+filth*.18,.2,.97);`,
         )
         .replace(
@@ -679,7 +780,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       // Knitted fabric catches the light at grazing angles; boots are glossy.
       material.sheenColor=cloth*mix(diffuseColor.rgb,vec3(1.),.11)*(1.-.5*wetness);
       material.clearcoat=boot*.32+skin*wetness*.25+(p==5.?.34:0.);
-      if(skin>.5)material.specularColor*=.64;
+      if(skin>.5)material.specularColor*=.72+.3*oil;
     `,
         );
   };

@@ -30,8 +30,8 @@ to four logical CPU cores and High otherwise. The game remembers a saved choice.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Low | 740,000 | Off | 0 | 0 | 0 | 0 |
 | Medium | 1,450,000 | 1,024² | 440 | 0 | 8 | 6 |
-| High | 2,600,000 | 2,048² | 1,400 | 15,000 | 12 | 12 |
-| Ultra | 4,100,000 | 4,096² | 3,000 | 38,000 | 16 | 22 |
+| High | 2,600,000 | 2,048² | 1,400 | 24,000 | 12 | 12 |
+| Ultra | 4,100,000 | 4,096² | 3,000 | 70,000 | 16 | 22 |
 
 These are ceilings. The renderer also respects screen density and hardware limits.
 In motion, a 45-interval window averaging over 38 ms moves the 3D resolution down
@@ -118,6 +118,30 @@ setting a minimum GPU or system memory requirement.
   sky. The number of lights stays the same through a match, because another
   number makes the renderer compile every material again. A match that needs no
   lamps keeps the daylight sky and lights that it had before.
+- `lighting.ts` lights a day match with one strong sun and little else: a dim blue
+  sky, green-brown light from the grass and the sky picture, which the stands cut off
+  near the horizon. High and Ultra draw the sun's shadows from two maps, one of the
+  whole ground with its roofs and a fine one near the camera. `sunShadow.ts` blurs
+  each shadow by how far away the thing that throws it is, so it is sharp at the boots
+  and soft at the edge of a roof. It extends three.js's own shader once; a test fails
+  if an update of three.js moves the lines it needs. Low has neither the sky picture
+  nor the film curve of `lens.ts`, so its sun is softer.
+- `daySky` in `sky.ts` draws the sky of a day match. Fans are flat pictures, so
+  `supporters.ts` looks up in the sun's map whether light reaches their seat and shades
+  them as if they were round. It also gives each fan clothes, hair and a complexion that
+  differ a little from the next one with the same picture.
+- `lawnShader` in `pitch.ts` draws a match's grass. Near the camera on High and Ultra
+  it looks down between the blades in 10 or 16 steps, with the brightness of the grass
+  picture as the height of the blades. Stripes come from the way the blades lean, so
+  they swap as the camera goes round. The training ground keeps the simpler turf.
+- `skinning.ts` turns skin and cloth round the joint between two bones instead of mixing
+  two positions, so a raised shoulder keeps its shape. The armpit still mixes plainly.
+  Shadows use the same code (`shadowMaterial`).
+- `hairFur.ts` draws short hair near the camera as strands: 9 to 26 thin layers over the
+  scalp, on High and Ultra. `furCut` gives each hairstyle its lengths. Long, tied and
+  braided hair, and players further away, keep the modelled hair.
+- A free camera within about 7 m of a player focuses on them and softly blurs what is
+  behind. Every other match view stays sharp.
 - Stadium capacity drives the number of rows and tiers. Bay geometry batches
   the seat banks, tunnel entrances, roof, steelwork and lamps. The scoreboard
   uses the goals and period reached by the viewer, including after a rewind.

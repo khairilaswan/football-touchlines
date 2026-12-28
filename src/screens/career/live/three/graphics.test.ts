@@ -44,6 +44,10 @@ test("match cameras keep deep focus and every preset and weather gets a grade", 
   assert.equal(apertureFor("managerPov"), 0);
   assert.equal(apertureFor("managerPov", 12), 0);
   assert.ok(apertureFor("managerPov", 1.8) > apertureFor("managerPov", 3.5));
+  // A free camera blurs the stands only right in front of a player.
+  assert.equal(apertureFor("freeDrone"), 0);
+  assert.equal(apertureFor("freeDrone", 9), 0);
+  assert.ok(apertureFor("freeDrone", 3) > 1 && apertureFor("freeDrone", 3) < apertureFor("portrait"));
   assert.ok(apertureFor("portrait") > 0 && apertureFor("dugout") > 0);
   assert.deepEqual(
     (Object.keys(presets) as (keyof typeof presets)[]).map((q) => occlusionSamples(presets[q])),
