@@ -135,10 +135,17 @@ function PitchMapCard({
   const [showPosOut, setShowPosOut] = useState(true);
   const [showPosMatches, setShowPosMatches] = useState(true);
 
+  const lastPlayerRef = useRef<number>(data.player_id);
   useEffect(() => {
-    setCompFilter(defaultComp);
-    setMatchFilter("all");
-  }, [data.player_id, defaultComp]);
+    if (lastPlayerRef.current !== data.player_id) {
+      lastPlayerRef.current = data.player_id;
+      setCompFilter(defaultComp);
+      setMatchFilter("all");
+    } else if (compFilter !== "all" && !data.competitions.some((c) => String(c.id) === compFilter)) {
+      setCompFilter(defaultComp);
+      setMatchFilter("all");
+    }
+  }, [data.player_id, data.competitions, defaultComp, compFilter]);
 
   useEffect(() => {
     if (initialFixture != null) {
@@ -1082,8 +1089,10 @@ function PlayerRadarsCard({ data }: { data: PlayerAnalysisView }) {
   const [compareBusy, setCompareBusy] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [searchResults, setSearchResults] = useState<CompareCandidate[] | null>(null);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
+    searchSeqRef.current += 1;
     setPageIdx(0);
     setMode("player");
     setCompareId(data.compare_candidates[0]?.id ?? null);
@@ -1106,7 +1115,10 @@ function PlayerRadarsCard({ data }: { data: PlayerAnalysisView }) {
     };
   }, [mode, compareId, data.player_id]);
 
+  useEffect(() => () => { searchSeqRef.current += 1; }, []);
+
   const runSearch = async () => {
+    const seq = ++searchSeqRef.current;
     const q = searchText.trim();
     if (!q) {
       setSearchResults(null);
@@ -1121,6 +1133,7 @@ function PlayerRadarsCard({ data }: { data: PlayerAnalysisView }) {
         include_own: true,
         paging: { page: 0, per_page: 10, sort: "ability", asc: false },
       });
+      if (seq !== searchSeqRef.current) return;
       setSearchResults(
         res.rows
           .filter((r) => r.player.id !== data.player_id)
@@ -1136,6 +1149,7 @@ function PlayerRadarsCard({ data }: { data: PlayerAnalysisView }) {
           })),
       );
     } catch {
+      if (seq !== searchSeqRef.current) return;
       setSearchResults([]);
     }
   };
@@ -1261,7 +1275,10 @@ function PlayerRadarsCard({ data }: { data: PlayerAnalysisView }) {
                 value={searchText}
                 onChange={(e) => {
                   setSearchText(e.target.value);
-                  if (!e.target.value.trim()) setSearchResults(null);
+                  if (!e.target.value.trim()) {
+                    searchSeqRef.current += 1;
+                    setSearchResults(null);
+                  }
                 }}
               />
               <button type="submit" className="secondary small">
