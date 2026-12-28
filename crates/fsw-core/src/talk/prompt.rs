@@ -658,20 +658,52 @@ fn club_lines(world: &World, career: &Career, who: Who, focus: super::role_brief
         .unwrap_or_default();
     out.push(format!("- Club: {}, founded {} in {}.{ground}{owner_part}{captain_part}", club.name, club.founded, club.town));
     if include_roster || focus.tactics || focus.recruitment || focus.morale || focus.match_talk || focus.medical {
-        let mut squad: Vec<(u8, String)> = world
-            .squad(club_id)
-            .map(|p| {
-                let init = p.person.first_name.chars().next().map(|c| format!("{c}. ")).unwrap_or_default();
-                (p.ability, format!("{init}{} ({:?})", p.person.last_name, p.position))
-            })
-            .collect();
-        squad.sort_by(|a, b| b.0.cmp(&a.0));
+        use crate::model::Position;
+        let mut squad: Vec<&crate::model::Player> = world.squad(club_id).collect();
+        squad.sort_by(|a, b| b.ability.cmp(&a.ability));
         if !squad.is_empty() {
             let count = squad.len();
-            let names: Vec<String> = squad.into_iter().take(28).map(|(_, n)| n).collect();
+            let top: Vec<&crate::model::Player> = squad.into_iter().take(28).collect();
+            let fmt_p = |p: &crate::model::Player| -> String {
+                let init = p.person.first_name.chars().next().map(|c| format!("{c}. ")).unwrap_or_default();
+                if let Some(sec) = p.other_positions.first() {
+                    format!("{init}{} ({:?}/{:?})", p.person.last_name, p.position, sec)
+                } else {
+                    format!("{init}{} ({:?})", p.person.last_name, p.position)
+                }
+            };
+            let gk: Vec<String> = top.iter().filter(|p| p.position == Position::GK).map(|p| fmt_p(p)).collect();
+            let def: Vec<String> = top
+                .iter()
+                .filter(|p| matches!(p.position, Position::LB | Position::CB | Position::RB))
+                .map(|p| fmt_p(p))
+                .collect();
+            let mid: Vec<String> = top
+                .iter()
+                .filter(|p| matches!(p.position, Position::DM | Position::CM | Position::AM))
+                .map(|p| fmt_p(p))
+                .collect();
+            let fwd: Vec<String> = top
+                .iter()
+                .filter(|p| matches!(p.position, Position::LW | Position::RW | Position::ST))
+                .map(|p| fmt_p(p))
+                .collect();
+            let mut groups: Vec<String> = Vec::new();
+            if !gk.is_empty() {
+                groups.push(format!("GK: {}", gk.join(", ")));
+            }
+            if !def.is_empty() {
+                groups.push(format!("DEF: {}", def.join(", ")));
+            }
+            if !mid.is_empty() {
+                groups.push(format!("MID: {}", mid.join(", ")));
+            }
+            if !fwd.is_empty() {
+                groups.push(format!("FWD: {}", fwd.join(", ")));
+            }
             out.push(format!(
-                "- Best players here / Full squad roster ({count} players — ONLY players at the club; anyone not listed here is NOT in the squad): {}.",
-                names.join(", ")
+                "- Best players here / Full squad roster ({count} players — ONLY players at the club; match players strictly to their listed position group and NEVER recommend a ST/FWD for midfield or a DEF for attack): {}.",
+                groups.join(" | ")
             ));
         }
     }
@@ -1000,7 +1032,7 @@ pub(crate) fn situation_focused(world: &World, career: &Career, who: Who, focus:
                             let cond = career.players.get(&p.id).map(|s| s.condition).unwrap_or(1.0);
                             let jaded = career.training.players.get(&p.id).map(|t| t.jaded).unwrap_or(0.0);
                             if cond < 0.82 || jaded >= 0.55 {
-                                Some((cond, format!("{} ({}% fitness)", p.person.full_name(), (cond * 100.0).round() as u32)))
+                                Some((cond, format!("{} ({:?}, {}% fitness)", p.person.full_name(), p.position, (cond * 100.0).round() as u32)))
                             } else {
                                 None
                             }

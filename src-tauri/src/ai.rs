@@ -859,12 +859,105 @@ pub struct ActionDone {
 }
 
 /// A management action from inside a conversation (time off, a promise,
-/// contract talks, a scout).
+/// contract talks, a scout). When AI is active and `AI_DECIDES = 1`, hard
+/// mechanics run deterministically while the LLM decides the NPC's reply,
+/// tone, and capped emotional/relationship verdict.
 #[tauri::command(async)]
-pub fn talk_action(state: State<AppState>, ai: State<AiState>, id: u32, action: Action) -> Result<ActionDone, String> {
-    let done = with_career(&state, |w, c, _| actions::perform(w, c, id, action))?;
+pub async fn talk_action(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    ai: State<'_, AiState>,
+    id: u32,
+    action: Action,
+) -> Result<ActionDone, String> {
+    let cfg = ai.config();
+    let eff = ai.effective();
+    let budget = fsw_ai::gateway::prompt_budget(&eff, fsw_core::talk::prompt::MAX_TOKENS());
+    let led = cfg.mode != Mode::Off && chat::ai_decides();
+
+    let (prepared, plan_opt) = with_career(&state, |w, c, _| {
+        ai.gateway.reset_season(c.season.year);
+        let prepared = actions::perform_mechanics(w, c, id, action)?;
+        let plan = if led && prepared.use_ai {
+            Some(actions::prepare_ai_reaction(w, c, &prepared, Some(budget))?)
+        } else {
+            None
+        };
+        Ok((prepared, plan))
+    })?;
+
+    let Some(plan) = plan_opt else {
+        let done = with_career(&state, |w, c, _| actions::apply_fallback(w, c, &prepared))?;
+        return Ok(ActionDone {
+            conversation: TalkView {
+                view: done.conversation,
+                voice: voice(&cfg),
+                ai_note: None,
+                prompt_tokens: None,
+                tokens_per_sec: None,
+            },
+            negotiation: done.negotiation,
+        });
+    };
+
+    let mut note = None;
+    let mut tps: Option<f32> = None;
+    let req = Request {
+        system: plan.prompt.system.clone(),
+        history: plan.prompt.history.clone(),
+        user: plan.prompt.user.clone(),
+        big: plan.prompt.big,
+    };
+    let reply = match ask_streaming(&app, &ai, id, &req).await {
+        Ok(c) => {
+            tps = c.tokens_per_sec;
+            match chat::parse_reply(&c.text) {
+                Some(r) => {
+                    let text_of = |r: &chat::NpcReply| r.reply.clone();
+                    let earlier: Vec<String> = with_career(&state, |_, c, _| {
+                        Ok(c.talk
+                            .conversations
+                            .iter()
+                            .find(|x| x.id == id)
+                            .map(|x| x.turns.iter().filter(|t| !t.user).map(|t| t.text.clone()).collect())
+                            .unwrap_or_default())
+                    })?;
+                    let (mut r, bad) = grounded(&state, &ai, &req, r, text_of, chat::parse_reply, &earlier).await;
+                    if !r.reply.trim().is_empty() {
+                        r.reply = fsw_core::talk::fresh::new_part(&r.reply, &earlier);
+                        if r.reply.is_empty() {
+                            r.reply = plan.fallback.clone();
+                        }
+                    }
+                    if !bad.is_empty() && !r.reply.is_empty() {
+                        r.reply = fsw_core::talk::grounding::strip(&r.reply, &bad);
+                    }
+                    if r.reply.trim().is_empty() {
+                        r.reply = plan.fallback.clone();
+                    }
+                    Some(r)
+                }
+                None => {
+                    note = Some("The AI's answer could not be read, so the classic reply was used.".to_string());
+                    None
+                }
+            }
+        }
+        Err(e) => {
+            note = Some(format!("Classic reply used: {e}."));
+            None
+        }
+    };
+
+    let done = with_career(&state, |w, c, _| actions::apply_ai_reaction(w, c, &prepared, reply))?;
     Ok(ActionDone {
-        conversation: TalkView { view: done.conversation, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None },
+        conversation: TalkView {
+            view: done.conversation,
+            voice: voice(&cfg),
+            ai_note: note,
+            prompt_tokens: Some(plan.prompt.tokens),
+            tokens_per_sec: tps,
+        },
         negotiation: done.negotiation,
     })
 }

@@ -352,12 +352,83 @@ fn log_with_reaction(
     }
 }
 
+/// Deferred commitment memory recorded once the NPC's reaction (AI or fallback)
+/// is known so `Recent memories` reflects their true sentiment.
+#[derive(Debug, Clone)]
+pub struct CommitMemory {
+    pub commit_id: u32,
+    pub who: Who,
+    pub kind: super::memory::Kind,
+    pub text: String,
+    pub importance: u8,
+}
+
+/// Deterministic fallback reply & capped deltas used only when AI is off,
+/// `AI_DECIDES == 0`, the action is non-conversational (`Negotiate`/`Summon`),
+/// or the LLM response fails/is unreadable.
+#[derive(Debug, Clone)]
+pub struct ActionFallback {
+    pub reply: String,
+    pub log_kind: LogKind,
+    pub log_text: String,
+    pub mood_delta: i32,
+    pub rel_delta: i32,
+    pub resp_delta: i32,
+    pub tension_delta: i32,
+    pub reason: Option<String>,
+    pub mem_sentiment: i8,
+    pub log_turn: bool,
+}
+
+/// Result of Phase 1 (`perform_mechanics`): hard deterministic game state has
+/// been updated, while the NPC's conversational reply, tone, emotional deltas,
+/// and memory sentiment are ready to be decided by the LLM (`AI_DECIDES = 1`)
+/// or the hardened fallback.
+#[derive(Debug, Clone)]
+pub struct PreparedAction {
+    pub conv_id: u32,
+    pub action: Action,
+    pub target: Who,
+    pub user_line: String,
+    pub action_brief: String,
+    pub negotiation: Option<u32>,
+    pub use_ai: bool,
+    pub extra_logs: Vec<LogEntry>,
+    pub commit_mem: Option<CommitMemory>,
+    pub fallback: ActionFallback,
+}
+
 fn scaled(v: i32, fit: f32) -> i32 {
     (v as f32 * fit).round() as i32
 }
 
-/// Does an action from a conversation (1-on-1 or inside a meeting room, C1.9).
-pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action) -> Result<Done, String> {
+fn is_preseason(career: &Career) -> bool {
+    let any_comp = career.season.fixtures.iter().any(|f| {
+        f.result.is_some()
+            && f.kind != crate::career::FixtureKind::Friendly
+            && (f.home == career.club_id || f.away == career.club_id)
+    });
+    !any_comp && matches!(career.date.month, 6..=8)
+}
+
+fn record_commit_memory(career: &mut Career, cm: &CommitMemory, sentiment: i8) {
+    super::memory::remember_with_source(
+        career,
+        cm.who,
+        cm.kind,
+        &[Who::User],
+        &cm.text,
+        sentiment,
+        cm.importance,
+        Some(format!("commit:{}", cm.commit_id)),
+    );
+}
+
+/// Phase 1 of sidebar actions: validates eligibility and executes ONLY the hard
+/// deterministic game-state mutations (leave dates, transfer listing, scouting,
+/// training drill work, commitments) without applying hardcoded emotional boosts
+/// or canned replies.
+pub fn perform_mechanics(world: &World, career: &mut Career, conv_id: u32, action: Action) -> Result<PreparedAction, String> {
     let raw_conv = conv_of(career, conv_id)?;
     let conv = if let Some(r) = &raw_conv.room {
         let focus_who = r.pinned.or(r.last_speaker).unwrap_or(r.lead);
@@ -373,15 +444,44 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
         raw_conv
     };
     let defs = available(world, career, &conv);
-    let d = defs.iter().find(|d| std::mem::discriminant(&d.action) == std::mem::discriminant(&action)).ok_or("That cannot be done in this conversation.")?;
+    let d = defs
+        .iter()
+        .find(|d| std::mem::discriminant(&d.action) == std::mem::discriminant(&action))
+        .ok_or("That cannot be done in this conversation.")?;
     if !d.enabled {
         return Err(d.why_not.clone().unwrap_or_else(|| "Not possible right now.".into()));
     }
     let who = conv.with;
     let today = career.date;
+    let in_room = conv.room.is_some();
+    let target_first = conv.with_name.split_whitespace().next().unwrap_or("").to_string();
+    let address_prefix = |line: &str| -> String {
+        if in_room && !target_first.is_empty() {
+            let mut chars = line.chars();
+            match chars.next() {
+                Some(first_ch) => format!("{target_first}, {}{}", first_ch.to_lowercase(), chars.as_str()),
+                None => line.to_string(),
+            }
+        } else {
+            line.to_string()
+        }
+    };
+
+    let morale_cap = super::verdict::MORALE_TURN();
+    let rel_cap = super::verdict::RELATIONSHIP_TURN();
+    let resp_cap = super::verdict::RESPECT_TURN();
+
     let mut negotiation = None;
+    let mut extra_logs: Vec<LogEntry> = Vec::new();
+    let mut commit_mem: Option<CommitMemory> = None;
+    let mut use_ai = true;
+    let user_line: String;
+    let action_brief: String;
+    let fallback: ActionFallback;
+
     match action {
         Action::Negotiate => {
+            use_ai = false;
             let pid = target_player(&conv).ok_or("no player")?;
             let id = negotiate::open(world, career, pid, Some(conv_id))?;
             negotiation = Some(id);
@@ -389,132 +489,397 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             if let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id) {
                 c.negotiation = Some(id);
             }
-            if n.rounds.is_empty() {
-                let reply = format!("Alright, let's talk numbers. We're looking for {}.", n.ask.summary());
-                log(career, conv_id, LogKind::Action, "Let's talk about a contract.", &reply, &format!("Contract talks opened for {}", n.player_name));
-            }
+            user_line = "Let's talk about a contract.".into();
+            action_brief = String::new();
+            fallback = ActionFallback {
+                reply: format!("Alright, let's talk numbers. We're looking for {}.", n.ask.summary()),
+                log_kind: LogKind::Action,
+                log_text: format!("Contract talks opened for {}", n.player_name),
+                mood_delta: 0,
+                rel_delta: 0,
+                resp_delta: 0,
+                tension_delta: 0,
+                reason: None,
+                mem_sentiment: 0,
+                log_turn: n.rounds.is_empty(),
+            };
         }
         Action::GrantLeave { days } => {
             let Some(pid) = target_player(&conv) else { return Err("no player".into()) };
+            let p = world.player(pid).ok_or("no player")?;
             let days = days.clamp(1, 14);
             let back = today.add_days(i64::from(days));
+            let jaded_before = crate::career::training::player_jaded(career, pid);
+            let freshness = crate::career::training::Freshness::of(jaded_before);
+            let cond = career.players.get(&pid).map(|s| s.condition).unwrap_or(1.0);
+            let cond_pct = (cond * 100.0).round() as u32;
+            let preseason = is_preseason(career);
+
+            // Hard deterministic leave mechanics.
             career.talk.comms.leave.insert(pid, back);
-            let wanted = conv.subject == Subject::Leave || career.talk.mood(pid) < 0;
-            let m = scaled(if wanted { 7 } else { 3 }, conv.fit).min(chat::MOOD_CAP());
-            let rel_d = scaled(3, conv.fit);
-            career.talk.shift_mood(pid, m);
-            relations::adjust(career, who, Who::User, rel_d, 0, 0);
-            let games: Vec<String> = career
+            if let Some(tp) = career.training.players.get_mut(&pid) {
+                tp.jaded = (tp.jaded - 0.18).max(0.0);
+            }
+            let missed: Vec<(String, String)> = career
                 .season
                 .fixtures
                 .iter()
                 .filter(|f| (f.home == career.club_id || f.away == career.club_id) && f.result.is_none() && f.date >= today && f.date < back)
-                .map(|f| super::day_text(f.date))
+                .map(|f| {
+                    let opp_id = if f.home == career.club_id { f.away } else { f.home };
+                    let opp = world.club(opp_id).map(|c| c.name.clone()).unwrap_or_else(|| "the next opponent".into());
+                    (super::day_text(f.date), opp)
+                })
                 .collect();
-            let text = format!("Time off until {}", super::day_text(back));
-            comms::commit(world, career, who, CommitKind::Action, text.clone(), Some(back), Some(conv_id));
-            let reply = if wanted { "Thank you, boss. I really needed this." } else { "Oh. Thanks, boss. I'll come back fresh." };
-            log_with_reaction(
+            let back_str = super::day_text(back);
+            let text = format!("Time off until {back_str}");
+            let commit_id = comms::commit_with_options(
+                world,
                 career,
-                conv_id,
                 who,
-                LogKind::Action,
-                &format!("Take {days} days off. Clear your head."),
-                reply,
-                &text,
-                m,
-                rel_d,
-                0,
-                if wanted { -3 } else { -2 },
-                "Granted time off",
+                CommitKind::Action,
+                text.clone(),
+                Some(back),
+                Some(conv_id),
+                None,
+                Some(super::memory::Kind::Leave),
+                None,
+                false,
             );
-            if !games.is_empty() {
-                chat::note_in(
-                    career,
-                    conv_id,
-                    None,
-                    None,
-                    Some(LogEntry { kind: LogKind::Warning, text: format!("He will miss the game on {}.", games.join(", ")) }),
-                );
+            commit_mem = Some(CommitMemory {
+                commit_id,
+                who,
+                kind: super::memory::Kind::Leave,
+                text: format!("you said: {}", text.to_lowercase()),
+                importance: 5,
+            });
+            if !missed.is_empty() {
+                let dates: Vec<&str> = missed.iter().map(|(d, _)| d.as_str()).collect();
+                extra_logs.push(LogEntry {
+                    kind: LogKind::Warning,
+                    text: format!("He will miss the game on {}.", dates.join(", ")),
+                });
             }
+
+            user_line = address_prefix(&format!("Take {days} days off. Clear your head."));
+
+            // Build rich factual context for AI_DECIDES.
+            let fixture_note = if !missed.is_empty() {
+                let list: Vec<String> = missed.iter().map(|(d, opp)| format!("{opp} on {d}")).collect();
+                format!("YOU WILL MISS: {}", list.join(", "))
+            } else if let Some(nf) = super::today_fixture(career).or_else(|| career.next_fixture()) {
+                let opp_id = if nf.home == career.club_id { nf.away } else { nf.home };
+                let opp = world.club(opp_id).map(|c| c.name.as_str()).unwrap_or("the next opponent");
+                format!("you return on {back_str} in time for {opp} on {}", super::day_text(nf.date))
+            } else {
+                format!("you return on {back_str}")
+            };
+            let phase_note = if preseason {
+                "pre-season (the squad only just returned from summer holiday)"
+            } else {
+                "mid-season"
+            };
+            let after_row = conv.tension >= 2 || conv.mood_moved < 0;
+            let conv_note = if conv.subject == Subject::Leave {
+                "you asked for time off in this meeting"
+            } else if after_row {
+                "the manager JUST criticised or argued with you moments ago in this conversation — sending you home right after a row feels like being sidelined or told to cool off, NOT a reward"
+            } else {
+                "you did NOT ask for time off"
+            };
+            action_brief = format!(
+                "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager just ordered you onto {days} days of time off (returning {back_str}; {fixture_note}). Context: today is {} ({phase_note}); your fitness is {cond_pct}% and freshness is {freshness:?}; {conv_note}. The leave is ALREADY registered in the system — do NOT output grant_leave in changes. React honestly according to your traits, fitness, and whether you actually wanted time off or will miss a match, and set realistic morale/relationship/respect deltas in changes.",
+                super::day_text(today),
+            );
+
+            // Hardened AI-off / timeout fallback scaled by real fatigue, timing, conflict & ambition.
+            let needs_rest = conv.subject == Subject::Leave
+                || matches!(freshness, crate::career::training::Freshness::Jaded | crate::career::training::Freshness::Tiring)
+                || cond < 0.78;
+            let ambitious = p.hidden.personality.ambition >= 65 || p.hidden.personality.professionalism >= 70 || p.loan.is_some();
+            let misses_match = !missed.is_empty();
+
+            let (m, rel_d, tension_d, reply_txt, mem_sent) = if needs_rest {
+                let base_m = if matches!(freshness, crate::career::training::Freshness::Jaded) || conv.subject == Subject::Leave {
+                    5
+                } else {
+                    3
+                };
+                (
+                    scaled(base_m, conv.fit).clamp(-morale_cap, morale_cap),
+                    scaled(2, conv.fit).clamp(-rel_cap, rel_cap),
+                    -2,
+                    "Thank you, boss. My legs really needed a breather.",
+                    1,
+                )
+            } else if after_row {
+                if ambitious || misses_match {
+                    (
+                        -1,
+                        0,
+                        0,
+                        "Sending me home right after that? Fine, I'll take the days, but I'd rather be on the grass proving you wrong.",
+                        -1,
+                    )
+                } else {
+                    (0, 0, -1, "Alright, boss. I'll take the few days and clear my head.", 0)
+                }
+            } else if misses_match && ambitious {
+                (
+                    -1,
+                    0,
+                    1,
+                    "I'm fit and sharp, boss — I don't want to miss a match when I'm ready to play.",
+                    -1,
+                )
+            } else if ambitious || misses_match || preseason {
+                (
+                    0,
+                    0,
+                    0,
+                    "I've only just got back into training and feel sharp, boss — but if you want me to take a few days, I'll see you back on the grass.",
+                    0,
+                )
+            } else {
+                (
+                    scaled(2, conv.fit).clamp(-morale_cap, morale_cap),
+                    1.min(rel_cap),
+                    -1,
+                    "Cheers, boss. I'll recharge and come back sharp.",
+                    1,
+                )
+            };
+
+            fallback = ActionFallback {
+                reply: reply_txt.into(),
+                log_kind: LogKind::Action,
+                log_text: text,
+                mood_delta: m,
+                rel_delta: rel_d,
+                resp_delta: 0,
+                tension_delta: tension_d,
+                reason: Some("Granted time off".into()),
+                mem_sentiment: mem_sent,
+                log_turn: true,
+            };
         }
         Action::PromiseContract => {
             let pid = target_player(&conv).ok_or("no player")?;
             let due = today.add_days(30);
             let text = "A new contract offer within 30 days".to_string();
-            comms::commit(world, career, Who::Player(pid), CommitKind::Promise, text.clone(), Some(due), Some(conv_id));
-            let m = scaled(4, conv.fit);
-            let rel_d = scaled(2, conv.fit);
-            career.talk.shift_mood(pid, m);
-            relations::adjust(career, who, Who::User, rel_d, 0, 0);
-            log_with_reaction(
+            let commit_id = comms::commit_with_options(
+                world,
                 career,
-                conv_id,
-                who,
-                LogKind::Promise,
-                "We'll put a new contract in front of you within a month.",
-                "Good. I'll hold you to that.",
-                &format!("{text} (by {})", super::day_text(due)),
-                m,
-                rel_d,
-                0,
-                -2,
-                "Promised contract talks",
+                Who::Player(pid),
+                CommitKind::Promise,
+                text.clone(),
+                Some(due),
+                Some(conv_id),
+                None,
+                Some(super::memory::Kind::Promise),
+                None,
+                false,
             );
+            commit_mem = Some(CommitMemory {
+                commit_id,
+                who: Who::Player(pid),
+                kind: super::memory::Kind::Promise,
+                text: format!("you said: {}", text.to_lowercase()),
+                importance: 8,
+            });
+            user_line = address_prefix("We'll put a new contract in front of you within a month.");
+            action_brief = format!(
+                "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager formally promised you a new contract offer within 30 days (by {}). This promise is ALREADY logged — do NOT emit promise in changes. React in character and set realistic morale/relationship/respect deltas.",
+                super::day_text(due),
+            );
+            fallback = ActionFallback {
+                reply: "Good. I'll hold you to that.".into(),
+                log_kind: LogKind::Promise,
+                log_text: format!("{text} (by {})", super::day_text(due)),
+                mood_delta: scaled(4, conv.fit).clamp(-morale_cap, morale_cap),
+                rel_delta: scaled(2, conv.fit).clamp(-rel_cap, rel_cap),
+                resp_delta: 0,
+                tension_delta: -2,
+                reason: Some("Promised contract talks".into()),
+                mem_sentiment: 2,
+                log_turn: true,
+            };
         }
         Action::PromiseNoSale => {
             let pid = target_player(&conv).ok_or("no player")?;
             let due = market::window_closes(today).unwrap_or_else(|| today.add_days(120)).max(today.add_days(30));
             let text = format!("Not to sell him before {}", super::day_text(due));
-            comms::commit(world, career, Who::Player(pid), CommitKind::Promise, text.clone(), Some(due), Some(conv_id));
-            let m = scaled(3, conv.fit);
-            let rel_d = scaled(2, conv.fit);
-            career.talk.shift_mood(pid, m);
-            relations::adjust(career, who, Who::User, rel_d, 0, 0);
-            log_with_reaction(
+            let commit_id = comms::commit_with_options(
+                world,
                 career,
-                conv_id,
-                who,
-                LogKind::Promise,
-                "He's not for sale. You have my word.",
-                "That's good to hear.",
-                &text,
-                m,
-                rel_d,
-                0,
-                -2,
-                "Backed to stay at club",
+                Who::Player(pid),
+                CommitKind::Promise,
+                text.clone(),
+                Some(due),
+                Some(conv_id),
+                None,
+                Some(super::memory::Kind::Promise),
+                None,
+                false,
             );
+            commit_mem = Some(CommitMemory {
+                commit_id,
+                who: Who::Player(pid),
+                kind: super::memory::Kind::Promise,
+                text: format!("you said: {}", text.to_lowercase()),
+                importance: 8,
+            });
+            user_line = address_prefix("He's not for sale. You have my word.");
+            action_brief = format!(
+                "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager formally promised not to sell you before {}. This promise is ALREADY logged — do NOT emit promise in changes. React honestly (remember whether you actually want to stay or leave) and set realistic deltas.",
+                super::day_text(due),
+            );
+            fallback = ActionFallback {
+                reply: "That's good to hear.".into(),
+                log_kind: LogKind::Promise,
+                log_text: text,
+                mood_delta: scaled(3, conv.fit).clamp(-morale_cap, morale_cap),
+                rel_delta: scaled(2, conv.fit).clamp(-rel_cap, rel_cap),
+                resp_delta: 0,
+                tension_delta: -2,
+                reason: Some("Backed to stay at club".into()),
+                mem_sentiment: 2,
+                log_turn: true,
+            };
         }
         Action::TransferList | Action::RemoveFromList => {
             let pid = target_player(&conv).ok_or("no player")?;
             let list = action == Action::TransferList;
             market::set_listing(world, career, pid, list, false)?;
-            let m = if list { -10 } else { 5 };
-            career.talk.shift_mood(pid, m);
-            let (said, reply, text, reason) = if list {
-                ("We're going to listen to offers for you.", "So that's it, then. Fine.", "Put on the transfer list", "Put on transfer list")
+            let (said, reply, text, reason, m, td, sent, brief) = if list {
+                (
+                    "We're going to listen to offers for you.",
+                    "So that's it, then. Fine.",
+                    "Put on the transfer list",
+                    "Put on transfer list",
+                    (-morale_cap).max(-6),
+                    2,
+                    -2,
+                    "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager just put you on the transfer list. React honestly in character and set realistic morale/relationship/respect deltas.",
+                )
             } else {
-                ("You're off the list. You're part of our plans.", "Right. Good. Thanks.", "Taken off the transfer list", "Taken off transfer list")
+                (
+                    "You're off the list. You're part of our plans.",
+                    "Right. Good. Thanks.",
+                    "Taken off the transfer list",
+                    "Taken off transfer list",
+                    5.min(morale_cap),
+                    -2,
+                    1,
+                    "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager just removed you from the transfer list and told you you're part of the plans. React honestly in character and set realistic deltas.",
+                )
             };
-            log_with_reaction(career, conv_id, who, LogKind::Action, said, reply, text, m, 0, 0, if list { 2 } else { -2 }, reason);
+            user_line = address_prefix(said);
+            action_brief = brief.into();
+            fallback = ActionFallback {
+                reply: reply.into(),
+                log_kind: LogKind::Action,
+                log_text: text.into(),
+                mood_delta: m,
+                rel_delta: 0,
+                resp_delta: 0,
+                tension_delta: td,
+                reason: Some(reason.into()),
+                mem_sentiment: sent,
+                log_turn: true,
+            };
         }
         Action::ScoutPlayer { player } => {
             let ready = market::scout(world, career, player)?;
             let pname = world.player(player).map(|p| p.person.full_name()).unwrap_or_default();
             let text = format!("Scouting {pname}: a report is due on {}", super::day_text(ready));
-            comms::commit(world, career, who, CommitKind::Action, text.clone(), Some(ready), Some(conv_id));
-            log(career, conv_id, LogKind::Action, &format!("Go and watch {pname} for me."), "Will do. I'll report back.", &text);
+            let commit_id = comms::commit_with_options(
+                world,
+                career,
+                who,
+                CommitKind::Action,
+                text.clone(),
+                Some(ready),
+                Some(conv_id),
+                None,
+                None,
+                None,
+                false,
+            );
+            commit_mem = Some(CommitMemory {
+                commit_id,
+                who,
+                kind: super::memory::Kind::Talk,
+                text: format!("you said: {}", text.to_lowercase()),
+                importance: 3,
+            });
+            user_line = address_prefix(&format!("Go and watch {pname} for me."));
+            action_brief = format!(
+                "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager just assigned you to scout {pname} (report due {}). The scouting assignment is ALREADY booked — do NOT emit action in changes. Acknowledge in character.",
+                super::day_text(ready),
+            );
+            fallback = ActionFallback {
+                reply: "Will do. I'll report back.".into(),
+                log_kind: LogKind::Action,
+                log_text: text,
+                mood_delta: 0,
+                rel_delta: 0,
+                resp_delta: 0,
+                tension_delta: 0,
+                reason: None,
+                mem_sentiment: 0,
+                log_turn: true,
+            };
         }
         Action::ScoutClub { club } => {
             let Kind::Staff { staff } = conv.kind else { return Err("Only a scout can do that.".into()) };
-            let brief =
-                crate::career::recruit::Brief { position: None, min_age: None, max_age: None, max_value: None, max_wage: None, target: Default::default() };
+            let brief = crate::career::recruit::Brief {
+                position: None,
+                min_age: None,
+                max_age: None,
+                max_value: None,
+                max_wage: None,
+                target: Default::default(),
+            };
             crate::career::recruit::assign(world, career, staff, crate::career::recruit::Focus::Club { id: club }, brief, Some(2))?;
             let cname = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
             let text = format!("Watching {cname} for two months");
-            comms::commit(world, career, who, CommitKind::Action, text.clone(), Some(today.add_days(60)), Some(conv_id));
-            log(career, conv_id, LogKind::Action, &format!("Spend some time at {cname}."), "On it. I'll file reports as I go.", &text);
+            let commit_id = comms::commit_with_options(
+                world,
+                career,
+                who,
+                CommitKind::Action,
+                text.clone(),
+                Some(today.add_days(60)),
+                Some(conv_id),
+                None,
+                None,
+                None,
+                false,
+            );
+            commit_mem = Some(CommitMemory {
+                commit_id,
+                who,
+                kind: super::memory::Kind::Talk,
+                text: format!("you said: {}", text.to_lowercase()),
+                importance: 3,
+            });
+            user_line = address_prefix(&format!("Spend some time at {cname}."));
+            action_brief = format!(
+                "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager just assigned you to scout {cname} for two months. The assignment is ALREADY booked — do NOT emit action in changes. Acknowledge in character."
+            );
+            fallback = ActionFallback {
+                reply: "On it. I'll file reports as I go.".into(),
+                log_kind: LogKind::Action,
+                log_text: text,
+                mood_delta: 0,
+                rel_delta: 0,
+                resp_delta: 0,
+                tension_delta: 0,
+                reason: None,
+                mem_sentiment: 0,
+                log_turn: true,
+            };
         }
         Action::ExtraTraining => {
             let pid = target_player(&conv).ok_or("no player")?;
@@ -523,6 +888,7 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let pt = career.training.players.entry(pid).or_default();
             let tired = pt.jaded > 0.68;
             let willing = !tired && (p.hidden.personality.professionalism >= 50 || rel.trust >= 0);
+            user_line = address_prefix("Stay back after training today — I want some extra work on the grass.");
             if willing {
                 let n = crate::model::Attributes::NAMES.len();
                 if pt.progress.len() < n {
@@ -540,42 +906,41 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                         pt.work[idx] += 0.07;
                     }
                 }
-                relations::adjust(career, who, Who::User, 1, 1, 0);
-                log_with_reaction(
-                    career,
-                    conv_id,
-                    who,
-                    LogKind::Action,
-                    "Stay back after training today — I want some extra work on the grass.",
-                    "No problem, boss. I'll grab a bag of balls and stay out an extra hour.",
-                    "Stayed back for extra training today (+sharpness & drill progress)",
-                    0,
-                    1,
-                    1,
-                    -1,
-                    "Accepted extra training",
-                );
+                action_brief = "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager asked you to stay back for extra training today and you agreed to do the session (already logged — do NOT emit extra_training in changes). React in character and set realistic deltas.".into();
+                fallback = ActionFallback {
+                    reply: "No problem, boss. I'll grab a bag of balls and stay out an extra hour.".into(),
+                    log_kind: LogKind::Action,
+                    log_text: "Stayed back for extra training today (+sharpness & drill progress)".into(),
+                    mood_delta: 0,
+                    rel_delta: 1,
+                    resp_delta: 1,
+                    tension_delta: -1,
+                    reason: Some("Accepted extra training".into()),
+                    mem_sentiment: 1,
+                    log_turn: true,
+                };
             } else {
-                career.talk.shift_mood(pid, -2);
                 let reply = if tired {
                     "Gaffer, my legs are completely gone already. I need recovery, not another session."
                 } else {
                     "I've already put a full shift in today, boss. I'm heading in."
                 };
-                log_with_reaction(
-                    career,
-                    conv_id,
-                    who,
-                    LogKind::Warning,
-                    "Stay back after training today — I want some extra work on the grass.",
-                    reply,
-                    "Declined extra training today",
-                    -2,
-                    0,
-                    0,
-                    1,
-                    "Declined extra training",
+                let why = if tired { "your legs are heavy/jaded and you need recovery" } else { "you feel you've already done enough today" };
+                action_brief = format!(
+                    "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager asked you to stay back for extra training today and you DECLINED because {why} (already logged — do NOT emit extra_training in changes). Push back in character and set realistic deltas."
                 );
+                fallback = ActionFallback {
+                    reply: reply.into(),
+                    log_kind: LogKind::Warning,
+                    log_text: "Declined extra training today".into(),
+                    mood_delta: -2,
+                    rel_delta: 0,
+                    resp_delta: 0,
+                    tension_delta: 1,
+                    reason: Some("Declined extra training".into()),
+                    mem_sentiment: -1,
+                    log_turn: true,
+                };
             }
         }
         Action::RequestKickfeedPost => {
@@ -583,6 +948,7 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let p = world.player(pid).ok_or("no player")?;
             let rel = relations::get(world, career, who, Who::User);
             let willing = rel.trust >= -10 && (p.hidden.personality.controversy >= 60 || p.hidden.personality.professionalism >= 65 || rel.trust >= 15);
+            user_line = address_prefix("Put something up on KickFeed for the supporters today — give them a lift.");
             if willing {
                 use crate::career::kickfeed::{self, Author, Draft, PostKind, Tone};
                 let cname = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");
@@ -592,30 +958,33 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                     .topic("manager request")
                     .photo(Author::Player(pid), "portrait", scene);
                 kickfeed::publish(world, career, d);
-                relations::adjust(career, who, Who::User, 1, 0, 0);
-                log_with_reaction(
-                    career,
-                    conv_id,
-                    who,
-                    LogKind::Action,
-                    "Put something up on KickFeed for the supporters today — give them a lift.",
-                    "Yeah, sure thing boss! I'll snap a quick photo after training and post it now.",
-                    &format!("Posted a photo on KickFeed: \"{caption}\""),
-                    0,
-                    1,
-                    0,
-                    -1,
-                    "Backed supporter post",
-                );
+                action_brief = "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager asked you to post on KickFeed for the supporters and you agreed and posted it (already published — do NOT emit kickfeed_post in changes). React in character.".into();
+                fallback = ActionFallback {
+                    reply: "Yeah, sure thing boss! I'll snap a quick photo after training and post it now.".into(),
+                    log_kind: LogKind::Action,
+                    log_text: format!("Posted a photo on KickFeed: \"{caption}\""),
+                    mood_delta: 0,
+                    rel_delta: 1,
+                    resp_delta: 0,
+                    tension_delta: -1,
+                    reason: Some("Backed supporter post".into()),
+                    mem_sentiment: 1,
+                    log_turn: true,
+                };
             } else {
-                log(
-                    career,
-                    conv_id,
-                    LogKind::Info,
-                    "Put something up on KickFeed for the supporters today.",
-                    "I'd rather keep my head down and stay off KickFeed right now, boss.",
-                    "Declined to post on KickFeed",
-                );
+                action_brief = "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager asked you to post on KickFeed for the supporters and you DECLINED — you want to keep your head down off social media right now (do NOT emit kickfeed_post in changes). React in character.".into();
+                fallback = ActionFallback {
+                    reply: "I'd rather keep my head down and stay off KickFeed right now, boss.".into(),
+                    log_kind: LogKind::Info,
+                    log_text: "Declined to post on KickFeed".into(),
+                    mood_delta: 0,
+                    rel_delta: 0,
+                    resp_delta: 0,
+                    tension_delta: 0,
+                    reason: None,
+                    mem_sentiment: 0,
+                    log_turn: true,
+                };
             }
         }
         Action::ShortlistPlayer { player } => {
@@ -624,37 +993,90 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             }
             let pname = world.player(player).map(|p| p.person.full_name()).unwrap_or_default();
             let text = format!("Added {pname} to the transfer shortlist");
-            comms::commit(world, career, who, CommitKind::Action, text.clone(), None, Some(conv_id));
-            log(career, conv_id, LogKind::Action, &format!("Let's put {pname} on our transfer shortlist."), "Done — I'll keep a close eye on him.", &text);
+            let commit_id = comms::commit_with_options(
+                world,
+                career,
+                who,
+                CommitKind::Action,
+                text.clone(),
+                None,
+                Some(conv_id),
+                None,
+                None,
+                None,
+                false,
+            );
+            commit_mem = Some(CommitMemory {
+                commit_id,
+                who,
+                kind: super::memory::Kind::Talk,
+                text: format!("you said: {}", text.to_lowercase()),
+                importance: 3,
+            });
+            user_line = address_prefix(&format!("Let's put {pname} on our transfer shortlist."));
+            action_brief = format!(
+                "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager just added {pname} to the club's transfer shortlist (already saved — do NOT emit action in changes). React honestly in character (including whether the player is realistic for our club)."
+            );
+            fallback = ActionFallback {
+                reply: "Done — I'll keep a close eye on him.".into(),
+                log_kind: LogKind::Action,
+                log_text: text,
+                mood_delta: 0,
+                rel_delta: 0,
+                resp_delta: 0,
+                tension_delta: 0,
+                reason: None,
+                mem_sentiment: 0,
+                log_turn: true,
+            };
         }
         Action::PromiseStaffRaise => {
             let text = "An improved contract and pay rise".to_string();
             let due = today.add_days(30);
-            comms::commit(world, career, who, CommitKind::Promise, text.clone(), Some(due), Some(conv_id));
-            let rel_d = scaled(5, conv.fit);
-            let resp_d = scaled(3, conv.fit);
-            relations::adjust(career, who, Who::User, rel_d, resp_d, 0);
-            log_with_reaction(
+            let commit_id = comms::commit_with_options(
+                world,
                 career,
-                conv_id,
                 who,
-                LogKind::Promise,
-                "You've earned a pay rise. We'll draw up improved terms for you.",
-                "That means a lot — thank you. Send the paperwork over when it's ready.",
-                &format!("Promised: {text}"),
-                0,
-                rel_d,
-                resp_d,
-                -2,
-                "Promised pay rise",
+                CommitKind::Promise,
+                text.clone(),
+                Some(due),
+                Some(conv_id),
+                None,
+                Some(super::memory::Kind::Promise),
+                None,
+                false,
             );
+            commit_mem = Some(CommitMemory {
+                commit_id,
+                who,
+                kind: super::memory::Kind::Promise,
+                text: format!("you said: {}", text.to_lowercase()),
+                importance: 8,
+            });
+            user_line = address_prefix("You've earned a pay rise. We'll draw up improved terms for you.");
+            action_brief = format!(
+                "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager formally promised you an improved contract and pay rise within 30 days (by {}). This promise is ALREADY logged — do NOT emit promise in changes and do NOT invent any £ wage numbers. React warmly in character and set realistic relationship/respect deltas.",
+                super::day_text(due),
+            );
+            fallback = ActionFallback {
+                reply: "That means a lot — thank you. Send the paperwork over when it's ready.".into(),
+                log_kind: LogKind::Promise,
+                log_text: format!("Promised: {text}"),
+                mood_delta: 0,
+                rel_delta: scaled(4, conv.fit).clamp(-rel_cap, rel_cap),
+                resp_delta: scaled(3, conv.fit).clamp(-resp_cap, resp_cap),
+                tension_delta: -2,
+                reason: Some("Promised pay rise".into()),
+                mem_sentiment: 2,
+                log_turn: true,
+            };
         }
         Action::PromiseBid => {
             let pid = target_player(&conv).ok_or("no player")?;
             let pname = world.player(pid).map(|p| p.person.full_name()).unwrap_or_else(|| "the player".into());
             let due = today.add_days(14);
             let text = format!("Submit a transfer bid for {pname} within 14 days");
-            comms::commit_with_spec(
+            let commit_id = comms::commit_with_options(
                 world,
                 career,
                 who,
@@ -663,31 +1085,41 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                 Some(due),
                 Some(conv_id),
                 Some(comms::PromiseSpec::MakeBid { player: pid }),
+                Some(super::memory::Kind::Promise),
+                None,
+                false,
             );
-            let rel_d = scaled(3, conv.fit);
-            let resp_d = scaled(2, conv.fit);
-            relations::adjust(career, who, Who::User, rel_d, resp_d, 0);
-            log_with_reaction(
-                career,
-                conv_id,
+            commit_mem = Some(CommitMemory {
+                commit_id,
                 who,
-                LogKind::Promise,
-                &format!("We're serious about {pname} — I'll submit a formal transfer bid within two weeks."),
-                "Good to hear. Put the bid in to his club and we'll be ready to talk terms.",
-                &text,
-                0,
-                rel_d,
-                resp_d,
-                -1,
-                "Committed to formal bid",
+                kind: super::memory::Kind::Promise,
+                text: format!("you said: {}", text.to_lowercase()),
+                importance: 8,
+            });
+            user_line = address_prefix(&format!("We're serious about {pname} — I'll submit a formal transfer bid within two weeks."));
+            action_brief = format!(
+                "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager formally promised to submit a transfer bid for {pname} within 14 days (by {}). This promise is ALREADY logged — do NOT emit promise in changes. React in character.",
+                super::day_text(due),
             );
+            fallback = ActionFallback {
+                reply: "Good to hear. Put the bid in to his club and we'll be ready to talk terms.".into(),
+                log_kind: LogKind::Promise,
+                log_text: text,
+                mood_delta: 0,
+                rel_delta: scaled(3, conv.fit).clamp(-rel_cap, rel_cap),
+                resp_delta: scaled(2, conv.fit).clamp(-resp_cap, resp_cap),
+                tension_delta: -1,
+                reason: Some("Committed to formal bid".into()),
+                mem_sentiment: 1,
+                log_turn: true,
+            };
         }
         Action::PromiseHoldOffer => {
             let pid = target_player(&conv).ok_or("no player")?;
             let pname = world.player(pid).map(|p| p.person.full_name()).unwrap_or_else(|| "the player".into());
             let due = today.add_days(3);
             let text = format!("Submit a formal transfer offer for {pname} within 3 days");
-            comms::commit_with_spec(
+            let commit_id = comms::commit_with_options(
                 world,
                 career,
                 who,
@@ -696,32 +1128,43 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                 Some(due),
                 Some(conv_id),
                 Some(comms::PromiseSpec::MakeBid { player: pid }),
+                Some(super::memory::Kind::Promise),
+                None,
+                false,
             );
-            let rel_d = scaled(3, conv.fit);
-            let resp_d = scaled(2, conv.fit);
-            relations::adjust(career, who, Who::User, rel_d, resp_d, 0);
+            commit_mem = Some(CommitMemory {
+                commit_id,
+                who,
+                kind: super::memory::Kind::Promise,
+                text: format!("you said: {}", text.to_lowercase()),
+                importance: 8,
+            });
             let shifted = career.talk.shift_fee_adj(pid, -2);
             let reply = if shifted < 0 {
                 format!("Fair enough — we'll give you 72 hours to table a formal bid for {pname}, and we can show a little flexibility if the structure is clean.")
             } else {
                 format!("Understood — you have 72 hours to put a formal offer on the table for {pname}.")
             };
-            log_with_reaction(
-                career,
-                conv_id,
-                who,
-                LogKind::Promise,
-                &format!("Give us 72 hours — we'll put a formal offer on the table for {pname}."),
-                &reply,
-                &text,
-                0,
-                rel_d,
-                resp_d,
-                -1,
-                "Promised 72h offer",
+            user_line = address_prefix(&format!("Give us 72 hours — we'll put a formal offer on the table for {pname}."));
+            action_brief = format!(
+                "[SIDEBAR ACTION EXECUTED BY MANAGER]: The manager committed to submit a formal transfer offer for {pname} within 72 hours (by {}). This commitment is ALREADY logged — do NOT emit promise in changes. React in character.",
+                super::day_text(due),
             );
+            fallback = ActionFallback {
+                reply,
+                log_kind: LogKind::Promise,
+                log_text: text,
+                mood_delta: 0,
+                rel_delta: scaled(3, conv.fit).clamp(-rel_cap, rel_cap),
+                resp_delta: scaled(2, conv.fit).clamp(-resp_cap, resp_cap),
+                tension_delta: -1,
+                reason: Some("Promised 72h offer".into()),
+                mem_sentiment: 1,
+                log_turn: true,
+            };
         }
         Action::Summon => {
+            use_ai = false;
             let dest = super::whereabouts::manager_place(career);
             let conv_idx = career.talk.conversations.iter().position(|c| c.id == conv_id).ok_or("no such conversation")?;
             let msg = chat::summon_in_conv(world, career, conv_idx, who, dest);
@@ -737,16 +1180,153 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             } else {
                 "On my way, boss. Give me a couple of minutes."
             };
-            log(
-                career,
-                conv_id,
-                LogKind::Action,
-                prompt_line,
-                reply_line,
-                &msg,
-            );
+            user_line = prompt_line.into();
+            action_brief = String::new();
+            fallback = ActionFallback {
+                reply: reply_line.into(),
+                log_kind: LogKind::Action,
+                log_text: msg,
+                mood_delta: 0,
+                rel_delta: 0,
+                resp_delta: 0,
+                tension_delta: 0,
+                reason: None,
+                mem_sentiment: 0,
+                log_turn: true,
+            };
         }
     }
-    let c = career.talk.conversations.iter().find(|c| c.id == conv_id).cloned().ok_or("no such conversation")?;
-    Ok(Done { conversation: chat::view(world, career, &c), negotiation })
+
+    Ok(PreparedAction {
+        conv_id,
+        action,
+        target: who,
+        user_line,
+        action_brief,
+        negotiation,
+        use_ai,
+        extra_logs,
+        commit_mem,
+        fallback,
+    })
+}
+
+/// Builds the LLM prompt for a prepared sidebar action when `AI_DECIDES = 1`.
+pub fn prepare_ai_reaction(
+    world: &World,
+    career: &Career,
+    prepared: &PreparedAction,
+    budget: Option<u32>,
+) -> Result<chat::Plan, String> {
+    chat::prepare_ai_action_plan(
+        world,
+        career,
+        prepared.conv_id,
+        prepared.target,
+        &prepared.user_line,
+        &prepared.action_brief,
+        &prepared.fallback.reply,
+        budget,
+    )
+}
+
+/// Phase 2A: Applies the LLM's reply & capped verdict for a prepared sidebar
+/// action (`AI_DECIDES = 1`), records its log entries, and writes the deferred
+/// commitment memory with the NPC's true reaction sentiment.
+/// Falls back cleanly to [`apply_fallback`] if `ai_reply` is `None`.
+pub fn apply_ai_reaction(
+    world: &World,
+    career: &mut Career,
+    prepared: &PreparedAction,
+    ai_reply: Option<chat::NpcReply>,
+) -> Result<Done, String> {
+    let Some(reply) = ai_reply else {
+        return apply_fallback(world, career, prepared);
+    };
+    let _ = chat::apply_ai_action_reply(world, career, prepared.conv_id, prepared.target, &prepared.user_line, reply)?;
+
+    let mut mem_sentiment: i8 = 0;
+    if let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == prepared.conv_id) {
+        if let Some(last_npc) = c
+            .turns
+            .iter_mut()
+            .rev()
+            .find(|t| !t.user && t.tone.as_deref() != Some("room") && t.tone.as_deref() != Some("aside"))
+        {
+            let net_delta: i32 = last_npc.deltas.iter().map(|(_, v)| *v).sum();
+            mem_sentiment = chat::sentiment_from_reaction(net_delta, last_npc.tone.as_deref());
+            if last_npc.note.is_none() && !prepared.fallback.log_text.is_empty() {
+                last_npc.note = Some(prepared.fallback.log_text.clone());
+            }
+        }
+        if !prepared.fallback.log_text.is_empty() {
+            c.log.push(LogEntry {
+                kind: prepared.fallback.log_kind,
+                text: prepared.fallback.log_text.clone(),
+            });
+        }
+        for entry in &prepared.extra_logs {
+            c.log.push(entry.clone());
+        }
+    }
+    if let Some(cm) = &prepared.commit_mem {
+        record_commit_memory(career, cm, mem_sentiment);
+    }
+    let c = career.talk.conversations.iter().find(|c| c.id == prepared.conv_id).cloned().ok_or("no such conversation")?;
+    Ok(Done {
+        conversation: chat::view(world, career, &c),
+        negotiation: prepared.negotiation,
+    })
+}
+
+/// Phase 2B: Applies the hardened deterministic fallback (AI off, `AI_DECIDES == 0`,
+/// non-conversational action, or LLM failure).
+pub fn apply_fallback(world: &World, career: &mut Career, prepared: &PreparedAction) -> Result<Done, String> {
+    let fb = &prepared.fallback;
+    if fb.mood_delta != 0 {
+        if let Who::Player(pid) = prepared.target {
+            career.talk.shift_mood(pid, fb.mood_delta);
+        }
+    }
+    if fb.rel_delta != 0 || fb.resp_delta != 0 {
+        relations::adjust(career, prepared.target, Who::User, fb.rel_delta, fb.resp_delta, 0);
+    }
+    if fb.log_turn {
+        if let Some(reason) = fb.reason.as_deref() {
+            log_with_reaction(
+                career,
+                prepared.conv_id,
+                prepared.target,
+                fb.log_kind,
+                &prepared.user_line,
+                &fb.reply,
+                &fb.log_text,
+                fb.mood_delta,
+                fb.rel_delta,
+                fb.resp_delta,
+                fb.tension_delta,
+                reason,
+            );
+        } else {
+            log(career, prepared.conv_id, fb.log_kind, &prepared.user_line, &fb.reply, &fb.log_text);
+        }
+    }
+    for entry in &prepared.extra_logs {
+        chat::note_in(career, prepared.conv_id, None, None, Some(entry.clone()));
+    }
+    if let Some(cm) = &prepared.commit_mem {
+        record_commit_memory(career, cm, fb.mem_sentiment);
+    }
+    let c = career.talk.conversations.iter().find(|c| c.id == prepared.conv_id).cloned().ok_or("no such conversation")?;
+    Ok(Done {
+        conversation: chat::view(world, career, &c),
+        negotiation: prepared.negotiation,
+    })
+}
+
+/// Does an action from a conversation (1-on-1 or inside a meeting room, C1.9)
+/// using deterministic fallback reactions (AI-off / unit-test entry point).
+pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action) -> Result<Done, String> {
+    let prepared = perform_mechanics(world, career, conv_id, action)?;
+    apply_fallback(world, career, &prepared)
 }
