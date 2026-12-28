@@ -180,10 +180,15 @@ pub fn press_room_open(world: &World, career: &Career, d: Date, minute: u16) -> 
 pub fn club_press_pack(world: &World, career: &Career) -> Vec<Id> {
     let club_name = world.club(career.club_id).map(|c| c.name.to_lowercase()).unwrap_or_default();
     let club_town = world.club(career.club_id).map(|c| c.town.to_lowercase()).unwrap_or_default();
-    let mut scored: Vec<(u8, u64, Id)> = world
+    let mut scored: Vec<(u8, u8, u8, u64, Id)> = world
         .journalists
         .iter()
         .map(|j| {
+            let nation_tier = super::press::journalist_nation_tier(world, career.club_id, j);
+            let placeholder_pen = u8::from(
+                crate::database::depth::is_placeholder_journalist_name(&j.person.last_name)
+                    || crate::database::depth::is_placeholder_journalist_name(&j.person.first_name),
+            );
             let b = j.beat.to_lowercase();
             let priority = if !club_name.is_empty() && b.contains(&club_name) {
                 0
@@ -193,11 +198,11 @@ pub fn club_press_pack(world: &World, career: &Career) -> Vec<Id> {
                 2
             };
             let tie = hash_str(&format!("beat-{}-{}", career.club_id, j.id));
-            (priority, tie, j.id)
+            (placeholder_pen, nation_tier, priority, tie, j.id)
         })
         .collect();
-    scored.sort_by_key(|&(p, t, _)| (p, t));
-    scored.into_iter().take(4).map(|(_, _, id)| id).collect()
+    scored.sort_by_key(|&(ph, nt, p, t, _)| (ph, nt, p, t));
+    scored.into_iter().take(4).map(|(_, _, _, _, id)| id).collect()
 }
 
 /// Agents currently relevant to the club (represent a club player or shortlisted target).

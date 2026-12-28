@@ -1149,6 +1149,100 @@ fn fill_people(world: &mut World) {
     for x in world.journalists.iter_mut() {
         quick(&mut x.person, "journalist", x.id, x.credibility);
     }
+    sanitize_journalist_names(world);
+}
+
+/// True when a journalist name token looks like an auto-generated placeholder or
+/// internal pack ID (e.g. `"CRCPress1"`, `"ENGPress2"`, `"Journalist 4"`).
+pub fn is_placeholder_journalist_name(name: &str) -> bool {
+    let s = name.trim();
+    if s.is_empty() {
+        return true;
+    }
+    let low = s.to_lowercase();
+    let has_digit = low.chars().any(|c| c.is_ascii_digit());
+    if has_digit
+        && ["press", "journalist", "reporter", "media", "writer", "staff", "placeholder", "unknown"]
+            .iter()
+            .any(|kw| low.contains(kw))
+    {
+        return true;
+    }
+    matches!(low.as_str(), "press" | "journalist" | "reporter" | "unknown" | "tbd" | "n/a")
+}
+
+/// Replaces any placeholder journalist names (such as `CRCPress1` from real-data
+/// packs) deterministically with real same-nationality names from the world.
+pub fn sanitize_journalist_names(world: &mut World) {
+    let needs_fix = world.journalists.iter().any(|j| {
+        is_placeholder_journalist_name(&j.person.last_name)
+            || is_placeholder_journalist_name(&j.person.first_name)
+            || j.person.aliases.iter().any(|a| is_placeholder_journalist_name(a))
+    });
+    if !needs_fix {
+        return;
+    }
+    let mut surnames_by_nat: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut firsts_by_nat: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut add_person = |p: &Person| {
+        let nat = p.nationality.to_uppercase();
+        if !is_placeholder_journalist_name(&p.last_name) && p.last_name.chars().count() >= 3 {
+            surnames_by_nat.entry(nat.clone()).or_default().push(p.last_name.clone());
+        }
+        if !is_placeholder_journalist_name(&p.first_name) && p.first_name.chars().count() >= 2 {
+            firsts_by_nat.entry(nat).or_default().push(p.first_name.clone());
+        }
+    };
+    for p in &world.players {
+        add_person(&p.person);
+    }
+    for s in &world.staff {
+        add_person(&s.person);
+    }
+    for v in surnames_by_nat.values_mut() {
+        v.sort();
+        v.dedup();
+    }
+    for v in firsts_by_nat.values_mut() {
+        v.sort();
+        v.dedup();
+    }
+    const FALLBACK_SURNAMES: &[&str] = &[
+        "Bennett", "Clarke", "Collins", "Davies", "Edwards", "Fletcher", "Graham", "Harrison",
+        "Hughes", "Mendoza", "Morales", "Parker", "Ramirez", "Reed", "Shaw", "Turner", "Vargas", "Walker",
+    ];
+    const FALLBACK_FIRSTS: &[&str] = &[
+        "Alex", "Carlos", "Daniel", "David", "James", "Liam", "Lucas", "Mark", "Nathan", "Oliver", "Sam", "Tom",
+    ];
+    let seed = world.meta.seed;
+    for j in world.journalists.iter_mut() {
+        let nat = j.person.nationality.to_uppercase();
+        let mut rng = Rng::new(seed).fork(&format!("sanitize-journalist-{}", j.id));
+        if is_placeholder_journalist_name(&j.person.first_name) {
+            let pick_first = firsts_by_nat
+                .get(&nat)
+                .filter(|v| !v.is_empty())
+                .map(|v| rng.pick(v).clone())
+                .unwrap_or_else(|| (*rng.pick(FALLBACK_FIRSTS)).to_string());
+            j.person.first_name = pick_first;
+        }
+        if is_placeholder_journalist_name(&j.person.last_name) {
+            let pick_last = surnames_by_nat
+                .get(&nat)
+                .filter(|v| !v.is_empty())
+                .and_then(|v| {
+                    let chosen = rng.pick(v);
+                    if !chosen.eq_ignore_ascii_case(&j.person.first_name) {
+                        Some(chosen.clone())
+                    } else {
+                        v.iter().find(|x| !x.eq_ignore_ascii_case(&j.person.first_name)).cloned()
+                    }
+                })
+                .unwrap_or_else(|| (*rng.pick(FALLBACK_SURNAMES)).to_string());
+            j.person.last_name = pick_last;
+        }
+        j.person.aliases.retain(|a| !is_placeholder_journalist_name(a));
+    }
 }
 
 fn round_fee(v: f64) -> i64 {

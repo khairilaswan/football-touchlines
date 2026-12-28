@@ -803,7 +803,30 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
             use super::press::Angle;
             let occ = conv.presser.as_ref().map(|p| p.occasion.to_lowercase()).unwrap_or_default();
             let is_post = occ.contains("post");
-            let angle = conv.presser.as_ref().and_then(|p| p.current.as_ref()).map(|q| q.angle);
+            let cur_q = conv.presser.as_ref().and_then(|p| p.current.as_ref());
+            let angle = cur_q.map(|q| q.angle);
+            let q_low = cur_q.map(|q| q.text.to_lowercase()).unwrap_or_default();
+            let is_community_q = [
+                "food bank",
+                "charity",
+                "community",
+                "hospital",
+                "school",
+                "fundrais",
+                "volunteer",
+                "donat",
+                "off the pitch",
+            ]
+            .iter()
+            .any(|w| q_low.contains(w));
+            if is_community_q {
+                return vec![
+                    SuggestedReply { tone: "encouraging".into(), text: "We're really proud of him — that kind of work in the community says everything about his character.".into() },
+                    SuggestedReply { tone: "calm".into(), text: "Football clubs belong to their local community, and it's brilliant to see our players giving back.".into() },
+                    SuggestedReply { tone: "assertive".into(), text: "He sets a great example for the whole dressing room, both on and off the pitch.".into() },
+                    SuggestedReply { tone: "cautious".into(), text: "Full credit goes to him personally — we always support the lads getting involved locally.".into() },
+                ];
+            }
             match angle {
                 Some(Angle::Tactics) => vec![
                     SuggestedReply { tone: "calm".into(), text: "We've been refining our shape in training and we'll adapt where needed.".into() },

@@ -1146,10 +1146,11 @@ export default function ChatDialog({
           <div className="transcript">
             {view?.turns.map((t, i) => {
               if (t.tone === "room" && !t.speaker) {
+                const isPressRosterLine = Boolean(view?.presser) && t.text.includes("reporters are in:");
                 return (
                   <div key={i} className="turn stage">
                     <span className="stage-text">
-                      <MentionText text={t.text} preferred={preferredNames} />
+                      {isPressRosterLine ? t.text : <MentionText text={t.text} preferred={preferredNames} />}
                     </span>
                     {t.show && nav?.presentFromChat && (
                       <button
@@ -1184,13 +1185,21 @@ export default function ChatDialog({
               const tacticBusy = applyingTactic === i;
               const spk = speakers[i] ?? null;
               const spkKey = spk ? ("id" in spk ? `${spk.kind}:${spk.id}` : spk.kind) : "none";
+              const speakerParts = !t.user && t.speaker ? t.speaker.split(" · ") : null;
               return (
               <div key={i} className={`turn with-face ${t.user ? "me" : "them"} ${t.tone === "aside" || t.tone === "room" ? "aside" : ""} ${playing.conv === view.id && playing.turn === i ? "speaking-now" : ""}`}>
                 <ChatFace key={spkKey} who={spk} name={faceName} size={t.tone === "aside" ? 28 : 34} reaction={ringFor(t, spk)} />
                 <div className="turn-body">
                 {showSpeaker && (
                   <div className="turn-speaker">
-                    {!t.user && t.speaker ? <MentionText text={t.speaker} preferred={preferredNames} /> : speakerDisplay}
+                    {speakerParts ? (
+                      <>
+                        <MentionText text={speakerParts[0]} preferred={preferredNames} />
+                        {speakerParts.length > 1 && <span> · {speakerParts.slice(1).join(" · ")}</span>}
+                      </>
+                    ) : (
+                      speakerDisplay
+                    )}
                   </div>
                 )}
                 <div className="bubble">

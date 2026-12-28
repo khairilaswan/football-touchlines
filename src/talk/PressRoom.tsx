@@ -44,7 +44,7 @@ export function PressRoom({
   return (
     <section className="press-room">
       <h4>In the press room</h4>
-      <p className="small muted">{presser.occasion}. Reporters follow up when you dodge, remember old quotes, and you can call on who speaks next.</p>
+      <p className="small muted">{presser.occasion}. Reporters follow up when you dodge, remember old quotes, and you can call on who speaks now.</p>
       <ul className="plain reporters">
         {presser.reporters.map((r, i) => (
           <li key={r.id} className={`reporter style-${r.style} ${i === asking ? "asking" : ""}`}>
@@ -77,7 +77,7 @@ export function PressRoom({
                   className="secondary small call-on-btn"
                   disabled={busy}
                   onClick={() => onPickReporter(i)}
-                  data-tip="Call on this reporter next. Dodging a hostile or probing question cools their warmth and heats up the room."
+                  data-tip="Call on this reporter now instead of the current speaker. Passing over a hostile or probing reporter cools their warmth and heats up the room."
                 >
                   Call on
                 </button>
@@ -111,6 +111,8 @@ function stanceLabel(key: string, s: number): string {
       return up ? "Aiming high" : "Playing it down";
     case "player":
       return up ? "Backed a player" : "Criticised a player";
+    case "squad":
+      return up ? "Backed the squad" : "Criticised the squad";
     case "sell":
       return up ? "Open to a sale" : "Not for sale";
     case "transfers":
