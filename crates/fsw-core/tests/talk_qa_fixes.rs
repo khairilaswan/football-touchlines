@@ -1002,5 +1002,138 @@ fn qa_r3_p2_newcomer_isolation_filler_hygiene_and_tactic_schema() {
     assert_eq!(last.tone.as_deref(), Some("calm"), "\"normal\" should normalize to \"calm\"");
 }
 
+#[test]
+fn qa_r3_p3_grant_leave_tension_relief_memory_sentiment_and_leave_tactics_grounding() {
+    let (world, mut c) = start(8808);
+    let asst = assistant_staff(&world, &c);
+    let pid = a_player(&world, &c);
+
+    // 1. Put the player in a manual Starting XI slot (auto_select = false) so we can verify
+    //    tactics grounding + SquadRow.on_leave_until once GrantLeave is triggered.
+    if let Some(cs) = c.clubs.get_mut(&c.club_id) {
+        cs.tactic.auto_select = false;
+        let slots = cs.tactic.slots();
+        if cs.tactic.lineup.len() < slots.len() {
+            cs.tactic.lineup.resize(slots.len(), None);
+        }
+        // Place the player in slot 1 (an outfield slot, or slot 0 if GK).
+        let target_slot = if world.player(pid).is_some_and(|p| p.position == Position::GK) { 0 } else { 1 };
+        cs.tactic.lineup[target_slot] = Some(pid);
+    }
+
+    // 2. Reluctant/annoyed training adjustment must NOT be logged as "(pleased)" (e == +1).
+    let id = chat::start(&world, &mut c, Kind::Staff { staff: asst }).unwrap();
+    let _ = chat::apply_led(
+        &world,
+        &mut c,
+        id,
+        "Drop training intensity to light tomorrow.",
+        None,
+        Some(NpcReply {
+            reply: "Fine, boss, I'll switch tomorrow to light technical work, though I don't love easing off now.".into(),
+            tone: Some("annoyed".into()),
+            changes: Some(json!({ "training_adjust": "light_technical" })),
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+    let staff_mems = c.talk.memory.minds.get(&Who::Staff(asst).key()).expect("expected staff memories");
+    let train_mem = staff_mems
+        .iter()
+        .find(|m| m.src.as_deref() == Some(&format!("train-adj:{id}:light_technical")))
+        .expect("expected training_adjust memory");
+    assert_eq!(
+        train_mem.e, -1,
+        "annoyed/reluctant training_adjust must log negative sentiment (-1), not +1/pleased: {train_mem:?}"
+    );
+    assert_eq!(memory::feeling(train_mem.e), "annoyed");
+
+    // 3. Bring player into room and crank room & member tension to Frustrated (4).
+    let _ = chat::bring_into_room(&world, &mut c, id, Who::Player(pid)).unwrap();
+    chat::pin(&world, &mut c, id, Some(Who::Player(pid))).unwrap();
+    {
+        let conv = c.talk.conversations.iter_mut().find(|cv| cv.id == id).unwrap();
+        conv.tension = 4;
+        if let Some(rm) = conv.room.as_mut() {
+            for m in &mut rm.members {
+                m.tension = 4;
+            }
+        }
+    }
+
+    // Grant 3 days' leave to the pinned player.
+    let done = fsw_core::talk::actions::perform(&world, &mut c, id, fsw_core::talk::actions::Action::GrantLeave { days: 3 })
+        .expect("GrantLeave should succeed");
+    assert!(
+        done.conversation.conv.log.iter().any(|l| l.text.starts_with("Time off until ")),
+        "expected Time off log entry: {:?}",
+        done.conversation.conv.log
+    );
+
+    // Room tension & target member tension must drop, bystander eases, and reply turn must emit delta pills & positive tone.
+    let conv = c.talk.conversations.iter().find(|cv| cv.id == id).unwrap().clone();
+    assert!(conv.tension <= 2, "GrantLeave must relieve overall room tension from 4: got {}", conv.tension);
+    let rm = conv.room.as_ref().unwrap();
+    let leo_member = rm.members.iter().find(|m| m.who == Who::Player(pid)).unwrap();
+    let tyler_member = rm.members.iter().find(|m| m.who == Who::Staff(asst)).unwrap();
+    assert!(leo_member.tension <= 2, "GrantLeave must relieve target player's tension: got {}", leo_member.tension);
+    assert_eq!(tyler_member.tension, 3, "bystander tension should ease gently by 1: got {}", tyler_member.tension);
+
+    let last = conv.turns.last().expect("expected GrantLeave reply turn");
+    assert!(!last.user);
+    assert!(
+        matches!(last.tone.as_deref(), Some("warm" | "excited")),
+        "GrantLeave reply should carry warm/excited tone: {:?}",
+        last.tone
+    );
+    assert!(
+        last.deltas.iter().any(|(label, val)| label == "Morale" && *val > 0),
+        "expected positive Morale delta pill on GrantLeave reply: {:?}",
+        last.deltas
+    );
+    assert!(
+        last.deltas.iter().any(|(label, val)| label == "Relationship" && *val > 0),
+        "expected positive Relationship delta pill on GrantLeave reply: {:?}",
+        last.deltas
+    );
+    assert!(
+        last.delta_reasons.iter().any(|r| r.contains("Granted time off")),
+        "expected 'Granted time off' delta reason: {:?}",
+        last.delta_reasons
+    );
+
+    // 4. Tactics context_note & player prompt must accurately ground leave return date & manual XI slot.
+    let back = c.date.add_days(3);
+    let back_str = fsw_core::talk::day_text(back);
+    let tactics_ctx = screen::ScreenContext {
+        screen: "tactics".into(),
+        ..screen::ScreenContext::default()
+    };
+    let ctx_note = screen::context_note(&world, &c, &conv, Some(&tactics_ctx));
+    let player_name = world.player(pid).unwrap().person.full_name();
+    assert!(
+        ctx_note.contains("players on leave:") && ctx_note.contains(&player_name) && ctx_note.contains(&back_str),
+        "tactics context_note must list players on leave with return date: {ctx_note}"
+    );
+    assert!(
+        ctx_note.contains("pencilled into saved XI"),
+        "tactics context_note must note manual saved XI slot for on-leave starter: {ctx_note}"
+    );
+
+    // 5. SquadRow exposes `on_leave_until` for the player on leave (and None for other players).
+    let rows = career::view::squad(&world, &c, c.club_id);
+    let leo_row = rows.iter().find(|r| r.id == pid).expect("expected player in squad view");
+    assert_eq!(
+        leo_row.on_leave_until.as_deref(),
+        Some(back_str.as_str()),
+        "SquadRow.on_leave_until should expose formatted leave return date"
+    );
+    assert!(
+        rows.iter().filter(|r| r.id != pid).all(|r| r.on_leave_until.is_none()),
+        "other squad players should have on_leave_until == None"
+    );
+}
+
 
 

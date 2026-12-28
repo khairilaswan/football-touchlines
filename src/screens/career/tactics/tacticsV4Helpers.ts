@@ -850,7 +850,8 @@ export function computeSelectionScore(
     else if (match?.dislikes) preferenceBonus = -5;
   }
 
-  const availPenalty = player.injury_days > 0 || player.suspended > 0 || player.loaned_to ? -120 : 0;
+  const availPenalty =
+    player.injury_days > 0 || player.suspended > 0 || player.loaned_to || Boolean(player.on_leave_until) ? -120 : 0;
   const effectiveBase = (blendedRoleRating + preferenceBonus - positionalPenalty) * conditionMultiplier(player.condition);
 
   // Small natural tie-breaker so equally rated natural specialists beat versatile cover
@@ -978,7 +979,7 @@ export function computeBestLineupAndBench(
   benchSize = 7,
   fitList?: SlotFit[],
 ): { lineup: (number | null)[]; bench: number[] } {
-  const available = squad.filter((p) => !p.loaned_to && p.injury_days === 0 && p.suspended === 0);
+  const available = squad.filter((p) => !p.loaned_to && p.injury_days === 0 && p.suspended === 0 && !p.on_leave_until);
   const lineup: (number | null)[] = slots.map(() => null);
 
   if (available.length === 0 || slots.length === 0) {
@@ -1071,7 +1072,7 @@ export function findBestEmptySlotForPlayer(
   roleRatings: Record<number, Record<TacticalRole, number>> | undefined,
   fitList?: SlotFit[],
 ): RightClickMatchResult | null {
-  if (player.loaned_to || player.injury_days > 0 || player.suspended > 0) return null;
+  if (player.loaned_to || player.injury_days > 0 || player.suspended > 0 || player.on_leave_until) return null;
 
   const fitBySlot = new Map<number, SlotFit>();
   if (fitList) {
@@ -1129,7 +1130,7 @@ export function findBestAvailablePlayerForSlot(
   let best: RightClickPlayerResult | null = null;
   for (const player of squad) {
     if (inLineup.has(player.id)) continue;
-    if (player.loaned_to || player.injury_days > 0 || player.suspended > 0) continue;
+    if (player.loaned_to || player.injury_days > 0 || player.suspended > 0 || player.on_leave_until) continue;
     // Strict GK <-> outfield guardrail
     if ((player.position === "GK") !== (slot.position === "GK")) continue;
 

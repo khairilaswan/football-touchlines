@@ -317,6 +317,41 @@ fn log(career: &mut Career, conv_id: u32, kind: LogKind, said: &str, reply: &str
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn log_with_reaction(
+    career: &mut Career,
+    conv_id: u32,
+    target: Who,
+    kind: LogKind,
+    said: &str,
+    reply: &str,
+    text: &str,
+    mood_delta: i32,
+    trust_delta: i32,
+    respect_delta: i32,
+    tension_delta: i32,
+    reason: &str,
+) {
+    chat::note_in_with_reaction(
+        career,
+        conv_id,
+        target,
+        Some(said.to_string()),
+        Some(reply.to_string()),
+        Some(LogEntry { kind, text: text.to_string() }),
+        mood_delta,
+        trust_delta,
+        respect_delta,
+        tension_delta,
+        Some(reason),
+    );
+    if tension_delta >= 0 {
+        if let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id) {
+            c.patience = (c.patience - 1).max(1);
+        }
+    }
+}
+
 fn scaled(v: i32, fit: f32) -> i32 {
     (v as f32 * fit).round() as i32
 }
@@ -365,9 +400,10 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let back = today.add_days(i64::from(days));
             career.talk.comms.leave.insert(pid, back);
             let wanted = conv.subject == Subject::Leave || career.talk.mood(pid) < 0;
-            let m = scaled(if wanted { 7 } else { 3 }, conv.fit);
-            career.talk.shift_mood(pid, m.min(chat::MOOD_CAP()));
-            relations::adjust(career, who, Who::User, scaled(3, conv.fit), 0, 0);
+            let m = scaled(if wanted { 7 } else { 3 }, conv.fit).min(chat::MOOD_CAP());
+            let rel_d = scaled(3, conv.fit);
+            career.talk.shift_mood(pid, m);
+            relations::adjust(career, who, Who::User, rel_d, 0, 0);
             let games: Vec<String> = career
                 .season
                 .fixtures
@@ -378,7 +414,20 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let text = format!("Time off until {}", super::day_text(back));
             comms::commit(world, career, who, CommitKind::Action, text.clone(), Some(back), Some(conv_id));
             let reply = if wanted { "Thank you, boss. I really needed this." } else { "Oh. Thanks, boss. I'll come back fresh." };
-            log(career, conv_id, LogKind::Action, &format!("Take {days} days off. Clear your head."), reply, &text);
+            log_with_reaction(
+                career,
+                conv_id,
+                who,
+                LogKind::Action,
+                &format!("Take {days} days off. Clear your head."),
+                reply,
+                &text,
+                m,
+                rel_d,
+                0,
+                if wanted { -3 } else { -2 },
+                "Granted time off",
+            );
             if !games.is_empty() {
                 chat::note_in(
                     career,
@@ -394,15 +443,23 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let due = today.add_days(30);
             let text = "A new contract offer within 30 days".to_string();
             comms::commit(world, career, Who::Player(pid), CommitKind::Promise, text.clone(), Some(due), Some(conv_id));
-            career.talk.shift_mood(pid, scaled(4, conv.fit));
-            relations::adjust(career, who, Who::User, scaled(2, conv.fit), 0, 0);
-            log(
+            let m = scaled(4, conv.fit);
+            let rel_d = scaled(2, conv.fit);
+            career.talk.shift_mood(pid, m);
+            relations::adjust(career, who, Who::User, rel_d, 0, 0);
+            log_with_reaction(
                 career,
                 conv_id,
+                who,
                 LogKind::Promise,
                 "We'll put a new contract in front of you within a month.",
                 "Good. I'll hold you to that.",
                 &format!("{text} (by {})", super::day_text(due)),
+                m,
+                rel_d,
+                0,
+                -2,
+                "Promised contract talks",
             );
         }
         Action::PromiseNoSale => {
@@ -410,21 +467,37 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let due = market::window_closes(today).unwrap_or_else(|| today.add_days(120)).max(today.add_days(30));
             let text = format!("Not to sell him before {}", super::day_text(due));
             comms::commit(world, career, Who::Player(pid), CommitKind::Promise, text.clone(), Some(due), Some(conv_id));
-            career.talk.shift_mood(pid, scaled(3, conv.fit));
-            relations::adjust(career, who, Who::User, scaled(2, conv.fit), 0, 0);
-            log(career, conv_id, LogKind::Promise, "He's not for sale. You have my word.", "That's good to hear.", &text);
+            let m = scaled(3, conv.fit);
+            let rel_d = scaled(2, conv.fit);
+            career.talk.shift_mood(pid, m);
+            relations::adjust(career, who, Who::User, rel_d, 0, 0);
+            log_with_reaction(
+                career,
+                conv_id,
+                who,
+                LogKind::Promise,
+                "He's not for sale. You have my word.",
+                "That's good to hear.",
+                &text,
+                m,
+                rel_d,
+                0,
+                -2,
+                "Backed to stay at club",
+            );
         }
         Action::TransferList | Action::RemoveFromList => {
             let pid = target_player(&conv).ok_or("no player")?;
             let list = action == Action::TransferList;
             market::set_listing(world, career, pid, list, false)?;
-            career.talk.shift_mood(pid, if list { -10 } else { 5 });
-            let (said, reply, text) = if list {
-                ("We're going to listen to offers for you.", "So that's it, then. Fine.", "Put on the transfer list")
+            let m = if list { -10 } else { 5 };
+            career.talk.shift_mood(pid, m);
+            let (said, reply, text, reason) = if list {
+                ("We're going to listen to offers for you.", "So that's it, then. Fine.", "Put on the transfer list", "Put on transfer list")
             } else {
-                ("You're off the list. You're part of our plans.", "Right. Good. Thanks.", "Taken off the transfer list")
+                ("You're off the list. You're part of our plans.", "Right. Good. Thanks.", "Taken off the transfer list", "Taken off transfer list")
             };
-            log(career, conv_id, LogKind::Action, said, reply, text);
+            log_with_reaction(career, conv_id, who, LogKind::Action, said, reply, text, m, 0, 0, if list { 2 } else { -2 }, reason);
         }
         Action::ScoutPlayer { player } => {
             let ready = market::scout(world, career, player)?;
@@ -468,13 +541,19 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                     }
                 }
                 relations::adjust(career, who, Who::User, 1, 1, 0);
-                log(
+                log_with_reaction(
                     career,
                     conv_id,
+                    who,
                     LogKind::Action,
                     "Stay back after training today — I want some extra work on the grass.",
                     "No problem, boss. I'll grab a bag of balls and stay out an extra hour.",
                     "Stayed back for extra training today (+sharpness & drill progress)",
+                    0,
+                    1,
+                    1,
+                    -1,
+                    "Accepted extra training",
                 );
             } else {
                 career.talk.shift_mood(pid, -2);
@@ -483,13 +562,19 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                 } else {
                     "I've already put a full shift in today, boss. I'm heading in."
                 };
-                log(
+                log_with_reaction(
                     career,
                     conv_id,
+                    who,
                     LogKind::Warning,
                     "Stay back after training today — I want some extra work on the grass.",
                     reply,
                     "Declined extra training today",
+                    -2,
+                    0,
+                    0,
+                    1,
+                    "Declined extra training",
                 );
             }
         }
@@ -508,13 +593,19 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                     .photo(Author::Player(pid), "portrait", scene);
                 kickfeed::publish(world, career, d);
                 relations::adjust(career, who, Who::User, 1, 0, 0);
-                log(
+                log_with_reaction(
                     career,
                     conv_id,
+                    who,
                     LogKind::Action,
                     "Put something up on KickFeed for the supporters today — give them a lift.",
                     "Yeah, sure thing boss! I'll snap a quick photo after training and post it now.",
                     &format!("Posted a photo on KickFeed: \"{caption}\""),
+                    0,
+                    1,
+                    0,
+                    -1,
+                    "Backed supporter post",
                 );
             } else {
                 log(
@@ -540,14 +631,22 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let text = "An improved contract and pay rise".to_string();
             let due = today.add_days(30);
             comms::commit(world, career, who, CommitKind::Promise, text.clone(), Some(due), Some(conv_id));
-            relations::adjust(career, who, Who::User, scaled(5, conv.fit), scaled(3, conv.fit), 0);
-            log(
+            let rel_d = scaled(5, conv.fit);
+            let resp_d = scaled(3, conv.fit);
+            relations::adjust(career, who, Who::User, rel_d, resp_d, 0);
+            log_with_reaction(
                 career,
                 conv_id,
+                who,
                 LogKind::Promise,
                 "You've earned a pay rise. We'll draw up improved terms for you.",
                 "That means a lot — thank you. Send the paperwork over when it's ready.",
                 &format!("Promised: {text}"),
+                0,
+                rel_d,
+                resp_d,
+                -2,
+                "Promised pay rise",
             );
         }
         Action::PromiseBid => {
@@ -565,14 +664,22 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                 Some(conv_id),
                 Some(comms::PromiseSpec::MakeBid { player: pid }),
             );
-            relations::adjust(career, who, Who::User, scaled(3, conv.fit), scaled(2, conv.fit), 0);
-            log(
+            let rel_d = scaled(3, conv.fit);
+            let resp_d = scaled(2, conv.fit);
+            relations::adjust(career, who, Who::User, rel_d, resp_d, 0);
+            log_with_reaction(
                 career,
                 conv_id,
+                who,
                 LogKind::Promise,
                 &format!("We're serious about {pname} — I'll submit a formal transfer bid within two weeks."),
                 "Good to hear. Put the bid in to his club and we'll be ready to talk terms.",
                 &text,
+                0,
+                rel_d,
+                resp_d,
+                -1,
+                "Committed to formal bid",
             );
         }
         Action::PromiseHoldOffer => {
@@ -590,20 +697,28 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                 Some(conv_id),
                 Some(comms::PromiseSpec::MakeBid { player: pid }),
             );
-            relations::adjust(career, who, Who::User, scaled(3, conv.fit), scaled(2, conv.fit), 0);
+            let rel_d = scaled(3, conv.fit);
+            let resp_d = scaled(2, conv.fit);
+            relations::adjust(career, who, Who::User, rel_d, resp_d, 0);
             let shifted = career.talk.shift_fee_adj(pid, -2);
             let reply = if shifted < 0 {
                 format!("Fair enough — we'll give you 72 hours to table a formal bid for {pname}, and we can show a little flexibility if the structure is clean.")
             } else {
                 format!("Understood — you have 72 hours to put a formal offer on the table for {pname}.")
             };
-            log(
+            log_with_reaction(
                 career,
                 conv_id,
+                who,
                 LogKind::Promise,
                 &format!("Give us 72 hours — we'll put a formal offer on the table for {pname}."),
                 &reply,
                 &text,
+                0,
+                rel_d,
+                resp_d,
+                -1,
+                "Promised 72h offer",
             );
         }
         Action::Summon => {

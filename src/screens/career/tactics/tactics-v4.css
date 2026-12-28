@@ -1138,6 +1138,37 @@
   white-space: nowrap;
 }
 
+.v4t-leave-tag {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(180, 83, 9, 0.95);
+  color: #fef3c7;
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.v4t-leave-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(180, 83, 9, 0.28);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
 .v4t-card-plate {
   display: flex;
   flex-direction: column;

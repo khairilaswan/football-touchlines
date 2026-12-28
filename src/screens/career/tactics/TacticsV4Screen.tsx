@@ -384,7 +384,7 @@ export default function TacticsV4Screen({
 
   const matchesSquadFilter = (p: SquadRow): boolean => {
     if (squadFilter === "all") return true;
-    if (squadFilter === "available") return p.injury_days === 0 && p.suspended === 0;
+    if (squadFilter === "available") return p.injury_days === 0 && p.suspended === 0 && !p.on_leave_until;
     const grp = positionGroupForFilter(p.position);
     if (grp === squadFilter) return true;
     return p.other_positions.some((op) => positionGroupForFilter(op) === squadFilter);
@@ -712,6 +712,10 @@ export default function TacticsV4Screen({
     if (disabled || !editable) return;
 
     const lastName = player.name.split(" ").slice(-1)[0];
+    if (player.on_leave_until) {
+      showCue(`${lastName} is on leave until ${player.on_leave_until}`);
+      return;
+    }
     if (player.injury_days > 0 || player.suspended > 0 || player.loaned_to) {
       showCue(`${lastName} is unavailable`);
       return;
@@ -1507,7 +1511,7 @@ export default function TacticsV4Screen({
                       onDrop={(e) => handleDropOnPitchSlot(i, e)}
                       title={
                         p
-                          ? `${p.name} (${p.position}) · ${rEntry?.name ?? rCode} · Fit ${suit.score}% (${suit.label}) · Right-click to clear`
+                          ? `${p.name} (${p.position}) · ${rEntry?.name ?? rCode} · Fit ${suit.score}% (${suit.label})${p.on_leave_until ? ` · On leave until ${p.on_leave_until}` : ""} · Right-click to clear`
                           : `Empty ${spotLabel(s.x, s.y, s.position)} slot — right-click to auto-fill, or drop/click to pick`
                       }
                     >
@@ -1522,6 +1526,12 @@ export default function TacticsV4Screen({
                           </span>
                         )}
                       </div>
+
+                      {p?.on_leave_until && (
+                        <span className="v4t-leave-tag" title={`On leave until ${p.on_leave_until}`}>
+                          On leave
+                        </span>
+                      )}
 
                       {isMismatch && (
                         <span className="v4t-mismatch-tag" title={suit.reason}>
@@ -1850,7 +1860,7 @@ export default function TacticsV4Screen({
                   const rRating = p && roleId ? view.role_ratings[p.id]?.[roleId] : p?.ability;
                   const spotCode = spotLabel(s.x, s.y, s.position);
                   const posList = p ? [p.position, ...p.other_positions].join(", ") : "—";
-                  const unavail = p ? p.injury_days > 0 || p.suspended > 0 : false;
+                  const unavail = p ? p.injury_days > 0 || p.suspended > 0 || Boolean(p.on_leave_until) : false;
                   const isSel = selectedSlot === idx;
 
                   return (
@@ -1873,7 +1883,7 @@ export default function TacticsV4Screen({
                       onContextMenu={(e) => handleRightClickSlot(idx, e)}
                       title={
                         p
-                          ? `${p.name} · Right-click to clear ${spotCode}`
+                          ? `${p.name}${p.on_leave_until ? ` · On leave until ${p.on_leave_until}` : ""} · Right-click to clear ${spotCode}`
                           : `Empty ${spotCode} · Right-click to auto-fill with best available player`
                       }
                       onDragOver={(e) => {
@@ -1942,7 +1952,14 @@ export default function TacticsV4Screen({
                               >
                                 {p.name}
                               </button>
-                              <span className="v4t-player-pos">{posList}</span>
+                              <span className="v4t-player-pos">
+                                {posList}
+                                {p.on_leave_until && (
+                                  <span className="v4t-leave-pill" title={`On leave until ${p.on_leave_until}`}>
+                                    On leave
+                                  </span>
+                                )}
+                              </span>
                             </div>
                           </div>
                         ) : (
@@ -1979,7 +1996,7 @@ export default function TacticsV4Screen({
                   const pid = bench[bi] ?? null;
                   const p = pid !== null ? byId.get(pid) : undefined;
                   const posList = p ? [p.position, ...p.other_positions].join(", ") : "—";
-                  const unavail = p ? p.injury_days > 0 || p.suspended > 0 : false;
+                  const unavail = p ? p.injury_days > 0 || p.suspended > 0 || Boolean(p.on_leave_until) : false;
                   const pickOpen = benchPickSlot === bi;
                   const targetSuit =
                     p && targetSlotObj
@@ -2004,7 +2021,7 @@ export default function TacticsV4Screen({
                       }}
                       title={
                         p
-                          ? `${p.name} · Right-click to place into best empty XI role`
+                          ? `${p.name}${p.on_leave_until ? ` · On leave until ${p.on_leave_until}` : ""} · Right-click to place into best empty XI role`
                           : `Empty substitute slot S${bi + 1}`
                       }
                       onDragOver={(e) => {
@@ -2074,7 +2091,7 @@ export default function TacticsV4Screen({
                             <option value="">— Empty bench slot —</option>
                             {p && <option value={p.id}>{p.name} ({p.position})</option>}
                             {unselectedSquad
-                              .filter((u) => u.injury_days === 0 && u.suspended === 0)
+                              .filter((u) => u.injury_days === 0 && u.suspended === 0 && !u.on_leave_until)
                               .map((u) => (
                                 <option key={u.id} value={u.id}>
                                   {u.name} ({u.position}, {u.ability})
@@ -2109,7 +2126,14 @@ export default function TacticsV4Screen({
                               >
                                 {p.name}
                               </button>
-                              <span className="v4t-player-pos">{posList}</span>
+                              <span className="v4t-player-pos">
+                                {posList}
+                                {p.on_leave_until && (
+                                  <span className="v4t-leave-pill" title={`On leave until ${p.on_leave_until}`}>
+                                    On leave
+                                  </span>
+                                )}
+                              </span>
                             </div>
                           </div>
                         ) : (
@@ -2147,7 +2171,7 @@ export default function TacticsV4Screen({
 
                 {sortedUnselectedSquad.map((p) => {
                   const posList = [p.position, ...p.other_positions].join(", ");
-                  const unavail = p.injury_days > 0 || p.suspended > 0;
+                  const unavail = p.injury_days > 0 || p.suspended > 0 || Boolean(p.on_leave_until);
                   const picking = benchPickPlayer === p.id;
                   const firstEmptyBench = Array.from({ length: BENCH_SIZE }, (_, i) => i).find(
                     (i) => bench[i] == null,
@@ -2170,7 +2194,7 @@ export default function TacticsV4Screen({
                         }
                       }}
                       onContextMenu={(e) => handleRightClickCandidate(p, e)}
-                      title={`${p.name} · Right-click to place into best empty XI role`}
+                      title={`${p.name}${p.on_leave_until ? ` · On leave until ${p.on_leave_until}` : ""} · Right-click to place into best empty XI role`}
                     >
                       <td>
                         <div className="v4t-pos-cell">
@@ -2205,7 +2229,7 @@ export default function TacticsV4Screen({
                               {picking ? "×" : "+ Sub"}
                             </button>
                           ) : (
-                            <span className="v4t-muted">{unavail ? "Out" : "—"}</span>
+                            <span className="v4t-muted">{p.on_leave_until ? "Leave" : unavail ? "Out" : "—"}</span>
                           )}
                         </div>
                       </td>
@@ -2271,6 +2295,11 @@ export default function TacticsV4Screen({
                               <span className="v4t-player-pos">
                                 {posList}
                                 {p.injury_days > 0 ? ` · Inj ${p.injury_days}d` : p.suspended > 0 ? " · Susp" : ""}
+                                {p.on_leave_until && (
+                                  <span className="v4t-leave-pill" title={`On leave until ${p.on_leave_until}`}>
+                                    On leave
+                                  </span>
+                                )}
                               </span>
                             </div>
                           </div>
