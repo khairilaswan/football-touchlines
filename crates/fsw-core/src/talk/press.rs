@@ -2102,7 +2102,13 @@ pub fn apply(
             .or_else(|| if same_reporter_follow { raw_ai_reply.clone() } else { None })
     };
     let merged_note = (!notes.is_empty()).then(|| notes.join(" "));
-    let ai_tone = ai.as_ref().and_then(|x| x.tone.clone());
+    let ai_tone = ai.as_ref().and_then(|x| x.tone.clone()).map(|t| {
+        let low = t.trim().to_ascii_lowercase();
+        match low.as_str() {
+            "normal" | "neutral" | "steady" => "calm".into(),
+            _ => low,
+        }
+    });
     let qa_topic = match q.about {
         Some(Who::Player(pid)) => {
             let pname = world.player(pid).map(|pl| pl.person.full_name()).unwrap_or_else(|| first(world, Who::Player(pid)));

@@ -1197,11 +1197,14 @@ export default function ChatDialog({
                   {t.user && (t.addressed_to || t.speaker) && !t.text.trimStart().startsWith("@") && (
                     <span className="bubble-to">To {t.addressed_to ?? t.speaker}</span>
                   )}
-                  {t.tone && t.tone !== "aside" && t.tone !== "room" && (
-                    <span className={`tone-pill tone-${t.tone}`} title={t.user ? `Your tone: ${t.tone}` : `Emotion / tone: ${t.tone}`}>
-                      {t.tone}
-                    </span>
-                  )}
+                  {t.tone && t.tone !== "aside" && t.tone !== "room" && (() => {
+                    const displayTone = t.tone === "normal" || t.tone === "neutral" ? "calm" : t.tone;
+                    return (
+                      <span className={`tone-pill tone-${displayTone}`} title={t.user ? `Your tone: ${displayTone}` : `Emotion / tone: ${displayTone}`}>
+                        {displayTone}
+                      </span>
+                    );
+                  })()}
                   {t.quote && (
                     <blockquote className="callback-quote">
                       <span className="callback-label">Previous quote</span>

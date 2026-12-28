@@ -910,4 +910,97 @@ fn qa_r3_p1_ai_suggest_grounding_and_pinned_room_quick_replies() {
     assert!(clean[1].text.contains("sharpen up for the match"));
 }
 
+#[test]
+fn qa_r3_p2_newcomer_isolation_filler_hygiene_and_tactic_schema() {
+    let (mut world, mut c) = start(7707);
+    let asst = assistant_staff(&world, &c);
+    let pid = a_player(&world, &c);
+    let ext_id = world.players.iter().find(|p| p.club_id != Some(c.club_id)).unwrap().id;
+    {
+        let ext = world.players.iter_mut().find(|p| p.id == ext_id).unwrap();
+        ext.person.first_name = "Thomas".into();
+        ext.person.last_name = "Beelen".into();
+    }
+
+    // 1. Pre-entry private 1-on-1 turns + external @mention with Assistant Manager.
+    let id = chat::start(&world, &mut c, Kind::Staff { staff: asst }).unwrap();
+    chat::apply_led(
+        &world,
+        &mut c,
+        id,
+        "We just need to keep putting in good shifts and see what the footballing gods do.",
+        None,
+        Some(NpcReply {
+            reply: "That's empty spin, boss. Let's focus on real targets.".into(),
+            tone: Some("annoyed".into()),
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+    let mention_markup = format!("What do you think of @[Thomas Beelen](player:{ext_id})?");
+    chat::apply_led(
+        &world,
+        &mut c,
+        id,
+        &mention_markup,
+        None,
+        Some(NpcReply {
+            reply: "Way outside our budget, boss.".into(),
+            tone: Some("calm".into()),
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+
+    // 2. Bring player Leo into the room mid-conversation.
+    let v_joined = chat::bring_into_room(&world, &mut c, id, Who::Player(pid)).unwrap();
+    let rm = v_joined.conv.room.as_ref().unwrap();
+    assert_eq!(rm.members[0].joined_at_turn, 0, "original participant should have joined_at_turn == 0");
+    assert!(rm.members[1].joined_at_turn >= 4, "newcomer should record exact pre-entry turn index: {}", rm.members[1].joined_at_turn);
+
+    // Newcomer prompt must NOT see pre-entry private transcript or pre-entry @mentions.
+    let leo_plan = chat::prepare_led_with_context(&world, &c, id, "Your work rate in training needs to lift.", None, 1, true, None, None).unwrap();
+    assert!(!leo_plan.prompt.system.contains("good shifts"), "newcomer must not see pre-entry 'good shifts' line: {}", leo_plan.prompt.system);
+    assert!(!leo_plan.prompt.system.contains("footballing gods"), "newcomer must not see pre-entry private text");
+    assert!(!leo_plan.prompt.system.contains("Thomas Beelen"), "newcomer must not inherit pre-entry @mention carryover");
+    assert!(
+        leo_plan.prompt.system.contains("did NOT hear anything said privately before you arrived"),
+        "newcomer prompt should explain mid-conversation arrival"
+    );
+
+    // Original participant (Assistant Manager) still retains full conversation history & non-primed rules.
+    chat::pin(&world, &mut c, id, Some(Who::Staff(asst))).unwrap();
+    let tyler_plan = chat::prepare_led_with_context(&world, &c, id, "Let's review our tactics for Saturday.", None, 1, true, None, None).unwrap();
+    assert!(tyler_plan.prompt.system.contains("good shifts"), "original participant should retain pre-entry history");
+    assert!(!tyler_plan.prompt.system.contains("clarify honestly"), "base_rules must not self-prime 'honestly'");
+    assert!(!tyler_plan.prompt.system.contains("\"pressing\": 85"), "SuggestTactic schema must not seed concrete 85/65/75 sliders");
+    assert!(tyler_plan.prompt.system.contains("do NOT invent slider numbers"), "SuggestTactic schema should warn against inventing slider numbers");
+
+    // 3. Banned filler phrases are cleanly stripped from AI replies while meaningful "honest" stays intact.
+    let v_filler = chat::apply_led(
+        &world,
+        &mut c,
+        id,
+        "What's your take on the formation?",
+        None,
+        Some(NpcReply {
+            reply: "Honestly, boss, Leo's off anyway, and honestly, we don't need him rushing back. To be fair, I'll give you an honest answer, to be honest.".into(),
+            tone: Some("normal".into()),
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+    let last = v_filler.conv.turns.last().unwrap();
+    let low = last.text.to_lowercase();
+    assert!(!low.contains("honestly"), "filler 'honestly' should be stripped: {}", last.text);
+    assert!(!low.contains("to be fair"), "filler 'to be fair' should be stripped: {}", last.text);
+    assert!(!low.contains("to be honest"), "filler 'to be honest' should be stripped: {}", last.text);
+    assert!(last.text.contains("an honest answer"), "meaningful phrase 'an honest answer' must be preserved: {}", last.text);
+    assert_eq!(last.tone.as_deref(), Some("calm"), "\"normal\" should normalize to \"calm\"");
+}
+
+
 

@@ -1174,7 +1174,7 @@ fn evaluate_decision(
             if high_ego && !professional {
                 "Anti-sycophancy rule: The boss is right on the tape, so don't deny the facts — but stay true to your confident/stubborn streak ('I backed myself there') unless the manager is calm and has strong film credibility."
             } else {
-                "The boss caught a real missed option on tape. Own it honestly in character; if they coach you constructively, commit to looking for that pass next match (you may set \"coaching_imprint\")."
+                "The boss caught a real missed option on tape. Own it squarely in character; if they coach you constructively, commit to looking for that pass next match (you may set \"coaching_imprint\")."
             }
         }
         FilmVerdict::Debatable5050 => "Anti-sycophancy rule: This was a genuine 50/50 split-second call. Defend your read using the real mitigating context above (body angle/pressure/weak foot/window) rather than blindly rolling over.",
