@@ -684,7 +684,8 @@ pub async fn talk_suggest_replies(
         Ok(done) => {
             let clean = fsw_core::talk::model_text::strip_thinking(&done.text);
             let parsed = chat::parse_ai_suggestions(&clean).unwrap_or_default();
-            let valid: Vec<chat::SuggestedReply> = parsed
+            let sanitized = with_career(&state, |w, c, _| Ok(chat::sanitize_ai_suggestions(w, c, parsed.clone()))).unwrap_or(parsed);
+            let valid: Vec<chat::SuggestedReply> = sanitized
                 .into_iter()
                 .filter(|s| {
                     with_career(&state, |w, c, _| {

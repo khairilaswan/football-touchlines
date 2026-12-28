@@ -213,10 +213,11 @@ fn has_phrase(t: &str, p: &str) -> bool {
     false
 }
 
-/// Finds `name` in `t` (both lower case) at word boundaries: (start, end).
-fn find_name(t: &str, name: &str) -> Option<(usize, usize)> {
+/// Finds all word-boundary occurrences of `name` in `t` (both lower case): Vec<(start, end)>.
+fn find_all_names(t: &str, name: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
     if name.len() < 2 {
-        return None;
+        return out;
     }
     let mut from = 0;
     while let Some(i) = t[from..].find(name) {
@@ -225,19 +226,24 @@ fn find_name(t: &str, name: &str) -> Option<(usize, usize)> {
         let ok_before = s == 0 || !t[..s].chars().last().is_some_and(|c| c.is_alphanumeric());
         let ok_after = e >= t.len() || !t[e..].chars().next().is_some_and(|c| c.is_alphanumeric());
         if ok_before && ok_after {
-            return Some((s, e));
+            out.push((s, e));
         }
         from = e;
         if from >= t.len() {
             break;
         }
     }
-    None
+    out
+}
+
+/// Finds `name` in `t` (both lower case) at word boundaries: (start, end).
+fn find_name(t: &str, name: &str) -> Option<(usize, usize)> {
+    find_all_names(t, name).into_iter().next()
 }
 
 /// True when the name at `start..end` is said *to* someone rather than
 /// about them: "Dave, what do you think?", "What do you reckon, Dave?",
-/// "Dave what's your view", "over to you, Dave".
+/// "Dave what's your view", "over to you, Dave", "—and Leo, are you fine with that?".
 pub fn vocative(t: &str, start: usize, end: usize) -> bool {
     let before = t[..start].trim_end();
     let after = t[end..].trim_start();
@@ -248,11 +254,30 @@ pub fn vocative(t: &str, start: usize, end: usize) -> bool {
         || LEAD_WORDS.contains(&bare_before)
         || before.ends_with(['.', '!', '?'])
         || LEAD_WORDS.iter().any(|w| bare_before.ends_with(&format!(". {w}")));
-    let first_after = words(after).into_iter().next().unwrap_or_default();
-    let third = THIRD_AFTER.contains(&first_after.as_str()) || after.starts_with("'s") || after.starts_with("’s");
+    let after_ws = words(after);
+    let first_after = after_ws.first().map(String::as_str).unwrap_or_default();
+    let third = THIRD_AFTER.contains(&first_after) || after.starts_with("'s") || after.starts_with("’s");
     let punct_after = after.is_empty() || after.starts_with([',', '?', '!', ':', '.', '-', '—']);
     if at_start && (punct_after || !third) {
         return true;
+    }
+    // Clause-initial direct address after a dash, semicolon, or conjunction:
+    // "—and Leo, are you fine with that?", ", and Leo, what do you reckon?"
+    let after_clause_break = before.ends_with(['.', '!', '?', ';', '—', '–'])
+        || [" and", ", and", "—and", "–and", "-and", "; and", " but", ", but", "—but", "–but"]
+            .iter()
+            .any(|p| bare_before.ends_with(p));
+    if after_clause_break && !third {
+        if after.starts_with(['?', '!', ':']) {
+            return true;
+        }
+        if after.starts_with(',') {
+            let after_you = SECOND.iter().any(|w| has_word(&after_ws, w));
+            let starts_third_pronoun = matches!(first_after, "he" | "him" | "his" | "she" | "her" | "they" | "them" | "their");
+            if !starts_third_pronoun && (after_you || after.contains('?')) {
+                return true;
+            }
+        }
     }
     // "..., Dave?" at the end of a sentence.
     if before.ends_with(',') && (after.is_empty() || after.starts_with(['?', '!', '.'])) {
@@ -393,26 +418,55 @@ pub fn address_with_film(
             _ => continue,
         };
         let Some(&i) = live.iter().find(|&&i| room.members[i].who == w) else { continue };
-        if let Some((s, e)) = find_name(&t, &m.label.to_lowercase()) {
-            named.push((i, s, vocative(&t, s, e), How::Mention));
-        } else {
+        let hits = find_all_names(&t, &m.label.to_lowercase());
+        if let Some((s, _)) = hits.iter().copied().find(|&(s, e)| vocative(&t, s, e)) {
+            if let Some(existing) = named.iter_mut().find(|(j, ..)| *j == i) {
+                if !existing.2 {
+                    *existing = (i, s, true, How::Mention);
+                }
+            } else {
+                named.push((i, s, true, How::Mention));
+            }
+        } else if let Some((s, _)) = hits.first().copied() {
+            if !named.iter().any(|(j, ..)| *j == i) {
+                named.push((i, s, false, How::Mention));
+            }
+        } else if !named.iter().any(|(j, ..)| *j == i) {
             named.push((i, 0, true, How::Mention));
         }
     }
     // Plain names. A first name two people share is not enough.
+    // Scan every occurrence so an earlier third-person reference ("since Leo's taking...")
+    // never masks a later direct vocative ("—and Leo, are you fine with that?").
     let all_names: Vec<(usize, Vec<String>)> = live.iter().map(|&i| (i, names_of(world, career, room.members[i].who))).collect();
     for (i, names) in &all_names {
-        if named.iter().any(|(j, ..)| j == i) {
+        if named.iter().any(|(j, _, v, _)| j == i && *v) {
             continue;
         }
+        let mut best_voc: Option<usize> = None;
+        let mut first_ref: Option<usize> = None;
         for n in names {
             let shared = all_names.iter().filter(|(j, ns)| j != i && ns.contains(n)).count() > 0;
             if shared {
                 continue;
             }
-            if let Some((s, e)) = find_name(&t, n) {
-                named.push((*i, s, vocative(&t, s, e), How::Name));
-                break;
+            for (s, e) in find_all_names(&t, n) {
+                if vocative(&t, s, e) {
+                    best_voc = Some(best_voc.map_or(s, |prev| prev.min(s)));
+                } else if first_ref.is_none() {
+                    first_ref = Some(s);
+                }
+            }
+        }
+        if let Some(s) = best_voc {
+            if let Some(existing) = named.iter_mut().find(|(j, ..)| j == i) {
+                *existing = (*i, s, true, How::Name);
+            } else {
+                named.push((*i, s, true, How::Name));
+            }
+        } else if let Some(s) = first_ref {
+            if !named.iter().any(|(j, ..)| j == i) {
+                named.push((*i, s, false, How::Name));
             }
         }
     }
@@ -430,10 +484,20 @@ pub fn address_with_film(
     let referenced: Vec<usize> = named.iter().filter(|(_, _, v, _)| !*v).map(|(i, ..)| *i).collect();
     let group = GROUP_WORDS.iter().any(|g| has_phrase(&t, g.trim_end_matches(','))) && said_to.is_empty();
 
-    // 1. Said to someone by name, @mention or role: the last one named answers
-    //    ("Dave, Mike, what do you think?" goes to Mike, the last name said).
-    if let Some((i, _, _, how)) = said_to.last() {
-        return Some(Addressed { speaker: *i, how: *how, referenced, group: false });
+    // 1. Said to someone by name, @mention or role.
+    //    - Two-part multi-person prompts ("Tyler, does he miss it — and Leo, are you fine?"):
+    //      first vocative answers Question 1 first, then 1-hop handoff handles the second.
+    //    - Back-to-back vocatives on one shared question ("Dave, Mike, what do you think?"):
+    //      last vocative answers first.
+    if !said_to.is_empty() {
+        let two_part = said_to.len() >= 2 && {
+            let p1 = said_to[0].1.min(t.len());
+            let p2 = said_to[1].1.min(t.len());
+            let between = if p2 >= p1 { &t[p1..p2] } else { "" };
+            between.contains(['?', '.', '!', ';', '—', '–']) || words(between).len() >= 4
+        };
+        let &(i, _, _, how) = if two_part { said_to[0] } else { *said_to.last().unwrap() };
+        return Some(Addressed { speaker: i, how, referenced, group: false });
     }
     // 2. Pinned in the room list.
     if !group {

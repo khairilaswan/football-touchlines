@@ -684,12 +684,54 @@ fn build_briefing(world: &World, career: &Career, conv: &Conversation) -> Vec<St
     out
 }
 
+/// Resolves the active conversation target for quick-reply chips and suggestions:
+/// uses the pinned room member when someone is pinned, keeps `Kind::Team` for
+/// unpinned team meetings, and follows the active speaker in promoted rooms.
+fn focused_room_conv(conv: &Conversation) -> Conversation {
+    let Some(r) = &conv.room else {
+        return conv.clone();
+    };
+    if let Some(pinned) = r.pinned {
+        let idx = r.members.iter().position(|m| m.who == pinned && !m.left);
+        let mut target = seated(conv, idx);
+        if matches!(target.kind, Kind::Team) {
+            target.kind = match target.with {
+                Who::Player(pid) => Kind::Player { player: pid },
+                Who::Staff(sid) => Kind::Staff { staff: sid },
+                Who::Owner(oid) => Kind::Owner { owner: oid },
+                _ => target.kind,
+            };
+        }
+        return target;
+    }
+    if matches!(r.base, Kind::Team) {
+        let mut team_conv = conv.clone();
+        team_conv.kind = Kind::Team;
+        return team_conv;
+    }
+    let focus_who = r.last_speaker.unwrap_or(r.lead);
+    let idx = r.members.iter().position(|m| m.who == focus_who && !m.left);
+    seated(conv, idx)
+}
+
+fn is_scouting_staff_role(role: StaffRole) -> bool {
+    matches!(
+        role,
+        StaffRole::Scout
+            | StaffRole::ChiefScout
+            | StaffRole::RecruitmentAnalyst
+            | StaffRole::DirectorOfFootball
+            | StaffRole::TechnicalDirector
+    )
+}
+
 fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec<SuggestedReply> {
     if !conv.open {
         return Vec::new();
     }
-    let first = conv.with_name.split_whitespace().next().unwrap_or("mate");
-    match base_kind(conv) {
+    let focused = focused_room_conv(conv);
+    let first = focused.with_name.split_whitespace().next().unwrap_or("mate");
+    match focused.kind {
         Kind::Player { player } => {
             let mood = career.talk.mood(player);
             let cond = career.players.get(&player).map(|s| s.condition).unwrap_or(1.0);
@@ -699,11 +741,11 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
                 SuggestedReply { tone: "assertive".into(), text: format!("I need more intensity from you on the training pitch — stay late for extra training this week.") },
             ];
             if cond < 0.72 || mood < -10 {
-                out.push(SuggestedReply { tone: "warm".into(), text: format!("You look worn out, {first}. Take a short vacation for a few days and come back fresh.") });
+                out.push(SuggestedReply { tone: "warm".into(), text: format!("You look worn out, {first}. Take a few days off and come back fresh.") });
             } else {
                 out.push(SuggestedReply { tone: "passionate".into(), text: format!("We need big performances from you in the next games, {first} — step up and lead!") });
             }
-            if super::shared_language_clarity(world, career, conv.with).status != "clear" {
+            if super::shared_language_clarity(world, career, focused.with).status != "clear" {
                 out.push(SuggestedReply { tone: "calm".into(), text: format!("Let's get you enrolled in a club language course so communication gets easier.") });
             }
             out
@@ -831,7 +873,8 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
 pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result<(String, String, Vec<SuggestedReply>), String> {
     let conv = career.talk.conversations.iter().find(|c| c.id == id).ok_or("Conversation not found.")?;
     let fallback = build_suggestions(world, career, conv);
-    let system = "You suggest 3 short, natural replies a football manager could say next. Stay strictly grounded in the club context and recent lines — never invent players, injuries, training sessions on a rest day, or loan recalls. Return ONLY a JSON array of 3 objects, each with \"tone\" (one of \"calm\", \"encouraging\", \"assertive\", \"cautious\", \"passionate\") and \"text\" (1 concise sentence, no quotes around the whole sentence).".to_string();
+    let club_name = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("your club");
+    let system = "You suggest 3 short, natural replies a football manager could say next in British English (use British football terms like 'dressing room', 'pitch', 'match' — never 'locker room' or 'soccer'). Stay strictly grounded in the club context and recent lines — NEVER treat YOUR CLUB as the opponent, and never invent players, injuries, training sessions on a rest day, or loan recalls. Return ONLY a JSON array of 3 objects, each with \"tone\" (one of \"calm\", \"encouraging\", \"assertive\", \"cautious\", \"passionate\") and \"text\" (1 concise sentence, no quotes around the whole sentence).".to_string();
     let recent: Vec<String> = conv
         .turns
         .iter()
@@ -840,7 +883,10 @@ pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result
         .rev()
         .map(|t| format!("{}: {}", if t.user { "Manager" } else { t.speaker.as_deref().unwrap_or(&conv.with_name) }, t.text))
         .collect();
-    let mut ctx_bits = vec![super::whereabouts::now_clock_line(world, career)];
+    let mut ctx_bits = vec![
+        format!("YOUR CLUB (the club you manage — NEVER frame as opponent): {club_name}."),
+        super::whereabouts::now_clock_line(world, career),
+    ];
     if super::today_fixture(career).is_none()
         && super::whereabouts::is_squad_rest_day(&crate::career::training::day_plan(world, career, career.date))
     {
@@ -858,6 +904,12 @@ pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result
         if let Some(m) = super::relative_match_line(world, career) {
             ctx_bits.push(m);
         }
+        if let Some(f) = super::today_fixture(career).or_else(|| career.next_fixture()) {
+            let opp_id = if f.home == career.club_id { f.away } else { f.home };
+            if let Some(opp) = world.club(opp_id) {
+                ctx_bits.push(format!("NEXT OPPONENT: {}.", opp.name));
+            }
+        }
     }
     let scene_line = if let Some(p) = &conv.presser {
         let mut bits = vec![format!("Press conference ({})", p.occasion)];
@@ -870,8 +922,15 @@ pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result
             }
         }
         bits.join(" · ")
+    } else if let Some(r) = &conv.room {
+        let members: Vec<String> = r.members.iter().filter(|m| !m.left).map(|m| format!("{} ({})", m.name, m.role)).collect();
+        let target_note = match r.pinned.and_then(|w| r.members.iter().find(|m| m.who == w && !m.left)) {
+            Some(m) => format!("currently addressing {} ({})", m.name, m.role),
+            None => "speaking to the whole room".into(),
+        };
+        format!("Room meeting with {} · {}", members.join(", "), target_note)
     } else {
-        format!("Conversation with {} ({:?})", conv.with_name, conv.kind)
+        format!("1-on-1 conversation with {} ({})", conv.with_name, role_text(world, career, conv.with))
     };
     let user = format!(
         "Context: {}\n{}.\nRecent lines:\n{}\n\nSuggest 3 distinct manager replies with varied tones as a JSON array.",
@@ -914,13 +973,106 @@ pub fn parse_ai_suggestions(raw: &str) -> Option<Vec<SuggestedReply>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// Returns true if `text` mistakenly frames the user's own club as an opponent
+/// (e.g. `"this friendly against Chelmsford"` when managing Chelmsford City).
+pub fn suggestion_frames_own_club_as_opponent(world: &World, career: &Career, text: &str) -> bool {
+    let Some(club) = world.club(career.club_id) else {
+        return false;
+    };
+    let low = text.to_lowercase();
+    let full = club.name.trim().to_lowercase();
+    let mut club_forms = vec![full.clone()];
+    let opp_low = super::today_fixture(career)
+        .or_else(|| career.next_fixture())
+        .and_then(|f| world.club(if f.home == career.club_id { f.away } else { f.home }))
+        .map(|c| c.name.to_lowercase())
+        .unwrap_or_default();
+    for suffix in [
+        " f.c.", " a.f.c.", " fc", " afc", " city", " united", " town", " rovers", " wanderers", " albion", " athletic", " county", " borough",
+    ] {
+        if let Some(stem) = full.strip_suffix(suffix) {
+            let stem = stem.trim();
+            // Avoid false positives in same-city derbies (e.g. Manchester United vs Manchester City).
+            if stem.len() >= 4 && !opp_low.contains(stem) && !club_forms.iter().any(|x| x == stem) {
+                club_forms.push(stem.to_string());
+            }
+        }
+    }
+    const OPP_CUES: &[&str] = &[
+        "against ",
+        "vs ",
+        "vs. ",
+        "versus ",
+        "face ",
+        "facing ",
+        "beat ",
+        "beating ",
+        "play ",
+        "playing ",
+        "take on ",
+        "taking on ",
+        "away to ",
+        "away at ",
+        "host ",
+        "hosting ",
+    ];
+    for cue in OPP_CUES {
+        let mut from = 0;
+        while let Some(pos) = low[from..].find(cue) {
+            let start = from + pos;
+            let ok_before = start == 0 || !low[..start].chars().last().is_some_and(|c| c.is_alphanumeric());
+            let after = &low[start + cue.len()..];
+            if ok_before {
+                for form in &club_forms {
+                    if let Some(rest) = after.strip_prefix(form.as_str()) {
+                        let ok_after = rest.is_empty() || !rest.chars().next().is_some_and(|c| c.is_alphanumeric());
+                        if ok_after {
+                            return true;
+                        }
+                    }
+                }
+            }
+            from = start + cue.len();
+            if from >= low.len() {
+                break;
+            }
+        }
+    }
+    false
+}
+
+/// Normalizes British football vocabulary and filters out AI suggestions that
+/// mistakenly frame the manager's own club as an opponent.
+pub fn sanitize_ai_suggestions(world: &World, career: &Career, items: Vec<SuggestedReply>) -> Vec<SuggestedReply> {
+    items
+        .into_iter()
+        .filter(|s| !suggestion_frames_own_club_as_opponent(world, career, &s.text))
+        .map(|mut s| {
+            s.text = s
+                .text
+                .replace("Locker Room", "Dressing Room")
+                .replace("Locker room", "Dressing room")
+                .replace("locker room", "dressing room")
+                .replace("Soccer", "Football")
+                .replace("soccer", "football");
+            s
+        })
+        .collect()
+}
+
 pub fn view(world: &World, career: &Career, conv: &Conversation) -> ConversationView {
-    let base = base_kind(conv);
+    let focused = focused_room_conv(conv);
+    let focus_kind = focused.kind;
+    let scout_staff = match focus_kind {
+        Kind::Staff { staff } => world.staff.iter().find(|s| s.id == staff).is_some_and(|s| is_scouting_staff_role(s.role)),
+        _ => true,
+    };
     let approaches = if conv.open {
-        approaches(base)
+        approaches(focus_kind)
             .into_iter()
-            .filter(|a| *a == Approach::Goodbye || a.repeatable() || !conv.used.contains(a) || matches!(base, Kind::Press { .. }))
-            .map(|a| (a, a.label_for(base).to_string()))
+            .filter(|a| scout_staff || !matches!(a, Approach::ScoutRequest | Approach::ChallengeRating))
+            .filter(|a| *a == Approach::Goodbye || a.repeatable() || !conv.used.contains(a) || matches!(focus_kind, Kind::Press { .. }))
+            .map(|a| (a, a.label_for(focus_kind).to_string()))
             .collect()
     } else {
         vec![]
@@ -2664,11 +2816,12 @@ fn prepare_ai_led(
         if !talked_about.is_empty() {
             extra.push_str(&format!("\nThe manager was talking about {}, who is in the room.", talked_about.join(" and ")));
         }
-        if level > 0 {
+        let will_handoff = user_named_second_room_member(world, room, conv.with, text).is_some();
+        if level > 0 && !will_handoff {
             if let Some(asd) = super::room::aside(world, career, &mentioned, ad, text, room_a) {
                 let m = &room.members[asd.member];
                 extra.push_str(&format!(
-                    "\nAfter your reply, {} ({}) may chip in reacting directly to your reply, if it fits: {}. Write their one short line in \"aside\" (in the JSON, beside \"reply\").",
+                    "\nAfter your reply, {} ({}) may chip in reacting directly to your reply, if it fits: {}. Write their one short line in \"aside\" (in the JSON, beside \"reply\") — dialogue only, with NO speaker name prefix or wrapping quotes.",
                     m.name, m.role, asd.gist
                 ));
             }
@@ -3127,8 +3280,17 @@ pub fn apply_led_with_context(
     let room_a = resolve_approach(&mentioned, clean_text, approach);
     let addr = super::room::address_with_film(world, career, &mentioned, clean_text, room_a, screen_ctx.and_then(|c| c.film_moment.as_ref()));
     let speaker = addr.as_ref().map(|x| x.speaker);
-    let aside = addr.as_ref().and_then(|ad| super::room::aside(world, career, &mentioned, ad, clean_text, room_a));
     let conv = seated(&mentioned, speaker);
+    let will_handoff = led
+        && mentioned
+            .room
+            .as_ref()
+            .is_some_and(|r| user_named_second_room_member(world, r, conv.with, clean_text).is_some());
+    let aside = if will_handoff {
+        None
+    } else {
+        addr.as_ref().and_then(|ad| super::room::aside(world, career, &mentioned, ad, clean_text, room_a))
+    };
     if conv.room.is_some() {
         let c = &mut career.talk.conversations[i];
         c.with = conv.with;
@@ -3673,8 +3835,9 @@ pub fn apply_led_with_context(
 
     // The transcript.
     let by_ai = ai.is_some();
-    let mut reply = (!sanitized_reply.is_empty())
-        .then(|| sanitized_reply.chars().take(700).collect::<String>())
+    let cleaned_primary = strip_speaker_prefix(&sanitized_reply, &conv.with_name);
+    let mut reply = (!cleaned_primary.is_empty())
+        .then(|| cleaned_primary.chars().take(700).collect::<String>())
         .unwrap_or(fallback.clone());
     let aside_text = ai.as_ref().and_then(|r| r.aside.clone());
     let pace = ai.as_ref().and_then(|r| r.pace.clone());
@@ -3970,7 +4133,13 @@ pub fn apply_led_with_context(
         let m = career.talk.conversations[i].room.as_ref().map(|r| r.members[asd.member].clone());
         if let Some(m) = m.filter(|m| !m.left) {
             let seed = hash_str(&format!("aside-{}-{}", conv.id, conv.turns.len()));
-            let ai_line = aside_text.clone().filter(|t| !t.trim().is_empty());
+            let ai_line = aside_text
+                .as_deref()
+                .map(|t| {
+                    let (clean_json, _) = super::verdict::strip_leaked_verdict(t);
+                    strip_speaker_prefix(&clean_json, &m.name)
+                })
+                .filter(|t| !t.trim().is_empty());
             let maybe_text = if led && by_ai {
                 ai_line.clone()
             } else {
@@ -6412,10 +6581,74 @@ fn is_tactical_staff_role(role: StaffRole) -> bool {
     )
 }
 
+/// Normalizes model-emitted NPC tone values into the UI's supported emotion badge set,
+/// preventing pace words like `"normal"` from rendering as tone pills.
+fn normalize_npc_tone(tone: Option<String>) -> Option<String> {
+    let raw = tone?;
+    let t = raw.trim().to_ascii_lowercase();
+    let mapped = match t.as_str() {
+        "calm" | "normal" | "neutral" | "steady" | "measured" | "composed" => "calm",
+        "warm" | "pleased" | "friendly" | "positive" | "grateful" | "encouraging" | "happy" => "warm",
+        "excited" | "enthusiastic" | "delighted" | "thrilled" | "passionate" | "fired_up" => "excited",
+        "annoyed" | "frustrated" | "tense" | "irritated" | "blunt" | "sarcastic" | "assertive" | "stern" | "sharp" => "annoyed",
+        "angry" | "furious" | "hostile" | "livid" => "angry",
+        "evasive" | "defensive" | "guarded" | "cautious" | "nervous" | "sceptical" | "skeptical" => "evasive",
+        _ => return None,
+    };
+    Some(mapped.to_string())
+}
+
+/// Strips leaked script-style speaker prefixes (e.g. `Leo Sery: "Fair enough..."`)
+/// and outer wrapping quotation marks from NPC replies and room asides.
+pub(crate) fn strip_speaker_prefix(raw: &str, speaker_name: &str) -> String {
+    let mut s = raw.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    let mut stripped_label = false;
+    if let Some(colon) = s.find(':') {
+        let prefix = s[..colon].trim().trim_matches(|c| matches!(c, '*' | '_' | '[' | ']' | '"'));
+        let after = s[colon + 1..].trim();
+        let name_low = speaker_name.trim().to_ascii_lowercase();
+        let pref_low = prefix.to_ascii_lowercase();
+        let parts: Vec<&str> = name_low.split_whitespace().collect();
+        let matches_speaker = !pref_low.is_empty()
+            && !name_low.is_empty()
+            && (pref_low == name_low
+                || parts.iter().any(|p| p.len() >= 2 && pref_low == *p)
+                || pref_low == "aside"
+                || pref_low == "reply");
+        if matches_speaker && !after.is_empty() {
+            s = after;
+            stripped_label = true;
+        }
+    }
+    // Strip wrapping straight/curly double quotes when they enclose the whole line.
+    loop {
+        let trimmed = s.trim();
+        let next = if let Some(inner) = trimmed.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+            inner.trim()
+        } else if let Some(inner) = trimmed.strip_prefix('\u{201c}').and_then(|x| x.strip_suffix('\u{201d}')) {
+            inner.trim()
+        } else if stripped_label {
+            trimmed.trim_matches(|c| matches!(c, '"' | '\u{201c}' | '\u{201d}')).trim()
+        } else {
+            break;
+        };
+        if next.len() == trimmed.len() {
+            break;
+        }
+        s = next;
+        stripped_label = false;
+    }
+    s.trim().to_string()
+}
+
 /// Remaps misclassified "evasive" or overly sticky "calm" tone badges to match
 /// sharp/sarcastic refusals or clear negative reaction deltas.
 pub(crate) fn refine_npc_tone(tone: Option<String>, reply: &str, negative_reaction: bool) -> Option<String> {
-    let t = tone.as_deref();
+    let normalized = normalize_npc_tone(tone);
+    let t = normalized.as_deref();
     if t == Some("evasive") {
         let low = reply.to_lowercase();
         let sharp_refusal = [
@@ -6444,7 +6677,7 @@ pub(crate) fn refine_npc_tone(tone: Option<String>, reply: &str, negative_reacti
     if negative_reaction && matches!(t, Some("calm") | None) {
         return Some("annoyed".into());
     }
-    tone
+    normalized
 }
 
 /// Returns true if a model-emitted `promise` string is actually a tactical
@@ -6929,10 +7162,56 @@ pub fn apply_suggested_tactic(
     Ok(summary)
 }
 
+fn name_in_text(world: &World, hay_low: &str, who: Who, fallback_name: &str) -> bool {
+    let check_token = |tok: &str| -> bool {
+        let t = tok.trim().to_lowercase();
+        if t.len() < 3 {
+            return false;
+        }
+        let mut from = 0;
+        while let Some(i) = hay_low[from..].find(&t) {
+            let a = from + i;
+            let b = a + t.len();
+            let ok_before = a == 0 || !hay_low[..a].chars().last().is_some_and(|c| c.is_alphanumeric());
+            let ok_after = b >= hay_low.len() || !hay_low[b..].chars().next().is_some_and(|c| c.is_alphanumeric());
+            if ok_before && ok_after {
+                return true;
+            }
+            from = b;
+        }
+        false
+    };
+    if let Some(p) = super::room::person(world, who) {
+        check_token(&p.full_name()) || check_token(&p.first_name) || check_token(&p.last_name)
+    } else {
+        check_token(fallback_name)
+    }
+}
+
+/// Returns the second live room member named alongside `primary_who` in the
+/// manager's message, when a 1-hop room handoff should give them their own turn.
+fn user_named_second_room_member(world: &World, room: &Room, primary_who: Who, user_text: &str) -> Option<Who> {
+    let user_low = mentions::plain(user_text).to_lowercase();
+    let user_named_primary = room
+        .members
+        .iter()
+        .find(|m| m.who == primary_who && !m.left)
+        .is_some_and(|m| name_in_text(world, &user_low, m.who, &m.name));
+    if !user_named_primary {
+        return None;
+    }
+    room.members
+        .iter()
+        .filter(|m| !m.left && m.who != primary_who && m.strain < 2)
+        .find(|m| name_in_text(world, &user_low, m.who, &m.name))
+        .map(|m| m.who)
+}
+
 /// Checks if a multi-NPC room turn warrants a single 1-hop automatic reply from
 /// another live room member — either because the primary speaker directly addressed
 /// them with a question (e.g. "Look, Kamani... Are you happy with it?") OR because
 /// the manager vocatively addressed two room members in the same turn.
+/// Never returns someone who already spoke (e.g. via an aside) on this same turn.
 pub fn handoff_target(
     world: &World,
     career: &Career,
@@ -6943,59 +7222,39 @@ pub fn handoff_target(
     let conv = career.talk.conversations.iter().find(|c| c.id == conv_id && c.open)?;
     let room = conv.room.as_ref()?;
     let primary_who = room.last_speaker.unwrap_or(conv.with);
-    let others: Vec<&Member> = room.members.iter().filter(|m| !m.left && m.who != primary_who && m.strain < 2).collect();
+    // Deduplicate against anyone who already spoke (primary or aside) since the last user turn.
+    let last_user_idx = conv.turns.iter().rposition(|t| t.user);
+    let already_spoke: Vec<Who> = match last_user_idx {
+        Some(idx) => conv.turns[idx + 1..]
+            .iter()
+            .filter(|t| !t.user && t.tone.as_deref() != Some("room"))
+            .filter_map(|t| t.speaker_who)
+            .collect(),
+        None => Vec::new(),
+    };
+    let others: Vec<&Member> = room
+        .members
+        .iter()
+        .filter(|m| !m.left && m.who != primary_who && m.strain < 2 && !already_spoke.contains(&m.who))
+        .collect();
     if others.is_empty() {
         return None;
     }
-
-    let name_in = |hay_low: &str, who: Who, fallback_name: &str| -> bool {
-        let check_token = |tok: &str| -> bool {
-            let t = tok.trim().to_lowercase();
-            if t.len() < 3 {
-                return false;
-            }
-            let mut from = 0;
-            while let Some(i) = hay_low[from..].find(&t) {
-                let a = from + i;
-                let b = a + t.len();
-                let ok_before = a == 0 || !hay_low[..a].chars().last().is_some_and(|c| c.is_alphanumeric());
-                let ok_after = b >= hay_low.len() || !hay_low[b..].chars().next().is_some_and(|c| c.is_alphanumeric());
-                if ok_before && ok_after {
-                    return true;
-                }
-                from = b;
-            }
-            false
-        };
-        if let Some(p) = super::room::person(world, who) {
-            check_token(&p.full_name()) || check_token(&p.first_name) || check_token(&p.last_name)
-        } else {
-            check_token(fallback_name)
-        }
-    };
 
     // Case A: Primary speaker explicitly addressed another room member AND asked a question.
     let reply_low = primary_reply.to_lowercase();
     if primary_reply.contains('?') {
         for m in &others {
-            if name_in(&reply_low, m.who, &m.name) {
+            if name_in_text(world, &reply_low, m.who, &m.name) {
                 return Some(m.who);
             }
         }
     }
 
-    // Case B: The manager's message vocatively named both the primary speaker and another room member.
-    let user_low = mentions::plain(user_text).to_lowercase();
-    let user_named_primary = room
-        .members
-        .iter()
-        .find(|m| m.who == primary_who)
-        .is_some_and(|m| name_in(&user_low, m.who, &m.name));
-    if user_named_primary {
-        for m in &others {
-            if name_in(&user_low, m.who, &m.name) {
-                return Some(m.who);
-            }
+    // Case B: The manager's message named both the primary speaker and another room member.
+    if let Some(second) = user_named_second_room_member(world, room, primary_who, user_text) {
+        if others.iter().any(|m| m.who == second) {
+            return Some(second);
         }
     }
 
@@ -7035,7 +7294,12 @@ pub fn prepare_handoff_with_budget(
         .turns
         .iter()
         .rev()
-        .find(|t| !t.user && t.tone.as_deref() != Some("room"))
+        .find(|t| {
+            !t.user
+                && t.tone.as_deref() != Some("room")
+                && t.tone.as_deref() != Some("aside")
+                && t.speaker_who != Some(target_who)
+        })
         .map(|t| (t.speaker.clone().unwrap_or_else(|| "Someone".into()), t.text.clone()))
         .unwrap_or_else(|| ("Someone".into(), String::new()));
     let last_user = conv_base
@@ -7045,12 +7309,12 @@ pub fn prepare_handoff_with_budget(
         .find(|t| t.user)
         .map(|t| t.text.clone())
         .unwrap_or_default();
-    let trigger = format!("{} just spoke to you in front of the manager: \"{}\"", last_npc.0, last_npc.1);
+    let trigger = format!("{} just spoke in front of the manager: \"{}\"", last_npc.0, last_npc.1);
     let fallback = template_reply(world, career, &conv, &Outcome { key: "other", ..Outcome::default() });
     let focused_slot = screen_ctx.and_then(|c| c.focused_slot);
     let mut extra = led_extra(world, career, &conv, &last_user, None, None, focused_slot);
     extra.push_str(&format!(
-        "\n{} just brought you into the exchange right after the manager's line (\"{}\"). Answer directly in character in 1-2 short sentences (do NOT ask for another turn from anyone else), and set your own reaction changes honestly.",
+        "\n{} just spoke right after the manager's line (\"{}\"). Answer directly in character in 1-2 short sentences (do NOT ask for another turn from anyone else, and do NOT prefix your reply with your own name), and set your own reaction changes accurately.",
         last_npc.0,
         last_user.chars().take(140).collect::<String>()
     ));
@@ -7081,7 +7345,8 @@ pub fn apply_handoff(
         .find(|t| t.user)
         .map(|t| t.text.clone())
         .unwrap_or_default();
-    let (sanitized_reply, recovered_changes) = super::verdict::strip_leaked_verdict(&ai.reply);
+    let (stripped_verdict, recovered_changes) = super::verdict::strip_leaked_verdict(&ai.reply);
+    let sanitized_reply = strip_speaker_prefix(&stripped_verdict, &conv.with_name);
     if sanitized_reply.trim().is_empty() {
         let c = career.talk.conversations[i].clone();
         return Ok(view(world, career, &c));
