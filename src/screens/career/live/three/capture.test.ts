@@ -153,6 +153,29 @@ test("boots stay where they land at every pace, and stay out of the ground", () 
   });
 });
 
+test("a sprint is run tall: hips high, the chest up, and the back heel coming through under the body", () => {
+  onPitch((players) => {
+    const at = play(3, (t) => [15 + 8 * t, 30], () => [90, 10, 0], []);
+    let low = Infinity,
+      lean = 0,
+      split = 0,
+      heel = 0;
+    follow(players, at, 3, 2, 5, (_, bone) => {
+      const hips = bone(0),
+        chest = bone(16),
+        feet = [bone(5), bone(11)];
+      low = Math.min(low, hips.y);
+      lean = Math.max(lean, Math.atan2(chest.x - hips.x, chest.y - hips.y));
+      split = Math.max(split, Math.abs(feet[0].x - feet[1].x));
+      heel = Math.max(heel, feet[0].y, feet[1].y);
+    });
+    assert.ok(lean < 0.42, `bent forward by ${((lean * 180) / Math.PI).toFixed(0)} degrees`);
+    assert.ok(split < 1.2, `boots ${split.toFixed(2)} m apart`);
+    assert.ok(heel > 0.5, `heel only ${heel.toFixed(2)} m up`);
+    assert.ok(low > 0.88, `hips down to ${low.toFixed(2)} m`);
+  });
+});
+
 test("people of every size stand and walk on the grass, not above it", () => {
   onPitch((players) => {
     for (const slot of [1, 4, 8, 14, 19])
@@ -204,7 +227,8 @@ test("a header meets the ball with the forehead, off the ground, and lands again
       low = Infinity;
     follow(players, at, 4, 1.4, 4.6, (t, bone) => {
       const head = bone(2);
-      if (Math.abs(t - 3) < 0.009) near = head.distanceTo(new T.Vector3(36, 2.4 + 0.119, 30.2));
+      const ball = at(t * 10);
+      if (Math.abs(t - 3) < 0.009) near = head.distanceTo(new T.Vector3(ball.bm, ball.bz + 0.119, ball.bym));
       const boots = Math.min(bone(20).y, bone(21).y);
       if (Math.abs(t - 3) < 0.05) top = Math.max(top, boots);
       if (t > 3.9) low = Math.min(low, boots);

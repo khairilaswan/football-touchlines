@@ -278,6 +278,19 @@ export function broadcastLens(
     uniform vec3 lift,gain;
     varying vec2 coord;
     float distanceAt(vec2 p){return viewDistance(texture2D(depthMap,p).r);}
+    // A material that divides by zero leaves a pixel that is no number at all.
+    // Blurred, that one pixel turns into a black disc as wide as the blur.
+    bool broken(vec3 c){return any(isnan(c))||any(isinf(c))||!all(lessThan(abs(c),vec3(6e4)));}
+    vec3 lightAt(vec2 p){
+      vec3 c=texture2D(source,p).rgb;
+      if(!broken(c))return c;
+      vec3 sum=vec3(0.);float total=0.;
+      for(int i=0;i<4;i++){
+        vec3 near=texture2D(source,p+(i<2?vec2(1,0):vec2(0,1))*pixel*(i%2==0?1.5:-1.5)).rgb;
+        if(!broken(near)){sum+=near;total+=1.;}
+      }
+      return total>0.?sum/total:vec3(0.);
+    }
     // Khronos PBR Neutral: linear below 0.76, then a smooth shoulder that
     // keeps kit colours and hues instead of clipping sunlit white shirts.
     vec3 neutralCurve(vec3 c){
@@ -292,7 +305,7 @@ export function broadcastLens(
       return mix(c,vec3(top),1.-1./(.15*(peak-top)+1.));
     }
     void main(){
-      vec3 centre=texture2D(source,coord).rgb;
+      vec3 centre=lightAt(coord);
       float z=distanceAt(coord);
       vec3 light=centre;
       if(aperture>0.){
@@ -307,7 +320,7 @@ export function broadcastLens(
             float tapDepth=distanceAt(q);
             // Reject foreground silhouettes in background bokeh and vice versa.
             float w=smoothstep(.07,.28,abs(tapDepth-focus)/focus)*step(0.,(tapDepth-focus)*(z-focus));
-            sum+=texture2D(source,q).rgb*w;
+            sum+=lightAt(q)*w;
             total+=w;
           }
           light=mix(centre,sum/total,smoothstep(.42,.99,coc));
@@ -345,7 +358,7 @@ export function broadcastLens(
       for(int i=-1;i<=1;i+=2){
         vec2 tap=coord+float(i)*shutter;
         float same=1.-smoothstep(.15,.65,abs(distanceAt(tap)-z));
-        light=mix(light,texture2D(source,tap).rgb,.18*same*smoothstep(2.,12.,speed));
+        light=mix(light,lightAt(tap),.18*same*smoothstep(2.,12.,speed));
       }
       #endif
       #ifdef GLOW
@@ -363,7 +376,7 @@ export function broadcastLens(
       vec3 extent=vec3(.018);
       for(int i=0;i<4;i++){
         vec2 stepUV=(i<2?vec2(1,0):vec2(0,1))*pixel*(i%2==0?1.:-1.);
-        extent=max(extent,abs(centre-texture2D(source,coord+stepUV).rgb));
+        extent=max(extent,abs(centre-lightAt(coord+stepUV)));
       }
       extent=min(extent,vec3(.14));
       float trust=keep*.63*(1.-smoothstep(.05,.23,length(past.rgb-light)));
@@ -502,7 +515,7 @@ function glowChain(renderer: T.WebGLRenderer, screen: T.Camera) {
   const shrink = "(at(0.,0.)*4.+at(-1.,-1.)+at(1.,-1.)+at(-1.,1.)+at(1.,1.))*.125";
   // One white pixel of a glint must not flicker as a large blob. A black one must not divide by zero: every blur would spread that.
   const pick =
-    pass(`vec3 keep(float x,float y){vec3 c=min(at(x,y),vec3(24.));float l=max(c.r,max(c.g,c.b));return l>1.15 ? c*(l-1.15)/(l*(1.+l*.12)) : vec3(0.);}
+    pass(`vec3 keep(float x,float y){vec3 c=at(x,y);if(any(isnan(c))||any(isinf(c)))return vec3(0.);c=min(c,vec3(24.));float l=max(c.r,max(c.g,c.b));return l>1.15 ? c*(l-1.15)/(l*(1.+l*.12)) : vec3(0.);}
     void main(){gl_FragColor=vec4(keep(-.5,-.5)+keep(.5,-.5)+keep(-.5,.5)+keep(.5,.5),4.)*.25;}`);
   const down = pass(`void main(){gl_FragColor=vec4(${shrink},1.);}`);
   const up = pass(

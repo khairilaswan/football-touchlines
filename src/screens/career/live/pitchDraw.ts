@@ -226,6 +226,22 @@ function drawGoal(ctx: CanvasRenderingContext2D, line: number, dir: number, sx: 
   ctx.restore();
 }
 
+/** The ball that went out, seen until the one from the ball boy is on its way. */
+export function drawLooseBall(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, age: number) {
+  const alpha = Math.max(0, 1 - age / 1.2);
+  if (!alpha) return;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = "#fff";
+  ctx.fill();
+  ctx.strokeStyle = "#111";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+}
+
 /**
  * The nets that are still moving at `viewFrame`.
  */

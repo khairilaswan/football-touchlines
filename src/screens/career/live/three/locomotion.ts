@@ -76,6 +76,8 @@ export function stridePlan(f: MatchFrame, i: number, previous: number, previousY
   const across = Math.abs(p.vx * cos - p.vy * sin) / Math.max(0.6, p.speed);
   const reverse = Math.max(0, -p.vx * sin - p.vy * cos) / Math.max(0.6, p.speed);
   const pace = Math.min(9, 0.8 * p.speed + 0.2 * future);
-  const length = (0.98 + pace * 0.37) * (1 - 0.23 * across - 0.18 * reverse) * (1 - 0.19 * plant - 0.1 * brake);
-  return { sample, yaw, receive, length, plant, brake, start, curve };
+  /** Quick, short steps to check or to cut. */
+  const short = 1 - 0.19 * plant - 0.1 * brake;
+  const length = (0.98 + pace * 0.37) * (1 - 0.23 * across - 0.18 * reverse) * short;
+  return { sample, yaw, receive, length, short, plant, brake, start, curve };
 }

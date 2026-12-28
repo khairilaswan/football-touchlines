@@ -742,6 +742,9 @@ export async function createStadium(
     const leather = ballMesh(weather === "snow", competition, weather === "rain", weather === "rain" ? 0.35 : ground < 45 ? 0.2 : 0.04);
     ball.add(leather);
     scene.add(ball);
+    // The ball that went out, while another one is brought on.
+    const other = leather.clone();
+    scene.add(other);
     let last = -1,
       flip = false;
     const spin = new T.Vector3(),
@@ -884,6 +887,16 @@ export async function createStadium(
         ball.scale.setScalar(radius / 0.119 / Math.sqrt(1 - squash));
         ball.scale[axis] *= (1 - squash) ** 1.5;
         ball.position.set(f.bm, radius + f.bz, f.bym);
+        other.visible = !!f.loose && !intro;
+        if (f.loose) {
+          const { x, y, z } = f.loose;
+          const seen = clamp((2.6 * 2 * camera.position.distanceTo(targetBall.set(x, y, z)) * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / height, 0.119, maxBallRadius);
+          spin.set(z - other.position.z, 0, other.position.x - x);
+          const turned = spin.length() / 0.119;
+          if (turned > 0 && turned < 9) other.rotateOnWorldAxis(spin.normalize(), turned);
+          other.scale.setScalar(seen / 0.119);
+          other.position.set(x, seen + y, z);
+        }
         const userSideNow = opts.side === 1 ? 1 : 0;
         const managerZoneNow =
           angle === "managerPov" && !special && op?.managerPos

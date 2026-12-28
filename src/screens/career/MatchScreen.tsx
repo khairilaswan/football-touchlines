@@ -2,7 +2,7 @@ import { clock, commentarySamples, minuteParts, presentMatch } from "./live/pres
 import { buildCommentary } from "./live/commentary";
 import { useCrowd } from "../../voice/useCrowd";
 import { useMatchView } from "./live/MatchView";
-import { drawOfficials, drawPlayer2D, drawPitch, fitPitch, createOfficialsState, pxScale } from "./live/pitchDraw";
+import { drawLooseBall, drawOfficials, drawPlayer2D, drawPitch, fitPitch, createOfficialsState, pxScale } from "./live/pitchDraw";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ConditionsStrip from "../../components/ConditionsStrip";
 import type { Id, LastMatchState, MatchEvent, MatchPlayer, PlayedMatch, SavedMatchInfo, TeamStats } from "../../types";
@@ -500,6 +500,8 @@ export default function MatchScreen({
       const then = i >= 0 && at(pf, kx) >= 0 ? ox + fx(at(pf, kx) / 10) * sx : null;
       drawOffsideLine(ctx, ox + fx(om.line) * sx, cssH, r, man, then, frame < om.pass + replay.fps * 0.6);
     }
+    const { loose, helping } = sample;
+    if (loose && helping) drawLooseBall(ctx, ox + loose.x * sx, oy + loose.z * sy, r * 0.55, helping.age);
     // Ball, with a shadow that grows with height.
     const bx = ox + bm * sx, by = oy + bym * sy;
     const inNet = nets.find((n) => (n.side === 0 ? bm < 2 : bm > L - 2));

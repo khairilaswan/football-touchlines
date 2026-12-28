@@ -68,7 +68,8 @@ back before a goal removes it from both the TV and stadium scoreboards.
 
 Match cameras use deep focus, like an outside broadcast: a sharp crowd reads
 as a full-size stadium, a blurred one as a model. Only the celebration
-portraits and the dugout shot keep a shallow lens. Every preset finishes with
+portraits and the dugout shot keep a shallow lens, which leaves out broken
+pixels, since a blur spreads one of those into a black disc. Every preset finishes with
 the Khronos PBR Neutral tone curve and a light grade per weather and time of
 day (warmer highlights in sun, cooler and flatter in rain and cloud).
 
@@ -413,6 +414,36 @@ boot; the recording puts it straight on the grass. If the file fails to load,
 or a body has no recordings, the older formulas take over. The ball and net
 response use a simplified impact model. The net wave is visual and cannot
 change a goal decision.
+
+### The ball between touches, and at a dead ball
+
+The recording stops the ball for a tenth of a second before each pass, plays
+some touches from spots no boot could reach, and moves a dead ball straight
+from where it went out to where it is played. `ballPath.ts` draws it as a ball
+moves instead: rolling from boot to boot, in one curve from a kick to the next
+touch, at most about 60 cm from the recorded spot at the touch itself. In 3D
+and in 2D the player, the ball and the sound agree on that spot.
+
+`deadBall.ts` fills in what happens between the whistle and the restart. The
+ball runs on to the boards. A ball boy throws or rolls another one on. The
+taker catches it, picks it up or walks to it, and puts it down with both
+hands, with one, or under the sole. Then they step back, look round, and run
+up. A goalkeeper may wave the team up the pitch. An arm goes up before a
+corner or a crossed free kick. After a goal the goalkeeper fetches the ball
+from the net and kicks it back to the middle.
+
+- The spot, the taker and the moment of the kick stay as recorded. Neither
+  file writes to the recording, so results, statistics and saved replays do
+  not change.
+- **Full Match** shows all of it. The highlight modes cut long stoppages to
+  their last 2.5 seconds, so they show the run-up and the raised arm.
+- A live match is planned from what it has recorded so far, about ten seconds
+  ahead. A step already shown is never changed.
+- A penalty has the same moves. None came up in the four simulated matches
+  used for the checks, so only a made-up one has been tested.
+
+To check it, open a new match in **Full Match** at 1×, and follow a goal kick,
+a corner, a throw-in and a free kick from the whistle on.
 
 ### Checking a replay
 

@@ -20,6 +20,7 @@ import {
   drawOfficials,
   drawPitch,
   drawPitchAtmosphere,
+  drawLooseBall,
   drawPlayer2D,
   drawShoutBubble,
   drawSpeech,
@@ -1735,6 +1736,8 @@ export default function LiveMatchScreen({
       ctx.lineTo(bx, by);
       ctx.stroke();
     }
+    const { loose, helping } = sample;
+    if (loose && helping) drawLooseBall(ctx, ox + loose.x * sx, oy + loose.z * sy, ballR, helping.age);
     // A ball in the net sits just behind the line while the net is moving.
     const inNet = nets.find((n) => (n.side === 0 ? bm < 2 : bm > L - 2));
     const pushed = inNet ? (inNet.side === 0 ? -1 : 1) * 1.1 * inNet.amp * sx : 0;
