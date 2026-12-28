@@ -9,6 +9,7 @@ import { playerLevel, presets } from "./quality";
 import { teamCodes, tvClock } from "./television";
 import { trafficMap } from "./wear";
 import { ballMesh } from "./pitch";
+import { WALKOUT_LINEUP_END, WALKOUT_PROCESSION_END } from "../walkoutBeats";
 import { readFileSync } from "node:fs";
 
 test("close-up through economical meshes share morph order and valid skinning", () => {
@@ -126,12 +127,12 @@ test("offside review overrides the clip editor and manual camera choices stay fi
   assert.equal(selectAngle("director", f, p, review), "aerial");
   assert.equal(selectAngle("end", f, p, review), "end");
   assert.equal(selectAngle("director", f, p, { intro: 0 }), "procession");
-  assert.equal(selectAngle("director", f, p, { intro: 7 }), "photo");
-  assert.equal(selectAngle("director", f, p, { intro: 10 }), "broadcast");
+  assert.equal(selectAngle("director", f, p, { intro: WALKOUT_PROCESSION_END }), "photo");
+  assert.equal(selectAngle("director", f, p, { intro: WALKOUT_LINEUP_END }), "broadcast");
   assert.equal(selectAngle("broadcast", f, p, { introMode: "stadium_pan", intro: 2 }), "stadium_pan");
   assert.equal(selectAngle("broadcast", f, p, { introMode: "walkout", intro: 1.5 }), "procession");
-  assert.equal(selectAngle("broadcast", f, p, { introMode: "walkout", intro: 5.5 }), "photo");
-  assert.equal(selectAngle("broadcast", f, p, { introMode: "walkout", intro: 8.5 }), "huddle");
+  assert.equal(selectAngle("broadcast", f, p, { introMode: "walkout", intro: WALKOUT_PROCESSION_END + 0.5 }), "photo");
+  assert.equal(selectAngle("broadcast", f, p, { introMode: "walkout", intro: WALKOUT_LINEUP_END + 0.5 }), "huddle");
 });
 test("predictive pan ignores resets, bounds the lead and never looks ahead", () => {
   const f = {

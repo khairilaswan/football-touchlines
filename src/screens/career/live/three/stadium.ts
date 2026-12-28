@@ -1,5 +1,5 @@
 import { touchline as audioPosition } from "../../../../voice/stadiumAcoustics";
-import { selectAngle, followSlot, lead, specialShot, lineUp, huddlePose, type Angle, type CameraMode } from "./director";
+import { selectAngle, followSlot, lead, specialShot, huddlePose, type Angle, type CameraMode } from "./director";
 import {
   aimFromYawPitch,
   CLOSE_GRASS_ANGLES,
@@ -42,6 +42,9 @@ import { loadStadiumArt } from "./art";
 import { loadAthlete, type AthleteArt } from "./athleteModel";
 import { lights } from "./lighting";
 import { minuteParts } from "../presentation";
+import { WALKOUT_LINEUP_END } from "../walkoutBeats";
+import { beforeKickOff } from "./walkout";
+import { captains } from "./coldWear";
 import { presets, PlayClock, ResolutionGovernor, pixelRatio, type Quality } from "./quality";
 import { randomStream, texture } from "./surfaces";
 
@@ -690,17 +693,7 @@ export async function createStadium(
     const sun = lights(scene, L, W, day, weather, budget, renderer, floodlightsWorld, stadiumAsset ? undefined : lampTops);
     const finish = stadiumAsset ? undefined : standFinish(quality, { night, wet: weather === "rain" });
     if (finish) resources.add(finish);
-    const crowd: (
-      time: number,
-      team: number,
-      age: number,
-      camera: T.PerspectiveCamera,
-      height: number,
-      minute: number,
-      score: string,
-      pulse: ReturnType<typeof matchPulse>,
-      angle?: Angle,
-    ) => number = stadiumAsset
+    const crowd = stadiumAsset
       ? mountStadiumModel(scene, stadiumAsset, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans, brands)
       : buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans, finish, brands);
     const fronts = shirtFronts(brands, budget.detail);
@@ -735,6 +728,7 @@ export async function createStadium(
       Math.min(maxSize, budget.turf),
       visuals?.surface,
     );
+    const comeOut = beforeKickOff(players, athlete?.motion, L, W, [home.club_id, away.club_id], crowd.exit);
     const heat = heatLayer(scene, L, W);
     const follow = cameraOperator(camera);
     const foreground = new T.Vector3(),
@@ -849,12 +843,14 @@ export async function createStadium(
             m.visible = false;
           });
         } else if (angle === "huddle") {
-          huddlePose(players.models, players.profiles, L, W, Math.max(0, (opts.intro ?? 7.4) - 7.4));
-        } else if (intro) {
-          lineUp(players.models, players.profiles, L, W, opts.intro!);
+          huddlePose(players.models, players.profiles, L, W, Math.max(0, (opts.intro ?? WALKOUT_LINEUP_END) - WALKOUT_LINEUP_END));
+        } else if (angle === "procession" || angle === "photo") {
+          comeOut(angle, opts.intro!, f.slots, captains(f, [home.captain_id, away.captain_id], people));
         }
+        // The match clock stands still before kick-off, but the crowd and the staff do not.
+        const before = intro ? (opts.intro ?? 0) : undefined;
         wasIntro = intro;
-        const special = specialShot(camera, angle, f, opts, pulse, players.models, stadiumAsset?.meta.cameras, players.celebration());
+        const special = specialShot(camera, angle, f, opts, pulse, players.models, stadiumAsset?.meta.cameras, players.celebration(), crowd.exit.arch);
         const op =
           special == null
             ? follow(angle, f, actors, players.models, width / height, cut ? -1 : dt, realDt, wallTime, mode === "director", opts, cameraControl)
@@ -906,6 +902,7 @@ export async function createStadium(
           op?.managerPos && managerZoneNow
             ? { x: op.managerPos.x, z: op.managerPos.z, side: userSideNow, zone: managerZoneNow.zone }
             : undefined,
+          before,
         );
         // Hide self-occluding meshes in first-person POV angles (manager, player, referee)
         for (let ci = 0; ci < staff.coaches.length; ci++) {
@@ -914,7 +911,7 @@ export async function createStadium(
         if (op?.hidden.hidePlayerSlot != null && players.models[op.hidden.hidePlayerSlot]) {
           players.models[op.hidden.hidePlayerSlot].visible = false;
         }
-        metrics.nearFans = crowd(time, pulse.reaction, pulse.age, camera, canvas.height, minute + extra, pulse.score.join(" – "), pulse, angle);
+        metrics.nearFans = crowd(time + (before ?? 0), pulse.reaction, pulse.age, camera, canvas.height, minute + extra, pulse.score.join(" – "), pulse, angle);
         staff.detail(camera, canvas.height);
         const close = CLOSE_GRASS_ANGLES.has(angle);
         // Put the fine shadow map and the patch of individual blades in

@@ -8,6 +8,8 @@ import { dugouts } from "./dugout";
 import type { Budget, Quality } from "./quality";
 import { hybridCrowd, seats, type Seats } from "./supporters";
 import { unlike } from "./crowdPoses";
+import { greeting, wavedFlags } from "./flags";
+import { modelTunnel } from "./tunnel";
 import { randomStream, texture } from "./surfaces";
 
 const STADIUM_SCHEMA = "fsw.stadium.v1";
@@ -619,6 +621,16 @@ export function mountStadiumModel(
     dugouts(scene, L, W, [home, away], budget.detail, true);
   }
 
+  const way = modelTunnel(
+    scene,
+    root,
+    L,
+    W,
+    { name: home.name, colours: [home.kit_primary, home.kit_secondary], crest: brands?.[0].crest },
+    budget.detail,
+    night,
+  );
+
   // Populate animated home & away spectators from `seats.bin` via existing `hybridCrowd()`.
   let animateCrowd: (
     time: number,
@@ -627,7 +639,9 @@ export function mountStadiumModel(
     camera: T.PerspectiveCamera,
     height: number,
     pulse?: Pulse,
+    welcome?: number,
   ) => number = () => 0;
+  let wave: ReturnType<typeof wavedFlags> = () => {};
 
   if (loaded.seatsBuffer) {
     try {
@@ -643,6 +657,12 @@ export function mountStadiumModel(
         budgetRows: budget.rows,
         night,
       });
+      for (const group of [decoded.far, ...decoded.sections]) {
+        const kept = group.matrices.map((_, i) => i).filter((i) => !way.inside(group.matrices[i].elements[12], group.matrices[i].elements[14]));
+        if (kept.length === group.matrices.length) continue;
+        group.data = kept.flatMap((i) => group.data.slice(i * 4, i * 4 + 4));
+        group.matrices = kept.map((i) => group.matrices[i]);
+      }
       if (decoded.occupiedSeats > 0) {
         animateCrowd = hybridCrowd(
           scene,
@@ -654,6 +674,7 @@ export function mountStadiumModel(
           budget,
           fansSheet,
         );
+        wave = wavedFlags(scene, [decoded.far, ...decoded.sections], [home, away], brands, L, W, budget.detail, night);
       }
     } catch (err) {
       console.warn(`[stadiumModel] Failed to decode seats.bin for ${meta.slug}`, err);
@@ -661,7 +682,7 @@ export function mountStadiumModel(
   }
 
   let lastCutawayAngle: Angle | undefined;
-  return (
+  const draw = (
     time: number,
     team: number,
     age: number,
@@ -677,6 +698,9 @@ export function mountStadiumModel(
       lastCutawayAngle = angle;
       applyCutaways(root, meta, angle);
     }
-    return animateCrowd(time, team, age, camera, height, pulse);
+    const welcome = greeting(angle);
+    wave(time, welcome, pulse);
+    return animateCrowd(time, team, age, camera, height, pulse, welcome);
   };
+  return Object.assign(draw, { exit: way.exit });
 }

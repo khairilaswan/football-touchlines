@@ -11,6 +11,9 @@ import {
   shouldShowCommentaryTicker,
   shouldShowLiveChrome,
   summarizeLineupChanges,
+  WALKOUT_LINEUP_END,
+  WALKOUT_PROCESSION_END,
+  WALKOUT_TOTAL_DURATION,
   walkoutBeatAt,
 } from "./preMatchSequence";
 
@@ -98,18 +101,18 @@ test("broadcastLineupState progresses establishing -> home XI -> wipe -> away XI
 
 test("walkoutBeatAt and compute2DWalkoutFrame place 22 starters + 3 officials through procession, line-up, and huddles", () => {
   assert.equal(walkoutBeatAt(1.5), "procession");
-  assert.equal(walkoutBeatAt(5.5), "lineup");
-  assert.equal(walkoutBeatAt(8.8), "huddle");
-  assert.equal(walkoutBeatAt(11.0), "done");
+  assert.equal(walkoutBeatAt(WALKOUT_PROCESSION_END + 1), "lineup");
+  assert.equal(walkoutBeatAt(WALKOUT_LINEUP_END + 1), "huddle");
+  assert.equal(walkoutBeatAt(WALKOUT_TOTAL_DURATION), "done");
 
-  const lineFrame = compute2DWalkoutFrame(105, 68, 5.5);
+  const lineFrame = compute2DWalkoutFrame(105, 68, WALKOUT_PROCESSION_END + 1);
   assert.equal(lineFrame.players.length, 22);
   assert.equal(lineFrame.officials.length, 3);
   // Home side lines up to the left of halfway, away side to the right
   assert.ok(lineFrame.players.slice(0, 11).every((p) => p.xm < 52.5));
   assert.ok(lineFrame.players.slice(11, 22).every((p) => p.xm > 52.5));
 
-  const huddleFrame = compute2DWalkoutFrame(105, 68, 9.6);
+  const huddleFrame = compute2DWalkoutFrame(105, 68, WALKOUT_LINEUP_END + 2.2);
   // Home huddles around L*0.34 (~35.7), away huddles around L*0.66 (~69.3)
   const homeAvgX = huddleFrame.players.slice(0, 11).reduce((s, p) => s + p.xm, 0) / 11;
   const awayAvgX = huddleFrame.players.slice(11, 22).reduce((s, p) => s + p.xm, 0) / 11;

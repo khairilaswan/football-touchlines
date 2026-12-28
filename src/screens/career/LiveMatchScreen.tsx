@@ -85,6 +85,7 @@ import { drawPreMatch2DCanvas } from "./live/preMatch2D";
 import {
   BROADCAST_AUTO_DURATION,
   WALKOUT_TOTAL_DURATION,
+  walkoutBeatAt,
   isPreMatchCinema,
   shouldShowCommentaryTicker,
   shouldShowLiveChrome,
@@ -721,6 +722,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     if (!inPreMatchBroadcast) return;
     const startTime = performance.now();
     let pushedAt = startTime;
+    let shownBeat = walkoutBeatAt(0);
     let id = 0;
     preElapsedRef.current = 0;
     setPreElapsed(0);
@@ -729,8 +731,11 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const elapsed = (now - startTime) / 1000;
       preElapsedRef.current = elapsed;
       drawRef.current();
-      if (now - pushedAt >= SCREEN_MS) {
+      // The caption changes in the same frame as the camera cuts.
+      const beat = walkoutBeatAt(elapsed);
+      if (now - pushedAt >= SCREEN_MS || beat !== shownBeat) {
         pushedAt = now;
+        shownBeat = beat;
         setPreElapsed(elapsed);
       }
       if (preStage === "broadcast_lineups" && !reduced && elapsed >= BROADCAST_AUTO_DURATION) {

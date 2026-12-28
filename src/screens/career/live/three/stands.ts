@@ -3,9 +3,12 @@ import * as T from "three";
 import { Blocks, Panels, randomStream, texture } from "./surfaces";
 import { dugouts } from "./dugout";
 import { hybridCrowd, seats, type Seats } from "./supporters";
+import { greeting, wavedFlags } from "./flags";
+import type { Angle } from "./cameras";
 import { unlike } from "./crowdPoses";
 import type { Budget } from "./quality";
-import { advert, perimeter, stamp, type TeamBrand } from "./brand";
+import { advert, paintAdvert, perimeter, stamp, type Mark, type TeamBrand } from "./brand";
+import { ARCH, carve, coveredTunnel, FRONT, tunnelMouth, tunnelWalls, type Exit } from "./tunnel";
 import { bank, seatMaterial, skylight, step, type StandFinish } from "./standSurfaces";
 import type { LiveStart, PlayedMatch } from "../../../../types";
 
@@ -201,6 +204,12 @@ export function buildStands(
           sign("MATCHDAY", "#6932bf", "#fcf7ff", true),
           sign(home.short_name, "#003940", "#f6ffff", true),
         ];
+  const badge: Mark = { name: home.name, colours: [home.kit_primary, home.kit_secondary], picture: brands?.[0].crest, club: true };
+  /** A board that the tunnel cuts short shows its advertiser once. */
+  const short = (i: number, metres: number) =>
+    texture(Math.round((metres / 0.9) * 96), 96, (g) =>
+      paintAdvert(g, Math.round((metres / 0.9) * 96), 96, adverts.length ? adverts[i % adverts.length] : badge, !design || design.digital, 1),
+    );
   const lamp = texture(512, 64, (g) => {
     g.fillStyle = "#475567";
     g.fillRect(0, 0, 512, 64);
@@ -242,6 +251,9 @@ export function buildStands(
           index: j,
         });
   }
+  // The players' way out, in the middle of the main stand.
+  const level = sections?.[0].levels[0] ?? { rows: lower, rise: 0.365, base: 1.2 };
+  const mouth = tunnelMouth(level);
   const flags: { cloth: T.Mesh<T.PlaneGeometry>; team: number }[] = [];
   const awayStart = bays.findIndex((b) => b.yaw === Math.PI / 2);
   bays.forEach(({ x, z, yaw, width, curve, side, index }, i) => {
@@ -264,6 +276,12 @@ export function buildStands(
       z - s * u + c * (radius + d),
     ];
     const span = (d: number) => (curve ? 2 * (radius + d) * Math.tan(Math.PI / 20) : width);
+    // Where this bay meets the tunnel: the middle of the opening, in the bay's own metres.
+    const middle = L / 2 - x,
+      gap = side === 0 && !curve && Math.abs(middle) < width / 2 + 3 ? middle : undefined;
+    /** A box as it stands, or what the tunnel leaves of it. */
+    const parts = (u: number, y: number, d: number, w: number, h: number) =>
+      gap === undefined ? [{ u, y, w, h }] : carve(mouth, u - gap, y, d, w, h).map((p) => ({ ...p, u: p.u + gap }));
     function block(
       u: number,
       y: number,
@@ -275,7 +293,10 @@ export function buildStands(
       roll = 0,
       pitch = 0,
     ) {
-      structure.add(...pos(u, y, d), w, h, depth, colour, yaw, roll, pitch);
+      const whole = roll || pitch;
+      // Sloping rails go as a whole: they are narrow, and end at the opening.
+      if (whole && gap !== undefined && !parts(u, y, d, 0.1, 0.1).some((p) => p.w > 0.09)) return;
+      for (const p of whole ? [{ u, y, w, h }] : parts(u, y, d, w, h)) structure.add(...pos(p.u, p.y, d), p.w, p.h, depth, colour, yaw, roll, pitch);
     }
     const fans = seats(),
       fittings = new Blocks();
@@ -300,8 +321,8 @@ export function buildStands(
       flags.push({ cloth, team: Number(visitors) });
     }
     structure.light = 1;
-    block(0, 0.58, -0.45, span(0) + 0.05, 1.36, 1.1, "#202938");
-    block(0, 1.29, -1, span(-1) + 0.06, 0.09, 0.11, "#b8bdc1");
+    block(0, 0.58, -0.45, span(0) + 0.05, 1.36, 1.1, design?.style === "heritage" ? 0x894a39 : 0xb5babc);
+    block(0, 1.3, -0.96, span(-1) + 0.06, 0.12, 0.22, stand?.colour ?? homeColour);
     for (let k = -1; k <= 1; k++) block(k * span(0) * 0.4, 1.52, -0.89, 0.045, 0.54, 0.05, "#9ba1a5");
     block(0, 1.78, -0.89, span(-0.89) + 0.07, 0.04, 0.05, "#b5b7b5");
     let back = 0;
@@ -338,7 +359,7 @@ export function buildStands(
           if (row % 5 === 0) block(edge + endWall * 0.18, y * 0.5, d, 0.27, y, 0.26, palette[1]);
         }
         const aisle = !curve || i % 2 === 0;
-        const tunnel = aisle && !small && row >= 4 && row <= 9;
+        const tunnel = aisle && !small && row >= 4 && row <= 9 && !(gap !== undefined && Math.abs(-w / 2 + 2.58 - gap) < 4.1);
         if (aisle) {
           block(-w / 2 + 0.64, y + 0.025, d, 1.22, 0.07, 0.8, "#69717a");
           block(-w / 2 + 0.64, y + 0.057, d - 0.35, 1.21, 0.015, 0.09, "#d8b864");
@@ -346,8 +367,10 @@ export function buildStands(
           if (quality) block(-w / 2 + 1.26, y + 0.85, d, 0.05, 0.05, 1, "#abb4bf", 0, -Math.atan(rise / 0.8));
         }
         if (tunnel && row === 4) {
-          block(-w / 2 + 2.58, y + 1.24, d, 2.5, 2.5, 0.15, "#060c15");
-          block(-w / 2 + 2.58, y + 2.55, d, 2.75, 0.2, 0.22, "#abb6b9");
+          // A concrete way through to the concourse, darker the further in.
+          block(-w / 2 + 2.58, y + 1.24, d + 0.62, 2.5, 2.5, 0.15, "#060c15");
+          block(-w / 2 + 2.58, y + 2.56, d + 1.95, 2.9, 0.22, 4.5, "#b8b5a9");
+          for (const edge of [-1, 1]) block(-w / 2 + 2.58 + edge * 1.36, y + 1.3, d + 1.95, 0.18, 2.6, 4.3, "#b5babc");
           block(-w / 2 + 2.58, y + 2.29, d - 0.11, 0.78, 0.25, 0.025, "#23b488");
           for (const edge of [-1, 1]) {
             block(-w / 2 + 2.58 + edge * 1.28, y + 1.22, d - 0.19, 0.15, 2.45, 0.45, "#434f61");
@@ -360,14 +383,8 @@ export function buildStands(
         const close = tier === 0 && row < budget.rows;
         if (w > start + 0.14) {
           banks.light = structure.light;
-          banks.add(
-            ...pos((start - 0.14) / 2, y + 0.34, d + 0.22),
-            w - start - 0.14,
-            close && quality >= 2 ? 0.24 : 0.39,
-            0.085,
-            seatColour,
-            yaw,
-          );
+          for (const p of parts((start - 0.14) / 2, y + 0.34, d + 0.22, w - start - 0.14, close && quality >= 2 ? 0.24 : 0.39))
+            banks.add(...pos(p.u, p.y, d + 0.22), p.w, p.h, 0.085, seatColour, yaw);
         }
         if (closed) {
           if (row % 3 === 0) block(0, y + 0.72, d, span(d), 0.14, 0.22, 0xee9c19);
@@ -376,6 +393,7 @@ export function buildStands(
         if (!image) continue;
         let previousFan = -1;
         for (let u = -w / 2 + start + 0.26; u < w / 2 - 0.18; u += 0.56) {
+          if (gap !== undefined && (parts(u, y + 0.6, d, 0.6, 0.6)[0]?.w ?? 0) < 0.59) continue;
           const matrix = new T.Matrix4().makeRotationY(yaw + Math.PI);
           matrix.scale(new T.Vector3(0.565 + random() * 0.075, 0.97 + random() * 0.17, 1));
           matrix.setPosition(...pos(u + (random() - 0.5) * 0.09, y + 0.35 + random() * 0.15, d + (random() - 0.5) * 0.13));
@@ -476,7 +494,7 @@ export function buildStands(
       }
       if (centre) {
         if (roofY > 8.2) boards.add(names![side], width * 1.6, 1.6, ...pos(0, 5.04, back + 1.52), yaw);
-        boards.add(names![side], width * 0.98, 0.93, ...pos(0, 0.67, -1.03), yaw + Math.PI);
+        if (side) boards.add(names![side], width * 0.98, 0.93, ...pos(0, 0.67, -1.03), yaw + Math.PI);
       }
       if (closed) {
         for (const e of [-1, 1]) block(e * span(0) * 0.4, roofY * 0.45, -1.05, 0.17, roofY * 0.9, 0.23, 0xafb4b5);
@@ -572,7 +590,9 @@ export function buildStands(
     if (!curve || span(-3.55) > 2) {
       const board = -3.55;
       block(0, 0.48, board, span(board), 0.99, 0.24, "#15171e");
-      if (!curve) boards.add(ads[i % ads.length], width - 0.03, 0.9, ...pos(0, 0.51, board - 0.17), yaw + Math.PI);
+      if (gap !== undefined) {
+        for (const p of parts(0, 0.51, board, width - 0.03, 0.9)) if (p.w > 0.4) boards.add(short(i, p.w), p.w, p.h, ...pos(p.u, p.y, board - 0.17), yaw + Math.PI);
+      } else if (!curve) boards.add(ads[i % ads.length], width - 0.03, 0.9, ...pos(0, 0.51, board - 0.17), yaw + Math.PI);
     }
   });
   // Open grounds use freestanding corner towers. Larger bowls carry
@@ -589,11 +609,12 @@ export function buildStands(
         steel.add(x, y, z, 6.2, 3.03, 0.39, 0x151f2b, yaw);
         for (let j = -1; j <= 1; j++) boards.add(lamp, 6, 0.89, x + Math.sin(yaw) * 0.21, y + j * 0.96, z + Math.cos(yaw) * 0.21, yaw);
       }
-  if (design?.tunnel) {
-    for (const e of [-1, 1]) details.add(L / 2 + 2 * e, 1.39, W + 6.68, 0.14, 2.78, 3.1, homeColour);
-    details.add(L / 2, 2.8, W + 6.68, 4.2, 0.19, 3.1, homeColour);
-    details.add(L / 2, 1.4, W + 8, 4.1, 2.8, 0.18, 0x121a21);
-  }
+  const lit = new Blocks();
+  const club = { name: home.name, colours: [homeColour, home.kit_secondary] as [string, string], crest: brands?.[0].crest };
+  structure.light = image ? (night ? 0.72 : 1) : 1;
+  tunnelWalls(mouth, level, L, W, structure, details, lit, club);
+  if (design ? design.tunnel : size >= 8000) coveredTunnel(scene, L, W + FRONT + ARCH, W + FRONT + mouth.front - 0.2, club, quality, night);
+  lit.build(scene);
   if (image || !design || design.dugouts) dugouts(scene, L, W, [home, away], quality, !design || design.dugouts);
   // Old brick has seen more weather than a new arena. Only an old ground rusts.
   const old = design?.style === "heritage",
@@ -621,10 +642,11 @@ export function buildStands(
   finish?.dress(frame, old ? wear : 0);
   if (!image) {
     scoreboard(0, "0–0");
-    return () => 0;
+    return Object.assign(() => 0, { exit: { arch: FRONT + ARCH, door: FRONT + mouth.end } });
   }
   const animate = hybridCrowd(scene, distant, nearby, image, home.kit_primary, away.kit_primary, budget, fans);
-  return (
+  const wave = wavedFlags(scene, [distant, ...nearby], [home, away], brands, L, W, quality, night);
+  const draw = (
     time: number,
     team: number,
     age: number,
@@ -633,8 +655,11 @@ export function buildStands(
     minute: number,
     score: string,
     pulse: Pulse,
+    angle?: Angle,
   ) => {
     scoreboard(minute, score);
+    const welcome = greeting(angle);
+    wave(time, welcome, pulse);
     const focal = 0.5 * height * camera.projectionMatrix.elements[5];
     for (const mesh of fine) {
       const bounds = mesh.boundingSphere!;
@@ -653,6 +678,7 @@ export function buildStands(
       p.needsUpdate = true;
       cloth.geometry.computeVertexNormals();
     }
-    return animate(time, team, age, camera, height, pulse);
+    return animate(time, team, age, camera, height, pulse, welcome);
   };
+  return Object.assign(draw, { exit: { arch: FRONT + ARCH, door: FRONT + mouth.end } satisfies Exit });
 }

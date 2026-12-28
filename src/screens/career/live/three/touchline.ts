@@ -306,7 +306,21 @@ export function touchline(
   subBoard.add(boardFrame, boardFace, boardBack);
   subBoard.position.set(fourthPos.x, 1.18, fourthPos.z - 0.34);
   scene.add(subBoard);
+  // While the teams come out, the fourth official and two stewards wait beside the tunnel.
+  let arriving = false;
+  if (budget.detail)
+    for (const side of [-1, 1]) {
+      const steward = person("#e6fa31", trim);
+      updates.push((_, __, t) => {
+        steward.mesh.visible = arriving;
+        if (arriving) steward.pose(L / 2 + side * 3.7, W + 4.95, PI - side * 0.75, t, 0, 0, side * 0.5 + 0.2 * sin(0.5 * t + side));
+      });
+    }
   updates.push((f, p, t, warming, mgr) => {
+    if (arriving) {
+      subBoard.visible = false;
+      return fourth.pose(fourthPos.x + 3.05, W + 3.9, -0.62 * PI, t, 0, 0, 0.25 * sin(0.4 * t));
+    }
     const sway = 0.16 * sin(0.45 * t);
     const fx = fourthPos.x + sway;
     const fz = fourthPos.z;
@@ -665,8 +679,11 @@ export function touchline(
     }
     gear.build(scene, true);
   }
-  const step = (f: MatchFrame, pulse: Pulse, warming?: number[], realDt = 0.016, mgr?: ManagerTouchlineContext) => {
-    for (const update of updates) update(f, pulse, f.viewFrame / f.fps, warming, mgr);
+  const step = (f: MatchFrame, pulse: Pulse, warming?: number[], realDt = 0.016, mgr?: ManagerTouchlineContext, walkout?: number) => {
+    arriving = walkout !== undefined;
+    // The match clock stands still before kick-off, but people do not.
+    const time = f.viewFrame / f.fps + (walkout ?? 0);
+    for (const update of updates) update(f, pulse, time, warming, mgr);
     props.setZoneHighlight(mgr?.side ?? 0, mgr ? mgr.zone : null);
     props.step(realDt);
     npcs.subs.length = 0;

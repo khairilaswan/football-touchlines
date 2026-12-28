@@ -56,8 +56,8 @@ export function dugoutPropPositions(L: number, W: number, team: number): TeamDug
     managerSeat: { x: cx + inward * reservedSeat, y: 1.05, z: W + 4.3 },
     dugoutTablet: { x: cx + inward * 4.45, y: 0.92, z: W + 3.15 },
     waterCrate: { x: cx + inward * 2.45, y: 0.34, z: W + 2.85 },
-    // Pitchside broadcast TV camera tripod positioned on the touchline apron between halfway and the dugout
-    tvCamera: { x: L * 0.5 + (safeTeam === 1 ? 1 : -1) * 2.6, y: 1.46, z: W + 2.15 },
+    // Pitchside broadcast TV camera on a tripod between the tunnel and the dugout, clear of the players' way out
+    tvCamera: { x: L * 0.5 + (safeTeam === 1 ? 1 : -1) * 3.35, y: 1.46, z: W + 2.15 },
   };
 }
 

@@ -72,6 +72,8 @@ export function buildPlayers(
   const styles = new Int8Array(25).fill(-1);
   const choices = Array.from({ length: 25 }, () => PLAIN);
   const models: T.SkinnedMesh[] = [];
+  /** How far each player's fingers curl, right then left. The code-built hands do not. */
+  const grips: (T.Vector2 | undefined)[] = [];
   const profiles: ReturnType<typeof identity>[] = [];
   const levels = new Int8Array(25).fill(1);
   const displayBall = new T.Vector3();
@@ -96,6 +98,7 @@ export function buildPlayers(
     const { material, animate } = modelSurface ?? playerSurface(painter!.map, budget, keeper, rain);
     const mesh = new T.SkinnedMesh(modelled ? modelled.geometry(1, -1) : geometry(1), material);
     models.push(mesh);
+    grips.push(modelSurface?.grip);
     const rig = skeleton(modelled?.meta.config),
       bones = rig.bones;
     const [root, spine, skull] = bones;
@@ -1056,7 +1059,7 @@ export function buildPlayers(
   // Geometries from previous camera distances may no longer be in the scene.
   // The outfield kits, for the subs and staff on the touchline.
   const outfield = outfits.map((side) => side.outfield);
-  return { step, get handBall() { return handBall; }, celebration: () => celebrating, boots, centres, detail, geometries, geometry, models, profiles, outfits: outfield };
+  return { step, get handBall() { return handBall; }, celebration: () => celebrating, boots, centres, detail, geometries, geometry, models, profiles, grips, outfits: outfield };
 }
 
 const OFFICIAL: Outfit = {
