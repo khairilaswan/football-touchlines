@@ -352,6 +352,28 @@ pub(crate) fn resolved_tactic_board(world: &World, career: &Career) -> Option<(T
     Some((tactic, slots, plans, lineup))
 }
 
+/// Concise leave-status string for an own-club player currently granted time off,
+/// including whether they miss or return in time for the next scheduled fixture.
+pub(crate) fn leave_status_note(world: &World, career: &Career, player_id: Id) -> Option<String> {
+    let until = *career.talk.comms.leave.get(&player_id)?;
+    if until <= career.date {
+        return None;
+    }
+    let ret = super::day_text(until);
+    if let Some(f) = super::today_fixture(career).or_else(|| career.next_fixture()) {
+        let opp_id = if f.home == career.club_id { f.away } else { f.home };
+        let opp = world.club(opp_id).map(|c| c.name.as_str()).unwrap_or("the next opponent");
+        let fdate = super::day_text(f.date);
+        if f.date < until {
+            Some(format!("on leave until {ret} — will miss {opp} on {fdate}"))
+        } else {
+            Some(format!("on leave until {ret} — returns in time for {opp} on {fdate}"))
+        }
+    } else {
+        Some(format!("on leave until {ret}"))
+    }
+}
+
 /// Concise tactical-fit line for an own-club player relative to the current formation,
 /// their current XI slot (if picked), and an optional selected/focused slot on the board.
 pub(crate) fn player_tactic_fit_note(world: &World, career: &Career, player: &Player, focused_slot: Option<usize>) -> Option<String> {
@@ -361,6 +383,7 @@ pub(crate) fn player_tactic_fit_note(world: &World, career: &Career, player: &Pl
     let (tactic, slots, plans, lineup) = resolved_tactic_board(world, career)?;
     let pos_text = positions_summary(player);
     let current_idx = lineup.iter().position(|id| *id == Some(player.id));
+    let leave_note = leave_status_note(world, career, player.id);
 
     let mut parts: Vec<String> = Vec::new();
     if let Some(idx) = current_idx {
@@ -373,6 +396,43 @@ pub(crate) fn player_tactic_fit_note(world: &World, career: &Career, player: &Pl
             parts.push(format!(
                 "currently picked at {spot} as {role_name} ({score}% {tier}{dis_txt}; {pos_text})"
             ));
+        }
+        if let Some(note) = &leave_note {
+            parts.push(note.clone());
+        }
+    } else if let Some(note) = &leave_note {
+        // Player is away on leave so today's auto sheet omits them; check if they are still
+        // pencilled into the manager's saved manual XI so staff don't falsely claim they were dropped.
+        let manual_idx = (!tactic.auto_select)
+            .then(|| tactic.lineup.iter().position(|id| *id == Some(player.id)))
+            .flatten();
+        if let Some((slot, plan)) = manual_idx.and_then(|idx| slots.get(idx).zip(plans.get(idx))) {
+            let spot = spot_label(slot);
+            let role_name = plan.role.info().name;
+            let (score, tier) = slot_suitability(player, slot.position, plan.role);
+            let dislikes = !player.record.preferred_roles.contains(&plan.role) && crate::tactics::roles::dislikes(player).contains(&plan.role);
+            let dis_txt = if dislikes { ", dislikes this role" } else { "" };
+            parts.push(format!(
+                "pencilled into saved {} XI at {spot} as {role_name} ({score}% {tier}{dis_txt}; {pos_text}), currently {note} (temporarily omitted from today's sheet while away)",
+                tactic.formation
+            ));
+        } else {
+            let best = slots
+                .iter()
+                .zip(plans.iter())
+                .map(|(slot, plan)| {
+                    let (score, tier) = slot_suitability(player, slot.position, plan.role);
+                    (score, tier, spot_label(slot), plan.role.info().name)
+                })
+                .max_by_key(|(score, _, _, _)| *score);
+            if let Some((score, tier, spot, role_name)) = best {
+                parts.push(format!(
+                    "not in current {} XI ({pos_text}; best fit here is {spot} as {role_name} at {score}% {tier}); {note}",
+                    tactic.formation
+                ));
+            } else {
+                parts.push(format!("not in current {} XI ({pos_text}); {note}", tactic.formation));
+            }
         }
     } else {
         // Not in current XI: report their best slot/fit in the active formation.
@@ -1320,6 +1380,29 @@ pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Op
                         .collect();
                     if !xi_parts.is_empty() {
                         s.push_str(&format!("; current XI: {}", xi_parts.join(", ")));
+                    }
+                    let mut leave_entries: Vec<(Id, String)> = career
+                        .talk
+                        .comms
+                        .leave
+                        .iter()
+                        .filter(|&(_, &until)| until > career.date)
+                        .filter_map(|(&pid, _)| {
+                            let p = world.player(pid).filter(|p| p.club_id == Some(career.club_id))?;
+                            let note = leave_status_note(world, career, pid)?;
+                            let saved = (!t.auto_select)
+                                .then(|| t.lineup.iter().position(|id| *id == Some(pid)))
+                                .flatten()
+                                .and_then(|idx| slots.get(idx))
+                                .map(|slot| format!(" [pencilled into saved XI at {}]", spot_label(slot)))
+                                .unwrap_or_default();
+                            Some((pid, format!("{} ({note}){saved}", p.person.full_name())))
+                        })
+                        .collect();
+                    leave_entries.sort_by_key(|(pid, _)| *pid);
+                    if !leave_entries.is_empty() {
+                        let summary: Vec<String> = leave_entries.into_iter().map(|(_, txt)| txt).collect();
+                        s.push_str(&format!("; players on leave: {}", summary.join(", ")));
                     }
                     if let Some(fidx) = ctx.focused_slot {
                         if let (Some(slot), Some(plan)) = (slots.get(fidx), plans.get(fidx)) {

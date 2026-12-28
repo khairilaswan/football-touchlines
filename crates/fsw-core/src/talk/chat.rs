@@ -1705,7 +1705,57 @@ fn push_conv(career: &mut Career, conv: Conversation) {
 /// Adds lines and a log entry to an open conversation from outside the
 /// chat (contract talks, actions).
 pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, reply: Option<String>, log: Option<LogEntry>) {
+    let target = career
+        .talk
+        .conversations
+        .iter()
+        .find(|c| c.id == conv_id)
+        .map(|c| {
+            c.room
+                .as_ref()
+                .and_then(|r| r.pinned.or(r.last_speaker).or(Some(r.lead)))
+                .unwrap_or(c.with)
+        })
+        .unwrap_or(Who::User);
+    note_in_with_reaction(career, conv_id, target, user_line, reply, log, 0, 0, 0, 0, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn note_in_with_reaction(
+    career: &mut Career,
+    conv_id: u32,
+    target: Who,
+    user_line: Option<String>,
+    reply: Option<String>,
+    log: Option<LogEntry>,
+    mood_delta: i32,
+    trust_delta: i32,
+    respect_delta: i32,
+    tension_delta: i32,
+    reason: Option<&str>,
+) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id && c.open) else { return };
+    if tension_delta != 0 {
+        c.tension = (c.tension + tension_delta).clamp(-5, 5);
+    }
+    if mood_delta != 0 {
+        c.mood_moved += mood_delta;
+    }
+    if let Some(room) = c.room.as_mut() {
+        for m in room.members.iter_mut().filter(|m| !m.left) {
+            if m.who == target {
+                if tension_delta != 0 {
+                    m.tension = (m.tension + tension_delta).clamp(-5, 5);
+                }
+                if mood_delta != 0 {
+                    m.mood_moved += mood_delta;
+                }
+            } else if tension_delta <= -2 && m.tension > 0 {
+                // A major goodwill gesture in front of the room eases bystander tension slightly.
+                m.tension = (m.tension - 1).max(0);
+            }
+        }
+    }
     if let Some(u) = user_line {
         c.turns.push(Turn {
             user: true,
@@ -1727,10 +1777,13 @@ pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, rep
     }
     if let Some(r) = reply {
         let (speaker, speaker_who) = if let Some(room) = c.room.as_ref() {
-            let focus = room.pinned.or(room.last_speaker).unwrap_or(room.lead);
             room.members
                 .iter()
-                .find(|m| m.who == focus && !m.left)
+                .find(|m| m.who == target && !m.left)
+                .or_else(|| {
+                    let focus = room.pinned.or(room.last_speaker).unwrap_or(room.lead);
+                    room.members.iter().find(|m| m.who == focus && !m.left)
+                })
                 .map(|m| (Some(m.name.clone()), Some(m.who)))
                 .unwrap_or_else(|| (Some(c.with_name.clone()), Some(c.with)))
         } else if c.kind == Kind::Team {
@@ -1739,18 +1792,45 @@ pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, rep
             (Some(c.with_name.clone()), Some(c.with))
         };
         let note = log.as_ref().map(|l| l.text.clone()).filter(|t| *t != r);
+        let mut deltas: Vec<(String, i32)> = Vec::new();
+        let mut delta_reasons: Vec<String> = Vec::new();
+        let why = reason.unwrap_or("").to_string();
+        if mood_delta != 0 {
+            deltas.push(("Morale".into(), mood_delta));
+            delta_reasons.push(why.clone());
+        }
+        if trust_delta != 0 {
+            deltas.push(("Relationship".into(), trust_delta));
+            delta_reasons.push(why.clone());
+        }
+        if respect_delta != 0 {
+            deltas.push(("Respect".into(), respect_delta));
+            delta_reasons.push(why);
+        }
+        let felt = if mood_delta != 0 || trust_delta != 0 || respect_delta != 0 {
+            Some(reaction(mood_delta, trust_delta, respect_delta, 0, false))
+        } else {
+            None
+        };
+        let tone = felt.and_then(|f| match f {
+            2 => Some("excited".into()),
+            1 => Some("warm".into()),
+            -1 => Some("annoyed".into()),
+            -2 => Some("angry".into()),
+            _ => None,
+        });
         c.turns.push(Turn {
             user: false,
             text: r,
-            tone: None,
+            tone,
             by_ai: false,
             note,
             speaker,
             speaker_who,
             pace: None,
-            mood: None,
-            deltas: Vec::new(),
-            delta_reasons: Vec::new(),
+            mood: felt,
+            deltas,
+            delta_reasons,
             quote: None,
             show: None,
             suggested_offer: None,
@@ -3452,7 +3532,8 @@ pub fn apply_led_with_context(
                 npc_tactic = v.suggest_tactic.clone();
             }
             let log_before = career.talk.conversations[i].log.len();
-            led_patience = apply_verdict(world, career, i, speaker, &conv, &said, &v, &mut o, &mut npc_ends, &mut led_notes);
+            let ai_tone_ref = ai.as_ref().and_then(|r| r.tone.as_deref());
+            led_patience = apply_verdict(world, career, i, speaker, &conv, &said, &v, ai_tone_ref, &mut o, &mut npc_ends, &mut led_notes);
             if o.promise || career.talk.conversations[i].log.len() > log_before {
                 made_promise_or_action = true;
             }
@@ -4740,6 +4821,7 @@ fn apply_verdict(
     conv: &Conversation,
     said: &str,
     v: &super::verdict::Verdict,
+    ai_tone: Option<&str>,
     o: &mut Outcome,
     npc_ends: &mut bool,
     notes: &mut Vec<String>,
@@ -4926,13 +5008,22 @@ fn apply_verdict(
                     _ => summary_msg.trim_start_matches("Training updated: ").trim_end_matches('.').to_string(),
                 };
                 let src = format!("train-adj:{}:{adj}", conv.id);
+                let net_delta = o.mood + o.trust + o.respect;
+                let norm_tone = normalize_npc_tone(ai_tone.map(str::to_string));
+                let mem_sentiment: i8 = if net_delta < 0 || matches!(norm_tone.as_deref(), Some("annoyed" | "angry")) {
+                    -1
+                } else if net_delta > 0 || matches!(norm_tone.as_deref(), Some("warm" | "excited")) {
+                    1
+                } else {
+                    0
+                };
                 super::memory::remember_with_source(
                     career,
                     who,
                     super::memory::Kind::Talk,
                     &[Who::User],
                     &mem_text,
-                    1,
+                    mem_sentiment,
                     5,
                     Some(src),
                 );
@@ -7514,7 +7605,7 @@ pub fn apply_handoff(
         if v.nums.get(&super::verdict::Change::Happiness).is_some_and(|&h| h < 0.0) {
             had_negative_happiness = true;
         }
-        let _ = apply_verdict(world, career, i, Some(speaker_idx), &conv, &last_user, &v, &mut o, &mut npc_ends, &mut notes);
+        let _ = apply_verdict(world, career, i, Some(speaker_idx), &conv, &last_user, &v, ai.tone.as_deref(), &mut o, &mut npc_ends, &mut notes);
     }
     if let Kind::Player { player } = conv.kind {
         let moved_so_far = career.talk.conversations[i]

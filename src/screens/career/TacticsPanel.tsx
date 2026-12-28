@@ -211,7 +211,7 @@ export default function TacticsPanel({
     }
   };
 
-  const unavailable = (p: SquadRow) => p.injury_days > 0 || p.suspended > 0;
+  const unavailable = (p: SquadRow) => p.injury_days > 0 || p.suspended > 0 || Boolean(p.on_leave_until);
   const name = (id: Id | null) => (id === null ? "Nobody" : (byId.get(id)?.name ?? "?"));
   const short = (id: Id | null | undefined) => (id == null ? "—" : (byId.get(id)?.name ?? "?").split(" ").slice(-1)[0]);
 

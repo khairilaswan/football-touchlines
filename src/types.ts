@@ -465,6 +465,8 @@ export interface SquadRow {
   loaned_to: string | null;
   release_clause: number | null;
   leaving: boolean;
+  /** Formatted return date when the player is currently away on granted leave. */
+  on_leave_until?: string | null;
 }
 
 export type Focus = "mixed" | "left" | "centre" | "right" | "flanks";

@@ -255,6 +255,9 @@ pub struct SquadRow {
     pub release_clause: Option<i64>,
     /// Signed a pre-contract elsewhere and leaves in the summer.
     pub leaving: bool,
+    /// Formatted return date when the player is currently away on granted leave.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_leave_until: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -966,6 +969,13 @@ pub fn squad(world: &World, career: &Career, club_id: Id) -> Vec<SquadRow> {
                 loaned_to: p.loan.as_ref().filter(|l| l.parent_id == club_id).and_then(|_| p.club_id.and_then(name)),
                 release_clause: p.contract.as_ref().and_then(|c| c.release_clause),
                 leaving: super::market::has_pre_contract(career, p.id),
+                on_leave_until: career
+                    .talk
+                    .comms
+                    .leave
+                    .get(&p.id)
+                    .filter(|&&d| d > career.date)
+                    .map(|&d| crate::talk::day_text(d)),
             }
         })
         .collect();

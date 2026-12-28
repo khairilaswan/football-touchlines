@@ -674,7 +674,7 @@ export function SwapPlayerPopoverV3({
   const candidates = useMemo(() => {
     const list = squad.filter((p) => !p.loaned_to);
     const filtered = list.filter((p) => {
-      if (filterMode === "available") return p.injury_days === 0 && p.suspended === 0;
+      if (filterMode === "available") return p.injury_days === 0 && p.suspended === 0 && !p.on_leave_until;
       if (filterMode === "natural") return p.position === slot.position || p.other_positions.includes(slot.position);
       return true;
     });
@@ -688,7 +688,7 @@ export function SwapPlayerPopoverV3({
   const recommended = useMemo(
     () =>
       candidates.find(
-        (p) => p.id !== currentPlayer?.id && p.injury_days === 0 && p.suspended === 0,
+        (p) => p.id !== currentPlayer?.id && p.injury_days === 0 && p.suspended === 0 && !p.on_leave_until,
       ) ?? null,
     [candidates, currentPlayer],
   );
@@ -778,7 +778,7 @@ export function SwapPlayerPopoverV3({
                 const pkd = slotCodeForPlayer(p.id);
                 const isCur = p.id === currentPlayer?.id;
                 const isRec = recommended?.id === p.id;
-                const unavail = p.injury_days > 0 || p.suspended > 0;
+                const unavail = p.injury_days > 0 || p.suspended > 0 || Boolean(p.on_leave_until);
                 const rRating = roleId ? view.role_ratings[p.id]?.[roleId] : p.ability;
                 const allPos = [p.position, ...p.other_positions].join(", ");
                 const avg = p.average_rating;
@@ -809,6 +809,8 @@ export function SwapPlayerPopoverV3({
                         <span className="v3t-inf-tag inj">Inj</span>
                       ) : p.suspended > 0 ? (
                         <span className="v3t-inf-tag sus">Sus</span>
+                      ) : p.on_leave_until ? (
+                        <span className="v3t-inf-tag yel" title={`On leave until ${p.on_leave_until}`}>Lve</span>
                       ) : p.yellows >= 4 ? (
                         <span className="v3t-inf-tag yel">Yel</span>
                       ) : p.listed ? (
