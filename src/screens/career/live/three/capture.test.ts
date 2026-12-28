@@ -66,7 +66,7 @@ test("a mirrored pose swaps sides, and swaps back", () => {
 const pitch = { frame_len: 47, fps: 10, pitch_length: 105, pitch_width: 68, slot_players: Array.from({ length: 22 }, (_, i) => 101 + i) };
 
 /** One player on a path of their own, with the ball on another, and the moves the engine would record. */
-function play(slot: number, path: (t: number) => [number, number], ball: (t: number) => [number, number, number], moves: Partial<MatchMove>[], secs = 6) {
+function play(slot: number, path: (t: number) => [number, number], ball: (t: number) => [number, number, number], moves: Partial<MatchMove>[], secs = 6, held = false) {
   const n = secs * 10;
   const data = new Int16Array(47 * n).fill(-1),
     fine = new Int16Array(141 * n).fill(-1),
@@ -89,7 +89,8 @@ function play(slot: number, path: (t: number) => [number, number], ball: (t: num
     const turn = Math.round((Math.atan2(vz, vx) / Math.PI) * 128) & 255;
     speeds.set([turn, Math.round(Math.hypot(vx, vz) * 10), turn], tick * 66 + slot * 3);
   }
-  const track = { motion: speeds, fine, ball_state: new Uint8Array(n).fill(slot < 11 ? 1 : 5), moves: moves.map((m) => ({ slot, ...m })) as MatchMove[] };
+  const state = (slot < 11 ? 0 : 4) | (held ? (slot + 1) << 3 : 1);
+  const track = { motion: speeds, fine, ball_state: new Uint8Array(n).fill(state), moves: moves.map((m) => ({ slot, ...m })) as MatchMove[] };
   return (frame: number) => sampleMatch(pitch, data, [], [], frame, track)!;
 }
 
@@ -173,6 +174,64 @@ test("a sprint is run tall: hips high, the chest up, and the back heel coming th
     assert.ok(split < 1.2, `boots ${split.toFixed(2)} m apart`);
     assert.ok(heel > 0.5, `heel only ${heel.toFixed(2)} m up`);
     assert.ok(low > 0.88, `hips down to ${low.toFixed(2)} m`);
+  });
+});
+
+test("a carrier runs through each touch, recovers both heels and plants between touches", () => {
+  onPitch((players) => {
+    // One boot pushes ahead every full stride in space. In close control
+    // the two boots alternate. Both use the engine's 30 Hz substeps.
+    for (const [control, pace, ticks, firstLeft] of [
+      ["sprint", 7.6, 13, true],
+      ["sprint", 6, 13, false],
+      ["close", 5, 8, true],
+    ] as const) {
+      const sprint = control === "sprint";
+      const left = (i: number) => (sprint || i % 2 === 0 ? firstLeft : !firstLeft);
+      const x = (t: number) => 15 + pace * t;
+      const ball = (t: number): [number, number, number] => [
+        x(t) + (sprint ? 0.94 : 0.49),
+        30 + (firstLeft ? -0.12 : 0.12) * (sprint ? 1 : Math.cos((Math.PI * (t - 1) * 30) / ticks)),
+        0,
+      ];
+      const moves = Array.from({ length: 1 + Math.floor(120 / ticks) }, (_, i): Partial<MatchMove> => {
+        const t = 1 + (i * ticks) / 30;
+        const frame = Math.ceil(t * 10);
+        const [bx, bz] = ball(t);
+        return {
+          kind: "carry", control, left: left(i), surface: sprint ? "instep" : "inside",
+          frame, early_ms: Math.round(100 * frame - 1000 * t), speed: Math.round(pace),
+          contact: [Math.round(100 * bx), Math.round(100 * bz), 0],
+        };
+      });
+      const at = play(3, (t) => [x(t), 30], ball, moves, 6, true);
+      const last = [new T.Vector3(), new T.Vector3()];
+      const high = [0, 0], planted = [0, 0];
+      let contacts = 0;
+      follow(players, at, 3, 0, 4.8, (t, bone) => {
+        const step = ((t - 1) * 30) / ticks;
+        const i = Math.round(step);
+        for (const side of [0, 1]) {
+          const toe = bone(20 + side);
+          const speed = toe.distanceTo(last[side]) * 60;
+          if (t > 1.3) {
+            high[side] = Math.max(high[side], bone(side ? 11 : 5).y);
+            if (toe.y < 0.015 && last[side].y < 0.015 && speed < 0.8) planted[side]++;
+            if (Math.abs(step - i) < 1e-6 && side === Number(left(i))) {
+              const f = at(t * 10);
+              const gap = toe.distanceTo(new T.Vector3(f.bm, f.bz + 0.119, f.bym));
+              assert.ok(gap < 0.23, `${control} missed by ${gap} m at ${t}`);
+              assert.ok((toe.x - last[side].x) * 60 > 0.8 * pace, `${control} stalled at ${t}`);
+              contacts++;
+            }
+          }
+          last[side].copy(toe);
+        }
+      });
+      assert.ok(contacts >= 7);
+      assert.ok(Math.min(...high) > 0.48, `${control} heel heights: ${high}`);
+      assert.ok(Math.min(...planted) > 20, `${control} planted frames: ${planted}`);
+    }
   });
 });
 

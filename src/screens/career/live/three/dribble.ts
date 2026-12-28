@@ -165,10 +165,10 @@ export function carryPhase(f: MatchFrame, slot: number, phase: number, rate: num
     }
   }
   if (!side) return phase;
-  // On the run, meet the ball while the opposite leg bears weight.
+  // Meet a running touch late in the swing, just before the boot lands.
   // Touch intervals and step intervals need not agree. Chasing every
   // touch with the gait clock can almost halve the running cadence.
-  const lead = continuing ? 0.81 : 0.9;
+  const lead = continuing ? 0.87 : 0.9;
   const expected = lead - (side === 1 ? 0 : 0.5) - rate * until;
   const error = expected - phase - Math.round(expected - phase);
   if (dt < 0) return expected - Math.floor(expected);
