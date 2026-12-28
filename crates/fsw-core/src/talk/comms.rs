@@ -1326,16 +1326,49 @@ pub fn commit_with_spec(
     conv: Option<u32>,
     spec: Option<PromiseSpec>,
 ) -> u32 {
+    commit_with_options(world, career, who, kind, text, due, conv, spec, None, None, true)
+}
+
+/// Records a commitment while allowing the caller to supply an explicit memory
+/// kind / sentiment (derived from the NPC's actual tone & verdict) or defer
+/// memory creation until an AI-led reaction finishes.
+#[allow(clippy::too_many_arguments)]
+pub fn commit_with_options(
+    world: &World,
+    career: &mut Career,
+    who: Who,
+    kind: CommitKind,
+    text: String,
+    due: Option<Date>,
+    conv: Option<u32>,
+    spec: Option<PromiseSpec>,
+    mem_kind_override: Option<super::memory::Kind>,
+    sentiment_override: Option<i8>,
+    record_memory: bool,
+) -> u32 {
     let id = career.talk.comms.next_commit;
     career.talk.comms.next_commit += 1;
     let status = if kind == CommitKind::Action && due.is_none() { CommitStatus::Done } else { CommitStatus::Open };
     let who_name = name(world, career, who);
-    let (mk, e, i) = match kind {
-        CommitKind::Promise => (super::memory::Kind::Promise, 2, 8),
-        CommitKind::Action if text.starts_with("Leave") => (super::memory::Kind::Leave, 3, 5),
-        CommitKind::Action => (super::memory::Kind::Talk, 1, 3),
-    };
-    super::memory::remember(career, who, mk, &[Who::User], &format!("you said: {}", text.to_lowercase()), e, i);
+    if record_memory {
+        let (default_mk, default_e, i) = match kind {
+            CommitKind::Promise => (super::memory::Kind::Promise, 2, 8),
+            CommitKind::Action if text.starts_with("Leave") || text.starts_with("Time off") => (super::memory::Kind::Leave, 0, 5),
+            CommitKind::Action => (super::memory::Kind::Talk, 0, 3),
+        };
+        let mk = mem_kind_override.unwrap_or(default_mk);
+        let e = sentiment_override.unwrap_or(default_e);
+        super::memory::remember_with_source(
+            career,
+            who,
+            mk,
+            &[Who::User],
+            &format!("you said: {}", text.to_lowercase()),
+            e,
+            i,
+            Some(format!("commit:{id}")),
+        );
+    }
     career.talk.comms.commitments.push(Commitment { id, who, who_name, kind, text, made: career.date, due, status, conv, spec });
     id
 }

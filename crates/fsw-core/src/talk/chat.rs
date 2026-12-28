@@ -1736,7 +1736,11 @@ pub(crate) fn note_in_with_reaction(
 ) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id && c.open) else { return };
     if tension_delta != 0 {
-        c.tension = (c.tension + tension_delta).clamp(-5, 5);
+        if tension_delta < 0 && c.tension > 0 {
+            c.tension = (c.tension + tension_delta).max(0);
+        } else {
+            c.tension = (c.tension + tension_delta).clamp(-5, 5);
+        }
     }
     if mood_delta != 0 {
         c.mood_moved += mood_delta;
@@ -1745,7 +1749,11 @@ pub(crate) fn note_in_with_reaction(
         for m in room.members.iter_mut().filter(|m| !m.left) {
             if m.who == target {
                 if tension_delta != 0 {
-                    m.tension = (m.tension + tension_delta).clamp(-5, 5);
+                    if tension_delta < 0 && m.tension > 0 {
+                        m.tension = (m.tension + tension_delta).max(0);
+                    } else {
+                        m.tension = (m.tension + tension_delta).clamp(-5, 5);
+                    }
                 }
                 if mood_delta != 0 {
                     m.mood_moved += mood_delta;
@@ -2915,6 +2923,45 @@ fn prepare_ai_led(
     Ok(Plan { approach: a, prompt, fallback, led: true })
 }
 
+/// Builds an AI-led prompt for a sidebar management action (`Grant time off`,
+/// `Promise contract`, `Transfer list`, etc.) whose hard game-state mechanics
+/// have already executed, letting the LLM decide the NPC's reply, tone, and
+/// capped emotional/relationship verdict (`AI_DECIDES = 1`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_ai_action_plan(
+    world: &World,
+    career: &Career,
+    conv_id: u32,
+    target: Who,
+    user_line_text: &str,
+    action_brief: &str,
+    fallback_reply: &str,
+    budget: Option<u32>,
+) -> Result<Plan, String> {
+    let i = conv_index(career, conv_id)?;
+    let mentioned = with_mentions(world, career, &career.talk.conversations[i], user_line_text);
+    let speaker_idx = mentioned
+        .room
+        .as_ref()
+        .and_then(|r| r.members.iter().position(|m| m.who == target && !m.left));
+    let conv = &seated(&mentioned, speaker_idx);
+    let mut extra = led_extra(world, career, conv, user_line_text, None, None, None);
+    let ctx_note = super::screen::context_note(world, career, conv, None);
+    if !ctx_note.is_empty() {
+        extra.push('\n');
+        extra.push_str(&ctx_note);
+    }
+    if !action_brief.is_empty() {
+        extra.push('\n');
+        extra.push_str(action_brief);
+    }
+    if mentioned.room.is_some() {
+        extra.push_str("\nThe manager directed this action to you in particular.");
+    }
+    let (prompt, _shareable) = prompt::build_with_budget(world, career, conv, &mentions::plain(user_line_text), &extra, true, budget);
+    Ok(Plan { approach: Approach::Other, prompt, fallback: fallback_reply.to_string(), led: true })
+}
+
 /// The per-turn context for an AI-led reply: what the manager chose, who
 /// was mentioned (with staff reports on them), the setting and the mood of
 /// the talk. Nothing here decides the outcome.
@@ -3379,6 +3426,39 @@ pub fn apply_led_with_tone(
     apply_led_with_context(world, career, conv_id, text, approach, ai, led, explicit_tone, None)
 }
 
+/// Derives a `memory::Mem.e` sentiment value (-2..=2) from an NPC's actual
+/// applied deltas and normalized reply tone so `Recent memories` never hardcodes
+/// `(pleased)` when an NPC reacted annoyed, angry, or neutrally.
+pub(crate) fn sentiment_from_reaction(net_delta: i32, tone: Option<&str>) -> i8 {
+    let norm = normalize_npc_tone(tone.map(str::to_string));
+    if net_delta <= -4 || matches!(norm.as_deref(), Some("angry")) {
+        -2
+    } else if net_delta < 0 || matches!(norm.as_deref(), Some("annoyed")) {
+        -1
+    } else if net_delta >= 4 || matches!(norm.as_deref(), Some("excited")) {
+        2
+    } else if net_delta > 0 || matches!(norm.as_deref(), Some("warm")) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Applies an AI-led reply to a sidebar management action (`AI_DECIDES = 1`).
+/// Routes deterministically to `target`, applies the LLM's capped emotional &
+/// relationship verdict, and suppresses duplicate mechanical side effects since
+/// `actions::perform_mechanics` has already executed them.
+pub(crate) fn apply_ai_action_reply(
+    world: &World,
+    career: &mut Career,
+    conv_id: u32,
+    target: Who,
+    user_line_text: &str,
+    ai: NpcReply,
+) -> Result<ConversationView, String> {
+    apply_led_inner(world, career, conv_id, user_line_text, None, Some(ai), true, None, None, Some(target), true)
+}
+
 /// [`apply_led_with_tone`] with live screen context (docked view & two-way evidence sharing).
 #[allow(clippy::too_many_arguments)]
 pub fn apply_led_with_context(
@@ -3391,6 +3471,23 @@ pub fn apply_led_with_context(
     led: bool,
     explicit_tone: Option<&str>,
     screen_ctx: Option<&super::screen::ScreenContext>,
+) -> Result<ConversationView, String> {
+    apply_led_inner(world, career, conv_id, text, approach, ai, led, explicit_tone, screen_ctx, None, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_led_inner(
+    world: &World,
+    career: &mut Career,
+    conv_id: u32,
+    text: &str,
+    approach: Option<Approach>,
+    ai: Option<NpcReply>,
+    led: bool,
+    explicit_tone: Option<&str>,
+    screen_ctx: Option<&super::screen::ScreenContext>,
+    forced_speaker: Option<Who>,
+    suppress_side_effects: bool,
 ) -> Result<ConversationView, String> {
     let i = conv_index(career, conv_id)?;
     let (legacy_tone, clean_text) = parse_user_tone(text);
@@ -3409,15 +3506,28 @@ pub fn apply_led_with_context(
     career.talk.conversations[i].mentions = mentioned.mentions.clone();
     let a = if led { approach.unwrap_or(Approach::Other) } else { resolve_approach(&mentioned, clean_text, approach) };
     let room_a = resolve_approach(&mentioned, clean_text, approach);
-    let addr = super::room::address_with_film(world, career, &mentioned, clean_text, room_a, screen_ctx.and_then(|c| c.film_moment.as_ref()));
+    let addr = if let Some(target_who) = forced_speaker {
+        mentioned.room.as_ref().and_then(|r| {
+            let idx = r.members.iter().position(|m| m.who == target_who && !m.left)?;
+            Some(super::room::Addressed {
+                speaker: idx,
+                how: super::room::How::Pinned,
+                group: false,
+                referenced: Vec::new(),
+            })
+        })
+    } else {
+        super::room::address_with_film(world, career, &mentioned, clean_text, room_a, screen_ctx.and_then(|c| c.film_moment.as_ref()))
+    };
     let speaker = addr.as_ref().map(|x| x.speaker);
     let conv = seated(&mentioned, speaker);
-    let will_handoff = led
+    let will_handoff = !suppress_side_effects
+        && led
         && mentioned
             .room
             .as_ref()
             .is_some_and(|r| user_named_second_room_member(world, r, conv.with, clean_text).is_some());
-    let aside = if will_handoff {
+    let aside = if will_handoff || suppress_side_effects {
         None
     } else {
         addr.as_ref().and_then(|ad| super::room::aside(world, career, &mentioned, ad, clean_text, room_a))
@@ -3448,7 +3558,7 @@ pub fn apply_led_with_context(
     let mut npc_tactic: Option<super::verdict::SuggestedTactic> = None;
     let mut had_negative_happiness = false;
     let mut v_resolved: Option<String> = None;
-    let mut made_promise_or_action = o.promise;
+    let mut made_promise_or_action = o.promise || suppress_side_effects;
     let conv_target_player = match conv.kind {
         Kind::Player { player } | Kind::Agent { player } | Kind::Guardian { player } | Kind::ClubRep { player, .. } => Some(player),
         _ => screen_ctx.and_then(|ctx| ctx.prospect_id),
@@ -3472,6 +3582,20 @@ pub fn apply_led_with_context(
             .and_then(|r| r.changes.as_ref())
             .or(recovered_changes.as_ref())
             .and_then(|c| super::verdict::read(c, conv.kind));
+        if suppress_side_effects {
+            if let Some(v) = verdict.as_mut() {
+                // Hard sidebar mechanics already executed; only keep the LLM's emotional,
+                // relationship, patience, and closing verdict so nothing double-mutates or double-logs.
+                v.grant_leave = None;
+                v.extra_training = None;
+                v.kickfeed_post = None;
+                v.promise = None;
+                v.action = None;
+                v.contract_interest = false;
+                v.training_adjust = None;
+                v.suggest_tactic = None;
+            }
+        }
         let own_staff = matches!(conv.kind, Kind::Staff { staff } if world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)));
         let own_training_staff = matches!(
             conv.kind,
@@ -3496,7 +3620,7 @@ pub fn apply_led_with_context(
         );
         // Safety net for explicit training-intensity/session directives to own coaching staff
         // when a local model omits `changes.training_adjust` (e.g. "drop training intensity to light").
-        if own_training_staff {
+        if !suppress_side_effects && own_training_staff {
             if let Some(inferred_adj) = infer_requested_training_adjust(&said) {
                 let target = verdict.get_or_insert_with(Default::default);
                 if target.training_adjust.is_none() {
@@ -3537,7 +3661,8 @@ pub fn apply_led_with_context(
             if o.promise || career.talk.conversations[i].log.len() > log_before {
                 made_promise_or_action = true;
             }
-        } else if ai.as_ref().and_then(|r| r.changes.as_ref()).is_none()
+        } else if !suppress_side_effects
+            && ai.as_ref().and_then(|r| r.changes.as_ref()).is_none()
             && recovered_changes.is_none()
         {
             if matches!(conv.kind, Kind::Player { .. }) && !conv.promised && !o.promise {
@@ -5008,15 +5133,7 @@ fn apply_verdict(
                     _ => summary_msg.trim_start_matches("Training updated: ").trim_end_matches('.').to_string(),
                 };
                 let src = format!("train-adj:{}:{adj}", conv.id);
-                let net_delta = o.mood + o.trust + o.respect;
-                let norm_tone = normalize_npc_tone(ai_tone.map(str::to_string));
-                let mem_sentiment: i8 = if net_delta < 0 || matches!(norm_tone.as_deref(), Some("annoyed" | "angry")) {
-                    -1
-                } else if net_delta > 0 || matches!(norm_tone.as_deref(), Some("warm" | "excited")) {
-                    1
-                } else {
-                    0
-                };
+                let mem_sentiment = sentiment_from_reaction(o.mood + o.trust + o.respect, ai_tone);
                 super::memory::remember_with_source(
                     career,
                     who,
@@ -5502,7 +5619,20 @@ fn apply_verdict(
                 tp.jaded = (tp.jaded - 0.18).max(0.0);
             }
             let msg = format!("Time off until {} ({days} days away from training and matches)", super::day_text(until));
-            comms::commit(world, career, who, comms::CommitKind::Action, msg.clone(), Some(until), Some(conv.id));
+            let mem_sentiment = sentiment_from_reaction(o.mood + o.trust + o.respect, ai_tone);
+            comms::commit_with_options(
+                world,
+                career,
+                who,
+                comms::CommitKind::Action,
+                msg.clone(),
+                Some(until),
+                Some(conv.id),
+                None,
+                Some(super::memory::Kind::Leave),
+                Some(mem_sentiment),
+                true,
+            );
             notes.push(format!("✓ {msg}."));
             career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: msg });
         }

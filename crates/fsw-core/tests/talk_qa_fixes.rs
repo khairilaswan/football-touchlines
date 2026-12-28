@@ -1049,7 +1049,8 @@ fn qa_r3_p3_grant_leave_tension_relief_memory_sentiment_and_leave_tactics_ground
     );
     assert_eq!(memory::feeling(train_mem.e), "annoyed");
 
-    // 3. Bring player into room and crank room & member tension to Frustrated (4).
+    // 3. Bring a genuinely jaded/fatigued player into room and crank room & member tension to Frustrated (4).
+    c.training.players.entry(pid).or_default().jaded = 0.72;
     let _ = chat::bring_into_room(&world, &mut c, id, Who::Player(pid)).unwrap();
     chat::pin(&world, &mut c, id, Some(Who::Player(pid))).unwrap();
     {
@@ -1062,7 +1063,7 @@ fn qa_r3_p3_grant_leave_tension_relief_memory_sentiment_and_leave_tactics_ground
         }
     }
 
-    // Grant 3 days' leave to the pinned player.
+    // Grant 3 days' leave to the pinned jaded player (AI-off fallback path).
     let done = fsw_core::talk::actions::perform(&world, &mut c, id, fsw_core::talk::actions::Action::GrantLeave { days: 3 })
         .expect("GrantLeave should succeed");
     assert!(
@@ -1071,25 +1072,26 @@ fn qa_r3_p3_grant_leave_tension_relief_memory_sentiment_and_leave_tactics_ground
         done.conversation.conv.log
     );
 
-    // Room tension & target member tension must drop, bystander eases, and reply turn must emit delta pills & positive tone.
+    // Room tension & target member tension must ease (without vaulting past neutral into Engaged),
+    // bystander eases gently, and reply turn must emit capped delta pills & positive tone.
     let conv = c.talk.conversations.iter().find(|cv| cv.id == id).unwrap().clone();
-    assert!(conv.tension <= 2, "GrantLeave must relieve overall room tension from 4: got {}", conv.tension);
+    assert!(conv.tension <= 2 && conv.tension >= 0, "GrantLeave must ease room tension toward neutral without overshooting: got {}", conv.tension);
     let rm = conv.room.as_ref().unwrap();
     let leo_member = rm.members.iter().find(|m| m.who == Who::Player(pid)).unwrap();
     let tyler_member = rm.members.iter().find(|m| m.who == Who::Staff(asst)).unwrap();
-    assert!(leo_member.tension <= 2, "GrantLeave must relieve target player's tension: got {}", leo_member.tension);
+    assert!(leo_member.tension <= 2 && leo_member.tension >= 0, "GrantLeave must ease target player's tension: got {}", leo_member.tension);
     assert_eq!(tyler_member.tension, 3, "bystander tension should ease gently by 1: got {}", tyler_member.tension);
 
     let last = conv.turns.last().expect("expected GrantLeave reply turn");
     assert!(!last.user);
     assert!(
         matches!(last.tone.as_deref(), Some("warm" | "excited")),
-        "GrantLeave reply should carry warm/excited tone: {:?}",
+        "GrantLeave reply for jaded player should carry warm/excited tone: {:?}",
         last.tone
     );
     assert!(
-        last.deltas.iter().any(|(label, val)| label == "Morale" && *val > 0),
-        "expected positive Morale delta pill on GrantLeave reply: {:?}",
+        last.deltas.iter().any(|(label, val)| label == "Morale" && *val > 0 && *val <= fsw_core::talk::verdict::MORALE_TURN()),
+        "expected positive capped Morale delta pill on GrantLeave reply: {:?}",
         last.deltas
     );
     assert!(
@@ -1132,6 +1134,171 @@ fn qa_r3_p3_grant_leave_tension_relief_memory_sentiment_and_leave_tactics_ground
     assert!(
         rows.iter().filter(|r| r.id != pid).all(|r| r.on_leave_until.is_none()),
         "other squad players should have on_leave_until == None"
+    );
+}
+
+#[test]
+fn qa_r4_sidebar_action_ai_decides_fallback_memory_sentiment_and_positions() {
+    let (mut world, mut c) = start(9109);
+    let players: Vec<u32> = world.squad(c.club_id).take(3).map(|p| p.id).collect();
+    let p_ai = players[0];
+    let p_fb = players[1];
+    let p_typed = players[2];
+    let asst = assistant_staff(&world, &c);
+
+    // Ensure players are 100% fit, fresh (pre-season), and ambitious.
+    for &pid in &[p_ai, p_fb, p_typed] {
+        if let Some(p) = world.players.iter_mut().find(|p| p.id == pid) {
+            p.hidden.personality.ambition = 82;
+        }
+        c.players.entry(pid).or_default().condition = 1.0;
+        c.training.players.entry(pid).or_default().jaded = 0.0;
+    }
+
+    // 1. Sidebar GrantLeave routed through AI_DECIDES: LLM decides reply, tone, and capped verdict.
+    let conv_ai = chat::start(&world, &mut c, Kind::Player { player: p_ai }).unwrap();
+    let prepared = fsw_core::talk::actions::perform_mechanics(
+        &world,
+        &mut c,
+        conv_ai,
+        fsw_core::talk::actions::Action::GrantLeave { days: 3 },
+    )
+    .expect("perform_mechanics should succeed");
+    assert!(prepared.use_ai, "GrantLeave must use AI_DECIDES when AI is active");
+    assert!(fsw_core::talk::comms::on_leave(&c, p_ai), "hard leave mechanics should already be applied");
+
+    let plan = fsw_core::talk::actions::prepare_ai_reaction(&world, &c, &prepared, Some(4000)).unwrap();
+    assert!(
+        plan.prompt.system.contains("[SIDEBAR ACTION EXECUTED BY MANAGER]"),
+        "AI action prompt must carry grounded sidebar action context: {}",
+        plan.prompt.system
+    );
+    assert!(
+        plan.prompt.system.contains("100%") && plan.prompt.system.contains("Fresh"),
+        "AI action prompt must carry fitness & freshness grounding: {}",
+        plan.prompt.system
+    );
+
+    // LLM reacts annoyed and even tries to emit an oversized morale delta & duplicate grant_leave.
+    let done = fsw_core::talk::actions::apply_ai_reaction(
+        &world,
+        &mut c,
+        &prepared,
+        Some(NpcReply {
+            reply: "Three days off now? I'm 100% sharp and want to train, boss.".into(),
+            tone: Some("annoyed".into()),
+            changes: Some(json!({ "morale": -2, "relationship": -1, "grant_leave": 7 })),
+            ..NpcReply::default()
+        }),
+    )
+    .expect("apply_ai_reaction should succeed");
+
+    let last_ai = done.conversation.conv.turns.last().expect("expected AI reaction turn");
+    assert!(last_ai.by_ai, "sidebar action reaction with AI on must carry [AI] badge");
+    assert_eq!(last_ai.tone.as_deref(), Some("annoyed"));
+    assert!(
+        last_ai.deltas.iter().any(|(k, v)| k == "Morale" && *v < 0),
+        "LLM negative morale verdict should be applied: {:?}",
+        last_ai.deltas
+    );
+    let leave_logs = done
+        .conversation
+        .conv
+        .log
+        .iter()
+        .filter(|l| l.text.starts_with("Time off until "))
+        .count();
+    assert_eq!(leave_logs, 1, "sidebar action + AI reaction must NEVER double-log Time off: {:?}", done.conversation.conv.log);
+    assert_eq!(
+        c.talk.comms.leave.get(&p_ai).copied(),
+        Some(c.date.add_days(3)),
+        "duplicate grant_leave in LLM verdict must not overwrite the 3-day leave"
+    );
+
+    // Memory for AI-led annoyed GrantLeave must be negative (annoyed), NOT pleased.
+    let mems_ai = c.talk.memory.minds.get(&Who::Player(p_ai).key()).expect("expected leave memory");
+    let leave_mem_ai = mems_ai
+        .iter()
+        .find(|m| m.k == memory::Kind::Leave && m.t.contains("time off until"))
+        .expect("expected Leave memory");
+    assert!(
+        leave_mem_ai.e < 0,
+        "annoyed AI GrantLeave must record negative memory sentiment, not pleased: {leave_mem_ai:?}"
+    );
+    assert_ne!(memory::feeling(leave_mem_ai.e), "pleased");
+
+    // 2. Hardened AI-off fallback: 100% fresh ambitious player after a row must NOT get +4/+9 morale or Engaged.
+    let conv_fb = chat::start(&world, &mut c, Kind::Player { player: p_fb }).unwrap();
+    {
+        let cv = c.talk.conversations.iter_mut().find(|x| x.id == conv_fb).unwrap();
+        cv.tension = 3;
+        cv.mood_moved = -3;
+    }
+    let mood_before = c.talk.mood(p_fb);
+    let done_fb = fsw_core::talk::actions::perform(&world, &mut c, conv_fb, fsw_core::talk::actions::Action::GrantLeave { days: 3 }).unwrap();
+    assert!(
+        c.talk.mood(p_fb) <= mood_before,
+        "fresh ambitious player sent home after a row must NOT gain morale (before={mood_before}, after={})",
+        c.talk.mood(p_fb)
+    );
+    assert!(
+        done_fb.conversation.conv.tension >= 0,
+        "fallback GrantLeave after row must never vault tension negative into Engaged: got {}",
+        done_fb.conversation.conv.tension
+    );
+    let mems_fb = c.talk.memory.minds.get(&Who::Player(p_fb).key()).expect("expected fallback leave memory");
+    let leave_mem_fb = mems_fb
+        .iter()
+        .find(|m| m.k == memory::Kind::Leave && m.t.contains("time off until"))
+        .expect("expected fallback Leave memory");
+    assert!(leave_mem_fb.e <= 0, "fresh post-row fallback leave must not record pleased memory: {leave_mem_fb:?}");
+
+    // 3. Typed LLM GrantLeave with annoyed tone must also log annoyed memory (Adam Hayton regression).
+    let conv_typed = chat::start(&world, &mut c, Kind::Player { player: p_typed }).unwrap();
+    let _ = chat::apply_led(
+        &world,
+        &mut c,
+        conv_typed,
+        "Take 7 days off.",
+        None,
+        Some(NpcReply {
+            reply: "Seven days? That's a long spell, boss — I want to be ready for Saturday.".into(),
+            tone: Some("annoyed".into()),
+            changes: Some(json!({ "grant_leave": 7 })),
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+    let mems_typed = c.talk.memory.minds.get(&Who::Player(p_typed).key()).expect("expected typed leave memory");
+    let leave_mem_typed = mems_typed
+        .iter()
+        .find(|m| m.k == memory::Kind::Leave && m.t.contains("time off until"))
+        .expect("expected typed Leave memory");
+    assert_eq!(leave_mem_typed.e, -1, "annoyed typed GrantLeave must log -1 (annoyed), not pleased: {leave_mem_typed:?}");
+    assert_eq!(memory::feeling(leave_mem_typed.e), "annoyed");
+
+    // 4. Tactical staff prompt groups squad roster by position (GK/DEF/MID/FWD) with explicit position tags.
+    let conv_staff = chat::start(&world, &mut c, Kind::Staff { staff: asst }).unwrap();
+    let staff_plan = chat::prepare_led(
+        &world,
+        &c,
+        conv_staff,
+        "Our midfield lacks bite — who in the squad can help?",
+        None,
+        1,
+        true,
+    )
+    .unwrap();
+    assert!(
+        staff_plan.prompt.system.contains("MID:") && staff_plan.prompt.system.contains("FWD:"),
+        "squad roster should be grouped into positional lines (GK/DEF/MID/FWD): {}",
+        staff_plan.prompt.system
+    );
+    assert!(
+        staff_plan.prompt.system.contains("NEVER recommend a ST/FWD for midfield"),
+        "squad roster should warn against recommending forwards for midfield: {}",
+        staff_plan.prompt.system
     );
 }
 

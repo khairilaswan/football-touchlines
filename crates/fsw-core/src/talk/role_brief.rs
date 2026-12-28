@@ -503,7 +503,7 @@ fn last_fixture_line(world: &World, career: &Career) -> Option<String> {
         .filter_map(|rp| {
             let p = world.player(rp.id())?;
             let init = p.person.first_name.chars().next().map(|c| format!("{c}. ")).unwrap_or_default();
-            Some((rp.started(), rp.rating(), format!("{init}{} {:.1}", p.person.last_name, rp.rating())))
+            Some((rp.started(), rp.rating(), format!("{init}{} ({:?} {:.1})", p.person.last_name, p.position, rp.rating())))
         })
         .collect();
     if !played.is_empty() {
@@ -1374,7 +1374,7 @@ fn build_staff_brief(
                 .squad(user_club_id)
                 .filter_map(|p| {
                     let days = career.players.get(&p.id)?.injury_days;
-                    (days > 0).then(|| format!("{} ({days}d left)", p.person.display_name()))
+                    (days > 0).then(|| format!("{} ({:?}, {days}d left)", p.person.display_name(), p.position))
                 })
                 .take(6)
                 .collect();
@@ -1391,7 +1391,7 @@ fn build_staff_brief(
                     .squad(user_club_id)
                     .filter_map(|p| {
                         let st = career.players.get(&p.id)?;
-                        (st.injury_days == 0 && st.condition < 0.78).then(|| format!("{} ({:.0}% cond)", p.person.display_name(), st.condition * 100.0))
+                        (st.injury_days == 0 && st.condition < 0.78).then(|| format!("{} ({:?}, {:.0}% cond)", p.person.display_name(), p.position, st.condition * 100.0))
                     })
                     .take(4)
                     .collect();
@@ -1440,7 +1440,7 @@ fn build_staff_brief(
                         .iter()
                         .filter_map(|p| {
                             let c = career.players.get(&p.id)?.condition;
-                            (c < 0.82).then(|| format!("{} ({:.0}%)", p.person.display_name(), c * 100.0))
+                            (c < 0.82).then(|| format!("{} ({:?}, {:.0}%)", p.person.display_name(), p.position, c * 100.0))
                         })
                         .take(4)
                         .collect();
@@ -1497,7 +1497,7 @@ fn build_staff_brief(
                     let top: Vec<String> = rated
                         .iter()
                         .take(3)
-                        .map(|(p, r, g)| format!("{} ({:.2} avg, {g}g)", p.person.display_name(), r))
+                        .map(|(p, r, g)| format!("{} ({:?}, {:.2} avg, {g}g)", p.person.display_name(), p.position, r))
                         .collect();
                     facts.push(format!("- Top performers by match data: {}.", top.join(", ")));
                 }
@@ -1576,9 +1576,9 @@ fn build_staff_brief(
             if focus.set_pieces || focus.tactics || focus.match_talk {
                 let mut squad: Vec<&Player> = world.squad(user_club_id).collect();
                 squad.sort_by_key(|p| std::cmp::Reverse(p.attributes.corners));
-                let takers: Vec<String> = squad.iter().take(3).map(|p| p.person.display_name()).collect();
+                let takers: Vec<String> = squad.iter().take(3).map(|p| format!("{} ({:?})", p.person.display_name(), p.position)).collect();
                 squad.sort_by_key(|p| std::cmp::Reverse(u16::from(p.attributes.heading) + u16::from(p.attributes.jumping)));
-                let targets: Vec<String> = squad.iter().take(3).map(|p| p.person.display_name()).collect();
+                let targets: Vec<String> = squad.iter().take(3).map(|p| format!("{} ({:?})", p.person.display_name(), p.position)).collect();
                 if !takers.is_empty() {
                     facts.push(format!("- Best dead-ball deliverers: {}.", takers.join(", ")));
                 }
@@ -1655,7 +1655,7 @@ fn build_staff_brief(
                     .squad(user_club_id)
                     .filter_map(|p| {
                         let d = career.players.get(&p.id)?.injury_days;
-                        (d > 0).then(|| format!("{} ({d}d left)", p.person.display_name()))
+                        (d > 0).then(|| format!("{} ({:?}, {d}d left)", p.person.display_name(), p.position))
                     })
                     .take(6)
                     .collect();
@@ -1679,9 +1679,9 @@ fn build_staff_brief(
                             .into_iter()
                             .filter(|x| x.value < 0)
                             .min_by_key(|x| x.value)
-                            .map(|x| format!(" ({})", x.label.to_lowercase()))
+                            .map(|x| format!(", {}", x.label.to_lowercase()))
                             .unwrap_or_default();
-                        format!("{}{reason}", p.person.display_name())
+                        format!("{} ({:?}{reason})", p.person.display_name(), p.position)
                     })
                     .collect();
                 if !unhappy.is_empty() {
