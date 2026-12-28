@@ -435,6 +435,8 @@ export function buildPitch(
   blades.anisotropy = [2, 4, 8, 16][budget.detail];
   const traffic = trafficMap(L, W);
   const material = turfMaterial(paint, { value: blades }, traffic.map, L, W, weather, surface, [0, 0, 10, 16][budget.detail]);
+  // Low has no film curve, which turns a deep green towards yellow.
+  if (budget.detail === 0 && !snow) material.color.setRGB(0.92, 1.14, 1.5);
   const turf = new T.Mesh(new T.PlaneGeometry(L + 16, W + 16), material);
   const spray = groundSpray(scene, wet, snow, budget.detail > 0 && (wet || snow || surface !== "artificial"));
   material.addEventListener("dispose", () => traffic.map.dispose());
