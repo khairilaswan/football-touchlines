@@ -5,6 +5,7 @@ import { isBallImpact, moveFrame } from "../tracking";
 import { headOf, hipsAt, Pose, type Clip, type Motion } from "./capture";
 import { isControl, stopReach, touchIntensity } from "./dribble";
 import { contactPoint } from "./ik";
+import { controlTravel } from "./kicks";
 import { ease } from "./motion";
 
 // Whole-body actions: what a player does with a header, a challenge or a
@@ -66,10 +67,12 @@ export interface Reach {
   ahead: number;
   /** How far the toes turn out. */
   open: number;
+  /** Downward angle of the boot on a running touch. */
+  pitch: number;
   share: number;
 }
 
-const newReach = (): Reach => ({ share: 0, weight: 0, x: 0, y: 0, z: 0, inside: 0, up: 0, ahead: 0, open: 0 });
+const newReach = (): Reach => ({ share: 0, weight: 0, x: 0, y: 0, z: 0, inside: 0, up: 0, ahead: 0, open: 0, pitch: 0 });
 const blank = newReach();
 /** inside, up, ahead, open */
 const SPOTS: Record<string, readonly [number, number, number, number]> = {
@@ -896,17 +899,37 @@ export class Actions {
     const last = [-Infinity, -Infinity];
     for (const m of near) {
       if (m.slot !== slot || !isControl(m) || !m.contact || m.contact[2] > 34) continue;
-      const at = moveFrame(m, f.fps) / f.fps;
+      const frame = moveFrame(m, f.fps);
+      const at = frame / f.fps;
       const left = m.left ?? this.nearer(f, slot, m, at);
       if (left === undefined) continue;
       const age = now - at;
-      // A boot that is not busy sets off for the ball early.
-      const early = clamp(at - last[Number(left)] - 0.02, 0.17, 0.3);
+      const gap = at - last[Number(left)];
       last[Number(left)] = at;
-      const w = (age < 0 ? ease(1 + age / early) : 1 - ease(age / 0.16)) * Math.max(touchIntensity(m, speed), stopReach(f, m));
+      if (age < -0.3 || age > 0.16) continue;
+      // Use the velocity at impact throughout the swing, including on a turn.
+      const travel = m.kind === "carry" && m.surface !== "sole" ? f.motionAt(slot, frame) : undefined;
+      const run = travel ? ease((travel.speed - 1.1) / 2) : 0;
+      const early = clamp(gap - 0.02, 0.17, 0.3 - 0.12 * run);
+      // At pace the foot needs to be back under the runner for the next plant.
+      const release = 0.16 - run * (0.05 + 0.025 * ease((speed - 3) / 4));
+      const w = (age < 0 ? ease(1 + age / early) : 1 - ease(age / release)) * Math.max(touchIntensity(m, speed), stopReach(f, m));
       if (w <= 0.001) continue;
       const r = this.reaches[left ? 0 : 1];
       contactPoint(f, m, ball);
+      if (run && travel) {
+        // A running boot swings through the point of impact. Holding that
+        // point in pitch space pulls the heel out of recovery a stride early
+        // and leaves the foot standing still as the ball rolls past.
+        const stroke = controlTravel(m.control, age, left ? 1 : -1);
+        const follow = age < 0 ? age : 0.032 * (1 - Math.exp(-age / 0.032));
+        const load = Math.max(0, -age / early) ** 2;
+        const along = follow + (0.65 * stroke.forward - 0.34 * load) / travel.speed;
+        const across = stroke.across / travel.speed;
+        ball.x += run * (travel.vx * along + travel.vy * across);
+        ball.z += run * (travel.vy * along - travel.vx * across);
+        ball.y += run * (0.24 * load - 0.07 * ease(age / release));
+      }
       const [inside, up, ahead, open] = SPOTS[m.surface ?? "instep"] ?? SPOTS.instep;
       // A running average, with the nearest touch counting the most.
       const share = w ** 2 / (r.share += w ** 2);
@@ -917,6 +940,7 @@ export class Actions {
       r.up += (up - r.up) * share;
       r.ahead += (ahead - r.ahead) * share;
       r.open += (open - r.open) * share;
+      r.pitch += (run * (m.surface === "instep" ? 0.22 : 0.1) - r.pitch) * share;
       r.weight = 1 - (1 - r.weight) * (1 - w);
     }
   }

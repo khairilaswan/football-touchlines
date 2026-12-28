@@ -416,14 +416,13 @@ export function buildPlayers(
           : 0;
       contain = damp(contain, closing * (1 - challenge), 8);
       pushAway = damp(pushAway, bank * start, 6);
-      // Run onto the ball over several steps. A long knock-on can put the
-      // next contact more than a metre away. Share that reach between
-      // strides instead of dropping the pelvis on each individual touch.
+      // Run onto a long knock-on over several steps. Leave space in front
+      // for the recorded stride to finish its swing before the foot lands.
       const ahead = (bm - x) * sin(yaw) + (bym - z) * cos(yaw);
       lead = damp(
         lead,
         onBall && f.possession.phase === "held" && f.bz < 0.3
-          ? 0.43 * ease((ahead - 0.33) / 0.72) * ease(speed / 4.3) - 0.1 * ease((0.29 - ahead) / 0.36)
+          ? (action ? 0.33 : 0.43) * ease((ahead - 0.33) / 0.72) * ease(speed / 4.3) - 0.1 * ease((0.29 - ahead) / 0.36)
           : 0,
         6,
       );
@@ -665,6 +664,7 @@ export function buildPlayers(
           vx: pos ? vx : sin(yaw) * speed, vz: pos ? vz : cos(yaw) * speed,
           acts: action?.acts ?? [],
           reaches: action?.reaches,
+          carry: control * drive,
           ball: action && f.bz < 0.25 && distance < 1.6 ? rolling.set(bm, f.bz + 0.119, bym) : undefined,
           ax: pos?.ax ?? 0, az: pos?.ay ?? 0,
           ready: Math.max(ready, 0.6 * contain, 0.45 * shielding),

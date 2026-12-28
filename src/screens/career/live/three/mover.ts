@@ -66,6 +66,8 @@ export interface Stride {
   acts: Act[];
   /** The ball at the left and the right boot. */
   reaches?: Reach[];
+  /** How far the runner has settled into a dribble. */
+  carry?: number;
   /** The middle of the ball, for the boots to keep out of it between touches. */
   ball?: T.Vector3;
   time: number;
@@ -208,7 +210,15 @@ export class Mover {
     // The hips face the travel and the chest keeps watching the play.
     let heading = yaw + hipTurn;
     const twist = clamp(-hipTurn, -0.95, 0.95);
-    const stoop = 0.09 * s.tired;
+    // Dribbling shortens the arm drive and opens the elbows for balance.
+    // Blend over the run so the shoulders don't jerk on each separate tap.
+    const carry = (s.carry ?? 0) * ease((speed - 1.1) / 2);
+    if (carry) {
+      const swing = 0.14 * carry * cos(2 * PI * (phase + 0.04));
+      pose.bend(ARM.left[1], -swing, 0, 0.13 * carry);
+      pose.bend(ARM.right[1], swing, 0, -0.13 * carry);
+    }
+    const stoop = 0.09 * s.tired + 0.055 * carry;
     pose.bend(TRUNK[0], 0.6 * stoop, 0.4 * twist + 0.3 * s.watch);
     pose.bend(TRUNK[1], 0.6 * stoop, 0.45 * twist + 0.55 * s.watch);
     // The people in the recordings watched the floor ahead of them. Players keep
@@ -303,14 +313,16 @@ export class Mover {
       if (reach && touch > 0) {
         // Open or close the boot and bring its own spot onto the ball.
         q.setFromAxisAngle(UP, h + side * reach.open);
-        boot.turn.slerp(q, touch);
         foot.ankle.set(-side * reach.inside, reach.up, reach.ahead).multiplyScalar(this.scale).applyQuaternion(q);
+        if (reach.pitch) q.multiply(joined.setFromAxisAngle(axis.set(1, 0, 0), reach.pitch));
+        boot.turn.slerp(q, touch);
         foot.toe.set(reach.x, reach.y, reach.z).sub(foot.ankle).sub(boot.want).multiplyScalar(touch);
         boot.want.add(foot.toe);
-        boot.ball.add(foot.toe);
+        boot.ball.copy(KNUCKLE).multiplyScalar(this.scale).applyQuaternion(boot.turn).add(boot.want);
       }
       if (s.ball && touch < 1) boot.avoid(s.ball, side, h, this.scale, 1 - touch);
-      boot.settle(pose.feet[side === 1 ? 0 : 1] > 0.5 && touch < 0.25, h, this.scale, dt, reset, still * free * Number(this.boot(-side).planted));
+      const standing = pose.feet[side === 1 ? 0 : 1] > 0.5 && touch < 0.25;
+      boot.settle(standing, h, this.scale, dt, reset, still * free * Number(this.boot(-side).planted), carry * free);
     }
     // Sink a little when a planted boot would otherwise be out of reach.
     let drop = 0;
@@ -430,7 +442,7 @@ class Boot {
   }
 
   /** `rest`: the player has come to a stop, so tidy up a boot left behind. */
-  settle(standing: boolean, heading: number, scale: number, dt: number, reset: boolean, rest = 0) {
+  settle(standing: boolean, heading: number, scale: number, dt: number, reset: boolean, rest: number, carry: number) {
     if (reset) {
       this.down = false;
       this.dx = this.dz = this.dyaw = this.lift = 0;
@@ -458,7 +470,9 @@ class Boot {
       this.yaw = heading + this.dyaw;
     } else this.down = false;
     if (!this.down) {
-      const keep = Math.exp(-dt * 13);
+      // A foot planted wide of the ball rolls off its toes before it
+      // swings back in. Release the plant as the weight comes off.
+      const keep = Math.exp(-dt * 13 * (1 - carry * this.hold));
       this.dx *= keep;
       this.dz *= keep;
       this.dyaw *= keep;
