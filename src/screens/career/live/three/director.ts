@@ -6,7 +6,7 @@ import type { Pulse } from "./atmosphere";
 import type { Party } from "./celebrations";
 import { coachPosition } from "./touchline";
 import { ARCH, FRONT } from "./tunnel";
-import { PHOTO } from "./walkout";
+import { PHOTO } from "./teamPhoto";
 import { WALKOUT_LINEUP_CUT, WALKOUT_LINEUP_END, WALKOUT_PROCESSION_CUT, WALKOUT_PROCESSION_END } from "../walkoutBeats";
 import { selectDynamicLiveAngle, type Angle, type CameraMode, type DynamicDirectorState } from "./cameras";
 

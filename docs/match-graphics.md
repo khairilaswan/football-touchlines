@@ -136,10 +136,16 @@ setting a minimum GPU or system memory requirement.
 - `walkout.ts` moves the players until kick-off, on the recorded walk that matches
   use. Behind the officials and the captain, each player has two of thirteen
   habits, picked by their own number so that they keep them all season: waving,
-  clapping, praying, jumping, stretching and so on. For the team photo the tall
-  players stand at the back with their arms round each other, and the front row
-  crouches and kneels, or bends forward, by club. The moments of the walk-out are
+  clapping, praying, jumping, stretching and so on. The moments of the walk-out are
   in `walkoutBeats.ts`, for the 3D view, the 2D view and the captions alike.
+- `teamPhoto.ts` poses the team photo after real ones. The tall players stand at
+  the back, with one arm over the shoulders of the smaller team-mate beside them
+  and that team-mate's arm low across their back. The front row squats and kneels,
+  or bends forward, by club. `limbs.ts` places hands and boots and lets knees and
+  elbows bend only as hinges, and squatting players lean forward until their elbows
+  rest on their thighs. `teamPhoto.test.ts` poses teams of all sizes on the real
+  body and fails if an arm goes through somebody, a joint bends too far or a boot
+  leaves the grass.
 - `flags.ts` waves club flags in the stands as the teams come out and after goals,
   in one draw call. The crowd stands and claps the teams in.
 - `standSurfaces.ts` lists the surface behind each colour of the stands: brick,

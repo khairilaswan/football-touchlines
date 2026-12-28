@@ -2,13 +2,15 @@ import * as T from "three";
 import { WALKOUT_PROCESSION_END } from "../walkoutBeats";
 import { Mover, type Stride } from "./mover";
 import type { Act as Leap } from "./actions";
-import { plantLeg, type Motion } from "./capture";
+import { SOLE, type Motion } from "./capture";
 import { soleHeight } from "./gait";
 import type { Identity } from "./identity";
 import { reachHand, shrug } from "./ik";
+import { armOf, turnHand } from "./limbs";
 import { ease } from "./motion";
 import { followPath } from "./procession";
 import { randomStream } from "./surfaces";
+import { breadth, embrace, frontRow, PHOTO, restArms, settle, standTall, towardsLens } from "./teamPhoto";
 import type { Exit } from "./tunnel";
 
 // The teams come out: two files behind the officials, on recorded strides,
@@ -103,23 +105,12 @@ const point = new T.Vector3(),
   local = new T.Vector3(),
   other = new T.Vector3(),
   euler = new T.Euler(),
-  q = new T.Quaternion(),
-  held = new T.Quaternion(),
-  frame = new T.Quaternion(),
-  basis = new T.Matrix4(),
-  ax = new T.Vector3(),
-  ay = new T.Vector3(),
-  az = new T.Vector3();
-
-const arms = (bones: T.Bone[], side: number) => {
-  const i = side === 1 ? 12 : 6;
-  return [bones[i], bones[i + 1], bones[i + 2], bones[side === 1 ? 19 : 18]] as const;
-};
+  q = new T.Quaternion();
 
 /** Turn an arm at the joints: `pitch` negative is forward, `out` 0 hanging and 3 overhead. */
 function swing(bones: T.Bone[], side: number, w: number, pitch: number, out: number, bend: number, cross = 0) {
   if (w <= 0) return;
-  const [shoulder, elbow, wrist] = arms(bones, side);
+  const [shoulder, elbow, wrist] = armOf(bones, side);
   shoulder.quaternion.slerp(q.setFromEuler(euler.set(pitch, 0, side * out, "ZXY")), w);
   elbow.quaternion.slerp(q.setFromEuler(euler.set(bend, 0, side * cross, "XYZ")), w);
   wrist.quaternion.slerp(q.identity(), w);
@@ -128,7 +119,7 @@ function swing(bones: T.Bone[], side: number, w: number, pitch: number, out: num
 /** Bring the wrist to a point in the world, with the elbow low and outside, or in front when the arm crosses the chest. */
 function bring(bones: T.Bone[], side: number, w: number, target: T.Vector3, across = false) {
   if (w <= 0) return;
-  const [shoulder, elbow, wrist, clavicle] = arms(bones, side);
+  const [shoulder, elbow, wrist, clavicle] = armOf(bones, side);
   // Carry the wrist there from where the walk has it. Turning each joint a
   // share of the way instead can take the long way round.
   shoulder.updateWorldMatrix(false, true);
@@ -143,25 +134,6 @@ function bring(bones: T.Bone[], side: number, w: number, target: T.Vector3, acro
   [shoulder, elbow, wrist].forEach((bone, k) => bone.quaternion.copy(before[k].slerp(bone.quaternion, ease(w * 2.5))));
 }
 
-/** Point the fingers and face the palm, both given in the frame of the chest's heading. The forearm shares the twist. */
-function hand(bones: T.Bone[], side: number, w: number, heading: number, fingers: [number, number, number], palm: [number, number, number]) {
-  if (w <= 0) return;
-  const [shoulder, elbow, wrist] = arms(bones, side);
-  ay.set(...fingers).normalize().negate();
-  ax.set(...palm).multiplyScalar(-side);
-  ax.addScaledVector(ay, -ax.dot(ay)).normalize();
-  az.crossVectors(ax, ay);
-  held.setFromRotationMatrix(basis.makeBasis(ax, ay, az)).premultiply(frame.setFromAxisAngle(up, heading));
-  shoulder.updateWorldMatrix(true, true);
-  elbow.getWorldQuaternion(q).invert().multiply(held);
-  const full = 2 * atan2(q.y, q.w),
-    twist = atan2(sin(full), cos(full));
-  // A forearm turns about a quarter each way. Past that the wrist takes over, without a jump at half a turn.
-  elbow.rotateY(0.62 * w * (abs(twist) < 1.5 ? twist : (Math.sign(twist) * 1.5 * (PI - abs(twist))) / (PI - 1.5)));
-  elbow.updateWorldMatrix(false, true);
-  elbow.getWorldQuaternion(q).invert().multiply(held);
-  wrist.quaternion.slerp(q, w);
-}
 const up = new T.Vector3(0, 1, 0);
 const onChest = (bones: T.Bone[], x: number, y: number, z: number) => point.set(x, y, z).applyMatrix4(bones[16].matrixWorld);
 
@@ -197,9 +169,9 @@ function gesture(bones: T.Bone[], habit: Habit, u: number, strong: number, stand
   const open = (side: number, to = 0.02) => (curl[side === 1 ? 1 : 0] = lerp(curl[side === 1 ? 1 : 0], to, w));
   const raise = (side: number, v: number, sway: number, lean: number) => {
     swing(bones, side, v, -0.28 - lean, 2.42 + 0.13 * sway, -0.42 + 0.14 * sway);
-    const [shoulder, , , clavicle] = arms(bones, side);
+    const [shoulder, , , clavicle] = armOf(bones, side);
     if (v > 0.05) shrug(clavicle, shoulder, side);
-    hand(bones, side, v, h, [side * (0.12 + 0.42 * sway), 1, 0.05], [0, 0.1, 1]);
+    turnHand(bones, side, v, h, [side * (0.12 + 0.42 * sway), 1, 0.05], [0, 0.1, 1]);
     open(side);
   };
   switch (habit) {
@@ -217,7 +189,7 @@ function gesture(bones: T.Bone[], habit: Habit, u: number, strong: number, stand
       for (const side of [-1, 1]) {
         // Towards the crowd, not straight ahead.
         bring(bones, side, w, onChest(bones, side * (0.036 + 0.12 * beat) + 0.07 * stand, 0.2, 0.33));
-        hand(bones, side, w, h + 0.2 * stand, [-side * (0.2 - 0.3 * beat), 0.72, 0.62], [-side, 0, 0]);
+        turnHand(bones, side, w, h + 0.2 * stand, [-side * (0.2 - 0.3 * beat), 0.72, 0.62], [-side, 0, 0]);
         open(side);
       }
       break;
@@ -227,7 +199,7 @@ function gesture(bones: T.Bone[], habit: Habit, u: number, strong: number, stand
       const beat = abs(sin(u * 7.6)) ** 0.8;
       for (const side of [-1, 1]) {
         swing(bones, side, w, -2.62, -0.33, -0.16, 0.42 * beat - 1.17);
-        const [shoulder, , , clavicle] = arms(bones, side);
+        const [shoulder, , , clavicle] = armOf(bones, side);
         shrug(clavicle, shoulder, side);
         open(side);
       }
@@ -240,14 +212,14 @@ function gesture(bones: T.Bone[], habit: Habit, u: number, strong: number, stand
         const down = w * (1 - lift);
         if (lift < 1) {
           bring(bones, side, w, onChest(bones, side * 0.034, 0.15, 0.24));
-          hand(bones, side, w, h, [-side * 0.05, 1, 0.2], [-side, 0, 0]);
+          turnHand(bones, side, w, h, [-side * 0.05, 1, 0.2], [-side, 0, 0]);
         }
         const high = w * lift;
         if (high > 0) {
           swing(bones, side, high, -0.62, 2.35, -0.32);
-          const [shoulder, , , clavicle] = arms(bones, side);
+          const [shoulder, , , clavicle] = armOf(bones, side);
           if (!down) shrug(clavicle, shoulder, side);
-          hand(bones, side, high, h, [side * 0.1, 1, 0.25], [-side * 0.5, 0.4, 0.6]);
+          turnHand(bones, side, high, h, [side * 0.1, 1, 0.25], [-side * 0.5, 0.4, 0.6]);
         }
         open(side);
       }
@@ -258,7 +230,7 @@ function gesture(bones: T.Bone[], habit: Habit, u: number, strong: number, stand
       for (const side of [-1, 1]) {
         const close = ease((u - 1.7) / 0.35);
         bring(bones, side, w, onChest(bones, side * lerp(0.115, 0.06, close), lerp(0.2, 0.3, close), lerp(0.3, 0.21, close)));
-        hand(bones, side, w, h, [-side * 0.12, 0.86, lerp(0.42, 0.02, close)], [0, 0.42, -1]);
+        turnHand(bones, side, w, h, [-side * 0.12, 0.86, lerp(0.42, 0.02, close)], [0, 0.42, -1]);
         open(side, 0.08);
       }
       break;
@@ -268,12 +240,12 @@ function gesture(bones: T.Bone[], habit: Habit, u: number, strong: number, stand
         a = swap ? weak : strong,
         v = span(swap ? u - last / 2 : u, last / 2, 0.34, 0.34);
       bring(bones, a, v, onChest(bones, -a * 0.38, 0.27, 0.25), true);
-      const [, elbow] = arms(bones, a);
+      const [, elbow] = armOf(bones, a);
       elbow.updateWorldMatrix(true, false);
       point.setFromMatrixPosition(elbow.matrixWorld);
       local.set(a * 0.05, -0.02, 0.085).applyAxisAngle(up, h);
       bring(bones, -a, v, point.add(local), false);
-      hand(bones, -a, v, h, [a * 0.9, 0.34, -0.1], [0, 0, -1]);
+      turnHand(bones, -a, v, h, [a * 0.9, 0.34, -0.1], [0, 0, -1]);
       open(a, 0.3);
       open(-a, 0.35);
       break;
@@ -283,7 +255,7 @@ function gesture(bones: T.Bone[], habit: Habit, u: number, strong: number, stand
       const v = span(u, last, 0.2, 0.25);
       for (const side of [-1, 1]) {
         swing(bones, side, v, turn, 0.04 + 0.22 * cos(turn), -0.16);
-        const [shoulder, , , clavicle] = arms(bones, side);
+        const [shoulder, , , clavicle] = armOf(bones, side);
         shrug(clavicle, shoulder, side);
         open(side, 0.12);
       }
@@ -292,14 +264,14 @@ function gesture(bones: T.Bone[], habit: Habit, u: number, strong: number, stand
     case "twist":
       for (const side of [-1, 1]) {
         bring(bones, side, w, onChest(bones, side * 0.06, 0.2, 0.27));
-        hand(bones, side, w, h + bones[16].rotation.y, [-side, 0.15, 0.1], [0, -0.7, -0.7]);
+        turnHand(bones, side, w, h + bones[16].rotation.y, [-side, 0.15, 0.1], [0, -0.7, -0.7]);
         open(side, 0.5);
       }
       break;
     case "badge": {
       const beat = max(0, sin(u * 8.5)) * (1 - ease((u - 1.3) / 0.3));
       bring(bones, strong, w, onChest(bones, 0.08 + strong * 0.075, 0.125, 0.2 + 0.11 * beat), strong < 0);
-      hand(bones, strong, w, h, [-strong * 0.85, 0.5, 0.12], [0, 0, -1]);
+      turnHand(bones, strong, w, h, [-strong * 0.85, 0.5, 0.12], [0, 0, -1]);
       open(strong, 0.12);
       break;
     }
@@ -328,7 +300,8 @@ function prance(bones: T.Bone[], phase: number, w: number, heels: boolean) {
     bones[i + 1].quaternion.multiply(q.setFromAxisAngle(right, (heels ? 1.15 : 1.02) * lift));
   }
 }
-const right = new T.Vector3(1, 0, 0);
+const right = new T.Vector3(1, 0, 0),
+  ahead = new T.Vector3(0, 0, 1);
 
 // -------------------------------------------------------------- the two scenes
 
@@ -461,6 +434,8 @@ export function beforeKickOff(squad: Squad, motion: Motion | undefined, L: numbe
         mover.wearBody(bones, 1);
         for (const e of [-1, 1]) mover.wearLeg(bones, e, 1);
         for (const e of [-1, 1]) mover.wearArm(bones, e, 1);
+        // The recorded stride keeps the ankles a little high for these boots.
+        bones[0].position.y -= (SOLE - soleHeight(0)) * p.scale;
       } else {
         followPath(mesh, p, x, z, yaw, s, speed, false);
         bones[2].rotation.x -= nod;
@@ -482,34 +457,39 @@ export function beforeKickOff(squad: Squad, motion: Motion | undefined, L: numbe
   function photo(t: number, dt: number, reset: boolean) {
     for (let i = 22; i < models.length; i++) models[i].visible = false;
     for (const team of [0, 1]) {
-      const { back, front } = rows[team],
-        middle = L / 2 + (team ? 1 : -1) * PHOTO.apart;
-      const lean = clubs[team] % 3 === 0;
-      const at = (list: number[], k: number, pitch: number) => middle + (k - (list.length - 1) / 2) * pitch;
-      const bodies = back.map((n, k) => {
-        const i = team * 11 + n;
-        const x = at(back, k, 0.47);
-        standing(i, x, W - PHOTO.back + 0.1 * (k % 2), t, dt, reset, middle);
-        return i;
+      const middle = L / 2 + (team ? 1 : -1) * PHOTO.apart,
+        z = W - PHOTO.back;
+      const row = (list: number[]) => list.map((n) => team * 11 + n).filter((i) => (models[i].visible = !!profiles[i]));
+      const back = row(rows[team].back),
+        front = row(rows[team].front);
+      // The taller they are, the further back: their arms go behind the others.
+      const mean = back.reduce((sum, i) => sum + profiles[i].height, 0) / max(1, back.length);
+      const places = back.map(() => 0);
+      for (let k = 1; k < back.length; k++) places[k] = places[k - 1] + (breadth(profiles[back[k - 1]]) + breadth(profiles[back[k]])) / 2;
+      back.forEach((i, k) => {
+        const deep = clamp(0.4 * (profiles[i].height - mean), -0.04, 0.04);
+        standing(i, middle + places[k] - places[back.length - 1] / 2, z - deep, t, dt, reset, middle);
+        // The two at the ends let the other arm hang, clear of the shorts.
+        for (const side of [-1, 1]) if (back[k + side] === undefined) armOf(models[i].skeleton.bones, side)[0].quaternion.premultiply(q.setFromAxisAngle(ahead, side * 0.13));
       });
-      bodies.forEach((i, k) => {
-        if (!profiles[i]) return;
+      back.forEach((i, k) => {
         const curl: [number, number] = [0.24, 0.24];
         for (const side of [-1, 1]) {
-          const mate = bodies[k + side];
-          if (mate === undefined || !profiles[mate]) continue;
-          const over = (k + Number(side < 0)) % 2 === 0;
-          embrace(models[i].skeleton.bones, models[mate].skeleton.bones, side, over);
-          curl[side === 1 ? 1 : 0] = over ? 0.7 : 0.3;
+          const mate = back[k + side];
+          if (mate === undefined) continue;
+          // The taller of two lays an arm over the shoulders, the other one low across the back.
+          const over = (profiles[i].height - profiles[mate].height || k - (k + side)) > 0;
+          embrace(models[i].skeleton.bones, models[mate].skeleton.bones, profiles[mate], side, over ? "over" : "under");
+          curl[side === 1 ? 1 : 0] = 0.2;
         }
         show(i, curl);
       });
-      const low = front.map((n, k) => {
-        const i = team * 11 + n;
-        crouching(i, at(front, k, lean ? 0.64 : 0.67), W - PHOTO.back + (lean ? 0.82 : 0.74), t, k, lean, middle);
-        return i;
+      const seats = frontRow(front.length, clubs[team]);
+      const spots = front.map((i, k) => {
+        settle(models[i].skeleton.bones, profiles[i], seats[k], middle + seats[k].x, z + 0.8, towardsLens(seats[k].x), t);
+        return { bones: models[i].skeleton.bones, build: profiles[i] };
       });
-      low.forEach((i, k) => profiles[i] && restHands(i, k, lean, low));
+      front.forEach((i, k) => show(i, restArms(spots[k].bones, profiles[i], seats[k], { [-1]: spots[k - 1], 1: spots[k + 1] })));
     }
   }
 
@@ -532,95 +512,7 @@ export function beforeKickOff(squad: Squad, motion: Motion | undefined, L: numbe
     for (const j of [1, 16, 17, 2]) bones[j].quaternion.slerp(q.identity(), 0.72);
     bones[17].rotation.y += 0.4 * gaze;
     bones[2].rotation.y += 0.5 * gaze;
-    bones[0].updateMatrixWorld(true);
-  }
-
-  /** An arm behind a team-mate, with the hand round the far shoulder or low on the back. */
-  function embrace(bones: T.Bone[], mate: T.Bone[], side: number, over: boolean) {
-    if (over) point.set(side * 0.05, 0.275, -0.12);
-    else point.set(-side * 0.04, 0.06, -0.15);
-    point.applyMatrix4(mate[16].matrixWorld);
-    // The hand stays in line with the forearm.
-    bring(bones, side, 1, point);
-  }
-
-  /** Down in the front row: on the haunches, on one knee, or bent forward with the hands on the knees. */
-  function crouching(i: number, x: number, z: number, t: number, k: number, lean: boolean, middle: number) {
-    const mesh = models[i],
-      p = profiles[i];
-    mesh.visible = !!p;
-    if (!p) return;
-    const bones = mesh.skeleton.bones,
-      [root, spine, head] = bones,
-      S = p.scale;
-    const random = randomStream(p.seed ^ 0x71),
-      vary = random(),
-      lead = random() < 0.5 ? -1 : 1,
-      kneel = !lean && k % 2 === 1;
-    for (const bone of bones) if (bone !== bones[15]) bone.rotation.set(0, 0, 0);
-    const breath = 0.006 * sin(t * 1.7 + p.offset * 6);
-    const yaw = 0.12 * (vary - 0.5) + clamp((middle - x) * 0.06, -0.12, 0.12);
-    const hips = lean ? 0.9 * p.leg : kneel ? 0.5 * p.leg : 0.4 + 0.05 * vary;
-    root.position.set(x, (hips + breath) * S, z - (lean ? 0.2 : kneel ? 0.04 : 0.13) * S);
-    root.rotation.set(lean ? 0.52 : 0.16, yaw, 0, "YXZ");
-    const bow = lean ? 0.36 : 0.32 + 0.12 * vary;
-    spine.rotation.set(0.6 * bow, 0, 0);
-    bones[16].rotation.set(0.4 * bow + breath, 0, 0);
-    const total = root.rotation.x + bow,
-      face = atan2(middle - x, PHOTO.back + 1.2) - yaw;
-    bones[17].rotation.set(-0.45 * total, 0.4 * face, 0);
-    head.rotation.set(-0.42 * total, 0.6 * face, 0.05 * (random() - 0.5));
-    for (const side of [-1, 1]) {
-      const [hip, shin, ankle] = bones.slice(side === 1 ? 9 : 3);
-      const down = kneel && side === lead;
-      // Where the boot stands, seen from the spot under the player.
-      const heel = lean ? 0 : down ? 1.0 : kneel ? 0 : 0.34 + 0.16 * vary;
-      const wide = lean ? 0.17 : down ? 0.12 : 0.17,
-        ahead = lean ? 0.02 : down ? -0.42 : kneel ? 0.27 : 0.03 + side * lead * 0.05;
-      const open = side * (lean ? 0.12 : down ? 0.05 : 0.3);
-      hip.rotation.set(down ? -0.35 : lean ? -0.6 : -1.45, 0, side * (down ? 0.08 : lean ? 0.05 : 0.42), "ZXY");
-      shin.rotation.x = down ? 1.9 : lean ? 0.35 : 2.1;
-      point.set(side * wide, soleHeight(heel), ahead).multiplyScalar(S).applyAxisAngle(up, yaw);
-      point.x += x;
-      point.z += z;
-      q.setFromEuler(euler.set(heel, yaw + open, 0, "YXZ"));
-      plantLeg(root, hip, shin, ankle, point, held.copy(q));
-      bones[side === 1 ? 21 : 20].rotation.x = -0.6 * heel;
-    }
-    root.updateMatrixWorld(true);
-  }
-
-  function restHands(i: number, k: number, lean: boolean, row: number[]) {
-    const bones = models[i].skeleton.bones,
-      p = profiles[i];
-    const heading = bones[0].rotation.y,
-      style = lean ? 0 : (p.seed + k) % 3;
-    const curl: [number, number] = [0.3, 0.3];
-    for (const side of [-1, 1]) {
-      const shin = bones[side === 1 ? 10 : 4];
-      const mate = row[k + side],
-        round = style === 2 && mate !== undefined && profiles[mate] && side === (p.seed & 8 ? 1 : -1);
-      if (round) {
-        // A hand on the team-mate's near shoulder.
-        point.set(-side * 0.11, 0.37, -0.03).applyMatrix4(models[mate].skeleton.bones[16].matrixWorld);
-        bring(bones, side, 1, point);
-        continue;
-      }
-      const knee = local.setFromMatrixPosition(shin.matrixWorld);
-      // Hands cupped over the knees, or forearms on them with the hands together.
-      const together = !lean && style === 0;
-      if (together) {
-        point.set(-side * 0, 0, 0.13).applyAxisAngle(up, heading).add(knee);
-        point.lerp(other.setFromMatrixPosition(bones[side === 1 ? 4 : 10].matrixWorld), 0.42);
-        point.y = max(knee.y + 0.02, point.y + 0.03);
-        point.z += 0.07;
-      } else point.copy(knee).add(other.set(-side * 0.02, lean ? 0.13 : 0.09, lean ? 0.05 : 0.01).applyAxisAngle(up, heading));
-      bring(bones, side, 1, point);
-      if (together) hand(bones, side, 1, heading, [-side * 0.75, -0.35, 0.5], [-side * 0.2, -0.2, -0.9]);
-      else hand(bones, side, 1, heading, lean ? [-side * 0.3, -0.85, 0.35] : [-side * 0.25, -0.5, 0.8], [0, lean ? -0.3 : -0.9, lean ? -1 : -0.4]);
-      curl[side === 1 ? 1 : 0] = together ? 0.45 : 0.22;
-    }
-    show(i, curl);
+    standTall(bones, p);
   }
 
   /** Draw the scene at `t` seconds into the walk-out. */
@@ -634,9 +526,6 @@ export function beforeKickOff(squad: Squad, motion: Motion | undefined, L: numbe
     else photo(t - WALKOUT_PROCESSION_END, reset ? 0 : dt, reset);
   };
 }
-
-/** Where the two teams pose: metres either side of halfway, and in from the touchline to the back row. */
-export const PHOTO = { apart: 4.85, back: 6 };
 
 function yawOf(bone: T.Bone) {
   const e = bone.matrixWorld.elements;

@@ -140,6 +140,17 @@ test("the front row is down low with the hands on the knees, and arms go round s
   }
 });
 
+test("the photo also works on the plain body, without the recordings", () => {
+  const team = squad(false);
+  const draw = beforeKickOff(team, undefined, L, W, [2, 3], exit);
+  for (let t = WALKOUT_PROCESSION_END; t < WALKOUT_PROCESSION_END + 1; t += 0.1) draw("photo", t, slots, [3, 14]);
+  team.models.slice(0, 22).forEach((mesh, i) => {
+    mesh.skeleton.bones[0].updateMatrixWorld(true);
+    assert.ok(mesh.skeleton.bones.every((b) => Number.isFinite(b.quaternion.x + b.quaternion.w + b.position.y)), `slot ${i}`);
+    for (const b of [5, 11]) assert.ok(at(mesh, b).y > 0.04 && at(mesh, b).y < 0.25, `slot ${i}: a boot at ${at(mesh, b).y}`);
+  });
+});
+
 test("the walk-out lasts long enough to see most of both teams, and can be skipped to any moment", () => {
   assert.ok(WALKOUT_PROCESSION_END * PACE > 11);
   assert.ok(WALKOUT_TOTAL_DURATION < 18);
