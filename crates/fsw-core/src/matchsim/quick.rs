@@ -536,8 +536,11 @@ fn assist_weight(slot: &Slot, p: &MatchPlayer) -> f64 {
 
 struct Side<'a> {
     sheet: &'a TeamSheet,
-    /// (slot index or bench index + 100, player, minutes on, minutes off)
     lines: Vec<PlayerMatchStats>,
+    /// Minute each player in `lines` entered the pitch (`Some(0)` for starters, `None` for unused bench).
+    sub_on: Vec<Option<u16>>,
+    /// Minute each player in `lines` left the pitch (subbed off, sent off, or forced off injured).
+    sub_off: Vec<Option<u16>>,
     on_pitch: Vec<(usize, &'a MatchPlayer)>,
 }
 
@@ -585,26 +588,32 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
         [xg_h.clamp(0.15, 4.5), xg_a.clamp(0.15, 4.5)]
     };
 
-    let mut sides: [Side; 2] = [home, away].map(|sheet| Side {
-        sheet,
-        lines: sheet
-            .starters
-            .iter()
-            .chain(&sheet.bench)
-            .map(|p| PlayerMatchStats {
-                id: p.id,
-                team: 0,
-                minutes: 0,
-                rating: 6.65,
-                goals: 0,
-                assists: 0,
-                yellow: 0,
-                red: false,
-                injury_days: None,
-                condition_after: p.condition,
-            })
-            .collect(),
-        on_pitch: sheet.starters.iter().enumerate().collect(),
+    let mut sides: [Side; 2] = [home, away].map(|sheet| {
+        let n_starters = sheet.starters.len();
+        let n_total = n_starters + sheet.bench.len();
+        Side {
+            sheet,
+            lines: sheet
+                .starters
+                .iter()
+                .chain(&sheet.bench)
+                .map(|p| PlayerMatchStats {
+                    id: p.id,
+                    team: 0,
+                    minutes: 0,
+                    rating: 6.65,
+                    goals: 0,
+                    assists: 0,
+                    yellow: 0,
+                    red: false,
+                    injury_days: None,
+                    condition_after: p.condition,
+                })
+                .collect(),
+            sub_on: (0..n_total).map(|i| (i < n_starters).then_some(0)).collect(),
+            sub_off: vec![None; n_total],
+            on_pitch: sheet.starters.iter().enumerate().collect(),
+        }
     });
     for (t, side) in sides.iter_mut().enumerate() {
         for l in &mut side.lines {
@@ -778,7 +787,7 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
                         let l = line(side, id);
                         l.red = true;
                         l.rating -= 1.5;
-                        l.minutes = inc.minute;
+                        mark_off(side, id, inc.minute);
                         stats[t].red += 1;
                         side.on_pitch.remove(k);
                         sent_off[t] += 1;
@@ -806,8 +815,7 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
                             continue;
                         }
                         let condition = |id: Id| side.lines.iter().find(|l| l.id == id).map_or(1.0, |l| l.condition_after);
-                        let used: Vec<Id> =
-                            side.lines.iter().filter(|l| l.minutes > 0 || side.on_pitch.iter().any(|(_, p)| p.id == l.id)).map(|l| l.id).collect();
+                        let used: Vec<Id> = side.lines.iter().enumerate().filter(|&(i, _)| side.sub_on[i].is_some()).map(|(_, l)| l.id).collect();
                         let mut tired: Vec<usize> = (0..side.on_pitch.len()).filter(|&k| slot_of(side.sheet, side.on_pitch[k].0).position != GK).collect();
                         tired.sort_by(|&a, &b| condition(side.on_pitch[a].1.id).total_cmp(&condition(side.on_pitch[b].1.id)).then(a.cmp(&b)));
                         let worth = |k: usize| {
@@ -835,13 +843,13 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
                     }
                     if subs_used[t] >= super::engine::MAX_SUBS() {
                         if injured {
-                            line(side, off.id).minutes = inc.minute;
+                            mark_off(side, off.id, inc.minute);
                             side.on_pitch.remove(k);
                         }
                         continue;
                     }
                     let pos = slot_of(side.sheet, si).position;
-                    let used: Vec<Id> = side.lines.iter().filter(|l| l.minutes > 0 || side.on_pitch.iter().any(|(_, p)| p.id == l.id)).map(|l| l.id).collect();
+                    let used: Vec<Id> = side.lines.iter().enumerate().filter(|&(i, _)| side.sub_on[i].is_some()).map(|(_, l)| l.id).collect();
                     let pick = side
                         .sheet
                         .bench
@@ -850,7 +858,7 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
                         .max_by(|a, b| anchored_ability(a, pos).total_cmp(&anchored_ability(b, pos)));
                     let Some(on) = pick else {
                         if injured {
-                            line(side, off.id).minutes = inc.minute;
+                            mark_off(side, off.id, inc.minute);
                             side.on_pitch.remove(k);
                         }
                         continue;
@@ -859,9 +867,8 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
                     if !injured {
                         tired_sub_at[t] = Some(inc.minute);
                     }
-                    line(side, off.id).minutes = inc.minute.max(1);
-                    // Bench players have minutes set at full time from this marker.
-                    line(side, on.id).minutes = 1000 + inc.minute;
+                    mark_off(side, off.id, inc.minute.max(1));
+                    mark_on(side, on.id, inc.minute);
                     let fresh = side.lines.iter().position(|l| l.id == on.id).expect("bench player has a line");
                     rate[t][fresh] = drain_rate(on, pos, side.sheet, heat, luck(&mut rng));
                     side.on_pitch[k] = (si, on);
@@ -893,18 +900,47 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
             run_minutes(side, &rate[t], 30.0);
         }
         for t in 0..2 {
-            for _ in 0..poisson(&mut rng, rates[t] / 3.2) {
+            let et_lambda = rates[t] / 3.2;
+            xg[t] += et_lambda;
+            for _ in 0..poisson(&mut rng, et_lambda) {
                 let side = &mut sides[t];
                 let weights: Vec<f64> = side.on_pitch.iter().map(|&(si, p)| scorer_weight(&slot_of(side.sheet, si), p)).collect();
                 if weights.iter().sum::<f64>() <= 0.0 {
                     continue;
                 }
                 let scorer = side.on_pitch[rng.weighted_index(&weights)].1.id;
+                let assist = if rng.chance(0.72) {
+                    let aw: Vec<f64> = side
+                        .on_pitch
+                        .iter()
+                        .map(|&(si, p)| {
+                            if p.id == scorer {
+                                0.0
+                            } else {
+                                let b = behaviour(side.sheet, si);
+                                assist_weight(&slot_of(side.sheet, si), p) * f64::from(b.target.max(b.cross))
+                            }
+                        })
+                        .collect();
+                    if aw.iter().sum::<f64>() > 0.0 {
+                        Some(side.on_pitch[rng.weighted_index(&aw)].1.id)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 goals[t] += 1;
                 line(side, scorer).goals += 1;
                 line(side, scorer).rating += 1.0;
+                if let Some(a) = assist {
+                    line(side, a).assists += 1;
+                    line(side, a).rating += 0.6;
+                }
                 let minute = rng.range_i64(91, 120) as u16;
-                push(&mut events, minute, t, EventKind::Goal { scorer, assist: None, penalty: false, own_goal: false });
+                let xgv = 0.1 + rng.f64() as f32 * 0.4;
+                push(&mut events, minute, t, EventKind::Shot { player: scorer, on_target: true, xg: xgv });
+                push(&mut events, minute, t, EventKind::Goal { scorer, assist, penalty: false, own_goal: false });
             }
         }
         if cond.tie_level(goals[0], goals[1]) {
@@ -933,10 +969,11 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
 
     // Team stats from expected goals and strength.
     let mid_share = 0.5 + ((kickoff[0].midfield - kickoff[1].midfield) * 0.012).clamp(-0.15, 0.15) + (if cond.home_advantage { 0.02 } else { 0.0 });
+    let home_poss = (mid_share * 100.0).round() as f32;
     for t in 0..2 {
         let share = if t == 0 { mid_share } else { 1.0 - mid_share };
         let s = &mut stats[t];
-        s.possession = (share * 100.0).round() as f32;
+        s.possession = if t == 0 { home_poss } else { 100.0 - home_poss };
         s.xg = ((xg[t] * (0.8 + 0.4 * rng.f64())) * 100.0).round() as f32 / 100.0;
         s.shots = (xg[t] * 8.5 + rng.normal(0.0, 2.0)).max(f64::from(goals[t])).round() as u16;
         s.on_target = ((f64::from(s.shots) * 0.36).round() as u16).max(u16::from(goals[t])).min(s.shots);
@@ -958,20 +995,11 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
         };
         let starters: Vec<(Id, Position)> = side.sheet.starters.iter().zip(&side.sheet.slots).map(|(p, s)| (p.id, s.position)).collect();
         let all: Vec<&MatchPlayer> = side.sheet.starters.iter().chain(&side.sheet.bench).collect();
-        for l in side.lines.iter_mut() {
+        for (idx, l) in side.lines.iter_mut().enumerate() {
             let starter = starters.iter().find(|(id, _)| *id == l.id);
-            let minutes = if starter.is_some() {
-                if l.minutes > 0 && l.minutes < 1000 {
-                    l.minutes
-                } else {
-                    end_minute
-                }
-            } else if l.minutes >= 1000 {
-                let on = l.minutes - 1000;
-                // A substitute who was later sent off keeps the shorter span.
-                end_minute.saturating_sub(on).max(1)
-            } else {
-                0
+            let minutes = match side.sub_on[idx] {
+                Some(on) => side.sub_off[idx].unwrap_or(end_minute).saturating_sub(on).max(1),
+                None => 0,
             };
             l.minutes = minutes;
             if minutes == 0 {
@@ -1062,6 +1090,18 @@ fn slot_of(sheet: &TeamSheet, index: usize) -> Slot {
 
 fn line<'a>(side: &'a mut Side, id: Id) -> &'a mut PlayerMatchStats {
     side.lines.iter_mut().find(|l| l.id == id).expect("player in match")
+}
+
+fn mark_on(side: &mut Side, id: Id, minute: u16) {
+    if let Some(i) = side.lines.iter().position(|l| l.id == id) {
+        side.sub_on[i] = Some(minute);
+    }
+}
+
+fn mark_off(side: &mut Side, id: Id, minute: u16) {
+    if let Some(i) = side.lines.iter().position(|l| l.id == id) {
+        side.sub_off[i] = Some(minute);
+    }
 }
 
 #[cfg(test)]
@@ -1186,6 +1226,88 @@ mod tests {
             s.set_pieces.corner_left = Some(0);
         });
         check("marking jobs", &|s| s.set_pieces.assignments = vec![MarkJob { slot: 2, player: 209 }]);
+    }
+
+    fn sheet_with_bench(id: Id) -> TeamSheet {
+        let mut s = sheet(id);
+        s.bench = s
+            .starters
+            .iter()
+            .take(7)
+            .enumerate()
+            .map(|(i, p)| {
+                let mut b = p.clone();
+                b.id = id * 100 + 50 + i as Id;
+                b.name = format!("B{i}");
+                b.number = 12 + i as u8;
+                b
+            })
+            .collect();
+        s
+    }
+
+    #[test]
+    fn departed_subs_remain_in_outcome_and_possession_sums_to_100() {
+        let (home, away) = (sheet_with_bench(1), sheet_with_bench(2));
+        let mut saw_departed_sub = false;
+        let mut saw_et_goal = false;
+        for seed in 1u64..=400 {
+            let cond = MatchConditions {
+                pitch_length: 105.0,
+                pitch_width: 68.0,
+                weather: Weather::Clear,
+                home_advantage: true,
+                referee_strictness: 95,
+                referee: Default::default(),
+                pitch: 20,
+                temperature: 14,
+                knockout: seed % 4 == 0,
+                seed: seed * 7919 + 1,
+                aggregate: [0, 0],
+            };
+            let o = simulate(&home, &away, &cond);
+            assert_eq!(o.stats[0].possession + o.stats[1].possession, 100.0, "seed {seed} possession mismatch");
+            let mut subbed_on: Vec<Id> = Vec::new();
+            let mut departed: Vec<Id> = Vec::new();
+            for e in &o.events {
+                match e.kind {
+                    EventKind::Substitution { off, on } => {
+                        subbed_on.push(on);
+                        if subbed_on.contains(&off) {
+                            departed.push(off);
+                        }
+                    }
+                    EventKind::Red { player } => {
+                        if subbed_on.contains(&player) {
+                            departed.push(player);
+                        }
+                    }
+                    EventKind::Injury { player } => {
+                        if subbed_on.contains(&player) {
+                            departed.push(player);
+                        }
+                    }
+                    EventKind::Goal { scorer, .. } if e.minute > 90 => {
+                        saw_et_goal = true;
+                        assert!(
+                            o.events.iter().any(|se| se.minute == e.minute && matches!(se.kind, EventKind::Shot { player, on_target: true, .. } if player == scorer)),
+                            "seed {seed} ET goal at {} missing Shot event",
+                            e.minute
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            for id in &subbed_on {
+                let l = o.players.iter().find(|p| p.id == *id);
+                assert!(l.is_some_and(|p| p.minutes > 0), "seed {seed} sub {id} missing from outcome.players");
+            }
+            if !departed.is_empty() {
+                saw_departed_sub = true;
+            }
+        }
+        assert!(saw_departed_sub, "expected at least one sub to depart across 400 seeds");
+        assert!(saw_et_goal, "expected at least one ET goal across 400 seeds");
     }
 }
 
