@@ -175,8 +175,9 @@ export function wear(pose: Pose, bones: T.Bone[], joints: readonly number[], wei
 
 const THIGH = 0.435,
   SHIN = 0.435,
-  HIP = [0.1114, -0.018] as const,
-  TOE = [-0.0726, 0.1311] as const;
+  HIP = [0.1114, -0.018] as const;
+/** The joint of the toes, from the ankle: up and ahead. */
+export const TOE = [-0.0726, 0.1311] as const;
 const joint = new T.Vector3(),
   limb = new T.Quaternion();
 export interface Foot {
@@ -198,8 +199,10 @@ export function hipsAt(clip: Clip, seconds: number, out: T.Vector3) {
   return out.set(at(0), 0, at(2));
 }
 
+/** How deep the studs press into the turf. */
+export const PRESS = 0.012;
 /** The ankle's height above the grass in a flat boot. */
-export const SOLE = 0.108;
+export const SOLE = 0.079 - PRESS;
 /** How high the hips ride on legs `leg` times the model's. */
 export const hipHeight = (height: number, leg: number) => (height - SOLE) * leg + SOLE;
 

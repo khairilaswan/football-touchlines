@@ -2,8 +2,7 @@ import * as T from "three";
 import { WALKOUT_PROCESSION_END } from "../walkoutBeats";
 import { Mover, type Stride } from "./mover";
 import type { Act as Leap } from "./actions";
-import { SOLE, type Motion } from "./capture";
-import { soleHeight } from "./gait";
+import type { Motion } from "./capture";
 import type { Identity } from "./identity";
 import { reachHand, shrug } from "./ik";
 import { armOf, turnHand } from "./limbs";
@@ -434,8 +433,6 @@ export function beforeKickOff(squad: Squad, motion: Motion | undefined, L: numbe
         mover.wearBody(bones, 1);
         for (const e of [-1, 1]) mover.wearLeg(bones, e, 1);
         for (const e of [-1, 1]) mover.wearArm(bones, e, 1);
-        // The recorded stride keeps the ankles a little high for these boots.
-        bones[0].position.y -= (SOLE - soleHeight(0)) * p.scale;
       } else {
         followPath(mesh, p, x, z, yaw, s, speed, false);
         bones[2].rotation.x -= nod;

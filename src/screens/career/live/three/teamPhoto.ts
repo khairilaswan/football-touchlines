@@ -1,4 +1,5 @@
 import * as T from "three";
+import { PRESS } from "./capture";
 import { soleHeight } from "./gait";
 import type { Identity } from "./identity";
 import { armOf, bendLimb, legOf, turnHand } from "./limbs";
@@ -91,7 +92,7 @@ function stand(p: Identity, x: number, z: number, yaw: number) {
 /** Plant a boot, with the heel up by `heel` radians and the toes out by `open`, and point the knee along the pole. */
 function foot(bones: T.Bone[], side: number, x: number, z: number, heel: number, open: number, towards: Three) {
   const [hip, shin, ankle] = legOf(bones, side);
-  bendLimb(hip, shin, ankle, spot(side * x, soleHeight(heel), z), way(side * towards[0], towards[1], towards[2]), 1);
+  bendLimb(hip, shin, ankle, spot(side * x, soleHeight(heel) - PRESS, z), way(side * towards[0], towards[1], towards[2]), 1);
   held.setFromEuler(euler.set(heel, heading + side * open, 0, "YXZ"));
   ankle.quaternion.copy(shin.getWorldQuaternion(q).invert().multiply(held));
   // The toes stay flat on the grass under a raised heel.
@@ -155,7 +156,7 @@ export function standTall(bones: T.Bone[], p: Identity) {
   const [root] = bones,
     S = p.scale,
     leg = 0.87 * p.leg * S,
-    sole = soleHeight(0) * S;
+    sole = (soleHeight(0) - PRESS) * S;
   root.updateMatrixWorld(true);
   const boots = [-1, 1].map((side) => {
     const [hip, , ankle] = legOf(bones, side),

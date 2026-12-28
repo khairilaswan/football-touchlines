@@ -3,19 +3,6 @@
 from keys import *
 
 
-def settle_down(t, a=None, b=None):
-    """Bodies on the grass rest on it, neither above nor below."""
-    l = lows(t).min(1)
-    w = np.ones(len(t))
-    if a is not None:
-        u = np.arange(len(t)) / t.fps
-        w = np.clip((u - a) / 0.12, 0, 1)
-    t.pos[:, 1] -= gaussian_filter1d(l, 2) * w
-    l = lows(t).min(1)
-    t.pos[:, 1] += np.maximum(0, -l)
-    return t
-
-
 def guard():
     """On the toes, knees bent, hands out at hip height."""
     return body(
@@ -143,8 +130,6 @@ def dive(h):
     b = pace(b, 1.2)
     b = settle_down(b)
     t = join(a.cut(0, e), b, 0.02)
-    l = lows(t).min(1)
-    i = int(down * 60)
     t = settle_down(t, down)
     l = lows(t).min(1)
     t.pos[:, 1] += np.maximum(0, -l)

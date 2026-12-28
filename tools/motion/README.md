@@ -46,6 +46,12 @@ known player, and no data from another game, is in it.
   Each names its contact: when it happens, and where the ball is.
 - `make.py` packs them.
 
+Everybody rests on the grass. `SKIN` in `fit.py` holds the points of the body
+that can touch it. The boots there match the match mesh: 79 mm from the ankle
+to the studs, less the 12 mm that the turf swallows. `SOLE` must stay the
+same as in `capture.ts`. `settle_down` lays a fallen player on the ground,
+since the recorded people fell on mats and have other builds.
+
 The match picks and times the takes in `capture.ts` (format and leg
 solver), `mover.ts` (running, planted boots) and `actions.ts` (everything
 with the ball).

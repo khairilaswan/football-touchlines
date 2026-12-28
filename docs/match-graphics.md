@@ -405,7 +405,9 @@ Match bodies move on real recordings and hand-keyed takes, packed in
 running, side steps and standing by pace and direction, and holds each
 planted boot on its spot. `actions.ts` picks a take for every header, tackle,
 fall, save, kick and high ball, and times it so its own contact falls on the
-recorded instant. The body may stray up to a metre from the 2D position for
+recorded instant. Boots stand 12 mm deep in the turf (`PRESS` in
+`capture.ts`), so the studs do not hold a player above the grass, and a boot
+that bears weight always touches it. The body may stray up to a metre from the 2D position for
 that, then drifts back. A controlled high ball now drops from the body to the
 boot; the recording puts it straight on the grass. If the file fails to load,
 or a body has no recordings, the older formulas take over. The ball and net

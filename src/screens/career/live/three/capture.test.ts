@@ -5,8 +5,9 @@ import * as T from "three";
 import type { MatchMove, TeamSheet } from "../../../../types";
 import { broughtDown, sampleMatch, stageMatch } from "../matchFrame";
 import { createOfficialsState } from "../pitchDraw";
+import { skeleton } from "./athlete";
 import { parseAthlete, type AthleteMeta } from "./athleteModel";
-import { JOINTS, parseMotion, Pose } from "./capture";
+import { JOINTS, parseMotion, Pose, SOLE, TOE } from "./capture";
 import { buildPlayers } from "./players";
 
 const read = (path: string) => {
@@ -127,6 +128,8 @@ function follow(players: ReturnType<typeof buildPlayers>, at: ReturnType<typeof 
 }
 
 test("boots stay where they land at every pace, and stay out of the ground", () => {
+  // Where a flat boot has the joint of its toes.
+  const flat = SOLE + TOE[0];
   onPitch((players) => {
     for (const pace of [1.2, 3, 5.5, 8]) {
       const at = play(3, (t) => [15 + pace * t, 30], () => [90, 10, 0], []);
@@ -136,8 +139,8 @@ test("boots stay where they land at every pace, and stay out of the ground", () 
       follow(players, at, 3, 0.2, 5, (t, bone) => {
         [20, 21].forEach((id, k) => {
           const toe = bone(id);
-          assert.ok(toe.y > 0.005, `${pace} m/s: toe at ${toe.y}`);
-          if (t > 1 && toe.y < 0.055 && last[k].y < 0.055) {
+          assert.ok(toe.y > flat - 0.005, `${pace} m/s: toe at ${toe.y}`);
+          if (t > 1 && toe.y < flat + 0.02 && last[k].y < flat + 0.02) {
             planted++;
             skids += Number(Math.hypot(toe.x - last[k].x, toe.z - last[k].z) * 60 > 0.8);
           }
@@ -148,6 +151,48 @@ test("boots stay where they land at every pace, and stay out of the ground", () 
       assert.ok(skids / planted < 0.05, `${pace} m/s: ${skids} of ${planted} slide`);
     }
   });
+});
+
+test("people of every size stand and walk on the grass, not above it", () => {
+  onPitch((players) => {
+    for (const slot of [1, 4, 8, 14, 19])
+      for (const pace of [0, 1.3]) {
+        const at = play(slot, (t) => [15 + pace * t, 30], () => [90, 10, 0], []);
+        const mesh = players.models[slot];
+        follow(players, at, slot, 0.2, 3, (t) => {
+          if (t < 1) return;
+          // The heel, the ball of the foot and the toes, less what the turf swallows.
+          const low = Math.min(
+            ...[5, 11].flatMap((id) => [-0.05, 0.115].map((z) => mesh.skeleton.bones[id].localToWorld(new T.Vector3(0, -SOLE, z)).y)),
+            ...[20, 21].map((id) => mesh.skeleton.bones[id].localToWorld(new T.Vector3(0, -SOLE - TOE[0], 0.045)).y),
+          );
+          assert.ok(low > -0.008 && low < 0.012, `slot ${slot} at ${pace} m/s: boots at ${(low * 100).toFixed(1)} cm`);
+        });
+      }
+  });
+});
+
+test("whoever goes down lies on the grass, not over it", () => {
+  const meta: AthleteMeta = JSON.parse(readFileSync(new URL("./maps/athlete/athlete.json", import.meta.url), "utf8"));
+  const mesh = new T.SkinnedMesh(parseAthlete(meta, read("./maps/athlete/athlete.bin")).geometry(meta.levels.length - 1, -1), new T.MeshBasicMaterial());
+  const rig = skeleton(meta.config);
+  mesh.add(rig.bones[0]);
+  mesh.bind(rig);
+  const skin = [...new Set(mesh.geometry.getIndex()!.array)];
+  const pose = new Pose(),
+    v = new T.Vector3();
+  for (const name of ["plunge", "slide", "trip", "knock", "tumble", "dive0", "dive1", "dive2"]) {
+    const clip = motion[name];
+    const { hit, down = hit, up } = clip.marks;
+    for (let t = Math.max(hit, down) + 0.25; t < up; t += 0.12) {
+      pose.read(clip, t);
+      JOINTS.forEach((bone, j) => rig.bones[bone].quaternion.fromArray(pose.turns, j * 4));
+      rig.bones[0].position.set(0, pose.hips[1], 0);
+      mesh.updateMatrixWorld(true);
+      const low = Math.min(...skin.map((i) => mesh.getVertexPosition(i, v).y));
+      assert.ok(low < 0.045 && low > -0.08, `${name} at ${t.toFixed(2)}: ${(low * 100).toFixed(1)} cm`);
+    }
+  }
 });
 
 test("a header meets the ball with the forehead, off the ground, and lands again", () => {

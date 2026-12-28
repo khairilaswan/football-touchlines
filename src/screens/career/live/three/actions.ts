@@ -75,7 +75,7 @@ const blank = newReach();
 const SPOTS: Record<string, readonly [number, number, number, number]> = {
   inside: [0.15, -0.03, 0.085, 0.62],
   outside: [-0.14, -0.03, 0.115, -0.4],
-  sole: [0, -0.225, 0.1, 0.1],
+  sole: [0, -0.2, 0.1, 0.1],
   instep: [0.02, -0.03, 0.29, -0.05],
 };
 
