@@ -653,10 +653,13 @@
 }
 
 [data-ui-version="v4"] .speeds button.secondary.active,
-[data-ui-version="v4"] .speeds button.secondary.active:hover {
+[data-ui-version="v4"] .speeds button.secondary.active:hover,
+[data-ui-version="v4"] .watch-modes button.secondary.active,
+[data-ui-version="v4"] .watch-modes button.secondary.active:hover {
   background: var(--v4-accent-1);
   border-color: var(--v4-accent-1);
   color: var(--accent-text);
+  font-weight: 700;
 }
 
 [data-ui-version="v4"] button.link {

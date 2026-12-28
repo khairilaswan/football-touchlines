@@ -115,6 +115,24 @@ test("shouldBufferMatchFrames blocks match stepping while preMatch is active and
   assert.equal(shouldBufferMatchFrames({ ...base, preMatch: false, incidentActive: true }), false);
   assert.equal(shouldBufferMatchFrames({ ...base, preMatch: false, engineDone: true }), false);
   assert.equal(shouldBufferMatchFrames({ ...base, preMatch: false, hasError: true }), false);
+  // Highlight Mode lookaheadSec extends the buffer window ahead of the playhead.
+  assert.equal(
+    shouldBufferMatchFrames({ ...base, preMatch: false, frameCount: 300, frame: 0, lookaheadSec: 62 }),
+    true,
+  );
+  assert.equal(
+    shouldBufferMatchFrames({ ...base, preMatch: false, frameCount: 650, frame: 0, lookaheadSec: 62 }),
+    false,
+  );
+  // pauseAhead stops expanding the lookahead during an active 1x highlight once a small margin is buffered.
+  assert.equal(
+    shouldBufferMatchFrames({ ...base, preMatch: false, frameCount: 150, frame: 50, lookaheadSec: 62, pauseAhead: true }),
+    false,
+  );
+  assert.equal(
+    shouldBufferMatchFrames({ ...base, preMatch: false, frameCount: 60, frame: 50, lookaheadSec: 62, pauseAhead: true }),
+    true,
+  );
 });
 
 test("swapPitchAssignment swaps two slots immutably and ignores out-of-bounds or identical indices", () => {

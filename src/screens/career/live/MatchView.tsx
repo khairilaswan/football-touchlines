@@ -73,6 +73,7 @@ export function useMatchView(
   expanded = false,
   managerInteraction?: ManagerInteractionBridge,
   first?: Mode,
+  suppress3D = false,
 ) {
   const [mode, setMode] = useState<Mode>(() => openingView(localStorage.getItem(preference), isSoftwareRenderer, first));
   // A view is settled once the player picks one, or once 3D proves too much
@@ -234,7 +235,7 @@ export function useMatchView(
 
   // Global C hotkey to cycle 3D cameras + interactive WASD/mouse controls
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || suppress3D) return;
     const ctrl = controlRef.current;
     const keys = keysRef.current;
     const stageEl = host.current?.parentElement ?? null;
@@ -535,7 +536,7 @@ export function useMatchView(
       stageEl?.removeEventListener("click", onClickCapture, true);
       stageEl?.removeEventListener("wheel", onWheel);
     };
-  }, [enabled, interactiveKind, mode, redraw, expanded, engine, pick, toggleBinoculars, triggerQuickShout]);
+  }, [enabled, suppress3D, interactiveKind, mode, redraw, expanded, engine, pick, toggleBinoculars, triggerQuickShout]);
 
   const requestLock = useCallback(() => {
     const stageEl = host.current?.parentElement;
@@ -796,7 +797,7 @@ export function useMatchView(
   const showReturnHud = returnToManager && mode !== "managerPov";
   const isManagerHud = interactiveKind === "manager";
   const camHud =
-    enabled && stadium && (interactiveKind || mode === "dugoutSeat" || showReturnHud) ? (
+    enabled && !suppress3D && stadium && (interactiveKind || mode === "dugoutSeat" || showReturnHud) ? (
       <div className="match-cam-hud" data-testid="match-cam-hud" role="region" aria-label="Interactive camera controls">
         <div className="match-cam-hud-zone">
           <span className="match-cam-hud-label">
@@ -936,7 +937,7 @@ export function useMatchView(
 
   const layer = enabled ? (
     <>
-      {mode === "managerPov" && stadium && managerZone && managerZone.warning && !activeNpc && !managerInteraction?.disabled && (
+      {!suppress3D && mode === "managerPov" && stadium && managerZone && managerZone.warning && !activeNpc && !managerInteraction?.disabled && (
         <div
           className={`mgr-zone-banner${managerZone.zone === "rival_zone" ? " is-danger" : ""}`}
           role="alert"
@@ -947,13 +948,13 @@ export function useMatchView(
           </button>
         </div>
       )}
-      {mode === "managerPov" && shoutToast && !activeNpc && (
+      {!suppress3D && mode === "managerPov" && shoutToast && !activeNpc && (
         <div className="mgr-shout-toast" role="status" aria-live="polite">
           <strong>{shoutToast.title}:</strong> {shoutToast.text}
         </div>
       )}
       {camHud}
-      {mode === "managerPov" && stadium && managerInteraction && (
+      {!suppress3D && mode === "managerPov" && stadium && managerInteraction && (
         <ManagerReticle
           focused={focusedNpc}
           activeOpen={activeNpc !== null}
@@ -964,7 +965,7 @@ export function useMatchView(
           onEngage={engageNpc}
         />
       )}
-      {mode === "managerPov" && stadium && managerInteraction && activeNpc && (
+      {!suppress3D && mode === "managerPov" && stadium && managerInteraction && activeNpc && (
         <ManagerInteractPanel
           target={activeNpc}
           bridge={managerInteraction}
@@ -973,7 +974,12 @@ export function useMatchView(
           onKickBottle={handleKickBottle}
         />
       )}
-      <div aria-hidden="true" className="match-stadium" ref={host} />
+      <div
+        aria-hidden="true"
+        className="match-stadium"
+        ref={host}
+        style={suppress3D ? { display: "none" } : undefined}
+      />
     </>
   ) : null;
 

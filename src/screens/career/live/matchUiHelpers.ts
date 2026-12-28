@@ -57,6 +57,10 @@ export interface BufferGateInput {
   frame: number;
   fps: number;
   speed: number;
+  /** Minimum lookahead buffer in seconds (e.g. Highlight Mode lookahead). */
+  lookaheadSec?: number;
+  /** When true, stop advancing the engine frontier (e.g. while playing a highlight). */
+  pauseAhead?: boolean;
 }
 
 /**
@@ -69,7 +73,8 @@ export function shouldBufferMatchFrames(input: BufferGateInput): boolean {
     return false;
   }
   const buffered = input.frameCount - input.frame;
-  return buffered < input.fps * Math.max(10, input.speed);
+  const targetSec = input.pauseAhead ? 4 : Math.max(10, input.speed, input.lookaheadSec ?? 0);
+  return buffered < input.fps * targetSec;
 }
 
 export interface SubAllowanceSummary {
