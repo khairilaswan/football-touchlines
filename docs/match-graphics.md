@@ -1,5 +1,23 @@
 # Match graphics and movement tests
 
+## Opening view
+
+Live matches and full replays open in **3D · Dynamic TV** for a player who has
+never picked a view. Once they pick one, 2D included, every match opens in it.
+Until then the game keeps or puts the match in 2D when:
+
+- WebGL is missing or runs without a graphics card.
+- The [resource profile](match-resources.md) is Compact and holds 3D to Low.
+- 3D fails to start.
+- 3D stays below 24 frames a second at its smallest resolution for three
+  readings in a row, about 11 seconds at 20 frames a second.
+
+The last three save 2D as the view and say so beside the menu. A player who
+picks 3D again keeps it, however slow it runs. Match Lab still opens in 2D.
+
+To see the first run again, open the developer tools, run
+`localStorage.removeItem("fsw.match.view")` in the console and open a match.
+
 ## Choosing a preset
 
 Select a 3D camera beside the playback controls in a live match or full replay.
@@ -18,9 +36,11 @@ to four logical CPU cores and High otherwise. The game remembers a saved choice.
 These are ceilings. The renderer also respects screen density and hardware limits.
 In motion, a 45-interval window averaging over 38 ms moves the 3D resolution down
 one step, from 100% to 86% to 72% on each axis. Three consecutive windows below
-21 ms move it up one step. The tactical overlay stays at its own resolution to
-keep text and click targets aligned. Low draws directly to the display. High and
-Ultra request half-float colour and up to four hardware samples when supported.
+21 ms move it up one step. A live match also draws the same moment again about
+ten times a second, to refresh the screen around it. That leaves the window
+alone. The tactical overlay stays at its own resolution to keep text and click
+targets aligned. Low draws directly to the display. High and Ultra request
+half-float colour and up to four hardware samples when supported.
 
 ## Watching the match
 

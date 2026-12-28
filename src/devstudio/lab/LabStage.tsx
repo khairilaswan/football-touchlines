@@ -115,6 +115,8 @@ export default function LabStage({
     liveMatch,
     drawRef,
     expanded,
+    undefined,
+    "flat",
   );
 
   const autoFallback2D = mode !== "flat" && shouldAutoFallbackTo2D(speed, playing);

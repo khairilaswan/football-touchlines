@@ -76,8 +76,13 @@ export class ResolutionGovernor {
   private frames = 0;
   private tier = 0;
   private fast = 0;
+  private slow = 0;
   get scale() {
     return [1, 0.86, 0.72][this.tier];
+  }
+  /** Three readings in a row under 24 frames a second at the smallest size. */
+  get overloaded() {
+    return this.slow >= 3;
   }
   observe(now: number, playing: boolean) {
     const gap = now - this.last;
@@ -90,6 +95,7 @@ export class ResolutionGovernor {
     }
     if (++this.frames < 46) return;
     const ms = (now - this.start) / (this.frames - 1);
+    this.slow = this.tier === 2 && ms > 42 ? this.slow + 1 : 0;
     if (ms > 38) this.tier = Math.min(2, this.tier + 1);
     this.fast = ms < 21 ? this.fast + 1 : 0;
     if (this.fast === 3) {
@@ -98,6 +104,22 @@ export class ResolutionGovernor {
     }
     this.start = now;
     this.frames = 1;
+  }
+}
+
+// While a live match plays, the screen redraws the moment it already shows
+// about ten times a second. That is no pause, and must not restart the readings
+// above. A picture that stays put for a quarter of a second is one.
+export class PlayClock {
+  private shown = -Infinity;
+  /** `step` is how far the match moved since the last drawing, below 0 for a jump. */
+  read(now: number, step: number): "playing" | "again" | "paused" {
+    if (step > 0) return "playing";
+    return step === 0 && now - this.shown < 250 ? "again" : "paused";
+  }
+  /** Call when a new moment is drawn. Counting from its end allows for slow PCs. */
+  drawn(now: number) {
+    this.shown = now;
   }
 }
 
