@@ -349,10 +349,13 @@ export default function ChatDialog({
   const [customSuggestions, setCustomSuggestions] = useState<import("../../types").SuggestedReply[] | null>(null);
   const [aiSuggesting, setAiSuggesting] = useState(false);
 
-  // Reset AI-generated suggestions when a new turn arrives.
+  // Reset AI-generated suggestions when a new turn arrives or the pinned room member changes.
+  const pinnedKey = view?.room?.pinned
+    ? ("id" in view.room.pinned ? `${view.room.pinned.kind}:${view.room.pinned.id}` : view.room.pinned.kind)
+    : "";
   useEffect(() => {
     setCustomSuggestions(null);
-  }, [view?.turns.length]);
+  }, [view?.turns.length, pinnedKey]);
 
   const fetchAiSuggestions = async () => {
     if (!view || aiSuggesting) return;
@@ -1179,9 +1182,11 @@ export default function ChatDialog({
                 : (t.speaker?.split(" · ")[0] ?? matchedMember?.name ?? (speakers[i] ? view.with_name : "The room"));
               const tacticApplied = appliedTactics.has(i);
               const tacticBusy = applyingTactic === i;
+              const spk = speakers[i] ?? null;
+              const spkKey = spk ? ("id" in spk ? `${spk.kind}:${spk.id}` : spk.kind) : "none";
               return (
               <div key={i} className={`turn with-face ${t.user ? "me" : "them"} ${t.tone === "aside" || t.tone === "room" ? "aside" : ""} ${playing.conv === view.id && playing.turn === i ? "speaking-now" : ""}`}>
-                <ChatFace who={speakers[i] ?? null} name={faceName} size={t.tone === "aside" ? 28 : 34} reaction={ringFor(t, speakers[i] ?? null)} />
+                <ChatFace key={spkKey} who={spk} name={faceName} size={t.tone === "aside" ? 28 : 34} reaction={ringFor(t, spk)} />
                 <div className="turn-body">
                 {showSpeaker && (
                   <div className="turn-speaker">
@@ -1309,13 +1314,17 @@ export default function ChatDialog({
                 </div>
               </div>
             )}
-            {busy && (
+            {busy && (() => {
+              const typingWho = room?.pinned ?? room?.last_speaker ?? view?.with ?? null;
+              const typingName = (room && room.members.find((m) => sameWho(m.who, typingWho))?.name) || view?.with_name || "";
+              const typingKey = typingWho ? ("id" in typingWho ? `${typingWho.kind}:${typingWho.id}` : typingWho.kind) : "none";
+              return (
               <div className="turn them with-face">
-                {view && !press && <ChatFace who={room?.last_speaker ?? view.with} name={(room && room.members.find((m) => sameWho(m.who, room.last_speaker))?.name) || view.with_name} size={34} reaction={null} />}
+                {view && !press && <ChatFace key={typingKey} who={typingWho} name={typingName} size={34} reaction={null} />}
                 <div className="turn-body">
                   {view && !press && (
                     <div className="turn-speaker">
-                      {(room && room.members.find((m) => sameWho(m.who, room.last_speaker))?.name) || view.with_name}
+                      {typingName}
                     </div>
                   )}
                   <div className={`bubble ${streamText ? "streaming" : "muted typing"}`}>
@@ -1330,7 +1339,8 @@ export default function ChatDialog({
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
             <div ref={end} />
           </div>
           {(view?.ai_note || view?.tokens_per_sec) && (

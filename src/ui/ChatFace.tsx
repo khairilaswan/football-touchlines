@@ -104,6 +104,7 @@ function useCard(who: Who | null): EntityCardData | null {
       return;
     }
     let live = true;
+    setCard(null);
     loadEntityCard(who.kind, who.id).then((c) => live && setCard(c));
     return () => {
       live = false;

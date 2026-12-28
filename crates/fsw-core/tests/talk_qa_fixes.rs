@@ -2,7 +2,7 @@
 
 use fsw_core::career::{self, Career, Seat};
 use fsw_core::model::{Position, StaffRole, World};
-use fsw_core::talk::chat::{self, Kind, NpcReply};
+use fsw_core::talk::chat::{self, Approach, Kind, NpcReply};
 use fsw_core::talk::comms::CommitKind;
 use fsw_core::talk::{grounding, memory, room, screen, voice, Who};
 use fsw_core::{generate, Pack};
@@ -691,4 +691,223 @@ fn qa_p2_staff_traits_external_mention_budget_tone_refinement_and_loan_actions()
     assert!(tight_plan.prompt.tokens <= 1500 || tight_plan.prompt.tokens < rich_plan.prompt.tokens + 50);
     assert!(rich_plan.prompt.system.contains("Your tactical fit in"), "player prompt should include own tactical fit when discussing tactics");
 }
+
+#[test]
+fn qa_r3_p0_two_part_room_prompt_routes_first_skips_aside_and_runs_clean_handoff() {
+    let (mut world, mut c) = start(7705);
+    let asst = assistant_staff(&world, &c);
+    let pid = a_player(&world, &c);
+    // Give both distinct first/last names so vocative matching is unambiguous.
+    {
+        let st = world.staff.iter_mut().find(|s| s.id == asst).unwrap();
+        st.person.first_name = "Tyler".into();
+        st.person.last_name = "Newby".into();
+        let pl = world.players.iter_mut().find(|p| p.id == pid).unwrap();
+        pl.person.first_name = "Leo".into();
+        pl.person.last_name = "Sery".into();
+    }
+    let id = chat::start(&world, &mut c, Kind::Staff { staff: asst }).unwrap();
+    chat::bring_into_room(&world, &mut c, id, Who::Player(pid)).unwrap();
+    // Unpin to simulate "Talking to the whole room".
+    chat::pin(&world, &mut c, id, None).unwrap();
+
+    let conv_snap = c.talk.conversations.iter().find(|x| x.id == id).unwrap().clone();
+    let two_part = "Tyler, since Leo's taking three days off until the 4th, does he miss the Scunthorpe match—and Leo, are you fine with that?";
+    let addr = room::address(&world, &c, &conv_snap, two_part, Approach::Other).unwrap();
+    let members = &conv_snap.room.as_ref().unwrap().members;
+    assert_eq!(members[addr.speaker].who, Who::Staff(asst), "two-part prompt should route first clause to Tyler");
+
+    // Back-to-back vocatives on a single shared question still route to the last vocative.
+    let shared_q = "Tyler, Leo, what do you think?";
+    let addr_shared = room::address(&world, &c, &conv_snap, shared_q, Approach::Other).unwrap();
+    assert_eq!(members[addr_shared.speaker].who, Who::Player(pid), "back-to-back vocatives keep last vocative");
+
+    // Because both room members are named, prepare_led must NOT prompt Speaker 1 for a ghost-written aside.
+    let plan = chat::prepare_led_with_context(&world, &c, id, two_part, None, 2, true, None, None).unwrap();
+    assert!(
+        !plan.prompt.system.contains("Write their one short line in \"aside\""),
+        "must not prompt for aside when 1-hop handoff will handle the second named speaker"
+    );
+
+    // Even if a local model still returns an `aside`, apply_led must skip it when handoff applies.
+    let before_turns = c.talk.conversations.iter().find(|x| x.id == id).unwrap().turns.len();
+    let v1 = chat::apply_led(
+        &world,
+        &mut c,
+        id,
+        two_part,
+        None,
+        Some(NpcReply {
+            reply: "Tyler Newby: \"He's back on the 4th, boss, so he should be available.\"".into(),
+            tone: Some("normal".into()),
+            aside: Some("Leo Sery: \"Fair enough, boss.\"".into()),
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+    let added = &v1.conv.turns[before_turns..];
+    assert_eq!(added.len(), 2, "expected only user turn + Tyler turn (no duplicate aside): {added:?}");
+    assert_eq!(added[1].speaker_who, Some(Who::Staff(asst)));
+    assert_eq!(added[1].text, "He's back on the 4th, boss, so he should be available.");
+    assert_eq!(added[1].tone.as_deref(), Some("calm"), "\"normal\" pace word should normalize to \"calm\"");
+
+    // 1-hop handoff targets Leo cleanly and uses Tyler's reply (never Leo's own line) as context.
+    let target = chat::handoff_target(&world, &c, id, two_part, &added[1].text);
+    assert_eq!(target, Some(Who::Player(pid)));
+    let hp = chat::prepare_handoff(&world, &c, id, Who::Player(pid), None).unwrap();
+    assert!(hp.prompt.user.contains("Tyler Newby"), "handoff trigger should cite Tyler's line: {}", hp.prompt.user);
+    assert!(!hp.prompt.user.starts_with("Leo Sery"), "handoff must never feed Leo's own line back to Leo");
+
+    let v2 = chat::apply_handoff(
+        &world,
+        &mut c,
+        id,
+        Who::Player(pid),
+        NpcReply {
+            reply: "Leo Sery: \"I'll be sharp enough when I walk through those doors, boss.\"".into(),
+            tone: Some("annoyed".into()),
+            ..NpcReply::default()
+        },
+        None,
+    )
+    .unwrap();
+    let after_user = &v2.conv.turns[before_turns + 1..];
+    assert_eq!(after_user.len(), 2, "must have exactly 1 Tyler bubble + 1 Leo bubble: {after_user:?}");
+    assert_eq!(after_user[0].speaker_who, Some(Who::Staff(asst)));
+    assert_eq!(after_user[1].speaker_who, Some(Who::Player(pid)));
+    assert_eq!(after_user[1].text, "I'll be sharp enough when I walk through those doors, boss.");
+    assert_eq!(after_user[1].tone.as_deref(), Some("annoyed"));
+
+    // Deduplication guard: if an aside already ran for Leo on a turn, handoff_target must NOT fire Leo again.
+    {
+        let conv_mut = c.talk.conversations.iter_mut().find(|x| x.id == id).unwrap();
+        conv_mut.turns.push(chat::Turn {
+            user: true,
+            text: "Tyler, what do you think?".into(),
+            tone: None,
+            by_ai: false,
+            note: None,
+            speaker: Some("Tyler Newby".into()),
+            speaker_who: None,
+            pace: None,
+            mood: None,
+            deltas: Vec::new(),
+            delta_reasons: Vec::new(),
+            quote: None,
+            show: None,
+            suggested_offer: None,
+            suggested_tactic: None,
+        });
+        conv_mut.turns.push(chat::Turn {
+            user: false,
+            text: "Leo, are you ready for Saturday?".into(),
+            tone: Some("calm".into()),
+            by_ai: true,
+            note: None,
+            speaker: Some("Tyler Newby".into()),
+            speaker_who: Some(Who::Staff(asst)),
+            pace: None,
+            mood: None,
+            deltas: Vec::new(),
+            delta_reasons: Vec::new(),
+            quote: None,
+            show: None,
+            suggested_offer: None,
+            suggested_tactic: None,
+        });
+        conv_mut.turns.push(chat::Turn {
+            user: false,
+            text: "Always ready, boss.".into(),
+            tone: Some("aside".into()),
+            by_ai: true,
+            note: None,
+            speaker: Some("Leo Sery".into()),
+            speaker_who: Some(Who::Player(pid)),
+            pace: None,
+            mood: None,
+            deltas: Vec::new(),
+            delta_reasons: Vec::new(),
+            quote: None,
+            show: None,
+            suggested_offer: None,
+            suggested_tactic: None,
+        });
+        conv_mut.room.as_mut().unwrap().last_speaker = Some(Who::Staff(asst));
+    }
+    assert_eq!(
+        chat::handoff_target(&world, &c, id, "Tyler, what do you think?", "Leo, are you ready for Saturday?"),
+        None,
+        "handoff_target must not re-trigger a member who already spoke via an aside this turn"
+    );
+}
+
+#[test]
+fn qa_r3_p1_ai_suggest_grounding_and_pinned_room_quick_replies() {
+    let (mut world, mut c) = start(7706);
+    let asst = assistant_staff(&world, &c);
+    let pid = a_player(&world, &c);
+    {
+        let uc = world.clubs.iter_mut().find(|cl| cl.id == c.club_id).unwrap();
+        uc.name = "Chelmsford City".into();
+        let pl = world.players.iter_mut().find(|p| p.id == pid).unwrap();
+        pl.person.first_name = "Leo".into();
+        pl.person.last_name = "Sery".into();
+    }
+    let id = chat::start(&world, &mut c, Kind::Staff { staff: asst }).unwrap();
+    // 1. With Leo pinned in a promoted Staff+Player room, static quick-reply chips & fallback suggestions follow Leo (Player), not Tyler (Staff).
+    let view_leo = chat::bring_into_room(&world, &mut c, id, Who::Player(pid)).unwrap();
+    let leo_approaches: Vec<Approach> = view_leo.approaches.iter().map(|(a, _)| *a).collect();
+    assert!(leo_approaches.contains(&Approach::PromiseMinutes), "pinned player should show Player quick replies: {leo_approaches:?}");
+    assert!(leo_approaches.contains(&Approach::AskFuture), "pinned player should show AskFuture: {leo_approaches:?}");
+    assert!(!leo_approaches.contains(&Approach::AskReport), "pinned player must not show Staff AskReport: {leo_approaches:?}");
+    assert!(!leo_approaches.contains(&Approach::ScoutRequest), "pinned player must not show ScoutRequest: {leo_approaches:?}");
+    assert!(
+        view_leo.suggested_replies.iter().any(|s| s.text.contains("Leo")),
+        "fallback quick suggestions should address pinned player Leo: {:?}",
+        view_leo.suggested_replies
+    );
+
+    // 2. Pinning Tyler (Assistant Manager) switches chips back to Staff and hides scout-only chips.
+    let view_tyler = chat::pin(&world, &mut c, id, Some(Who::Staff(asst))).unwrap();
+    let tyler_approaches: Vec<Approach> = view_tyler.approaches.iter().map(|(a, _)| *a).collect();
+    assert!(tyler_approaches.contains(&Approach::DiscussTactics), "pinned assistant should show DiscussTactics: {tyler_approaches:?}");
+    assert!(!tyler_approaches.contains(&Approach::PromiseMinutes), "pinned assistant must not show player PromiseMinutes: {tyler_approaches:?}");
+    assert!(!tyler_approaches.contains(&Approach::ScoutRequest), "assistant manager should not see scout-only ScoutRequest: {tyler_approaches:?}");
+    assert!(!tyler_approaches.contains(&Approach::ChallengeRating), "assistant manager should not see scout-only ChallengeRating: {tyler_approaches:?}");
+
+    // 3. Re-pin Leo and verify AI Suggest prompt clearly names YOUR CLUB, British English, and plain-English room context.
+    chat::pin(&world, &mut c, id, Some(Who::Player(pid))).unwrap();
+    let (sys, usr, _) = chat::suggest_replies_prompt(&world, &c, id).unwrap();
+    assert!(sys.contains("British English"), "system prompt should require British English: {sys}");
+    assert!(sys.contains("dressing room"), "system prompt should guide British vocabulary: {sys}");
+    assert!(usr.contains("YOUR CLUB") && usr.contains("Chelmsford City"), "user prompt must explicitly declare YOUR CLUB: {usr}");
+    assert!(!usr.contains("Staff {"), "must not leak raw Rust Debug Kind into prompt: {usr}");
+    assert!(usr.contains("currently addressing Leo Sery"), "should note pinned room member: {usr}");
+
+    // 4. Sanitizer filters out own-club-as-opponent hallucinations and normalizes Americanisms.
+    let raw_items = vec![
+        chat::SuggestedReply {
+            tone: "calm".into(),
+            text: "Leo, let's keep the arguments for the locker room and focus on Saturday.".into(),
+        },
+        chat::SuggestedReply {
+            tone: "encouraging".into(),
+            text: "Let's use this friendly against Chelmsford to get everything right.".into(),
+        },
+        chat::SuggestedReply {
+            tone: "assertive".into(),
+            text: "We need to beat Chelmsford City on Saturday.".into(),
+        },
+        chat::SuggestedReply {
+            tone: "encouraging".into(),
+            text: "Let's put the tension behind us and sharpen up for the match.".into(),
+        },
+    ];
+    let clean = chat::sanitize_ai_suggestions(&world, &c, raw_items);
+    assert_eq!(clean.len(), 2, "both own-club-as-opponent items should be filtered out: {clean:?}");
+    assert!(clean[0].text.contains("dressing room") && !clean[0].text.contains("locker room"), "locker room should normalize to dressing room: {}", clean[0].text);
+    assert!(clean[1].text.contains("sharpen up for the match"));
+}
+
 
