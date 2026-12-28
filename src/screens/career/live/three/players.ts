@@ -111,6 +111,7 @@ export function buildPlayers(
     mesh.boundingSphere = new T.Sphere(new T.Vector3(), 2.25);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    if (modelled) mesh.customDepthMaterial = modelled.shadow;
     scene.add(mesh);
     const limbs = [3, 9].map((b, index) => {
       const [hip, shin, ankle, shoulder, elbow, wrist] = bones.slice(b, b + 6);

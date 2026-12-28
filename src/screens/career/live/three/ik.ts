@@ -215,23 +215,25 @@ export function holdPoint(a: { hold?: "ear" | "crest" | "clap"; beat: number }, 
   return out.set(side * (0.03 + 0.13 * a.beat), 0.17, 0.36).applyMatrix4(bones[16].matrixWorld);
 }
 
-// Shoulder girdle. Past about 35 degrees the collarbone and shoulder blade
-// carry part of the arm's lift (about a third overhead). Without it the
-// shoulder joint turns alone and a raised arm stretches the shirt into a
-// tall corner with the sleeve standing up like a box. Lift the collarbone
-// by its share and turn the arm back by the same angle, so it still points
-// where the pose aimed it; only the joint rises, by a few centimetres.
+// Shoulder girdle. The collarbone and shoulder blade carry part of every arm
+// movement, about a third of it overhead. They hang a little with the arm by
+// the side, rise as it goes up, and slide forward round the ribs as it
+// reaches out in front, so the shoulder follows the arm instead of the arm
+// turning in a fixed socket. Afterwards the arm is turned back by the same
+// amount and still points where the pose aimed it; only the joint moves.
 const armAxis = new T.Vector3(),
-  frontAxis = new T.Vector3(0, 0, 1),
   girdle = new T.Quaternion();
 /** Returns how far the arm is raised, 0 (by the side) to 1 (overhead). */
 export function shrug(clavicle: T.Bone, arm: T.Bone, side: number) {
   armAxis.copy(down).applyQuaternion(arm.quaternion).applyQuaternion(clavicle.quaternion);
-  const raised = smooth((Math.acos(clamp(-armAxis.y, -1, 1)) - 0.55) / 1.55);
-  if (raised <= 0) return 0;
-  const lift = 0.66 * raised;
-  clavicle.rotation.z += side * lift;
-  arm.quaternion.premultiply(girdle.setFromAxisAngle(frontAxis, -side * lift));
+  const up = Math.acos(clamp(-armAxis.y, -1, 1));
+  const raised = smooth((up - 0.4) / 2.5);
+  girdle.copy(clavicle.quaternion);
+  clavicle.rotation.z += side * (0.7 * raised ** 1.5 - 0.07 * (1 - smooth(up / 0.9)));
+  // Forward to a hand held out in front, and half as far back behind the hip.
+  const ahead = armAxis.z * (1 - 0.6 * raised);
+  clavicle.rotation.y -= side * (ahead > 0 ? 0.36 : 0.2) * ahead;
+  arm.quaternion.premultiply(girdle.premultiply(clavicle.quaternion.clone().invert()));
   return raised;
 }
 const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));

@@ -90,31 +90,43 @@ test("all vertices have normalized weights bound to valid bones and finite UVs",
   rig.dispose();
 });
 
-test("a raised arm lifts its collarbone and still points where the pose aimed it", () => {
+test("the collarbone follows the arm, up and forward, and the arm still points where the pose aimed it", () => {
   const rig = skeleton();
   const [, , , , , , rightArm, rightElbow] = rig.bones;
   const clavicle = rig.bones[18];
-  const hand = () => rightElbow.getWorldPosition(new T.Vector3()).sub(rightArm.getWorldPosition(new T.Vector3())).normalize();
-  // By the side: nothing moves.
-  rightArm.rotation.set(0.05, -0.12, -0.13, "ZXY");
-  rig.bones[0].updateMatrixWorld(true);
-  const relaxed = hand();
-  assert.equal(shrug(clavicle, rightArm, -1), 0);
-  rig.bones[0].updateMatrixWorld(true);
-  assert.ok(hand().distanceTo(relaxed) < 1e-6);
-  assert.equal(clavicle.rotation.z, 0);
-  // Overhead, as in a goal celebration: the collarbone rises, the arm keeps its line.
-  rightArm.rotation.set(0.05, -0.12, -2.39, "ZXY");
-  rig.bones[0].updateMatrixWorld(true);
-  const aimed = hand();
-  const joint = rightArm.getWorldPosition(new T.Vector3());
-  const raised = shrug(clavicle, rightArm, -1);
-  rig.bones[0].updateMatrixWorld(true);
-  assert.ok(raised > 0.9, `raised ${raised}`);
-  assert.ok(clavicle.rotation.z < -0.35, `collarbone ${clavicle.rotation.z}`);
-  assert.ok(hand().distanceTo(aimed) < 1e-5);
-  const rise = rightArm.getWorldPosition(new T.Vector3()).y - joint.y;
-  assert.ok(rise > 0.02 && rise < 0.07, `shoulder joint rises ${rise}`);
+  const at = (bone: T.Bone) => bone.getWorldPosition(new T.Vector3());
+  const hand = () => at(rightElbow).sub(at(rightArm)).normalize();
+  function move(pitch: number, out: number) {
+    clavicle.rotation.set(0, 0, 0);
+    rightArm.rotation.set(pitch, -0.12, -out, "ZXY");
+    rig.bones[0].updateMatrixWorld(true);
+    const aimed = hand(),
+      joint = at(rightArm);
+    const raised = shrug(clavicle, rightArm, -1);
+    rig.bones[0].updateMatrixWorld(true);
+    assert.ok(hand().distanceTo(aimed) < 1e-5);
+    return { raised, up: at(rightArm).y - joint.y, ahead: at(rightArm).z - joint.z };
+  }
+  // By the side it hangs with the arm, by less than a centimetre.
+  const side = move(0.05, 0.13);
+  assert.equal(side.raised, 0);
+  assert.ok(side.up < 0 && side.up > -0.012, `hangs ${side.up}`);
+  // Straight out, as in an aeroplane celebration: the shoulder stays well below the collar.
+  const level = move(0, 1.5);
+  assert.ok(level.up > 0.008 && level.up < 0.03, `level arm lifts the joint ${level.up}`);
+  const overhead = move(-0.05, 2.7);
+  assert.ok(overhead.raised > 0.9, `raised ${overhead.raised}`);
+  assert.ok(overhead.up > 0.035 && overhead.up < 0.075, `shoulder joint rises ${overhead.up}`);
+  // Reaching out in front brings the shoulder forward, reaching back takes it back.
+  assert.ok(move(-1.5, 0.15).ahead > 0.02);
+  assert.ok(move(0.7, 0.15).ahead < -0.005);
+  // And it gets there without a jump.
+  let last = move(0, 0);
+  for (let out = 0.02; out < 2.9; out += 0.02) {
+    const next = move(0, out);
+    assert.ok(Math.abs(next.up - last.up) < 0.002, `jumps at ${out}`);
+    last = next;
+  }
 });
 
 test("high dives stay extended until the recorded glove impact, then gather for landing", () => {

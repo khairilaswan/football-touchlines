@@ -58,7 +58,7 @@ test("skin weights sum to exactly one, so players far from the origin do not tea
   }
 });
 
-test("the top of the shoulder goes with the collarbone, and the sleeve with the arm", () => {
+test("the collarbone and the arm share the top of the shoulder, and the sleeve goes with the arm", () => {
   const joint = (k: number): number[] => {
     const [parent, x, y, z] = meta.config[k];
     const up = parent < 0 ? [0, 0, 0] : joint(parent);
@@ -80,7 +80,8 @@ test("the top of the shoulder goes with the collarbone, and the sleeve with the 
       assert.equal([0, 1, 2, 3].reduce((n, k) => n + weights[i * 4 + k], 0), 255);
       if (Math.hypot(x, z) < 0.03 && y > 0.04 && y < 0.12) {
         top++;
-        assert.ok(of(arm) < 90, `${of(arm)} of 255 on the arm, right above the joint`);
+        assert.ok(of(arm) < 150, `${of(arm)} of 255 on the arm, right above the joint`);
+        assert.ok(of(blade) > 60, `${of(blade)} of 255 on the collarbone, right above the joint`);
       }
       if (Math.abs(x) < 0.08 && y < -0.18 && y > -0.24 && of(arm) + of(arm + 1) > 200) {
         sleeve++;

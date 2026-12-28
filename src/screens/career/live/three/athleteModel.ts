@@ -3,6 +3,7 @@ import * as T from "three";
 import type { Identity } from "./identity";
 import { BOOTS, SOCKS, type KitChoice } from "./kitChoices";
 import { loadMotion, type Motion } from "./capture";
+import { shadowMaterial, turningCentres } from "./skinning";
 import rigData from "./maps/athlete/athlete.json";
 
 // The match athlete built from MakeHuman by tools/makehuman (see its README).
@@ -53,6 +54,8 @@ export interface AthleteArt {
   /** One geometry per detail level, hair style (-1 for none), socks and boots, shared by every player. */
   geometry(level: number, hair: number, choice?: Pick<KitChoice, "socks" | "boots">): T.BufferGeometry;
   geometries: Map<number, T.BufferGeometry>;
+  /** What draws the players into the shadow maps. */
+  shadow: T.Material;
   features: T.Texture;
   /** Creases, seams and padding of the kit: slopes in red and green, depth in blue. */
   kit: T.Texture;
@@ -61,10 +64,9 @@ export interface AthleteArt {
   motion?: Motion;
 }
 
-/** Build the shared attributes and the per-level index lists from the asset. */
-/** The top of the shoulder belongs to the shoulder blade, not to the arm. Skinned
- * to the arm it folds in under the joint as the arm goes up, and leaves a
- * notch between the neck and the sleeve. */
+/** The top of the shoulder belongs to the shoulder blade as much as to the arm.
+ * Skinned to the arm alone it folds in under the joint as the arm goes up, and
+ * leaves a notch by the neck; on the blade alone it stands up as a knob. */
 export function capShoulders(meta: Pick<AthleteMeta, "count" | "config">, attributes: Record<string, T.BufferAttribute>) {
   const joint = (k: number): number[] => {
     const [parent, x, y, z] = meta.config[k];
@@ -91,8 +93,8 @@ export function capShoulders(meta: Pick<AthleteMeta, "count" | "config">, attrib
         else if (least < 0 || weights[k] < weights[least]) least = k;
       }
       if (from < 0 || !weights[from]) continue;
-      // From nothing at the side of the arm to most of it straight above the joint.
-      const share = 0.94 * T.MathUtils.smoothstep(y / far, -0.15, 0.85) * (1 - T.MathUtils.smoothstep(far, 0.13, 0.17));
+      // From nothing at the side of the arm to half of it straight above the joint.
+      const share = 0.48 * T.MathUtils.smoothstep(y / far, -0.15, 0.85) * (1 - T.MathUtils.smoothstep(far, 0.13, 0.17));
       let moved = Math.round(weights[from] * share);
       if (!moved) continue;
       if (to < 0) {
@@ -108,6 +110,7 @@ export function capShoulders(meta: Pick<AthleteMeta, "count" | "config">, attrib
   }
 }
 
+/** Build the shared attributes and the per-level index lists from the asset. */
 export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
   const n = meta.count;
   const attributes: Record<string, T.BufferAttribute> = {
@@ -128,6 +131,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     return attribute;
   });
   capShoulders(meta, attributes);
+  attributes.centre = turningCentres(meta.config, attributes.position.array, attributes.skinIndex.array, attributes.skinWeight.array, n);
   const part = attributes.part.array as Uint8Array;
   // Per level: the indices of everything but hair, and of each hair style.
   const levels = meta.levels.map(({ offset, count, worn }) => {
@@ -179,7 +183,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     }
     return g;
   }
-  return { geometry, geometries };
+  return { geometry, geometries, shadow: shadowMaterial() };
 }
 
 async function image(url: URL, signal: AbortSignal, colour = true) {

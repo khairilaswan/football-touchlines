@@ -1,4 +1,5 @@
 import * as T from "three";
+import { roundJoints } from "./skinning";
 import type { MatchPlayer } from "../../../../types";
 import type { KitPattern } from "../../../../components/Kit";
 import { hairCut, type AthleteArt } from "./athleteModel";
@@ -275,6 +276,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       }
     `,
         );
+    shader.vertexShader = "#define KIT_PARTS\n" + roundJoints(shader.vertexShader);
     shader.fragmentShader =
       varyings +
       `
