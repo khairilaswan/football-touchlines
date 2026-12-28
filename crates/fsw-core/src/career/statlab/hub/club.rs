@@ -213,7 +213,7 @@ fn transfers(ctx: &Ctx) -> Vec<Panel> {
                     money(now),
                     if still { format!("{}{}", if roi >= 0 { "+" } else { "" }, money(roi)) } else { "left".into() },
                 ],
-                tone: if roi >= 0 { "good".into() } else { "bad".into() },
+                tone: if !still { String::new() } else if roi >= 0 { "good".into() } else { "bad".into() },
                 player: Some(n.player_id),
             });
             points.push(Point {
@@ -221,8 +221,8 @@ fn transfers(ctx: &Ctx) -> Vec<Panel> {
                 y: if rating > 0.0 { rating } else { 6.0 },
                 size: 0.3 + (apps.len() as f32 / 30.0).min(0.7),
                 label: n.player_name.clone(),
-                colour: if roi >= 0 { "good".into() } else { "bad".into() },
-                detail: format!("{} apps, value now {}", apps.len(), money(now)),
+                colour: if !still { "muted".into() } else if roi >= 0 { "good".into() } else { "bad".into() },
+                detail: if still { format!("{} apps, value now {}", apps.len(), money(now)) } else { format!("{} apps (left)", apps.len()) },
                 player: Some(n.player_id),
             });
         } else {

@@ -113,8 +113,9 @@ function LineChart({ c }: { c: Extract<Chart, { type: "line" }> }) {
   const ys = all.map((p) => p[1]);
   const x0 = Math.min(...xs),
     x1 = Math.max(...xs, x0 + 1);
-  const y0 = c.y_min ?? Math.min(0, ...ys),
-    y1 = c.y_max ?? Math.max(...ys, y0 + 0.5) * 1.08;
+  const y0 = c.y_min ?? Math.min(0, ...ys);
+  const rawY1 = c.y_max ?? Math.max(...ys, y0 + 0.5) * 1.08;
+  const y1 = rawY1 <= y0 ? y0 + 1 : rawY1;
   const X = (x: number) => L + ((x - x0) / (x1 - x0)) * (W - L - R);
   const Y = (y: number) => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
   const yt = niceTicks(y0, y1, 4);
@@ -127,16 +128,18 @@ function LineChart({ c }: { c: Extract<Chart, { type: "line" }> }) {
       })
       .join(" ");
   const zeroY = Y(Math.max(y0, Math.min(y1, 0)));
+  const firstNonEmpty = c.series.find((s) => s.points.length > 0);
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!firstNonEmpty) return tip.hide();
     const r = e.currentTarget.getBoundingClientRect();
     const px = ((e.clientX - r.left) / r.width) * W;
     const x = x0 + ((px - L) / (W - L - R)) * (x1 - x0);
     if (x < x0 || x > x1) return tip.hide();
-    // Snap to the nearest point of the first series.
-    const pts = c.series[0].points;
+    // Snap to the nearest point of the first non-empty series.
+    const pts = firstNonEmpty.points;
     let best = pts[0][0];
     for (const p of pts) if (Math.abs(p[0] - x) < Math.abs(best - x)) best = p[0];
-    const sx = c.series[0].step ? x : best;
+    const sx = firstNonEmpty.step ? x : best;
     setHx(sx);
     const tick = c.x_ticks.find((t) => Math.abs(t[0] - sx) < 0.5);
     tip.show(
@@ -182,14 +185,18 @@ function LineChart({ c }: { c: Extract<Chart, { type: "line" }> }) {
         ))}
         {c.series.map(
           (s) =>
-            s.area && (
+            s.area &&
+            s.points.length > 0 && (
               <path key={`a${s.name}`} d={`${path(s)} L${X(s.points[s.points.length - 1][0])},${zeroY} L${X(s.points[0][0])},${zeroY} Z`} fill={colour(s.colour)} opacity={0.14} />
             ),
         )}
-        {c.series.map((s) => (
-          <path key={s.name} d={path(s)} fill="none" stroke={colour(s.colour)} strokeWidth={2} strokeDasharray={s.dashed ? "5 4" : undefined} strokeLinejoin="round" />
-        ))}
+        {c.series.map((s) =>
+          s.points.length === 0 ? null : (
+            <path key={s.name} d={path(s)} fill="none" stroke={colour(s.colour)} strokeWidth={2} strokeDasharray={s.dashed ? "5 4" : undefined} strokeLinejoin="round" />
+          ),
+        )}
         {c.series.length === 1 &&
+          c.series[0].points.length > 0 &&
           c.series[0].points.length <= 20 &&
           c.series[0].points.map((p, i) => <circle key={i} cx={X(p[0])} cy={Y(p[1])} r={4} fill={colour(c.series[0].colour)} stroke="var(--surface)" strokeWidth={2} />)}
         {c.marks.map((m, i) => (
@@ -487,6 +494,7 @@ function Pitch({ c, onClip }: { c: Extract<Chart, { type: "pitch" }>; onClip?: (
 function Radar({ c }: { c: Extract<Chart, { type: "radar" }> }) {
   const tip = useTip();
   const n = c.axes.length;
+  if (n === 0) return <p className="muted small">No data yet.</p>;
   const S = 300,
     cx = S / 2,
     cy = S / 2,
@@ -690,6 +698,7 @@ function Rank({ c }: { c: Extract<Chart, { type: "rank" }> }) {
           </g>
         ))}
         {order.map((s) => {
+          if (s.points.length === 0) return null;
           const lit = hover === s.name || (hover === null && s.colour !== "muted");
           const last = s.points[s.points.length - 1];
           return (
@@ -1001,7 +1010,7 @@ function Clips({ c, start = 0 }: { c: Extract<Chart, { type: "clips" }>; start?:
   const [width, setWidth] = useState(640);
   const cur: ClipView | undefined = c.clips[clip];
   const fl = c.frame_len;
-  const total = cur ? Math.floor(cur.frames.length / fl) : 0;
+  const total = cur && fl > 0 ? Math.floor(cur.frames.length / fl) : 0;
   const L = c.pitch_length,
     Wd = c.pitch_width;
   const { cssW, cssH } = fitPitch(width, width * 0.66, L, Wd);
@@ -1025,7 +1034,7 @@ function Clips({ c, start = 0 }: { c: Extract<Chart, { type: "clips" }>; start?:
   }, [playing, total, c.fps, speed]);
   useEffect(() => {
     const el = canvas.current;
-    if (!el || !cur) return;
+    if (!el || !cur || total <= 0 || fl <= 0) return;
     const dpr = window.devicePixelRatio || 1;
     el.width = cssW * dpr;
     el.height = cssH * dpr;

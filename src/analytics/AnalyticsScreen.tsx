@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Tabs from "../ui/Tabs";
 import Picker from "../statlab/Picker";
 import { anApi } from "./api";
@@ -32,31 +32,40 @@ export function PanelCard({
   extra,
 }: {
   p: Panel;
-  onPin?: () => void;
+  onPin?: () => Promise<unknown> | void;
   onPlayer?: (id: number) => void;
   onClip?: (i: number) => void;
   clip?: number;
   extra?: React.ReactNode;
 }) {
   const [pinned, setPinned] = useState(false);
+  const [pinning, setPinning] = useState(false);
+  const [pinErr, setPinErr] = useState("");
+  const handlePin = () => {
+    if (!onPin || pinned || pinning) return;
+    setPinning(true);
+    setPinErr("");
+    Promise.resolve(onPin())
+      .then(() => setPinned(true))
+      .catch((e) => setPinErr(String(e)))
+      .finally(() => setPinning(false));
+  };
   return (
     <section className={`an-panel size-${p.size} ${p.locked ? "locked" : ""}`}>
       <header className="an-panel-head">
         <div>
           <h3>{p.title}</h3>
           {p.sub && <p className="muted small an-sub">{p.sub}</p>}
+          {pinErr && <p className="error small">{pinErr}</p>}
         </div>
         <div className="an-panel-actions">
           {extra}
           {!p.locked && onPin && (
             <button
               className="an-icon"
-              disabled={pinned}
+              disabled={pinned || pinning}
               data-tip={pinned ? "On your dashboard" : "Pin to the dashboard: it updates after every match"}
-              onClick={() => {
-                onPin();
-                setPinned(true);
-              }}
+              onClick={handlePin}
             >
               {pinned ? "✓" : "📌"}
             </button>
@@ -139,19 +148,33 @@ export function AskBox({ initial, onPlayer, onOpen, compact }: { initial?: strin
   const [text, setText] = useState(initial ?? "");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [busy, setBusy] = useState(false);
+  const [askErr, setAskErr] = useState("");
+  const reqRef = useRef(0);
   const ask = (q: string) => {
     if (!q.trim()) return;
+    const seq = ++reqRef.current;
     setText(q);
     setBusy(true);
+    setAskErr("");
     anApi
       .ask(q)
-      .then(setAnswer)
-      .finally(() => setBusy(false));
+      .then((res) => {
+        if (seq !== reqRef.current) return;
+        setAnswer(res);
+      })
+      .catch((e) => {
+        if (seq !== reqRef.current) return;
+        setAskErr(String(e));
+      })
+      .finally(() => {
+        if (seq === reqRef.current) setBusy(false);
+      });
   };
   useEffect(() => {
     if (initial) ask(initial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial]);
+  useEffect(() => () => { reqRef.current += 1; }, []);
   return (
     <section className={`an-ask ${compact ? "compact" : ""}`}>
       <form
@@ -167,6 +190,7 @@ export function AskBox({ initial, onPlayer, onOpen, compact }: { initial?: strin
           {busy ? "Thinking…" : "Ask"}
         </button>
       </form>
+      {askErr && <p className="error small">{askErr}</p>}
       {!answer && !compact && (
         <div className="sf-chips small">
           {[
@@ -247,7 +271,10 @@ export default function AnalyticsScreen({
         setError("");
         if (!tab) setTab(v.tab);
       })
-      .catch((e) => setError(String(e)));
+      .catch((e) => {
+        if (!live) return;
+        setError(String(e));
+      });
     return () => {
       live = false;
     };

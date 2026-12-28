@@ -24,10 +24,21 @@ export default function StatFinderScreen({ refresh, onPlayer }: { refresh: numbe
   const [query, setQuery] = useState<Query>(DEFAULT_QUERY);
 
   useEffect(() => {
+    let cancelled = false;
     statApi
       .view()
-      .then(setView)
-      .catch((e) => setError(String(e)));
+      .then((v) => {
+        if (cancelled) return;
+        setView(v);
+        setError("");
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [refresh]);
 
   const open = (q: Query) => {
@@ -71,6 +82,7 @@ function InsightsTab({ view, onOpen, onSaved }: { view: StatLabView; onOpen: (q:
   const [tone, setTone] = useState<"all" | "good" | "bad">("all");
   const [text, setText] = useState("");
   const [pinned, setPinned] = useState<Set<string>>(new Set());
+  const [saveErr, setSaveErr] = useState("");
 
   const counts = useMemo(() => {
     const m = new Map<string, number>();
@@ -83,15 +95,27 @@ function InsightsTab({ view, onOpen, onSaved }: { view: StatLabView; onOpen: (q:
   );
 
   const pin = (i: Insight) => {
-    statApi.save(i.headline.replace(/\.$/, ""), i.query).then((s) => {
-      onSaved(s);
-      setPinned((p) => new Set(p).add(i.id));
-    });
+    statApi
+      .save(i.headline.replace(/\.$/, ""), i.query)
+      .then((s) => {
+        onSaved(s);
+        setPinned((p) => new Set(p).add(i.id));
+        setSaveErr("");
+      })
+      .catch((e) => setSaveErr(String(e)));
   };
-  const unpin = (id: number) => statApi.unsave(id).then(onSaved);
+  const unpin = (id: number) =>
+    statApi
+      .unsave(id)
+      .then((s) => {
+        onSaved(s);
+        setSaveErr("");
+      })
+      .catch((e) => setSaveErr(String(e)));
 
   return (
     <div className="sf-insights">
+      {saveErr && <p className="error small">{saveErr}</p>}
       <div className="sf-summary">
         <div className="sf-tile">
           <span className="sf-tile-label">This season</span>

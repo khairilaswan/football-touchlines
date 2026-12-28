@@ -5,13 +5,28 @@ import type { Query, QueryResult, StatLabView } from "./types";
 import { DEFAULT_QUERY } from "./types";
 
 /** Every match in the book, with search and quick filters. */
-export default function MatchLog({ view }: { view: StatLabView; onPlayer: (id: number) => void }) {
+export default function MatchLog({ view }: { view: StatLabView; onPlayer?: (id: number) => void }) {
   const [q, setQ] = useState<Query>({ ...DEFAULT_QUERY, season: "all", competition: "all" });
   const [r, setR] = useState<QueryResult | null>(null);
+  const [error, setError] = useState("");
   const [text, setText] = useState("");
 
   useEffect(() => {
-    statApi.query(q).then(setR);
+    let cancelled = false;
+    statApi
+      .query(q)
+      .then((res) => {
+        if (cancelled) return;
+        setR(res);
+        setError("");
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [q]);
 
   return (
@@ -46,6 +61,7 @@ export default function MatchLog({ view }: { view: StatLabView; onPlayer: (id: n
           ))}
         </div>
       </div>
+      {error && <p className="error small">{error}</p>}
       {r && (
         <>
           <p className="muted small sf-scope">

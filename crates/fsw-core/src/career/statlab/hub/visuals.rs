@@ -20,7 +20,7 @@ pub const PAGES: [&str; 5] = ["player", "match", "squad", "finances", "league"];
 /// The charts for one screen.
 pub fn page(world: &World, career: &Career, page: &str, args: &Value) -> Result<Vec<Panel>, String> {
     let an = analyst(world, career);
-    let ctx = Ctx { world, career, an, args };
+    let ctx = Ctx::new(world, career, an, args);
     Ok(match page {
         "player" => {
             let id = ctx.arg_id("player").ok_or("Which player?")?;
@@ -233,7 +233,7 @@ pub fn heat_map(ctx: &Ctx, p: &Player) -> Panel {
 /// week for the players it watches.
 pub fn value_trend(ctx: &Ctx, p: &Player) -> Panel {
     let mut points: Vec<(Date, i64)> = if p.club_id == Some(ctx.career.club_id) {
-        ctx.career.statlab.weeks.iter().filter_map(|w| w.players.iter().find(|x| x.id == p.id).map(|x| (w.date, x.value))).collect()
+        super::super::club_weeks(ctx.career).filter_map(|w| w.players.iter().find(|x| x.id == p.id).map(|x| (w.date, x.value))).collect()
     } else {
         ctx.career.statlab.watched.get(&p.id).cloned().unwrap_or_default()
     };
@@ -672,10 +672,52 @@ pub fn league(ctx: &Ctx, comp: Id) -> Vec<Panel> {
     if played_rounds.is_empty() || clubs.is_empty() {
         return vec![empty("positions", "Position over time", "xl", "The charts start after the first round of matches.")];
     }
-    // The table after each round.
-    let mut tables: Vec<(u16, Vec<crate::career::TableRow>)> = Vec::new();
+    // The table after each round, accumulated incrementally across rounds.
+    let mut by_round: BTreeMap<u16, Vec<&Fixture>> = BTreeMap::new();
+    for &f in fixtures.iter().filter(|f| f.result.is_some()) {
+        by_round.entry(f.round).or_default().push(f);
+    }
+    let mut row_map: BTreeMap<Id, crate::career::TableRow> =
+        clubs.iter().map(|&c| (c, crate::career::TableRow { club_id: c, ..Default::default() })).collect();
+    let mut tables: Vec<(u16, Vec<crate::career::TableRow>)> = Vec::with_capacity(played_rounds.len());
     for &r in &played_rounds {
-        let t = crate::career::table_from(fixtures.iter().copied().filter(|f| f.round <= r), &clubs);
+        if let Some(mut rfix) = by_round.remove(&r) {
+            rfix.sort_by_key(|f| (f.date, f.id));
+            for f in rfix {
+                let res = f.result.as_ref().unwrap();
+                for (club, gf, ga) in [(f.home, res.home_goals, res.away_goals), (f.away, res.away_goals, res.home_goals)] {
+                    let Some(row) = row_map.get_mut(&club) else { continue };
+                    row.played += 1;
+                    row.goals_for += u16::from(gf);
+                    row.goals_against += u16::from(ga);
+                    let c = match gf.cmp(&ga) {
+                        std::cmp::Ordering::Greater => {
+                            row.won += 1;
+                            row.points += 3;
+                            'W'
+                        }
+                        std::cmp::Ordering::Equal => {
+                            row.drawn += 1;
+                            row.points += 1;
+                            'D'
+                        }
+                        std::cmp::Ordering::Less => {
+                            row.lost += 1;
+                            'L'
+                        }
+                    };
+                    row.form.push(c);
+                    if row.form.len() > 5 {
+                        row.form.remove(0);
+                    }
+                }
+            }
+        }
+        let mut t: Vec<crate::career::TableRow> = row_map.values().cloned().collect();
+        t.sort_by(|a, b| {
+            let gd = |x: &crate::career::TableRow| i32::from(x.goals_for) - i32::from(x.goals_against);
+            b.points.cmp(&a.points).then(gd(b).cmp(&gd(a))).then(b.goals_for.cmp(&a.goals_for)).then(a.club_id.cmp(&b.club_id))
+        });
         tables.push((r, t));
     }
     let focus =

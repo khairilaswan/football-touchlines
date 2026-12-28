@@ -679,12 +679,28 @@ export default function CompetitionAnalysisScreen({
   // Reset cache when career advances
   useEffect(() => {
     cacheRef.current.clear();
-  }, [refresh, header.club_id]);
+  }, [refresh]);
+
+  // Reset competition selection, filters, and cache when switching clubs
+  useEffect(() => {
+    cacheRef.current.clear();
+    setCompKey(null);
+    setClubFilter("all");
+    setNationFilter("all");
+    setOnlyMyClub(false);
+    setConfedFilter("all");
+    setPosFilter("all");
+    setAgeFilter("all");
+    setMinMinutes(0);
+    setMinPlayed(0);
+    setSearch("");
+    setPage(1);
+  }, [header.club_id]);
 
   // Fetch data for active (compKey, entity)
   useEffect(() => {
     let cancelled = false;
-    const reqKey = `${compKey ?? "__default__"}|${entity}|${refresh}`;
+    const reqKey = `${header.club_id}|${compKey ?? "__default__"}|${entity}|${refresh}`;
     const cached = cacheRef.current.get(reqKey);
     if (cached) {
       setData(cached);
@@ -699,7 +715,7 @@ export default function CompetitionAnalysisScreen({
       .then((view) => {
         if (cancelled) return;
         cacheRef.current.set(reqKey, view);
-        cacheRef.current.set(`${view.selected_key}|${entity}|${refresh}`, view);
+        cacheRef.current.set(`${header.club_id}|${view.selected_key}|${entity}|${refresh}`, view);
         setData(view);
         if (compKey === null) setCompKey(view.selected_key);
         setLoading(false);
@@ -712,7 +728,7 @@ export default function CompetitionAnalysisScreen({
     return () => {
       cancelled = true;
     };
-  }, [compKey, entity, refresh]);
+  }, [compKey, entity, refresh, header.club_id]);
 
   // Close dropdowns on outside click or Escape
   useEffect(() => {

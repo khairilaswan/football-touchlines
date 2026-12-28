@@ -254,7 +254,6 @@ fn compare_tab(world: &World, career: &Career, args: &Value) -> Vec<Block> {
         actions("", vec![act("Choose players", "show").input(select("a", "First player", options.clone(), &a.map(|x| x.to_string()).unwrap_or_default())).input(select("b", "Second player", options, &b.map(|x| x.to_string()).unwrap_or_default())).primary()]),
     ];
     let (Some(a), Some(b)) = (a.and_then(|id| world.player(id)), b.and_then(|id| world.player(id))) else { return out };
-    let comp = comp_of(world, career);
     let stat = |p: &Player| {
         career.season.stats.values().filter_map(|m| m.get(&p.id)).fold(StatLine::default(), |mut acc, l| {
             acc.apps += l.apps;
@@ -265,7 +264,6 @@ fn compare_tab(world: &World, career: &Career, args: &Value) -> Vec<Block> {
             acc
         })
     };
-    let _ = comp;
     let (sa, sb) = (stat(a), stat(b));
     let mut rows: Vec<CompareRow> = Vec::new();
     let head = |l: &str| CompareRow { label: l.into(), heading: true, ..Default::default() };
@@ -365,11 +363,11 @@ fn planner_tab(world: &World, career: &Career) -> Vec<Block> {
         if short {
             gaps.push(format!("{pos:?}"));
         }
-        // The youngster most likely to step up.
+        // The youngster most likely to step up, as judged by the youth staff.
         let youth = world
             .squad(club)
             .filter(|p| p.squad == SquadRole::Youth && p.position == pos)
-            .max_by_key(|p| (p.hidden.potential, p.id))
+            .max_by_key(|p| (crate::career::academy::stars(world, career, club, p), p.ability, p.id))
             .map(|p| p.person.last_name.clone())
             .unwrap_or_default();
         rows.push(row(vec![

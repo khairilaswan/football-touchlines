@@ -134,11 +134,20 @@ pub struct NewsDesk {
     pub items: Vec<NewsItem>,
     #[serde(default)]
     pub next_id: u32,
-    /// League player numbers at the start of the month, and the season they belong to.
+    /// League player numbers at the start of the month, and the season/competition they belong to.
     #[serde(default)]
     pub month_base: BTreeMap<Id, MonthBase>,
     #[serde(default)]
     pub month_base_year: i32,
+    #[serde(default)]
+    pub month_base_comp: Id,
+}
+
+/// Clears club-scoped monthly award baselines when the manager switches clubs.
+pub(crate) fn reset_club(career: &mut Career) {
+    career.news.month_base.clear();
+    career.news.month_base_year = 0;
+    career.news.month_base_comp = 0;
 }
 
 fn club_name(world: &World, id: Id) -> String {
@@ -650,10 +659,11 @@ fn monthly_awards(world: &World, career: &mut Career) {
         .get(&league)
         .map(|m| m.iter().map(|(&p, l)| (p, MonthBase { apps: l.apps, rating_sum: l.rating_sum, goals: l.goals, assists: l.assists })).collect())
         .unwrap_or_default();
-    let same_season = career.news.month_base_year == career.season.year;
+    let same_scope = career.news.month_base_year == career.season.year && (career.news.month_base_comp == 0 || career.news.month_base_comp == league);
     let base = std::mem::replace(&mut career.news.month_base, current.clone());
     career.news.month_base_year = career.season.year;
-    if !same_season || !(matches!(today.month, 9..=12) || matches!(today.month, 1..=5)) {
+    career.news.month_base_comp = league;
+    if !same_scope || !(matches!(today.month, 9..=12) || matches!(today.month, 1..=5)) {
         return;
     }
     let month_start = if today.month == 1 { Date::new(today.year - 1, 12, 1) } else { Date::new(today.year, today.month - 1, 1) };

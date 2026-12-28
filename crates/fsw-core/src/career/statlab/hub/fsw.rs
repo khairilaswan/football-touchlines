@@ -44,15 +44,6 @@ fn pds(ctx: &Ctx) -> Vec<Panel> {
     if ivs.is_empty() || ms.is_empty() {
         return vec![empty("pds", "Player states", "xl", "No Performance Dynamics states logged at the club yet.")];
     }
-    // Each player's average rating, for the with/without comparison.
-    let mut avg: BTreeMap<Id, (f32, u32)> = BTreeMap::new();
-    for m in &ms {
-        for p in m.players.iter().filter(|p| p.played() && p.rating > 0.0) {
-            let e = avg.entry(p.id).or_default();
-            e.0 += p.rating;
-            e.1 += 1;
-        }
-    }
     // kind -> (known, matches, rating delta sum, starts)
     let mut by_kind: BTreeMap<Kind, (bool, u32, f32, u32)> = BTreeMap::new();
     for iv in ivs.iter() {
@@ -60,13 +51,25 @@ fn pds(ctx: &Ctx) -> Vec<Panel> {
         let e = by_kind.entry(iv.1).or_insert((false, 0, 0.0, 0));
         e.0 |= iv.4;
         e.3 += 1;
-        let Some((sum, n)) = avg.get(&pid).copied().filter(|a| a.1 >= 3) else { continue };
-        let base = sum / n as f32;
-        for m in ms.iter().filter(|m| active(iv, m.date)) {
-            if let Some(x) = m.player(pid).filter(|x| x.played() && x.rating > 0.0) {
-                e.1 += 1;
-                e.2 += x.rating - base;
+        // Baseline: player's matches while NOT carrying this active state.
+        let (mut base_sum, mut base_n) = (0.0f32, 0u32);
+        let mut active_ratings = Vec::new();
+        for m in &ms {
+            let Some(x) = m.player(pid).filter(|x| x.played() && x.rating > 0.0) else { continue };
+            if active(iv, m.date) {
+                active_ratings.push(x.rating);
+            } else {
+                base_sum += x.rating;
+                base_n += 1;
             }
+        }
+        if base_n < 3 {
+            continue;
+        }
+        let base = base_sum / base_n as f32;
+        for r in active_ratings {
+            e.1 += 1;
+            e.2 += r - base;
         }
     }
     let gate = ctx.an.level >= ADVANCED;
@@ -197,7 +200,7 @@ fn pds(ctx: &Ctx) -> Vec<Panel> {
 }
 
 fn mood(ctx: &Ctx) -> Vec<Panel> {
-    let weeks = &ctx.career.statlab.weeks;
+    let weeks: Vec<&crate::career::statlab::detail::Snapshot> = super::super::club_weeks(ctx.career).collect();
     let dweeks = &ctx.career.dynamics.weeks;
     let mut team = Vec::new();
     let mut coh = Vec::new();
@@ -372,7 +375,7 @@ fn talks(ctx: &Ctx) -> Vec<Panel> {
     // (personality, tone): (uses, rating delta sum)
     let mut grid: BTreeMap<(&str, String), (u32, f32)> = BTreeMap::new();
     let mut season_avg: BTreeMap<Id, (f32, u32)> = BTreeMap::new();
-    for m in ours(ctx.career) {
+    for m in ours(ctx.career).filter(|m| m.cat != Cat::Friendly && m.season == ctx.career.season.year) {
         for p in m.players.iter().filter(|p| p.played() && p.rating > 0.0) {
             let e = season_avg.entry(p.id).or_default();
             e.0 += p.rating;
@@ -447,7 +450,9 @@ fn talks(ctx: &Ctx) -> Vec<Panel> {
         panel("talk_tones", "What each tone did on the pitch", "l", bars)
             .sub(format!("{} talks and shouts over {} matches.", all.len(), ms.len()))
             .help("40. Talk effectiveness"),
-        panel("talk_best", "What works on whom", "l", Chart::Text { lines: best }).help("40. Talk effectiveness"),
+        panel("talk_best", "What works on whom", "l", Chart::Text { lines: best })
+            .help("40. Talk effectiveness")
+            .needs(&ctx.an, STANDARD),
         panel("talk_grid", "Rating against his average, by personality and tone", "xl", Chart::Table { columns: cols, rows })
             .help("40. Talk effectiveness")
             .needs(&ctx.an, STANDARD),
@@ -456,7 +461,7 @@ fn talks(ctx: &Ctx) -> Vec<Panel> {
 
 fn kickfeed(ctx: &Ctx) -> Vec<Panel> {
     let kf = &ctx.career.kickfeed;
-    let weeks = &ctx.career.statlab.weeks;
+    let weeks: Vec<&crate::career::statlab::detail::Snapshot> = super::super::club_weeks(ctx.career).collect();
     let mut mood = Vec::new();
     let mut ticks = Vec::new();
     for (i, w) in weeks.iter().enumerate() {

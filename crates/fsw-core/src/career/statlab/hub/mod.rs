@@ -576,7 +576,7 @@ pub fn section(world: &World, career: &Career, key: &str, tab: &str, args: &Valu
     let (k, title, tabs) = list.into_iter().find(|s| s.0 == key).ok_or_else(|| format!("There is no analytics screen called {key}."))?;
     let tab = if tabs.iter().any(|t| t.key == tab) { tab.to_string() } else { tabs[0].key.clone() };
     let an = analyst(world, career);
-    let ctx = Ctx { world, career, an: an.clone(), args };
+    let ctx = Ctx::new(world, career, an.clone(), args);
     let (controls, panels) = match k {
         "match" => matches::view(&ctx, &tab),
         "player" => players::view(&ctx, &tab),
@@ -602,9 +602,13 @@ pub struct Ctx<'a> {
     pub career: &'a Career,
     pub an: Analyst,
     pub args: &'a Value,
+    squad_cache: std::cell::OnceCell<Vec<&'a Player>>,
 }
 
 impl<'a> Ctx<'a> {
+    pub fn new(world: &'a World, career: &'a Career, an: Analyst, args: &'a Value) -> Self {
+        Self { world, career, an, args, squad_cache: std::cell::OnceCell::new() }
+    }
     pub fn arg(&self, key: &str) -> Option<String> {
         match self.args.get(key)? {
             Value::String(s) if !s.is_empty() => Some(s.clone()),
@@ -659,9 +663,13 @@ impl<'a> Ctx<'a> {
         ours(self.career).filter(|m| m.cat != Cat::Friendly && self.in_season(m)).collect()
     }
     pub fn squad(&self) -> Vec<&'a Player> {
-        let mut v: Vec<&Player> = self.world.players.iter().filter(|p| p.club_id == Some(self.career.club_id)).collect();
-        v.sort_by_key(|p| (pos_order(p.position), std::cmp::Reverse(p.ability)));
-        v
+        self.squad_cache
+            .get_or_init(|| {
+                let mut v: Vec<&Player> = self.world.squad(self.career.club_id).collect();
+                v.sort_by_key(|p| (pos_order(p.position), std::cmp::Reverse(p.ability)));
+                v
+            })
+            .clone()
     }
     /// The squad as picker options (current players first, then others in the book).
     pub fn player_options(&self) -> Vec<Opt> {
@@ -905,7 +913,7 @@ fn alert_state(ctx: &Ctx, a: &Alert) -> (bool, String) {
 pub fn dashboard(world: &World, career: &Career) -> Dashboard {
     let an = analyst(world, career);
     let null = Value::Null;
-    let ctx = Ctx { world, career, an: an.clone(), args: &null };
+    let ctx = Ctx::new(world, career, an.clone(), &null);
     let mut cache: BTreeMap<String, SectionView> = BTreeMap::new();
     let mut pins = Vec::new();
     for pin in &career.statlab.pins {
@@ -993,7 +1001,7 @@ pub(crate) fn check_alerts(world: &World, career: &mut Career) {
     let null = Value::Null;
     let mut fired = Vec::new();
     {
-        let ctx = Ctx { world, career, an: Analyst::default(), args: &null };
+        let ctx = Ctx::new(world, career, Analyst::default(), &null);
         for a in &career.statlab.alerts {
             let (on, status) = alert_state(&ctx, a);
             if !on {

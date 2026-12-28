@@ -445,6 +445,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack, sett
     super::chronicle::season_end(world, career, &record);
     super::extra::awards::season_closed(world, career, &record);
     super::extra::jobs::season_end(world, career);
+    super::statlab::season_end(career);
 
     // Next season's super cups: each nation's champion against its cup
     // winner (the runner-up when the champion won both).

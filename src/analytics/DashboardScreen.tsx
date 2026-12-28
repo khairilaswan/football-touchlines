@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Picker from "../statlab/Picker";
 import { anApi } from "./api";
 import { AnalystBadge, AskBox, PanelCard } from "./AnalyticsScreen";
@@ -19,22 +19,45 @@ export default function DashboardScreen({ refresh, onPlayer, ask, onOpen }: { re
   const [player, setPlayer] = useState("");
   const [n, setN] = useState(3);
   const [err, setErr] = useState("");
-  const load = () => anApi.dashboard().then(setD);
+  const [loadErr, setLoadErr] = useState("");
+  const seqRef = useRef(0);
+  const load = () => {
+    const seq = ++seqRef.current;
+    return anApi
+      .dashboard()
+      .then((res) => {
+        if (seq !== seqRef.current) return;
+        setD(res);
+        setLoadErr("");
+      })
+      .catch((e) => {
+        if (seq !== seqRef.current) return;
+        setLoadErr(String(e));
+      });
+  };
   useEffect(() => {
     load();
+    return () => {
+      seqRef.current += 1;
+    };
   }, [refresh]);
+  if (loadErr && !d) return <p className="error">{loadErr}</p>;
   if (!d) return <p className="muted">Loading…</p>;
-  const add = () =>
-    anApi
-      .addAlert(kind, NEEDS_PLAYER.has(kind) ? Number(player) || null : null, n)
-      .then(() => (setErr(""), load()))
+  const runMutation = (p: Promise<unknown>) =>
+    p
+      .then(() => {
+        setErr("");
+        return load();
+      })
       .catch((e) => setErr(String(e)));
+  const add = () => runMutation(anApi.addAlert(kind, NEEDS_PLAYER.has(kind) ? Number(player) || null : null, n));
   return (
     <div className="an">
       <div className="an-top">
         <h2 className="an-h">Analytics dashboard</h2>
         <AnalystBadge a={d.analyst} />
       </div>
+      {loadErr && <p className="error small">{loadErr}</p>}
       <AskBox initial={ask} onPlayer={onPlayer} onOpen={onOpen} />
       <div className="an-grid">
         {d.summary.map((p) => (
@@ -77,7 +100,7 @@ export default function DashboardScreen({ refresh, onPlayer, ask, onOpen }: { re
                   <strong>{a.text}</strong>
                   <span className="muted small"> — {a.on ? "triggered: " : ""}{a.status}</span>
                 </span>
-                <button className="link muted" onClick={() => anApi.removeAlert(a.id).then(load)}>
+                <button className="link muted" onClick={() => runMutation(anApi.removeAlert(a.id))}>
                   Remove
                 </button>
               </div>
@@ -98,16 +121,16 @@ export default function DashboardScreen({ refresh, onPlayer, ask, onOpen }: { re
               onPlayer={onPlayer}
               extra={
                 <>
-                  <button className="an-icon" disabled={i === 0} data-tip="Move up" onClick={() => anApi.movePin(pin.id, true).then(load)}>
+                  <button className="an-icon" disabled={i === 0} data-tip="Move up" onClick={() => runMutation(anApi.movePin(pin.id, true))}>
                     ↑
                   </button>
-                  <button className="an-icon" disabled={i === d.pins.length - 1} data-tip="Move down" onClick={() => anApi.movePin(pin.id, false).then(load)}>
+                  <button className="an-icon" disabled={i === d.pins.length - 1} data-tip="Move down" onClick={() => runMutation(anApi.movePin(pin.id, false))}>
                     ↓
                   </button>
                   <button className="an-icon" data-tip="Open where it came from" onClick={() => onOpen(pin.section, pin.tab, (pin.args as Record<string, unknown>) ?? {})}>
                     ↗
                   </button>
-                  <button className="an-icon" data-tip="Unpin" onClick={() => anApi.unpin(pin.id).then(load)}>
+                  <button className="an-icon" data-tip="Unpin" onClick={() => runMutation(anApi.unpin(pin.id))}>
                     ✕
                   </button>
                 </>

@@ -87,16 +87,24 @@ export default function Finder({
   const [savedNote, setSavedNote] = useState("");
 
   useEffect(() => {
+    let cancelled = false;
     const t = setTimeout(() => {
       statApi
         .query(query)
         .then((r) => {
+          if (cancelled) return;
           setResult(r);
           setError("");
         })
-        .catch((e) => setError(String(e)));
+        .catch((e) => {
+          if (cancelled) return;
+          setError(String(e));
+        });
     }, 120);
-    return () => clearTimeout(t);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
   }, [query]);
 
   const set = (patch: Partial<Query>) => {
@@ -139,11 +147,15 @@ export default function Finder({
       setSaveName(result?.headline.replace(/\.$/, "") ?? "");
       return;
     }
-    statApi.save(saveName, query).then((s) => {
-      onSaved(s);
-      setSaveName(null);
-      setSavedNote("Saved. It shows on the Insights tab and updates after every match.");
-    });
+    statApi
+      .save(saveName, query)
+      .then((s) => {
+        onSaved(s);
+        setSaveName(null);
+        setError("");
+        setSavedNote("Saved. It shows on the Insights tab and updates after every match.");
+      })
+      .catch((e) => setError(String(e)));
   };
 
   return (

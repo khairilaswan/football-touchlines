@@ -135,6 +135,7 @@ fn conditions(career: &Career, base: &Query) -> Vec<Cond> {
             e.1 += u32::from(p.part == Part::Start);
         }
         let mut scorers: Vec<Id> = m.goals.iter().filter(|g| g.ours && !g.own_goal).map(|g| g.scorer).collect();
+        scorers.sort_unstable();
         scorers.dedup();
         for s in scorers {
             apps.entry(s).or_default().2 += 1;

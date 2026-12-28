@@ -37,13 +37,28 @@ function val(r: ImpactRow, k: SortKey): number | string {
 export default function ImpactTab({ view, onOpen, onPlayer }: { view: StatLabView; onOpen: (q: Query) => void; onPlayer: (id: number) => void }) {
   const [scope, setScope] = useState<Query>(DEFAULT_QUERY);
   const [data, setData] = useState<ImpactView | null>(null);
+  const [error, setError] = useState("");
   const [text, setText] = useState("");
   const [current, setCurrent] = useState(true);
   const [minApps, setMinApps] = useState(3);
   const [sort, setSort] = useState<[SortKey, boolean]>(["apps", false]);
 
   useEffect(() => {
-    statApi.impact(scope).then(setData);
+    let cancelled = false;
+    statApi
+      .impact(scope)
+      .then((res) => {
+        if (cancelled) return;
+        setData(res);
+        setError("");
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [scope]);
 
   const rows = useMemo(() => {
@@ -69,6 +84,7 @@ export default function ImpactTab({ view, onOpen, onPlayer }: { view: StatLabVie
 
   return (
     <div className="sf-impact">
+      {error && <p className="error small">{error}</p>}
       <section className="card">
         <div className="sf-filterbar">
           <input className="sf-search" placeholder="Search a player or position (e.g. ST)…" value={text} onChange={(e) => setText(e.target.value)} />

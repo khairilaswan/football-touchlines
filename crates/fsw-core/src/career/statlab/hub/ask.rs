@@ -27,32 +27,40 @@ fn has(t: &str, words: &[&str]) -> bool {
     words.iter().any(|w| t.contains(w))
 }
 
-/// A player of ours (or a scouted one) named in the question.
-fn find_player(ctx: &Ctx, t: &str) -> Option<Id> {
-    let mut best: Option<(usize, Id)> = None;
-    let consider = |p: &crate::model::Player, best: &mut Option<(usize, Id)>, bonus: usize| {
+/// Players of ours (or scouted ones) named in the question, best matches first (up to 2).
+fn find_players(ctx: &Ctx, t: &str) -> Vec<Id> {
+    let mut matches: Vec<(usize, Id)> = Vec::new();
+    let consider = |p: &crate::model::Player, matches: &mut Vec<(usize, Id)>, bonus: usize| {
         let full = norm(&p.person.full_name());
         let last = norm(&p.person.last_name);
-        let score = if t.contains(full.trim()) {
+        let score = if full.trim().len() >= 3 && t.contains(&full) {
             100 + full.len()
         } else if last.trim().len() >= 3 && t.contains(&last) {
             50 + last.len()
         } else {
             return;
         } + bonus;
-        if best.is_none_or(|b| score > b.0) {
-            *best = Some((score, p.id));
-        }
+        matches.push((score, p.id));
     };
     for p in ctx.squad() {
-        consider(p, &mut best, 10);
+        consider(p, &mut matches, 10);
     }
-    if best.is_none() {
-        for p in ctx.world.players.iter().filter(|p| crate::career::recruit::knowledge(ctx.world, ctx.career, p) >= 30) {
-            consider(p, &mut best, 0);
+    if matches.len() < 2 {
+        for p in ctx.world.players.iter().filter(|p| p.club_id != Some(ctx.career.club_id) && crate::career::recruit::knowledge(ctx.world, ctx.career, p) >= 30) {
+            consider(p, &mut matches, 0);
         }
     }
-    best.map(|b| b.1)
+    matches.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut out = Vec::new();
+    for (_, id) in matches {
+        if !out.contains(&id) {
+            out.push(id);
+            if out.len() == 2 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn find_club(ctx: &Ctx, t: &str) -> Option<Id> {
@@ -86,8 +94,9 @@ pub fn ask(world: &World, career: &Career, question: &str) -> Answer {
     let t = norm(question);
     let null = Value::Null;
     let an = analyst(world, career);
-    let ctx = Ctx { world, career, an, args: &null };
-    let player = find_player(&ctx, &t);
+    let ctx = Ctx::new(world, career, an, &null);
+    let players_found = find_players(&ctx, &t);
+    let player = players_found.first().copied();
     let club = find_club(&ctx, &t);
     let next_opp = career.next_fixture().map(|f| if f.home == career.club_id { f.away } else { f.home });
 
@@ -148,27 +157,17 @@ pub fn ask(world: &World, career: &Career, question: &str) -> Answer {
         } else {
             "profile"
         };
-        route = Some(("player", tab, pid(id)));
+        let args = if tab == "compare" && players_found.len() >= 2 {
+            serde_json::json!({ "player": id.to_string(), "compare": [players_found[1].to_string()] })
+        } else {
+            pid(id)
+        };
+        route = Some(("player", tab, args));
     }
     if route.is_none() {
-        let opp_words = has(
-            &t,
-            &[
-                " opponent",
-                " opposition",
-                " next match",
-                " next game",
-                " them ",
-                " their ",
-                " weakness",
-                " strengths",
-                " manager",
-                " head to head",
-                " h2h",
-                " record against",
-            ],
-        );
-        if club.is_some() || (opp_words && next_opp.is_some() && !has(&t, &[" our ", " we "])) {
+        let explicit_opp = has(&t, &[" opponent", " opposition", " next match", " next game", " head to head", " h2h", " record against"]);
+        let opp_words = explicit_opp || has(&t, &[" them ", " their ", " weakness", " strengths", " manager"]);
+        if club.is_some() || (next_opp.is_some() && (explicit_opp || (opp_words && !has(&t, &[" our ", " we "])))) {
             let opp = club.or(next_opp).unwrap();
             let tab = if has(&t, &[" head to head", " h2h", " record against", " against them", " beaten them", " beat them", " history"]) {
                 "h2h"

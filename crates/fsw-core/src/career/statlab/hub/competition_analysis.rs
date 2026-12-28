@@ -2107,6 +2107,7 @@ pub fn build(world: &World, career: &Career, comp_key: Option<&str>, entity: Opt
             .statlab
             .matches
             .iter()
+            .filter(|m| m.season == career.season.year)
             .filter_map(|m| m.detail.as_deref().map(|d| (m.fixture_id, (d, m.club_id))))
             .collect();
 

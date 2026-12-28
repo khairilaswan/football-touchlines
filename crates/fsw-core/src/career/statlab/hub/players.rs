@@ -99,14 +99,15 @@ fn player_pick<'a>(ctx: &Ctx<'a>) -> Option<&'a crate::model::Player> {
 fn known_options(ctx: &Ctx) -> Vec<Opt> {
     let mut v: Vec<Opt> =
         ctx.squad().iter().map(|p| Opt { value: p.id.to_string(), label: p.person.display_name(), detail: Some(format!("{:?}, ours", p.position)) }).collect();
-    let mut others: Vec<&crate::model::Player> = ctx
+    let mut others: Vec<(&crate::model::Player, u8)> = ctx
         .world
         .players
         .iter()
         .filter(|p| p.club_id != Some(ctx.career.club_id) && crate::career::recruit::knowledge(ctx.world, ctx.career, p) >= 30)
+        .map(|p| (p, crate::career::market::known_ability(ctx.world, ctx.career, p).0))
         .collect();
-    others.sort_by_key(|p| std::cmp::Reverse(p.ability));
-    for p in others.into_iter().take(300) {
+    others.sort_by_key(|(p, est)| (std::cmp::Reverse(*est), std::cmp::Reverse(p.value), p.id));
+    for (p, _) in others.into_iter().take(300) {
         let club = p.club_id.map(|c| ctx.club(c)).unwrap_or_else(|| "free agent".into());
         v.push(Opt { value: p.id.to_string(), label: p.person.display_name(), detail: Some(format!("{:?}, {club} (scouted)", p.position)) });
     }
@@ -117,7 +118,13 @@ pub fn view(ctx: &Ctx, tab: &str) -> (Vec<Control>, Vec<Panel>) {
     let Some(p) = player_pick(ctx) else {
         return (Vec::new(), vec![empty("none", "No players", "xl", "There is no squad to analyse.")]);
     };
-    let mut controls = vec![select("player", "Player", if tab == "compare" { known_options(ctx) } else { ctx.player_options() }, p.id.to_string())];
+    let known = (tab == "compare").then(|| known_options(ctx));
+    let mut controls = vec![select(
+        "player",
+        "Player",
+        known.clone().unwrap_or_else(|| ctx.player_options()),
+        p.id.to_string(),
+    )];
     let panels = match tab {
         "form" => form(ctx, p),
         "role" => role_fit(ctx, p),
@@ -133,7 +140,7 @@ pub fn view(ctx: &Ctx, tab: &str) -> (Vec<Control>, Vec<Panel>) {
                 key: "compare".into(),
                 label: "Compare with".into(),
                 kind: "multi".into(),
-                options: known_options(ctx),
+                options: known.unwrap_or_default(),
                 value: picked.clone(),
                 max: 3,
             });
@@ -310,7 +317,8 @@ pub fn percentiles(ctx: &Ctx, p: &crate::model::Player) -> (Vec<PctRow>, usize) 
             .collect();
         vals.sort_by(f32::total_cmp);
         let pct = (vals.len() >= 4).then(|| pct_of(&vals, mine));
-        rows.push(PctRow { label: label.into(), value: fmt_metric(label, mine), pct, group: group.into() });
+        let lbl = if pct.is_some() { format!("{label} (n={})", vals.len()) } else { label.into() };
+        rows.push(PctRow { label: lbl, value: fmt_metric(label, mine), pct, group: group.into() });
     }
     (rows, hidden)
 }
@@ -649,7 +657,12 @@ fn similar(ctx: &Ctx, p: &crate::model::Player) -> Vec<Panel> {
 // ------------------------------------------------------------ workload
 
 fn workload(ctx: &Ctx, p: &crate::model::Player) -> Vec<Panel> {
-    let ms: Vec<&BookMatch> = ours(ctx.career).filter(|m| m.season == ctx.career.season.year).collect();
+    let own = p.club_id == Some(ctx.career.club_id);
+    let knowledge = if own { 100 } else { crate::career::recruit::knowledge(ctx.world, ctx.career, p) };
+    if !own && knowledge < 50 {
+        return vec![empty("work_locked", "Workload", "xl", "Workload and medical risk are only available for your squad or well-scouted players.")];
+    }
+    let ms: Vec<&BookMatch> = ours(ctx.career).filter(|m| m.season == ctx.career.season.year && m.cat != Cat::Friendly).collect();
     let mut pts_min = Vec::new();
     let mut pts_dist = Vec::new();
     let mut ticks = Vec::new();
@@ -672,9 +685,9 @@ fn workload(ctx: &Ctx, p: &crate::model::Player) -> Vec<Panel> {
     let cond = ctx.career.players.get(&p.id).map(|s| s.condition).unwrap_or(1.0);
     let prone = p.hidden.injury_proneness;
     let age = p.person.birth_date.age_on(ctx.career.date);
-    // A simple risk read: recent load, age, condition and (for good analysts) proneness.
+    // A simple risk read: recent load, age, condition and (for own/heavily scouted players with good analysts) proneness.
     let mut risk = (m14 as f32 / 270.0) * 35.0 + (1.0 - cond) * 60.0 + if age >= 31 { 10.0 } else { 0.0 };
-    if ctx.an.level >= ADVANCED {
+    if ctx.an.level >= ADVANCED && (own || knowledge >= 75) {
         risk += f32::from(prone) * 0.25;
     }
     let risk = risk.clamp(0.0, 100.0);
@@ -758,9 +771,9 @@ fn peak_age(pos: Position) -> f32 {
     }
 }
 
-/// The analysts' read of a hidden number: the truth blurred by their level.
-pub fn blur(ctx: &Ctx, salt: &str, id: Id, truth: u8) -> (u8, u8) {
-    let err = (100u8.saturating_sub(ctx.an.level) / 4).max(2);
+/// Blurs a hidden number using an effective accuracy level (0..=100).
+fn blur_at(ctx: &Ctx, level: u8, salt: &str, id: Id, truth: u8) -> (u8, u8) {
+    let err = (100u8.saturating_sub(level) / 4).max(2);
     let h = hash_str(&format!("{salt}-{id}-{}", ctx.career.season.year));
     let shift = (h % (u64::from(err) + 1)) as i32 - i32::from(err) / 2;
     let mid = (i32::from(truth) + shift).clamp(1, 99);
@@ -769,31 +782,46 @@ pub fn blur(ctx: &Ctx, salt: &str, id: Id, truth: u8) -> (u8, u8) {
     (lo, hi)
 }
 
+/// The analysts' read of a hidden number: the truth blurred by their level.
+pub fn blur(ctx: &Ctx, salt: &str, id: Id, truth: u8) -> (u8, u8) {
+    blur_at(ctx, ctx.an.level, salt, id, truth)
+}
+
 fn development(ctx: &Ctx, p: &crate::model::Player) -> Vec<Panel> {
+    let own = p.club_id == Some(ctx.career.club_id);
+    let knowledge = if own { 100 } else { crate::career::recruit::knowledge(ctx.world, ctx.career, p) };
+    if !own && knowledge < 30 {
+        return vec![empty("development", "Development curve", "xl", "Scout this player to unlock development projections.")];
+    }
     let age_now = p.person.birth_date.age_on(ctx.career.date) as f32;
     let mut hist: Vec<(f32, f32)> = Vec::new();
-    if let Some(h) = ctx.career.player_history.get(&p.id) {
-        for s in h {
-            if let Some(a) = s.ability {
-                hist.push((age_now - (ctx.career.season.year - s.year) as f32 + 0.5, f32::from(a)));
+    let club_wks: Vec<&crate::career::statlab::detail::Snapshot> = super::super::club_weeks(ctx.career).collect();
+    let start = club_wks.first().map(|w| w.date);
+    if own {
+        if let Some(h) = ctx.career.player_history.get(&p.id) {
+            for s in h {
+                if let Some(a) = s.ability {
+                    hist.push((age_now - (ctx.career.season.year - s.year) as f32 + 0.5, f32::from(a)));
+                }
+            }
+        }
+        for w in &club_wks {
+            if let Some(sp) = w.players.iter().find(|x| x.id == p.id) {
+                let years = (ctx.career.date.to_days() - w.date.to_days()) as f32 / 365.0;
+                hist.push((r2(age_now - years), f32::from(sp.ability)));
             }
         }
     }
-    let start = ctx.career.statlab.weeks.first().map(|w| w.date);
-    for w in &ctx.career.statlab.weeks {
-        if let Some(sp) = w.players.iter().find(|x| x.id == p.id) {
-            let years = (ctx.career.date.to_days() - w.date.to_days()) as f32 / 365.0;
-            hist.push((r2(age_now - years), f32::from(sp.ability)));
-        }
-    }
-    hist.push((age_now, f32::from(p.ability)));
+    let cur_ability = if own { p.ability } else { crate::career::market::known_ability(ctx.world, ctx.career, p).0 };
+    hist.push((age_now, f32::from(cur_ability)));
     hist.sort_by(|a, b| a.0.total_cmp(&b.0));
     hist.dedup_by(|a, b| (a.0 - b.0).abs() < 0.01);
-    let (lo, hi) = blur(ctx, "pot", p.id, p.hidden.potential.max(p.ability));
+    let eff_level = if own { ctx.an.level } else { ctx.an.level.min(knowledge) };
+    let (lo, hi) = blur_at(ctx, eff_level, "pot", p.id, p.hidden.potential.max(cur_ability));
     let peak = peak_age(p.position).max(age_now);
     let mid = (f32::from(lo) + f32::from(hi)) / 2.0;
     let fc = |target: f32| -> Vec<(f32, f32)> {
-        let a0 = f32::from(p.ability);
+        let a0 = f32::from(cur_ability);
         let target = target.max(a0);
         let mut v = Vec::new();
         let mut age = age_now;
@@ -812,7 +840,13 @@ fn development(ctx: &Ctx, p: &crate::model::Player) -> Vec<Panel> {
     f_lo.dashed = true;
     let mut f_hi = series("High case", "muted", fc(f32::from(hi)));
     f_hi.dashed = true;
-    let note = if start.is_none() { "Weekly readings start from now; earlier points come from season-end records." } else { "" };
+    let note = if !own {
+        "External projection based on scouted knowledge; deeper scouting narrows the band."
+    } else if start.is_none() {
+        "Weekly readings start from now; earlier points come from season-end records."
+    } else {
+        ""
+    };
     let mut pn = panel(
         "development",
         "Development curve",
@@ -840,7 +874,7 @@ fn value(ctx: &Ctx, p: &crate::model::Player) -> Vec<Panel> {
     let mut pts: Vec<(f32, f32)> = Vec::new();
     let mut ticks = Vec::new();
     let weeks: Vec<(&crate::career::statlab::detail::Snapshot, &crate::career::statlab::detail::SnapPlayer)> =
-        ctx.career.statlab.weeks.iter().filter_map(|w| w.players.iter().find(|x| x.id == p.id).map(|sp| (w, sp))).collect();
+        super::super::club_weeks(ctx.career).filter_map(|w| w.players.iter().find(|x| x.id == p.id).map(|sp| (w, sp))).collect();
     for (i, (w, sp)) in weeks.iter().enumerate() {
         pts.push((i as f32, r2(sp.value as f32 / 1e6)));
         if i % 4 == 0 {
@@ -913,26 +947,45 @@ fn value(ctx: &Ctx, p: &crate::model::Player) -> Vec<Panel> {
 // ------------------------------------------------------------ hidden hints
 
 fn hidden(ctx: &Ctx, p: &crate::model::Player) -> Vec<Panel> {
+    let own = p.club_id == Some(ctx.career.club_id);
+    let knowledge = if own { 100 } else { crate::career::recruit::knowledge(ctx.world, ctx.career, p) };
+    if !own && knowledge < 50 {
+        return vec![empty("hidden", "Hidden-stat hints", "xl", "Hidden traits require your own player or a detailed scouting report (50%+ knowledge).")];
+    }
+    let eff_level = if own { ctx.an.level } else { ctx.an.level.min(knowledge) };
     let h = &p.hidden;
-    let items: [(&str, &str, u8, &str); 5] = [
-        ("Consistency", "cons", h.consistency, "How often he plays to his level."),
-        ("Big-match temperament", "big", h.important_matches, "Raises or shrinks in finals, derbies and title deciders."),
-        ("Injury proneness", "inj", h.injury_proneness, "Higher means more often hurt."),
-        ("Dirtiness", "dirty", h.dirtiness, "Cynical fouls, time wasting, diving."),
-        ("Potential", "pot", h.potential.max(p.ability), "The ceiling the analysts expect."),
+    let items: [(&str, &str, u8, &str, bool); 5] = [
+        ("Consistency", "cons", h.consistency, "How often he plays to his level.", false),
+        ("Big-match temperament", "big", h.important_matches, "Raises or shrinks in finals, derbies and title deciders.", false),
+        ("Injury proneness", "inj", h.injury_proneness, "Higher means more often hurt.", true),
+        ("Dirtiness", "dirty", h.dirtiness, "Cynical fouls, time wasting, diving.", true),
+        ("Potential", "pot", h.potential.max(p.ability), "The ceiling the analysts expect.", false),
     ];
     let mut rows = Vec::new();
-    for (label, salt, truth, what) in items {
-        let (lo, hi) = blur(ctx, salt, p.id, truth);
-        let word = |v: u8| match v {
-            0..=29 => "low",
-            30..=49 => "below average",
-            50..=64 => "average",
-            65..=79 => "good",
-            _ => "very high",
+    for (label, salt, truth, what, bad_high) in items {
+        let (lo, hi) = blur_at(ctx, eff_level, salt, p.id, truth);
+        let word = |v: u8| {
+            if bad_high {
+                match v {
+                    0..=29 => "low",
+                    30..=49 => "below average",
+                    50..=64 => "average",
+                    65..=79 => "high",
+                    _ => "very high",
+                }
+            } else {
+                match v {
+                    0..=29 => "low",
+                    30..=49 => "below average",
+                    50..=64 => "average",
+                    65..=79 => "good",
+                    _ => "very high",
+                }
+            }
         };
         let mid = ((u16::from(lo) + u16::from(hi)) / 2) as u8;
-        rows.push(PctRow { label: format!("{label}: {lo}–{hi} ({})", word(mid)), value: what.into(), pct: Some(mid), group: String::new() });
+        let bar_pct = if bad_high { 100u8.saturating_sub(mid) } else { mid };
+        rows.push(PctRow { label: format!("{label}: {lo}–{hi} ({})", word(mid)), value: what.into(), pct: Some(bar_pct), group: String::new() });
     }
     // Evidence the analysts lean on.
     let ratings: Vec<f32> = ours(ctx.career).filter_map(|m| m.player(p.id).filter(|x| x.played() && x.rating > 0.0).map(|x| x.rating)).collect();
@@ -962,7 +1015,7 @@ fn hidden(ctx: &Ctx, p: &crate::model::Player) -> Vec<Panel> {
     if big.len() >= 3 {
         lines.push(line(format!("In cup ties and against stronger sides he averages {:.2}.", big.iter().sum::<f32>() / big.len() as f32), ""));
     }
-    let width = (100u8.saturating_sub(ctx.an.level) / 4).max(2);
+    let width = (100u8.saturating_sub(eff_level) / 4).max(2);
     vec![
         panel("hidden", "Hidden-stat hints", "l", Chart::Percentiles { rows })
             .sub(format!("Ranges about {width} points wide: better analysts narrow them. Your department: {} ({}).", ctx.an.tier, ctx.an.level))

@@ -84,8 +84,22 @@ fn tone(r: &Rec) -> String {
 
 // ------------------------------------------------------------ style
 
+/// Per-game float averages for one club across league matches with recorded stats.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LeagueAvg {
+    pub possession: f32,
+    pub shots: f32,
+    pub on_target: f32,
+    pub xg: f32,
+    pub passes: f32,
+    pub pass_pct: f32,
+    pub tackles: f32,
+    pub fouls: f32,
+    pub corners: f32,
+}
+
 /// Every league club's average numbers this season, from all results.
-pub fn league_numbers(ctx: &Ctx) -> Vec<(Id, u32, ResultStats, ResultStats)> {
+pub fn league_numbers(ctx: &Ctx) -> Vec<(Id, u32, LeagueAvg, LeagueAvg)> {
     let Some(comp) = ctx.world.club(ctx.career.club_id).map(|c| c.competition_id) else { return Vec::new() };
     let clubs = ctx.career.season.leagues.get(&comp).cloned().unwrap_or_default();
     let mut acc: BTreeMap<Id, (u32, [f32; 9], [f32; 9])> = BTreeMap::new();
@@ -117,16 +131,16 @@ pub fn league_numbers(ctx: &Ctx) -> Vec<(Id, u32, ResultStats, ResultStats)> {
     }
     let back = |n: u32, v: [f32; 9]| {
         let k = n.max(1) as f32;
-        ResultStats {
+        LeagueAvg {
             possession: v[0] / k,
-            shots: (v[1] / k).round() as u16,
-            on_target: (v[2] / k).round() as u16,
+            shots: v[1] / k,
+            on_target: v[2] / k,
             xg: v[3] / k,
-            passes: (v[4] / k).round() as u16,
+            passes: v[4] / k,
             pass_pct: v[5] / k,
-            tackles: (v[6] / k).round() as u16,
-            fouls: (v[7] / k).round() as u16,
-            corners: (v[8] / k).round() as u16,
+            tackles: v[6] / k,
+            fouls: v[7] / k,
+            corners: v[8] / k,
         }
     };
     clubs.iter().filter_map(|c| acc.get(c).map(|(n, a, b)| (*c, *n, back(*n, *a), back(*n, *b)))).collect()
@@ -152,20 +166,20 @@ fn style(ctx: &Ctx) -> Vec<Panel> {
         detail: format!("{n} league matches"),
         player: None,
     };
-    let poss: Vec<Point> = rows.iter().map(|(id, n, a, _)| pt(*id, a.possession, f32::from(a.passes), *n)).collect();
+    let poss: Vec<Point> = rows.iter().map(|(id, n, a, _)| pt(*id, a.possession, a.passes, *n)).collect();
     let xg: Vec<Point> = rows.iter().map(|(id, n, a, b)| pt(*id, a.xg, b.xg, *n)).collect();
-    let press: Vec<Point> = rows.iter().map(|(id, n, a, b)| pt(*id, f32::from(a.tackles) + f32::from(a.fouls), f32::from(b.pass_pct as u16), *n)).collect();
-    let avg = |f: &dyn Fn(&ResultStats) -> f32| rows.iter().map(|r| f(&r.2)).sum::<f32>() / rows.len() as f32;
+    let press: Vec<Point> = rows.iter().map(|(id, n, a, b)| pt(*id, a.tackles + a.fouls, b.pass_pct, *n)).collect();
+    let avg = |f: &dyn Fn(&LeagueAvg) -> f32| rows.iter().map(|r| f(&r.2)).sum::<f32>() / rows.len() as f32;
     // Our fingerprint: percentile on each axis among the league.
-    let axes: [(&str, fn(&ResultStats, &ResultStats) -> f32); 8] = [
+    let axes: [(&str, fn(&LeagueAvg, &LeagueAvg) -> f32); 8] = [
         ("Possession", |a, _| a.possession),
-        ("Passing volume", |a, _| f32::from(a.passes)),
+        ("Passing volume", |a, _| a.passes),
         ("Pass accuracy", |a, _| a.pass_pct),
-        ("Shots", |a, _| f32::from(a.shots)),
-        ("Chance quality", |a, _| if a.shots > 0 { a.xg / f32::from(a.shots) } else { 0.0 }),
-        ("Aggression", |a, _| f32::from(a.tackles) + f32::from(a.fouls)),
-        ("Set-piece threat", |a, _| f32::from(a.corners)),
-        ("Shots allowed (fewer)", |_, b| -f32::from(b.shots)),
+        ("Shots", |a, _| a.shots),
+        ("Chance quality", |a, _| if a.shots > 0.0 { a.xg / a.shots } else { 0.0 }),
+        ("Aggression", |a, _| a.tackles + a.fouls),
+        ("Set-piece threat", |a, _| a.corners),
+        ("Shots allowed (fewer)", |_, b| -b.shots),
     ];
     let mut values = Vec::new();
     let mut avg_vals = Vec::new();
@@ -220,7 +234,7 @@ fn style(ctx: &Ctx) -> Vec<Panel> {
                 y_label: "Passes a game".into(),
                 points: poss,
                 x_ref: Some(avg(&|s| s.possession)),
-                y_ref: Some(avg(&|s| f32::from(s.passes))),
+                y_ref: Some(avg(&|s| s.passes)),
                 quadrants: vec!["Few passes, much ball".into(), "Patient possession".into(), "Direct".into(), "Lots of passes, less ball".into()],
             },
         )
@@ -379,14 +393,15 @@ fn lineups(ctx: &Ctx) -> Vec<Panel> {
 
 fn states(ctx: &Ctx) -> Vec<Panel> {
     let ms = ctx.season_matches();
-    // minutes, goals for, goals against, xG for, xG against: leading, level, trailing
-    let mut acc = [[0f32; 5]; 3];
+    // minutes, detail_minutes, goals for, goals against, xG for, xG against: leading, level, trailing
+    let mut acc = [[0f32; 6]; 3];
     let (mut led, mut trailed) = (Rec::default(), Rec::default());
     let (mut scored_first, mut conceded_first) = (Rec::default(), Rec::default());
     for m in &ms {
         let mut goals: Vec<(u16, bool)> = m.goals.iter().map(|g| (g.minute, g.ours)).collect();
         goals.sort_by_key(|g| g.0);
         let len = m.length();
+        let has_detail = m.detail.is_some();
         let state = |gf: i32, ga: i32| {
             if gf > ga {
                 0
@@ -401,9 +416,14 @@ fn states(ctx: &Ctx) -> Vec<Panel> {
         let (mut was_ahead, mut was_behind) = (false, false);
         for (minute, ours) in &goals {
             let minute = (*minute).min(len);
-            acc[state(gf, ga)][0] += f32::from(minute.saturating_sub(last));
+            let span = f32::from(minute.saturating_sub(last));
+            let st = state(gf, ga);
+            acc[st][0] += span;
+            if has_detail {
+                acc[st][1] += span;
+            }
             last = minute;
-            acc[state(gf, ga)][if *ours { 1 } else { 2 }] += 1.0;
+            acc[st][if *ours { 2 } else { 3 }] += 1.0;
             if *ours {
                 gf += 1;
             } else {
@@ -412,7 +432,12 @@ fn states(ctx: &Ctx) -> Vec<Panel> {
             was_ahead |= gf > ga;
             was_behind |= ga > gf;
         }
-        acc[state(gf, ga)][0] += f32::from(len.saturating_sub(last));
+        let rem = f32::from(len.saturating_sub(last));
+        let st = state(gf, ga);
+        acc[st][0] += rem;
+        if has_detail {
+            acc[st][1] += rem;
+        }
         if was_ahead {
             led.add(m);
         }
@@ -436,16 +461,16 @@ fn states(ctx: &Ctx) -> Vec<Panel> {
                         }
                     }
                 }
-                acc[state(f, a)][if s.us { 3 } else { 4 }] += s.xg;
+                acc[state(f, a)][if s.us { 4 } else { 5 }] += s.xg;
             }
         }
     }
     let names = ["Leading", "Level", "Trailing"];
     let rows = (0..3)
         .map(|i| {
-            let [mins, gf, ga, xf, xa] = acc[i];
-            let per = |v: f32| if mins > 0.0 { format!("{:.2}", v / mins * 90.0) } else { "—".into() };
-            row(vec![names[i].into(), format!("{:.0}", mins), format!("{gf:.0}"), format!("{ga:.0}"), per(gf), per(ga), per(xf), per(xa)])
+            let [mins, dmins, gf, ga, xf, xa] = acc[i];
+            let per = |v: f32, m: f32| if m > 0.0 { format!("{:.2}", v / m * 90.0) } else { "—".into() };
+            row(vec![names[i].into(), format!("{:.0}", mins), format!("{gf:.0}"), format!("{ga:.0}"), per(gf, mins), per(ga, mins), per(xf, dmins), per(xa, dmins)])
         })
         .collect();
     let total: f32 = acc.iter().map(|a| a[0]).sum::<f32>().max(1.0);
@@ -571,6 +596,7 @@ fn fatigue(ctx: &Ctx) -> Vec<Panel> {
     // Goals and xG per 90, before and after the 70th minute.
     let (mut early, mut late) = ([0f32; 4], [0f32; 4]);
     let (mut early_min, mut late_min) = (0f32, 0f32);
+    let (mut early_dmin, mut late_dmin) = (0f32, 0f32);
     for m in &ms {
         let len = f32::from(m.length());
         early_min += 70.0;
@@ -580,6 +606,8 @@ fn fatigue(ctx: &Ctx) -> Vec<Panel> {
             t[usize::from(!g.ours)] += 1.0;
         }
         if let Some(d) = m.detail.as_ref() {
+            early_dmin += 70.0;
+            late_dmin += len - 70.0;
             for s in &d.shots {
                 let t = if s.minute > 70 { &mut late } else { &mut early };
                 t[2 + usize::from(!s.us)] += s.xg;
@@ -591,8 +619,16 @@ fn fatigue(ctx: &Ctx) -> Vec<Panel> {
     let bars = Chart::Bars {
         categories: cats,
         series: vec![
-            BarSeries { name: "Minutes 1-70".into(), colour: "us".into(), values: early.iter().map(|v| p90(*v, early_min)).collect() },
-            BarSeries { name: "After 70".into(), colour: "bad".into(), values: late.iter().map(|v| p90(*v, late_min)).collect() },
+            BarSeries {
+                name: "Minutes 1-70".into(),
+                colour: "us".into(),
+                values: vec![p90(early[0], early_min), p90(early[1], early_min), p90(early[2], early_dmin), p90(early[3], early_dmin)],
+            },
+            BarSeries {
+                name: "After 70".into(),
+                colour: "bad".into(),
+                values: vec![p90(late[0], late_min), p90(late[1], late_min), p90(late[2], late_dmin), p90(late[3], late_dmin)],
+            },
         ],
         stacked: false,
         horizontal: false,
@@ -712,30 +748,38 @@ pub fn xpts(xf: f32, xa: f32) -> f32 {
 fn luck(ctx: &Ctx) -> Vec<Panel> {
     let Some(comp) = ctx.world.club(ctx.career.club_id).map(|c| c.competition_id) else { return Vec::new() };
     let table = ctx.career.table(comp);
-    let mut acc: BTreeMap<Id, (u32, f32, f32, f32)> = BTreeMap::new();
+    // (matches with xG, actual pts in those matches, xG for, xG against, xPts)
+    let mut acc: BTreeMap<Id, (u32, u32, f32, f32, f32)> = BTreeMap::new();
     for f in ctx.career.season.fixtures.iter().filter(|f| f.competition_id == comp && f.kind == FixtureKind::League) {
-        let Some(st) = f.result.as_ref().and_then(|r| r.stats) else { continue };
-        for (club, a, b) in [(f.home, st[0].xg, st[1].xg), (f.away, st[1].xg, st[0].xg)] {
+        let Some(r) = f.result.as_ref() else { continue };
+        let Some(st) = r.stats else { continue };
+        let (hp, ap) = match r.home_goals.cmp(&r.away_goals) {
+            std::cmp::Ordering::Greater => (3u32, 0u32),
+            std::cmp::Ordering::Equal => (1u32, 1u32),
+            std::cmp::Ordering::Less => (0u32, 3u32),
+        };
+        for (club, pts, a, b) in [(f.home, hp, st[0].xg, st[1].xg), (f.away, ap, st[1].xg, st[0].xg)] {
             let e = acc.entry(club).or_default();
             e.0 += 1;
-            e.1 += a;
-            e.2 += b;
-            e.3 += xpts(a, b);
+            e.1 += pts;
+            e.2 += a;
+            e.3 += b;
+            e.4 += xpts(a, b);
         }
     }
     if acc.is_empty() {
         return vec![empty("xg_table", "xG table", "xl", "The xG table fills in once league results with recorded numbers come in.")];
     }
-    let mut rows: Vec<(usize, &crate::career::TableRow, (u32, f32, f32, f32))> =
+    let mut rows: Vec<(usize, &crate::career::TableRow, (u32, u32, f32, f32, f32))> =
         table.iter().enumerate().map(|(i, r)| (i + 1, r, acc.get(&r.club_id).copied().unwrap_or_default())).collect();
     let mut by_xpts = rows.clone();
-    by_xpts.sort_by(|a, b| b.2 .3.total_cmp(&a.2 .3));
+    by_xpts.sort_by(|a, b| b.2 .4.total_cmp(&a.2 .4));
     let xrank = |id: Id| by_xpts.iter().position(|r| r.1.club_id == id).map(|p| p + 1).unwrap_or(0);
     let me = ctx.career.club_id;
     let out_rows = rows
         .iter_mut()
-        .map(|(pos, r, (n, xf, xa, xp))| {
-            let luck = f32::from(r.points) - *xp;
+        .map(|(pos, r, (n, pts_xg, xf, xa, xp))| {
+            let luck = *pts_xg as f32 - *xp;
             Row {
                 cells: vec![
                     pos.to_string(),
@@ -756,20 +800,20 @@ fn luck(ctx: &Ctx) -> Vec<Panel> {
         .collect();
     let points: Vec<Point> = rows
         .iter()
-        .map(|(_, r, (_, _, _, xp))| Point {
+        .map(|(_, r, (_, pts_xg, _, _, xp))| Point {
             x: r1(*xp),
-            y: f32::from(r.points),
+            y: *pts_xg as f32,
             size: 1.0,
             label: ctx.club(r.club_id),
             colour: if r.club_id == me { "accent".into() } else { "muted".into() },
-            detail: format!("luck {:+.1}", f32::from(r.points) - xp),
+            detail: format!("luck {:+.1}", *pts_xg as f32 - xp),
             player: None,
         })
         .collect();
     let mine = rows.iter().find(|r| r.1.club_id == me);
     let mut tiles = Vec::new();
-    if let Some((pos, r, (_, xf, xa, xp))) = mine {
-        let luck = f32::from(r.points) - xp;
+    if let Some((pos, r, (_, pts_xg, xf, xa, xp))) = mine {
+        let luck = *pts_xg as f32 - xp;
         tiles = vec![
             tile("Position", pos.to_string(), format!("{} on expected points", xrank(me)), ""),
             tile("Points", r.points.to_string(), format!("expected {xp:.1}"), ""),
