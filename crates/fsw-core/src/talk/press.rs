@@ -555,9 +555,125 @@ fn angle_of(j: &crate::model::Journalist, reach: MediaReach, style: Style) -> An
     }
 }
 
-/// Picks the reporters who turn up.
+/// Resolves the club's nation code (uppercase, e.g. `"ENG"`).
+fn club_nation_code(world: &World, club_id: Id) -> String {
+    if let Some(c) = world.club(club_id) {
+        if !c.nation.trim().is_empty() {
+            return c.nation.trim().to_uppercase();
+        }
+    }
+    world
+        .nations
+        .first()
+        .map(|n| n.code.trim().to_uppercase())
+        .unwrap_or_default()
+}
+
+fn is_uk_sibling(a: &str, b: &str) -> bool {
+    const UK: &[&str] = &["ENG", "SCO", "WAL", "NIR", "IRL", "GBR"];
+    UK.contains(&a) && UK.contains(&b)
+}
+
+/// Classifies how closely a journalist/outlet matches `club_id`'s nation:
+/// `0` = domestic, `1` = close neighbour (e.g. UK/Ireland), `2` = foreign.
+pub(crate) fn journalist_nation_tier(world: &World, club_id: Id, j: &crate::model::Journalist) -> u8 {
+    let club_code = club_nation_code(world, club_id);
+    if club_code.is_empty() {
+        return 0;
+    }
+    let club_nation_name = world
+        .nations
+        .iter()
+        .find(|n| n.code.eq_ignore_ascii_case(&club_code))
+        .map(|n| n.name.to_lowercase())
+        .unwrap_or_default();
+    let club_region = world
+        .club(club_id)
+        .map(|c| c.region.trim().to_lowercase())
+        .unwrap_or_default();
+    let j_nat = j.person.nationality.trim().to_uppercase();
+    let outlet = world.media_outlets.iter().find(|o| o.id == j.outlet_id);
+    let outlet_region = outlet.and_then(|o| o.region.as_deref()).unwrap_or("").trim().to_lowercase();
+    let outlet_name = outlet.map(|o| o.name.to_lowercase()).unwrap_or_default();
+
+    // Detect an explicitly foreign outlet (e.g. "FTBL Australia", region "CRC", ".ua").
+    let foreign_outlet = world.nations.iter().any(|n| {
+        let nc = n.code.trim().to_uppercase();
+        if nc.is_empty() || nc == club_code || is_uk_sibling(&nc, &club_code) {
+            return false;
+        }
+        let nn = n.name.trim().to_lowercase();
+        let region_foreign = !outlet_region.is_empty()
+            && (outlet_region == nc.to_lowercase() || (!nn.is_empty() && outlet_region == nn));
+        let name_foreign = nn.len() >= 4
+            && outlet_name
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|tok| tok == nn);
+        region_foreign || name_foreign
+    });
+    if foreign_outlet {
+        return 2;
+    }
+
+    let outlet_domestic = !outlet_region.is_empty()
+        && (outlet_region == club_code.to_lowercase()
+            || (!club_nation_name.is_empty() && outlet_region == club_nation_name)
+            || (!club_region.is_empty() && outlet_region == club_region));
+
+    if j_nat == club_code || (outlet_domestic && (j_nat.is_empty() || is_uk_sibling(&j_nat, &club_code))) {
+        0
+    } else if is_uk_sibling(&j_nat, &club_code) {
+        1
+    } else {
+        2
+    }
+}
+
+/// Picks the reporters who turn up, filtered by the club's nation and
+/// weighted by club reputation / tier (local/regional press for lower-league
+/// clubs, national press for top-flight clubs).
 fn reporters(world: &World, career: &Career, n: usize, rng: &mut Rng) -> Vec<Reporter> {
-    let mut pool: Vec<&crate::model::Journalist> = world.journalists.iter().collect();
+    let club = world.club(career.club_id);
+    let lower_tier = club.is_some_and(|c| c.tier >= 3 || c.reputation < 55);
+    let club_name_low = club.map(|c| c.name.to_lowercase()).unwrap_or_default();
+    let club_town_low = club.map(|c| c.town.to_lowercase()).unwrap_or_default();
+    let club_region_low = club.map(|c| c.region.to_lowercase()).unwrap_or_default();
+
+    let clean_all: Vec<&crate::model::Journalist> = world
+        .journalists
+        .iter()
+        .filter(|j| {
+            !crate::database::depth::is_placeholder_journalist_name(&j.person.last_name)
+                && !crate::database::depth::is_placeholder_journalist_name(&j.person.first_name)
+        })
+        .collect();
+    let source: Vec<&crate::model::Journalist> = if clean_all.len() >= n {
+        clean_all
+    } else {
+        world.journalists.iter().collect()
+    };
+
+    let mut domestic: Vec<&crate::model::Journalist> = Vec::new();
+    let mut nearby: Vec<&crate::model::Journalist> = Vec::new();
+    let mut foreign: Vec<&crate::model::Journalist> = Vec::new();
+    for j in source {
+        match journalist_nation_tier(world, career.club_id, j) {
+            0 => domestic.push(j),
+            1 => nearby.push(j),
+            _ => foreign.push(j),
+        }
+    }
+
+    // Build the active pool strictly domestic-first; only fall back to sibling
+    // or foreign journalists if the world lacks enough domestic reporters.
+    let mut pool: Vec<&crate::model::Journalist> = domestic;
+    if pool.len() < n {
+        pool.extend(nearby);
+    }
+    if pool.len() < n {
+        pool.extend(foreign);
+    }
+
     let mut out: Vec<Reporter> = Vec::new();
     let mut outlets: Vec<Id> = Vec::new();
     while out.len() < n && !pool.is_empty() {
@@ -565,15 +681,38 @@ fn reporters(world: &World, career: &Career, n: usize, rng: &mut Rng) -> Vec<Rep
             .iter()
             .map(|j| {
                 let o = world.media_outlets.iter().find(|o| o.id == j.outlet_id);
-                let reach = match o.map(|o| o.reach) {
-                    Some(MediaReach::National) => 3.0,
-                    Some(MediaReach::Regional) => 2.0,
-                    _ => 1.5,
+                let reach = if lower_tier {
+                    match o.map(|o| o.reach) {
+                        Some(MediaReach::Regional) => 3.5,
+                        Some(MediaReach::Fan) => 2.5,
+                        Some(MediaReach::National) => 1.4,
+                        None => 1.5,
+                    }
+                } else {
+                    match o.map(|o| o.reach) {
+                        Some(MediaReach::National) => 3.2,
+                        Some(MediaReach::Regional) => 2.0,
+                        _ => 1.4,
+                    }
+                };
+                let beat_low = j.beat.to_lowercase();
+                let local_beat = if (!club_name_low.is_empty() && beat_low.contains(&club_name_low))
+                    || (!club_town_low.is_empty() && beat_low.contains(&club_town_low))
+                    || (lower_tier && (beat_low.contains("lower") || (!club_region_low.is_empty() && beat_low.contains(&club_region_low))))
+                {
+                    1.8
+                } else {
+                    1.0
                 };
                 let fresh = if outlets.contains(&j.outlet_id) { 0.15 } else { 1.0 };
                 // Reporters who know the manager turn up more often.
                 let known = if career.talk.memory.of(Who::Journalist(j.id)).is_empty() { 1.0 } else { 1.8 };
-                (reach + f64::from(j.influence) / 40.0) * fresh * known
+                let nation_bonus = match journalist_nation_tier(world, career.club_id, j) {
+                    0 => 4.0,
+                    1 => 1.5,
+                    _ => 0.35,
+                };
+                (reach + f64::from(j.influence) / 40.0) * local_beat * fresh * known * nation_bonus
             })
             .collect();
         let k = rng.weighted_index(&weights);
@@ -617,11 +756,12 @@ struct Idea {
     friendly: bool,
 }
 
-fn wrap(style: Style, text: &str, rng: &mut Rng) -> String {
+fn wrap(style: Style, text: &str, is_first: bool, rng: &mut Rng) -> String {
     let lead = match style {
         Style::Hostile => pick(rng, &["", "Be honest with us. ", "People are asking: ", "With respect, "]),
         Style::Probing => pick(rng, &["", "Can I press you on something? ", "Let me ask you directly. "]),
-        Style::Friendly => pick(rng, &["", "Morning. ", "Thanks for this. "]),
+        Style::Friendly if is_first => pick(rng, &["", "Morning. ", "Thanks for this. "]),
+        Style::Friendly => "",
         Style::Tabloid => pick(rng, &["", "Our readers want to know: ", "Go on then. "]),
         Style::Fair => "",
     };
@@ -1115,7 +1255,7 @@ pub fn open_with_occasion(world: &World, career: &Career, fixture: Option<u32>, 
         } else {
             reps[by].style
         };
-        let text = wrap(wrap_style, &idea.text, &mut rng);
+        let text = wrap(wrap_style, &idea.text, queue.is_empty(), &mut rng);
         queue.push(Question { by, angle: idea.angle, text, about: idea.about, follow_up: false, quote: idea.quote });
     }
     let base = reps.iter().map(|r| -r.warmth).sum::<i32>() / reps.len().max(1) as i32;
@@ -1203,25 +1343,45 @@ fn stance(q: &Question, a: Approach, said: &str) -> Option<(String, i8)> {
             }
         }
         Angle::Player | Angle::DressingRoom | Angle::Discipline | Angle::Injuries => {
-            let who = match q.about {
-                Some(Who::Player(id)) => id,
-                _ => return None,
-            };
-            let sale = has(&["for sale", "sell", "leave", "offers", "price", "staying", "going nowhere", "not going anywhere"]);
-            if sale {
-                let s = if has(&["not for sale", "staying", "going nowhere", "not going anywhere", "won't sell", "will not sell", "isn't for sale"]) {
-                    -1
-                } else {
-                    1
-                };
-                return Some((format!("sell:{who}"), s));
+            if let Some(Who::Player(who)) = q.about {
+                let sale = has(&["for sale", "sell", "leave", "offers", "price", "staying", "going nowhere", "not going anywhere"]);
+                if sale {
+                    let s = if has(&["not for sale", "staying", "going nowhere", "not going anywhere", "won't sell", "will not sell", "isn't for sale"]) {
+                        -1
+                    } else {
+                        1
+                    };
+                    return Some((format!("sell:{who}"), s));
+                }
+                if a == Approach::BackPlayers
+                    || has(&["proud", "brilliant", "class", "important", "fantastic", "trust him", "love him", "happy with him", "top player"])
+                {
+                    return Some((format!("player:{who}"), 1));
+                } else if a == Approach::BlamePlayers
+                    || has(&[
+                        "not good enough",
+                        "isn't good enough",
+                        "disappoint",
+                        "poor",
+                        "needs to improve",
+                        "unacceptable",
+                        "let us down",
+                        "lazy",
+                        "unprofessional",
+                        "replace him",
+                        "drop him",
+                        "not up to",
+                    ])
+                {
+                    return Some((format!("player:{who}"), -1));
+                }
             }
-            if a == Approach::BackPlayers
-                || has(&["proud", "brilliant", "class", "important", "fantastic", "trust him", "love him", "happy with him", "top player"])
+            if a == Approach::BlamePlayers
+                || has(&["not good enough", "isn't good enough", "aren't good enough", "lazy", "unprofessional", "let us down", "unacceptable"])
             {
-                Some((format!("player:{who}"), 1))
-            } else if a == Approach::BlamePlayers || has(&["not good enough", "disappoint", "poor", "needs to improve", "unacceptable", "let us down"]) {
-                Some((format!("player:{who}"), -1))
+                Some(("squad".into(), -1))
+            } else if a == Approach::BackPlayers {
+                Some(("squad".into(), 1))
             } else {
                 None
             }
@@ -1244,7 +1404,15 @@ fn stance(q: &Question, a: Approach, said: &str) -> Option<(String, i8)> {
                 None
             }
         }
-        _ => None,
+        _ => {
+            if a == Approach::BlamePlayers
+                || has(&["half this squad", "squad isn't good enough", "players aren't good enough", "lazy in training", "need to replace him"])
+            {
+                Some(("squad".into(), -1))
+            } else {
+                None
+            }
+        }
     }
 }
 
@@ -1254,6 +1422,8 @@ fn stance_words(key: &str, s: i8) -> &'static str {
         ("ambition", false) => "playing expectations down",
         ("player", true) => "backing him",
         ("player", false) => "criticising him",
+        ("squad", true) => "backing the squad",
+        ("squad", false) => "criticising the squad",
         ("sell", true) => "open to selling",
         ("sell", false) => "saying he is not for sale",
         ("transfers", true) => "wanting more signings",
@@ -1314,15 +1484,18 @@ fn reaction_key(a: Approach, q: &Question, r: &Reporter) -> &'static str {
     }
 }
 
-fn room_line(a: Approach, heat: i32, rng: &mut Rng) -> Option<String> {
+fn room_line(a: Approach, heat: i32, will_follow_up: bool, rng: &mut Rng) -> Option<String> {
     let l: &[&str] = match a {
         Approach::BlamePlayers => {
             &["Pens scribble furiously.", "A murmur goes round the room. That's tomorrow's back page.", "Several reporters look up at once."]
         }
         Approach::Confident => &["Cameras flash.", "A couple of reporters exchange glances. Bold.", "That gets the room's attention."],
         Approach::Humour => &["A ripple of laughter round the room.", "Even the press officer smiles.", "The room relaxes a little."],
-        Approach::Deflect if heat >= 3 => {
+        Approach::Deflect if heat >= 3 && will_follow_up => {
             &["A groan from the back of the room.", "Hands shoot up for a follow-up.", "Someone mutters \"answer the question\"."]
+        }
+        Approach::Deflect if heat >= 3 => {
+            &["A groan from the back of the room.", "Someone mutters \"answer the question\".", "A few reporters exchange sceptical looks."]
         }
         Approach::MindGames => &["Phones come out. That will be online in minutes.", "The room buzzes.", "A reporter at the back grins."],
         Approach::Abuse => &["A stunned silence. Then every pen moves at once.", "The press officer winces and reaches for the microphone.", "Gasps around the room."],
@@ -1497,7 +1670,6 @@ fn answer_with(world: &World, career: &Career, conv: &Conversation, text: &str, 
             }
         }
     }
-    ans.room = room_line(a, p.heat + ans.heat, &mut rng);
     // What comes next.
     let mut p2 = p.clone();
     if let Some(old) = &ans.caught {
@@ -1530,6 +1702,7 @@ fn answer_with(world: &World, career: &Career, conv: &Conversation, text: &str, 
     } else {
         ans.next = p2.current.clone();
     }
+    ans.room = room_line(a, p.heat + ans.heat, ans.follow_up, &mut rng);
     ans.last = ans.next.as_ref().is_some_and(|n| !n.follow_up) && p2.asked >= p2.planned;
     Some(ans)
 }
@@ -1564,14 +1737,18 @@ pub fn plan(world: &World, career: &Career, conv: &Conversation, text: &str, a: 
     let club = club_name(world, career.club_id);
     let me = super::user_title(world, career);
     let mut system = format!(
-        "You voice the reporters at a football press conference with {me} of {club}, {} on {}. The room is {}.\n",
+        "You voice an independent journalist at a football press conference interviewing {me} of {club}, {} on {}. The room is {}.\n\
+         POV & addressee rules: you are an independent reporter speaking DIRECTLY to the manager as \"you\" — NEVER say \"we\", \"us\", or \"our\" to refer to {club} (say \"{club}\", \"your club\", or \"your squad\"), NEVER address another journalist by name, and NEVER talk about \"the manager\" in the third person as if asking a colleague.\n",
         p.occasion.to_lowercase(),
         career.date,
         p.mood().to_lowercase()
     );
-    system.push_str("Reporters:\n");
-    for x in &p.reporters {
-        system.push_str(&format!("- {} ({}, {}): {}; cares about {}.\n", x.name, x.outlet, x.medium, x.style.brief(), x.angle.label().to_lowercase()));
+    let next_idx = ans.next.as_ref().map(|n| n.by.min(p.reporters.len() - 1));
+    system.push_str("Active reporter(s):\n");
+    system.push_str(&format!("- {} ({}, {}): {}; cares about {}.\n", r.name, r.outlet, r.medium, r.style.brief(), r.angle.label().to_lowercase()));
+    if let Some(ni) = next_idx.filter(|&ni| ni != q.by) {
+        let nr = &p.reporters[ni];
+        system.push_str(&format!("- Next asker — {} ({}, {}): {}; cares about {}.\n", nr.name, nr.outlet, nr.medium, nr.style.brief(), nr.angle.label().to_lowercase()));
     }
     // Public facts the asker knows.
     let n_facts = match rich {
@@ -1629,12 +1806,12 @@ pub fn plan(world: &World, career: &Career, conv: &Conversation, text: &str, a: 
         Some(n) => {
             let nr = &p.reporters[n.by.min(p.reporters.len() - 1)];
             task.push_str(&format!(
-                "1) In \"reply\", {} reacts in one short line, in character. 2) In \"question\", {} of {} asks, in their own words and style, one or two sentences: \"{}\"{}",
+                "1) In \"reply\", {} reacts in one short line, in character. 2) In \"question\", {} of {} asks the manager directly (using \"you\"), in their own words and style, one or two sentences: \"{}\"{}",
                 r.name,
                 nr.name,
                 nr.outlet,
                 n.text,
-                if n.follow_up { " (a follow-up: press the point)" } else { "" }
+                if n.follow_up { " (a follow-up: press the manager on the point)" } else { "" }
             ));
             if ans.last {
                 task.push_str(" It is the last question.");
@@ -1655,7 +1832,16 @@ pub fn plan(world: &World, career: &Career, conv: &Conversation, text: &str, a: 
         .rev()
         .filter(|t| t.tone.as_deref() != Some("room"))
         .take(if rich >= 2 { 4 } else { 2 })
-        .map(|t| (if t.user { "Manager".to_string() } else { t.speaker.clone().unwrap_or_else(|| "Reporter".into()) }, short_quote(&t.text, 200)))
+        .map(|t| {
+            let label = if t.user {
+                "Manager".to_string()
+            } else if t.speaker_who == Some(Who::Journalist(r.id)) {
+                r.name.clone()
+            } else {
+                "Press".to_string()
+            };
+            (label, short_quote(&t.text, 200))
+        })
         .collect();
     lines.reverse();
     // A labelled record, not the model's own turns (it would copy them).
@@ -1677,14 +1863,25 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
     let rules = plan(world, career, conv, text, chat::classify(conv.kind, text), rich)?;
     let club = club_name(world, career.club_id);
     let me = super::user_title(world, career);
+    // What comes next if the asker does not press.
+    let mut p2 = p.clone();
+    let queued = if p2.asked >= p2.planned || !next(&mut p2) { None } else { p2.current.clone() };
+    let next_idx = queued.as_ref().map(|n| n.by.min(p.reporters.len() - 1));
     let mut system = format!(
-        "You run a football press conference with {me} of {club}, {} on {}. The room is {}.\nReporters:\n",
+        "You run a football press conference interviewing {me} of {club}, {} on {}. The room is {}.\n\
+         STRICT POV & ADDRESSEE RULES:\n\
+         - You are an independent journalist speaking DIRECTLY to the manager of {club} (\"you\").\n\
+         - NEVER use \"we\", \"us\", or \"our\" to refer to {club} — say \"{club}\", \"your club\", or \"your squad\" (\"we\" may only mean your newspaper/readers).\n\
+         - NEVER address another journalist by name, and NEVER talk about \"the manager\" in the third person as if asking a colleague.\n\
+         Active reporter(s):\n",
         p.occasion.to_lowercase(),
         career.date,
         p.mood().to_lowercase()
     );
-    for x in &p.reporters {
-        system.push_str(&format!("- {} ({}, {}): {}; cares about {}.\n", x.name, x.outlet, x.medium, x.style.brief(), x.angle.label().to_lowercase()));
+    system.push_str(&format!("- {} ({}, {}): {}; cares about {}.\n", r.name, r.outlet, r.medium, r.style.brief(), r.angle.label().to_lowercase()));
+    if let Some(ni) = next_idx.filter(|&ni| ni != q.by) {
+        let nr = &p.reporters[ni];
+        system.push_str(&format!("- Next asker — {} ({}, {}): {}; cares about {}.\n", nr.name, nr.outlet, nr.medium, nr.style.brief(), nr.angle.label().to_lowercase()));
     }
     let next_is_friendly = career.next_fixture().is_some_and(|f| f.kind == FixtureKind::Friendly);
     let wants_fixture_ctx = !next_is_friendly
@@ -1736,7 +1933,7 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
         Some(Who::Player(pid)) if world.player(pid).is_some_and(|pl| pl.club_id == Some(career.club_id)) => Some(first(world, Who::Player(pid))),
         _ => None,
     };
-    system.push_str(&format!("{} ({}) asked: \"{}\"\n", r.name, r.outlet, short_quote(&q.text, 200)));
+    system.push_str(&format!("{} ({}) asked the manager: \"{}\"\n", r.name, r.outlet, short_quote(&q.text, 200)));
     if q.angle == Angle::Transfers {
         if (career.date.month == 7 || career.date.month == 1) && career.date.day <= 7 {
             system.push_str("Window context: the transfer window has only just opened; do not claim the club is falling behind the rest of the league.\n");
@@ -1745,39 +1942,36 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
             "Transfer-talk note: declining to name targets or saying you only comment once a signing is official is a standard measured (\"calm\") football answer, not a hostile dodge (\"deflect\").\n",
         );
     }
-    // What comes next if the asker does not press.
-    let mut p2 = p.clone();
-    let queued = if p2.asked >= p2.planned || !next(&mut p2) { None } else { p2.current.clone() };
     let can_press = p.follow_ups < MAX_FOLLOW_UPS() && !q.follow_up;
     system.push_str(&format!(
         "Judge the manager's answer as the room would: what he actually said and meant, not single words. A dodge, a joke, a bold claim, backing or blaming players, mind games at the opponent, or a measured answer. Then:\n\
-         1) In \"reply\", {} reacts in one short STATEMENT (never a question — no '?' in \"reply\"), in character, as the reporter (\"Bold words.\", \"Fair enough.\"). \
-         If \"follow_up\" is true, leave \"reply\" as \"\" (empty string) and put the entire reaction and follow-up question (ending in '?') together in \"question\" so the reporter does not speak twice in a row. \
+         1) In \"reply\", {} reacts in one short STATEMENT (never a question — no '?' in \"reply\"), in character, as an independent reporter addressing the manager directly (\"Bold words.\", \"Fair enough.\"). \
+         If \"follow_up\" is true, leave \"reply\" as \"\" (empty string) and put the entire reaction and follow-up question to the manager (ending in '?') together in \"question\" so the reporter does not speak twice in a row. \
          Only set \"follow_up\": true if \"question\" ends with an actual direct question ('?'); a sceptical remark without a question must have \"follow_up\": false. \
-         You only ever speak as the reporters. The manager has already answered; never answer the question for him, never repeat or expand his answer, never speak as the club (no \"we\", \"us\" or \"our\" meaning the club).\n",
+         You only ever speak as the reporters. The manager has already answered; never answer the question for him, never repeat or expand his answer, never speak as the club (no \"we\", \"us\" or \"our\" meaning {club}), and never address another journalist.\n",
         r.name
     ));
     match (&queued, can_press) {
         (Some(n), true) => {
             let nr = &p.reporters[n.by.min(p.reporters.len() - 1)];
             system.push_str(&format!(
-                "2) If {} presses the point (a dodge, a bold line worth more, something to dig into), set \"follow_up\": true, set \"reply\": \"\", and write the full follow-up ending in '?' in \"question\". Otherwise \"follow_up\": false and in \"question\" {} of {} asks, in their own words: \"{}\"\n",
+                "2) If {} presses the point (a dodge, a bold line worth more, something to dig into), set \"follow_up\": true, set \"reply\": \"\", and write the full follow-up directly to the manager (using \"you\", ending in '?') in \"question\". Otherwise \"follow_up\": false and in \"question\" {} of {} asks the manager directly, in their own words (without repeating \"Morning.\"): \"{}\"\n",
                 r.name, nr.name, nr.outlet, n.text
             ));
         }
         (Some(n), false) => {
             let nr = &p.reporters[n.by.min(p.reporters.len() - 1)];
-            system.push_str(&format!("2) In \"question\", {} of {} asks, in their own words: \"{}\". \"follow_up\" is false (and \"reply\" must be a short statement, NOT a question).\n", nr.name, nr.outlet, n.text));
+            system.push_str(&format!("2) In \"question\", {} of {} asks the manager directly, in their own words (without repeating \"Morning.\"): \"{}\". \"follow_up\" is false (and \"reply\" must be a short statement, NOT a question).\n", nr.name, nr.outlet, n.text));
         }
         (None, true) => system.push_str(&format!(
-            "2) If {} presses the point, set \"follow_up\": true and write a direct question ending in '?' in \"question\"; otherwise \"follow_up\": false, \"question\" is null and the press officer closes the conference.\n",
+            "2) If {} presses the point, set \"follow_up\": true and write a direct question to the manager (using \"you\", ending in '?') in \"question\"; otherwise \"follow_up\": false, \"question\" is null and the press officer closes the conference.\n",
             r.name
         )),
         (None, false) => system.push_str("2) \"question\" is null and \"follow_up\" false; the press officer closes the conference.\n"),
     }
     let player_line = match &about {
         Some(n) => format!(
-            ", \"player_morale\": -{k} to {k} (how {n} reacts to the MANAGER'S words only: + if the manager backed or praised him, 0 if neutral/deflected, - ONLY if the manager criticised or blamed him; never negative because of the reporter's sceptical tone)",
+            ", \"player_morale\": -{k} to {k} (how {n} reacts to the MANAGER'S words only: + if the manager backed or praised him, 0 if neutral/deflected/off-topic, - ONLY if the manager criticised or blamed him; never negative because of the reporter's sceptical tone)",
             k = PLAYER_ANSWER()
         ),
         None => String::new(),
@@ -1786,7 +1980,7 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
         "3) Decide what the answer does. Most answers change little; big swings are for big moments. Saying the same thing again works less.\n\
          British English, sharp and real, like the football press. Never invent fees, injuries, off-pitch incidents (such as leaving training early, fines, or rows), quotes or people beyond the facts.\n\
          Answer with JSON only: {{\"reply\": \"...\", \"question\": \"...\" or null, \"tone\": \"calm|warm|annoyed|excited|sceptical\", \"changes\": {{\"read_as\": \"calm|confident|back_players|blame_players|deflect|humour|mind_games\", \
-         \"follow_up\": true or false, \"squad_morale\": -{s} to {s} (the players read the papers), \"board_confidence\": -{b:.1} to {b:.1}, \"reporter\": -{rp} to {rp} (how {} now sees the manager), \"heat\": -{h} to {h} (+ the room gets more hostile, - it relaxes){player_line}, \"headline\": \"the angle the papers take, a few words\"}}}}",
+         \"follow_up\": true or false, \"squad_morale\": -{s} to {s} (0 if off-topic, dodge, or unrealistic transfer talk; + only when genuinely backing/motivating the squad; - when criticising/blaming players), \"board_confidence\": -{b:.1} to {b:.1}, \"reporter\": -{rp} to {rp} (how {} now sees the manager), \"heat\": -{h} to {h} (+ the room gets more hostile, - it relaxes){player_line}, \"headline\": \"the angle the papers take, a few words\"}}}}",
         r.name,
         s = SQUAD_ANSWER(),
         b = BOARD_ANSWER(),
@@ -1794,8 +1988,8 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
         h = HEAT_ANSWER(),
     ));
     // The conference so far, as a labelled transcript rather than chat
-    // turns: small models handed the reporters' lines as their own earlier
-    // answers lose track of who is who and start answering for the manager.
+    // turns: anonymize other journalists as "Press" so the model never
+    // mistakenly addresses a colleague instead of the manager.
     let mut so_far: Vec<String> = conv
         .turns
         .iter()
@@ -1803,7 +1997,13 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
         .filter(|t| t.tone.as_deref() != Some("room"))
         .take(if rich >= 2 { 6 } else { 4 })
         .map(|t| {
-            let who = if t.user { "Manager".to_string() } else { t.speaker.clone().unwrap_or_else(|| "Reporter".into()) };
+            let who = if t.user {
+                "Manager".to_string()
+            } else if t.speaker_who == Some(Who::Journalist(r.id)) {
+                r.name.clone()
+            } else {
+                "Press".to_string()
+            };
             format!("{who}: \"{}\"", short_quote(&t.text, 200))
         })
         .collect();
@@ -1814,7 +2014,7 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
     let history: Vec<(bool, String)> = Vec::new();
     let (_, clean_text) = chat::parse_user_tone(text);
     let user = format!(
-        "The manager answers {}: \"{}\"\nNow write only the reporters' side as JSON. Do not answer for him or add to his answer.",
+        "The manager answers {}: \"{}\"\nNow write only the reporters' side as JSON, speaking directly to the manager (\"you\"). Do not answer for him or address another journalist.",
         r.name,
         short_quote(&mentions::plain(clean_text.trim()), 600)
     );
@@ -1828,13 +2028,77 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
 }
 
 /// True when a line meant for a reporter talks as the club ("we respect
-/// them", "our lads"): the model has answered for the manager. Such a
-/// reaction is replaced by the reporter's own line.
+/// them", "our lads", "we don't have that kind of budget"): the model slipped
+/// into club POV instead of independent journalist POV.
 pub fn speaks_for_club(line: &str) -> bool {
     let lower = line.to_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).collect();
     let club = words.iter().filter(|w| matches!(**w, "we" | "we're" | "we've" | "we'll" | "we'd" | "us" | "our" | "ours" | "ourselves")).count();
-    club >= 1 && !lower.contains('?') || club >= 2
+    if club >= 1 && !lower.contains('?') || club >= 2 {
+        return true;
+    }
+    if club >= 1 {
+        const CLUB_POV_PHRASES: &[&str] = &[
+            "we don't have",
+            "we do not have",
+            "we haven't got",
+            "we can't afford",
+            "we cannot afford",
+            "we need to sign",
+            "we won't sign",
+            "we're signing",
+            "we're going to sign",
+            "our budget",
+            "our squad",
+            "our players",
+            "our dressing room",
+            "our training",
+            "our club",
+            "our transfer",
+            "our fans",
+            "our season",
+            "our form",
+            "our team",
+        ];
+        if CLUB_POV_PHRASES.iter().any(|p| lower.contains(p)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when a reporter's line addresses another journalist in the room instead
+/// of the manager (e.g. `"Omar, do you believe the manager is backing his players?"`).
+pub fn addresses_other_reporter(line: &str, reporters: &[Reporter], active_idx: usize) -> bool {
+    let trimmed = line.trim().trim_start_matches(['"', '\'', '“', '‘']);
+    let low = trimmed.to_lowercase();
+    for (idx, rep) in reporters.iter().enumerate() {
+        if idx == active_idx {
+            continue;
+        }
+        let full = rep.name.trim().to_lowercase();
+        let first = rep.name.split_whitespace().next().unwrap_or("").to_lowercase();
+        for name in [full.as_str(), first.as_str()] {
+            if name.len() < 3 {
+                continue;
+            }
+            // Leading vocative: "Omar, ..." or "Omar: ..."
+            if let Some(rest) = low.strip_prefix(name) {
+                if rest.starts_with(',') || rest.starts_with(':') || rest.starts_with(" —") || rest.starts_with(" -") {
+                    return true;
+                }
+            }
+            // Talking to another reporter about "the manager" in third person.
+            if low.contains("the manager")
+                && low
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|tok| tok == name)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// True when a reporter reaction actually ends in a direct question, which
@@ -1920,15 +2184,30 @@ pub fn apply(
     if calm_transfer_boundary {
         a = Approach::Calm;
     }
+    let active_reporters = conv.presser.as_ref().map(|pr| pr.reporters.as_slice()).unwrap_or(&[]);
+    let active_by = conv.presser.as_ref().and_then(|pr| pr.current.as_ref()).map(|q| q.by).unwrap_or(0);
+    let strip_mid_greeting = |s: String| -> String {
+        let mut t = s.trim().to_string();
+        for prefix in ["Good morning. ", "Good morning, ", "Morning. ", "Morning, ", "Good afternoon. ", "Good evening. "] {
+            if let Some(rest) = t.strip_prefix(prefix) {
+                let rest = rest.trim();
+                if rest.len() > 8 {
+                    t = rest.to_string();
+                    break;
+                }
+            }
+        }
+        t
+    };
     let raw_ai_reply = ai
         .as_ref()
         .map(|x| x.reply.trim().chars().take(300).collect::<String>())
-        .filter(|s| !s.is_empty() && !speaks_for_club(s));
+        .filter(|s| !s.is_empty() && !speaks_for_club(s) && !addresses_other_reporter(s, active_reporters, active_by));
     let raw_ai_question = ai
         .as_ref()
         .and_then(|x| x.question.clone())
-        .map(|s| s.trim().chars().take(400).collect::<String>())
-        .filter(|s| s.len() > 8 && !speaks_for_club(s));
+        .map(|s| strip_mid_greeting(s.trim().chars().take(400).collect::<String>()))
+        .filter(|s| s.len() > 8 && !speaks_for_club(s) && !addresses_other_reporter(s, active_reporters, active_by));
     let can_press = conv
         .presser
         .as_ref()
@@ -1999,7 +2278,7 @@ pub fn apply(
     // criticised because the reporter was sceptical.
     let backed_now = a == Approach::BackPlayers || ans.stance.as_ref().is_some_and(|(k, s)| k.starts_with("player:") && *s > 0);
     let blamed_now = matches!(a, Approach::BlamePlayers | Approach::Abuse)
-        || ans.stance.as_ref().is_some_and(|(k, s)| k.starts_with("player:") && *s < 0);
+        || ans.stance.as_ref().is_some_and(|(k, s)| (k.starts_with("player:") || k == "squad") && *s < 0);
     if let Some((pid, ref mut m)) = ans.player {
         let backed_earlier = p.stances.iter().any(|(k, s, _)| k == &format!("player:{pid}") && *s > 0);
         if backed_now && *m < 0 {
@@ -2014,9 +2293,66 @@ pub fn apply(
         ans.player = None;
     }
 
+    // Ensure harsh public player/squad criticism logs symmetrically to ON THE RECORD TODAY
+    // (even when the question angle wasn't originally `Player` or `q.about` was None).
+    if blamed_now || ans.squad <= -2 || ans.player.is_some_and(|(_, m)| m < 0) {
+        let low_said = mentions::plain(&ans.said).to_lowercase();
+        let named_own_player = match q.about {
+            Some(Who::Player(pid)) if world.player(pid).is_some_and(|pl| pl.club_id == Some(career.club_id)) => Some(pid),
+            _ => world.squad(career.club_id).find_map(|pl| {
+                let full = pl.person.full_name().to_lowercase();
+                let last = pl.person.last_name.to_lowercase();
+                if low_said.contains(&full)
+                    || (last.chars().count() >= 4
+                        && low_said.split(|c: char| !c.is_alphanumeric()).any(|tok| tok == last))
+                {
+                    Some(pl.id)
+                } else {
+                    None
+                }
+            }),
+        };
+        if let Some(pid) = named_own_player {
+            if ans.player.is_none() {
+                ans.player = Some((pid, -PLAYER_ANSWER().min(4)));
+            }
+            if ans.stance.as_ref().is_none_or(|(k, s)| !k.starts_with("player:") || *s >= 0) {
+                ans.stance = Some((format!("player:{pid}"), -1));
+            }
+        } else if ans.stance.is_none() {
+            ans.stance = Some(("squad".into(), -1));
+        }
+    } else if ans.stance.is_none() && (backed_now || ans.player.is_some_and(|(_, m)| m > 0)) {
+        if let Some((pid, _)) = ans.player {
+            ans.stance = Some((format!("player:{pid}"), 1));
+        } else if a == Approach::BackPlayers {
+            ans.stance = Some(("squad".into(), 1));
+        }
+    }
+
     // Dodging a non-player question (e.g. tactics or transfers) irritates the
     // press room rather than alienating the dressing room.
     if a == Approach::Deflect && ans.squad < 0 && !matches!(q.angle, Angle::DressingRoom | Angle::Player) {
+        ans.squad = 0;
+    }
+
+    // Off-topic, dodged, or sceptically-received transfer talk (e.g. ignoring a question
+    // about an existing player to talk up an unaffordable external signing) must not
+    // falsely award "The players will like reading that."
+    let reporter_sceptical = ai
+        .as_ref()
+        .and_then(|x| x.tone.as_deref())
+        .is_some_and(|t| matches!(t.trim().to_ascii_lowercase().as_str(), "sceptical" | "annoyed" | "angry"));
+    let low_said_check = mentions::plain(&ans.said).to_lowercase();
+    let mentions_signing = ["sign ", "signing", "buy ", "bring in", "transfer", "bid for"]
+        .iter()
+        .any(|w| low_said_check.contains(w));
+    let off_topic_transfer_on_player_q = matches!(q.angle, Angle::Player | Angle::DressingRoom) && mentions_signing && !backed_now;
+    if ans.squad > 0
+        && (a == Approach::Deflect
+            || off_topic_transfer_on_player_q
+            || (reporter_sceptical && !backed_now && a != Approach::BackPlayers))
+    {
         ans.squad = 0;
     }
 

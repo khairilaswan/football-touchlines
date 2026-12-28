@@ -496,3 +496,211 @@ fn structured_headlines_ground_quotes_sync_news_body_and_write_press_summary() {
         assert_eq!(news_item.body, hs[1].text, "news body must stay synced with rewritten headline");
     }
 }
+
+#[test]
+fn qa_press_nation_pool_name_sanitizer_pov_addressee_negative_stance_and_community_presets() {
+    let (mut world, mut c) = setup(7007);
+
+    // 1. Placeholder journalist name sanitization ("CRCPress1" -> real surname).
+    assert!(fsw_core::database::depth::is_placeholder_journalist_name("CRCPress1"));
+    assert!(fsw_core::database::depth::is_placeholder_journalist_name("ENGPress2"));
+    assert!(fsw_core::database::depth::is_placeholder_journalist_name("Journalist 4"));
+    assert!(!fsw_core::database::depth::is_placeholder_journalist_name("Pressman"));
+    assert!(!fsw_core::database::depth::is_placeholder_journalist_name("Koutroumbis"));
+
+    // Inject foreign outlets & journalists plus a CRCPress1 placeholder into the world.
+    let foreign_nations = [
+        ("AUS", "Australia", "FTBL Australia"),
+        ("CRC", "Costa Rica", "La Nación Deportes"),
+        ("GER", "Germany", "Sport Bild"),
+        ("UKR", "Ukraine", "Football.ua"),
+    ];
+    let mut next_nation_id = world.nations.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+    let mut next_outlet_id = world.media_outlets.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+    let mut next_j_id = world.journalists.iter().map(|j| j.id).max().unwrap_or(0) + 1;
+    let template_j = world.journalists[0].clone();
+    let template_o = world.media_outlets[0].clone();
+    for (code, name, outlet_name) in foreign_nations {
+        if !world.nations.iter().any(|n| n.code == code) {
+            world.nations.push(fsw_core::model::Nation {
+                id: next_nation_id,
+                code: code.into(),
+                name: name.into(),
+                record: Default::default(),
+            });
+            next_nation_id += 1;
+        }
+        let mut o = template_o.clone();
+        o.id = next_outlet_id;
+        o.name = outlet_name.into();
+        o.region = Some(name.into());
+        o.reach = fsw_core::model::MediaReach::National;
+        world.media_outlets.push(o);
+        for k in 0..3 {
+            let mut j = template_j.clone();
+            j.id = next_j_id;
+            j.outlet_id = next_outlet_id;
+            j.person.nationality = code.into();
+            j.person.first_name = if code == "CRC" { "Omar".into() } else { format!("Foreign{k}") };
+            j.person.last_name = if code == "CRC" { format!("CRCPress{}", k + 1) } else { format!("Writer{k}") };
+            j.influence = 95; // even with very high influence, foreign press must NOT crowd out domestic reporters
+            world.journalists.push(j);
+            next_j_id += 1;
+        }
+        next_outlet_id += 1;
+    }
+
+    // Running sanitize_journalist_names must clean every CRCPress* surname.
+    fsw_core::database::depth::sanitize_journalist_names(&mut world);
+    assert!(
+        world
+            .journalists
+            .iter()
+            .all(|j| !fsw_core::database::depth::is_placeholder_journalist_name(&j.person.last_name)),
+        "no journalist may retain a placeholder surname after sanitize_journalist_names"
+    );
+
+    // 2. Press conference for an English club draws domestic English reporters, not foreign outlets.
+    let id = chat::start(&world, &mut c, Kind::Press { fixture: None }).unwrap();
+    let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap().clone();
+    let pr = conv.presser.as_ref().unwrap();
+    for rep in &pr.reporters {
+        assert!(
+            !matches!(
+                rep.outlet.as_str(),
+                "FTBL Australia" | "La Nación Deportes" | "Sport Bild" | "Football.ua"
+            ),
+            "English club presser must not draw foreign outlet: {:?}",
+            rep
+        );
+        assert!(
+            !rep.name.contains("Press1"),
+            "reporter name must never contain placeholder ID: {}",
+            rep.name
+        );
+    }
+
+    // Q2+ queued questions must never carry a repeated "Morning. " greeting.
+    assert!(
+        pr.queue.iter().all(|q| !q.text.starts_with("Morning. ")),
+        "queued questions after Q1 must not repeat 'Morning. ': {:?}",
+        pr.queue
+    );
+
+    // 3. Journalist POV & wrong-addressee guards + prompt structure.
+    assert!(
+        press::speaks_for_club("Is that a joke? Thomas Beelen is at Feyenoord. We don't have that kind of budget for a summer friendly."),
+        "must catch club-POV 'We don't have that kind of budget' even when a '?' is present"
+    );
+    assert!(
+        !press::speaks_for_club("Do you think your club has the budget to sign him?"),
+        "normal reporter question addressing manager as 'you' must pass"
+    );
+    let active_by = pr.current.as_ref().unwrap().by;
+    let other_rep = pr.reporters.iter().enumerate().find(|(i, _)| *i != active_by).unwrap().1;
+    let other_first = other_rep.name.split_whitespace().next().unwrap();
+    assert!(
+        press::addresses_other_reporter(
+            &format!("{other_first}, do you believe the manager is backing his players?"),
+            &pr.reporters,
+            active_by
+        ),
+        "must catch journalist addressing another journalist instead of the manager"
+    );
+    let led_plan = press::led_plan(&world, &c, &conv, "We are focused on the match.", 1).unwrap();
+    assert!(
+        led_plan.prompt.system.contains("STRICT POV & ADDRESSEE RULES"),
+        "press prompt must prominently anchor journalist POV and direct-to-manager rules"
+    );
+
+    // 4. Off-topic unrealistic transfer reply on a Player question must NOT trigger "The players will like reading that."
+    let (pid, full, _) = first_senior_player(&world, c.club_id);
+    if let Some(cv) = c.talk.conversations.iter_mut().find(|x| x.id == id) {
+        if let Some(p) = cv.presser.as_mut() {
+            if let Some(q) = p.current.as_mut() {
+                q.angle = press::Angle::Player;
+                q.about = Some(Who::Player(pid));
+                q.text = format!("What do you need from {full} this season?");
+            }
+        }
+    }
+    let v_offtopic = chat::apply_led(
+        &world,
+        &mut c,
+        id,
+        "We're going all-in to sign Thomas Beelen from Feyenoord this week, whatever it costs.",
+        None,
+        Some(NpcReply {
+            reply: "Is that a joke? Thomas Beelen is at Feyenoord. We don't have that kind of budget.".into(),
+            question: Some("Morning. Moving on, what is your target for the league?".into()),
+            tone: Some("sceptical".into()),
+            changes: Some(serde_json::json!({
+                "read_as": "confident",
+                "follow_up": false,
+                "squad_morale": 2,
+                "heat": 1
+            })),
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+    assert!(
+        !v_offtopic.conv.turns.iter().any(|t| t.note.as_deref().is_some_and(|n| n.contains("The players will like reading that."))),
+        "off-topic unrealistic transfer claim on a player question must not emit 'The players will like reading that.'"
+    );
+    assert!(
+        !v_offtopic.conv.turns.iter().any(|t| !t.user && t.text.starts_with("Morning. ")),
+        "mid-conference AI question must strip repeated 'Morning. ' prefix"
+    );
+
+    // 5. Harsh public player/squad criticism logs symmetrically to ON THE RECORD TODAY.
+    let v_crit = chat::apply_led(
+        &world,
+        &mut c,
+        id,
+        &format!("Half this squad isn't good enough for this level — especially {full}, he's been lazy in training and we need to replace him."),
+        None,
+        Some(NpcReply {
+            reply: "Strong words to aim at your own dressing room.".into(),
+            question: Some("Are you planning to drop him for the next match?".into()),
+            tone: Some("sceptical".into()),
+            changes: Some(serde_json::json!({
+                "read_as": "blame_players",
+                "follow_up": true,
+                "squad_morale": -3,
+                "heat": 2
+            })),
+            ..NpcReply::default()
+        }),
+        true,
+    )
+    .unwrap();
+    let stances = &v_crit.conv.presser.as_ref().unwrap().stances;
+    assert!(
+        stances.iter().any(|(k, s, _)| (k == &format!("player:{pid}") || k == "squad") && *s < 0),
+        "harsh public player/squad criticism must log a negative stance under ON THE RECORD TODAY: {stances:?}"
+    );
+
+    // 6. Community/charity press question produces off-pitch quick-reply presets (not training-pitch ones).
+    if let Some(cv) = c.talk.conversations.iter_mut().find(|x| x.id == id) {
+        if let Some(p) = cv.presser.as_mut() {
+            if let Some(q) = p.current.as_mut() {
+                q.angle = press::Angle::Player;
+                q.about = Some(Who::Player(pid));
+                q.text = format!("{full} helped at a local food bank this week — how pleased are you with him?");
+            }
+        }
+    }
+    let view_comm = chat::view(&world, &c, c.talk.conversations.iter().find(|x| x.id == id).unwrap());
+    assert!(
+        view_comm.suggested_replies.iter().any(|s| s.text.to_lowercase().contains("community")),
+        "food bank / charity question should offer community quick-reply presets: {:?}",
+        view_comm.suggested_replies
+    );
+    assert!(
+        view_comm.suggested_replies.iter().all(|s| !s.text.to_lowercase().contains("earn and keep their shirt")),
+        "food bank / charity question must not show generic training/shirt presets: {:?}",
+        view_comm.suggested_replies
+    );
+}
