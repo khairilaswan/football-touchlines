@@ -703,7 +703,8 @@ export function buildPlayers(
           vx: pos ? vx : sin(yaw) * speed, vz: pos ? vz : cos(yaw) * speed,
           acts: action?.acts ?? [],
           reaches: action?.reaches,
-          carry: control * drive,
+          // Stay balanced over the ball even between steps, when drive falls to zero.
+          carry: control,
           ball: action && f.bz < 0.25 && distance < 1.6 ? rolling.set(bm, f.bz + 0.119, bym) : undefined,
           ax: pos?.ax ?? 0, az: pos?.ay ?? 0,
           ready: Math.max(ready, 0.6 * contain, 0.45 * shielding),

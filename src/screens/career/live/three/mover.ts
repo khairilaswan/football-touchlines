@@ -1,6 +1,6 @@
 import * as T from "three";
 import type { Act, Guide, Reach } from "./actions";
-import { ARM, footOf, hipHeight, LEG, newFoot, plantLeg, Pose, SOLE, TOE, TRUNK, wear, type Motion } from "./capture";
+import { ARM, extendHeader, footOf, hipHeight, LEG, newFoot, plantLeg, Pose, SOLE, TOE, TRUNK, wear, type Motion } from "./capture";
 import { ease } from "./motion";
 
 // Carries one player across the pitch on recorded strides. The match track
@@ -68,7 +68,7 @@ export interface Stride {
   acts: Act[];
   /** The ball at the left and the right boot. */
   reaches?: Reach[];
-  /** How far the runner has settled into a dribble. */
+  /** Possession, including a pause with the ball underfoot. */
   carry?: number;
   /** The middle of the ball, for the boots to keep out of it between touches. */
   ball?: T.Vector3;
@@ -224,15 +224,29 @@ export class Mover {
     const twist = clamp(-hipTurn, -0.95, 0.95);
     // Dribbling shortens the arm drive and opens the elbows for balance.
     // Blend over the run so the shoulders don't jerk on each separate tap.
-    const carry = (s.carry ?? 0) * ease((speed - 1.1) / 2);
-    if (carry) {
+    const control = s.carry ?? 0;
+    const carry = control * ease((speed - 1.1) / 2);
+    const close = control * (1 - ease((pace - 2) / 2.4));
+    if (control) {
       const swing = 0.14 * carry * cos(2 * PI * (phase + 0.04));
-      pose.bend(ARM.left[1], -swing, 0, 0.13 * carry);
-      pose.bend(ARM.right[1], swing, 0, -0.13 * carry);
+      const spread = 0.13 * control + 0.05 * close * still;
+      pose.bend(ARM.left[1], -swing, 0, spread);
+      pose.bend(ARM.right[1], swing, 0, -spread);
     }
     const stoop = 0.09 * s.tired + 0.055 * carry;
     pose.bend(TRUNK[0], 0.6 * stoop, 0.4 * twist + 0.3 * s.watch);
     pose.bend(TRUNK[1], 0.6 * stoop, 0.45 * twist + 0.55 * s.watch);
+    if (close) {
+      // A short check on the ball isn't a return to an upright idle.
+      // Stay on soft knees and carry the chest over the toes. Correct
+      // only pitch, leaving the walk's shoulder turn and weight shift.
+      this.crouch += 0.038 * close * still;
+      pose.hips[2] *= 1 - 0.8 * close * still;
+      q.fromArray(pose.turns).multiply(joined.fromArray(pose.turns, TRUNK[0] * 4));
+      joint.set(0, 1, 0).applyQuaternion(q);
+      const pitch = Math.atan2(joint.z, joint.y);
+      pose.bend(TRUNK[0], (0.145 + 0.06 * s.tired - pitch) * 0.68 * close);
+    }
     // The people in the recordings watched the floor ahead of them. Players keep
     // their eyes on the game: the head comes up to wherever they look.
     q.fromArray(pose.turns);
@@ -251,6 +265,19 @@ export class Mover {
       if (w <= 0) continue;
       family.read(act.clip, act.at);
       if (act.also && act.blend) family.mix(other.read(act.also, act.at), act.blend);
+      if (act.flight) {
+        // Apply the arc before solving either leg, even on a jump that
+        // falls short of the height in the original recording.
+        family.hips[1] = act.flight.height;
+        family.feet.fill(0);
+        extendHeader(family, act.clip === motion.headRun, act.flight.reach);
+      } else if (act.clip === motion.headRun) {
+        // This take has no recorded support during the push and landing.
+        // Pin the loaded boot, then catch the weight on the opposite one.
+        const { off, land } = act.clip.marks;
+        if (act.at >= off - 0.14 && act.at < off) family.feet[0] = 1;
+        if (act.at >= land && act.at < land + 0.16) family.feet[1] = 1;
+      }
       if (this.keeper && act.clip === motion.spread) {
         // Sink onto the bent knee and drop the extended boot with the hips.
         const { hit } = act.clip.marks;
@@ -287,8 +314,15 @@ export class Mover {
 
     // Lean into starts, stops and turns, as the push on the grass demands.
     const push = Math.min(1, 4.6 / Math.max(0.01, Math.hypot(s.ax, s.az)));
-    const tiltX = this.leanX.to((s.ax * push) / 9.8, 11, dt, reset) * 0.56 * moving * free,
-      tiltZ = this.leanZ.to((s.az * push) / 9.8, 11, dt, reset) * 0.56 * moving * free;
+    // At walking pace the next foot placement handles most acceleration.
+    // Keep some sideways bank on cuts, but avoid rocking the whole body
+    // around the ankles every time the carrier takes a step and checks.
+    const bank = 0.56 * moving * free * (1 - 0.55 * close);
+    const ax = this.leanX.to((s.ax * push) / 9.8, 11, dt, reset) * bank,
+      az = this.leanZ.to((s.az * push) / 9.8, 11, dt, reset) * bank;
+    const check = (ax * sin(yaw) + az * cos(yaw)) * 0.8 * close;
+    const tiltX = ax - check * sin(yaw),
+      tiltZ = az - check * cos(yaw);
 
     const h = this.heading;
     const { hips } = pose;
