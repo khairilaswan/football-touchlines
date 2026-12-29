@@ -2053,7 +2053,7 @@ fn player_day(career: &Career, p: &Player, plan: &DayPlan, played_yesterday: boo
     let pt = &t.players[&p.id];
     let state = career.players.get(&p.id);
     let injured = state.map(|s| s.injury_days > 0).unwrap_or(false);
-    if injured {
+    if injured || crate::talk::comms::on_leave(career, p.id) {
         return (Vec::new(), 0.0, false);
     }
     let condition = state.map(|s| s.condition).unwrap_or(1.0);
@@ -2126,6 +2126,7 @@ pub fn daily(world: &mut World, career: &mut Career) {
         return;
     }
     ensure(world, career);
+    crate::talk::life::ensure_plans(world, career);
     let today = career.date;
     let plan = day_plan(world, career, today);
     let club = career.club_id;

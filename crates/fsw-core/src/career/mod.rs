@@ -2727,11 +2727,11 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     span("recruit::daily", || recruit::daily(world, career));
     span("scouting::daily", || scouting::daily(world, career));
     span("shortlist::daily", || shortlist::daily(world, career));
+    span("training::daily", || training::daily(world, career));
     span("crate::talk::events::daily", || crate::talk::events::daily(world, career));
     span("commercial::daily", || commercial::daily(world, career, pack));
     span("news::daily", || news::daily(world, career));
     span("roles::daily", || roles::daily(world, career));
-    span("training::daily", || training::daily(world, career));
     span("duties::daily", || duties::daily(world, career));
     span("staffing::daily", || staffing::daily(world, career));
     span("academy::daily", || academy::daily(world, career, pack));
