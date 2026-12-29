@@ -3,6 +3,7 @@ import { api } from "../../../api";
 import type { ConfrontView, LiveSnapshot, MatchListener, MatchPeople } from "../../../types";
 import { answers, sayLines } from "../../../voice/say";
 import { listenerKey, suggestions } from "./listeners";
+import { VoiceBadge } from "./TeamTalk";
 
 const groups: [string, MatchListener["kind"][]][] = [
   ["On the pitch", ["player"]],
@@ -16,18 +17,20 @@ interface Props {
   active: boolean;
   disabled: boolean;
   snapshot: LiveSnapshot;
+  atFrame?: number;
   onSnapshot: (s: LiveSnapshot) => void;
   onTouch?: (v: ConfrontView) => void;
   onSpeech: (speaker: string, words: string) => void;
 }
 
-export default function MatchTalk({ active, disabled, snapshot, onSnapshot, onTouch, onSpeech }: Props) {
+export default function MatchTalk({ active, disabled, snapshot, atFrame, onSnapshot, onTouch, onSpeech }: Props) {
   const [people, setPeople] = useState<MatchPeople | null>(null);
   const [selected, setSelected] = useState("");
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+  const [voiceByKey, setVoiceByKey] = useState<Record<string, string>>({});
   const log = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const input = useRef<HTMLInputElement>(null);
@@ -64,10 +67,14 @@ export default function MatchTalk({ active, disabled, snapshot, onSnapshot, onTo
     setPending(true);
     setError("");
     try {
-      const r = await api.matchWord(current.listener, words);
+      const r = await api.matchWord(current.listener, words, atFrame);
       if (!mounted.current) return;
       onSnapshot(r.snapshot);
       onTouch?.(r.view);
+      if (r.voice) {
+        const key = `${r.exchange.minute}:${r.exchange.words}:${r.exchange.answer}`;
+        setVoiceByKey((prev) => ({ ...prev, [key]: r.voice! }));
+      }
       setPeople(panel => panel && { ...panel, exchanges: [...panel.exchanges.slice(-47), r.exchange] });
       setText("");
       if (current.listener.kind === "player") onSpeech(current.name, r.exchange.answer);
@@ -123,12 +130,17 @@ export default function MatchTalk({ active, disabled, snapshot, onSnapshot, onTo
       </div>}
       <div className="match-thread small" ref={log} role="log" aria-label="Conversation">
         {!thread.length && current && !current.blocked && <span className="muted">Play continues while you talk. Clear orders take effect when answered.</span>}
-        {thread.map((e, i) => <div key={i}>
-          <span className="muted">{e.minute}′ You · {e.words}</span>
-          <div><strong>{current?.name}</strong> {e.answer} <span className="muted">· {e.reaction}</span>
-            {e.effect && <> · <span className="match-effect">{e.effect}</span></>}
-          </div>
-        </div>)}
+        {thread.map((e, i) => {
+          const badgeVoice = voiceByKey[`${e.minute}:${e.words}:${e.answer}`] ?? e.source;
+          return (
+            <div key={i}>
+              <span className="muted">{e.minute}′ You · {e.words}</span>
+              <div><strong>{current?.name}</strong> <VoiceBadge voice={badgeVoice} /> {e.answer} <span className="muted">· {e.reaction}</span>
+                {e.effect && <> · <span className="match-effect">{e.effect}</span></>}
+              </div>
+            </div>
+          );
+        })}
         {current?.blocked && <div>{current.blocked}</div>}
         {error && <div role="alert">{error} <button className="secondary small" onClick={() => { setError(""); setReload(x => x + 1); }}>Refresh</button></div>}
       </div>

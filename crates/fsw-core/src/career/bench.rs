@@ -258,7 +258,11 @@ fn is_forward(p: Position) -> bool {
 /// What a staff member can tell from the match so far on a topic, as short
 /// plain facts. A poor judge of the game sees less.
 pub fn read_game(world: &World, career: &Career, session: &LiveSession, staff: Id, topic: Topic) -> Vec<String> {
-    let snap: LiveSnapshot = session.snapshot();
+    read_game_at(world, career, session, staff, topic, None)
+}
+
+pub fn read_game_at(world: &World, career: &Career, session: &LiveSession, staff: Id, topic: Topic, at_frame: Option<u32>) -> Vec<String> {
+    let snap: LiveSnapshot = session.snapshot_at(at_frame);
     let side = session.side();
     let (us, them) = (&snap.stats[side], &snap.stats[1 - side]);
     let diff = i32::from(snap.score[side]) - i32::from(snap.score[1 - side]);
@@ -659,7 +663,23 @@ pub fn bench_prompt(
     text: &str,
     history: &[(bool, String)],
 ) -> Prompt {
-    bench_prompt_with_options(world, career, session, who, ask, facts, landed, text, history, None, None)
+    bench_prompt_at_with_options(world, career, session, who, ask, facts, landed, text, history, None, None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn bench_prompt_at(
+    world: &World,
+    career: &Career,
+    session: &LiveSession,
+    who: Who,
+    ask: Ask,
+    facts: &[String],
+    landed: &str,
+    text: &str,
+    history: &[(bool, String)],
+    at_frame: Option<u32>,
+) -> Prompt {
+    bench_prompt_at_with_options(world, career, session, who, ask, facts, landed, text, history, None, None, at_frame)
 }
 
 /// Like [`bench_prompt`], respecting `budget` and `history_turns` so live-match
@@ -678,11 +698,29 @@ pub fn bench_prompt_with_options(
     budget: Option<u32>,
     history_turns: Option<u32>,
 ) -> Prompt {
-    let snap = session.snapshot();
+    bench_prompt_at_with_options(world, career, session, who, ask, facts, landed, text, history, budget, history_turns, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn bench_prompt_at_with_options(
+    world: &World,
+    career: &Career,
+    session: &LiveSession,
+    who: Who,
+    ask: Ask,
+    facts: &[String],
+    landed: &str,
+    text: &str,
+    history: &[(bool, String)],
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+    at_frame: Option<u32>,
+) -> Prompt {
+    let snap = session.snapshot_at(at_frame);
     let side = session.side();
     let [home, away] = session.sheets();
     let (us, them) = if side == 0 { (&home.name, &away.name) } else { (&away.name, &home.name) };
-    let story = teamtalk::match_story(world, career, session);
+    let story = teamtalk::match_story_at(world, career, session, at_frame);
     let name = crate::talk::name(world, career, who);
     let mut fact_vec: Vec<String> = facts.to_vec();
     let mut lines: Vec<(String, String)> = history

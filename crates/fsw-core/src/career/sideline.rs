@@ -375,6 +375,7 @@ pub struct Draft {
     frame: u32,
     period: u8,
     score: [u8; 2],
+    view_minute: u16,
     listener: Listener,
     intent: Intent,
     default: Reaction,
@@ -486,12 +487,17 @@ fn player_answer(intent: Intent, p: &crate::matchsim::engine::LivePlayer, strugg
 }
 
 pub fn prepare(world: &World, career: &Career, s: &LiveSession, listener: Listener, raw: &str) -> Result<Draft, String> {
+    prepare_at(world, career, s, listener, raw, None)
+}
+
+pub fn prepare_at(world: &World, career: &Career, s: &LiveSession, listener: Listener, raw: &str, at_frame: Option<u32>) -> Result<Draft, String> {
     let user = short(&talk::mentions::plain(raw), 320);
     if user.is_empty() {
         return Err("Write a message first.".into());
     }
     let person = contact(world, career, s, listener)?;
-    let snap = s.snapshot();
+    let engine_snap = s.snapshot();
+    let snap = s.snapshot_at(at_frame);
     let side = s.side();
     let intent = read(listener, &user);
     let log = &s.conversations;
@@ -570,7 +576,7 @@ pub fn prepare(world: &World, career: &Career, s: &LiveSession, listener: Listen
         Listener::Staff(id) => {
             let role = world.staff.iter().find(|p| p.id == id).ok_or("Staff member unavailable.")?.role;
             let topic = bench::read_topic(&user, role);
-            let observations = bench::read_game(world, career, s, id, topic);
+            let observations = bench::read_game_at(world, career, s, id, topic, at_frame);
             facts.extend(observations.iter().take(3).map(|x| short(x, 135)));
             bench::staff_classic(world, id, &observations, &user)
         }
@@ -634,9 +640,10 @@ pub fn prepare(world: &World, career: &Career, s: &LiveSession, listener: Listen
         user,
         serial: log.serial,
         revision: log.revision,
-        frame: snap.frame,
-        period: snap.period,
-        score: snap.score,
+        frame: engine_snap.frame,
+        period: engine_snap.period,
+        score: engine_snap.score,
+        view_minute: snap.minute,
         listener,
         intent,
         default,
@@ -707,7 +714,7 @@ pub fn resolve(world: &World, career: &Career, s: &mut LiveSession, d: Draft, re
         }
         outcome
     };
-    let exchange = Exchange { listener: d.listener, minute: snap.minute, words: d.user, answer, effect, reaction, source };
+    let exchange = Exchange { listener: d.listener, minute: d.view_minute, words: d.user, answer, effect, reaction, source };
     let log = &mut s.conversations;
     log.changed();
     if log.exchanges.len() >= 48 {

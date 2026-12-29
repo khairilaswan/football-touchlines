@@ -2952,6 +2952,7 @@ export interface BenchReply {
   ask: BenchAsk;
   bench: BenchPerson[];
   snapshot: LiveSnapshot;
+  voice?: string;
   ai_note: string | null;
 }
 
@@ -2972,6 +2973,7 @@ export interface GuestReply {
   line: string;
   said: { speaker: string | null; text: string }[];
   snapshot: LiveSnapshot;
+  voice?: string;
   ai_note: string | null;
 }
 
@@ -2984,6 +2986,7 @@ export interface ColourMoment {
   minute: string;
   text: string;
   recent: string[];
+  at_frame?: number;
 }
 
 /** One line of a team talk. */
@@ -2999,6 +3002,8 @@ export interface TeamTalkLine {
   who?: Who;
   /** How the speaker took it, -2 to 2, for the mood ring. */
   mood?: number;
+  /** Whether the reply came from local AI, online AI, or classic fallback. */
+  voice?: string;
 }
 
 export interface TeamTalkReply {
@@ -3918,6 +3923,7 @@ export interface MatchWord {
   exchange: MatchExchange;
   snapshot: LiveSnapshot;
   view: ConfrontView;
+  voice?: string;
 }
 
 export interface ConfrontReply {

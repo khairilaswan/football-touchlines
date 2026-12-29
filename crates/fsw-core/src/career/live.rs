@@ -52,6 +52,10 @@ pub struct LiveSession {
     presence: super::agenda::MatchdayPresence,
     /// True once the manager is at the ground (false while absent or before a late arrival).
     arrived: bool,
+    /// Snapshot history recorded at kick-off and after each advance(), for playback-accurate queries.
+    snaps: Vec<LiveSnapshot>,
+    /// Match replay frames per match second.
+    fps: f32,
 }
 
 /// Another match today, revealed minute by minute in the scores ticker.
@@ -275,6 +279,8 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
             touch: super::confront::Touch { banned, ..Default::default() },
             presence,
             arrived,
+            snaps: vec![start.snapshot.clone()],
+            fps: start.fps,
         },
         start,
     ))
@@ -290,6 +296,10 @@ impl LiveSession {
                     let _ = self.live.command(self.side, MatchCommand::Delegate { on: false });
                 }
             }
+        }
+        self.snaps.push(chunk.snapshot.clone());
+        if self.snaps.len() > 600 {
+            self.snaps.remove(1);
         }
         chunk
     }
@@ -369,6 +379,121 @@ impl LiveSession {
 
     pub fn snapshot(&self) -> LiveSnapshot {
         self.live.snapshot()
+    }
+
+    /// Events revealed up to `at_frame` (or all events when `None`).
+    pub fn events_until(&self, at_frame: Option<u32>) -> Vec<crate::matchsim::MatchEvent> {
+        match at_frame {
+            None => self.live.events().to_vec(),
+            Some(f) => self.live.events().iter().filter(|e| e.frame <= f).cloned().collect(),
+        }
+    }
+
+    /// A snapshot as of playback frame `at_frame` (or the live frontier when `None`).
+    /// Recomputes score, clock, shots, xG, cards, and player tallies from revealed
+    /// events so lookahead pre-simulation never spoils unplayed highlights.
+    pub fn snapshot_at(&self, at_frame: Option<u32>) -> LiveSnapshot {
+        let live = self.live.snapshot();
+        let Some(f) = at_frame else {
+            return live;
+        };
+        if f >= live.frame {
+            return live;
+        }
+        let mut prev = self.snaps.first().unwrap_or(&live);
+        let mut next: Option<&LiveSnapshot> = None;
+        for s in &self.snaps {
+            if s.frame <= f {
+                prev = s;
+            } else {
+                next = Some(s);
+                break;
+            }
+        }
+        let mut snap = prev.clone();
+        snap.frame = f;
+        if self.fps > 0.0 && f > prev.frame {
+            let extra_min = ((f - prev.frame) as f32 / self.fps / 60.0).floor() as u16;
+            let mut est = prev.minute.saturating_add(extra_min);
+            if let Some(n) = next.filter(|n| n.period == prev.period) {
+                est = est.min(n.minute);
+            }
+            snap.minute = est.min(live.minute);
+        }
+        let mut score = [0u8; 2];
+        let mut shots = [0u16; 2];
+        let mut on_target = [0u16; 2];
+        let mut xg = [0.0f32; 2];
+        let mut yellow = [0u16; 2];
+        let mut red = [0u16; 2];
+        for p in &mut snap.players {
+            p.goals = 0;
+            p.assists = 0;
+            p.yellow = 0;
+            p.red = false;
+            p.injured = false;
+        }
+        for e in self.live.events().iter().filter(|e| e.frame <= f) {
+            let t = usize::from(e.team);
+            match &e.kind {
+                EventKind::Goal { scorer, assist, own_goal, .. } => {
+                    if t < 2 {
+                        score[t] = score[t].saturating_add(1);
+                    }
+                    if !own_goal {
+                        if let Some(p) = snap.players.iter_mut().find(|p| p.id == *scorer) {
+                            p.goals = p.goals.saturating_add(1);
+                        }
+                        if let Some(aid) = assist {
+                            if let Some(p) = snap.players.iter_mut().find(|p| p.id == *aid) {
+                                p.assists = p.assists.saturating_add(1);
+                            }
+                        }
+                    }
+                }
+                EventKind::Shot { on_target: ot, xg: sxg, .. } => {
+                    if t < 2 {
+                        shots[t] = shots[t].saturating_add(1);
+                        if *ot {
+                            on_target[t] = on_target[t].saturating_add(1);
+                        }
+                        xg[t] += *sxg;
+                    }
+                }
+                EventKind::Yellow { player } => {
+                    if t < 2 {
+                        yellow[t] = yellow[t].saturating_add(1);
+                    }
+                    if let Some(p) = snap.players.iter_mut().find(|p| p.id == *player) {
+                        p.yellow = p.yellow.saturating_add(1).min(2);
+                    }
+                }
+                EventKind::Red { player } => {
+                    if t < 2 {
+                        red[t] = red[t].saturating_add(1);
+                    }
+                    if let Some(p) = snap.players.iter_mut().find(|p| p.id == *player) {
+                        p.red = true;
+                        p.on_pitch = false;
+                    }
+                }
+                EventKind::Injury { player } => {
+                    if let Some(p) = snap.players.iter_mut().find(|p| p.id == *player) {
+                        p.injured = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        snap.score = score;
+        for t in 0..2 {
+            snap.stats[t].shots = shots[t];
+            snap.stats[t].on_target = on_target[t];
+            snap.stats[t].xg = (xg[t] * 100.0).round() / 100.0;
+            snap.stats[t].yellow = yellow[t];
+            snap.stats[t].red = red[t];
+        }
+        snap
     }
 
     /// Goals, cards, injuries and changes so far.

@@ -144,10 +144,11 @@ export const api = {
   savedMatchRename: (id: string, title: string) => invoke<SavedMatchInfo>("saved_match_rename", { id, title }),
   savedMatchDelete: (id: string) => invoke<void>("saved_match_delete", { id }),
   matchPeople: () => invoke<MatchPeople>("match_people"),
-  matchWord: (listener: MatchListener, text: string) => invoke<MatchWord>("match_word", { listener, text }),
+  matchWord: (listener: MatchListener, text: string, atFrame?: number) =>
+    invoke<MatchWord>("match_word", { listener, text, atFrame: atFrame ?? null }),
   /** A team talk line; `apply` makes it take effect (once per audience and talk). */
-  matchTalk: (phase: TalkPhase, player: Id | null, text: string, shout: Shout | null, apply: boolean, history: [boolean, string][]) =>
-    invoke<TeamTalkReply>("match_talk", { phase, player, text, shout, apply, history }),
+  matchTalk: (phase: TalkPhase, player: Id | null, text: string, shout: Shout | null, apply: boolean, history: [boolean, string][], atFrame?: number) =>
+    invoke<TeamTalkReply>("match_talk", { phase, player, text, shout, apply, history, atFrame: atFrame ?? null }),
   /** Ask the captain, a senior player or a coach to speak to the team (once per break). */
   matchTalkGuest: (phase: TalkPhase, who: Who) => invoke<GuestReply>("match_talk_guest", { phase, who }),
   /** Full-time actions switched on, and which are done. */
@@ -163,8 +164,8 @@ export const api = {
   /** Staff and substitutes on the bench right now. */
   benchView: () => invoke<BenchPerson[]>("bench_view"),
   /** A word with someone on the bench: advice, warm up, are you ready, a word before going on. */
-  benchTalk: (who: Who, text: string, shout: Shout | null, askAs: BenchAsk | null, history: [boolean, string][]) =>
-    invoke<BenchReply>("bench_talk", { who, text, shout, askAs, history }),
+  benchTalk: (who: Who, text: string, shout: Shout | null, askAs: BenchAsk | null, history: [boolean, string][], atFrame?: number) =>
+    invoke<BenchReply>("bench_talk", { who, text, shout, askAs, history, atFrame: atFrame ?? null }),
   /** A line or two of colour from the commentary team (empty when the AI is off). */
   matchColour: (moment: ColourMoment) => invoke<{ lines: { speaker: string | null; text: string }[]; ai_note: string | null }>("match_colour", { moment }),
   tacticsCatalogue: () => invoke<Catalogue>("tactics_catalogue"),

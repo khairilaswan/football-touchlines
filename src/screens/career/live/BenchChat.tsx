@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../../api";
 import type { BenchAsk, BenchPerson, LiveSnapshot, Shout, Who } from "../../../types";
-import { Spoken } from "./TeamTalk";
+import { Spoken, VoiceBadge } from "./TeamTalk";
 import { BRIEF_PHRASES, staffAsks, SUB_ASKS } from "./phrases";
 import { sayLines } from "../../../voice/say";
 import ChatFace from "../../../ui/ChatFace";
@@ -14,6 +14,8 @@ interface Line {
   text: string;
   /** What happened, for your lines (warming up, a word that landed). */
   landed?: string;
+  /** Reply source (local, online, classic). */
+  voice?: string;
 }
 
 /**
@@ -24,10 +26,12 @@ interface Line {
  */
 export default function BenchChat({
   snapshot,
+  atFrame,
   disabled,
   onSnapshot,
 }: {
   snapshot: LiveSnapshot;
+  atFrame?: number;
   disabled: boolean;
   onSnapshot: (s: LiveSnapshot) => void;
 }) {
@@ -76,10 +80,13 @@ export default function BenchChat({
     setLogs((l) => ({ ...l, [k]: [...before, { you: true, text: words }] }));
     try {
       const history: [boolean, string][] = before.map((x) => [!x.you, x.text]);
-      const r = await api.benchTalk(current.who, words, tone, ask, history);
+      const r = await api.benchTalk(current.who, words, tone, ask, history, atFrame);
       setPeople(r.bench);
       onSnapshot(r.snapshot);
-      setLogs((l) => ({ ...l, [k]: [...before, { you: true, text: words, landed: r.line || undefined }, { you: false, text: r.said.text }] }));
+      setLogs((l) => ({
+        ...l,
+        [k]: [...before, { you: true, text: words, landed: r.line || undefined }, { you: false, text: r.said.text, voice: r.voice }],
+      }));
       // A quiet word in the dugout: their answer, in their voice.
       sayLines("bench", [{ who: current.who, text: r.said.text }], "stadium");
       if (r.ai_note) setNote(r.ai_note);
@@ -157,6 +164,7 @@ export default function BenchChat({
                           )}
                           :{" "}
                         </strong>
+                        <VoiceBadge voice={l.voice} />
                         <Spoken text={l.text} />
                       </span>
                     </>

@@ -1896,7 +1896,15 @@ export default function LiveMatchScreen({
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];
-  for (const e of shownEvents) if (e.kind.type === "goal" && e.team < 2) score[e.team]++;
+  const eventXg = [0, 0];
+  for (const e of shownEvents) {
+    if (e.kind.type === "goal" && e.team < 2) score[e.team]++;
+    if (e.kind.type === "shot" && e.team < 2) eventXg[e.team] += e.kind.xg;
+  }
+  const liveXg: [number, number] = [
+    Math.max(eventXg[0], shown.stats[0].xg),
+    Math.max(eventXg[1], shown.stats[1].xg),
+  ];
   const minuteNow = shown.minute;
   const pens = ended ? events.find((e) => e.kind.type === "penalties") : undefined;
 
@@ -2114,13 +2122,33 @@ export default function LiveMatchScreen({
 
   // Colour from the commentary team on the big moments, when the AI is on.
   const asked = useRef<Set<string>>(new Set());
+  const askedFrames = useRef<Set<number>>(new Set());
+  const lastColourFrame = useRef<number>(-999999);
   const colourBusy = useRef(false);
   const lastFlow = useRef(0);
   useEffect(() => {
     if (replay || colourBusy.current) return;
     const want = COLOUR_FOR[intensity];
-    const fresh = commentary.filter((l) => l.frame <= frame && l.frame > frame - fps * 8 && want.includes(l.kind) && !asked.current.has(`${l.frame}:${l.kind}`));
-    let pickLine = fresh.find((l) => l.kind !== "analysis" && (l.kind !== "save" || /WHAT A|Brilliant|Superb/.test(l.text)) && (l.kind !== "offside" || l.tone === "chance") && (l.kind !== "chance" || /HUGE|miss/.test(l.text)));
+    const fresh = commentary.filter(
+      (l) =>
+        l.frame <= frame &&
+        l.frame > frame - fps * 8 &&
+        want.includes(l.kind) &&
+        !asked.current.has(`${l.frame}:${l.kind}`) &&
+        !askedFrames.current.has(l.frame),
+    );
+    const eligible = fresh.filter(
+      (l) =>
+        l.kind !== "analysis" &&
+        (l.kind !== "save" || /WHAT A|Brilliant|Superb/.test(l.text)) &&
+        (l.kind !== "offside" || l.tone === "chance") &&
+        (l.kind !== "chance" || /HUGE|miss|PENALTY/i.test(l.text)) &&
+        (l.kind !== "card" || l.tone === "red") &&
+        (l.kind !== "whistle" || /FULL TIME|half-time/.test(l.text)),
+    );
+    const priority = (k: MomentKind) => (k === "goal" ? 0 : k === "card" ? 1 : k === "penalty" ? 2 : 3);
+    eligible.sort((a, b) => priority(a.kind) - priority(b.kind) || b.frame - a.frame);
+    let pickLine = eligible[0];
     if (!pickLine && intensity === "rich") {
       const flow = fresh.find((l) => l.kind === "analysis");
       if (flow && flow.frame - lastFlow.current > fps * 60 * 9) {
@@ -2130,14 +2158,28 @@ export default function LiveMatchScreen({
     }
     if (!pickLine) return;
     const l = pickLine;
+    const isGoal = l.kind === "goal";
+    // Prevent back-to-back AI commentary bursts on the same incident (e.g. red card + penalty).
+    if (!isGoal && l.frame - lastColourFrame.current < fps * 15) {
+      asked.current.add(`${l.frame}:${l.kind}`);
+      askedFrames.current.add(l.frame);
+      return;
+    }
     asked.current.add(`${l.frame}:${l.kind}`);
+    askedFrames.current.add(l.frame);
+    lastColourFrame.current = l.frame;
     const kind = l.kind === "whistle" ? (/FULL TIME/.test(l.text) ? "full_time" : /half-time/.test(l.text) ? "half_time" : "whistle") : l.kind === "card" ? "red" : l.kind === "analysis" ? "flow" : l.kind;
     if (l.kind === "whistle" && kind === "whistle") return;
     if (l.kind === "card" && l.tone !== "red") return;
+    // Merge simultaneous same-frame headline notes (e.g. PENALTY & RED CARD) into one prompt.
+    const sameFrameExtras = fresh
+      .filter((x) => x !== l && x.frame === l.frame && (x.kind === "penalty" || (x.kind === "card" && x.tone === "red")))
+      .map((x) => x.text);
+    const momentText = sameFrameExtras.length > 0 ? `${l.text} ${sameFrameExtras.join(" ")}` : l.text;
     const recent = commentary.filter((x) => x.frame < l.frame && x.frame > l.frame - fps * 40).slice(-4).map((x) => x.text);
     colourBusy.current = true;
     api
-      .matchColour({ kind, minute: l.minute, text: l.text, recent })
+      .matchColour({ kind, minute: l.minute, text: momentText, recent, at_frame: Math.floor(l.frame) })
       .then((r) => {
         const base = Math.max(frameRef.current, l.frame) + fps * 1.5;
         setColourLines((c) => [...c, ...r.lines.map((x, i) => ({ frame: base + i * fps * 2, minute: l.minute, text: x.text, tone: "colour" as const, kind: "colour" as const, speaker: x.speaker ?? undefined }))]);
@@ -2715,7 +2757,7 @@ export default function LiveMatchScreen({
             {pens && pens.kind.type === "penalties" && ` · ${pens.kind.home}–${pens.kind.away} pens`}
           </span>
           <span className="score-xg" data-tip="Live Expected Goals (xG)">
-            xG {shown.stats[0].xg.toFixed(2)} – {shown.stats[1].xg.toFixed(2)}
+            xG {liveXg[0].toFixed(2)} – {liveXg[1].toFixed(2)}
           </span>
         </div>
         <div className="team">
@@ -3367,6 +3409,7 @@ export default function LiveMatchScreen({
             <TouchlineDock
               snapshot={shown}
               side={side}
+              atFrame={Math.floor(frame)}
               minute={ended ? "FT" : clock(periods, fps, frame)}
               disabled={ended || atBreak || preMatch}
               benchDisabled={ended}
