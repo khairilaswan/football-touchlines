@@ -3998,6 +3998,31 @@ fn apply_led_inner(
             notes.push(format!("{pronoun} trust you a little less."));
         }
     }
+    if let Kind::Player { player } = conv.kind {
+        let intervention = match a {
+            Approach::Praise => Some(super::life::ArcIntervention::TalkPraise),
+            Approach::Criticise | Approach::Demand => Some(super::life::ArcIntervention::TalkFirm),
+            Approach::Reassure | Approach::PromiseMinutes | Approach::AskFuture | Approach::SellProject | Approach::Flatter | Approach::Calm => {
+                Some(super::life::ArcIntervention::TalkSupport)
+            }
+            _ if o.promise || o.mood > 0 || o.trust > 0 => Some(super::life::ArcIntervention::TalkSupport),
+            _ if o.respect > 0 || o.mood < 0 => Some(super::life::ArcIntervention::TalkFirm),
+            _ => None,
+        };
+        if let Some(via) = intervention {
+            let resolved = super::life::resolve_arc(world, career, player, via).or_else(|| {
+                if via == super::life::ArcIntervention::TalkSupport && o.mood >= 3 {
+                    super::life::resolve_arc(world, career, player, super::life::ArcIntervention::TalkPraise)
+                } else {
+                    None
+                }
+            });
+            if let Some(arc_note) = resolved {
+                notes.push(format!("✓ {arc_note}"));
+                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: arc_note });
+            }
+        }
+    }
 
     // Wage concession from an agent, capped per season.
     if let Kind::Agent { player } = conv.kind {
@@ -5658,6 +5683,10 @@ fn apply_verdict(
             );
             notes.push(format!("✓ {msg}."));
             career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: msg });
+            if let Some(arc_note) = super::life::resolve_arc(world, career, player, super::life::ArcIntervention::TalkSupport) {
+                notes.push(format!("✓ {arc_note}"));
+                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: arc_note });
+            }
         }
     }
     // A secret they chose to tell.

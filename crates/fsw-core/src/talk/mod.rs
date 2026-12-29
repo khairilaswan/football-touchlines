@@ -672,6 +672,7 @@ pub fn start_language_course(world: &mut World, career: &mut Career, who: Who, l
             if club_paid {
                 career.talk.shift_mood(id, 4);
                 relations::adjust(career, who, Who::User, 3, 2, 0);
+                life::resolve_arc(world, career, id, life::ArcIntervention::LanguageClass);
             }
         }
         Who::Staff(id) => {

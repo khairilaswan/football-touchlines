@@ -756,6 +756,9 @@ fn open_talks(world: &World, career: &mut Career, player: Id, conv: Option<u32>)
             career.talk.negotiations.remove(i);
         }
     }
+    if matches!(about, About::Renewal) {
+        super::life::resolve_arc(world, career, player, super::life::ArcIntervention::ContractTalk);
+    }
     Ok(id)
 }
 

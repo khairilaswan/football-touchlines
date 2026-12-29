@@ -361,7 +361,12 @@ fn apply(world: &mut World, career: &mut Career, id: u32, step: u8) -> Result<St
             c.finances.balance += fine;
         }
     }
-    let outcome = format!("{}. {text}", STEPS[usize::from(step)]);
+    let mut outcome = format!("{}. {text}", STEPS[usize::from(step)]);
+    if step >= 1 {
+        if let Some(arc_note) = crate::talk::life::resolve_arc(world, career, inc.player, crate::talk::life::ArcIntervention::Discipline) {
+            outcome = format!("{outcome} {arc_note}");
+        }
+    }
     if let Some(i) = career.extra.discipline.incidents.iter_mut().find(|i| i.id == id) {
         i.step = Some(step);
         i.outcome = outcome.clone();

@@ -1092,16 +1092,27 @@ pub fn pastime_of(note: &str) -> Option<&'static Pastime> {
     })
 }
 
+/// True when `p` is foreign to `club_id`'s nation, checking both nation code and
+/// full nation name across all of the player's nationalities (handles dual-nationals
+/// and packs storing either codes or full names).
+pub(crate) fn player_is_foreign(world: &World, club_id: Id, p: &crate::model::Player) -> bool {
+    let Some(c) = world.club(club_id) else { return false };
+    if c.nation.is_empty() {
+        return false;
+    }
+    let club_code = c.nation.as_str();
+    let club_name = world.nations.iter().find(|n| n.code == club_code).map(|n| n.name.as_str()).unwrap_or("");
+    !p.person
+        .nationalities()
+        .any(|nat| nat.eq_ignore_ascii_case(club_code) || (!club_name.is_empty() && nat.eq_ignore_ascii_case(club_name)))
+}
+
 /// Picks a pastime that fits him and that he has not done lately.
 fn pick_pastime(world: &World, career: &Career, id: Id, rng: &mut Rng) -> &'static Pastime {
     let Some(p) = world.player(id) else { return &PASTIMES[0] };
     let t = &p.hidden.personality;
     let age = world.age(&p.person);
-    let foreign = world.club(career.club_id).is_some_and(|c| {
-        let nat = &p.person.nationality;
-        let name = world.nations.iter().find(|n| n.code == c.nation).map(|n| n.name.as_str()).unwrap_or("");
-        !c.nation.is_empty() && nat != &c.nation && nat != name
-    });
+    let foreign = player_is_foreign(world, career.club_id, p);
     let today = career.date;
     let done: Vec<&str> = career
         .talk
@@ -2020,7 +2031,6 @@ fn staff_report(world: &World, career: &mut Career) {
 /// peer-to-peer dressing-room influence, and self-driven player initiative.
 fn weekly_free_will(world: &World, career: &mut Career, rng: &mut Rng) {
     let club = career.club_id;
-    let club_nation = world.club_nation(club).to_string();
     let today = career.date;
     let squad: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
     if squad.is_empty() {
@@ -2106,7 +2116,7 @@ fn weekly_free_will(world: &World, career: &mut Career, rng: &mut Rng) {
             if let Some(p) = world.player(pid) {
                 let t = &p.hidden.personality;
                 let mood = career.talk.mood(pid);
-                let foreign = p.person.nationality != club_nation;
+                let foreign = player_is_foreign(world, club, p);
                 let chosen = if foreign && mood < 0 && t.adaptability < 55 {
                     Some((ArcKind::Homesick, format!("{} has seemed quiet lately.", p.person.first_name)))
                 } else if t.professionalism < 45 && t.extroversion >= 62 {
@@ -2158,6 +2168,169 @@ fn weekly_free_will(world: &World, career: &mut Career, rng: &mut Rng) {
             career.talk.shift_mood(kid, 5);
         }
     }
+}
+
+/// How the manager intervened on a player's active [`PersonalArc`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArcIntervention {
+    /// Supportive 1-to-1 chat (reassurance, playing-time promise, future talk, or granted leave).
+    TalkSupport,
+    /// Praising the player's commitment/form in a 1-to-1 talk.
+    TalkPraise,
+    /// Firm/critical 1-to-1 word over standards or behaviour.
+    TalkFirm,
+    /// Club-funded language classes.
+    LanguageClass,
+    /// Assigning a senior mentor (Dynamics mentoring group or Training mentor).
+    Mentor,
+    /// Formal disciplinary warning or fine.
+    Discipline,
+    /// Opening contract renewal talks.
+    ContractTalk,
+}
+
+/// Returns the player's currently active personal arc, if any.
+pub fn active_arc(career: &Career, player_id: Id) -> Option<&PersonalArc> {
+    career.talk.life.arcs.iter().find(|a| a.player == player_id)
+}
+
+/// Attempts to resolve `player_id`'s active [`PersonalArc`] via `via`.
+///
+/// Talk interventions require the arc to have surfaced (`stage >= 2`) so casual
+/// chats don't silently clear unseen stage-1 arcs; direct club actions
+/// (`LanguageClass`, `Mentor`, `Discipline`, `ContractTalk`) also nip stage-1 arcs early.
+/// Returns a short confirmation note when an arc was resolved.
+pub fn resolve_arc(world: &World, career: &mut Career, player_id: Id, via: ArcIntervention) -> Option<String> {
+    let idx = career.talk.life.arcs.iter().position(|a| a.player == player_id)?;
+    let arc = career.talk.life.arcs[idx].clone();
+    let surfaced = arc.stage >= 2;
+    let matches = match (arc.kind, via) {
+        (ArcKind::Homesick, ArcIntervention::LanguageClass | ArcIntervention::Mentor) => true,
+        (ArcKind::Homesick, ArcIntervention::TalkSupport) => surfaced,
+        (ArcKind::PartySpiral, ArcIntervention::Discipline | ArcIntervention::Mentor) => true,
+        (ArcKind::PartySpiral, ArcIntervention::TalkFirm) => surfaced,
+        (ArcKind::AgentPush, ArcIntervention::ContractTalk) => true,
+        (ArcKind::AgentPush, ArcIntervention::TalkSupport) => surfaced,
+        (ArcKind::ExtraGrind, ArcIntervention::TalkPraise) => surfaced,
+        _ => false,
+    };
+    if !matches {
+        return None;
+    }
+    career.talk.life.arcs.remove(idx);
+    let who = Who::Player(player_id);
+    let today = career.date;
+    let pname = world.player(player_id).map(|p| p.person.first_name.clone()).unwrap_or_else(|| "He".into());
+
+    let (activity, heard, log_note, mem_text, summary) = match (arc.kind, via) {
+        (ArcKind::Homesick, ArcIntervention::LanguageClass) => {
+            career.talk.shift_mood(player_id, 6);
+            relations::adjust(career, who, Who::User, 3, 1, 0);
+            (
+                Activity::Personal,
+                Heard::Staff,
+                format!("Settling in much better after starting club language classes"),
+                "backed with language classes while homesick",
+                format!("{pname} looks much more settled now that language classes are underway."),
+            )
+        }
+        (ArcKind::Homesick, ArcIntervention::Mentor) => {
+            career.talk.shift_mood(player_id, 6);
+            relations::adjust(career, who, Who::User, 3, 1, 0);
+            (
+                Activity::Social,
+                Heard::Staff,
+                format!("Settling in better with a senior mentor looking out for him"),
+                "paired with a mentor while homesick",
+                format!("{pname}'s homesickness is easing with a mentor around him."),
+            )
+        }
+        (ArcKind::Homesick, _) => {
+            career.talk.shift_mood(player_id, 5);
+            relations::adjust(career, who, Who::User, 3, 1, 0);
+            (
+                Activity::Personal,
+                Heard::Told,
+                format!("Feeling more settled after a supportive chat with the manager"),
+                "felt supported through homesickness",
+                format!("{pname} feels supported and his homesickness has eased."),
+            )
+        }
+        (ArcKind::PartySpiral, ArcIntervention::Mentor) => {
+            career.talk.shift_mood(player_id, 2);
+            relations::adjust(career, who, Who::User, 2, 1, 0);
+            (
+                Activity::Social,
+                Heard::Staff,
+                format!("Calmed down off the pitch with guidance from his mentor"),
+                "steadied by a senior mentor",
+                format!("{pname} has quietened down off the pitch under his mentor's guidance."),
+            )
+        }
+        (ArcKind::PartySpiral, ArcIntervention::Discipline) => {
+            relations::adjust(career, who, Who::User, 0, 2, 0);
+            (
+                Activity::NightOut,
+                Heard::Staff,
+                format!("Reined in his late nights after being pulled up by the club"),
+                "pulled into line over late nights",
+                format!("{pname} has cut out the late nights after being disciplined."),
+            )
+        }
+        (ArcKind::PartySpiral, _) => {
+            relations::adjust(career, who, Who::User, 0, 2, 0);
+            (
+                Activity::NightOut,
+                Heard::Told,
+                format!("Agreed to rein in his late nights after a firm word from the manager"),
+                "took a firm word about late nights on board",
+                format!("{pname} got the message and promised to rein in the late nights."),
+            )
+        }
+        (ArcKind::AgentPush, ArcIntervention::ContractTalk) => {
+            career.talk.shift_mood(player_id, 4);
+            relations::adjust(career, who, Who::User, 3, 1, 0);
+            (
+                Activity::Agent,
+                Heard::Told,
+                format!("Camp quietened down once contract talks opened"),
+                "sat down for contract talks instead of letting rumours fester",
+                format!("{pname}'s camp has backed off now that contract talks are open."),
+            )
+        }
+        (ArcKind::AgentPush, _) => {
+            career.talk.shift_mood(player_id, 4);
+            relations::adjust(career, who, Who::User, 3, 1, 0);
+            (
+                Activity::Agent,
+                Heard::Told,
+                format!("Cleared the air with the manager over his role and future"),
+                "cleared the air over his future",
+                format!("{pname} cleared the air over his future and told his agent to cool it."),
+            )
+        }
+        (ArcKind::ExtraGrind, _) => {
+            if let Some(st) = career.players.get_mut(&player_id) {
+                st.condition = (st.condition + 0.03).min(1.0);
+            }
+            if let Some(pt) = career.training.players.get_mut(&player_id) {
+                pt.sharpness = (pt.sharpness + 0.04).min(1.0);
+            }
+            career.talk.shift_mood(player_id, 6);
+            relations::adjust(career, who, Who::User, 3, 2, 0);
+            (
+                Activity::ExtraTraining,
+                Heard::Told,
+                format!("Thriving after the manager praised his extra self-training"),
+                "had his extra self-training noticed and praised",
+                format!("{pname} is buzzing that you noticed his extra private work."),
+            )
+        }
+    };
+
+    memory::remember(career, who, MemKind::Activity, &[Who::User], mem_text, 2, 5);
+    log(career, Act { d: today, who, a: activity, with: vec![], note: log_note, heard: Some(heard), reported: true });
+    Some(summary)
 }
 
 /// The rest of the league, lightly: a few public stories a week + rival star fallout scoops.
