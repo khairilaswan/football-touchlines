@@ -7,8 +7,10 @@ import type { FacilitiesView, FacilitiesChange } from "../types";
 import { Blueprint } from "./Blueprint";
 import { SitePicker } from "./Masterplan";
 import { estatePlan, type Identity, type Plan, type Plot } from "./plan";
+import type { GroundModel } from "./spread";
 import type { Site } from "./layout";
-import { ends, historicView, stadiumQuote, type Bowl, type Stand } from "./stadium";
+import { ends, historicView, reshapes, stadiumQuote, type Bowl, type Stand } from "./stadium";
+import { Farewell } from "./Farewell";
 import type { Viewer } from "./viewer";
 import { cameras, stops, type CameraMode, type Sky } from "./cameras";
 import "./studio.css";
@@ -16,6 +18,8 @@ import "./studio.css";
 interface Props {
   view: FacilitiesView;
   identity: Identity | null;
+  /** The authored 3D model of the ground, if it has one. */
+  model?: GroundModel;
   initialSite: Site;
   close: () => void;
   submit: (c: FacilitiesChange) => Promise<boolean>;
@@ -188,7 +192,7 @@ function Stage({
   );
 }
 
-export function Designer({ view, identity, close, busy, submit, error }: Props) {
+export function Designer({ view, identity, model, close, busy, submit, error }: Props) {
   const e = view.estate!,
     s = view.stadium!,
     original = e.bowl!.design;
@@ -205,14 +209,20 @@ export function Designer({ view, identity, close, busy, submit, error }: Props) 
     const timer = setTimeout(() => setPreview(draft), 180);
     return () => clearTimeout(timer);
   }, [draft]);
-  const campus = useMemo(() => estatePlan(view, identity), [view, identity]);
+  // The custom 3D ground can't show other stands. It stays up while the builders are in, and goes at the handover.
+  const custom = !!model && !e.bowl!.rebuilt;
+  const goes = custom && !cost.reason && reshapes(original, draft);
+  const rebuilt = !custom || (!works && reshapes(original, preview));
+  const campus = useMemo(
+    () => estatePlan({ ...view, estate: { ...e, bowl: { ...e.bowl!, rebuilt } } }, identity, "home", undefined, model),
+    [view, e, identity, model, rebuilt],
+  );
   const plan = useMemo(() => {
-    const q = stadiumQuote(original, preview, e.unit, e.limit);
-    return {
-      ...campus,
-      bowl: works ? { design: original, closed: q.closed } : { design: preview, closed: [false, false, false, false] },
-    };
-  }, [campus, original, preview, e, works]);
+    const { design, closed } = works
+      ? { design: original, closed: stadiumQuote(original, preview, e.unit, e.limit).closed }
+      : { design: preview, closed: [false, false, false, false] };
+    return { ...campus, bowl: { design, closed, rebuilt } };
+  }, [campus, original, preview, e, works, rebuilt]);
   const stand = draft.sides[i];
   function side(p: Partial<Stand>) {
     edit({ ...draft, sides: draft.sides.map((a, j) => (i === j ? { ...a, ...p } : a)) });
@@ -251,7 +261,7 @@ export function Designer({ view, identity, close, busy, submit, error }: Props) 
           sky="Day"
           description={
             works
-              ? "During works · " + Math.min(e.available, cost.available).toLocaleString() + " available · striped bays are closed"
+              ? "During works · " + Math.min(e.available, cost.available).toLocaleString() + (custom ? " available · the ground looks the same until the handover" : " available · striped bays are closed")
               : "Finished design · drag to orbit, scroll to zoom"
           }
         >
@@ -287,6 +297,7 @@ export function Designer({ view, identity, close, busy, submit, error }: Props) 
                 seats in each stand undergoing structural work will close.
               </p>
               <p>{owner ? "The club pays once when you commission the work." : "The club pays only if the board approves."}</p>
+              {goes && <Farewell name={s.name} />}
               <button disabled={busy} className="secondary" onClick={() => setReview(false)}>
                 Edit design
               </button>
@@ -301,6 +312,7 @@ export function Designer({ view, identity, close, busy, submit, error }: Props) 
                   </button>
                 ))}
               </div>
+              {goes && <Farewell name={s.name} />}
               {section === "Stands" ? (
                 <>
                   <label>
@@ -423,7 +435,7 @@ export function Designer({ view, identity, close, busy, submit, error }: Props) 
   );
 }
 
-export function Tour({ view, identity, initialSite, close, history = false }: Props & { history?: boolean }) {
+export function Tour({ view, identity, model, initialSite, close, history = false }: Props & { history?: boolean }) {
   const e = view.estate!;
   const archive = e.history ?? [];
   const [index, setIndex] = useState(history ? 0 : archive.length),
@@ -437,7 +449,7 @@ export function Tour({ view, identity, initialSite, close, history = false }: Pr
   const v = useMemo(() => (frame ? historicView(view, frame) : view), [view, frame]);
   const state = v.estate!.state;
   const site = selected !== "home" && !state.layout.land.includes(selected) ? "home" : selected;
-  const plan = useMemo(() => estatePlan(v, identity, site), [v, identity, site]);
+  const plan = useMemo(() => estatePlan(v, identity, site, undefined, model), [v, identity, site, model]);
   const list = useMemo(() => stops(plan), [plan]);
   const work = list.find((p) => p.works);
   const active = mode === "Works" ? work : mode === "Guided" || mode === "Cinema" ? list[step % list.length] : undefined;

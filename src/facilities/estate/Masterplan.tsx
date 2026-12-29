@@ -3,6 +3,7 @@ import { money, niceDate } from "../../api";
 import Modal from "../../ui/Modal";
 import type { FacilitiesView, FacilitiesChange } from "../types";
 import { estatePlan, type Identity, type Plan } from "./plan";
+import { ways, type GroundModel } from "./spread";
 import { Blueprint, type PointerTool } from "./Blueprint";
 import type { Viewer } from "./viewer";
 import { savedQuality } from "../../screens/career/live/three/quality";
@@ -111,6 +112,7 @@ interface Props {
   view: FacilitiesView;
   estate: Estate;
   identity: Identity | null;
+  model?: GroundModel;
   initialSite: Site;
   close: () => void;
   submit: (c: FacilitiesChange) => Promise<boolean>;
@@ -118,7 +120,7 @@ interface Props {
   busy: boolean;
 }
 type Page = "Move" | "Land" | "Build";
-export default function Masterplan({ view, estate: e, identity, initialSite, close, submit, error, busy }: Props) {
+export default function Masterplan({ view, estate: e, identity, model: ground, initialSite, close, submit, error, busy }: Props) {
   const { state, rules } = e;
   const [steps, setSteps] = useState<Layout[]>([state.layout]),
     [redo, setRedo] = useState<Layout[]>([]);
@@ -135,7 +137,9 @@ export default function Masterplan({ view, estate: e, identity, initialSite, clo
   const [pos, setPos] = useState<{ x: number; z: number } | null>(null);
   const [confirm, setConfirm] = useState<"discard" | "submit" | null>(null);
   const [notice, setNotice] = useState("");
-  const plan = useMemo(() => estatePlan(view, identity, site, layout), [view, identity, site, layout]);
+  const plan = useMemo(() => estatePlan(view, identity, site, layout, ground), [view, identity, site, layout, ground]);
+  // Every number on this page is a place of the plain estate, as the rules know it. Only the drawings are spread.
+  const { plain, shift } = ways(plan.spread);
   const quote = useMemo(() => estimate(e, layout, view.facilities), [e, layout, view.facilities]);
   const selected = view.facilities.find((f) => f.kind === kind)!;
   const original = layout.placements[kind];
@@ -169,10 +173,11 @@ export default function Masterplan({ view, estate: e, identity, initialSite, clo
   }
   const pointer: PointerTool = (x, z, commit) => {
     if (page === "Land") return;
-    const p = pose(Math.round(x / snap) * snap, Math.round(z / snap) * snap);
+    const spot = plain(x, z);
+    const p = pose(Math.round(spot.x / snap) * snap, Math.round(spot.z / snap) * snap);
     if (commit) place(p);
     else setPos((prev) => (prev?.x === p.x && prev.z === p.z ? prev : { x: p.x, z: p.z }));
-    return { box: boxFor(rules, tool, p), invalid: !!problem(p) };
+    return { box: shift(boxFor(rules, tool, p)), invalid: !!problem(p) };
   };
   function changeSite(s: Site) {
     setSite(s);
@@ -195,7 +200,7 @@ export default function Masterplan({ view, estate: e, identity, initialSite, clo
   const moveLabel = (k: Facility) => view.facilities.find((r) => r.kind === k)?.name;
   const missingFunds = owner && quote.cost > view.balance;
   const submitText = owner ? "Commission work" : "Submit to board";
-  const ghost = pos && page !== "Land" ? { box: bounds, invalid: !!reason } : undefined;
+  const ghost = pos && page !== "Land" ? { box: shift(bounds), invalid: !!reason } : undefined;
   const existing = layout.items.map((item, i) => ({ item, i })).filter(({ item }) => item.pose.site === site);
   return (
     <Modal size="huge" className="mp-window" title="Masterplan" onClose={askClose}>

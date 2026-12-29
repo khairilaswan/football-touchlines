@@ -1,4 +1,5 @@
 import type { Plan } from "./plan";
+import { ways } from "./spread";
 export const cameras = ["Orbit", "Drone", "Walk", "Manager", "Cinema", "Guided", "Works", "Inside"] as const;
 export type CameraMode = (typeof cameras)[number];
 export type Sky = "Day" | "Dusk" | "Overcast";
@@ -7,7 +8,7 @@ export function stops(plan: Plan) {
   return plan.lots.filter((p) => p.row.level || p.works).sort((a, b) => Number(!!b.works) - Number(!!a.works));
 }
 export function walkingSpace(plan: Plan, x: number, z: number) {
-  if (Math.abs(x - plan.frame.x) > plan.frame.width / 2 || Math.abs(z) > 118) return false;
+  if (Math.abs(x - plan.frame.x) > plan.frame.width / 2 || z > 118 || z < ways(plan.spread).Z(-118)) return false;
   return !plan.lots.some((p) => {
     if (!p.row.level || p.row.kind === "pitch" || p.row.kind === "training_ground") return false;
     const [w, d] = p.turn % 2 ? [p.depth, p.width] : [p.width, p.depth];

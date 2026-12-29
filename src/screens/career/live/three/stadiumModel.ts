@@ -1,6 +1,6 @@
 import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import type { LiveStart, PlayedMatch, ResolvedStadium, StadiumLookup } from "../../../../types";
+import type { LiveStart, PlayedMatch, ResolvedStadium, Stadium, StadiumLookup } from "../../../../types";
 import type { Pulse } from "./atmosphere";
 import { paintAdvert, perimeter, type Mark, type TeamBrand } from "./brand";
 import type { Angle } from "./cameras";
@@ -101,6 +101,15 @@ export interface StadiumMeta {
     count: number;
     sections: number;
     away_sections?: number[];
+  };
+  /** How the ground stands in the Club Estate, which has streets and paving of its own. */
+  estate?: {
+    /** Height of the street above the pitch. */
+    street?: number;
+    /** Half the length and width of the part of the street that the stands cover, for a pitch below it. */
+    well?: [number, number];
+    /** Nodes and materials that stay out. Without a list, those of the cutaway group `exterior_site`. */
+    hide?: string[];
   };
 }
 
@@ -374,15 +383,7 @@ async function fetchWithTimeout(url: string, signal: AbortSignal, timeoutMs: num
   }
 }
 
-async function resolveStadiumBundle(match: LiveStart | PlayedMatch): Promise<ResolvedStadium | null> {
-  const visuals = match.visuals;
-  const query: StadiumLookup = {
-    stadium_id: visuals?.stadium_id ?? null,
-    stadium_name: match.stadium ?? "",
-    stadium_asset: visuals?.stadium_asset ?? null,
-    stadium_source_ids: visuals?.stadium_source_ids ?? {},
-  };
-
+async function resolveStadiumBundle(query: StadiumLookup): Promise<ResolvedStadium | null> {
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
     const { api } = await import("../../../../api");
     return await api.resolveStadiumAsset(query);
@@ -399,19 +400,17 @@ async function resolveStadiumBundle(match: LiveStart | PlayedMatch): Promise<Res
   };
 }
 
-/**
- * Resolves and loads an authored 3D stadium bundle (`meta.json` + `model.glb`/`lod_low.glb`
- * + optional `seats.bin`). Returns `undefined` when no bundle matches or loading fails,
- * allowing `stadium.ts` to fall back cleanly to procedural `buildStands()`.
- */
-export async function loadStadiumModel(
-  match: LiveStart | PlayedMatch,
-  L: number,
-  W: number,
-  quality: Quality,
-  signal: AbortSignal,
-): Promise<LoadedStadiumModel | undefined> {
-  const resolved = await resolveStadiumBundle(match);
+/** What to look for when the ground itself is at hand, and not a match in it. */
+export const lookUp = ({ id, name, asset, source_ids }: Pick<Stadium, "id" | "name" | "asset" | "source_ids">): StadiumLookup => ({
+  stadium_id: id ?? null,
+  stadium_name: name,
+  stadium_asset: asset ?? null,
+  stadium_source_ids: source_ids ?? {},
+});
+
+/** Finds the authored bundle of a ground and reads its `meta.json`. Undefined if there is none that fits a pitch of `L` by `W` metres. */
+export async function findStadium(query: StadiumLookup, L: number, W: number, signal: AbortSignal) {
+  const resolved = await resolveStadiumBundle(query);
   signal.throwIfAborted();
   if (!resolved) return undefined;
 
@@ -426,39 +425,70 @@ export async function loadStadiumModel(
     console.warn(`[stadiumModel] Skipping ${meta.slug}: pitch ${L}x${W} incompatible with ${meta.pitch.length}x${meta.pitch.width}`);
     return undefined;
   }
+  return { resolved, meta, url: (file: string) => `${resolved.base_url}/${file}${qs}` };
+}
 
+/** The building of a bundle: its `model.glb`, or `lod_low.glb` on Low. */
+async function readModel({ resolved, meta, url }: NonNullable<Awaited<ReturnType<typeof findStadium>>>, quality: Quality, signal: AbortSignal) {
   const modelFile = quality === "low" && meta.assets.lod_low ? meta.assets.lod_low : meta.assets.model;
-  const modelUrl = `${resolved.base_url}/${modelFile}${qs}`;
-  const seatsUrl = meta.assets.seats ? `${resolved.base_url}/${meta.assets.seats}${qs}` : null;
+  const glbResp = await fetchWithTimeout(url(modelFile), signal, LOAD_TIMEOUT_MS);
+  signal.throwIfAborted();
+  if (!glbResp.ok) return undefined;
+  const glbBuffer = await glbResp.arrayBuffer();
+  signal.throwIfAborted();
 
-  const [glbResp, seatsBuffer] = await Promise.all([
-    fetchWithTimeout(modelUrl, signal, LOAD_TIMEOUT_MS),
-    seatsUrl
-      ? fetchWithTimeout(seatsUrl, signal, LOAD_TIMEOUT_MS)
+  const gltf = await new GLTFLoader().parseAsync(glbBuffer, `${resolved.base_url}/`);
+  signal.throwIfAborted();
+  const root = gltf.scene;
+  root.name = `Stadium_${meta.slug}`;
+  return root;
+}
+
+/** An authored ground without its seats table, for a view that has no crowd. */
+export async function loadGround(query: StadiumLookup, L: number, W: number, quality: Quality, signal: AbortSignal) {
+  const found = await findStadium(query, L, W, signal),
+    root = found && (await readModel(found, quality, signal));
+  return root && { meta: found.meta, root, base: found.resolved.base_url };
+}
+
+/**
+ * Resolves and loads an authored 3D stadium bundle (`meta.json` + `model.glb`/`lod_low.glb`
+ * + optional `seats.bin`). Returns `undefined` when no bundle matches, when loading fails, or when
+ * the club has rebuilt its stands, allowing `stadium.ts` to fall back cleanly to procedural `buildStands()`.
+ */
+export async function loadStadiumModel(
+  match: LiveStart | PlayedMatch,
+  L: number,
+  W: number,
+  quality: Quality,
+  signal: AbortSignal,
+): Promise<LoadedStadiumModel | undefined> {
+  const { visuals } = match;
+  // The model shows the ground as it was. The Club Estate goes by the same rule.
+  if (visuals?.bowl?.rebuilt) return undefined;
+  const found = await findStadium(
+    {
+      stadium_id: visuals?.stadium_id ?? null,
+      stadium_name: match.stadium ?? "",
+      stadium_asset: visuals?.stadium_asset ?? null,
+      stadium_source_ids: visuals?.stadium_source_ids ?? {},
+    },
+    L,
+    W,
+    signal,
+  );
+  if (!found) return undefined;
+  const { meta, resolved, url } = found;
+  const [root, seatsBuffer] = await Promise.all([
+    readModel(found, quality, signal),
+    meta.assets.seats
+      ? fetchWithTimeout(url(meta.assets.seats), signal, LOAD_TIMEOUT_MS)
           .then((r) => (r.ok ? r.arrayBuffer() : null))
           .catch(() => null)
       : Promise.resolve(null),
   ]);
   signal.throwIfAborted();
-  if (!glbResp.ok) return undefined;
-
-  const glbBuffer = await glbResp.arrayBuffer();
-  signal.throwIfAborted();
-
-  const loader = new GLTFLoader();
-  const gltf = await loader.parseAsync(glbBuffer, `${resolved.base_url}/`);
-  signal.throwIfAborted();
-
-  const root = gltf.scene;
-  root.name = `Stadium_${meta.slug}`;
-
-  return {
-    slug: meta.slug,
-    source: resolved.source,
-    meta,
-    root,
-    seatsBuffer,
-  };
+  return root && { slug: meta.slug, source: resolved.source, meta, root, seatsBuffer };
 }
 
 function contrastColour(bg: string): string {
@@ -466,7 +496,7 @@ function contrastColour(bg: string): string {
   return c.r * 0.3 + c.g * 0.59 + c.b * 0.11 > 0.43 ? "#101c31" : "#ffffff";
 }
 
-function createLedRibbonTexture(home: Team, stadium: string): T.CanvasTexture {
+export function createLedRibbonTexture(home: Pick<Team, "name" | "kit_primary">, stadium: string): T.CanvasTexture {
   const map = texture(1024, 96, (g) => {
     const bg = home.kit_primary || "#101b30";
     const fg = contrastColour(bg);
@@ -614,6 +644,82 @@ function meshMaxU(mesh: T.Mesh): number {
   return maxU;
 }
 
+/** Paints the parts of a model that carry the colours of its club. */
+export function recolour(root: T.Object3D, meta: StadiumMeta, home: Pick<Team, "kit_primary" | "kit_secondary">) {
+  if (!meta.surfaces?.team_recolour?.length) return;
+  const tintMap = new Map(
+    meta.surfaces.team_recolour.map((t) => [t.material, new T.Color(t.role === "secondary" ? home.kit_secondary : home.kit_primary)]),
+  );
+  root.traverse((obj) => {
+    if (!(obj instanceof T.Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (mat && "color" in mat) {
+        const tint = tintMap.get(mat.name);
+        if (tint) (mat as T.MeshStandardMaterial).color.copy(tint);
+      }
+    }
+  });
+}
+
+/** Binds one picture onto every declared `Hook_Scoreboard_*` mesh. */
+export function showOn(root: T.Object3D, meta: StadiumMeta, screen: T.Texture) {
+  if (!meta.surfaces?.scoreboards?.length) return;
+  const sbMat = new T.MeshBasicMaterial({ map: screen, toneMapped: false });
+  for (const entry of meta.surfaces.scoreboards) {
+    root.getObjectByName(entry.node)?.traverse((child) => {
+      if (child instanceof T.Mesh) {
+        child.material = sbMat;
+        child.castShadow = false;
+      }
+    });
+  }
+}
+
+/** Hangs a ribbon onto every declared `Hook_LED_*` mesh. `share` is the part of its boards that fits where the club's own ribbon does. */
+export function hangBoards(root: T.Object3D, meta: StadiumMeta, ribbon: T.Texture, share = 1) {
+  for (const entry of meta.surfaces?.led_boards ?? []) {
+    root.getObjectByName(entry.node)?.traverse((child) => {
+      if (!(child instanceof T.Mesh)) return;
+      const alreadyTiled = meshMaxU(child) > 1.5;
+      const repeatX = (alreadyTiled ? 1 : (entry.repeat_x ?? 2)) * share;
+      const tex = repeatX === 1 ? ribbon : ribbon.clone();
+      if (tex !== ribbon) {
+        tex.repeat.set(repeatX, 1);
+        tex.needsUpdate = true;
+      }
+      child.material = new T.MeshBasicMaterial({ map: tex, toneMapped: false });
+      child.castShadow = false;
+    });
+  }
+}
+
+/** Seat letters and name plates, in the game's own names. */
+export function letter(root: T.Object3D, meta: StadiumMeta, home: Pick<Team, "name" | "short_name">, stadium: string, night: boolean) {
+  for (const entry of meta.surfaces?.lettering ?? []) {
+    const node = root.getObjectByName(entry.node);
+    const words = letteringWords(entry.text, home, stadium);
+    if (!node) continue;
+    if (!words) {
+      node.visible = false;
+      continue;
+    }
+    const map = letteringTexture(entry, words);
+    const paint = new T.MeshStandardMaterial({ map, roughness: 0.55, side: T.DoubleSide, alphaTest: entry.ground ? 0 : 0.5 });
+    if (entry.ground) {
+      paint.emissive.set(0xffffff);
+      paint.emissiveMap = map;
+      paint.emissiveIntensity = night ? 0.45 : 0;
+      paint.userData.glow = [0, 0.45];
+    }
+    node.traverse((child) => {
+      if (!(child instanceof T.Mesh)) return;
+      child.material = paint;
+      child.castShadow = false;
+    });
+  }
+}
+
 /**
  * Mounts a loaded 3D stadium shell onto the match scene, wires live scoreboards,
  * LED perimeter boards, day/night emissives, shadows, interactive dugouts, and
@@ -642,21 +748,7 @@ export function mountStadiumModel(
   applyEmissiveProfile(root, meta, night);
   applyShadowFlags(root, meta, night, budget.shadow > 0);
 
-  if (meta.surfaces?.team_recolour?.length) {
-    const tintMap = new Map(
-      meta.surfaces.team_recolour.map((t) => [t.material, new T.Color(t.role === "secondary" ? home.kit_secondary : home.kit_primary)]),
-    );
-    root.traverse((obj) => {
-      if (!(obj instanceof T.Mesh)) return;
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const mat of mats) {
-        if (mat && "color" in mat) {
-          const tint = tintMap.get(mat.name);
-          if (tint) (mat as T.MeshStandardMaterial).color.copy(tint);
-        }
-      }
-    });
-  }
+  recolour(root, meta, home);
 
   // Live rewind-safe scoreboard texture bound onto every declared `Hook_Scoreboard_*` mesh.
   const screen = texture(768, 256, () => {});
@@ -691,19 +783,7 @@ export function mountStadiumModel(
     screen.needsUpdate = true;
   }
 
-  if (meta.surfaces?.scoreboards?.length) {
-    const sbMat = new T.MeshBasicMaterial({ map: screen, toneMapped: false });
-    for (const entry of meta.surfaces.scoreboards) {
-      const node = root.getObjectByName(entry.node);
-      if (!node) continue;
-      node.traverse((child) => {
-        if (child instanceof T.Mesh) {
-          child.material = sbMat;
-          child.castShadow = false;
-        }
-      });
-    }
-  }
+  showOn(root, meta, screen);
   updateScoreboard(0, "0 – 0");
 
   // Live club/venue LED perimeter board texture bound onto declared `Hook_LED_*` meshes.
@@ -711,47 +791,10 @@ export function mountStadiumModel(
     const adverts = perimeter([home, away], brands).slice(0, 4);
     const baseLedTex = adverts.length ? sponsorRibbon(adverts) : createLedRibbonTexture(home, stadium);
     // The club's own ribbon holds two boards. One with more covers as many metres for each.
-    const share = adverts.length ? 2 / adverts.length : 1;
-    for (const entry of meta.surfaces.led_boards) {
-      const node = root.getObjectByName(entry.node);
-      if (!node) continue;
-      node.traverse((child) => {
-        if (!(child instanceof T.Mesh)) return;
-        const alreadyTiled = meshMaxU(child) > 1.5;
-        const repeatX = (alreadyTiled ? 1 : (entry.repeat_x ?? 2)) * share;
-        const tex = repeatX === 1 ? baseLedTex : baseLedTex.clone();
-        if (tex !== baseLedTex) {
-          tex.repeat.set(repeatX, 1);
-          tex.needsUpdate = true;
-        }
-        child.material = new T.MeshBasicMaterial({ map: tex, toneMapped: false });
-        child.castShadow = false;
-      });
-    }
+    hangBoards(root, meta, baseLedTex, adverts.length ? 2 / adverts.length : 1);
   }
 
-  // Seat letters and name plates, in the game's own names.
-  for (const entry of meta.surfaces?.lettering ?? []) {
-    const node = root.getObjectByName(entry.node);
-    const words = letteringWords(entry.text, home, stadium);
-    if (!node) continue;
-    if (!words) {
-      node.visible = false;
-      continue;
-    }
-    const map = letteringTexture(entry, words);
-    const paint = new T.MeshStandardMaterial({ map, roughness: 0.55, side: T.DoubleSide, alphaTest: entry.ground ? 0 : 0.5 });
-    if (entry.ground && night) {
-      paint.emissive.set(0xffffff);
-      paint.emissiveMap = map;
-      paint.emissiveIntensity = 0.45;
-    }
-    node.traverse((child) => {
-      if (!(child instanceof T.Mesh)) return;
-      child.material = paint;
-      child.castShadow = false;
-    });
-  }
+  letter(root, meta, home, stadium, night);
 
   // Keep interactive bolstered +Z dugouts so Manager POV, Dugout Seat, and subs work on every venue.
   if (!meta.touchline?.hide_procedural_dugouts) {

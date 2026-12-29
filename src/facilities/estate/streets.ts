@@ -5,6 +5,7 @@ import type { Rect } from "./layout";
 import { meadow } from "./grass";
 import { traffic } from "./materials";
 import type { Plan } from "./plan";
+import { ways } from "./spread";
 import { banner, beacon, bench, bikeStands, bin, bollard, lampPost, roadSign } from "./props";
 
 // Roads around and through the estate. All lie on the axes, so what is road and
@@ -30,14 +31,17 @@ interface Road {
 
 export function roadsOf(plan: Plan): Road[] {
   const { side } = plan,
+    { X, Z } = ways(plan.spread),
     home = plan.site === "home",
     along = home ? [-210, 0, 210] : [-210, 210];
   const roads: Road[] = [
-    ...along.map((at): Road => ({ axis: "z", at, from: -284.5, to: 284.5, half: 4.5, walk: 2 })),
-    ...[-280, 280].map((at): Road => ({ axis: "x", at, from: -214.5, to: 214.5, half: 4.5, walk: 0 })),
-    ...[-111, 115].map((at): Road => ({ axis: "x", at, from: -321.5, to: 321.5, half: 4.5, walk: 2 })),
-    ...[-318, 318].map((at): Road => ({ axis: "z", at, from: -111, to: 115, half: 3.5, walk: 0, minor: true })),
-    ...[-200, -167, -129, 129, 166, 201].map((at): Road => ({ axis: "x", at, from: -210, to: 210, half: 3.25, walk: 1.6, minor: true })),
+    ...along.map((at): Road => ({ axis: "z", at: X(at), from: Z(-284.5), to: 284.5, half: 4.5, walk: 2 })),
+    ...[-280, 280].map((at): Road => ({ axis: "x", at: Z(at), from: X(-214.5), to: X(214.5), half: 4.5, walk: 0 })),
+    ...[-111, 115].map((at): Road => ({ axis: "x", at: Z(at), from: X(-321.5), to: X(321.5), half: 4.5, walk: 2 })),
+    ...[-318, 318].map((at): Road => ({ axis: "z", at: X(at), from: Z(-111), to: 115, half: 3.5, walk: 0, minor: true })),
+    ...[-200, -167, -129, 129, 166, 201].map(
+      (at): Road => ({ axis: "x", at: Z(at), from: X(-210), to: X(210), half: 3.25, walk: 1.6, minor: true }),
+    ),
   ];
   if (home) {
     const [from, to] = [0, side * 210].sort((a, b) => a - b);
@@ -125,7 +129,7 @@ export function streets(s: Structure, plan: Plan) {
           s.near(() => {
             // Joints between the kerb stones, and a gully now and then.
             use("rubber");
-            if (!r.minor || Math.abs(r.at) < 140)
+            if (!r.minor || (r.at < 140 && r.at > ways(plan.spread).Z(-140)))
               for (let u = Math.ceil(from); u < to; u += 0.915)
                 lay(r, u, e * (r.half - 0.008), forecourt - 0.04, 0.008, 0.085, 0.01, 0x55544f);
             for (let u = from + 8 + luck() * 6; u < to - 3; u += 27) {
@@ -208,7 +212,7 @@ export function streets(s: Structure, plan: Plan) {
   }
   for (const r of roads.filter((r) => r.minor && r.walk && r.at !== 53))
     for (const e of [-1, 1]) {
-      const [x, z] = spot(r, e * (210 - 6.2), e * (r.half + 0.5));
+      const [x, z] = spot(r, ways(plan.spread).X(e * 210) - e * 6.2, e * (r.half + 0.5));
       roadSign(s, x, forecourt, z, (e * Math.PI) / 2, "give-way");
     }
 }
@@ -218,7 +222,7 @@ function zebras(plan: Plan) {
   const roads = roadsOf(plan);
   if (plan.site !== "home") return roads.filter((r) => r.axis === "x" && r.at === 115).map((road) => ({ road, u: 0 }));
   const boulevard = roads.find((r) => r.axis === "z" && r.at === 0)!;
-  return [104, 62, -98].map((u) => ({ road: boulevard, u }));
+  return [104, 62, ways(plan.spread).Z(-111) + 13].map((u) => ({ road: boulevard, u }));
 }
 
 /** The pavement around the corner of a junction, with its kerb. The middle of the curve is (x, z), and the grass is as far inside as `walks`. */
@@ -294,11 +298,14 @@ type Taken = (rect: Rect) => boolean;
 /** Forecourt, inner road, car park and what stands there, for the home site. `taken` says where something else is. */
 export function precinct(s: Structure, plan: Plan, taken: Taken) {
   const { box: b, use } = s,
-    { side } = plan;
+    { side } = plan,
+    wide = plan.spread.x,
+    // A sunk pitch leaves a hole behind the front stand. The stadium brings the paving around it.
+    from = plan.pitch.y ? 46 : -30;
   s.noShadow(() => {
     use("paving");
     // It reaches just under the pavement of the boulevard, or the ground shows through the seam.
-    b(-side * 102.23, forecourt - 0.1, 36, 191.54, 0.2, 132, 0xa9a69b);
+    b(-side * (102.23 + wide / 2), forecourt - 0.1, (from + 102) / 2, 191.54 + wide, 0.2, 102 - from, 0xa9a69b);
     if (!taken({ x: 104 * side, z: -2, width: 192, depth: 5 })) b(side * 104, 0.02, -2, 192, 0.1, 5, slabs);
     for (const path of pathsOf(plan)) if (!taken(path)) b(path.x, 0.035, path.z, path.width, 0.13, path.depth, 0xb2aea3);
     use("asphalt");
@@ -379,14 +386,15 @@ export function precinct(s: Structure, plan: Plan, taken: Taken) {
 
 /** Where the roads leave the estate: the place, the direction, and points along the lane that runs on from there. */
 export function lanesOf(plan: Plan, trees: { x: number; z: number }[]) {
-  const ways: [x: number, z: number, dx: number, dz: number][] = [];
+  const ends: [x: number, z: number, dx: number, dz: number][] = [],
+    { X, Z } = ways(plan.spread);
   for (const e of [-1, 1]) {
-    for (const z of [-111, 115]) ways.push([e * 321, z, e, 0]);
-    for (const x of plan.site === "home" ? [0] : [-210, 210]) ways.push([x, e * 284, 0, e]);
+    for (const z of [-111, 115]) ends.push([X(e * 321), Z(z), e, 0]);
+    for (const x of plan.site === "home" ? [0] : [-210, 210]) ends.push([x, Z(e * 284), 0, e]);
   }
   const luck = randomStream(plan.seed + 61);
   luck();
-  return ways.map(([x, z, dx, dz]) => {
+  return ends.map(([x, z, dx, dz]) => {
     // Of a few winding lines the first that hits no tree.
     const lines = Array.from({ length: 12 }, () => {
       const bend = (luck() < 0.5 ? -1 : 1) * (14 + luck() * 34),
@@ -482,13 +490,14 @@ export function lanes(s: Structure, lines: T.Vector2[][], over: (x: number, z: n
 /** Whether somebody parked at this kerb: along the streets in front of the houses. */
 export function kerbside(plan: Plan) {
   const luck = randomStream(plan.seed + 47),
-    spots: { x: number; z: number; paint: number; e: number }[] = [];
+    spots: { x: number; z: number; paint: number; e: number }[] = [],
+    { Z } = ways(plan.spread);
   luck();
   for (const e of [-1, 1])
     for (let i = -26; i <= 26; i++) {
       const x = i * 7.5 + 3.6;
       const [here, paint] = [luck(), Math.floor(luck() * 6)];
-      if (here < 0.38 && Math.abs(x) > 12 && Math.abs(x) < 196) spots.push({ x, z: e * (129 + 2.25), paint, e });
+      if (here < 0.38 && Math.abs(x) > 12 && Math.abs(x) < 196) spots.push({ x, z: Z(e * (129 + 2.25)), paint, e });
     }
   return spots;
 }

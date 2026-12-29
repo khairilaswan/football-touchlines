@@ -1,4 +1,5 @@
 import type { FacilityKind, FacilityRow } from "../types";
+import { ways, type Spread } from "./spread";
 
 export type Site = "home" | "training" | "academy";
 export type Land = "west" | "east" | "training" | "academy";
@@ -166,9 +167,11 @@ export function progress(today: string | undefined, work: Timed) {
     end = Date.parse(work.done);
   return Math.max(0, Math.min(1, (now - start) / Math.max(1, end - start))) || 0;
 }
-export function frame(site: Site, land: Land[]) {
-  if (site !== "home") return { x: 0, width: site === "training" ? 374 : 292 };
-  const left = land.includes("west") ? -316 : -221,
-    right = land.includes("east") ? 316 : 221;
-  return { x: (left + right) / 2, width: right - left };
+/** What a drawing of a site has to show. */
+export function frame(site: Site, land: Land[], spread: Spread) {
+  if (site !== "home") return { x: 0, width: site === "training" ? 374 : 292, z: 0, depth: 260 };
+  const { X } = ways(spread),
+    left = X(land.includes("west") ? -316 : -221),
+    right = X(land.includes("east") ? 316 : 221);
+  return { x: (left + right) / 2, width: right - left, z: -spread.z / 2, depth: 260 + spread.z };
 }

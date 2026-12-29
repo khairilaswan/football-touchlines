@@ -109,7 +109,7 @@ pub(super) fn daily(w: &mut World, c: &mut Career) {
     for s in &mut w.stadiums {
         if s.record.venue.stand_works.as_ref().is_some_and(|a| a.done <= c.date) {
             let job = s.record.venue.stand_works.take().unwrap();
-            s.install(job.design);
+            s.rebuild(job.design);
             if job.club == c.club_id {
                 let msg = format!("{} reopens with capacity for {} spectators.", s.name, s.available());
                 note(c, msg.clone());

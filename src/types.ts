@@ -113,6 +113,9 @@ export interface Stadium {
   surface: string;
   covered_pct: number;
   opened: number;
+  /** Which authored 3D model belongs to the ground, see `StadiumLookup`. */
+  asset?: string | null;
+  source_ids?: Record<string, string>;
 }
 
 export interface OwnerView {

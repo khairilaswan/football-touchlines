@@ -91,10 +91,10 @@ const looks: Record<Sky, Look> = {
 // A table takes some 100 ms, and the estate opens a new viewer after each change of its plan.
 const tables = new Map<Sky, Uint16Array>();
 
-/** Side of the square around the middle of the estate with maps of the open sky and of the lamps. */
+/** Side of the square around the middle of the estate (see `dress`) with maps of the open sky and of the lamps. */
 const ground = 800;
 /** The far edge of what can throw a shadow. */
-const site = new T.Box3(new T.Vector3(-385, 0, -285), new T.Vector3(385, 42, 285));
+const plainSite = new T.Box3(new T.Vector3(-385, 0, -285), new T.Vector3(385, 42, 285));
 
 /** Light that a lamp throws on the ground, in the coordinates of the object that carries it. */
 export interface Pool {
@@ -130,11 +130,11 @@ vec3 hazed(vec3 colour){
 `;
 const openCode = `
 uniform sampler2D openMap, lampMap;
-uniform vec2 siteLight; // size of the maps, strength of the lamps
+uniform vec4 siteLight; // size of the maps, strength of the lamps, middle of the maps
 float beyond = 1.; // share of a place that no shadow map reaches
 // How much of the sky a place sees between buildings and under roofs.
 float openSky(vec3 p, vec3 n){
-  vec2 at = (p.xz+n.xz*1.3)/siteLight.x;
+  vec2 at = (p.xz+n.xz*1.3-siteLight.zw)/siteLight.x;
   vec3 seen = texture2D(openMap,vec2(at.x,-at.y)+.5).rgb;
   float open = mix(seen.r,1.,smoothstep(0.,1.,p.y/max(seen.g*64.,.4)));
   open *= mix(1.,.55,smoothstep(.6,3.,seen.b*64.-p.y));
@@ -143,7 +143,7 @@ float openSky(vec3 p, vec3 n){
   return mix(open,min(1.,open*1.7),1.-abs(n.y));
 }
 vec3 lampLight(vec3 p, vec3 n){
-  vec2 at = (p.xz+n.xz*1.8)/siteLight.x;
+  vec2 at = (p.xz+n.xz*1.8-siteLight.zw)/siteLight.x;
   vec4 pool = texture2D(lampMap,vec2(at.x,-at.y)+.5);
   float up = p.y/max(pool.a*64.,.5);
   return pool.rgb*siteLight.y*(1.-smoothstep(.5,1.,up))*(.62+.38*n.y);
@@ -306,6 +306,7 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
     count = budget.cascades;
   const float = renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float");
   const sunWay = new T.Vector3(0, 1, 0);
+  const site = plainSite.clone();
   let axes = sunAxes(new T.Vector3(1, 1, 0)),
     look = looks.Day,
     current: Sky | undefined;
@@ -325,7 +326,7 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
     bare: { value: 0 },
     openMap: { value: null as T.Texture | null },
     lampMap: { value: null as T.Texture | null },
-    siteLight: { value: new T.Vector2(ground, 0) },
+    siteLight: { value: new T.Vector4(ground, 0, 0, 0) },
     sunDepth: { value: [] as T.Texture[] },
     sunGap: { value: [] as T.Texture[] },
     sunMatrix: { value: [] as T.Matrix4[] },
@@ -577,9 +578,18 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
   }
 
   return {
-    /** Light new content. Glass mirrors what stands around `position`, once `soon` has taken a picture there. */
-    dress(next: T.Scene, position: T.Vector3) {
+    /**
+     * Light new content. Glass mirrors what stands around `position`, once `soon` has taken a picture there.
+     * `middle` is the middle of the site, and `grown` how much longer and wider than usual it is.
+     */
+    dress(next: T.Scene, position: T.Vector3, middle = { x: 0, z: 0 }, grown = { x: 0, z: 0 }) {
       content = next;
+      const { min, max } = plainSite;
+      site.min.set(min.x + middle.x - grown.x / 2, min.y, min.z + middle.z - grown.z / 2);
+      site.max.set(max.x + middle.x + grown.x / 2, max.y, max.z + middle.z + grown.z / 2);
+      above.position.setX(middle.x).setZ(middle.z);
+      above.updateMatrixWorld();
+      uniforms.siteLight.value.setZ(middle.x).setW(middle.z);
       next.traverse((o) => {
         if (!(o instanceof T.Mesh)) return;
         for (const material of [o.material].flat() as T.Material[]) {

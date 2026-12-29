@@ -14,7 +14,9 @@ import { Settle } from "./settle";
 import { greenery, hedgerows, plant, type Greenery } from "./trees";
 import { infrastructure, workSite } from "./works";
 import type { dressingRoom } from "./dressingRoom";
+import { farm } from "./field";
 import type { Rect } from "./layout";
+import { ways } from "./spread";
 import { nearby, Structure, wearOf } from "./architecture";
 import { asset } from "./buildings";
 import { field, stadium } from "./grounds";
@@ -44,7 +46,7 @@ function build(parts: Parts, plan: Plan, quality: Quality, surfaces: Palette, gr
       club = clubOf(plan);
     const root = parts.group(kind, JSON.stringify([p, club]), (root) => {
       const s = new Structure(surfaces, wearOf(p));
-      s.root.position.set(p.x, 0, p.z);
+      s.root.position.set(p.x, kind === "pitch" ? plan.pitch.y : 0, p.z);
       if (!p.row.level) asset(s, p, club);
       else if (kind === "pitch" || kind === "training_ground") field(s, p, club, Math.min(2048, budget.turf), turf);
       else if (kind === "stadium") stadium(s, p, club, budget);
@@ -59,7 +61,7 @@ function build(parts: Parts, plan: Plan, quality: Quality, surfaces: Palette, gr
     });
     const bounds = new T.Box3().setFromObject(root);
     const height = kind === "training_ground" || kind === "pitch" ? 0 : bounds.max.y;
-    pins.set(kind, new T.Vector3(p.x, height + 2, p.z + (kind === "stadium" ? plan.width / 2 + 14 : 0)));
+    pins.set(kind, new T.Vector3(p.x, height + 2, kind === "stadium" ? plan.pitch.z + plan.width / 2 + 14 : p.z));
     return root;
   }
   hedges(
@@ -130,7 +132,6 @@ export function mountEstate(
   controls.minPolarAngle = 0.04;
   controls.maxPolarAngle = 1.39;
   controls.zoomSpeed = 1.18;
-  controls.maxTargetRadius = 240;
   const events = new AbortController();
   let room: Awaited<ReturnType<typeof dressingRoom>> | undefined,
     roomToken = 0;
@@ -357,7 +358,11 @@ export function mountEstate(
     function renew() {
       cut = true;
       close = nearby(site);
-      light.dress(site, plan.site === "home" ? new T.Vector3(0, 4.5, 62) : new T.Vector3(5, 4.5, 113));
+      const { middle, more } = ways(plan.spread);
+      surfaces.fields.set(farm.start + more, 0, middle.x, middle.z);
+      controls.cursor.set(middle.x, 0, middle.z);
+      controls.maxTargetRadius = 240 + more;
+      light.dress(site, plan.site === "home" ? new T.Vector3(0, 4.5, 62) : new T.Vector3(5, 4.5, 113), middle, plan.spread);
       light.soon(redraw);
       request();
     }
@@ -377,13 +382,13 @@ export function mountEstate(
       const pitch = kind === "pitch",
         stadium = kind === "stadium";
       const spanX = plot?.width ?? plan.frame.width,
-        spanZ = plot?.depth ?? 258;
+        spanZ = plot?.depth ?? plan.frame.depth - 2;
       const angle = pitch ? 1.35 : !plot?.row.level || kind === "training_ground" ? 0.95 : stadium ? 0.78 : 0.48;
       const yaw = pitch ? 0 : plot?.row.level ? 0.38 + (plot.turn * Math.PI) / 2 : 0.18 * plan.side;
       const centre = new T.Vector3(
         plot?.x ?? plan.frame.x,
         kind === "team_bus" ? 1.8 : plot?.row.level && !pitch ? Math.min(5, plot.row.level) : 0,
-        plot?.z ?? 12,
+        plot?.z ?? plan.frame.z + 12,
       );
       const direction = new T.Vector3(Math.sin(yaw) * Math.cos(angle), Math.sin(angle), Math.cos(yaw) * Math.cos(angle));
       const distance = Math.max(spanX / camera.aspect, spanZ * (pitch ? 1.11 : 0.93)) * 1.61;
@@ -498,7 +503,8 @@ export function mountEstate(
     // A committed edit changes site geometry, not the orbit or WebGL context.
     function update(next: Plan) {
       if (plan === next || disposed) return;
-      const reframe = next.site !== plan.site || next.frame.width !== plan.frame.width;
+      const reframe = next.site !== plan.site || next.frame.width !== plan.frame.width || next.frame.depth !== plan.frame.depth;
+      // Another ground can also have its pitch at another height, and then a hole in the land.
       const standsOnly = plan.lots === next.lots;
       const same = JSON.stringify(plan) === JSON.stringify(next);
       plan = next;

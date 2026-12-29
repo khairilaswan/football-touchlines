@@ -71,6 +71,7 @@ test("all tier combinations stay inside the protected plot at maximum pitch dime
 test("walking respects walls and guided stops prioritise projects on this site", () => {
   const plan = {
     frame: { x: 0, width: 300 },
+    spread: { out: 1, x: 0, z: 0 },
     lots: [
       { x: 0, z: 0, turn: 1, width: 80, depth: 20, row: { kind: "gym", level: 1 } },
       { x: 50, z: 20, row: { kind: "pitch", level: 1 }, works: {} },

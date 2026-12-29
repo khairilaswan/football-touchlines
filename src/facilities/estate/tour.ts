@@ -5,6 +5,7 @@ import { motionReduced } from "../../ui/prefs";
 import { Structure } from "./architecture";
 import { crowd, peopleOf } from "./people";
 import { bannersOf, forecourt } from "./streets";
+import { ways } from "./spread";
 import { bus } from "./vehicles";
 import { walkingSpace, type CameraMode } from "./cameras";
 export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCamera, signal: AbortSignal, request: () => void) {
@@ -75,8 +76,10 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
     const stadium = plan.lots.find((p) => p.row.kind === "stadium");
     const focus = plot ?? stadium ?? plan.lots[0];
     const ground = stadium ?? plan.lots.find((p) => p.row.kind === "training_ground");
-    const x = focus?.x ?? 0,
-      z = focus?.z ?? 0,
+    // At the stadium the pitch counts. The stands around it can be of any size.
+    const spot = focus?.row.kind === "stadium" ? plan.pitch : focus;
+    const x = spot?.x ?? 0,
+      z = spot?.z ?? 0,
       turn = ((focus?.turn ?? 0) * Math.PI) / 2;
     centre.set(x, focus?.row.kind === "stadium" ? 7 : 2, z);
     radius = Math.max(34, (focus?.width ?? 120) * 0.74);
@@ -86,8 +89,9 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
       tilt = -0.026;
     } else if (mode === "Manager" && ground) {
       const a = (ground.turn * Math.PI) / 2,
-        d = stadium ? plan.width / 2 + 1.6 : 34;
-      camera.position.set(ground.x + Math.sin(a) * d, 2.02, ground.z + Math.cos(a) * d);
+        d = stadium ? plan.width / 2 + 1.6 : 34,
+        at = stadium ? plan.pitch : { ...ground, y: 0 };
+      camera.position.set(at.x + Math.sin(a) * d, at.y + 2.02, at.z + Math.cos(a) * d);
       yaw = a;
       tilt = -0.04;
     } else if (mode === "Walk") {
@@ -162,8 +166,9 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
     } else if (drone) {
       p.add(axis);
       p.y = T.MathUtils.clamp(p.y, 3, 320);
-      p.x = T.MathUtils.clamp(p.x, -400, 400);
-      p.z = T.MathUtils.clamp(p.z, -250, 250);
+      const { X, Z } = ways(plan.spread);
+      p.x = T.MathUtils.clamp(p.x, X(-400), X(400));
+      p.z = T.MathUtils.clamp(p.z, Z(-250), 250);
     } else {
       if (walkingSpace(plan, p.x + axis.x, p.z)) p.x += axis.x;
       if (walkingSpace(plan, p.x, p.z + axis.z)) p.z += axis.z;
