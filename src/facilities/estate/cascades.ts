@@ -16,18 +16,18 @@ export interface Patch {
 const roofline = 16;
 
 /** The part of the ground that one map should cover. `reach` holds at eye height and grows with the distance to the ground. */
-export function patchFor(camera: T.PerspectiveCamera, reach: number): Patch {
+export function patchFor(camera: T.PerspectiveCamera, reach: number, roofs = roofline): Patch {
   const eye = camera.position,
     ahead = camera.getWorldDirection(new T.Vector3());
   // The lower edge of the picture meets the ground first.
   const low = Math.sin(Math.min(Math.PI / 2, Math.asin(T.MathUtils.clamp(-ahead.y, -1, 1)) + T.MathUtils.degToRad(camera.fov / 2)));
-  const clear = low > 0.02 ? Math.max(0, eye.y - roofline) / low : 0;
+  const clear = low > 0.02 ? Math.max(0, eye.y - roofs) / low : 0;
   const growth = 1 + clear / 14;
   // Zooming changes the size in steps, so the texels keep their size in between.
   const radius = 0.62 * reach * 2 ** (Math.ceil(2 * Math.log2(growth)) / 2);
   const ground = ahead.y < -0.02 ? eye.y / -ahead.y : Infinity;
   const centre = eye.clone().addScaledVector(ahead, Math.min(clear + (reach * growth) / 2, ground));
-  centre.y = Math.min(centre.y, roofline / 2);
+  centre.y = Math.min(centre.y, roofs / 2);
   return { centre, radius };
 }
 

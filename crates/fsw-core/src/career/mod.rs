@@ -15,6 +15,7 @@ pub mod bteams;
 pub mod brands;
 pub mod calendar;
 pub mod chronicle;
+pub mod city;
 pub mod club_page;
 pub mod colour;
 pub mod commercial;
@@ -967,6 +968,9 @@ pub struct Career {
     /// The player's own money. Empty until first needed in saves from before it.
     #[serde(default)]
     pub wallet: Option<wallet::Wallet>,
+    /// The player's home, car and visits in the city.
+    #[serde(default)]
+    pub city: city::CityLife,
     /// Leagues simulated in full detail; empty means all of them.
     #[serde(default)]
     pub active_leagues: Vec<Id>,
@@ -1255,6 +1259,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         facilities: facilities::Facilities::default(),
         profile: profile::Profile::default(),
         wallet: None,
+        city: city::CityLife::default(),
         active_leagues: Vec::new(),
         last_match: None,
         chronicle: Default::default(),
@@ -2746,6 +2751,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     span("agenda::end_of_day", || agenda::end_of_day(world, career));
     confront::settle_charges(world, career);
     span("board::daily", || board::daily(world, career));
+    city::daily(world, career);
     span("phone::daily", || crate::talk::phone::daily(world, career));
     span("extra::daily", || extra::daily(world, career, pack));
     // These only read the world: one squad index for both (a squad

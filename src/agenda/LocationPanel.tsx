@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { niceDate } from "../api";
+import { cityApi } from "../city/api";
 import Modal from "../ui/Modal";
 import ChatDialog from "../screens/career/ChatDialog";
 import { NpcCardDialog } from "../npc/NpcCard";
@@ -59,6 +60,8 @@ import type {
 import { COMING_SOON_PLACES, PLACE_TITLE, duration, travelDetail, whoKey } from "./types";
 import "./agenda.css";
 import "./location-panel.css";
+
+const CityPage = lazy(() => import("../city/CityPage"));
 
 const SUMMON_PLACES: Place[] = ["office", "training_ground", "academy", "boardroom", "town"];
 
@@ -141,6 +144,7 @@ export default function LocationPanel({
   const [meetingPress, setMeetingPress] = useState(false);
   const [visiting, setVisiting] = useState(false);
   const [inviting, setInviting] = useState(false);
+  const [mapping, setMapping] = useState(false);
   const [hereGroup, setHereGroup] = useState<string>("all");
   const [hereQuery, setHereQuery] = useState("");
   const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
@@ -484,6 +488,12 @@ export default function LocationPanel({
                 </button>
               );
             })}
+            {!isPreview && (
+              <button type="button" className="loc-rail-btn" onClick={() => setMapping(true)} data-tip={`See ${view.home_town} and where you can go there`}>
+                <PinIcon />
+                <span>City map</span>
+              </button>
+            )}
           </nav>
         </div>
       </section>
@@ -1082,6 +1092,24 @@ export default function LocationPanel({
             );
           }}
         />
+      )}
+
+      {mapping && (
+        <Suspense fallback={null}>
+          <CityPage
+            stamp={view}
+            notice={activeNotice ?? null}
+            error={error}
+            travel={() => {
+              const town = view.places.find((p) => p.place === "town");
+              if (town) goTo(town);
+            }}
+            run={(label, minutes, errand) =>
+              guardActivity(`${label} (${duration(minutes)})`, minutes, "Do it anyway", () => run(() => cityApi.run(errand)))
+            }
+            onClose={() => setMapping(false)}
+          />
+        </Suspense>
       )}
 
       {!isPreview && booking && (

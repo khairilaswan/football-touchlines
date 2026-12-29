@@ -159,7 +159,7 @@ test("floodlight towers stand behind closed corners, and roof lamps hang on the 
 
 test("a match loads maps only for the surfaces that its stands need", () => {
   const colours = (kinds?: Parameters<typeof palette>[2]) => {
-    const p = palette({ maps: 0, anisotropy: 1, blend: false, rooms: false, near: 0 }, () => {}, kinds),
+    const p = palette({ maps: 0, anisotropy: 1, blend: false, rooms: false, near: 0 }, () => {}, { kinds }),
       shader = { uniforms: {} as Record<string, { value: never }>, vertexShader: "", fragmentShader: "" };
     p.box.onBeforeCompile(shader as never, null as never);
     const { coatColour, coatRepeat } = shader.uniforms as unknown as {

@@ -24,6 +24,8 @@ pub enum Kind {
     /// Wages from one club, one line a month.
     Wages,
     Spent,
+    /// Money back, for something the player sold.
+    Received,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -35,7 +37,7 @@ pub struct Entry {
     /// The club that paid, for wages.
     #[serde(default)]
     pub club: Option<Id>,
-    /// What the money went on, for spending.
+    /// What the money went on, or what it came from.
     #[serde(default)]
     pub text: String,
 }
@@ -120,17 +122,28 @@ pub fn spend(world: &mut World, career: &mut Career, amount: i64, on: &str) -> R
     if have < amount {
         return Err(format!("You cannot afford that. It costs {} and you have {}.", market::money(amount), market::money(have)));
     }
+    change(world, career, Kind::Spent, -amount, on);
+    Ok(())
+}
+
+/// Money for something the player sold.
+pub fn receive(world: &mut World, career: &mut Career, amount: i64, from: &str) {
+    if amount > 0 {
+        change(world, career, Kind::Received, amount, from);
+    }
+}
+
+fn change(world: &mut World, career: &mut Career, kind: Kind, amount: i64, text: &str) {
     let owner = owner_id(world, career);
     if let Some(o) = owner.and_then(|id| world.owners.iter_mut().find(|o| o.id == id)) {
-        o.wealth -= amount;
+        o.wealth += amount;
     }
     let today = career.date;
     let w = opened(career);
     if owner.is_none() {
-        w.savings -= amount;
+        w.savings += amount;
     }
-    w.record(Entry { date: today, kind: Kind::Spent, amount: -amount, club: None, text: on.to_string() });
-    Ok(())
+    w.record(Entry { date: today, kind, amount, club: None, text: text.to_string() });
 }
 
 fn owner_id(world: &World, career: &Career) -> Option<Id> {
@@ -159,7 +172,7 @@ pub fn lines(world: &World, career: &Career, count: usize) -> Vec<Line> {
             text: match e.kind {
                 Kind::Opening => "Savings brought forward".into(),
                 Kind::Wages => format!("Wages from {}", e.club.and_then(|c| world.club(c)).map_or("your club", |c| c.name.as_str())),
-                Kind::Spent => e.text.clone(),
+                Kind::Spent | Kind::Received => e.text.clone(),
             },
             amount: e.amount,
         })

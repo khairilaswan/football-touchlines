@@ -15,8 +15,8 @@ use crate::{with_career, with_career_mut, with_career_read, AppState};
 
 #[derive(Serialize)]
 pub(crate) struct AgendaResult {
-    message: String,
-    view: AgendaView,
+    pub(crate) message: String,
+    pub(crate) view: AgendaView,
 }
 
 #[derive(Serialize)]

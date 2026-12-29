@@ -300,7 +300,8 @@ export function outdoors(shader: T.WebGLProgramParametersWithUniforms, budget: E
   });
 }
 
-export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: EstateBudget, rooms: T.Vector3) {
+/** `top` is the height of the tallest roof, if the site is not the estate of a club. */
+export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: EstateBudget, rooms: T.Vector3, top?: number) {
   const moving = movingMaps(budget.cascades),
     count = budget.cascades;
   const float = renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float");
@@ -372,12 +373,13 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
       centre = patch?.centre ?? site.getCenter(new T.Vector3());
     if (!patch) {
       const size = site.getSize(new T.Vector3()).divideScalar(2);
+      if (top) centre.y = size.y = top / 2;
       half = [axes.right, axes.up].map((a) => Math.abs(a.x) * size.x + Math.abs(a.y) * size.y + Math.abs(a.z) * size.z);
     }
     const texel = half.map((h) => (2 * h) / mapSize.x);
     if (patch) centre = snap(centre, axes, texel[0]);
     // Long shadows at dusk come from far outside the patch.
-    const back = patch ? patch.radius + 48 / Math.max(0.12, sunWay.y) : 640,
+    const back = patch ? patch.radius + (top ?? 48) / Math.max(0.12, sunWay.y) : 640,
       front = patch ? patch.radius * 1.1 + 20 : 640;
     lamp.target.position.copy(centre);
     lamp.position.copy(centre).addScaledVector(sunWay, back);
@@ -668,7 +670,7 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
       uniforms.sunEdge.value.z = turn;
       camera.updateMatrixWorld();
       moving.forEach((reach, i) => {
-        const wanted = patchFor(camera, reach);
+        const wanted = patchFor(camera, reach, top);
         // From high above the map of the whole estate does the job of all.
         const all = wanted.radius > 300 ? undefined : wanted;
         if (fresh || (all ? !serves(patches[i], all) : patches[i])) aim(i, all);

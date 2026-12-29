@@ -906,7 +906,9 @@ pub fn route(world: &World, career: &Career, to_town: Option<&Spot>, to: Place) 
     let there = to_town.cloned().unwrap_or_else(|| home(world, career));
     let j = travel::journey(&here, &there);
     if j.mode == Mode::Local && here.town == there.town {
-        return (local_minutes(n.place, to), None);
+        // The player's own home and car are in the home town.
+        let minutes = if n.away.is_none() { super::city::trip(world, career, n.place, to) } else { local_minutes(n.place, to) };
+        return (minutes, None);
     }
     (j.minutes, Some(j))
 }
@@ -5925,7 +5927,7 @@ fn pos_label(p: crate::model::Position) -> &'static str {
     }
 }
 
-fn short_role_of(world: &World, career: &Career, w: Who) -> String {
+pub(crate) fn short_role_of(world: &World, career: &Career, w: Who) -> String {
     let my_club = career.club_id;
     match w {
         Who::Player(id) => world

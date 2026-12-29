@@ -86,6 +86,7 @@ pub(super) static BLOCKS: &[Block] = &[
     crate::career::agenda::KNOBS_2::ALL,
     crate::career::agenda::KNOBS_3::ALL,
     crate::career::agenda::KNOBS_4::ALL,
+    crate::career::city::KNOBS::ALL,
     crate::talk::life_tune::clock::KNOBS::ALL,
     crate::talk::life_tune::KNOBS::ALL,
     crate::talk::life_tune::gym::KNOBS::ALL,

@@ -6,6 +6,7 @@ mod agenda;
 mod ai;
 mod assistant;
 mod board;
+mod city;
 mod comms;
 mod confront;
 mod devstudio;
@@ -1390,6 +1391,8 @@ pub fn run() {
             agenda::agenda_summon,
             agenda::agenda_next,
             agenda::agenda_fast_forward_to,
+            city::city_view,
+            city::city_run,
             ai::ai_settings,
             ai::ai_match_stage,
             ai::ai_resources,

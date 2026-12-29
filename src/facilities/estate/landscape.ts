@@ -1,11 +1,11 @@
 import * as T from "three";
 import { randomStream } from "../../screens/career/live/three/surfaces";
 import { Structure, shadowsOf, trim, warm } from "./architecture";
-import { fieldAt, farm } from "./field";
-import { meadow } from "./grass";
+import { hills } from "./country";
+import { farm } from "./field";
 import { house } from "./houses";
 import { overlap, at } from "./layout";
-import { coat, type Palette } from "./materials";
+import type { Palette } from "./materials";
 import type { Parts } from "./parts";
 import type { Plan } from "./plan";
 import { lampPost } from "./props";
@@ -23,24 +23,9 @@ export function landscape(scene: T.Object3D, plan: Plan, palette: Palette, group
   // The painted ground of earlier versions took these numbers. Without the
   // gap each club would get another town.
   for (let i = 0; i < 135000; i++) rng();
-  const land = new T.PlaneGeometry(1800, 1800, 100, 100);
-  land.rotateX(-Math.PI / 2);
-  const v = land.attributes.position;
-  for (let i = 0; i < v.count; i++) {
-    const x = v.getX(i),
-      z = v.getZ(i),
-      // Flat as far as the roads of the estate reach.
-      r = Math.max(0, Math.hypot(x, z) - 372);
-    // The outer hills are pulled away and up, to fade in the haze at the horizon.
-    const far = 1 + 3.6 * (Math.max(0, Math.max(Math.abs(x), Math.abs(z)) - 520) / 380) ** 2;
-    land.attributes.uv.setXY(i, x * far, -z * far);
-    const y = Math.min(1, r / 248) * (29 + 21 * Math.sin(x / 74 + side) * Math.cos(z / 55) + rng() * 3);
-    v.setXYZ(i, x * far, y * (0.7 + 0.3 * far), z * far);
-  }
-  land.computeVertexNormals();
-  const ground = new T.Mesh(coat(land, "lawn", meadow), palette.land);
-  ground.receiveShadow = true;
-  scene.add(ground);
+  // Flat as far as the roads of the estate reach.
+  const ground = hills(palette, 372, side, rng);
+  scene.add(ground.mesh);
 
   const wear = 0.2;
   const town = new Structure(palette, wear),
@@ -169,18 +154,7 @@ export function landscape(scene: T.Object3D, plan: Plan, palette: Palette, group
   cars.push(...(terraces.userData.cars as Car[]));
   group("cars", JSON.stringify(cars), (root) => park(root, palette, cars));
   const ways = lanesOf(plan, trees);
-  const over = (x: number, z: number) => {
-    // The ground is a grid of triangles. A road has to lie on their very faces.
-    const gx = T.MathUtils.clamp((x + 900) / 18, 0, 99.999),
-      gz = T.MathUtils.clamp((z + 900) / 18, 0, 99.999);
-    const [i, j] = [Math.floor(gx), Math.floor(gz)],
-      [p, q] = [gx - i, gz - j],
-      corner = (a: number, c: number) => new T.Vector3().fromBufferAttribute(v as T.BufferAttribute, (j + c) * 101 + i + a);
-    const [near, east, south] = p + q <= 1 ? [corner(0, 0), corner(1, 0), corner(0, 1)] : [corner(1, 1), corner(0, 1), corner(1, 0)],
-      [k, l] = p + q <= 1 ? [p, q] : [1 - p, 1 - q];
-    return near.clone().addScaledVector(east.sub(near), k).addScaledVector(south.sub(near), l);
-  };
-  town.noShadow(() => lanes(town, ways, over));
+  town.noShadow(() => lanes(town, ways, ground.over));
   // Trees on paving stand in open soil with a stone edge.
   town.wear = 0;
   for (const { x, z } of trees) {
@@ -195,22 +169,6 @@ export function landscape(scene: T.Object3D, plan: Plan, palette: Palette, group
     b(x, forecourt - 0.01, z, 1.86, 0.07, 1.86, 0x54452f);
   }
   town.finish(scene);
-  // Trees in the hedges and woods of the country around, on the grid of the ground.
-  const luck = randomStream(plan.seed + 5),
-    corner = [0, 1, 101, 102].map(() => new T.Vector3());
-  for (let i = 0, room = 420; i < 20000 && room; i++) {
-    const cell = Math.floor(luck() * 100) * 101 + Math.floor(luck() * 100),
-      [a, c] = [luck(), luck()];
-    corner.forEach((p, k) => p.fromBufferAttribute(v as T.BufferAttribute, cell + [0, 1, 101, 102][k]));
-    const spot = corner[0].lerp(corner[1], a).lerp(corner[2].lerp(corner[3], a), c),
-      { x, y, z } = spot;
-    const away = Math.hypot(x, z);
-    if (away < farm.start + 60 || away > 1000) continue;
-    const { rim, wood } = fieldAt(x, z);
-    if (!wood && rim > 3.5) continue;
-    if (ways.some((way) => way.some((p) => Math.hypot(p.x - x, p.y - z) < 7))) continue;
-    room--;
-    trees.push({ x, y: y - 0.4, z, r: 3 + luck() * 3.5, kind: wood || luck() < 0.7 ? (luck() < 0.6 ? "oak" : "plane") : "poplar" });
-  }
+  trees.push(...ground.trees(plan.seed + 5, farm.start + 60, 420, ways));
   return trees;
 }
