@@ -8,6 +8,7 @@ import TeamTalk, { type Talks } from "./TeamTalk";
 import {
   buildSocialRoundup,
   buildStaffReaction,
+  dressingRoomSubtitle,
   PREMATCH_STEPS,
   summarizeSquadMood,
   surname,
@@ -155,7 +156,13 @@ export default function PreMatchDressingRoom({
     [snapshot.players, side],
   );
   const myBenchIds = useMemo(() => mine.bench.map((b) => b.id), [mine.bench]);
-  const mood = useMemo(() => summarizeSquadMood(myLivePlayers), [myLivePlayers]);
+  const teamMood = snapshot.mood?.[side] ?? 0;
+  const teamFire = snapshot.fire?.[side] ?? 0;
+  const teamFocus = snapshot.focus?.[side] ?? 0;
+  const mood = useMemo(
+    () => summarizeSquadMood(myLivePlayers, { teamMood, teamFire, teamFocus, pds }),
+    [myLivePlayers, teamMood, teamFire, teamFocus, pds],
+  );
   const staffReport = useMemo(() => buildStaffReaction(start, details, pds), [start, details, pds]);
   const socialPosts = useMemo(() => buildSocialRoundup(start, details, pds), [start, details, pds]);
 
@@ -531,13 +538,14 @@ export default function PreMatchDressingRoom({
                 <span>
                   {talked
                     ? `${talks.team ? "Team addressed" : talks.guest ? `${talks.guest} spoke` : "Ready"}${individualCount > 0 ? ` · ${individualCount} individual ${individualCount === 1 ? "word" : "words"}` : ""} — head out for broadcast build-up when ready.`
-                    : start.atmosphere_note || "Deliver your pre-match team talk or speak to individuals before heading down the tunnel."}
+                    : dressingRoomSubtitle(start)}
                 </span>
               </div>
               <div className="pmd-mood-pills" aria-label="Dressing room mood summary">
                 {mood.inspired > 0 && <span className="pmd-mpill is-inspired">Inspired {mood.inspired}</span>}
+                {mood.focused > 0 && <span className="pmd-mpill is-focused">Focused {mood.focused}</span>}
                 {mood.motivated > 0 && <span className="pmd-mpill is-motivated">Motivated {mood.motivated}</span>}
-                <span className="pmd-mpill is-composed">Composed {mood.composed}</span>
+                {mood.composed > 0 && <span className="pmd-mpill is-composed">Composed {mood.composed}</span>}
                 {mood.tense > 0 && <span className="pmd-mpill is-tense">Tense {mood.tense}</span>}
               </div>
             </div>

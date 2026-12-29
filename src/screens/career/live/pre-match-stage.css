@@ -743,6 +743,12 @@
   border-color: rgba(212, 255, 0, 0.45);
 }
 
+.pmd-mpill.is-focused {
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
 .pmd-mpill.is-motivated {
   background: rgba(52, 211, 153, 0.16);
   color: var(--cv-34d399, #34d399);
