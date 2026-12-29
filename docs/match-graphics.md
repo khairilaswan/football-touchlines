@@ -198,17 +198,21 @@ setting a minimum GPU or system memory requirement.
 - The boards round the pitch show the home club and its sponsors, or both
   clubs' sponsors on neutral ground. Uploaded stadiums show up to four of them
   on their LED boards. A club with fewer than two sponsors keeps the old boards.
-- Occupied seats use an animated texture atlas in the distance. Visible lower
-  sections switch to animated bodies as they fill more of the screen. The
-  closest eligible sections get priority. Both representations use the same
-  seat positions, team affiliation and reaction timing.
-- `crowdPoses.ts` decides what a fan does (watch, clap, sing, celebrate or
-  despair) by the same rules in every row. The front rows have a picture of
-  each person in each pose. `crowd.webp` has one picture of each of its 24
-  people, so `LOOKS` lists the lookalikes that stand in for a fan's other
-  poses, with a dye that keeps their clothes the same colour. Only one picture
-  shows a head in hands, so few far fans use it. A new sheet needs a new table
-  and, for people in dark plain tops, new dye strengths in `supporters.ts`.
+- `supporters.ts` groups distant spectators by location so the camera can
+  skip entire blocks. The closest visible lower sections get rounded bodies,
+  hands and scarves up to the preset limit. Distant sleeves and legs use
+  strips between the same joints. Both meshes share a seat, portrait, shirt,
+  sunlight and animation, including in grounds loaded from `seats.bin`.
+- `atmosphere.ts` keeps short, overlapping crowd cues from events the viewer
+  has seen. `crowdPoses.ts` blends them with chants, pauses and individual
+  reactions. `crowdRig.ts` solves 24 variations in each of eight chant phases
+  per team, with planted feet and two-segment arms. It samples match time
+  directly so the same replay frame gives the same pose after a seek.
+- `crowdGeometry.ts` holds the portrait rectangles for `crowd.webp` and the
+  optional `fans.webp`. When the latter loads, some fans also change expression
+  using two pictures from the same column. `crowdMaterial.ts` uses the jacket
+  and jersey fabric from the photo sheet. Update the rectangles and fabric
+  coordinates together if either sheet is repacked.
 - `celebrations.ts` decides what the scoring side does after a goal. Each
   player has a favourite of eight celebrations: a knee slide, a leap, a roar,
   pointing to whoever set it up, looking to the sky, a hand to the ear, tapping

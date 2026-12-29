@@ -6,7 +6,7 @@ import { paintAdvert, perimeter, type Mark, type TeamBrand } from "./brand";
 import type { Angle } from "./cameras";
 import { dugouts } from "./dugout";
 import type { Budget, Quality } from "./quality";
-import { hybridCrowd, seats, type Seats } from "./supporters";
+import { hybridCrowd, seatHeight, seats, type Seats } from "./supporters";
 import { unlike } from "./crowdPoses";
 import { greeting, wavedFlags } from "./flags";
 import { modelTunnel } from "./tunnel";
@@ -228,7 +228,7 @@ export function decodeSeatsBin(buffer: ArrayBuffer, opts: DecodeSeatsOptions): D
     const scaleX = 0.565 + rng() * 0.075;
     const scaleY = 0.97 + rng() * 0.17;
     const jitX = (rng() - 0.5) * 0.08;
-    const jitY = rng() * 0.12;
+    const turn = (rng() - 0.5) * 0.16;
     const jitZ = (rng() - 0.5) * 0.08;
     const shadeNoise = rng();
     const awayRoll = rng();
@@ -242,9 +242,10 @@ export function decodeSeatsBin(buffer: ArrayBuffer, opts: DecodeSeatsOptions): D
     else if (tierFlags & 0x20) isAway = awayRoll < overflowAwayProb;
 
     const yawRad = (yawCdeg / 100) * (Math.PI / 180);
-    const matrix = new T.Matrix4().makeRotationY(yawRad);
+    const matrix = new T.Matrix4().makeRotationY(yawRad + turn);
     matrix.scale(scaleVec.set(scaleX, scaleY, 1));
-    matrix.setPosition(xCm / 100 + halfL + jitX, yCm / 100 + jitY, zCm / 100 + halfW + jitZ);
+    // FSWS v1 stores the cushion 35 cm above the tread.
+    matrix.setPosition(xCm / 100 + halfL + jitX, yCm / 100 - 0.35 + seatHeight(scaleY), zCm / 100 + halfW + jitZ);
 
     const ao = 0.25 + (aoByte / 255) * 0.75;
     const shade = (0.72 + shadeNoise * 0.36) * ao * (opts.night ? 0.72 : 1);

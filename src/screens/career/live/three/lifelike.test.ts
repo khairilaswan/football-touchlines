@@ -177,8 +177,11 @@ test("blades in a match are thin and bent, five to a tuft", () => {
 test("near and far fans take the sun, and each wears something of their own", () => {
   const scene = new T.Scene();
   scene.userData.sunlight = { sunMap: { value: null }, sunMatrix: { value: new T.Matrix4() }, sunWay: { value: new T.Vector4(0, 1, 0, 0) } } satisfies Sunlight;
-  const group = { matrices: Array.from({ length: 40 }, (_, i) => new T.Matrix4().setPosition(i % 8, 1, Math.floor(i / 8))), data: Array.from({ length: 120 }, (_, i) => (i * 0.37) % 1) };
-  hybridCrowd(scene, group, [group], new T.Texture(), "blue", "green", presets.ultra, new T.Texture() as never);
+  const group = {
+    matrices: Array.from({ length: 40 }, (_, i) => new T.Matrix4().setPosition(i % 8, 1, Math.floor(i / 8))),
+    data: Array.from({ length: 40 }, (_, i) => [i % 24, i % 2, (i * 0.37) % 1, 0.84]).flat(),
+  };
+  hybridCrowd(scene, group, [group], new T.Texture(), "blue", "green", presets.ultra);
   const flat: T.Material[] = [];
   scene.traverse((o) => {
     if (o instanceof T.Mesh && o.material instanceof T.MeshBasicMaterial) flat.push(o.material);
@@ -188,6 +191,7 @@ test("near and far fans take the sun, and each wears something of their own", ()
     const { uniforms, vertexShader, fragmentShader } = shaderOf(material, "basic");
     assert.ok(uniforms.sunMap && uniforms.sunWay);
     assert.equal(vertexShader.split("sunSeat(modelMatrix").length, 2);
-    assert.ok(fragmentShader.includes("*sunOn(") && fragmentShader.includes("own("));
+    assert.ok(uniforms.joints.value instanceof T.DataTexture);
+    assert.ok(fragmentShader.includes("sunOn(dye)") && fragmentShader.includes("own(seed,team)"));
   }
 });

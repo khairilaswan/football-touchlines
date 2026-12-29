@@ -120,8 +120,8 @@ const WIDE_SHADOWS = 32;
 /** How far off the sun's cameras stand, and how far they see. */
 const AWAY = 170,
   FAR = 360;
-/** What reaches the fans, who are pictures and take no light of their own: the sun's
- * shadow map, its matrix, and the way to the sun with its strength (0 for none). */
+/** Both spectator meshes use the same shadow map and sun direction.
+ * The fourth component of sunWay is zero when there is no direct sun. */
 export interface Sunlight {
   sunMap: T.IUniform<T.Texture | null>;
   sunMatrix: T.IUniform<T.Matrix4>;

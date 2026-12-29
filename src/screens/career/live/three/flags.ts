@@ -106,20 +106,24 @@ export function wavedFlags(
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
+        float up=mix(raised.x,raised.y,flag.w);
+        float lift=smoothstep(.02+.48*flag.x,.47+.52*flag.x,up);
         float beat=clock*(2.4+1.5*flag.x-.7*flag.y)+flag.x*61.;
         float pull=cos(beat), along=transformed.x*step(0.,uv.x);
         float ripple=along*4.6-clock*(7.+2.*flag.x)+flag.x*17.;
         // The cloth streams out as the pole sweeps across and drops at each end.
-        transformed.x-=along*.34*(1.-abs(pull));
-        transformed.y-=along*along*.3*(1.-abs(pull));
+        float spread=sqrt(pull*pull+.023);
+        transformed.x-=along*.34*(1.-spread);
+        transformed.y-=along*along*.3*(1.-spread);
         transformed.y+=.06*along*sin(ripple*.7);
         transformed.z+=.2*along*sin(ripple);
-        transformed*=flag.y;
-        float tilt=-.62*sin(beat), turn=.5*sin(beat*.5+flag.x*9.);
+        // The cloth unfurls as the pole comes up from behind the seat.
+        transformed.x*=mix(.12,1.,lift);
+        transformed*=flag.y*smoothstep(0.,.35,lift);
+        float tilt=-.62*sin(beat)*lift, turn=.5*sin(beat*.5+flag.x*9.);
         transformed.xy=mat2(cos(tilt),sin(tilt),-sin(tilt),cos(tilt))*transformed.xy;
         transformed.xz=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*transformed.xz;
-        float up=mix(raised.x,raised.y,flag.w);
-        transformed.y-=(1.-step(.02+.6*flag.x,up))*400.;
+        transformed.y-=.96*(1.-lift);
         fold=uv.x<-.5?-1.:${night ? ".7" : ".92"}+.24*cos(ripple)*min(1.,along*2.);`,
       );
     shader.fragmentShader = shader.fragmentShader
@@ -134,10 +138,14 @@ export function wavedFlags(
   scene.add(mesh);
   return (time: number, welcome: number, pulse: Pulse) => {
     // After a goal the scorers' end waves for as long as the party lasts.
-    const party = pulse.goal ? T.MathUtils.smoothstep(pulse.goalAge, 0.3, 1.4) * (1 - T.MathUtils.smoothstep(pulse.goalAge, 9, 15)) : 0;
-    const up = [0, 1].map((team) => Math.max(welcome, pulse.goal?.team === team ? party : 0));
-    mesh.visible = Math.max(...up) > 0.02;
+    const up = live.raised.value.set(welcome, welcome);
+    const ease = T.MathUtils.smoothstep;
+    for (const { type, team, age, release } of pulse.crowd) {
+      if (type !== "goal") continue;
+      const party = ease(age, 0.3, 1.55) * (1 - ease(age, 9, 15)) * release;
+      up.setComponent(team, Math.max(up.getComponent(team), party));
+    }
+    mesh.visible = Math.max(up.x, up.y) > 0.02;
     live.clock.value = time;
-    live.raised.value.fromArray(up);
   };
 }
