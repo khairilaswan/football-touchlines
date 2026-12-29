@@ -316,6 +316,9 @@ pub fn plan_for(career: &Career, who: Who) -> Option<&Plan> {
 
 /// Plan for someone at the career's club on a specific date.
 pub fn plan_for_on(career: &Career, who: Who, d: Date) -> Option<&Plan> {
+    if career.talk.life.off {
+        return None;
+    }
     career.talk.life.plans.iter().find(|p| p.d == d && p.who == who)
 }
 
@@ -2114,6 +2117,8 @@ pub fn reset_club(career: &mut Career) {
     career.talk.life.plans.clear();
     career.talk.life.arcs.clear();
     career.talk.memory.last_xi.clear();
+    career.talk.summons.clear();
+    career.talk.language_courses.clear();
 }
 
 /// What someone has been up to, as far as the player knows: for an NPC card.
@@ -2134,7 +2139,7 @@ pub fn known_lately(career: &Career, who: Who, days: i64) -> Vec<&Act> {
 pub struct PulseArcRow {
     pub player_id: Id,
     pub player_name: String,
-    pub kind: String,
+    pub kind: ArcKind,
     pub stage: u8,
     pub note: String,
     pub channel: String,
@@ -2171,7 +2176,7 @@ pub fn free_will_pulse(world: &World, career: &Career) -> FreeWillPulseView {
         .map(|a| PulseArcRow {
             player_id: a.player,
             player_name: world.player(a.player).map(|p| p.person.full_name()).unwrap_or_else(|| "Player".into()),
-            kind: a.kind.label().into(),
+            kind: a.kind,
             stage: a.stage,
             note: a.note.clone(),
             channel: a.heard.map(|h| h.label()).unwrap_or("Rumour").into(),
@@ -2204,14 +2209,23 @@ pub fn free_will_pulse(world: &World, career: &Career) -> FreeWillPulseView {
         .iter()
         .filter(|a| a.heard.is_none() && a.d.days_until(today) <= 14)
         .count();
-    let objections = career
-        .clubs
-        .get(&career.club_id)
-        .map(|st| {
-            let t = &st.tactic;
-            let plans = t.slot_plans();
-            crate::career::will::objections(world, career, &t.slots(), &plans, &t.instructions, &t.lineup)
-        })
-        .unwrap_or_default();
+    let objections = if career.seat.at_club() && !career.sacked && world.club(career.club_id).is_some() {
+        let club = career.club_id;
+        let t = crate::career::sheets::club_tactic(world, career, club);
+        let sheet = crate::career::sheets::build_sheet(world, career, club, false);
+        let slots = t.slots();
+        let mut lineup: Vec<Option<Id>> = vec![None; slots.len()];
+        let mut used = vec![false; sheet.slots.len()];
+        for (i, slot) in slots.iter().enumerate() {
+            if let Some(k) = (0..sheet.slots.len()).find(|&k| !used[k] && sheet.slots[k] == *slot) {
+                used[k] = true;
+                lineup[i] = Some(sheet.starters[k].id);
+            }
+        }
+        let plans = t.effective_plans(&lineup);
+        crate::career::will::objections(world, career, club, &slots, &plans, &t.instructions, &t.takers, &lineup)
+    } else {
+        Vec::new()
+    };
     FreeWillPulseView { arcs, recent, objections, hidden_count }
 }

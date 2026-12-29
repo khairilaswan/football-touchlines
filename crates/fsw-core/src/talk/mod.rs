@@ -695,8 +695,18 @@ pub fn start_language_course(world: &mut World, career: &mut Career, who: Who, l
 /// Weekly language learning tick: advances active courses, deducts club-paid fees,
 /// and lets professional/adaptable foreign NPCs self-enroll on their own initiative.
 pub fn language_courses_weekly(world: &mut World, career: &mut Career) {
+    if !career.seat.at_club() || career.sacked {
+        career.talk.language_courses.clear();
+        return;
+    }
     let club = career.club_id;
     let club_lang = crate::attrs::native_language(world.club_nation(club)).to_string();
+    // Drop courses for people who have left the club so they stop billing the current club.
+    career.talk.language_courses.retain(|c| match c.who {
+        Who::Player(id) => world.player(id).is_some_and(|p| p.club_id == Some(club)),
+        Who::Staff(id) => world.staff.iter().any(|s| s.id == id && s.club_id == Some(club)),
+        _ => false,
+    });
     // Self-heal: remove any bogus active courses where the person already speaks
     // the language fluently (e.g. native speakers enrolled by older saves) and
     // restore their stored fluency to 100.

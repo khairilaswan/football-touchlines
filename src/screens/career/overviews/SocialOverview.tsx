@@ -21,22 +21,17 @@ interface WhisperItem {
 
 function extractWhispers(page: Page | null): WhisperItem[] {
   if (!page) return [];
+  const heardTab = (page.tabs ?? []).find((t) => t.key === "heard");
+  if (!heardTab) return [];
   const out: WhisperItem[] = [];
-  for (const tab of page.tabs ?? []) {
-    for (const b of tab.blocks ?? []) {
-      if (b.kind === "cards") {
-        for (const c of b.cards) {
-          out.push({ title: c.title || c.value, detail: c.detail || c.value, tone: c.tone });
-        }
-      } else if (b.kind === "table") {
-        for (const r of b.rows) {
-          const texts = r.cells.map((c) => c.text).filter(Boolean);
-          if (texts.length > 0) {
-            out.push({ title: texts[0], detail: texts.slice(1).join(" · "), tone: r.tone });
-          }
-        }
-      } else if (b.kind === "note" && b.text) {
-        out.push({ title: tab.label || "Grapevine", detail: b.text, tone: b.tone });
+  for (const b of heardTab.blocks ?? []) {
+    if (b.kind !== "table") continue;
+    for (const r of b.rows) {
+      const [date, who, what, details, how] = r.cells.map((c) => c.text?.trim() ?? "");
+      const title = [who, what].filter(Boolean).join(" · ") || date;
+      const detail = [details, date, how].filter(Boolean).join(" · ");
+      if (title) {
+        out.push({ title, detail, tone: r.tone });
       }
       if (out.length >= 6) return out;
     }

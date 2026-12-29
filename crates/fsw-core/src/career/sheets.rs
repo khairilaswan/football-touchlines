@@ -434,9 +434,34 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
         let players: Vec<Option<&Player>> = starters.iter().map(|s| s.and_then(by_id)).collect();
         ai_roles(&mut plans, &slots, &players);
     }
+    // A manager who knows set pieces works out routines for his eleven.
+    let mut set_pieces = tactic.set_pieces;
+    let mut takers = tactic.takers;
+    let mut drill = crate::matchsim::Drill::default();
+    let club_manager = world.club_staff(club_id).find(|s| s.role == crate::model::StaffRole::Manager);
+    if !career.manages(club_id) && set_pieces.routines.is_empty() {
+        if club_manager.is_some_and(|m| m.attributes.set_pieces >= 75) {
+            let eleven: Vec<(crate::tactics::Slot, &Player)> =
+                starters.iter().enumerate().filter_map(|(i, s)| s.and_then(by_id).map(|p| (slots[i], p))).collect();
+            let pre_slots: Vec<crate::tactics::Slot> = eleven.iter().map(|(s, _)| *s).collect();
+            let k_of = |id: Id| eleven.iter().position(|(_, p)| p.id == id).map(|k| k as u8);
+            let (sp, tk, _) = super::tactics_lab::recommend(&eleven, &pre_slots, &k_of);
+            set_pieces = sp;
+            takers = tk;
+            // Routines worked out but trained like any club's: as drilled as a
+            // new tactic is on the training ground.
+            drill.set_pieces = 0.8;
+        }
+    }
+    if career.manages(club_id) && set_pieces.routines.is_empty() {
+        if let Some(sp) = super::duties::matchday::routines_for(world, career) {
+            set_pieces = sp;
+            drill.set_pieces = 0.8;
+        }
+    }
     // Players who will not do as told drop the instruction (all teams in active leagues).
     let refused = if career.manages(club_id) || super::profile::is_active(world, career, club_id) {
-        super::will::apply(world, career, &slots, &mut plans, &tactic.instructions, &starters)
+        super::will::apply(world, career, club_id, &slots, &mut plans, &tactic.instructions, &takers, &starters)
     } else {
         Vec::new()
     };
@@ -463,38 +488,27 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
             sheet_starters.push(mp);
         }
     }
-    // A manager who knows set pieces works out routines for his eleven.
-    let mut set_pieces = tactic.set_pieces;
-    let mut takers = tactic.takers;
-    let mut drill = crate::matchsim::Drill::default();
-    let club_manager = world.club_staff(club_id).find(|s| s.role == crate::model::StaffRole::Manager);
-    if !career.manages(club_id) && set_pieces.routines.is_empty() {
-        if club_manager.is_some_and(|m| m.attributes.set_pieces >= 75) {
-            let eleven: Vec<(crate::tactics::Slot, &Player)> =
-                sheet_starters.iter().zip(&sheet_slots).filter_map(|(mp, s): (&MatchPlayer, &crate::tactics::Slot)| by_id(mp.id).map(|p| (*s, p))).collect();
-            let k_of = |id: Id| sheet_starters.iter().position(|mp| mp.id == id).map(|k| k as u8);
-            let (sp, tk, _) = super::tactics_lab::recommend(&eleven, &sheet_slots, &k_of);
-            set_pieces = sp;
-            takers = tk;
-            // Routines worked out but trained like any club's: as drilled as a
-            // new tactic is on the training ground.
-            drill.set_pieces = 0.8;
-        }
-    }
-    if career.manages(club_id) && set_pieces.routines.is_empty() {
-        if let Some(sp) = super::duties::matchday::routines_for(world, career) {
-            set_pieces = sp;
-            drill.set_pieces = 0.8;
-        }
-    }
     // SetPieceEgo: a star attacker who doesn't trust the boss pulls rank on
     // penalties / direct free kicks when trust is low or no taker is locked.
     if let Some(ego) = refused.iter().find(|o| o.refuse == super::will::Refuse::SetPieceEgo) {
-        if takers.penalties.is_none() || ego.trust < 15 {
+        let pen_first = takers.penalty_list().first().copied();
+        if pen_first.is_none() || (pen_first != Some(ego.player) && ego.trust < 15) {
             takers.penalties = Some(ego.player);
+            takers.penalty_order.retain(|id| *id != ego.player);
+            takers.penalty_order.insert(0, ego.player);
         }
-        if takers.free_kicks.is_none() || ego.trust < 0 {
+        let fk_left = takers.free_kick_taker(false);
+        let fk_right = takers.free_kick_taker(true);
+        if (fk_left.is_none() && fk_right.is_none()) || (fk_left != Some(ego.player) && fk_right != Some(ego.player) && ego.trust < 0) {
             takers.free_kicks = Some(ego.player);
+            if ego.trust < 0 {
+                if takers.free_kicks_left.is_some() {
+                    takers.free_kicks_left = Some(ego.player);
+                }
+                if takers.free_kicks_right.is_some() {
+                    takers.free_kicks_right = Some(ego.player);
+                }
+            }
         }
     }
     let mut match_plan = tactic.match_plan.in_use();

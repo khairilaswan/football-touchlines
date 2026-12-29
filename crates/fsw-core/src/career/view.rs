@@ -1159,7 +1159,7 @@ pub fn tactic_for(world: &World, career: &Career, team: Option<&str>) -> TacticV
         Some(OpponentView { club_id: opp, name: c.name.clone(), formation: super::sheets::club_tactic(world, career, opp).formation, players })
     });
     let chemistry = crate::tactics::chemistry::links(&slots, &oop_slots, &effective_plans);
-    let objections = super::will::objections(world, career, &slots, &effective_plans, &tactic.instructions, &lineup);
+    let objections = super::will::objections(world, career, club, &slots, &effective_plans, &tactic.instructions, &tactic.takers, &lineup);
     let likes = squad_pool.iter().map(|p| (p.id, p.record.preferred_roles.clone())).collect();
     let dislikes = squad_pool.iter().map(|p| (p.id, crate::tactics::roles::dislikes(p))).collect();
     let fit = squad_fit(world, career, &slots, &oop_slots, &effective_plans, &lineup, &squad_pool);

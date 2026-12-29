@@ -2791,10 +2791,12 @@ export interface CompetitionsHubView {
   nation_other: CompetitionHubEntry[];
 }
 
+export type ArcKind = "homesick" | "party_spiral" | "extra_grind" | "agent_push";
+
 export interface PulseArcRow {
   player_id: Id;
   player_name: string;
-  kind: string;
+  kind: ArcKind;
   stage: number;
   note: string;
   channel: string;
