@@ -165,6 +165,9 @@ pub struct SummonOverride {
     pub place: crate::career::agenda::Place,
     pub until: u16,
     pub doing: String,
+    /// The city they came to, by its key. `None` is the club's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub town: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -4,6 +4,8 @@
 //! London. Packs fill in people, money, weather and the cost of living.
 //! Generated worlds leave those empty, so a town there is sized by its clubs.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use crate::model::{City, Climate, Club, Id, World};
@@ -178,8 +180,7 @@ fn city_of<'a>(world: &'a World, club: &Club) -> Option<&'a City> {
 }
 
 /// Nation and name of a club's city.
-fn address(world: &World, club: &Club) -> (String, String) {
-    let city = city_of(world, club);
+fn address(city: Option<&City>, club: &Club) -> (String, String) {
     let nation = city.map(|c| c.nation.as_str()).filter(|n| !n.is_empty()).unwrap_or(&club.nation);
     let nation = if nation.is_empty() { "ENG" } else { nation };
     let name =
@@ -187,14 +188,22 @@ fn address(world: &World, club: &Club) -> (String, String) {
     (nation.to_string(), name)
 }
 
-fn key(world: &World, club: &Club) -> String {
-    let (nation, name) = address(world, club);
+fn key((nation, name): &(String, String)) -> String {
     format!("{nation}/{}", name.to_lowercase())
 }
 
-/// The first teams that play in the same city as `club`, best first.
-fn clubs_in<'a>(world: &'a World, town: &Town) -> Vec<&'a Club> {
-    let mut all: Vec<&Club> = world.clubs.iter().filter(|c| !c.is_reserve_team() && key(world, c) == town.key).collect();
+/// Every first team, with the key and the name of its city. One pass, so a page can ask for all of them.
+pub(super) fn addresses(world: &World) -> impl Iterator<Item = (&Club, String, String)> {
+    let cities: HashMap<Id, &City> = world.cities.iter().map(|c| (c.id, c)).collect();
+    world.clubs.iter().filter(|c| !c.is_reserve_team()).map(move |c| {
+        let at = address(c.record.city_id.and_then(|id| cities.get(&id).copied()), c);
+        (c, key(&at), at.1)
+    })
+}
+
+/// The first teams that play in the city with this key, best first.
+pub(super) fn clubs_in<'a>(world: &'a World, town: &str) -> Vec<&'a Club> {
+    let mut all: Vec<&Club> = addresses(world).filter(|(_, k, _)| k == town).map(|(c, _, _)| c).collect();
     all.sort_by_key(|c| (c.tier, std::cmp::Reverse(c.reputation), c.id));
     all
 }
@@ -202,13 +211,15 @@ fn clubs_in<'a>(world: &'a World, town: &Town) -> Vec<&'a Club> {
 /// The city that a club calls home.
 pub fn of_club(world: &World, club: Id) -> Option<Town> {
     let club = world.club(club)?;
-    let (nation, name) = address(world, club);
     let city = city_of(world, club);
+    let at = address(city, club);
+    let key = key(&at);
+    let (nation, name) = at;
     let detail = city.map(|c| &c.detail);
     let climate = detail.and_then(|d| d.climate);
     let known = |v: Option<u8>| v.filter(|v| *v > 0);
     let mut town = Town {
-        key: key(world, club),
+        key,
         style: style(&nation, climate),
         dry: dry(&nation),
         name,
@@ -221,7 +232,7 @@ pub fn of_club(world: &World, club: Id) -> Option<Town> {
         cost: known(detail.map(|d| d.cost_of_living)).unwrap_or(USUAL_COST as u8),
     };
     town.population_k = city.and_then(|c| c.population_k).filter(|p| *p > 0).unwrap_or_else(|| {
-        let best = clubs_in(world, &town).first().map_or(club.tier, |c| c.tier);
+        let best = clubs_in(world, &town.key).first().map_or(club.tier, |c| c.tier);
         [450, 240, 140, 80, 45][usize::from(best.clamp(1, 5)) - 1]
     });
     let (small, large) = (15f64.ln(), 9_000f64.ln());

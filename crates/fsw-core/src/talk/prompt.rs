@@ -496,7 +496,10 @@ fn scene(world: &World, career: &Career, conv: &Conversation, brief_focus: super
                         )
                     })
                     .unwrap_or_default();
-                if legal {
+                if conv.small_talk {
+                    let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("your club");
+                    format!("Scene: {} on {date} ({clock}). You play for {their_club} and met somebody from {user_club} by chance. This is small talk between two people in football, not an approach: nobody has mentioned a move and your club has nothing against it. Talk about life, the city and the season. Do not bring up a transfer yourself and leave changes.transfer_interest out. If they ask you to join them, you know that your club may hear of it.", setting(conv, "a friendly chat"))
+                } else if legal {
                     format!("Scene: an official, club-permitted recruitment conversation on {date} ({clock}) with {user_club} about joining them{}.{fit_note} Weigh their tactical role pitch and project — adjust changes.transfer_interest accordingly.", about(conv))
                 } else {
                     let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("your club");

@@ -1223,6 +1223,9 @@ pub fn can_summon(world: &World, career: &Career, who: Who) -> Result<(), String
 /// and pins their whereabouts there for the next 2.5 hours.
 pub fn summon(world: &World, career: &mut Career, who: Who, target: Place) -> Result<String, String> {
     can_summon(world, career, who)?;
+    if target == Place::Town && crate::career::agenda::away(career).is_some_and(|a| !crate::career::city::at_home(world, career, &a)) {
+        return Err("You are in another town, and they are not.".into());
+    }
     let dest = match target {
         Place::Office | Place::TrainingGround | Place::Boardroom | Place::Academy | Place::Town => target,
         _ => Place::Office,
@@ -1241,6 +1244,7 @@ pub fn summon(world: &World, career: &mut Career, who: Who, target: Place) -> Re
             place: dest,
             until,
             doing,
+            town: None,
         },
     );
     if let Some(now) = career.agenda.now.as_mut() {

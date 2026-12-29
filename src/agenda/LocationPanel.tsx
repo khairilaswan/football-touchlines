@@ -489,7 +489,7 @@ export default function LocationPanel({
               );
             })}
             {!isPreview && (
-              <button type="button" className="loc-rail-btn" onClick={() => setMapping(true)} data-tip={`See ${view.home_town} and where you can go there`}>
+              <button type="button" className="loc-rail-btn" onClick={() => setMapping(true)} data-tip={`See ${view.town}, who is out there, and other towns to visit`}>
                 <PinIcon />
                 <span>City map</span>
               </button>
@@ -1098,11 +1098,36 @@ export default function LocationPanel({
         <Suspense fallback={null}>
           <CityPage
             stamp={view}
+            town={view.town}
             notice={activeNotice ?? null}
             error={error}
-            travel={() => {
+            travel={(city) => {
               const town = view.places.find((p) => p.place === "town");
-              if (town) goTo(town);
+              if (!city.away) {
+                if (town) goTo(town);
+                return;
+              }
+              moveGuard.guard({
+                question: city.home ? `Travel home to ${city.name}?` : `Travel to ${city.name}?`,
+                detail: travelDetail(n.minute, city.minutes),
+                move: true,
+                inPerson: view.in_person,
+                matchRisk: evaluateVisitClubRisk(view, city.name, city.minutes, city.home ? view.home_town : city.name, "town"),
+                onGoToMatch,
+                run: () => run(() => cityApi.travel(city.club)),
+              });
+            }}
+            goHome={
+              away
+                ? () => {
+                    const home = view.places.find((p) => p.place === "home");
+                    if (home) goTo(home);
+                  }
+                : null
+            }
+            talk={(who) => {
+              const kind = talkKindFor(who);
+              return kind && (() => setChat(kind));
             }}
             run={(label, minutes, errand) =>
               guardActivity(`${label} (${duration(minutes)})`, minutes, "Do it anyway", () => run(() => cityApi.run(errand)))

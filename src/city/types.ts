@@ -1,4 +1,4 @@
-import type { Who } from "../agenda/types";
+import type { Mode, Who } from "../agenda/types";
 
 export type Venue = "restaurant" | "hotel" | "estate_agent" | "car_dealer" | "pub" | "hospital" | "golf_club";
 export type Style = "british" | "nordic" | "continental" | "mediterranean" | "latin" | "desert" | "tropical" | "modern";
@@ -31,6 +31,10 @@ export interface Face {
   name: string;
   role: string;
   doing: string;
+  /** They work for another club. */
+  other: boolean;
+  /** From another club, and they trust the player. */
+  friend: boolean;
 }
 
 export interface VenueView {
@@ -66,8 +70,30 @@ export interface CityView {
   minute: number;
   /** The player is in town. */
   here: boolean;
+  /** The club's own city. */
+  home: boolean;
   /** The other town the player is in. */
   away: string | null;
-  /** Minutes to get into town. */
+  /** Minutes to get into town, and how when it is a journey. */
   minutes: number;
+  mode: Mode | null;
+  /** Stands for the town when travelling. */
+  club: number;
+  clubs: string[];
+  /** Friends from other clubs who work here. */
+  friends: string[];
+}
+
+/** A town to visit, by one of its clubs. */
+export interface TownRow {
+  club: number;
+  name: string;
+  nation: string;
+  clubs: string[];
+  friends: string[];
+  km: number;
+  minutes: number;
+  mode: Mode;
+  home: boolean;
+  here: boolean;
 }

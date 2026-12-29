@@ -1396,6 +1396,8 @@ pub fn run() {
             agenda::agenda_next,
             agenda::agenda_fast_forward_to,
             city::city_view,
+            city::city_towns,
+            city::city_travel,
             city::city_run,
             ai::ai_settings,
             ai::ai_match_stage,

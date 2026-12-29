@@ -729,12 +729,16 @@ export function evaluateVisitClubRisk(
   clubName: string,
   travelMinutes: number,
   destTown: string,
+  destPlace: Place = "stadium",
 ): ScheduleRisk | null {
   const arriveAtClub = view.now.minute + travelMinutes;
+  // In the centre of the town where today's match is, the ground is across town.
+  const nearMatch = destPlace !== "stadium" && view.match_today?.venue_town === destTown;
   return evaluateProjectedClock(view, `Travelling to ${clubName}`, arriveAtClub, "Travel anyway", {
-    destPlace: "stadium",
+    destPlace,
     destTown,
     returnTravelMinutes: travelMinutes,
+    travelToStadiumAfter: nearMatch ? 15 : undefined,
   });
 }
 
