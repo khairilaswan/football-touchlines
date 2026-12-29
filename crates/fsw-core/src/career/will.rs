@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::Career;
 use crate::model::{Id, Player, Position, World};
-use crate::tactics::{Instructions, SlotPlan};
+use crate::tactics::{Instructions, SetPieceTakers, SlotPlan};
 use crate::talk::Who;
 
 crate::knobs! {
@@ -92,7 +92,7 @@ pub struct Objection {
 }
 
 /// Everything a player would rather not do in his slot.
-fn objections_of(p: &Player, position: Position, plan: &SlotPlan, ins: &Instructions) -> Vec<(Refuse, String)> {
+fn objections_of(p: &Player, position: Position, plan: &SlotPlan, ins: &Instructions, takers: &SetPieceTakers) -> Vec<(Refuse, String)> {
     let c = &p.hidden.personality;
     let a = &p.attributes;
     let pi = &plan.instructions;
@@ -133,10 +133,16 @@ fn objections_of(p: &Player, position: Position, plan: &SlotPlan, ins: &Instruct
         ));
     }
     if attacker && c.self_confidence >= 84 && c.cooperativeness < 42 {
-        v.push((
-            Refuse::SetPieceEgo,
-            format!("{first} expects to be the main man on penalties and dead balls."),
-        ));
+        let pen_first = takers.penalty_list().first().copied();
+        let fk_left = takers.free_kick_taker(false);
+        let fk_right = takers.free_kick_taker(true);
+        let already_main_taker = pen_first == Some(p.id) && (fk_left == Some(p.id) || fk_right == Some(p.id));
+        if !already_main_taker {
+            v.push((
+                Refuse::SetPieceEgo,
+                format!("{first} expects to be the main man on penalties and dead balls."),
+            ));
+        }
     }
     if c.temperament < 32 && c.self_confidence >= 75 && c.professionalism < 45 {
         v.push((
@@ -169,41 +175,58 @@ fn manager_trust(world: &World, career: &Career, p: &Player) -> i8 {
 }
 
 /// Captain leadership & big-match stakes discipline modifier for a lineup.
-fn lineup_discipline_bonus(world: &World, career: &Career, lineup: &[Option<Id>]) -> i16 {
-    let best_leader = lineup
-        .iter()
-        .flatten()
-        .filter_map(|id| world.player(*id))
+fn lineup_discipline_bonus(world: &World, career: &Career, club_id: Id, takers: &SetPieceTakers, lineup: &[Option<Id>]) -> i16 {
+    let on_pitch = |id: Id| lineup.iter().flatten().any(|&x| x == id);
+    let (cap, vice, third) = super::extra::captaincy::leaders_of(world, career, club_id);
+    let pitch_captain = [takers.captain, cap, vice, third].into_iter().flatten().find(|&id| on_pitch(id));
+    let leader = pitch_captain
+        .and_then(|id| world.player(id))
         .map(|p| i16::from(p.attributes.leadership))
-        .max()
-        .unwrap_or(50);
-    let captain_bonus = ((best_leader - 60) / 3).clamp(0, 12);
+        .unwrap_or_else(|| {
+            lineup
+                .iter()
+                .flatten()
+                .filter_map(|id| world.player(*id))
+                .map(|p| i16::from(p.attributes.leadership))
+                .max()
+                .unwrap_or(50)
+        });
+    let captain_bonus = ((leader - 60) / 3).clamp(0, 12);
     // Big cup / continental / derby match today raises discipline by +8.
     let big_match = career
         .season
         .fixtures
         .iter()
-        .find(|f| f.date == career.date && (f.home == career.club_id || f.away == career.club_id))
-        .is_some_and(|f| f.kind == crate::career::FixtureKind::Cup || world.competition(f.competition_id).is_some_and(|c| c.is_continental()));
+        .find(|f| f.date == career.date && (f.home == club_id || f.away == club_id))
+        .is_some_and(|f| {
+            let opp = if f.home == club_id { f.away } else { f.home };
+            let is_derby = world.club(club_id).is_some_and(|c| c.rival_ids.contains(&opp));
+            f.kind == crate::career::FixtureKind::Cup
+                || is_derby
+                || world.competition(f.competition_id).is_some_and(|c| c.is_continental())
+        });
     captain_bonus + if big_match { 8 } else { 0 }
 }
 
 /// The objections of a club's line-up to its tactic. `lineup` holds the
 /// player in each slot.
+#[allow(clippy::too_many_arguments)]
 pub fn objections(
     world: &World,
     career: &Career,
+    club_id: Id,
     slots: &[crate::tactics::Slot],
     plans: &[SlotPlan],
     ins: &Instructions,
+    takers: &SetPieceTakers,
     lineup: &[Option<Id>],
 ) -> Vec<Objection> {
     let mut out = Vec::new();
-    let bonus = lineup_discipline_bonus(world, career, lineup);
+    let bonus = lineup_discipline_bonus(world, career, club_id, takers, lineup);
     for (k, id) in lineup.iter().enumerate() {
         let (Some(id), Some(slot), Some(plan)) = (id, slots.get(k), plans.get(k)) else { continue };
         let Some(p) = world.player(*id) else { continue };
-        let found = objections_of(p, slot.position, plan, ins);
+        let found = objections_of(p, slot.position, plan, ins, takers);
         if found.is_empty() {
             continue;
         }
@@ -228,9 +251,19 @@ pub fn objections(
 /// Drops the instructions the club's players will not follow from a team
 /// sheet's plans (slot order), and returns the active refusals so the sheet
 /// can also wire match-day behavioural effects (`SubReluctance`, `SetPieceEgo`).
-pub fn apply(world: &World, career: &Career, slots: &[crate::tactics::Slot], plans: &mut [SlotPlan], ins: &Instructions, lineup: &[Option<Id>]) -> Vec<Objection> {
+#[allow(clippy::too_many_arguments)]
+pub fn apply(
+    world: &World,
+    career: &Career,
+    club_id: Id,
+    slots: &[crate::tactics::Slot],
+    plans: &mut [SlotPlan],
+    ins: &Instructions,
+    takers: &SetPieceTakers,
+    lineup: &[Option<Id>],
+) -> Vec<Objection> {
     let mut refused = Vec::new();
-    for o in objections(world, career, slots, plans, ins, lineup) {
+    for o in objections(world, career, club_id, slots, plans, ins, takers, lineup) {
         if !o.follows {
             if let Some(plan) = plans.get_mut(usize::from(o.slot)) {
                 o.refuse.apply(plan);

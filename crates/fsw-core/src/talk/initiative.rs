@@ -75,14 +75,19 @@ pub fn cap(career: &Career) -> usize {
     usize::from(if career.talk.life.cap == 0 { DEFAULT_CAP() } else { career.talk.life.cap })
 }
 
-/// Requests made today.
+/// All requests made today (ordinary and urgent).
 pub fn asked_today(career: &Career) -> usize {
     career.talk.comms.requests.iter().filter(|r| r.date == career.date).count()
 }
 
+/// Ordinary (non-urgent) requests made today, counted against the daily cap.
+pub fn ordinary_asked_today(career: &Career) -> usize {
+    career.talk.comms.requests.iter().filter(|r| r.date == career.date && !r.urgent).count()
+}
+
 /// True when another ordinary request may be made today.
 pub fn room_today(career: &Career) -> bool {
-    asked_today(career) < cap(career)
+    ordinary_asked_today(career) < cap(career)
 }
 
 /// Makes a request now, or holds it for a later day when today's cap is

@@ -179,3 +179,310 @@ fn the_page_and_saves() {
     v.as_object_mut().unwrap().remove("life");
     let _: fsw_core::talk::Talk = serde_json::from_value(v).unwrap();
 }
+
+#[test]
+fn urgent_requests_do_not_consume_ordinary_daily_cap() {
+    let (_, world, mut c) = start(21);
+    let squad: Vec<u32> = world.squad(c.club_id).map(|p| p.id).take(8).collect();
+    let cap = initiative::cap(&c);
+    // Raise `cap` urgent requests first; they should not block ordinary asks.
+    for i in 0..cap {
+        assert!(initiative::ask(
+            &world,
+            &mut c,
+            Ask::new(Who::Player(squad[i]), Subject::Leave, "Urgent clash", format!("urg-{i}")).urgent()
+        ));
+    }
+    assert_eq!(initiative::ordinary_asked_today(&c), 0);
+    assert!(initiative::room_today(&c));
+    // Ordinary requests should still come through up to `cap`.
+    for i in 0..cap {
+        let p = squad[cap + i];
+        assert!(initiative::ask(&world, &mut c, Ask::new(Who::Player(p), Subject::General, "A quick word?", format!("ord-{i}"))));
+    }
+    assert_eq!(initiative::ordinary_asked_today(&c), cap);
+    assert_eq!(initiative::asked_today(&c), cap * 2);
+    assert!(!initiative::room_today(&c));
+}
+
+#[test]
+fn toggle_free_time_clears_plans_and_restores_on_reenable() {
+    let (pack, mut world, mut c) = start(22);
+    fsw_core::talk::life::ensure_plans(&world, &mut c);
+    let pid = a_player(&world, &c);
+    assert!(!c.talk.life.plans.is_empty());
+    assert!(fsw_core::talk::life::plan_for(&c, Who::Player(pid)).is_some());
+
+    pages::run(&mut world, &mut c, &pack, "grapevine", "toggle", &serde_json::json!({})).unwrap();
+    assert!(c.talk.life.off);
+    assert!(c.talk.life.plans.is_empty());
+    assert!(fsw_core::talk::life::plan_for(&c, Who::Player(pid)).is_none());
+
+    pages::run(&mut world, &mut c, &pack, "grapevine", "toggle", &serde_json::json!({})).unwrap();
+    assert!(!c.talk.life.off);
+    assert!(!c.talk.life.plans.is_empty());
+}
+
+#[test]
+fn memory_people_sorts_before_truncating_to_60() {
+    let (_, world, mut c) = start(23);
+    // Fill > 60 agents with mild positive memories (keys "agent:..." sort before "player:...").
+    for a in world.agents.iter().take(70) {
+        memory::remember(&mut c, Who::Agent(a.id), M::Talk, &[Who::User], "pleasant chat", 2, 5);
+    }
+    let pid = a_player(&world, &c);
+    let pname = world.player(pid).unwrap().person.full_name();
+    memory::remember(&mut c, Who::Player(pid), M::PromiseBroken, &[Who::User], "broke a major promise", -5, 10);
+
+    let page = pages::view(&world, &c, "grapevine", &serde_json::json!({})).unwrap();
+    let mem_tab = page.tabs.iter().find(|t| t.key == "memory").unwrap();
+    let rows = mem_tab
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            pages::Block::Table { rows, .. } => Some(rows),
+            _ => None,
+        })
+        .unwrap();
+    assert!(rows.len() <= 60);
+    assert_eq!(
+        rows[0].cells[0].text, pname,
+        "club player with deepest grudge must appear first even with >60 remembered agents"
+    );
+}
+
+#[test]
+fn free_will_pulse_uses_snake_case_arc_kind_effective_plans_and_resolved_xi() {
+    let (_, mut world, mut c) = start(24);
+    let club = c.club_id;
+    let sheet = career::sheets::build_sheet(&world, &c, club, false);
+    let st_idx = sheet.slots.iter().position(|s| s.position == fsw_core::model::Position::ST).unwrap();
+    let st_id = sheet.starters[st_idx].id;
+    // Configure attacker to object to ShootLess and add a stage-2 ExtraGrind arc.
+    {
+        let p = world.players.iter_mut().find(|p| p.id == st_id).unwrap();
+        p.hidden.personality.self_confidence = 90;
+        p.hidden.personality.cooperativeness = 30;
+    }
+    fsw_core::talk::relations::adjust(&mut c, Who::Player(st_id), Who::User, -30, 0, 0);
+    c.talk.life.arcs.push(fsw_core::talk::life::PersonalArc {
+        player: st_id,
+        kind: fsw_core::talk::life::ArcKind::ExtraGrind,
+        stage: 2,
+        started: c.date,
+        note: "Working late on finishing".into(),
+        heard: Some(fsw_core::talk::life::Heard::Staff),
+    });
+    // Leave auto_select = true and lineup empty, and apply a personalized ShootLess override.
+    if let Some(cs) = c.clubs.get_mut(&club) {
+        cs.tactic.auto_select = true;
+        cs.tactic.lineup.clear();
+        let mut custom = fsw_core::tactics::SlotPlan::default_for(fsw_core::model::Position::ST);
+        custom.instructions.shooting = -1;
+        cs.tactic.personalized.push(fsw_core::tactics::PersonalizedPlan {
+            player: st_id,
+            position: fsw_core::model::Position::ST,
+            plan: custom,
+        });
+    }
+
+    let pulse = fsw_core::talk::life::free_will_pulse(&world, &c);
+    assert_eq!(pulse.arcs.len(), 1);
+    let arc_json = serde_json::to_value(&pulse.arcs[0]).unwrap();
+    assert_eq!(arc_json["kind"], serde_json::json!("extra_grind"));
+    assert!(
+        pulse.objections.iter().any(|o| o.player == st_id && o.refuse == career::will::Refuse::ShootLess),
+        "free_will_pulse should resolve auto_select XI and apply personalized effective_plans"
+    );
+}
+
+#[test]
+fn set_piece_ego_respects_designated_taker_and_will_uses_club_fixture_and_captain() {
+    let (_, mut world, mut c) = start(25);
+    let user_club = c.club_id;
+    let ai_club = world.clubs.iter().find(|cl| cl.id != user_club && cl.tier == 2).unwrap().id;
+    let st_id = world
+        .squad(user_club)
+        .find(|p| p.position == fsw_core::model::Position::ST)
+        .unwrap()
+        .id;
+    let other_id = world.squad(user_club).find(|p| p.id != st_id && p.position != fsw_core::model::Position::GK).unwrap().id;
+    let third_id = world
+        .squad(user_club)
+        .find(|p| p.id != st_id && p.id != other_id && p.position != fsw_core::model::Position::GK)
+        .unwrap()
+        .id;
+    {
+        let p = world.players.iter_mut().find(|p| p.id == st_id).unwrap();
+        p.hidden.personality.self_confidence = 90;
+        p.hidden.personality.cooperativeness = 30;
+        p.attributes.leadership = 40;
+    }
+    {
+        let p = world.players.iter_mut().find(|p| p.id == other_id).unwrap();
+        p.attributes.leadership = 45;
+    }
+    {
+        let p = world.players.iter_mut().find(|p| p.id == third_id).unwrap();
+        p.attributes.leadership = 96;
+    }
+
+    // 1. SetPieceEgo suppressed when already designated penalty + FK taker.
+    let slots = vec![
+        fsw_core::tactics::Slot { x: 0.8, y: 0.5, position: fsw_core::model::Position::ST },
+        fsw_core::tactics::Slot { x: 0.5, y: 0.5, position: fsw_core::model::Position::CM },
+        fsw_core::tactics::Slot { x: 0.3, y: 0.5, position: fsw_core::model::Position::CB },
+    ];
+    let mut plan_st = fsw_core::tactics::SlotPlan::default_for(fsw_core::model::Position::ST);
+    plan_st.instructions.shooting = -1;
+    let plans = vec![
+        plan_st,
+        fsw_core::tactics::SlotPlan::default_for(fsw_core::model::Position::CM),
+        fsw_core::tactics::SlotPlan::default_for(fsw_core::model::Position::CB),
+    ];
+    let ins = fsw_core::tactics::Instructions::balanced();
+    let lineup = vec![Some(st_id), Some(other_id), Some(third_id)];
+
+    let mut takers = fsw_core::tactics::SetPieceTakers::default();
+    takers.penalty_order = vec![st_id];
+    takers.free_kicks = Some(st_id);
+    let objs = career::will::objections(&world, &c, user_club, &slots, &plans, &ins, &takers, &lineup);
+    assert!(
+        !objs.iter().any(|o| o.refuse == career::will::Refuse::SetPieceEgo),
+        "designated penalty & FK taker should not get SetPieceEgo"
+    );
+
+    // 2. Captain bonus follows the actual on-pitch captain (not max leadership on the pitch).
+    // Set striker trust to 44 (needs +6 to reach TRUST_TO_OBEY=50):
+    // other_id has leadership 45 -> +0 bonus -> defies; third_id has leadership 96 -> +12 bonus -> obeys.
+    for _ in 0..4 {
+        let cur_trust = fsw_core::talk::relations::get(&world, &c, Who::Player(st_id), Who::User).trust;
+        if cur_trust == 44 {
+            break;
+        }
+        fsw_core::talk::relations::adjust(&mut c, Who::Player(st_id), Who::User, 44 - i32::from(cur_trust), 0, 0);
+    }
+    assert_eq!(fsw_core::talk::relations::get(&world, &c, Who::Player(st_id), Who::User).trust, 44);
+    c.season.fixtures.retain(|f| f.date != c.date);
+    takers.captain = Some(other_id);
+    let objs_low_cap = career::will::objections(&world, &c, user_club, &slots, &plans, &ins, &takers, &lineup);
+    let sl_low = objs_low_cap.iter().find(|o| o.refuse == career::will::Refuse::ShootLess).unwrap();
+    assert!(!sl_low.follows, "low-leadership captain should not grant high-leadership teammate's bonus");
+
+    takers.captain = Some(third_id);
+    let objs_hi_cap = career::will::objections(&world, &c, user_club, &slots, &plans, &ins, &takers, &lineup);
+    let sl_hi = objs_hi_cap.iter().find(|o| o.refuse == career::will::Refuse::ShootLess).unwrap();
+    assert!(sl_hi.follows, "high-leadership on-pitch captain should raise discipline bonus");
+
+    // 3. Big-match +8 bonus checks `club_id`, not `career.club_id`.
+    let ai_st = world.squad(ai_club).find(|p| p.position == fsw_core::model::Position::ST).unwrap().id;
+    {
+        let p = world.players.iter_mut().find(|p| p.id == ai_st).unwrap();
+        p.hidden.personality.self_confidence = 90;
+        p.hidden.personality.cooperativeness = 30;
+        p.hidden.personality.professionalism = 50;
+        p.attributes.leadership = 50;
+    }
+    if let Some(m) = world.staff.iter_mut().find(|s| s.club_id == Some(ai_club) && s.role == fsw_core::model::StaffRole::Manager) {
+        m.reputation = 50;
+    }
+    c.players.entry(ai_st).or_default().apps = 10; // played_bonus = +14 -> base trust 25 + 14 = 39
+    c.talk.moods.insert(ai_st, 10); // +5 -> trust = 44 (needs +6 from big match to reach 50)
+    let ai_slots = vec![fsw_core::tactics::Slot { x: 0.8, y: 0.5, position: fsw_core::model::Position::ST }];
+    let mut ai_plan = fsw_core::tactics::SlotPlan::default_for(fsw_core::model::Position::ST);
+    ai_plan.instructions.shooting = -1;
+    let ai_plans = vec![ai_plan];
+    let ai_lineup = vec![Some(ai_st)];
+    let ai_takers = fsw_core::tactics::SetPieceTakers::default();
+    let comp_id = world.clubs.iter().find(|cl| cl.id == user_club).unwrap().competition_id;
+    // User club has a Cup match today, AI club does NOT.
+    c.season.fixtures.push(career::Fixture {
+        id: 999_001,
+        competition_id: comp_id,
+        kind: career::FixtureKind::Cup,
+        round: 1,
+        round_name: "Round 1".into(),
+        date: c.date,
+        home: user_club,
+        away: world.clubs.iter().find(|cl| cl.id != user_club && cl.id != ai_club).unwrap().id,
+        neutral: false,
+        knockout: true,
+        result: None,
+        leg: 0,
+        venue: None,
+        kickoff: 15 * 60,
+        televised: false,
+    });
+    let ai_no_cup = career::will::objections(&world, &c, ai_club, &ai_slots, &ai_plans, &ins, &ai_takers, &ai_lineup);
+    assert!(
+        !ai_no_cup.iter().find(|o| o.refuse == career::will::Refuse::ShootLess).unwrap().follows,
+        "AI club should NOT receive user club's Cup +8 discipline bonus"
+    );
+    // Now give AI club its own Cup match today.
+    c.season.fixtures.push(career::Fixture {
+        id: 999_002,
+        competition_id: comp_id,
+        kind: career::FixtureKind::Cup,
+        round: 1,
+        round_name: "Round 1".into(),
+        date: c.date,
+        home: ai_club,
+        away: world.clubs.iter().find(|cl| cl.id != user_club && cl.id != ai_club).unwrap().id,
+        neutral: false,
+        knockout: true,
+        result: None,
+        leg: 0,
+        venue: None,
+        kickoff: 15 * 60,
+        televised: false,
+    });
+    let ai_own_cup = career::will::objections(&world, &c, ai_club, &ai_slots, &ai_plans, &ins, &ai_takers, &ai_lineup);
+    assert!(
+        ai_own_cup.iter().find(|o| o.refuse == career::will::Refuse::ShootLess).unwrap().follows,
+        "AI club should receive +8 discipline bonus for its own Cup match"
+    );
+}
+
+#[test]
+fn club_reset_clears_summons_and_language_courses_and_weekly_prunes_departed() {
+    let (_, mut world, mut c) = start(26);
+    let pid = a_player(&world, &c);
+    let other_club = world.clubs.iter().find(|cl| cl.id != c.club_id).unwrap().id;
+
+    c.talk.summons.insert(
+        Who::Player(pid).key(),
+        fsw_core::talk::SummonOverride {
+            date: c.date,
+            place: agenda::Place::Office,
+            until: 18 * 60,
+            doing: "Meeting the manager".into(),
+        },
+    );
+    c.talk.language_courses.push(fsw_core::talk::LanguageCourse {
+        who: Who::Player(pid),
+        language: "Spanish".into(),
+        club_paid: true,
+        started: c.date,
+        weekly_cost: 600,
+    });
+
+    // If a player leaves the club, weekly language courses drop him without billing the club.
+    let bal_before = world.club(c.club_id).unwrap().finances.balance;
+    world.players.iter_mut().find(|p| p.id == pid).unwrap().club_id = Some(other_club);
+    fsw_core::talk::language_courses_weekly(&mut world, &mut c);
+    assert!(c.talk.language_courses.is_empty(), "departed player's language course must be pruned");
+    assert_eq!(world.club(c.club_id).unwrap().finances.balance, bal_before, "departed player must not bill current club");
+
+    // Resetting club clears summons and language courses.
+    c.talk.language_courses.push(fsw_core::talk::LanguageCourse {
+        who: Who::Player(pid),
+        language: "French".into(),
+        club_paid: true,
+        started: c.date,
+        weekly_cost: 600,
+    });
+    fsw_core::talk::life::reset_club(&mut c);
+    assert!(c.talk.summons.is_empty());
+    assert!(c.talk.language_courses.is_empty());
+}
+

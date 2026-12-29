@@ -98,18 +98,22 @@ export default function DynamicsPanel({
       setV(initialData);
       return;
     }
+    let live = true;
     dynamicsApi
       .view()
-      .then(setV)
-      .catch((e) => setError(String(e)));
+      .then((data) => live && setV(data))
+      .catch((e) => live && setError(String(e)));
     commsApi
       .view()
-      .then(setComms)
-      .catch(() => setComms(null));
+      .then((data) => live && setComms(data))
+      .catch(() => live && setComms(null));
     api
       .freeWillPulse()
-      .then(setPulse)
-      .catch(() => setPulse(null));
+      .then((data) => live && setPulse(data))
+      .catch(() => live && setPulse(null));
+    return () => {
+      live = false;
+    };
   }, [refresh, stamp, initialData]);
 
   const byId = useMemo(() => new Map((v?.players ?? []).map((p) => [p.id, p])), [v]);

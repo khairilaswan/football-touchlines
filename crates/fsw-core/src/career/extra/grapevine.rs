@@ -170,7 +170,8 @@ pub fn page(world: &World, career: &Career, _args: &Value) -> Page {
 
     // What they remember about you.
     let mut people: Vec<(i32, Who)> = memory_people(world, career);
-    people.sort_by_key(|(f, _)| *f);
+    people.sort_by_key(|(f, w)| (*f, w.key()));
+    people.truncate(60);
     let mem_rows: Vec<pages::Row> = people
         .iter()
         .map(|(f, who)| {
@@ -208,6 +209,13 @@ pub fn page(world: &World, career: &Career, _args: &Value) -> Page {
 
     // Settings.
     let cap = initiative::cap(career);
+    let ordinary_today = initiative::ordinary_asked_today(career);
+    let urgent_today = initiative::asked_today(career).saturating_sub(ordinary_today);
+    let asked_today_text = if urgent_today > 0 {
+        format!("{ordinary_today} (+{urgent_today} urgent)")
+    } else {
+        ordinary_today.to_string()
+    };
     let options: Vec<(String, String)> = (1..=6).map(|n| (n.to_string(), format!("{n} a day"))).collect();
     let settings_tab = tab(
         "settings",
@@ -218,7 +226,7 @@ pub fn page(world: &World, career: &Career, _args: &Value) -> Page {
                 vec![
                     fact("People's own time", if life.off { "Off" } else { "On" }),
                     fact("New requests a day", format!("{cap}")).tip("Urgent ones always come through. The rest wait for a quieter day."),
-                    fact("Asked today", initiative::asked_today(career).to_string()),
+                    fact("Asked today", asked_today_text),
                 ],
             ),
             pages::actions(
@@ -253,12 +261,10 @@ fn memory_people(world: &World, career: &Career) -> Vec<(i32, Who)> {
         .filter(|w| memory::full(world, career, *w) || matches!(w, Who::Agent(_)))
         .filter(|w| career.talk.memory.of(*w).iter().any(|m| m.involves(Who::User)))
         .map(|w| (memory::feeling_toward(career, w, Who::User), w))
-        .take(60)
         .collect()
 }
 
 pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) -> Result<String, String> {
-    let _ = &world;
     match command {
         "decline" => {
             let id = pages::arg_i64(args, "id")? as u32;
@@ -272,7 +278,13 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
         }
         "toggle" => {
             career.talk.life.off = !career.talk.life.off;
-            Ok(if career.talk.life.off { "Free time is off." } else { "Free time is on again." }.into())
+            if career.talk.life.off {
+                career.talk.life.plans.clear();
+                Ok("Free time is off.".into())
+            } else {
+                crate::talk::life::ensure_plans(world, career);
+                Ok("Free time is on again.".into())
+            }
         }
         _ => Err("Unknown command.".into()),
     }

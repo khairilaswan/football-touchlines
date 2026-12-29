@@ -135,6 +135,8 @@ pub fn dismissed(world: &mut World, career: &mut Career) {
         s.ended = "Sacked".into();
     }
     career.extra.jobs.out_of_work_since = Some(today);
+    career.talk.summons.clear();
+    career.talk.language_courses.clear();
     shift_standing(career, -6.0);
     let old = career.club_id;
     archive_outgoing_fairplay(career, old);
@@ -164,6 +166,8 @@ pub fn resign(world: &mut World, career: &mut Career) -> Result<String, String> 
     career.sacked = true;
     career.retired_spectator = false;
     career.board.ultimatum = None;
+    career.talk.summons.clear();
+    career.talk.language_courses.clear();
     shift_standing(career, -2.0);
     let old = career.club_id;
     archive_outgoing_fairplay(career, old);
@@ -861,6 +865,8 @@ pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club:
     career.talk.press_due = None;
     career.talk.negotiations.clear();
     career.talk.comms = Default::default();
+    career.talk.summons.clear();
+    career.talk.language_courses.clear();
     for c in career.talk.conversations.iter_mut() {
         c.open = false;
     }
