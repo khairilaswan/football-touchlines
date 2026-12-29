@@ -2,7 +2,7 @@ import * as T from "three";
 import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
 import { isBallImpact, isDive, moveFrame } from "../tracking";
-import { headOf, hipsAt, Pose, type Clip, type Motion } from "./capture";
+import { extendHeader, headOf, hipsAt, Pose, type Clip, type Motion } from "./capture";
 import { isControl, stopReach, touchIntensity } from "./dribble";
 import { contactPoint } from "./ik";
 import { crossing, keeperTouch, precedingDive } from "./keeper";
@@ -39,6 +39,8 @@ export interface Act {
   twist?: number;
   /** Bring one boot onto the ball. */
   guide?: Guide;
+  /** Pelvis height in clip space and extension through an aerial challenge. */
+  flight?: { height: number; reach: number };
   /** Bottom arm, flight and weight on the palm during a diving save. */
   dive?: { side: number; stretch: number; brace: number; tuck: number };
 }
@@ -197,12 +199,14 @@ function heading(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, res
   const time = moveFrame(move, f.fps) / f.fps;
   if (!f.placeAt(move.slot, time * f.fps, place)) return;
   const winner = move.kind !== "jump";
+  // Planning the other player's header also uses the shared place vector.
+  const trackX = place.x, trackZ = place.z;
   const run = f.motionAt(move.slot, time * f.fps - 0.35 * f.fps);
   const facing = run ? (run.speed > 1.2 ? Math.atan2(run.vx, run.vy) : PI / 2 - run.angle) : 0;
   let yaw = facing,
     lift = 0,
-    x = place.x + residue.x,
-    z = place.z + residue.z;
+    x = trackX + residue.x,
+    z = trackZ + residue.z;
   let clip = motion.headStand;
   let pace = run?.speed ?? 0;
   const mirror = !!((body.seed ^ move.frame) & 1);
@@ -215,7 +219,9 @@ function heading(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, res
     pace += Math.hypot(ball.x - x, ball.z - z) * 0.9;
     // Meet it with the brow, or the top of the head when it is as high as they can get.
     const meet = (c: Clip, rise: number) => {
-      headOf(pose.read(c, c.marks.hit), body.leg, head).multiplyScalar(body.scale);
+      pose.read(c, c.marks.hit);
+      if (c.marks.off !== undefined) extendHeader(pose, c === motion.headRun, 1);
+      headOf(pose, body.leg, head).multiplyScalar(body.scale);
       const need = (angle: number) => ball.y - sin(angle) * REACH - head.y;
       let angle = 0.55;
       while (angle < 1.2 && need(angle) + rise > 0.62) angle += 0.05;
@@ -227,9 +233,11 @@ function heading(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, res
     };
     if (ball.y < 1.28 * body.scale && pace > 2.6 && winner && nextTouch(f, move.slot, time, 3) > 2.4) return plunging(motion, f, move, body, time, facing, sent ?? yaw, x, z);
     lift = meet(clip, 0);
-    if (lift > 0.035) {
+    // On a low ball a short pop off the toes keeps the legs under the
+    // player. Squeezing the full aerial tuck into that time whips the feet.
+    if (lift > 0.21 * body.scale) {
       clip = pace > 2.3 ? motion.headRun : motion.headTwo;
-      lift = meet(clip, clip.marks.rise * body.scale);
+      lift = meet(clip, clip.marks.rise * body.scale * body.leg);
     }
   } else {
     const won = f.movesFrom((time - 0.25) * f.fps, (time + 0.25) * f.fps).find((m) => m.kind === "header" && m.slot === move.opponent);
@@ -248,41 +256,68 @@ function heading(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, res
     contactPoint(f, won, ball);
     yaw = Math.atan2(ball.x - x, ball.z - z);
     clip = motion.leap;
-    lift = clamp(((move.jump ?? 20) / 100) * 0.95, 0.12, 0.6) - clip.marks.rise * body.scale;
+    lift = clamp(((move.jump ?? 20) / 100) * 0.95, 0.12, 0.6) - clip.marks.rise * body.scale * body.leg;
   }
-  const { hit, off, land } = clip.marks;
-  const jumping = off !== undefined;
-  const rise = jumping ? Math.max(0.03, clip.marks.rise * body.scale + lift) : 0;
-  // A body thrown up to this height hangs for just this long.
-  const hang = Math.sqrt((2 * rise) / GRAVITY);
+  const { hit, off = hit - 0.16, land = hit + 0.16 } = clip.marks;
+  const jumping = clip !== motion.headStand || lift > 0.035;
+  // Solve one parabola through the measured contact. The take already
+  // contains a jump, and its landing hip height differs from takeoff.
+  const metres = body.scale * body.leg;
+  const peak = pose.read(clip, hit).hips[1] + lift / metres;
+  const flightTime = (at: number) => Math.sqrt(2 * Math.max(0.025, (peak - pose.read(clip, at).hips[1]) * metres) / GRAVITY);
+  const rise = jumping ? flightTime(off) : 0;
+  const fall = jumping ? flightTime(land) : 0;
   const wind = jumping ? 0.36 : 0.42;
   const back = Math.max(0.7, nextTouch(f, move.slot, time, 2));
-  const dx = x - place.x - residue.x,
-    dz = z - place.z - residue.z;
+  const dx = x - trackX - residue.x, dz = z - trackZ - residue.z;
+  // The track can stop or change direction on the contact tick. Carry
+  // momentum through it until a foot can change the direction on grass.
+  const start = (time - rise) * f.fps, end = (time + fall) * f.fps;
+  const travel = jumping && f.motionAt(move.slot, start) && f.motionAt(move.slot, end)
+    && f.placeAt(move.slot, start, before) && f.placeAt(move.slot, end, after);
+  const vx = travel ? (after.x - before.x) / (rise + fall) : 0;
+  const vz = travel ? (after.z - before.z) / (rise + fall) : 0;
   return {
     move,
     time,
-    from: -hang - wind,
-    to: jumping ? hang + 0.62 : 0.75,
+    from: -rise - wind,
+    to: jumping ? fall + 0.62 : 0.75,
     yaw,
     offset(age, out) {
       const s = stray(age, back);
       out.x = dx * s;
       out.z = dz * s;
+      if (!travel || age <= -0.95 || age >= back) return;
+      // Let the last step and the landing absorb the change in speed,
+      // then shed the remaining offset over the recovery strides.
+      const edge = clamp(age, -rise, fall);
+      const beyond = Math.abs(age - edge);
+      const at = edge + Math.sign(age) * 0.075 * (1 - Math.exp(-beyond / 0.075));
+      const blend = 1 - ease(beyond / (age < 0 ? 0.95 - rise : back - fall));
+      if (!f.placeAt(move.slot, (time + at) * f.fps, place)) return;
+      out.x += (trackX + vx * at - place.x) * blend;
+      out.z += (trackZ + vz * at - place.z) * blend;
     },
     face: (age) => ease((age + 1.0) / 0.55) * (1 - ease((age - 0.3) / 0.5)),
     act(age) {
       let at = hit + age,
-        up = lift;
+        up = 0;
+      let flight;
       if (jumping) {
-        if (age < -hang) at = off + age + hang;
-        else if (age < 0) at = hit + (age * (hit - off)) / hang;
-        else if (age < hang) at = hit + (age * (land - hit)) / hang;
-        else at = land + age - hang;
-        up = lift * Math.max(0, 1 - (age / hang) ** 2);
+        if (age < -rise) at = off + age + rise;
+        else if (age > fall) at = land + age - fall;
+        else {
+          const duration = age < 0 ? rise : fall;
+          const span = age < 0 ? hit - off : land - hit;
+          const u = Math.abs(age) / duration;
+          // Stretch the approach, keeping the nod itself close to real time.
+          const rate = span / duration;
+          at = hit + age * (rate + (1 - rate) * (1 - u) ** 2);
+          flight = { height: peak - 0.5 * GRAVITY * age * age / metres, reach: clip === motion.headStand ? 0 : 1 - ease(u) };
+        }
       } else up = lift * ease(1 + age / 0.4) * (1 - ease((age - 0.1) / 0.45));
-      const weight = ease((age + hang + wind) / 0.2) * (1 - ease((age - hang - 0.16) / (jumping ? 0.42 : 0.5)));
-      return { clip, mirror, at, weight, lift: up, yaw };
+      const weight = ease((age + rise + wind) / 0.2) * (1 - ease((age - fall - 0.16) / (jumping ? 0.42 : 0.5)));
+      return { clip, mirror, at, weight, lift: up, yaw, flight };
     },
   };
 }
