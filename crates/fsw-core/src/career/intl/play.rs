@@ -454,10 +454,17 @@ pub fn play_today(world: &mut World, career: &mut Career) {
     if career.seat.at_club() && !ours.is_empty() {
         career.message("Head physio", "Injured on international duty", format!("{}.", ours.join("; ")));
     }
-    // Players of nations out of a tournament come home.
-    let out: Vec<String> = career.intl.teams.iter().filter(|(_, t)| t.out_on == Some(today)).map(|(c, _)| c.clone()).collect();
-    for (_, (_, until, code)) in career.intl.away.iter_mut() {
-        if out.contains(code) && *until > today {
+}
+
+/// Players of nations out of a tournament come home. Called once the day's
+/// results are settled, which is when a nation goes out; one that went out
+/// later in the day (the player's own match) is caught the day after.
+pub fn come_home(career: &mut Career) {
+    let today = career.date;
+    let out: Vec<String> =
+        career.intl.teams.iter().filter(|(_, t)| t.out_on.is_some_and(|d| d == today || d == today.add_days(-1))).map(|(c, _)| c.clone()).collect();
+    for (from, until, code) in career.intl.away.values_mut() {
+        if *from <= today && out.contains(code) && *until > today {
             *until = today.add_days(1);
         }
     }

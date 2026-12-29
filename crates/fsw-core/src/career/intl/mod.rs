@@ -454,6 +454,7 @@ pub fn daily(world: &mut World, career: &mut Career, pack: &Pack) {
     play::withdrawals(world, career);
     play::play_today(world, career);
     comps::settle(world, career);
+    play::come_home(career);
     job::daily_after(world, career, pack);
     let today = career.date;
     career.intl.away.retain(|_, (_, until, _)| *until >= today);

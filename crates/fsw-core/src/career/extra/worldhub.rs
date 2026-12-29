@@ -726,7 +726,7 @@ fn search_tab(world: &World, career: &Career, args: &Value) -> Vec<Block> {
     out
 }
 
-const GLOSSARY: [(&str, &str); 35] = [
+const GLOSSARY: [(&str, &str); 36] = [
     ("Cap", "A match played for a national team. A player who plays a competitive match for a nation is tied to it for good."),
     ("International window", "Five times a year (September, October, November, March, June) national teams play two matches. Top divisions stop; called-up players leave their clubs for the week."),
     ("World ranking", "National teams' points: more for beating better teams, in competitive matches and at the finals. It seeds the draws."),
