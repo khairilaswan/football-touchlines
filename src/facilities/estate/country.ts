@@ -10,6 +10,15 @@ const side = 18,
   cells = 100,
   half = (side * cells) / 2;
 
+/** How many times further away the outer hills are than on the flat map, to fade in the haze at the horizon. */
+const pulled = (away: number) => 1 + 3.6 * (Math.max(0, away - 520) / 380) ** 2;
+/** The place on the flat map of something `away` metres from the middle. */
+export function onMap(away: number) {
+  let v = away;
+  for (let i = 0; i < 24; i++) v = (v + away / pulled(v)) / 2;
+  return v;
+}
+
 /**
  * Rolling fields around a site that is flat up to `flat` metres from the middle. `phase` and `rough` make them those of
  * one place. `valley` is the share of their height that the hills keep somewhere, for a river. `colour` is that of the grass.
@@ -29,8 +38,7 @@ export function hills(
     const x = v.getX(i),
       z = v.getZ(i),
       r = Math.max(0, Math.hypot(x, z) - flat);
-    // The outer hills are pulled away and up, to fade in the haze at the horizon.
-    const far = 1 + 3.6 * (Math.max(0, Math.max(Math.abs(x), Math.abs(z)) - 520) / 380) ** 2;
+    const far = pulled(Math.max(Math.abs(x), Math.abs(z)));
     land.attributes.uv.setXY(i, x * far, -z * far);
     const y = Math.min(1, r / 248) * (29 + 21 * Math.sin(x / 74 + phase) * Math.cos(z / 55) + rough() * 3);
     v.setXYZ(i, x * far, y * (0.7 + 0.3 * far) * (valley?.(x * far, z * far) ?? 1), z * far);

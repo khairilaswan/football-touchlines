@@ -1,9 +1,7 @@
 import type { Who } from "../agenda/types";
-import type { Id } from "../types";
 
-export type Venue = "restaurant" | "hotel" | "estate_agent" | "car_dealer" | "pub";
+export type Venue = "restaurant" | "hotel" | "estate_agent" | "car_dealer" | "pub" | "hospital" | "golf_club";
 export type Style = "british" | "nordic" | "continental" | "mediterranean" | "latin" | "desert" | "tropical" | "modern";
-export type HomeKind = "city_flat" | "terrace" | "detached" | "villa";
 
 /** The page only sends back errands that the view gave it. */
 export type Errand = { kind: string } & Record<string, unknown>;
@@ -42,19 +40,10 @@ export interface VenueView {
   blurb: string;
   hours: string;
   open: boolean;
+  /** The home the player lives in, or the car they drive. */
+  yours: string | null;
   people: Face[];
   offers: Offer[];
-}
-
-export interface CityClub {
-  id: Id;
-  name: string;
-  short_name: string;
-  stadium: string;
-  capacity: number;
-  primary: string;
-  secondary: string;
-  mine: boolean;
 }
 
 export interface CityView {
@@ -71,10 +60,7 @@ export interface CityView {
   cost: number;
   style: Style;
   climate: string | null;
-  clubs: CityClub[];
   venues: VenueView[];
-  home: { kind: HomeKind | null; title: string; note: string };
-  car: string | null;
   money: number;
   clock: string;
   minute: number;
