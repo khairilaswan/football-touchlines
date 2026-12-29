@@ -4,7 +4,7 @@
 python3 tools/stadiums/anfield/build.py
 ```
 
-Writes `assets/stadiums/anfield` apart from `preview.webp`, in about three seconds. See `../groundkit`.
+Writes `assets/stadiums/anfield` in about three seconds, apart from `preview.webp`, a picture from a match. See `../groundkit`.
 
 Modelled as the ground has stood since the Anfield Road Stand was rebuilt in 2023, from map
 outlines and from photos that were only looked at.
