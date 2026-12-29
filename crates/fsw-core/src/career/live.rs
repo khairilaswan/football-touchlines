@@ -212,7 +212,12 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
         } else if home_is_us && fan_mood <= -50 {
             ("heated".to_string(), Some("Restless, unforgiving home crowd — pressure is high from the stands".to_string()))
         } else if fill >= 0.92 {
-            ("heated".to_string(), Some("Packed house — lively home support".to_string()))
+            let note = if home_is_us {
+                "Packed house — lively home support".to_string()
+            } else {
+                format!("Packed house — lively {} support", prep.home.short_name)
+            };
+            ("heated".to_string(), Some(note))
         } else {
             ("normal".to_string(), None)
         }
