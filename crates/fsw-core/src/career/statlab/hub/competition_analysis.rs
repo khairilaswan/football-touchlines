@@ -21,7 +21,7 @@ use super::player_analysis::KitBadge;
 use super::{r1, r2};
 use crate::career::calendar::{Fixture, FixtureKind, FixtureResult, ResultEvent, ResultStats};
 use crate::career::intl::{self, IntlFixture};
-use crate::career::statlab::detail::{DPlayer, MatchDetail};
+use crate::career::statlab::detail::MatchDetail;
 use crate::career::statlab::season_label;
 use crate::career::view as cview;
 use crate::career::Career;
@@ -507,6 +507,12 @@ fn fallback_stats(gf: u8, ga: u8) -> ResultStats {
 
 /// Processes one side (`side_idx`: 0 = home, 1 = away) of a played match
 /// into both `players` and `team_acc`.
+#[derive(Clone, Copy)]
+enum Telemetry<'a> {
+    Detail(&'a MatchDetail, bool),
+    Tracked(&'a crate::career::calendar::TrackedMatch, u8),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ingest_side(
     world: &World,
@@ -514,7 +520,7 @@ fn ingest_side(
     side_idx: usize,
     club_id: Option<Id>,
     nation_code: Option<&str>,
-    detail: Option<(&MatchDetail, bool)>,
+    telemetry: Option<Telemetry<'_>>,
     players: &mut HashMap<Id, PlayerAcc>,
     team_acc: Option<&mut TeamAcc>,
 ) {
@@ -592,100 +598,160 @@ fn ingest_side(
     let mut side_pen_shots: u32 = u32::from(side_pens);
     let mut side_pen_xg: f32 = f32::from(side_pens) * 0.78;
 
-    // ---- Path A: Full MatchDetail available for this fixture ----
-    if let Some((d, want_us)) = detail {
-        let dplayers: Vec<&DPlayer> = d.players.iter().filter(|dp| dp.us == want_us && dp.minutes > 0).collect();
-        if !dplayers.is_empty() {
-            // Exact penalty shots & xG from DShot records.
-            let mut dp_pen_shots: HashMap<Id, u16> = HashMap::new();
-            let mut dp_pen_xg: HashMap<Id, f32> = HashMap::new();
-            let mut dp_pen_goals: HashMap<Id, u16> = HashMap::new();
-            let mut total_pen_shots = 0u32;
-            let mut total_pen_xg = 0.0f32;
-            for sh in &d.shots {
-                if sh.us == want_us && matches!(sh.phase, Phase::Penalty) {
-                    *dp_pen_shots.entry(sh.player).or_default() += 1;
-                    *dp_pen_xg.entry(sh.player).or_default() += sh.xg;
-                    if sh.goal {
-                        *dp_pen_goals.entry(sh.player).or_default() += 1;
+    // ---- Path A: Exact full-engine telemetry (MatchDetail or compact TrackedMatch) ----
+    if let Some(tel) = telemetry {
+        let mut tplayers: Vec<crate::career::calendar::TrackedPlayer> = Vec::new();
+        let mut total_pen_shots = 0u32;
+        let mut total_pen_xg = 0.0f32;
+        match tel {
+            Telemetry::Detail(d, want_us) => {
+                let mut dp_pen_shots: HashMap<Id, u8> = HashMap::new();
+                let mut dp_pen_xg: HashMap<Id, f32> = HashMap::new();
+                let mut dp_pen_goals: HashMap<Id, u8> = HashMap::new();
+                for sh in &d.shots {
+                    if sh.us == want_us && matches!(sh.phase, Phase::Penalty) {
+                        *dp_pen_shots.entry(sh.player).or_default() += 1;
+                        *dp_pen_xg.entry(sh.player).or_default() += sh.xg;
+                        if sh.goal {
+                            *dp_pen_goals.entry(sh.player).or_default() += 1;
+                        }
+                        total_pen_shots += 1;
+                        total_pen_xg += sh.xg;
                     }
-                    total_pen_shots += 1;
-                    total_pen_xg += sh.xg;
+                }
+                for dp in d.players.iter().filter(|dp| dp.us == want_us && dp.minutes > 0) {
+                    let pos = if dp.pos.is_empty() {
+                        255
+                    } else {
+                        let natural = world.player(dp.id).map(|p| p.position).unwrap_or(Position::CM);
+                        let p = parse_pos_str(&dp.pos, natural);
+                        Position::ALL.iter().position(|x| *x == p).map(|i| i as u8).unwrap_or(255)
+                    };
+                    tplayers.push(crate::career::calendar::TrackedPlayer {
+                        id: dp.id,
+                        team: side_idx as u8,
+                        pos,
+                        minutes: dp.minutes,
+                        rating: dp.rating,
+                        goals: dp.goals,
+                        assists: dp.assists,
+                        shots: dp.shots,
+                        shots_on_target: dp.shots_on_target,
+                        xg: dp.xg,
+                        pen_shots: dp_pen_shots.get(&dp.id).copied().unwrap_or(0),
+                        pen_goals: dp_pen_goals.get(&dp.id).copied().unwrap_or(0),
+                        pen_xg: dp_pen_xg.get(&dp.id).copied().unwrap_or(0.0),
+                        passes: dp.passes,
+                        passes_completed: dp.passes_completed,
+                        progressive: dp.progressive,
+                        key_passes: dp.key_passes,
+                        xa: dp.xa,
+                        tackles: dp.tackles,
+                        tackles_attempted: dp.tackles_attempted,
+                        interceptions: dp.interceptions,
+                        clearances: dp.clearances,
+                        poss_won: dp.poss_won,
+                        aerials_won: dp.aerials_won,
+                        aerials_lost: dp.aerials_lost,
+                        fouls: dp.fouls,
+                        touches: dp.touches,
+                        touches_in_box: dp.touches_in_box,
+                        dribbles: dp.dribbles,
+                        dribbles_attempted: dp.dribbles_attempted,
+                        distance_m: dp.distance.round().clamp(0.0, 60000.0) as u16,
+                        sprints: dp.sprints,
+                        yellow: dp.yellow,
+                        red: dp.red,
+                    });
                 }
             }
+            Telemetry::Tracked(tm, want_team) => {
+                for tp in tm.players.iter().filter(|tp| tp.team == want_team && tp.minutes > 0) {
+                    total_pen_shots += u32::from(tp.pen_shots);
+                    total_pen_xg += tp.pen_xg;
+                    tplayers.push(tp.clone());
+                }
+            }
+        }
+        if !tplayers.is_empty() {
             if total_pen_shots > 0 {
                 side_pen_shots = total_pen_shots;
                 side_pen_xg = total_pen_xg;
             }
 
             // Determine GK minutes share on this side.
-            let gk_entries: Vec<(Id, u16)> = dplayers
+            let gk_entries: Vec<(Id, u16)> = tplayers
                 .iter()
-                .filter_map(|dp| {
-                    let wp = world.player(dp.id);
-                    let pos = parse_pos_str(&dp.pos, wp.map(|p| p.position).unwrap_or(Position::CM));
-                    (pos == Position::GK).then_some((dp.id, dp.minutes))
+                .filter_map(|tp| {
+                    let wp = world.player(tp.id);
+                    let pos = Position::ALL.get(usize::from(tp.pos)).copied().unwrap_or_else(|| wp.map(|p| p.position).unwrap_or(Position::CM));
+                    (pos == Position::GK).then_some((tp.id, tp.minutes))
                 })
                 .collect();
             let gk_mins_total: u32 = gk_entries.iter().map(|(_, m)| u32::from(*m)).sum();
 
-            for dp in &dplayers {
-                let wp = world.player(dp.id);
+            for tp in &tplayers {
+                let wp = world.player(tp.id);
                 let natural = wp.map(|p| p.position).unwrap_or(Position::CM);
-                let pos = parse_pos_str(&dp.pos, natural);
-                let mins = u32::from(dp.minutes);
-                side_players_seen.push(dp.id);
+                let pos = Position::ALL.get(usize::from(tp.pos)).copied().unwrap_or(natural);
+                let mins = u32::from(tp.minutes);
+                side_players_seen.push(tp.id);
 
-                let goals = p_goals.get(&dp.id).copied().unwrap_or(u16::from(dp.goals));
-                let pen_g = dp_pen_goals.get(&dp.id).copied().or_else(|| p_pens.get(&dp.id).copied()).unwrap_or(0).min(goals);
-                let np_g = goals.saturating_sub(pen_g);
-                let assists = p_assists.get(&dp.id).copied().unwrap_or(u16::from(dp.assists));
-
-                let pen_sh = u32::from(dp_pen_shots.get(&dp.id).copied().unwrap_or(pen_g));
-                let shots = u32::from(dp.shots).max(u32::from(goals)).max(pen_sh);
-                let np_shots = shots.saturating_sub(pen_sh);
-                let raw_sot = if dp.shots_on_target > 0 || dp.shots == 0 {
-                    u32::from(dp.shots_on_target)
+                let goals = p_goals.get(&tp.id).copied().unwrap_or(u16::from(tp.goals));
+                let pen_g = if tp.pen_goals > 0 {
+                    u16::from(tp.pen_goals)
                 } else {
-                    ((f32::from(dp.shots) * 0.36).round() as u32).max(u32::from(goals))
+                    p_pens.get(&tp.id).copied().unwrap_or(0)
+                }
+                .min(goals);
+                let np_g = goals.saturating_sub(pen_g);
+                let assists = p_assists.get(&tp.id).copied().unwrap_or(u16::from(tp.assists));
+
+                let pen_sh = if tp.pen_shots > 0 { u32::from(tp.pen_shots) } else { u32::from(pen_g) };
+                let shots = u32::from(tp.shots).max(u32::from(goals)).max(pen_sh);
+                let np_shots = shots.saturating_sub(pen_sh);
+                let raw_sot = if tp.shots_on_target > 0 || tp.shots == 0 {
+                    u32::from(tp.shots_on_target)
+                } else {
+                    ((f32::from(tp.shots) * 0.36).round() as u32).max(u32::from(goals))
                 };
                 let sot = raw_sot.max(u32::from(goals)).min(shots);
 
-                let pen_xg_p = dp_pen_xg.get(&dp.id).copied().unwrap_or(f32::from(pen_g) * 0.78);
-                let xg = dp.xg.max(pen_xg_p);
+                let pen_xg_p = if tp.pen_xg > 0.0 { tp.pen_xg } else { f32::from(pen_g) * 0.78 };
+                let xg = tp.xg.max(pen_xg_p);
                 let np_xg = (xg - pen_xg_p).max(0.0);
 
-                let passes = u32::from(dp.passes);
-                let passes_comp = u32::from(dp.passes_completed).min(passes);
-                let key_p = u32::from(dp.key_passes).max(u32::from(assists));
-                let xa = if dp.xa > 0.0 {
-                    dp.xa
+                let passes = u32::from(tp.passes);
+                let passes_comp = u32::from(tp.passes_completed).min(passes);
+                let key_p = u32::from(tp.key_passes).max(u32::from(assists));
+                let xa = if tp.xa > 0.0 {
+                    tp.xa
                 } else {
                     f32::from(assists) * 0.24 + (key_p.saturating_sub(u32::from(assists))) as f32 * 0.09
                 };
-                let prog = u32::from(dp.progressive);
+                let prog = u32::from(tp.progressive);
 
-                let tkl = u32::from(dp.tackles);
-                let tkl_att = u32::from(dp.tackles_attempted).max(tkl);
-                let intr = u32::from(dp.interceptions);
-                let clr = u32::from(dp.clearances);
-                let pw = if dp.poss_won > 0 { u32::from(dp.poss_won) } else { tkl + intr };
-                let aw = u32::from(dp.aerials_won);
-                let al = u32::from(dp.aerials_lost);
-                let fls = u32::from(dp.fouls);
+                let tkl = u32::from(tp.tackles);
+                let tkl_att = u32::from(tp.tackles_attempted).max(tkl);
+                let intr = u32::from(tp.interceptions);
+                let clr = u32::from(tp.clearances);
+                let pw = if tp.poss_won > 0 { u32::from(tp.poss_won) } else { tkl + intr };
+                let aw = u32::from(tp.aerials_won);
+                let al = u32::from(tp.aerials_lost);
+                let fls = u32::from(tp.fouls);
 
-                let drib = u32::from(dp.dribbles);
-                let drib_att = u32::from(dp.dribbles_attempted).max(drib);
-                let touches = u32::from(dp.touches).max(passes + shots);
-                let tib = u32::from(dp.touches_in_box).min(touches);
+                let drib = u32::from(tp.dribbles);
+                let drib_att = u32::from(tp.dribbles_attempted).max(drib);
+                let touches = u32::from(tp.touches).max(passes + shots);
+                let tib = u32::from(tp.touches_in_box).min(touches);
 
-                let acc = players.entry(dp.id).or_default();
+                let acc = players.entry(tp.id).or_default();
                 acc.apps += 1;
-                if !dp.pos.is_empty() {
+                if usize::from(tp.pos) < Position::ALL.len() {
                     acc.starts += 1;
                 }
                 acc.minutes += mins;
-                acc.rating_sum += if dp.rating > 0.0 { dp.rating } else { 6.5 };
+                acc.rating_sum += if tp.rating > 0.0 { tp.rating } else { 6.5 };
                 acc.tracked_matches += 1;
                 if let Some(cid) = club_id {
                     acc.last_club = Some(cid);
@@ -720,15 +786,15 @@ fn ingest_side(
                 acc.aerials_won += aw;
                 acc.aerials_lost += al;
                 acc.fouls += fls;
-                acc.yellow += p_yellow.get(&dp.id).copied().unwrap_or(u16::from(dp.yellow));
-                acc.red += p_red.get(&dp.id).copied().unwrap_or(u16::from(dp.red));
+                acc.yellow += p_yellow.get(&tp.id).copied().unwrap_or(u16::from(tp.yellow));
+                acc.red += p_red.get(&tp.id).copied().unwrap_or(u16::from(tp.red));
 
                 acc.touches += touches;
                 acc.touches_in_box += tib;
                 acc.dribbles += drib;
                 acc.dribbles_attempted += drib_att;
-                acc.distance_km += dp.distance / 1000.0;
-                acc.sprints += u32::from(dp.sprints);
+                acc.distance_km += f32::from(tp.distance_m) / 1000.0;
+                acc.sprints += u32::from(tp.sprints);
 
                 if opp_goals == 0 && mins >= 60 {
                     acc.clean_sheets += 1;
@@ -2055,10 +2121,12 @@ pub fn build(world: &World, career: &Career, comp_key: Option<&str>, entity: Opt
 
         for f in &matching {
             let Some(r) = &f.result else { continue };
+            let tracked = career.intl.tracked.get(&f.id);
             for (side_idx, code) in [(0usize, f.home.as_str()), (1usize, f.away.as_str())] {
+                let tel = tracked.map(|tm| Telemetry::Tracked(tm, side_idx as u8));
                 let t = if want_nations { Some(n_acc.entry(code.to_string()).or_default()) } else { None };
                 if need_p || t.is_some() {
-                    ingest_side(world, r, side_idx, None, Some(code), None, &mut p_acc, t);
+                    ingest_side(world, r, side_idx, None, Some(code), tel, &mut p_acc, t);
                 }
             }
         }
@@ -2119,11 +2187,14 @@ pub fn build(world: &World, career: &Career, comp_key: Option<&str>, entity: Opt
         for f in &matching {
             let Some(r) = &f.result else { continue };
             let d_info = detail_map.get(&f.id).copied();
+            let tracked = career.season.tracked.get(&f.id);
             for (side_idx, cid) in [(0usize, f.home), (1usize, f.away)] {
-                let d_side = d_info.map(|(d, book_club)| (d, book_club == cid));
+                let tel = d_info
+                    .map(|(d, book_club)| Telemetry::Detail(d, book_club == cid))
+                    .or_else(|| tracked.map(|tm| Telemetry::Tracked(tm, side_idx as u8)));
                 let t = if want_clubs { Some(c_acc.entry(cid).or_default()) } else { None };
                 if need_p || t.is_some() {
-                    ingest_side(world, r, side_idx, Some(cid), None, d_side, &mut p_acc, t);
+                    ingest_side(world, r, side_idx, Some(cid), None, tel, &mut p_acc, t);
                 }
             }
         }

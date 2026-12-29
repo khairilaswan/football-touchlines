@@ -153,15 +153,42 @@ export function filterNationGroups(groups: readonly NationGroup[], query: string
   );
 }
 
+export type MatchDetailPreset = "fast" | "division_and_key_ties" | "nation_and_majors";
+
+export interface MatchDetailOption {
+  value: MatchDetailPreset;
+  label: string;
+  hint: string;
+}
+
+export const MATCH_DETAIL_OPTIONS: readonly MatchDetailOption[] = [
+  {
+    value: "division_and_key_ties",
+    label: "Your division + key ties (Recommended)",
+    hint: "Full 2D engine for your league plus cup, continental & international late knockouts.",
+  },
+  {
+    value: "fast",
+    label: "Fast (your matches only)",
+    hint: "Quick sim for all AI matches — fastest turn transitions.",
+  },
+  {
+    value: "nation_and_majors",
+    label: "Home nation + major knockouts",
+    hint: "Full 2D engine for every active tier in your nation plus major knockouts.",
+  },
+];
+
 /**
- * Estimates simulation turn speed from full-detail active players plus a small
- * lightweight share for background leagues, calibrated to the full ~67,000-player
- * database and weighted against the player's actual PC hardware (CPU threads + RAM).
+ * Estimates simulation turn speed from full-detail active players, a small
+ * lightweight share for background leagues, and the selected Match Engine
+ * Detail preset, weighted against the player's actual PC hardware.
  */
 export function estimateGameSpeed(
   leagues: readonly LeagueChoice[],
   activeIds: ReadonlySet<Id>,
   spec: PcSpec,
+  matchDetail: MatchDetailPreset = "fast",
 ): SpeedEstimate {
   const active = leagues.filter((l) => activeIds.has(l.id));
   const activePlayers = active.reduce((s, l) => s + l.players, 0);
@@ -176,9 +203,16 @@ export function estimateGameSpeed(
   const ramFactor = Math.max(0.7, Math.min(1.45, 0.75 + 0.19 * Math.log2(ramGb / 8)));
   const capacity = cpuFactor * 0.72 + ramFactor * 0.28;
 
-  // Full-detail leagues carry full cost; unselected nations run lightly (~10% overhead)
+  // Full-detail leagues carry full world-sim cost; unselected nations run lightly (~10% overhead).
+  // Match Engine Detail adds CPU-bound work (scaled by thread count, not RAM).
+  const enginePenalty =
+    matchDetail === "nation_and_majors"
+      ? 16500 / cpuFactor
+      : matchDetail === "division_and_key_ties"
+        ? 3800 / cpuFactor
+        : 0;
   const rawLoad = activePlayers + backgroundPlayers * 0.1 + active.length * 35;
-  const effectiveLoad = rawLoad / capacity;
+  const effectiveLoad = rawLoad / capacity + enginePenalty;
 
   let stars: 1 | 2 | 3 | 4 | 5 = 5;
   let label: SpeedEstimate["label"] = "Very Fast";

@@ -8,8 +8,10 @@ import {
   buildActiveNationRows,
   filterNationGroups,
   groupLeaguesByNation,
+  MATCH_DETAIL_OPTIONS,
   removeNationFromActive,
   setNationDepth,
+  type MatchDetailPreset,
   type PcSpec,
   type SpeedEstimate,
 } from "./leagueSetup";
@@ -19,6 +21,8 @@ export default function LeaguesStep({
   leagues,
   active,
   onChangeActive,
+  matchDetail,
+  onChangeMatchDetail,
   chosenClub,
   world,
   pcSpec,
@@ -27,6 +31,8 @@ export default function LeaguesStep({
   leagues: LeagueChoice[];
   active: Set<Id>;
   onChangeActive: (next: Set<Id>) => void;
+  matchDetail: MatchDetailPreset;
+  onChangeMatchDetail: (next: MatchDetailPreset) => void;
   chosenClub: ClubChoice | null;
   world: WorldSummary | null;
   pcSpec: PcSpec;
@@ -360,6 +366,43 @@ export default function LeaguesStep({
 
             <p className="small muted speed-detail">{speed.detail}</p>
           </div>
+
+          <fieldset className="speed-block match-detail-fieldset">
+            <legend className="dossier-kicker">Match engine detail (AI matches)</legend>
+            <div className="match-detail-options">
+              {MATCH_DETAIL_OPTIONS.map((opt) => {
+                const inputId = `match-detail-${opt.value}`;
+                const hintId = `match-detail-hint-${opt.value}`;
+                const selected = matchDetail === opt.value;
+                return (
+                  <label
+                    key={opt.value}
+                    htmlFor={inputId}
+                    className={`match-detail-option ${selected ? "is-selected" : ""}`}
+                  >
+                    <input
+                      id={inputId}
+                      type="radio"
+                      name="match_detail"
+                      value={opt.value}
+                      checked={selected}
+                      aria-describedby={hintId}
+                      onChange={() => onChangeMatchDetail(opt.value)}
+                    />
+                    <span className="match-detail-copy">
+                      <strong>{opt.label}</strong>
+                      <span id={hintId} className="small muted">
+                        {opt.hint}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <p className="small muted">
+              Fine-tune any league, cup or knockout round anytime under World → Game speed &amp; detail level.
+            </p>
+          </fieldset>
 
           <div className="speed-block">
             <span className="dossier-kicker">Detected PC hardware</span>

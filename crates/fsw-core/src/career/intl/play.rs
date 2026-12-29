@@ -430,7 +430,12 @@ pub fn play_today(world: &mut World, career: &mut Career) {
         let home = sheet_for(w, c, &f.home, f.date, competitive);
         let away = sheet_for(w, c, &f.away, f.date, competitive);
         let cond = conditions(f, &c.intl);
-        let outcome = matchsim::quick::simulate(&home, &away, &cond);
+        let can_engine = home.starters.len() >= 11 && away.starters.len() >= 11;
+        let outcome = if can_engine && crate::career::speed::intl_fixture_uses_engine(c, f) {
+            matchsim::engine::simulate_managed(&home, &away, &cond, false, [false, false])
+        } else {
+            matchsim::quick::simulate(&home, &away, &cond)
+        };
         (i, home, away, outcome)
     });
     let mut hurt: Vec<(Id, String, u16)> = Vec::new();
@@ -509,6 +514,9 @@ pub(crate) fn apply(world: &mut World, career: &mut Career, i: usize, home: &Tea
         events,
         formations: Some([home.formation.clone(), away.formation.clone()]),
     });
+    if let Some(tm) = crate::career::calendar::TrackedMatch::from_outcome(home, away, outcome) {
+        career.intl.tracked.insert(f.id, tm);
+    }
     let competitive = f.weight >= 15;
     if competitive {
         let played_ids: std::collections::BTreeSet<Id> = outcome.players.iter().filter(|l| l.minutes > 0).map(|l| l.id).collect();

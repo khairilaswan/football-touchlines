@@ -82,6 +82,10 @@ pub struct Intl {
     /// `yellows_as_list`), because a save's JSON can't use a pair as a key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "yellows_as_list")]
     pub yellows: BTreeMap<(String, Id), u8>,
+    /// Compact per-player telemetry for international fixtures simulated on the
+    /// full 2D engine, keyed by `IntlFixture::id`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tracked: BTreeMap<u32, crate::career::calendar::TrackedMatch>,
 }
 
 /// JSON object keys must be text, so the `(edition, player)` yellow card map

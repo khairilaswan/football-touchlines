@@ -90,3 +90,26 @@ test("estimateGameSpeed scales accurately to a 67k-player database and PC hardwa
   assert.equal(fullWorldUser.stars, 1);
   assert.equal(fullWorldUser.label, "Heavy");
 });
+
+test("estimateGameSpeed reflects Match Detail Level CPU load", () => {
+  const worldLeagues: LeagueChoice[] = Array.from({ length: 40 }, (_, i) => ({
+    id: 100 + i,
+    name: `League ${i + 1}`,
+    nation: i < 5 ? "ENG" : `N${Math.floor(i / 2)}`,
+    nation_name: i < 5 ? "England" : `Nation ${Math.floor(i / 2)}`,
+    tier: (i % 4) + 1,
+    clubs: 20,
+    players: 700,
+    playable: true,
+    default_on: i < 5,
+  }));
+  const engOnly = new Set(worldLeagues.slice(0, 5).map((l) => l.id));
+  const budgetPc = { ramGb: 8, cpuThreads: 4, gpuName: null };
+
+  const fast = estimateGameSpeed(worldLeagues, engOnly, budgetPc, "fast");
+  const division = estimateGameSpeed(worldLeagues, engOnly, budgetPc, "division_and_key_ties");
+  const nation = estimateGameSpeed(worldLeagues, engOnly, budgetPc, "nation_and_majors");
+
+  assert.ok(fast.stars >= division.stars);
+  assert.ok(division.stars > nation.stars);
+});
