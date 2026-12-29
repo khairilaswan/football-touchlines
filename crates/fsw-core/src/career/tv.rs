@@ -397,7 +397,8 @@ fn rested(career: &Career, i: usize, club: Id, date: Date, rest: i64) -> bool {
 /// drawn on top of: a club cannot play twice within two days, so the
 /// league moves its match to the nearest day in the week that leaves both
 /// clubs their rest, or failing that puts it back to a free day later on,
-/// as leagues do for their clubs in Europe. Returns the user's fixtures
+/// as leagues do for their clubs in Europe. Only when the season has no
+/// such day left does it settle for one clear day. Returns the user's fixtures
 /// that moved (id, old date).
 fn make_room(career: &mut Career) -> Vec<(u32, Date)> {
     let soon = career.date.add_days(1);
@@ -439,12 +440,16 @@ fn make_room(career: &mut Career) -> Vec<(u32, Date)> {
         }
         let last = career.season.fixtures.iter().filter(|g| g.competition_id == comp).map(|g| g.date).max().unwrap_or(base);
         let near = [2i64, -2, 3, -3, 4, -4, 5, -5, 6, -6];
-        let tries = near.iter().map(|&k| (k, REST)).chain(near.iter().map(|&k| (k, 2))).chain((7..=56).map(|k| (k, REST)));
         let free = |k: i64, rest: i64| {
             let d = base.add_days(k);
             d > soon && d < last && !super::calendar::no_match_day(d) && rested(career, i, home, d, rest) && rested(career, i, away, d, rest)
         };
-        let Some(day) = tries.into_iter().find(|&(k, rest)| free(k, rest)).map(|(k, _)| base.add_days(k)) else { continue };
+        // With no such day yet, wait while there is time: a tie still to be
+        // settled may free one. Then one clear day has to do.
+        let rested_day = near.iter().copied().chain(7..=56).find(|&k| free(k, REST));
+        let waiting = career.date.days_until(base) > REST;
+        let Some(k) = rested_day.or_else(|| near.iter().copied().find(|&k| !waiting && free(k, 2))) else { continue };
+        let day = base.add_days(k);
         let f = &mut career.season.fixtures[i];
         f.date = day;
         // Its time is set now, so the broadcasters' picks leave it there.
