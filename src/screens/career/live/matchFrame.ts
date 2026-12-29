@@ -436,6 +436,7 @@ export function stageMatch(frame: MatchFrame, events: MatchEvent[], notes: Note[
   const throws = new Map<number, number>();
   const jumps = new Map<number, number>();
   const challenges = new Map<number, number>();
+  const recentNotes: Note[] = [];
   for (const move of frame.moves) {
     const age = (viewFrame - moveFrame(move, fps)) / fps;
     if (move.kind === "keeper_set" && age >= 0) {
@@ -465,6 +466,7 @@ export function stageMatch(frame: MatchFrame, events: MatchEvent[], notes: Note[
     const since = (f: number) => (viewFrame - f) / fps;
     const fresh = (f: number, secs: number) => f <= viewFrame && since(f) <= secs;
     for (const n of notes) {
+      if (fresh(n.frame, 4.5)) recentNotes.push(n);
       if (n.kind.type === "foul" && fresh(n.frame, 2)) {
         const vi = slots.indexOf(n.kind.victim);
         if (vi >= 0) poses.set(vi, "down");
@@ -501,6 +503,7 @@ export function stageMatch(frame: MatchFrame, events: MatchEvent[], notes: Note[
 
   return {
     officials,
+    recentNotes,
     offsideSide,
     whistlePulse,
     recentCardEv,

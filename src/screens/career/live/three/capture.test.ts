@@ -132,6 +132,34 @@ function follow(players: ReturnType<typeof buildPlayers>, at: ReturnType<typeof 
   }
 }
 
+test("a tracked player brings both palms to the head, then releases them without snapping", () => {
+  const slot = 4;
+  const at = play(slot, () => [30, 35], () => [0, 33, 1], []);
+  const officials = createOfficialsState(105, 68);
+  const note = { minute: 10, stoppage: 0, team: 0, frame: 8, kind: { type: "woodwork", player: 105, bar: true } } as const;
+  onPitch(players => {
+    const mesh = players.models[slot];
+    const bones = mesh.skeleton.bones;
+    let previous: T.Vector3[] = [];
+    for (let k = 0; k <= 240; k++) {
+      const f = at(k / 6);
+      players.step(f, stageMatch(f, [], [note], officials), [], k ? 1 / 60 : -1);
+      mesh.updateMatrixWorld(true);
+      const palms = [8, 14].map(j => new T.Vector3(0, -0.085, 0).applyMatrix4(bones[j].matrixWorld));
+      for (const [i, palm] of palms.entries()) {
+        if (k) assert.ok(palm.distanceTo(previous[i]) < 0.15, `palm ${i} at frame ${k}`);
+        const local = bones[2].worldToLocal(palm.clone());
+        if (k >= 108 && k <= 168) {
+          assert.ok(local.y > 0.12 && local.y < 0.2);
+          assert.ok(local.x * (i ? 1 : -1) > 0.05 && Math.abs(local.x) < 0.11);
+        }
+        if (k === 240) assert.ok(local.y < -0.4);
+      }
+      previous = palms;
+    }
+  });
+});
+
 test("boots stay where they land at every pace, and stay out of the ground", () => {
   // Where a flat boot has the joint of its toes.
   const flat = SOLE + TOE[0];
@@ -239,6 +267,43 @@ test("a carrier runs through each touch, recovers both heels and plants between 
   });
 });
 
+test("checking a slow dribble keeps the head over the stride through repeated starts and stops", () => {
+  onPitch((players) => {
+    for (const [slot, period, pace] of [[3, 1.1, 1.65], [4, 1.45, 2.3]]) {
+      const walk = period * 0.72;
+      const x = (t: number) => {
+        const cycle = Math.floor(t / period);
+        const u = Math.min(1, (t - cycle * period) / walk);
+        return 15 + (walk * pace / 1.5) * (cycle + u * u * (3 - 2 * u));
+      };
+      const ball = (t: number): [number, number, number] => [x(t) + 0.38 + 0.05 * Math.sin(10 * t), 30 + 0.055 * Math.cos(8 * t), 0];
+      const moves = Array.from({ length: 14 }, (_, i): Partial<MatchMove> => {
+        const t = (i + 1) * 0.4;
+        const [bx, bz] = ball(t);
+        return {
+          kind: "carry", control: "close", surface: "inside", left: i % 2 === 0,
+          frame: 4 * (i + 1), speed: Math.round(10 * (x(t + 0.05) - x(t - 0.05))),
+          contact: [Math.round(bx * 100), Math.round(bz * 100), 0],
+        };
+      });
+      const at = play(slot, (t) => [x(t), 30], ball, moves, 6, true);
+      const pitch: number[] = [], reach: number[] = [];
+      let planted = 0;
+      follow(players, at, slot, 0, 5.8, (t, bone) => {
+        if (t < 1) return;
+        const chest = bone(16).sub(bone(0));
+        pitch.push(Math.atan2(chest.x, chest.y));
+        reach.push(bone(2).x - x(t));
+        if (Math.min(bone(20).y, bone(21).y) < 0.025) planted++;
+      });
+      const range = (samples: number[]) => Math.max(...samples) - Math.min(...samples);
+      assert.ok(range(pitch) < 0.22, `chest swings ${range(pitch)} radians`);
+      assert.ok(range(reach) < 0.2, `head rocks ${range(reach)} m along the track`);
+      assert.ok(planted > pitch.length / 2, "the feet still take the weight");
+    }
+  });
+});
+
 test("people of every size stand and walk on the grass, not above it", () => {
   onPitch((players) => {
     for (const slot of [1, 4, 8, 14, 19])
@@ -299,6 +364,58 @@ test("a header meets the ball with the forehead, off the ground, and lands again
     assert.ok(near < 0.36, `the ball is ${near.toFixed(2)} m from the skull`);
     assert.ok(top > 0.3, `${top.toFixed(2)} m off the grass`);
     assert.ok(low < 0.06, `back down to ${low.toFixed(2)}`);
+  });
+});
+
+test("a running header carries momentum across the contact tick and lands on the other foot", () => {
+  onPitch((players) => {
+    // The recorded runner stops at the cross. The body can only brake on landing.
+    const at = play(4, (t) => [35.7 + 3.9 * Math.min(0, t - 3), 30], (t) => [
+      36 + (t < 3 ? -4 : 9) * (t - 3), 30.2 + Math.max(0, 3 - t) * 5,
+      Math.max(0, 2.4 - 1.3 * (t - 3) - 4.9 * (t - 3) ** 2),
+    ], [{ kind: "header", frame: 30, contact: [3600, 3020, 240], jump: 60 }]);
+    const hips: T.Vector3[] = [];
+    const plants = [new Set<number>(), new Set<number>()];
+    let last: T.Vector3[] = [];
+    follow(players, at, 4, 2, 4, (t, bone) => {
+      const toes = [bone(20), bone(21)];
+      if (Math.abs(t - 3) < 0.201) {
+        hips.push(bone(0));
+        assert.ok(Math.min(...toes.map((p) => p.y)) > 0.25);
+      }
+      if (Math.abs(t - 3) < 0.001) {
+        const f = at(t * 10);
+        assert.ok(bone(2).distanceTo(new T.Vector3(f.bm, f.bz + 0.119, f.bym)) < 0.31);
+        assert.ok(Math.abs(toes[0].x - toes[1].x) > 0.35, "the takeoff leg trails");
+      }
+      const phase = t < 3 ? 0 : 1;
+      if (Math.abs(t - 3) < 0.45) toes.forEach((toe, i) => {
+        if (toe.y < 0.02 && toe.distanceTo(last[i]) < 0.006) plants[phase].add(i);
+      });
+      last = toes;
+    });
+    const [before, hit, after] = [hips[0], hips[12], hips[24]];
+    assert.ok(hit.x - before.x > 0.25 && after.x - hit.x > 0.25, "stopped in mid-air");
+    for (const p of [before, after]) assert.ok(Math.abs(hit.y - p.y - 0.5 * 9.81 * 0.2 ** 2) < 0.012);
+    assert.ok([...plants[0]].some((i) => plants[1].has(1 - i)), "push off one foot and land on the other");
+  });
+});
+
+test("a low cross needs just a short hop, even between recorded ticks", () => {
+  onPitch((players) => {
+    const at = play(4, () => [35.7, 30], (t) => [36 + 6 * Math.abs(t - 2.95), 30, 1.8], [
+      { kind: "header", frame: 30, early_ms: 50, contact: [3600, 3000, 180], jump: 0 },
+    ]);
+    let highest = 0;
+    follow(players, at, 4, 2, 3.8, (t, bone) => {
+      highest = Math.max(highest, bone(20).y, bone(21).y);
+      if (Math.abs(t - 2.95) < 0.001) {
+        const f = at(t * 10);
+        assert.ok(bone(2).distanceTo(new T.Vector3(f.bm, f.bz + 0.119, f.bym)) < 0.31);
+      }
+      if (t > 3.3) assert.ok(Math.min(bone(20).y, bone(21).y) < 0.03);
+    });
+    assert.ok(highest > 0.05 && highest < 0.2, `boot rose ${highest} m`);
   });
 });
 

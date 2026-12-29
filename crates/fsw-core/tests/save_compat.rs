@@ -43,6 +43,34 @@ fn a_save_from_a_newer_build_is_refused_with_a_clear_message() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The training seasons every rollover writes are keyed by club id inside a
+/// flattened record, which serde cannot read back without help: every save made
+/// after the first season end refused to load.
+#[test]
+fn a_save_with_homegrown_training_seasons_loads_again() {
+    let dir = std::env::temp_dir().join(format!("fsw-homegrown-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rolled.fsw");
+    let mut world = generate(&Pack::england(), 7);
+    let club = world.clubs[0].id;
+    let career = career::new_career(&mut world, club, Seat::club(true, true)).unwrap();
+    for p in world.players.iter_mut().filter(|p| p.club_id.is_some()) {
+        p.record.club_training_seasons.insert(p.club_id.unwrap(), 2);
+        p.record.nation_training_seasons.insert("ENG".into(), 2);
+    }
+    let trained = |w: &fsw_core::model::World| -> Vec<_> {
+        w.players.iter().map(|p| (p.id, p.record.club_training_seasons.clone(), p.record.nation_training_seasons.clone())).collect()
+    };
+    let before = trained(&world);
+    db::save_career(&path, &world, &career).unwrap();
+    db::forget(&path);
+    let (loaded, back) = db::load_career(&path).expect("the save loads");
+    assert!(back.is_some());
+    assert_eq!(trained(&loaded), before);
+    db::load_world(&path).expect("the world loads on its own");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn saves_from_earlier_builds_still_load() {
     let Ok(entries) = std::fs::read_dir(fixtures()) else { return };

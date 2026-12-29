@@ -1918,6 +1918,7 @@ pub fn add_mentoring(world: &World, career: &mut Career, mentor_id: Id, mentee_i
     career.talk.shift_mood(mentor_id, 2);
     for &mid in &mentees {
         career.talk.shift_mood(mid, 2);
+        crate::talk::life::resolve_arc(world, career, mid, crate::talk::life::ArcIntervention::Mentor);
     }
     let msg = format!("{} is now mentoring {} squadmate(s).", mentor.person.full_name(), mentees.len());
     log(career, msg.clone(), 1, Some(mentor_id));

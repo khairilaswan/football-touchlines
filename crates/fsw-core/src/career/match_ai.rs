@@ -430,7 +430,7 @@ pub fn talk_prompt_with_options(
          If the manager gives a real tactical or dark-arts order (man-mark someone, provoke a booked opponent, rough up a star, waste time, draw fouls, switch wings, etc.), emit it in \"orders\" so the match engine executes it. \
          If the manager orders a reckless foul to injure an opponent, emit \"reckless\" in \"orders\" AND have professional players react with shock or refusal in character. \
          Saying the same thing again works less. Most lines change a little; big swings are for big moments. \
-         Talk like real footballers: natural, specific to this match and these names, emotional, never generic. Never repeat an earlier line. Never mention being an AI.\n\
+         Talk like real footballers: natural, specific to this match and these names, emotional, never generic. Any action must be a brief beat in [square brackets] only — never use *asterisks* or third-person narration. Never repeat an earlier line. Never mention being an AI.\n\
          Answer with JSON only: {{{lines}, \"tone\": \"encourage|praise|demand_more|fire_up|calm_down|focus|rage\" (how the manager came across), \"changes\": {{{changes}}}}}. Use 0 or leave keys out when nothing changed."
     ));
     (tt::finish_prompt_with_options(system, text, history, budget, history_turns), roster)
@@ -452,7 +452,8 @@ pub fn parse_talk_with_opps(
     let v = json_in(raw)?;
     let mut said = Vec::new();
     for l in v.get("lines").and_then(Value::as_array).into_iter().flatten() {
-        let text = l.get("text").and_then(Value::as_str).unwrap_or("").trim();
+        let raw_text = l.get("text").and_then(Value::as_str).unwrap_or("").trim();
+        let text = tt::strip_asterisk_actions(raw_text);
         if text.is_empty() {
             continue;
         }
@@ -647,8 +648,13 @@ pub fn guest_prompt(world: &World, career: &Career, session: &LiveSession, phase
     } else {
         "his words do not carry much weight in this room"
     };
+    let match_state = if phase == Phase::PreMatch {
+        format!("{us} are about to play {them} at {}.", session.stadium())
+    } else {
+        format!("against {them}; the score is {gf}-{ga}.")
+    };
     let mut system = format!(
-        "Scene: the {us} dressing room {}, against {them}; the score is {gf}-{ga}. {story}\nThe manager has asked {} to speak to the team. You are {}. {} {}\nHow much he counts in this room: {weight}.\nThe squad:\n{}",
+        "Scene: the {us} dressing room {}, {match_state} {story}\nThe manager has asked {} to speak to the team. You are {}. {} {}\nHow much he counts in this room: {weight}.\nThe squad:\n{}",
         match phase {
             Phase::PreMatch => "just before kick-off",
             Phase::HalfTime => "at half-time",
@@ -663,7 +669,7 @@ pub fn guest_prompt(world: &World, career: &Career, session: &LiveSession, phase
     let (team, pl) = (GUEST_TEAM(), GUEST_PLAYER());
     system.push_str(&format!(
         "Write his speech in his own voice (two to four short spoken sentences about this match and these team-mates), then one or two players answering. \
-         Decide how it lands with the room and with single players, from who he is and what he says. Any line may start with a short action in square brackets. No narration, no lists. Never mention being an AI.\n\
+         Decide how it lands with the room and with single players, from who he is and what he says. Any action must be a brief beat in [square brackets] only — never use *asterisks* or third-person narration. No lists. Never mention being an AI.\n\
          Answer with JSON only: {{\"lines\": [{{\"speaker\": \"{}\", \"text\": \"his speech\"}}, {{\"speaker\": \"Name\", \"text\": \"...\"}}], \"tone\": \"encourage|praise|demand_more|fire_up|calm_down|focus|rage\", \"changes\": {{\"team_mood\": -{team} to {team}, \"players\": {{\"Name\": -{pl} to {pl}}}}}}}.",
         g.name
     ));
@@ -801,7 +807,7 @@ pub fn sub_rule() -> String {
 /// words and the ask but lifts nothing.
 pub fn parse_sub(raw: &str) -> Option<(String, SubVerdict)> {
     let v = json_in(raw)?;
-    let reply = v.get("reply").and_then(Value::as_str)?.trim().to_string();
+    let reply = tt::strip_asterisk_actions(v.get("reply").and_then(Value::as_str)?.trim());
     if reply.is_empty() {
         return None;
     }
@@ -850,6 +856,15 @@ mod tests {
         assert_eq!(v.team_mood, 4.0);
         assert_eq!(v.fire, 3.0);
         assert_eq!(v.players, vec![(2, -2.0)]);
+    }
+
+    #[test]
+    fn talk_parser_strips_asterisk_stage_directions_but_keeps_brackets() {
+        let raw = r#"{"lines":[{"speaker":"Okafor","text":"*looks down at his boots, then meets the manager's gaze* I won't drift. I'll find the gap."},{"speaker":"Park","text":"[nods] Got it, boss."}],"tone":"focus","changes":{"focus":4}}"#;
+        let names = vec!["Sam Okafor".to_string(), "Lee Park".to_string()];
+        let (said, _) = parse_talk(raw, &names, &roster(), None).unwrap();
+        assert_eq!(said[0].text, "I won't drift. I'll find the gap.");
+        assert_eq!(said[1].text, "[nods] Got it, boss.");
     }
 
     #[test]

@@ -120,7 +120,7 @@ export function playerSurface(map: T.Texture, budget: Budget, keeper: boolean, r
   };
   return {
     material: mat,
-    animate(time: number, offset: number, effort: number, fatigue: number, gasp: number, joy: boolean, upset: boolean, contact: number) {
+    animate(time: number, offset: number, effort: number, fatigue: number, gasp: number, joy: boolean | number, upset: boolean | number, contact: number) {
       const blink = Math.abs(((time + offset) % 3.87) - 0.14),
         exhale = 0.5 + 0.5 * Math.sin(time * 4.5 + offset),
         wear = Math.min(1, time / 5300);
@@ -132,9 +132,9 @@ export function playerSurface(map: T.Texture, budget: Budget, keeper: boolean, r
       );
       face.set(
         1 - T.MathUtils.smoothstep(blink, 0.016, 0.09),
-        joy ? 0.85 : (0.08 + 0.34 * effort + 0.48 * gasp) * exhale,
-        joy ? 1 : upset ? -1 : 0,
-        upset ? 1 : gasp,
+        T.MathUtils.lerp((0.08 + 0.34 * effort + 0.48 * gasp) * exhale, 0.85, Number(joy)),
+        Number(joy) - Number(upset),
+        T.MathUtils.lerp(gasp, 1, Number(upset)),
       );
     },
   };

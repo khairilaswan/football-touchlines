@@ -1543,6 +1543,14 @@ fn contract_end(today: Date, years: u8) -> Date {
     Date::new(base + i32::from(years.max(1)) - 1, 6, 30)
 }
 
+/// When a renewal signed on `today` runs out. Years count the season under way,
+/// as in [`contract_end`], but the player is already signed for that one, so a
+/// renewal always covers at least the season after it. Without this a one-year
+/// renewal ended on the same day as the contract it replaced.
+fn renewal_end(today: Date, years: u8) -> Date {
+    contract_end(today, years.max(2))
+}
+
 /// Carries out an agreed deal: money, registration and news.
 fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
     let Some(d) = career.market.deals.iter().find(|d| d.id == deal_id).cloned() else { return };
@@ -2067,6 +2075,68 @@ pub fn enquire(world: &World, career: &Career, player_id: Id) -> Result<Enquiry,
     })
 }
 
+/// What staff who bid for the career's club know about a target.
+pub(crate) struct Target {
+    /// What his club will want: the asking price quoted to us, or his
+    /// release clause when that is cheaper.
+    pub price: i64,
+    pub clause: Option<i64>,
+    /// The most he is worth paying for ([`staff_ceiling`]).
+    pub ceiling: i64,
+}
+
+/// Sizes a target up before staff bid for him. An error says why the move
+/// cannot happen now, by the same checks the bid and the signing make.
+pub(crate) fn size_up(world: &World, career: &Career, player: &Player) -> Result<Target, String> {
+    let club = user_check(career)?;
+    let name = player.person.full_name();
+    if player.loan.is_some() {
+        return Err(format!("{name} is out on loan and cannot move until the loan ends."));
+    }
+    if busy(career, player.id) {
+        return Err(format!("{name} is already agreeing terms with another club."));
+    }
+    if career.market.bid_cooldown.get(&player.id).is_some_and(|d| *d > career.date) {
+        return Err(format!("{} will not discuss {name} with us for now.", club_name(world, player.club_id)));
+    }
+    super::extra::registration::permit_check(world, career, club, player)?;
+    player_interest(world, career, club, player)?;
+    let clause = binding_fee(world, career, player, club);
+    let asking = asking_price_for(world, career, player, club);
+    let price = clause.map_or(asking, |c| c.min(asking));
+    super::extra::fairplay::signing_check(career, price)?;
+    super::extra::clubhouse::signing_check(career, price)?;
+    let ceiling = staff_ceiling(world, career, player, None);
+    let offer = Offer::fee(price.min(ceiling));
+    let terms = demand(world, career, club, player, DealKind::Permanent);
+    let agent = agent_fee(offer.fee, terms.wage_weekly, DealKind::Permanent);
+    let extra = deal_extra_fee(world, DealKind::Permanent, player.id, player.club_id);
+    can_afford(world, career, club, DealKind::Permanent, &offer, Some(&terms), agent, extra)?;
+    Ok(Target { price, clause, ceiling })
+}
+
+/// The most staff will pay for a player: what an AI club's director in the
+/// same seat would, out of the money no other running talks may need.
+/// `deal` is the player's own deal, left out of that sum.
+pub(crate) fn staff_ceiling(world: &World, career: &Career, player: &Player, deal: Option<u32>) -> i64 {
+    let club = career.club_id;
+    let running: i64 = career
+        .market
+        .deals
+        .iter()
+        .filter(|d| d.to == club && Some(d.id) != deal && matches!(d.stage, Stage::ClubTalks | Stage::PersonalTerms))
+        .map(|d| committed_fee(d.kind, &d.offer))
+        .sum();
+    let left = (available_transfer_budget(world, career, club) - running).max(0);
+    // The same headroom for signing-on and agent fees as `buyer_limit_for`.
+    buyer_limit(world, career, club, player).min(left * 88 / 100)
+}
+
+/// The least a new offer must add to count as a real step up.
+pub(crate) fn raise_step(world: &World, career: &Career, player: &Player) -> i64 {
+    (asking_price(world, career, player) / 50).max(1)
+}
+
 /// Opens a deal: a bid for a player at another club, a loan request, or
 /// contract talks with a free agent.
 pub fn make_offer(world: &mut World, career: &mut Career, player_id: Id, loan: bool, offer: Offer) -> Result<u32, String> {
@@ -2202,8 +2272,8 @@ pub fn revise_offer(world: &mut World, career: &mut Career, deal_id: u32, offer:
     super::extra::clubhouse::signing_check(career, check_fee)?;
     can_afford(world, career, club, d.kind, &offer, None, 0, 0)?;
     // A new offer that is not a real step up wins no ground on the price.
-    let step = world.player(d.player_id).map(|p| asking_price(world, career, p) / 50).unwrap_or(0);
-    let raised = d.kind == DealKind::Loan || offer.fee >= d.offer.fee + step.max(1);
+    let step = world.player(d.player_id).map(|p| raise_step(world, career, p)).unwrap_or(1);
+    let raised = d.kind == DealKind::Loan || offer.fee >= d.offer.fee + step;
     let deal = deal_mut(career, deal_id)?;
     if d.rounds > 0 && !raised {
         deal.stalls = deal.stalls.saturating_add(1);
@@ -2689,7 +2759,7 @@ pub(crate) fn write_renewal(world: &mut World, career: &mut Career, club: Id, pl
     clauses.live_release_until = None;
     pl.contract = Some(Contract {
         wage_weekly: terms.wage_weekly,
-        expires: contract_end(today, terms.years),
+        expires: renewal_end(today, terms.years),
         squad_number: number,
         release_clause: terms.release_clause,
         terms: ContractTerms {

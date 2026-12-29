@@ -756,6 +756,9 @@ fn open_talks(world: &World, career: &mut Career, player: Id, conv: Option<u32>)
             career.talk.negotiations.remove(i);
         }
     }
+    if matches!(about, About::Renewal) {
+        super::life::resolve_arc(world, career, player, super::life::ArcIntervention::ContractTalk);
+    }
     Ok(id)
 }
 
@@ -1035,6 +1038,51 @@ pub fn assistant_renew(world: &mut World, career: &mut Career, player: Id, packa
                 Ok(format!("{name}'s side countered with {}, outside your limits. The talks are open for you in Contracts.", ask.summary()))
             }
         }
+        _ => Ok(out.message),
+    }
+}
+
+/// The opening package for a signing at the contract stage, wage and
+/// signing-on scaled by `factor`, and the wage the player's side asks (the
+/// most staff will pay).
+pub(crate) fn signing_ask(world: &World, career: &Career, deal: u32, factor: f64) -> Result<(Package, i64), String> {
+    let d = career.market.deals.iter().find(|d| d.id == deal).ok_or("unknown deal")?;
+    let p = world.player(d.player_id).ok_or("unknown player")?;
+    let mut pkg = Package::from_terms(d.demand.as_ref().ok_or("no demand on the deal")?);
+    shape_ask(world, career, p, About::Transfer { deal }, &mut pkg);
+    // Years count the season under way: a one-year deal signed in January
+    // ends in June, and the fee would buy half a season.
+    if career.date.month < 7 {
+        pkg.years = pkg.years.max(2);
+    }
+    let wage = pkg.wage_weekly;
+    pkg.wage_weekly = (((wage as f64 * factor) / 50.0).round() as i64 * 50).min(wage);
+    pkg.signing_bonus = (pkg.signing_bonus as f64 * factor.min(1.0)) as i64;
+    Ok((pkg, wage))
+}
+
+/// Staff agree a signing's contract through the same talks the manager
+/// would hold: they send `package`, and sign what comes back when its wage
+/// is within `max_wage`. If it is not, they offer what he first asked for.
+pub(crate) fn staff_sign(world: &mut World, career: &mut Career, player: Id, package: Package, max_wage: i64) -> Result<String, String> {
+    if career.talk.negotiations.iter().any(|n| n.player == player && n.live()) {
+        return Err("contract talks with him are already open".into());
+    }
+    let id = open_talks(world, career, player, None)?;
+    let mut first = career.talk.negotiations.iter().find(|n| n.id == id).map(|n| n.ask.clone()).ok_or("talks gone")?;
+    first.years = package.years;
+    let mut out = send_offer(world, career, id, package)?;
+    if out.status == Status::Countered {
+        let asks = career.talk.negotiations.iter().find(|n| n.id == id).map(|n| n.ask.wage_weekly).unwrap_or(i64::MAX);
+        if asks > max_wage {
+            if first.wage_weekly > max_wage {
+                return Err(format!("his side want {} a week", market::money(asks)));
+            }
+            out = send_offer(world, career, id, first)?;
+        }
+    }
+    match out.status {
+        Status::Agreed | Status::Countered => Ok(sign_talks(world, career, id)?.message),
         _ => Ok(out.message),
     }
 }

@@ -58,19 +58,28 @@ type SquadFilter = "all" | "pitch" | "bench" | "DEF" | "MID" | "ATT";
 
 const planOf = planOfLivePlayer;
 
-function bodyLanguage(p: LivePlayer): { text: string; tone: "good" | "warn" | "bad" | "neutral" } {
+function bodyLanguage(
+  p: LivePlayer,
+  team?: { mood?: number; fire?: number; focus?: number },
+): { text: string; tone: "good" | "warn" | "bad" | "neutral" } {
   const st = (p.states ?? []).map((s) => s.toLowerCase());
-  if (st.some((s) => s.includes("fired") || s.includes("inspired") || s.includes("zone"))) {
-    return { text: "Inspired", tone: "good" };
-  }
-  if (st.some((s) => s.includes("confidence") || s.includes("boost") || s.includes("determined") || s.includes("prove"))) {
-    return { text: "Motivated", tone: "good" };
-  }
-  if (st.some((s) => s.includes("rattled") || s.includes("angry") || s.includes("frustrated"))) {
+  const effMood = (team?.mood ?? 0) + (p.mood ?? 0);
+  const teamFire = team?.fire ?? 0;
+  const teamFocus = team?.focus ?? 0;
+  if (st.some((s) => s.includes("rattled") || s.includes("seeing_red") || s.includes("angry") || s.includes("frustrated"))) {
     return { text: "Rattled", tone: "bad" };
   }
-  if (st.some((s) => s.includes("nervous") || s.includes("anxious") || s.includes("burnout") || s.includes("distracted"))) {
+  if (st.some((s) => s.includes("deflated") || s.includes("contagious_fear") || s.includes("nerv") || s.includes("anxious") || s.includes("burnout") || s.includes("distracted")) || effMood <= -0.15) {
     return { text: "Anxious", tone: "warn" };
+  }
+  if (st.some((s) => s.includes("fired") || s.includes("inspired") || s.includes("zone") || s.includes("adrenaline")) || effMood >= 0.4 || (effMood >= 0.2 && teamFire >= 0.25)) {
+    return { text: "Inspired", tone: "good" };
+  }
+  if (teamFocus >= 0.18 && effMood >= -0.05) {
+    return { text: "Focused", tone: "good" };
+  }
+  if (st.some((s) => s.includes("confidence") || s.includes("boost") || s.includes("determined") || s.includes("prove") || s.includes("motivated")) || effMood >= 0.12 || teamFire >= 0.2) {
+    return { text: "Motivated", tone: "good" };
   }
   if (p.overdrafting || p.fitness < 0.48) {
     return { text: "Jaded", tone: "warn" };
@@ -1505,7 +1514,11 @@ export default function InMatchTacticsV4({
                     roleEntry: rEntry,
                     mentality: instr.mentality,
                   });
-                  const bl = bodyLanguage(lp);
+                  const bl = bodyLanguage(lp, {
+                    mood: snapshot.mood?.[side],
+                    fire: snapshot.fire?.[side],
+                    focus: snapshot.focus?.[side],
+                  });
                   const incomingId = queuedByOff.get(lp.id);
                   const isSelected = pickOff === lp.id;
                   const isDropHover = hoverOffId === lp.id;

@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as T from "three";
-import type { MatchEvent, MatchPlayer } from "../../../../types";
-import { sampleMatch, type Pitch } from "../matchFrame";
+import type { MatchEvent, MatchPlayer, Note } from "../../../../types";
+import { sampleMatch, stageMatch, type Pitch } from "../matchFrame";
+import { createOfficialsState } from "../pitchDraw";
+import { reactions } from "./reactions";
 import { skeleton } from "./athlete";
 import { celebrationFor, celebrationSeconds, FAVOURITES, party, type Celebration, type GoalContext } from "./celebrations";
 import { armbandColour, captains, coldWear } from "./coldWear";
@@ -175,6 +177,83 @@ test("an old club gets raised palms, and a side still behind hurries back", () =
   assert.ok([...quiet.acts.values()].every((a) => a.lift === 0));
   const conceded = [1, 2].map((frame) => early(1, 115, frame));
   assert.equal(match({}, conceded).at(5)!.style, "hurry");
+});
+
+test("a salute releases into a wave, applause closes, and each fist pump has a separate load", () => {
+  const m = match();
+  const arrival = Array.from({ length: 50 }, (_, i) => i / 10).find(age => m.at(age + 0.01)!.since >= 0)!;
+  const signature = (style: Celebration) => {
+    const p = Array.from({ length: 500 }, (_, i) => person(i + 1)).find(player => celebrationFor(player, context) === style)!;
+    const people = new Map([[100 + SCORER, p]]);
+    return (t: number) => m.at(arrival + t, { people })!.acts.get(SCORER)!;
+  };
+  const salute = signature("salute");
+  assert.ok(salute(0.84).arms.some(a => a.hold === "brow" && a.grip > 0.98));
+  assert.ok(salute(1.85).arms.some(a => !a.hold && a.out > 2));
+  const applause = signature("applause");
+  const beats = Array.from({ length: 90 }, (_, i) => applause(0.5 + i / 60).arms[0].beat);
+  assert.ok(Math.min(...beats) < 0.04 && Math.max(...beats) > 0.98);
+  const pump = signature("pumps");
+  assert.ok(pump(0.61).dip! > 0.05 && pump(1).dip! < 0.01 && pump(1.32).dip! > 0.04);
+  const rally = signature("rally");
+  assert.ok(rally(0.75).arms.every((arm, i) => arm.out > rally(1.28).arms[i].out + 1));
+  const leap = signature("leap");
+  assert.ok(leap(0.14).dip! > 0.08 && leap(0.52).lift > 0.36 && leap(0.93).dip! > 0.1);
+  assert.ok(Math.abs(leap(0.52).knee!) > 0.99);
+  assert.equal(Math.abs(leap(0.81).knee!), 0);
+  assert.equal(leap(0.81).lift, 0);
+  const badge = signature("badge");
+  for (let i = 0; i < 18; i++) assert.ok(badge(i / 60).arms.some(a => a.hold === "crest" && a.grip >= 0.99));
+});
+
+// A strike in frame 20 clears the goal line in frame 29.
+function responseAt(age: number, kinds: Note["kind"][], events: MatchEvent[] = [], carrier = -1) {
+  const pitch = { frame_len: 47, fps: 10, pitch_length: 105, pitch_width: 68, slot_players: Array.from({ length: 22 }, (_, i) => 100 + i) };
+  const notes = kinds.map(kind => ({ minute: 3, stoppage: 0, team: 0, frame: GOAL, kind }));
+  const rows = Array.from({ length: 100 }, (_, n) =>
+    [n < 29 ? 970 : 1060, 340, 0, ...pitch.slot_players.flatMap((_, i) => [1040 - Math.abs(i - 11) * 30, 300])],
+  ).flat();
+  const periods = [{ frame: 0, start_minute: 0, length_minutes: 45 }, { frame: 60, start_minute: 45, length_minutes: 45 }];
+  const f = sampleMatch(pitch, rows, periods, events, GOAL + age * 10)!;
+  const cast = stageMatch(f, events, notes, createOfficialsState(105, 68));
+  const people = new Map([[112, person(112, { leadership: 90 })]]);
+  const acts = reactions({ ...f, carrierIdx: carrier }, cast, events, people);
+  return { acts, f, cast };
+}
+
+test("appeals follow the correct official, release on the ball and replay identically", () => {
+  const offside = { type: "offside", player: 109, chance: true } as const;
+  const foul = { type: "foul", offender: 109, victim: 112 } as const;
+  const { acts, f, cast } = responseAt(1, [offside]);
+  const p = f.coords[9]!;
+  assert.equal(acts.get(9)!.look, Math.atan2(cast.officials.ar1X - p.xm, -1.55 - p.ym));
+  const ref = responseAt(1, [foul]);
+  assert.equal(ref.acts.get(9)!.look, Math.atan2(ref.cast.officials.refX - p.xm, ref.cast.officials.refY - p.ym));
+  assert.equal(ref.acts.has(12), false);
+  assert.equal(responseAt(-0.1, [foul]).acts.size, 0);
+  assert.equal(responseAt(1, [offside], [], 9).acts.size, 0);
+  assert.equal(responseAt(3.7, [offside]).acts.size, 0);
+  assert.deepEqual(responseAt(1, [offside]).acts, acts);
+  const red = { ...early(0, 109, GOAL), kind: { type: "red", player: 109 } } as const;
+  assert.ok(responseAt(1, [foul], [red]).acts.get(9)!.arms.every(a => a.hold === "crown"));
+  assert.ok(responseAt(1, [{ type: "penalty_waved", victim: 109 }]).acts.get(9)!.arms.every(a => a.weight > 0.95));
+});
+
+test("a miss waits for the outcome, goals clear earlier appeals and a new half clears reactions", () => {
+  const miss = { ...early(0, 109, GOAL), kind: { type: "shot", player: 109, on_target: false, xg: 0.5 } } as const;
+  assert.equal(responseAt(0.8, [], [miss]).acts.size, 0);
+  assert.ok(responseAt(1.9, [], [miss]).acts.get(9)!.arms.every(a => a.hold === "crown" && a.grip > 0.97));
+  const saved = { ...miss, kind: { ...miss.kind, on_target: true } };
+  const save = { ...early(1, 111, 29), kind: { type: "save", keeper: 111 } } as const;
+  assert.equal(responseAt(1.9, [], [saved]).acts.size, 0);
+  assert.ok(responseAt(1.9, [], [saved, save]).acts.get(9)!.nod < 0);
+  const goal = early(0, 109, 29);
+  const { acts } = responseAt(2.7, [{ type: "woodwork", player: 109, bar: true }], [miss, goal]);
+  assert.equal(acts.has(9), false);
+  assert.ok(acts.get(11)!.arms.every(a => a.hold === "hip"));
+  assert.ok(acts.get(12)!.arms.every(a => a.hold === "clap"));
+  assert.ok(acts.get(13)!.nod > 0.2);
+  assert.equal(responseAt(4.1, [], [goal]).acts.size, 0);
 });
 
 test("kneeling puts both knees and shins on the grass whatever the build", () => {

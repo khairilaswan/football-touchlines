@@ -909,6 +909,34 @@ fn format_rules_classic(intents: &str) -> String {
     )
 }
 
+/// One-line context for a player's surfaced (`stage >= 2`) personal arc.
+fn personal_arc_line(career: &Career, who: Who) -> Option<String> {
+    let Who::Player(i) = who else { return None };
+    let arc = super::life::active_arc(career, i).filter(|a| a.stage >= 2)?;
+    Some(match arc.kind {
+        super::life::ArcKind::Homesick => format!(
+            "Personal situation (stage {}/3): You have been struggling with homesickness away from home ({}). A supportive word, time off, a mentor, or language classes would mean a lot.",
+            arc.stage,
+            cut(&arc.note, 110)
+        ),
+        super::life::ArcKind::PartySpiral => format!(
+            "Personal situation (stage {}/3): Word has got round about your late nights out ({}). You know the manager may pull you up on it.",
+            arc.stage,
+            cut(&arc.note, 110)
+        ),
+        super::life::ArcKind::ExtraGrind => format!(
+            "Personal situation (stage {}/3): You have been putting in extra private training off your own bat ({}) and would appreciate the manager noticing.",
+            arc.stage,
+            cut(&arc.note, 110)
+        ),
+        super::life::ArcKind::AgentPush => format!(
+            "Personal situation (stage {}/3): Your camp has been sounding out other clubs about your role and future ({}).",
+            arc.stage,
+            cut(&arc.note, 110)
+        ),
+    })
+}
+
 pub(crate) fn situation_focused(world: &World, career: &Career, who: Who, focus: super::role_brief::BriefFocus, has_request: bool) -> String {
     let mut out = Vec::new();
     let user_label = super::user_title(world, career);
@@ -1017,6 +1045,9 @@ pub(crate) fn situation_focused(world: &World, career: &Career, who: Who, focus:
                     crate::career::training::Freshness::Tiring => out.push("All the games are starting to catch up with you.".into()),
                     _ => {}
                 }
+            }
+            if let Some(line) = personal_arc_line(career, who) {
+                out.push(line);
             }
         }
         }
@@ -1382,6 +1413,9 @@ pub fn build_with_options(
             dynamic_state.push('\n');
             dynamic_state.push_str(&sit);
         }
+    } else if let Some(arc_line) = personal_arc_line(career, who) {
+        dynamic_state.push('\n');
+        dynamic_state.push_str(&arc_line);
     }
 
     let mut summary = summary(career, who);

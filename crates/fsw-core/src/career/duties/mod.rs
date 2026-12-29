@@ -238,7 +238,7 @@ impl Duty {
             Duty::Promises => {
                 "Keeps a list of every promise you have made, reminds you a week before each falls due, and can pick promised players so playing-time promises are kept."
             }
-            Duty::TransferBids => "In the transfer windows, bids for players on your shortlist up to the spending limit. You still agree the final deal and the player's terms.",
+            Duty::TransferBids => "In the transfer windows, bids for players on your shortlist who have a place in the squad, up to the spending limit. Haggles with their clubs, agrees their contracts, and walks away when the price is too high.",
             Duty::SquadPlan => {
                 "Keeps a depth chart for this season and the next two: who is ageing, whose contract ends, and where the squad will be short. Warns you of gaps each month."
             }
@@ -569,6 +569,11 @@ pub enum Action {
         player_id: Id,
         fee: i64,
     },
+    /// The next step in talks staff opened with a bid.
+    Talks {
+        deal_id: u32,
+        step: squad::Step,
+    },
     List {
         player_id: Id,
     },
@@ -644,6 +649,10 @@ pub struct Duties {
     /// by duty and subject).
     #[serde(default)]
     pub done: std::collections::BTreeSet<String>,
+    /// Deals staff opened and see through, with the point in the talks they
+    /// last answered at.
+    #[serde(default)]
+    pub talks: BTreeMap<u32, String>,
     /// Buy-back clauses on players the club sold.
     #[serde(default)]
     pub buy_backs: Vec<squad::BuyBack>,
@@ -1408,6 +1417,7 @@ fn run(world: &mut World, career: &mut Career, action: &Action) -> Result<String
         Action::Grievance { player_id } => care::grievance(world, career, *player_id),
         Action::Bonding { cost, idea } => care::bonding(world, career, *cost, idea),
         Action::Bid { player_id, fee } => squad::bid(world, career, *player_id, *fee),
+        Action::Talks { deal_id, step } => squad::answer(world, career, *deal_id, step),
         Action::List { player_id } => squad::list(world, career, *player_id),
         Action::Recall { player_id } => super::extra::loans::recall(world, career, *player_id),
         Action::Need { position, max_age, max_fee } => super::extra::deals::add_need(career, *position, *max_age, *max_fee),
@@ -1529,7 +1539,10 @@ pub(crate) fn act_job(world: &mut World, career: &mut Career, job: Job) {
                 (Some((a, w, c)), true) => (a.clone(), *c, Some(w.clone())),
                 _ => (job.action.clone(), job.cost, None),
             };
-            let text = match run(world, career, &action) {
+            let done = run(world, career, &action);
+            // A mistake that never happened (the bid was refused outright) is none.
+            let what = what.filter(|_| done.is_ok());
+            let text = match done {
                 Ok(t) => format!("{}. {t}", job.title),
                 Err(e) => format!("Tried to {}: {e}", lower_first(&job.title)),
             };
@@ -1603,6 +1616,7 @@ pub(crate) fn daily(world: &mut World, career: &mut Career) {
                             || drop.is_some_and(|d| !world.player(d).is_some_and(|p| p.club_id == Some(career.club_id)))
                             || super::extra::registration::eligible(career, *register)
                     }
+                    Action::Talks { deal_id, step } => !career.market.deals.iter().any(|d| d.id == *deal_id && step.fits(d)),
                     Action::Bid { player_id, .. } => world.player(*player_id).is_some_and(|p| p.club_id == Some(career.club_id)),
                     _ => false,
                 }

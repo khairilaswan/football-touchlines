@@ -156,7 +156,7 @@ pub struct PlayerRecord {
     pub trained_in: Option<String>,
     /// Seasons completed at each club between ages 15 and 21 (dynamic 3-year
     /// club-trained homegrown accrual).
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "id_keys")]
     pub club_training_seasons: std::collections::BTreeMap<Id, u8>,
     /// Seasons completed at clubs in each nation between ages 15 and 21
     /// (dynamic 3-year nation-trained homegrown accrual).
@@ -647,4 +647,12 @@ impl Default for Provenance {
 pub struct NamePool {
     pub first: Vec<String>,
     pub last: Vec<String>,
+}
+
+/// Reads a map keyed by id inside a flattened record. Serde hands flattened
+/// fields over with their keys still as text, which a plain id map refuses
+/// ("invalid type: string, expected u32"), so the keys are parsed here.
+fn id_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::BTreeMap<Id, u8>, D::Error> {
+    let raw = <std::collections::BTreeMap<String, u8> as Deserialize>::deserialize(d)?;
+    raw.into_iter().map(|(k, v)| k.parse().map(|k| (k, v)).map_err(serde::de::Error::custom)).collect()
 }
