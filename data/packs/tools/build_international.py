@@ -1,9 +1,10 @@
 """National teams for international football (U6 Phase A).
 
 Writes data/international/nations.json: every national team in the world
-(the 47 nations whose players already live in the packs, plus 72 "shadow
-nations" that have a national team and a player pool but no league), and
-the name cultures the shadow nations' players are drawn from.
+(the 47 nations whose players already live in the packs, 72 "shadow
+nations" that have a national team and a player pool but no league, and 51
+"light" nations that have a national team only), and the name cultures
+their players are drawn from.
 
 Run: python3 -B data/packs/tools/build_international.py
 """
@@ -35,6 +36,36 @@ def c(first, last, skin, hair, first_from=None, first_mix=None):
 
 
 CULTURES = {
+    "south_asian": c("Aditya Akash Amrinder Anirudh Anwar Apuia Ashique Bipin Brandon Gurpreet Irfan Jeakson Lallianzuala Liston Mandar Manvir Naorem Nikhil Pritam Rahul Sahal Sandesh Subhasish Suresh Udanta Vikram",
+                     "Ali Bheke Bose Chhangte Colaco Das Desai Fernandes Gill Jhingan Kotal Kumar Mahesh Mishra Nair Pandita Pillai Rai Rajan Rao Samad Sandhu Sharma Singh Thapa Wangjam Yadav",
+                     [0, 0, 15, 40, 35, 10], BLACK_HAIR),
+    "cantonese": c("Chun Ho Hin Jun Ka Kin Lok Man Ming Philip Shing Siu Tak Tsz Wai Wang Wing Yat Yiu Yu",
+                   "Au Chan Cheng Cheung Chow Fung Ho Huang Ip Lam Lau Law Lee Leung Li Lo Ng Poon Sun Tam Tan Tsang Wong Wu Yip Yu Yuen",
+                   EAST_ASIAN, BLACK_HAIR),
+    "west_african_en": c("Abdoulie Abdul Alhaji Alieu Ansu Assan Bubacarr Ebrima Emmanuel Foday Ibrahim James Kei Lamin Mohamed Momodou Musa Mustapha Omar Oscar Patrick Samuel Sheriff Sulayman Yankuba Yusupha",
+                         "Bah Bangura Barrow Bojang Camara Ceesay Colley Conteh Cooper Darboe Fofana Gomez Jallow Jammeh Janneh Johnson Kamara Kanu Kargbo Koroma Mansaray Minteh Njie Sanneh Sanyang Sesay Sillah Touray Turay",
+                         DARK, BLACK_HAIR),
+    "lusophone_african": c("Alfa Beto Bruno Bura Carlos Clesio Domingos Edmilson Elias Emilio Fali Geny Iban Jefferson Jesus Joao Jorge Jose Judilson Manuel Mario Marcelo Nanu Pablo Pepe Reinildo Sori Stanley Witi Zito",
+                           "Balde Bonde Bikoro Camara Cande Catamo Cassama Djalo Dabo Embalo Esono Fernandes Ganet Gomes Lopes Mabil Mandava Mane Mendes Mendy Miquissone Nlavo Nsue Obiang Owono Pinto Rodrigues Salvador Sanca Semedo",
+                           DARK, BLACK_HAIR),
+    "comorian": c("Abdallah Ahmed Ali Anfane Bendjaloud Benjaloud Chaker Faiz Fouad Ibrahim Iyad Kassim Mohamed Myziane Nakibou Rafidine Said Salim Yacine Youssouf Zaydou",
+                  "Abdou Ahamada Ali Aboubakari Bachirou Bakari Boina Boura Changama Hassan M'Changama M'Dahoma Maolida Mattoir Mogni Mohamed Oussoufa Said Selemani Soilihi Youssouf Zahary",
+                  DARK, BLACK_HAIR),
+    "malagasy": c("Andry Anicet Arnaud Carolus Clavin Dax Faneva Hakim Ibrahim Jean Jerome Johann Lalaina Loic Marco Melvin Njiva Pascal Rayan Romain Tendry Thomas Toky Warren",
+                  "Abel Amada Andriamahitsinoro Andriamatsinoro Andrianarimanana Bapasy Caddy Couturier Dabo Fontaine Ilaimaharitra Lapoussin Metanire Morel Mombris Nomenjanahary Paulin Raheriniaina Rakotoharimalala Randriamanampy Randrianantenaina Randrianasolo Ratsimbazafy Raveloson Razakanantenaina",
+                  [0, 0, 10, 35, 40, 15], BLACK_HAIR),
+    "great_lakes": c("Abedi Ange Bienvenue Bonfils Christian Claude Cyubahiro Dieudonne Djihad Eric Frank Gael Haruna Innocent Jean Jordan Kevin Lague Muhadjiri Olivier Patrick Saido Saidi Thierry Yannick",
+                     "Bigirimana Bimenyimana Bizimana Hakizimana Imanishimwe Kagere Kanakimana Mangwende Manzi Mugisha Mukunzi Mutsinzi Ndayishimiye Ndikumana Ngando Ngendakumana Niyomugabo Niyonkuru Niyonzima Nkundimana Nshimiyimana Nshuti Omborenga Rwatubyaye Tuyisenge",
+                     DARK, BLACK_HAIR),
+    "ethiopian": c("Abel Abubeker Aschalew Beneyam Biniyam Bereket Canaan Dawa Fasil Gatoch Getaneh Girma Mesfin Mesud Mignot Ramadan Shemeket Shimeles Surafel Suleman Tafesse Wegene Yared Yohannes",
+                   "Abebe Alemu Assefa Bekele Belay Bogale Desta Fikre Gebremariam Gebremichael Girma Gugsa Hamid Hotessa Kebede Lemma Markneh Mohammed Nasir Panom Solomon Tadesse Tamene Teklemariam Tesfaye Worku Yusuf",
+                   [0, 0, 5, 30, 45, 20], BLACK_HAIR),
+    "somali": c("Abdi Abdirahman Abdulkadir Abdullahi Ahmed Ali Anwar Ayub Faysal Guled Hamza Hassan Ibrahim Ismail Liban Mohamed Mohamud Mukhtar Omar Said Yasin Yusuf Zakaria",
+                "Abdi Abdullahi Abukar Aden Ahmed Ali Awale Dahir Duale Farah Gedi Hassan Hersi Hussein Ibrahim Isse Jama Mohamed Muse Nur Omar Osman Sheikh Warsame Yusuf",
+                [0, 0, 2, 25, 50, 23], BLACK_HAIR),
+    "eritrean": c("Abel Alexander Amanuel Biniam Daniel Dawit Ermias Filmon Henok Isaias Kidane Meron Merhawi Metkel Mohammed Natnael Robel Samuel Senai Simon Yonas Yosief",
+                  "Abraha Andom Araya Asfaha Berhane Fessehaye Gebremeskel Ghebreab Ghirmay Habte Habtemariam Haile Kahsay Kidane Medhanie Mehari Mesfin Okbay Solomon Tecle Tekle Tesfagabir Tesfay Weldu Yohannes",
+                  [0, 0, 5, 30, 45, 20], BLACK_HAIR),
     "albanian": c("Arber Ardit Armando Bekim Besart Blerim Dardan Elsid Endrit Ermir Fatos Flamur Gentian Ilir Klaus Kristjan Ledian Mergim Nedim Odise Rey Sokol Taulant Valon Xhuliano Ylber",
                   "Abazi Ademi Bajrami Basha Berisha Bytyqi Cana Dervishi Gashi Hasani Hoxha Hysaj Islami Kastrati Krasniqi Kryeziu Lila Mehmeti Muriqi Musliu Rama Rexhepi Sadiku Shala Shehu Toska Veliu Xhaka Zeqiri Kurti",
                   OLIVE, DARK_HAIR),
@@ -327,6 +358,65 @@ EXISTING = [
 ]
 
 # Top-up destinations for the existing nations without a league here.
+# Nations that only make up the fields of the continental tournaments and
+# their qualifying. Real players of theirs in a world are picked as for any
+# nation; the rest of the squad are stand-ins. No pool of theirs is put into
+# clubs, so they do not crowd out the players a world already has. They come
+# last in the file: a nation's place in it numbers its stand-ins in saves.
+LIGHT_NATIONS = [
+    ("MAS", "Malaysia", "Asia", 52, 42, 50, 58, 92, "Kuala Lumpur", "Bukit Jalil National Stadium", 87411, "Harimau Malaya", ["#FFCC00", "#010066"], {"southeast_asian": 100}, "Malay", []),
+    ("IND", "India", "Asia", 48, 38, 46, 46, 60, "New Delhi", "Salt Lake Stadium", 68000, "The Blue Tigers", ["#1F4E9E", "#FF9933"], {"south_asian": 100}, "Hindi", []),
+    ("SIN", "Singapore", "Asia", 47, 36, 46, 88, 78, "Singapore", "National Stadium", 55000, "The Lions", ["#EE2536", "#FFFFFF"], {"southeast_asian": 60, "south_asian": 40}, "English", []),
+    ("KGZ", "Kyrgyzstan", "Asia", 52, 36, 44, 30, 80, "Bishkek", "Dolen Omurzakov Stadium", 23000, "The White Falcons", ["#E8112D", "#FFEF00"], {"uzbek": 100}, "Kyrgyz", ["RUS", "GER"]),
+    ("PRK", "North Korea", "Asia", 54, 38, 48, 18, 88, "Pyongyang", "Rungrado 1st of May Stadium", 114000, "Chollima", ["#ED1C27", "#024FA2"], {"korean": 100}, "Korean", []),
+    ("PLE", "Palestine", "Asia", 55, 40, 44, 22, 90, "Ramallah", "Faisal Al-Husseini International Stadium", 12500, "The Fida'i", ["#149954", "#FFFFFF"], {"levantine": 100}, "Arabic", ["SWE", "BEL"]),
+    ("TJK", "Tajikistan", "Asia", 53, 36, 44, 20, 86, "Dushanbe", "Pamir Stadium", 20000, "The Persian Lions", ["#CC0000", "#006600"], {"uzbek": 100}, "Tajik", []),
+    ("TKM", "Turkmenistan", "Asia", 48, 32, 42, 44, 78, "Ashgabat", "Ashgabat Stadium", 20000, "The Akhal-Tekes", ["#00843D", "#FFFFFF"], {"uzbek": 100}, "Turkmen", []),
+    ("KUW", "Kuwait", "Asia", 51, 42, 46, 84, 88, "Kuwait City", "Jaber Al-Ahmad International Stadium", 60000, "Al-Azraq", ["#007A3D", "#FFFFFF"], {"gulf": 100}, "Arabic", []),
+    ("YEM", "Yemen", "Asia", 46, 30, 38, 12, 88, "Sanaa", "Althawra Sports City Stadium", 30000, "The Red Devils", ["#CE1126", "#FFFFFF"], {"gulf": 100}, "Arabic", []),
+    ("LBN", "Lebanon", "Asia", 51, 38, 42, 34, 74, "Beirut", "Camille Chamoun Sports City Stadium", 49500, "The Cedars", ["#EE161F", "#FFFFFF"], {"levantine": 100}, "Arabic", ["GER", "SWE"]),
+    ("PHI", "Philippines", "Asia", 48, 32, 40, 42, 44, "Manila", "Rizal Memorial Stadium", 12873, "The Azkals", ["#0038A8", "#CE1126"], {"southeast_asian": 80, "latin": 20}, "Filipino", []),
+    ("HKG", "Hong Kong", "Asia", 47, 36, 44, 86, 66, "Hong Kong", "Kai Tak Stadium", 50000, "The Strength", ["#DE2910", "#FFFFFF"], {"cantonese": 100}, "Cantonese", []),
+    ("GAM", "Gambia", "Africa", 62, 46, 46, 20, 92, "Banjul", "Independence Stadium", 20000, "The Scorpions", ["#CE1126", "#3A7728"], {"west_african_en": 100}, "English", ["ITA", "BEL"]),
+    ("GNB", "Guinea-Bissau", "Africa", 60, 44, 44, 16, 90, "Bissau", "Estadio 24 de Setembro", 20000, "The Wild Dogs", ["#CE1126", "#009E49"], {"lusophone_african": 100}, "Portuguese", ["POR", "FRA"]),
+    ("CGO", "Congo", "Africa", 58, 48, 44, 34, 90, "Brazzaville", "Stade Alphonse Massemba-Debat", 33037, "The Red Devils", ["#DC241F", "#009543"], {"central_african": 100}, "French", ["FRA", "BEL"]),
+    ("SLE", "Sierra Leone", "Africa", 57, 42, 42, 16, 90, "Freetown", "Siaka Stevens Stadium", 45000, "The Leone Stars", ["#1EB53A", "#0072C6"], {"west_african_en": 100}, "English", ["SWE", "ENG"]),
+    ("ZIM", "Zimbabwe", "Africa", 58, 44, 44, 24, 88, "Harare", "National Sports Stadium", 60000, "The Warriors", ["#FFD200", "#006400"], {"south_african": 100}, "English", ["ENG", "RSA"]),
+    ("TOG", "Togo", "Africa", 58, 46, 44, 22, 90, "Lome", "Stade de Kegue", 30000, "The Sparrowhawks", ["#FFCE00", "#006A4E"], {"west_african_fr": 100}, "French", ["FRA", "BEL"]),
+    ("KEN", "Kenya", "Africa", 56, 42, 46, 36, 84, "Nairobi", "Moi International Sports Centre", 60000, "The Harambee Stars", ["#BB0000", "#006600"], {"east_african": 100}, "English", ["SWE"]),
+    ("MTN", "Mauritania", "Africa", 58, 42, 44, 22, 88, "Nouakchott", "Stade Cheikha Ould Boidiya", 8200, "The Lions of Chinguetti", ["#00A95C", "#FFC400"], {"north_african": 100}, "Arabic", ["FRA"]),
+    ("LBR", "Liberia", "Africa", 52, 40, 40, 14, 90, "Monrovia", "Samuel Kanyon Doe Sports Complex", 22000, "The Lone Stars", ["#BF0A30", "#002868"], {"west_african_en": 100}, "English", ["USA"]),
+    ("COM", "Comoros", "Africa", 60, 40, 42, 20, 88, "Moroni", "Stade de Moroni", 10000, "The Coelacanths", ["#3D8E33", "#FFFFFF"], {"comorian": 100}, "French", ["FRA"]),
+    ("EQG", "Equatorial Guinea", "Africa", 60, 44, 42, 40, 90, "Malabo", "Nuevo Estadio de Malabo", 15250, "The National Thunder", ["#E32118", "#3E9A00"], {"lusophone_african": 100}, "Spanish", ["ESP"]),
+    ("MAD", "Madagascar", "Africa", 58, 40, 42, 14, 82, "Antananarivo", "Kianja Barea", 40880, "The Barea", ["#FC3D32", "#007E3A"], {"malagasy": 100}, "French", ["FRA"]),
+    ("RWA", "Rwanda", "Africa", 54, 38, 44, 24, 88, "Kigali", "Amahoro Stadium", 45000, "The Wasps", ["#00A1DE", "#FAD201"], {"great_lakes": 100}, "French", ["BEL", "SWE"]),
+    ("NAM", "Namibia", "Africa", 56, 40, 42, 40, 80, "Windhoek", "Independence Stadium", 25000, "The Brave Warriors", ["#003580", "#D21034"], {"south_african": 100}, "English", ["RSA"]),
+    ("NIG", "Niger", "Africa", 54, 38, 40, 14, 86, "Niamey", "Stade General Seyni Kountche", 35000, "The Mena", ["#E05206", "#0DB02B"], {"west_african_fr": 100}, "French", ["FRA"]),
+    ("MOZ", "Mozambique", "Africa", 59, 40, 42, 18, 88, "Maputo", "Estadio do Zimpeto", 42000, "The Mambas", ["#DE2010", "#007168"], {"lusophone_african": 100}, "Portuguese", ["POR"]),
+    ("TAN", "Tanzania", "Africa", 57, 42, 46, 28, 92, "Dodoma", "Benjamin Mkapa Stadium", 60000, "The Taifa Stars", ["#1EB53A", "#00A3DD"], {"east_african": 100}, "Swahili", []),
+    ("SDN", "Sudan", "Africa", 57, 40, 42, 14, 92, "Khartoum", "Al-Merrikh Stadium", 43000, "The Falcons of Jediane", ["#D21034", "#007229"], {"north_african": 100}, "Arabic", []),
+    ("LBY", "Libya", "Africa", 56, 42, 42, 46, 90, "Tripoli", "Tripoli International Stadium", 50000, "The Mediterranean Knights", ["#239E46", "#E70013"], {"north_african": 100}, "Arabic", []),
+    ("BOT", "Botswana", "Africa", 55, 38, 42, 44, 84, "Gaborone", "Obed Itani Chilume Stadium", 26000, "The Zebras", ["#6DA9D2", "#000000"], {"south_african": 100}, "English", ["RSA"]),
+    ("BDI", "Burundi", "Africa", 54, 36, 40, 10, 88, "Gitega", "Intwari Stadium", 10000, "The Swallows", ["#CE1126", "#1EB53A"], {"great_lakes": 100}, "French", ["BEL"]),
+    ("CTA", "Central African Republic", "Africa", 54, 36, 38, 10, 88, "Bangui", "Barthelemy Boganda Stadium", 20000, "The Wild Beasts", ["#003082", "#FFFFFF"], {"central_african": 100}, "French", ["FRA"]),
+    ("ETH", "Ethiopia", "Africa", 53, 38, 42, 20, 86, "Addis Ababa", "Addis Ababa Stadium", 35000, "The Walias", ["#078930", "#FCDD09"], {"ethiopian": 100}, "Amharic", []),
+    ("MWI", "Malawi", "Africa", 53, 36, 42, 12, 88, "Lilongwe", "Bingu National Stadium", 41100, "The Flames", ["#CE1126", "#000000"], {"south_african": 100}, "English", []),
+    ("LES", "Lesotho", "Africa", 49, 32, 38, 18, 84, "Maseru", "Setsoto Stadium", 20000, "The Crocodiles", ["#00209F", "#009543"], {"south_african": 100}, "English", []),
+    ("SOM", "Somalia", "Africa", 46, 30, 32, 10, 86, "Mogadishu", "Mogadishu Stadium", 35000, "The Ocean Stars", ["#4189DD", "#FFFFFF"], {"somali": 100}, "Somali", []),
+    ("ERI", "Eritrea", "Africa", 47, 30, 30, 10, 84, "Asmara", "Cicero Stadium", 10000, "The Red Sea Boys", ["#4189DD", "#EA0437"], {"eritrean": 100}, "Tigrinya", []),
+    ("SSD", "South Sudan", "Africa", 49, 30, 36, 10, 84, "Juba", "Juba National Stadium", 7000, "The Bright Stars", ["#078930", "#000000"], {"east_african": 100}, "English", ["AUS"]),
+    ("CUB", "Cuba", "North America", 48, 34, 42, 30, 60, "Havana", "Estadio Pedro Marrero", 28000, "The Lions of the Caribbean", ["#CF142B", "#002A8F"], {"latin": 100}, "Spanish", ["ESP"]),
+    ("GUY", "Guyana", "North America", 50, 34, 40, 48, 74, "Georgetown", "Synthetic Track and Field Facility", 3000, "The Golden Jaguars", ["#009E49", "#FCD116"], {"trinidadian": 100}, "English", ["ENG"]),
+    ("LCA", "Saint Lucia", "North America", 47, 28, 36, 40, 72, "Castries", "Daren Sammy Cricket Ground", 15000, "The Piton Boys", ["#66CCFF", "#FCD116"], {"trinidadian": 100}, "English", []),
+    ("VIN", "Saint Vincent and the Grenadines", "North America", 48, 28, 36, 32, 74, "Kingstown", "Arnos Vale Stadium", 18000, "Vincy Heat", ["#0072C6", "#FCD116"], {"trinidadian": 100}, "English", []),
+    ("SUR", "Suriname", "North America", 58, 42, 42, 36, 82, "Paramaribo", "Franklin Essed Stadion", 7000, "The Natio", ["#377E3F", "#FFFFFF"], {"curacao": 100}, "Dutch", ["NED", "BEL"]),
+    ("NCA", "Nicaragua", "North America", 52, 34, 40, 22, 62, "Managua", "Estadio Nacional de Futbol", 20000, "The Blue and White", ["#0067C6", "#FFFFFF"], {"central_american": 100}, "Spanish", ["CRC"]),
+    ("DOM", "Dominican Republic", "North America", 51, 32, 40, 46, 40, "Santo Domingo", "Estadio Olimpico Felix Sanchez", 27000, "The Tricolour", ["#002D62", "#CE1126"], {"latin": 100}, "Spanish", ["ESP"]),
+    ("GRN", "Grenada", "North America", 48, 28, 36, 40, 74, "St. George's", "Kirani James Athletic Stadium", 8000, "The Spice Boys", ["#CE1126", "#FCD116"], {"trinidadian": 100}, "English", ["ENG"]),
+    ("SKN", "Saint Kitts and Nevis", "North America", 47, 28, 36, 58, 72, "Basseterre", "Warner Park", 4000, "The Sugar Boyz", ["#009E49", "#CE1126"], {"trinidadian": 100}, "English", ["ENG"]),
+    ("PUR", "Puerto Rico", "North America", 48, 30, 38, 66, 40, "San Juan", "Juan Ramon Loubriel Stadium", 22000, "The Blue Hurricane", ["#EF0000", "#0050EF"], {"latin": 100}, "Spanish", ["USA"]),
+]
+
 EXISTING_LEAGUES = {
     "BRA": ["POR", "ESP", "ITA", "ENG", "FRA", "GER"], "ARG": ["ESP", "ITA", "POR", "ENG"], "URU": ["ESP", "ITA", "POR"],
     "COL": ["ESP", "POR", "ITA", "NED"], "MEX": ["ESP", "NED", "POR", "BEL"], "JAM": ["ENG", "SCO"], "NGA": ["ENG", "BEL", "FRA", "TUR"],
@@ -358,6 +448,16 @@ def main():
             "code": code, "name": name, "confed": confed, "shadow": False, "strength": strength,
             "colours": colours, "nickname": nickname,
             "cultures": EXISTING_CULTURES.get(code, {}), "leagues": EXISTING_LEAGUES.get(code, []),
+        })
+    for (code, name, confed, strength, rep, dev, eco, imp, capital, stadium, capacity, nickname, colours, culture, lang, leagues) in LIGHT_NATIONS:
+        for k in culture:
+            # North African names come from the game's own packs.
+            assert k in CULTURES or k == "north_african", k
+        nations.append({
+            "code": code, "name": name, "confed": confed, "shadow": True, "light": True, "strength": strength,
+            "reputation": rep, "development": dev, "economy": eco, "game_importance": imp,
+            "capital": capital, "stadium": stadium, "capacity": capacity, "nickname": nickname,
+            "colours": colours, "cultures": culture, "language": lang, "leagues": leagues,
         })
     codes = [n["code"] for n in nations]
     assert len(codes) == len(set(codes)), "duplicate nation"

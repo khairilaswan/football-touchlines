@@ -253,7 +253,7 @@ const PATH: [(&str, &str, u8, u8, u8, u8, usize); 3] = [
 /// start their path.
 pub fn continental_draws(world: &mut World, career: &mut Career, pack: &Pack) {
     let Some(i) = career.youth.comps.iter().position(|c| c.style == "uefa_youth_league" && c.stage == "waiting") else { return };
-    let Some(ucl) = career.season.euro.iter().find(|e| e.level == 1) else {
+    let Some(ucl) = career.season.euro.iter().find(|e| e.european() && e.level == 1) else {
         career.youth.comps[i].stage = "off".into();
         return;
     };

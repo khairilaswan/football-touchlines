@@ -745,7 +745,7 @@ pub(crate) fn recent_silverware_credit(world: &World, career: &Career) -> f32 {
             credit += 7.0;
         }
     }
-    for eu in &career.season.euro {
+    for eu in career.season.euro.iter().filter(|e| e.level > 0) {
         if eu.winner == Some(club) {
             credit += if eu.level <= 1 { 12.0 } else { 8.0 };
         }

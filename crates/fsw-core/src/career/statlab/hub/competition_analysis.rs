@@ -1422,6 +1422,7 @@ fn build_choices(world: &World, career: &Career) -> Vec<CompChoice> {
 
         if c.is_continental() || c.is_continental_super() {
             let subtitle = match c.level {
+                _ if crate::career::continents::format_of(&c.key).is_some() => format!("{} club competition", crate::career::continents::continent_word(&c.key)),
                 1 => "Continental Club · Tier 1".into(),
                 2 => "Continental Club · Tier 2".into(),
                 3 => "Continental Club · Tier 3".into(),

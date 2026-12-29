@@ -7597,9 +7597,9 @@ mod tests {
         let (_, world, mut career) = setup(Seat::club(false, true), 91);
         let opp = world.clubs.iter().find(|c| c.id != career.club_id).unwrap().id;
         let fid = 99123;
-        career.season.fixtures.push(super::Fixture {
+        career.season.fixtures.push(crate::career::Fixture {
             id: fid,
-            competition_id: career.competition_id,
+            competition_id: world.club(career.club_id).unwrap().competition_id,
             kind: FixtureKind::Friendly,
             round: 1,
             round_name: "Pre-season friendly".into(),

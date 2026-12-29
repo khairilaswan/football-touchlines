@@ -1372,8 +1372,8 @@ mod tests {
         let mut c = career::new_career(&mut w, cid, Seat::club(false, true)).unwrap();
         // Force a deterministic active training morning (09:30) at the training ground.
         let mut active_row = vec![crate::career::training::Session::Rest; crate::career::training::HOURLY_SLOTS];
-        active_row[0] = crate::career::training::Session::Attacking;
-        active_row[1] = crate::career::training::Session::Attacking;
+        active_row[0] = crate::career::training::Session::AttackingPlay;
+        active_row[1] = crate::career::training::Session::AttackingPlay;
         c.training.date_overrides.insert(c.date, active_row);
         if let Some(now) = c.agenda.now.as_mut() {
             now.minute = 9 * 60 + 30;

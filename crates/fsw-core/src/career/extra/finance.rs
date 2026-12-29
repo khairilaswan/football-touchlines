@@ -157,9 +157,9 @@ pub fn after_fixture(world: &mut World, career: &mut Career, f: &Fixture, o: &Ma
     }
     if f.kind == FixtureKind::Cup || f.kind == FixtureKind::Playoff {
         let comp = world.competition(f.competition_id);
-        let continental = comp.is_some_and(|c| c.is_continental());
-        let euro = career.season.euro.iter().find(|c| c.competition_id == f.competition_id).map(|c| c.level);
-        let super_cup = comp.is_some_and(|c| c.is_continental_super() && c.nation == crate::model::CONTINENTAL);
+        let continental = comp.is_some_and(|c| c.is_continental() || crate::career::continents::format_of(&c.key).is_some());
+        let euro = career.season.euro.iter().find(|c| c.competition_id == f.competition_id).map(|c| crate::career::euro::prize_of(world, c));
+        let super_cup = comp.is_some_and(|c| crate::career::euro::european_super(c) && c.nation == crate::model::CONTINENTAL);
         if super_cup {
             if let Some(w) = o.winner() {
                 let (win, lose) = crate::career::euro::SUPER_CUP_PRIZE;
@@ -172,10 +172,7 @@ pub fn after_fixture(world: &mut World, career: &mut Career, f: &Fixture, o: &Ma
             // qualifying pays a fixed sum for taking part.
             let (win, draw) = match euro {
                 Some(_) if crate::career::euro::Stage::of_round(f.round).qualifying() => (0, 0),
-                Some(level) => {
-                    let p = crate::career::euro::prize(level);
-                    (p.win, p.draw)
-                }
+                Some(p) => (p.win, p.draw),
                 None => (CONTINENTAL_WIN(), CONTINENTAL_WIN() / 3),
             };
             let pay = match o.home_goals.cmp(&o.away_goals) {
