@@ -287,6 +287,9 @@ pub struct Conversation {
     /// The other side ended it.
     #[serde(default)]
     pub ended_by_them: bool,
+    /// With a player under contract at another club, and nobody has mentioned a move.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub small_talk: bool,
     /// Everyone and everything mentioned so far.
     #[serde(default)]
     pub mentions: Vec<Mention>,
@@ -1258,6 +1261,59 @@ pub(crate) fn external_approach_legal(world: &World, career: &Career, player: Id
     bosman || bid_accepted
 }
 
+/// An approach to a player who is under contract elsewhere may reach their club. Says what happened when it did.
+pub(crate) fn tapping_up(world: &World, career: &mut Career, player: Id) -> Option<String> {
+    let p = world.player(player)?;
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("tapup-{}-{player}", career.date)));
+    let loyalty = f64::from(p.hidden.personality.loyalty) / 100.0;
+    if !rng.chance((0.12 + 0.25 * loyalty).clamp(0.10, 0.40)) {
+        return None;
+    }
+    let cname = p.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "his club".into());
+    let pname = p.person.full_name();
+    let shifted = career.talk.shift_fee_adj(player, 6);
+    if let Some(rep) = p.club_id.and_then(|cid| super::club_rep_for(world, cid)) {
+        relations::adjust(career, rep, Who::User, -5, -4, 0);
+    }
+    let fee_msg = if shifted > 0 { format!(" Their asking price has hardened (+{shifted}%).") } else { String::new() };
+    career.message(
+        "League disciplinary",
+        "Tapping-up warning",
+        format!("{cname} have complained after reports of an unauthorised approach to {pname}.{fee_msg} Be careful — repeat approaches risk a fine and soured transfer relations."),
+    );
+    Some(format!("Word leaked to {cname} about this informal approach.{fee_msg}"))
+}
+
+/// Whether the player's line is about the other person changing clubs. Only then is small talk an approach.
+fn hints_at_a_move(text: &str, approach: Option<Approach>) -> bool {
+    const WORDS: [&str; 22] = [
+        "join us",
+        "join me",
+        "join my",
+        "join our",
+        "joining us",
+        "joining my",
+        "sign for",
+        "sign you",
+        "signing you",
+        "play for me",
+        "play for us",
+        "play for my",
+        "come to us",
+        "come to my club",
+        "move to us",
+        "move to my club",
+        "bring you to",
+        "want you at",
+        "want you in my team",
+        "release clause",
+        "your contract",
+        "leave your club",
+    ];
+    let t = mentions::plain(text).to_lowercase();
+    matches!(approach, Some(Approach::PromiseMinutes)) || t.contains("transfer") || WORDS.iter().any(|w| t.contains(w))
+}
+
 fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, checks: bool) -> Result<u32, String> {
     if career.sacked {
         return Err("This career is over.".into());
@@ -1286,27 +1342,17 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
     }
     let user = career.club_id;
     let mut tapping_up_note: Option<String> = None;
+    // Two people from football may meet and talk. It is an approach when one of them brings up a move.
+    let meeting = checks && opening.method == Method::FaceToFace && !matches!(opening.subject, Subject::Contract | Subject::Transfer);
+    let mut small_talk = false;
     let with = match kind {
         Kind::Player { player } => {
             let p = world.player(player).ok_or("unknown player")?;
             if p.club_id != Some(user) && !external_approach_legal(world, career, player) {
                 // Informal off-the-record approach: carries a leak risk that hardens the selling club!
-                let mut rng = Rng::new(career.seed ^ hash_str(&format!("tapup-{}-{player}", career.date)));
-                let loyalty = f64::from(p.hidden.personality.loyalty) / 100.0;
-                if rng.chance((0.12 + 0.25 * loyalty).clamp(0.10, 0.40)) {
-                    let cname = p.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "his club".into());
-                    let pname = p.person.full_name();
-                    let shifted = career.talk.shift_fee_adj(player, 6);
-                    if let Some(rep) = p.club_id.and_then(|cid| super::club_rep_for(world, cid)) {
-                        relations::adjust(career, rep, Who::User, -5, -4, 0);
-                    }
-                    let fee_msg = if shifted > 0 { format!(" Their asking price has hardened (+{shifted}%).") } else { String::new() };
-                    career.message(
-                        "League disciplinary",
-                        "Tapping-up warning",
-                        format!("{cname} have complained after reports of an unauthorised approach to {pname}.{fee_msg} Be careful — repeat approaches risk a fine and soured transfer relations."),
-                    );
-                    tapping_up_note = Some(format!("Word leaked to {cname} about this informal approach.{fee_msg}"));
+                small_talk = meeting;
+                if !meeting {
+                    tapping_up_note = tapping_up(world, career, player);
                 }
             }
             Who::Player(player)
@@ -1422,6 +1468,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         patience_max: patience,
         refused: None,
         ended_by_them: false,
+        small_talk,
         mentions: vec![],
         log: vec![],
         request: None,
@@ -3543,6 +3590,16 @@ fn apply_led_inner(
         career.talk.conversations[i].confidential = true;
         career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: "Asked to keep this conversation confidential.".into() });
     }
+    let mut leaked = None;
+    if let (true, Kind::Player { player }) = (career.talk.conversations[i].small_talk, career.talk.conversations[i].kind) {
+        if hints_at_a_move(clean_text, approach) {
+            career.talk.conversations[i].small_talk = false;
+            leaked = tapping_up(world, career, player);
+            if let Some(text) = leaked.clone() {
+                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Warning, text });
+            }
+        }
+    }
     let led = led && ai.is_some();
     let mentioned = with_mentions(world, career, &career.talk.conversations[i], clean_text);
     career.talk.conversations[i].mentions = mentioned.mentions.clone();
@@ -3611,7 +3668,7 @@ fn apply_led_inner(
     );
     // The model's verdict, read and capped (AI-led chats only).
     let mut led_patience = 0;
-    let mut led_notes: Vec<String> = Vec::new();
+    let mut led_notes: Vec<String> = leaked.into_iter().collect();
     let mut explicit_imprint: Option<String> = None;
     let film_analysis = super::film::analyze_turn(world, career, &conv, clean_text, user_tone, screen_ctx.and_then(|c| c.film_moment.as_ref()));
     let (sanitized_reply, recovered_changes) = ai
@@ -5039,7 +5096,11 @@ fn apply_verdict(
     let happiness = take(Change::Happiness) as i32;
     let wage = take(Change::WageDemand) as i32;
     let asking_delta = take(Change::AskingPrice) as i32;
-    let interest_delta = take(Change::TransferInterest) as i32;
+    let interest_delta = match take(Change::TransferInterest) as i32 {
+        // Nobody has asked them to come.
+        up if up > 0 && conv.small_talk => 0,
+        delta => delta,
+    };
     let patience = take(Change::Patience) as i32;
     let who = conv.with;
     let pronoun = if matches!(who, Who::Player(_)) { "He" } else { "They" };
@@ -6279,6 +6340,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         patience_max: patience,
         refused: None,
         ended_by_them: false,
+        small_talk: false,
         mentions: vec![],
         log: vec![],
         request: None,
@@ -6390,6 +6452,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         patience_max: patience,
         refused: None,
         ended_by_them: false,
+        small_talk: false,
         mentions: vec![],
         log: vec![LogEntry { kind: LogKind::Info, text: format!("Mediation with {lead_name} and {other_name}: {topic}") }],
         request: None,
@@ -6854,6 +6917,7 @@ pub fn start_micro_encounter(world: &World, career: &mut Career, enc: &super::qu
         patience_max: 4,
         refused: None,
         ended_by_them: false,
+        small_talk: false,
         mentions: vec![],
         log: vec![LogEntry { kind: LogKind::Info, text: format!("{}: {}", enc.setting, enc.title) }],
         request: None,

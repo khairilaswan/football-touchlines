@@ -216,7 +216,7 @@ pub struct Memories {
     pub folded: i32,
 }
 
-fn parse_key(key: &str) -> Option<Who> {
+pub(crate) fn parse_key(key: &str) -> Option<Who> {
     let (kind, id) = key.split_once(':').unwrap_or((key, ""));
     let id: Id = id.parse().ok().unwrap_or_default();
     Some(match kind {

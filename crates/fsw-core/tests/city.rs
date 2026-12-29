@@ -1,12 +1,14 @@
 //! The city: one per place, errands that cost time and money, and what they change.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fsw_core::career::agenda::{self, Place};
-use fsw_core::career::city::{self, Errand, HomeKind, Model, Table, Venue};
+use fsw_core::career::city::{self, around, Errand, HomeKind, Model, Table, Venue};
 use fsw_core::career::news::{Category, NewsItem, Rumour, RumourStatus};
 use fsw_core::career::{self, wallet, Career, Seat};
 use fsw_core::model::{Id, SquadRole, World};
+use fsw_core::talk::chat::{self, Kind, Opening};
+use fsw_core::talk::comms::{Method, Subject};
 use fsw_core::talk::{relations, Who};
 use fsw_core::{generate, Pack};
 
@@ -51,9 +53,9 @@ fn clubs_of_one_place_share_one_city() {
             assert_eq!(city::of_club(&world, other.id).unwrap(), city::Town { region: other.region.clone(), ..town.clone() });
         }
     }
-    let v = city::view(&world, &c).unwrap();
+    let v = city::view(&world, &c, None).unwrap();
     assert_eq!(v.venues.len(), Venue::ALL.len());
-    assert_eq!(v.seed, city::view(&world, &c).unwrap().seed);
+    assert_eq!(v.seed, city::view(&world, &c, None).unwrap().seed);
     let names: BTreeSet<_> = v.venues.iter().map(|x| x.name).collect();
     assert_eq!(names.len(), Venue::ALL.len());
 }
@@ -61,7 +63,7 @@ fn clubs_of_one_place_share_one_city() {
 #[test]
 fn every_offer_that_is_not_blocked_works() {
     let (world, c) = start();
-    let v = city::view(&world, &c).unwrap();
+    let v = city::view(&world, &c, None).unwrap();
     let mut done = 0;
     for venue in &v.venues {
         assert!(venue.open, "{} is open at noon", venue.title);
@@ -90,7 +92,7 @@ fn an_errand_needs_the_place_the_hour_and_the_money() {
     tomorrow(&world, &mut c, 1);
     agenda::go(&world, &mut c, Place::Home).unwrap();
     assert!(city::run(&mut world, &mut c, buy).unwrap_err().contains("into town"));
-    assert!(!city::view(&world, &c).unwrap().here);
+    assert!(!city::view(&world, &c, None).unwrap().here);
 
     lunch(&world, &mut c);
     c.wallet = Some(wallet::Wallet::open(100, c.date, c.date));
@@ -202,7 +204,7 @@ fn only_a_bad_injury_is_visited_in_hospital() {
     let player = a_player(&world, &c);
     let visit = Errand::Bedside { player };
     let on_offer = |w: &World, c: &Career| {
-        let v = city::view(w, c).unwrap();
+        let v = city::view(w, c, None).unwrap();
         v.venues.iter().find(|v| v.venue == Venue::Hospital).unwrap().offers.iter().any(|o| o.choices.iter().any(|x| x.errand == visit))
     };
     for (days, bad) in [(0, false), (6, false), (60, true)] {
@@ -320,5 +322,250 @@ fn saves_from_before_the_city_still_open() {
     save.as_object_mut().unwrap().remove("city");
     let old: Career = serde_json::from_value(save).unwrap();
     assert_eq!(old.city, city::CityLife::default());
-    assert_eq!(city::view(&world, &old).unwrap().venues.iter().filter(|v| v.venue == Venue::Pub).count(), 1);
+    assert_eq!(city::view(&world, &old, None).unwrap().venues.iter().filter(|v| v.venue == Venue::Pub).count(), 1);
+}
+
+// ------------------------------------------------------------ people from other clubs
+
+/// A manager in the town with the most clubs, or in one that has a single club.
+fn start_in(crowded: bool) -> (World, Career) {
+    let mut world = generate(&Pack::england(), 7);
+    let mut towns: BTreeMap<String, Vec<Id>> = BTreeMap::new();
+    for c in world.clubs.iter().filter(|c| !c.is_reserve_team()) {
+        towns.entry(city::of_club(&world, c.id).unwrap().key).or_default().push(c.id);
+    }
+    let club = if crowded { towns.values().max_by_key(|c| c.len()) } else { towns.values().find(|c| c.len() == 1) }.unwrap()[0];
+    let mut c = career::new_career(&mut world, club, Seat::club(false, true)).unwrap();
+    c.wallet = Some(wallet::Wallet::open(5_000_000, c.date, c.date));
+    lunch(&world, &mut c);
+    (world, c)
+}
+
+fn club_of(world: &World, c: &Career, who: Who) -> Id {
+    fsw_core::talk::club_of(world, c, who).unwrap()
+}
+
+/// Moves to the next day and hour at which `wanted` is out in town.
+fn wait_for(world: &World, c: &mut Career, wanted: impl Fn(&around::Out) -> bool) -> around::Out {
+    let town = city::town_now(world, c).unwrap();
+    for _ in 0..200 {
+        tomorrow(world, c, 1);
+        if let Some(o) = around::on(world, c, &town, c.date).into_iter().find(&wanted) {
+            c.agenda.now.as_mut().unwrap().minute = o.from + 5;
+            return o;
+        }
+    }
+    panic!("nobody like that came in 200 days");
+}
+
+#[test]
+fn people_of_the_other_clubs_go_out_but_not_before_a_match() {
+    let (world, mut c) = start_in(true);
+    let town = city::town_now(&world, &c).unwrap();
+    let (mut evenings, mut quiet) = (0, 0);
+    for _ in 0..56 {
+        tomorrow(&world, &mut c, 1);
+        let today = around::on(&world, &c, &town, c.date);
+        assert_eq!(today, around::on(&world, &c, &town, c.date), "the same all day");
+        for o in &today {
+            let (opens, closes) = o.venue.hours();
+            assert!(o.from >= opens && o.until <= closes, "{o:?} is there after hours");
+            assert_ne!(o.club, c.club_id);
+            assert!(!around::playing(&c, c.date, c.date).contains(&o.club), "{o:?} has a match");
+            let early_night = around::playing(&c, c.date.add_days(1), c.date.add_days(1)).contains(&o.club);
+            assert!(o.from < 18 * 60 || !early_night || matches!(o.who, Who::Owner(_)), "{o:?} plays tomorrow");
+        }
+        let night = around::at(&world, &c, &town, 20 * 60).len();
+        evenings += night;
+        quiet += usize::from(night == 0);
+    }
+    assert!((56 * 2..56 * 9).contains(&evenings), "{evenings} people in 56 evenings");
+    assert!(quiet < 12, "{quiet} empty evenings");
+}
+
+#[test]
+fn a_habit_that_somebody_tells_is_true() {
+    let (mut world, mut c) = start_in(true);
+    let out = wait_for(&world, &mut c, |o| o.habit.is_some());
+    let (day, venue) = out.habit.unwrap();
+    relations::adjust(&mut c, out.who, Who::User, 12, 0, 0);
+    let hello = Errand::Hello { venue: out.venue, who: out.who };
+    let before = relations::get(&world, &c, out.who, Who::User).trust;
+    let said = city::run(&mut world, &mut c, hello).unwrap();
+    assert!(said.contains("You will find me at"), "{said}");
+    assert!(relations::get(&world, &c, out.who, Who::User).trust > before);
+    assert!(city::run(&mut world, &mut c, hello).is_err(), "once a day");
+
+    let town = city::town_now(&world, &c).unwrap();
+    let seen = (0..8 * 7)
+        .filter(|d| {
+            let date = c.date.add_days(*d);
+            date.weekday() == day && around::on(&world, &c, &town, date).iter().any(|o| o.who == out.who && o.venue == venue && o.from >= 18 * 60)
+        })
+        .count();
+    assert!(seen >= 3, "seen {seen} times in eight weeks");
+}
+
+#[test]
+fn a_town_with_one_club_has_guests_when_their_clubs_do_not_play() {
+    let (world, mut c) = start_in(false);
+    let town = city::town_now(&world, &c).unwrap();
+    let mut days = 0;
+    for _ in 0..120 {
+        tomorrow(&world, &mut c, 1);
+        let today = around::on(&world, &c, &town, c.date);
+        for o in &today {
+            assert_ne!(city::of_club(&world, o.club).unwrap().key, town.key);
+            assert!(!around::playing(&c, c.date.add_days(-2), c.date.add_days(2)).contains(&o.club), "{o:?} should be at work");
+        }
+        days += usize::from(!today.is_empty());
+    }
+    assert!(days >= 5, "guests on {days} of 120 days");
+}
+
+#[test]
+fn a_stranger_keeps_quiet_and_a_friend_comes_when_asked() {
+    let (mut world, mut c) = start_in(true);
+    let out = wait_for(&world, &mut c, |o| matches!(o.who, Who::Staff(_)) && o.habit.is_some());
+    let (who, club) = (out.who, out.club);
+    c.agenda.now.as_mut().unwrap().minute = 12 * 60;
+    let name = fsw_core::talk::name(&world, &c, who);
+    let coffee = Errand::Meal { table: Table::Coffee, who };
+    if around::at(&world, &c, &city::town_now(&world, &c).unwrap(), 12 * 60).iter().all(|o| o.who != who) {
+        assert!(city::run(&mut world, &mut c, coffee).unwrap_err().contains("not in town"));
+    }
+    relations::adjust(&mut c, who, Who::User, 25, 0, 0);
+    relations::adjust(&mut c, who, Who::User, 15, 0, 0);
+    assert_eq!(city::friends(&world, &c), vec![(who, club)]);
+    let v = city::view(&world, &c, None).unwrap();
+    assert_eq!(v.friends, vec![name.clone()]);
+    let day = (0..10).find(|_| {
+        tomorrow(&world, &mut c, 1);
+        !around::playing(&c, c.date, c.date).contains(&club) && !agenda::people_at(&world, &c, Place::Town).contains(&who)
+    });
+    assert!(day.is_some());
+    let said = city::run(&mut world, &mut c, coffee).unwrap();
+    assert!(said.starts_with(&format!("{name} comes into town")) && said.contains("This stays between us"), "{said}");
+    assert!(agenda::people_at(&world, &c, Place::Town).contains(&who), "still there");
+    assert!(agenda::face_to_face(&world, &c, who));
+}
+
+#[test]
+fn a_trip_opens_another_town() {
+    let (mut world, mut c) = start_in(false);
+    let mine = city::town_now(&world, &c).unwrap();
+    let rows = city::towns(&world, &c).unwrap();
+    assert!(rows[0].home && rows[0].here && rows[0].club == c.club_id);
+    assert!(rows.windows(2).skip(1).all(|r| r[0].minutes <= r[1].minutes));
+    let clubs: usize = rows.iter().map(|r| r.clubs.len()).sum();
+    assert_eq!(clubs, world.clubs.iter().filter(|x| !x.is_reserve_team()).count(), "every club is in one town");
+
+    let there = rows.iter().find(|r| r.minutes > 60 && r.clubs.len() > 1).unwrap();
+    let seen = city::view(&world, &c, Some(there.club)).unwrap();
+    assert!(!seen.here && !seen.home && seen.away.is_some() && seen.minutes == there.minutes);
+    assert!(seen.venues.iter().all(|v| v.people.is_empty()), "nobody can see that far");
+
+    c.agenda.now.as_mut().unwrap().minute = 9 * 60;
+    agenda::visit_town(&world, &mut c, there.club).unwrap();
+    assert_eq!((agenda::place(&c), agenda::minute(&c)), (Place::Town, 9 * 60 + there.minutes));
+    c.agenda.now.as_mut().unwrap().minute = 13 * 60;
+    let v = city::view(&world, &c, None).unwrap();
+    assert!(v.here && !v.home && v.away.is_none() && v.name == there.name);
+    let place = agenda::view(&world, &mut c);
+    assert!(place.places.iter().any(|p| p.place == Place::Town && p.here_town));
+    let player = a_player(&world, &c);
+    assert!(!agenda::people_at(&world, &c, Place::Town).contains(&Who::Player(player)));
+    assert!(fsw_core::talk::whereabouts::summon(&world, &mut c, Who::Player(player), Place::Town).is_err());
+    assert!(agenda::summon_candidates(&world, &c).is_empty());
+
+    // What only makes sense at home is not on offer, and what is on offer works.
+    for errand in [Errand::Round, Errand::ChildrensWard, Errand::Buy { home: HomeKind::Villa }] {
+        assert!(city::run(&mut world, &mut c, errand).unwrap_err().contains("do not live in"));
+    }
+    for offer in v.venues.iter().flat_map(|v| &v.offers).filter(|o| o.blocked.is_none()) {
+        city::run(&mut world.clone(), &mut c.clone(), offer.choices[0].errand).unwrap_or_else(|e| panic!("{}: {e}", offer.title));
+    }
+    let said = city::run(&mut world, &mut c, Errand::Listen).unwrap();
+    assert!(said.contains(&there.clubs[0]), "{said}");
+
+    c.agenda.now.as_mut().unwrap().minute = 13 * 60;
+    let club = c.club_id;
+    agenda::visit_town(&world, &mut c, club).unwrap();
+    assert!(agenda::away(&c).is_none() && agenda::place(&c) == Place::Town);
+    assert_eq!(city::town_now(&world, &c).unwrap(), mine);
+    c.agenda.now.as_mut().unwrap().minute = 22 * 60;
+    assert!(agenda::visit_town(&world, &mut c, there.club).is_err(), "too late to set off");
+}
+
+#[test]
+fn small_talk_is_safe_and_a_hint_is_a_gamble() {
+    let (mut world, mut c) = start_in(true);
+    let (mut leaks, mut quiet) = (0, 0);
+    for _ in 0..25 {
+        let out = wait_for(&world, &mut c, |o| matches!(o.who, Who::Player(_)));
+        let Who::Player(player) = out.who else { unreachable!() };
+        let bound = c.date.add_days(700);
+        world.players.iter_mut().find(|p| p.id == player).unwrap().contract.as_mut().unwrap().expires = bound;
+        relations::adjust(&mut c, out.who, Who::User, 15, 0, 0); // a rival might not sit down with you
+        c.talk.club_fee_adj.clear();
+        c.inbox.clear();
+        let warned = |c: &Career| c.inbox.iter().any(|m| m.subject == "Tapping-up warning");
+
+        // A chat about nothing never gets anybody into trouble.
+        let mut k = c.clone();
+        let opening = Opening { method: Method::FaceToFace, subject: Subject::General, urgent: true, ..Opening::default() };
+        let id = chat::start_with(&world, &mut k, Kind::Player { player }, opening).unwrap();
+        chat::apply(&world, &mut k, id, "How do you like the city?", None, None).unwrap();
+        assert!(!warned(&k) && k.talk.fee_adj(player) == 0);
+        chat::apply(&world, &mut k, id, "Would you ever join us?", None, None).unwrap();
+        let by_talk = warned(&k);
+
+        // The errand follows the same rule on the same day.
+        let mut k = c.clone();
+        k.agenda.now.as_mut().unwrap().minute = out.from + 5;
+        let said = city::run(&mut world, &mut k, Errand::Hint { player }).unwrap();
+        assert_eq!(warned(&k), by_talk, "{said}");
+        assert_eq!(k.talk.fee_adj(player) > 0, by_talk);
+        assert!(k.talk.interest_boost(player) > 0);
+        assert!(city::run(&mut world, &mut k, Errand::Hint { player }).unwrap_err().contains("two weeks"));
+        if by_talk {
+            leaks += 1;
+        } else {
+            quiet += 1;
+        }
+
+        // Nobody can complain when the contract is about to end.
+        let soon = c.date.add_days(100);
+        world.players.iter_mut().find(|p| p.id == player).unwrap().contract.as_mut().unwrap().expires = soon;
+        city::run(&mut world, &mut c, Errand::Hint { player }).unwrap();
+        assert!(!warned(&c));
+        c.city.visits.clear();
+    }
+    assert!(leaks > 0 && quiet > leaks, "{leaks} leaks, {quiet} without");
+}
+
+#[test]
+fn a_friend_says_when_they_are_in_town() {
+    let (world, mut c) = start_in(false);
+    let own = c.club_id;
+    let town = city::town_now(&world, &c).unwrap();
+    let friends: Vec<Who> = world
+        .staff
+        .iter()
+        .filter(|s| s.role == fsw_core::model::StaffRole::Manager && s.club_id.is_some_and(|x| x != own))
+        .take(40)
+        .map(|s| Who::Staff(s.id))
+        .collect();
+    for who in &friends {
+        relations::adjust(&mut c, *who, Who::User, 25, 0, 0);
+        relations::adjust(&mut c, *who, Who::User, 25, 0, 0);
+    }
+    let told = (0..120).any(|_| {
+        tomorrow(&world, &mut c, 1);
+        city::daily(&world, &mut c);
+        c.inbox.iter().any(|m| m.subject == "In town for a few days")
+    });
+    assert!(told);
+    let guest = around::arriving(&world, &c, &town).into_iter().find(|w| friends.contains(w)).unwrap();
+    assert!(around::on(&world, &c, &town, c.date).iter().all(|o| o.who != guest || club_of(&world, &c, o.who) != own));
 }

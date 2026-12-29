@@ -45,6 +45,12 @@ pub fn adjust(career: &mut Career, a: Who, b: Who, trust: i32, respect: i32, riv
     *e = e.plus(Rel { trust: c(trust), respect: c(respect), rivalry: c(rivalry) });
 }
 
+/// Everyone who has gained at least so much trust in the player.
+pub fn warmed_to_user(career: &Career, trust: i8) -> Vec<Who> {
+    let end = format!(">{}", Who::User.key());
+    career.talk.rels.iter().filter(|(_, r)| r.trust >= trust).filter_map(|(k, _)| super::memory::parse_key(k.strip_suffix(&end)?)).collect()
+}
+
 fn baseline(world: &World, career: &Career, a: Who, b: Who) -> Rel {
     let (ca, cb) = (club_of(world, career, a), club_of(world, career, b));
     let mut r = Rel::default();

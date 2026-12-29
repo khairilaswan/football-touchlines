@@ -887,6 +887,11 @@ fn player_interest(world: &World, career: &Career, club: Id, player: &Player) ->
     Ok(())
 }
 
+/// Whether a player of another club would talk to the player's club about a move.
+pub(crate) fn would_talk(world: &World, career: &Career, player: Id) -> bool {
+    world.player(player).is_some_and(|p| player_interest(world, career, career.club_id, p).is_ok())
+}
+
 /// Injury history can fail a medical.
 fn medical(career: &Career, player: &Player) -> bool {
     let injured = career.players.get(&player.id).map(|s| s.injury_days).unwrap_or(0);

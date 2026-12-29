@@ -1,24 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { money } from "../api";
-import { duration } from "../agenda/types";
+import { MODE_WORD, duration, type Who } from "../agenda/types";
 import type { Sky } from "../facilities/estate/cameras";
 import "../facilities/estate/estate.css";
 import { savedQuality } from "../screens/career/live/three/quality";
 import ChatFace from "../ui/ChatFace";
+import Modal from "../ui/Modal";
 import { cityApi } from "./api";
 import "./city.css";
 import { planCity } from "./layout";
-import type { CityView, Errand, Offer, Venue, VenueView } from "./types";
+import type { CityView, Errand, Offer, TownRow, Venue, VenueView } from "./types";
 import type { CityViewer } from "./viewer";
 
 interface Props {
   /** Anything that is new after the clock moved. The city is read again. */
   stamp: unknown;
+  /** The town the player is in. The page follows them there. */
+  town: string;
   notice: string | null;
   error: string | null;
-  /** Go into town, with the usual questions. */
-  travel: () => void;
+  /** Go into this town, with the usual questions. */
+  travel: (city: CityView) => void;
+  /** Travel back from another town. */
+  goHome: (() => void) | null;
+  /** Start a conversation with somebody in town. `null` when they cannot be talked to. */
+  talk: (who: Who) => (() => void) | null;
   /** Do something here that takes `minutes`, with the usual questions. */
   run: (label: string, minutes: number, errand: Errand) => void;
   onClose: () => void;
@@ -103,7 +110,7 @@ function OfferRow({ offer, venue, city, run }: { offer: Offer; venue: VenueView;
   );
 }
 
-function VenueCard({ venue, city, run }: { venue: VenueView; city: CityView; run: Props["run"] }) {
+function VenueCard({ venue, city, run, talk }: { venue: VenueView; city: CityView } & Pick<Props, "run" | "talk">) {
   return (
     <article className="city-card">
       <header>
@@ -117,19 +124,31 @@ function VenueCard({ venue, city, run }: { venue: VenueView; city: CityView; run
       {venue.yours && <p className="city-yours">{venue.yours}</p>}
       {venue.people.length > 0 && (
         <ul className="city-faces" aria-label="People here now">
-          {venue.people.map((p) => (
-            <li key={p.name}>
-              <ChatFace who={p.who} name={p.name} size={30} reaction={null} link={false} />
-              <span>
-                <strong>{p.name}</strong>
-                <small>
-                  {p.role} · {p.doing}
-                </small>
-              </span>
-            </li>
-          ))}
+          {venue.people.map((p) => {
+            const start = city.here ? talk(p.who) : null;
+            return (
+              <li key={p.who.kind + p.name}>
+                <ChatFace who={p.who} name={p.name} size={30} reaction={null} link={false} />
+                <span>
+                  <strong>
+                    {p.name}
+                    {p.friend ? <em>Friend</em> : p.other && <em className="city-other">Other club</em>}
+                  </strong>
+                  <small>
+                    {p.role} · {p.doing}
+                  </small>
+                </span>
+                {start && (
+                  <button type="button" className="small" onClick={start} aria-label={`Talk to ${p.name}`}>
+                    Talk
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
+      {!venue.offers.length && <p>{city.here ? "Nothing to do here for a visitor today." : "Nothing here for a visitor."}</p>}
       <ul className="city-offers">
         {venue.offers.map((o) => (
           <OfferRow key={o.title} offer={o} venue={venue} city={city} run={run} />
@@ -139,8 +158,49 @@ function VenueCard({ venue, city, run }: { venue: VenueView; city: CityView; run
   );
 }
 
+/** Every town with a club: yours first, then the nearest. */
+function TownPicker({ onPick, onClose }: { onPick: (town: TownRow) => void; onClose: () => void }) {
+  const [rows, setRows] = useState<TownRow[]>(),
+    [failed, setFailed] = useState<string>(),
+    [filter, setFilter] = useState("");
+  useEffect(() => {
+    cityApi
+      .towns()
+      .then(setRows)
+      .catch((e) => setFailed(String(e)));
+  }, []);
+  const text = filter.trim().toLowerCase();
+  const found = rows?.filter((r) => [r.name, r.nation, ...r.clubs, ...r.friends].some((w) => w.toLowerCase().includes(text)));
+  return (
+    <Modal title="Other towns" onClose={onClose}>
+      <p className="small muted">Look at a town first. You travel there from its map.</p>
+      <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by town, club, country or friend" aria-label="Filter towns" />
+      {failed && <p className="error">{failed}</p>}
+      <div className="travel-list city-towns">
+        {found?.slice(0, 80).map((r) => (
+          <button type="button" className={"travel-row" + (r.here ? " active" : "")} key={r.club} onClick={() => onPick(r)}>
+            <span>
+              <strong>{r.name}</strong> <span className="small muted">{r.nation}</span>
+              <small>
+                {r.clubs.slice(0, 3).join(", ")}
+                {r.clubs.length > 3 && ` and ${r.clubs.length - 3} more`}
+              </small>
+              {r.friends.length > 0 && <small className="city-here">Friends here: {r.friends.join(", ")}</small>}
+            </span>
+            <span className="small muted">{r.here ? "You are here" : `${duration(r.minutes)} ${MODE_WORD[r.mode]}`}</span>
+          </button>
+        ))}
+        {!rows && !failed && <p className="small muted">Loading…</p>}
+        {found?.length === 0 && <p className="small muted">No town matches.</p>}
+      </div>
+    </Modal>
+  );
+}
+
 /** The city as somewhere to go: a model to look at, or a list with the same places. */
-export default function CityPage({ stamp, notice, error, travel, run, onClose }: Props) {
+export default function CityPage({ stamp, town, notice, error, travel, goHome, talk, run, onClose }: Props) {
+  const [look, setLook] = useState<number>(),
+    [browsing, setBrowsing] = useState(false);
   const [city, setCity] = useState<CityView>(),
     [failed, setFailed] = useState<string>(),
     [target, setTarget] = useState<Venue>();
@@ -155,13 +215,18 @@ export default function CityPage({ stamp, notice, error, travel, run, onClose }:
   useEffect(() => {
     let live = true;
     cityApi
-      .view()
-      .then((v) => live && setCity(v))
+      .view(look)
+      .then((v) => {
+        if (!live) return;
+        setFailed(undefined);
+        setCity(v);
+      })
       .catch((e) => live && setFailed(String(e)));
     return () => {
       live = false;
     };
-  }, [stamp]);
+  }, [stamp, look]);
+  useEffect(() => setLook(undefined), [town]);
 
   // Only another city changes the model. The clock and the people do not.
   const shape = city && city.key + city.seed;
@@ -240,15 +305,21 @@ export default function CityPage({ stamp, notice, error, travel, run, onClose }:
           <p className="city-status">
             <strong>{city.clock}</strong>
             <span>{money(city.money)} of your own</span>
-            {city.here ? (
-              <span className="city-here">You are in town</span>
-            ) : city.away ? (
-              <span>You are in {city.away} today</span>
-            ) : (
-              <button type="button" onClick={travel}>
-                Go into town · {duration(city.minutes)}
+            {city.here && <span className="city-here">{city.home ? "You are in town" : "You are here on a visit"}</span>}
+            {!city.here && (
+              <button type="button" onClick={() => travel(city)}>
+                {city.away ? (city.home ? "Travel home" : "Travel here") : "Go into town"} · {duration(city.minutes)}
+                {city.mode && " " + MODE_WORD[city.mode]}
               </button>
             )}
+            {goHome && !city.home && !city.away && (
+              <button type="button" className="secondary" onClick={goHome}>
+                Travel home
+              </button>
+            )}
+            <button type="button" className="secondary" onClick={() => setBrowsing(true)}>
+              Other towns
+            </button>
           </p>
         )}
         <div className="estate-switch">
@@ -275,9 +346,19 @@ export default function CityPage({ stamp, notice, error, travel, run, onClose }:
         {notice && <p className="notice">{notice}</p>}
         {flat && <p className="fac-note">3D is unavailable here. The list has the same places.</p>}
       </div>
+      {browsing && (
+        <TownPicker
+          onClose={() => setBrowsing(false)}
+          onPick={(r) => {
+            setBrowsing(false);
+            setTarget(undefined);
+            setLook(r.here ? undefined : r.club);
+          }}
+        />
+      )}
       {listed ? (
         <div className="city-list">
-          {city?.venues.map((v) => <VenueCard key={v.venue} venue={v} city={city} run={run} />)}
+          {city?.venues.map((v) => <VenueCard key={v.venue} venue={v} city={city} run={run} talk={talk} />)}
         </div>
       ) : (
         <div className="estate-body">
@@ -333,15 +414,23 @@ export default function CityPage({ stamp, notice, error, travel, run, onClose }:
                     ‹ All places
                   </button>
                 </div>
-                <VenueCard key={venue.venue} venue={venue} city={city} run={run} />
+                <VenueCard key={venue.venue} venue={venue} city={city} run={run} talk={talk} />
               </>
             ) : (
               city && (
                 <>
                   <p className="city-about">
                     {city.name} is a {city.word} of {(city.population_k * 1000).toLocaleString("en-GB")} people.{" "}
-                    {people > 0 && (people === 1 ? "One person you know is out in town." : `${people} people you know are out in town.`)}
+                    {people > 0 && (people === 1 ? "One person from football is out in town." : `${people} people from football are out in town.`)}
                   </p>
+                  {city.clubs.length > (city.home ? 1 : 0) && (
+                    <p className="city-about">
+                      {city.home ? "Clubs here: " : city.clubs.length > 1 ? "Their clubs: " : "Their club: "}
+                      {city.clubs.slice(0, 6).join(", ")}
+                      {city.clubs.length > 6 && ` and ${city.clubs.length - 6} more`}.
+                    </p>
+                  )}
+                  {city.friends.length > 0 && <p className="city-about city-here">Friends who live here: {city.friends.join(", ")}.</p>}
                   {city.venues.map((v) => (
                     <button type="button" className="estate-row" key={v.venue} onClick={() => choose(v.venue)}>
                       <Sign path={signs[v.venue]} size={18} />

@@ -70,7 +70,7 @@ impl Place {
         Place::Home,
     ];
     /// The places in a town that is not home.
-    pub const AWAY: [Place; 2] = [Place::Stadium, Place::Hotel];
+    pub const AWAY: [Place; 3] = [Place::Stadium, Place::Town, Place::Hotel];
 
     /// Places close together share a site: the ground (office, boardroom,
     /// press room, stadium), the training complex (with the academy), home,
@@ -847,6 +847,11 @@ pub fn home(world: &World, career: &Career) -> Spot {
     travel::club_spot(world, career.club_id)
 }
 
+/// The other town the player is in, or another club's ground in the home town.
+pub fn away(career: &Career) -> Option<Spot> {
+    now(career).away
+}
+
 /// The town the player is in now.
 pub fn town(world: &World, career: &Career) -> Spot {
     now(career).away.unwrap_or_else(|| home(world, career))
@@ -924,7 +929,9 @@ pub fn go(world: &World, career: &mut Career, to: Place) -> Result<String, Strin
     if n.place == to {
         return Ok(format!("You are already {}.", to.at_phrase()));
     }
-    let staying_away = n.away.is_some() && Place::AWAY.contains(&to);
+    // From another club's ground in the home town, the way into town leads home.
+    let staying_away =
+        n.away.as_ref().is_some_and(|a| Place::AWAY.contains(&to) && (to != Place::Town || (a.club.is_some() && !super::city::at_home(world, career, a))));
     if n.away.is_none() && to == Place::Hotel {
         return Err("You only stay in a hotel away from home.".into());
     }
@@ -1063,6 +1070,36 @@ pub fn visit_club(world: &World, career: &mut Career, club: Id) -> Result<String
     let how = journey.map(|j| format!(" {} ({})", j.mode.word(), travel::duration(j.minutes))).unwrap_or_default();
     let warn = schedule_warning(world, career);
     Ok(format!("{}You travel to {name}'s ground in {}{how}. It is {}.{warn}", left_behind(&left), dest.town, clock(arrive)))
+}
+
+/// Travels to the centre of the town where a club plays, or back into the home town.
+pub fn visit_town(world: &World, career: &mut Career, club: Id) -> Result<String, String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    refresh(career);
+    let n = now(career);
+    let dest = travel::club_spot(world, club);
+    let dest = (!super::city::at_home(world, career, &dest)).then_some(dest);
+    let there = match (&n.away, &dest) {
+        (Some(a), Some(d)) => a.town == d.town,
+        (Some(a), None) => super::city::at_home(world, career, a),
+        (None, d) => d.is_none(),
+    };
+    if there {
+        return go(world, career, Place::Town);
+    }
+    let name = dest.as_ref().map_or_else(|| home(world, career).town, |d| d.town.clone());
+    let (minutes, journey) = route(world, career, dest.as_ref(), Place::Town);
+    let arrive = n.minute + minutes;
+    if arrive > DAY_END - 60 {
+        return Err(format!("{name} is {} away. Set off earlier in the day.", travel::duration(minutes)));
+    }
+    let left = move_to(world, career, dest, Place::Town, arrive);
+    check_vip_arrivals(world, career);
+    let how = journey.map_or("", |j| j.mode.word());
+    let warn = schedule_warning(world, career);
+    Ok(format!("{}You travel to {name} {how} ({}). It is {}.{warn}", left_behind(&left), travel::duration(minutes), clock(arrive)))
 }
 
 /// Human-readable description of where the manager currently is in the diary.
@@ -1406,12 +1443,27 @@ fn away_squad_place(world: &World, career: &Career, away: &Spot, minute: u16) ->
     None
 }
 
+/// Whether somebody who was asked to come to a town came to the one the player is in.
+fn came_here(world: &World, career: &Career, s: &talk::SummonOverride) -> bool {
+    let here = || super::city::town_now(world, career).map(|t| t.key);
+    match &s.town {
+        Some(key) => here().as_ref() == Some(key),
+        None => away(career).is_none_or(|a| super::city::at_home(world, career, &a)),
+    }
+}
+
+/// Whether `who` was asked to come into this town and is still here.
+pub(crate) fn came_to_town(world: &World, career: &Career, who: Who) -> bool {
+    let s = career.talk.summons.get(&who.key());
+    s.is_some_and(|s| s.date == career.date && s.place == Place::Town && minute(career) < s.until && came_here(world, career, s))
+}
+
 /// The people at a place, for the career's club.
 pub fn people_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
     let club = career.club_id;
     let n = now(career);
     let minute = n.minute;
-    if let Some(away) = &n.away {
+    if let Some(away) = n.away.as_ref().filter(|a| at != Place::Town || !super::city::at_home(world, career, a)) {
         let squad_place = away_squad_place(world, career, away, minute);
         let match_in_away_town = match_today(career, career.date).is_some_and(|f| venue(world, career, f).town == away.town);
         return match at {
@@ -1446,6 +1498,13 @@ pub fn people_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
                 _ => vec![],
             },
             Place::Hotel if squad_place == Some(Place::Hotel) => people_at_home_ground(world, career),
+            Place::Town => {
+                let mut v: Vec<Who> =
+                    career.talk.summons.keys().filter_map(|k| who_from_key(k)).filter(|w| came_to_town(world, career, *w)).collect();
+                let others = super::city::others_out(world, career);
+                others.iter().for_each(|o| if !v.contains(&o.who) { v.push(o.who) });
+                v
+            }
             _ => vec![],
         };
     }
@@ -1476,7 +1535,7 @@ pub fn people_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
 
     // Anyone explicitly summoned to this location today.
     for (k, s) in &career.talk.summons {
-        if s.date == career.date && s.place == at && minute < s.until {
+        if s.date == career.date && s.place == at && minute < s.until && (at != Place::Town || came_here(world, career, s)) {
             if let Some(w) = who_from_key(k) {
                 push_unique(w);
             }
@@ -1545,6 +1604,9 @@ pub fn people_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
                     break;
                 }
             }
+        }
+        for o in super::city::others_out(world, career) {
+            push_unique(o.who);
         }
     }
 
@@ -5980,7 +6042,17 @@ pub(crate) fn short_role_of(world: &World, career: &Career, w: Who) -> String {
     }
 }
 
-fn person_here_row(world: &World, career: &Career, at: Place, minute: u16, walk_ins: &[Who], w: Who) -> (u8, u8, PersonHere) {
+fn person_here_row(
+    world: &World,
+    career: &Career,
+    at: Place,
+    minute: u16,
+    walk_ins: &[Who],
+    others: &[super::city::around::Out],
+    w: Who,
+) -> (u8, u8, PersonHere) {
+    // Somebody from another club who is out in the same town.
+    let other = others.iter().find(|o| o.who == w);
     let is_walk = walk_ins.contains(&w);
     let is_summoned = career
         .talk
@@ -5992,6 +6064,8 @@ fn person_here_row(world: &World, career: &Career, at: Place, minute: u16, walk_
         "Waiting to speak with you".to_string()
     } else if let Some(ref x) = wb {
         x.doing.clone()
+    } else if let Some(o) = other {
+        o.doing.to_string()
     } else if at == Place::Stadium {
         "At the ground".to_string()
     } else if at == Place::Hotel {
@@ -6062,11 +6136,12 @@ fn person_here_row(world: &World, career: &Career, at: Place, minute: u16, walk_
                 Who::Player(_) => ("Youth squad", 2),
                 _ => ("Visitors", 0),
             },
+            Place::Town if other.is_some() => ("People from other clubs", 3),
             Place::Town => match w {
                 Who::Player(_) => ("Players out in town", 1),
                 Who::Staff(_) | Who::Owner(_) => ("Staff & executives", 2),
-                Who::Journalist(_) | Who::Agent(_) => ("Media & agents", 3),
-                _ => ("Around town", 4),
+                Who::Journalist(_) | Who::Agent(_) => ("Media & agents", 4),
+                _ => ("Around town", 5),
             },
             Place::Boardroom => match w {
                 Who::Owner(_) | Who::Staff(_) => ("Board & executives", 1),
@@ -6127,6 +6202,9 @@ fn place_status(world: &World, career: &Career, p: Place, people: usize, away: O
                 }
             }
             return (None, Some("Away club ground".into()));
+        }
+        if p == Place::Town && people == 0 {
+            return (None, Some("Nobody you know is out right now".into()));
         }
         if p == Place::Hotel {
             if people == 0 && away_squad_place(world, career, a, minute) == Some(Place::Stadium) {
@@ -6313,6 +6391,10 @@ pub fn summon_candidates(world: &World, career: &Career) -> Vec<Candidate> {
         return vec![];
     }
     let club = career.club_id;
+    // Nobody from the club can drop into a town far away.
+    if now(career).away.is_some_and(|a| place(career) == Place::Town && !super::city::at_home(world, career, &a)) {
+        return vec![];
+    }
     let already = present(world, career);
     let mut list: Vec<Who> = Vec::new();
     for s in world.club_staff(club) {
@@ -6479,9 +6561,10 @@ fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaV
     let today = career.date;
     let here = if on && include_calendar {
         let walk_ins = crate::talk::initiative::walk_ins(career);
+        let others = if n.place == Place::Town { super::city::others_out(world, career) } else { vec![] };
         let mut rows: Vec<(u8, u8, PersonHere)> = present(world, career)
             .into_iter()
-            .map(|w| person_here_row(world, career, n.place, n.minute, &walk_ins, w))
+            .map(|w| person_here_row(world, career, n.place, n.minute, &walk_ins, &others, w))
             .collect();
         rows.sort_by(|a, b| (a.0, a.1, &a.2.name).cmp(&(b.0, b.1, &b.2.name)));
         rows.into_iter().map(|(_, _, r)| r).collect()
@@ -6565,7 +6648,8 @@ fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaV
     };
     let mut places: Vec<PlaceInfo> = Vec::new();
     if let Some(a) = n.away.clone() {
-        for p in Place::AWAY {
+        // A neutral ground is not in a town with a map.
+        for p in Place::AWAY.into_iter().filter(|p| *p != Place::Town || super::city::town_now(world, career).is_some()) {
             let (minutes, _) = route(world, career, Some(&a), p);
             let people = people_at(world, career, p).len();
             let (active_event, status_hint) = place_status(world, career, p, people, Some(&a), n.minute);

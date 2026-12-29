@@ -456,6 +456,7 @@ fn club_reset_clears_summons_and_language_courses_and_weekly_prunes_departed() {
             place: agenda::Place::Office,
             until: 18 * 60,
             doing: "Meeting the manager".into(),
+            town: None,
         },
     );
     c.talk.language_courses.push(fsw_core::talk::LanguageCourse {
