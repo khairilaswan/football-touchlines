@@ -2844,9 +2844,2042 @@
     "GER",
     "SUI"
    ]
+  },
+  {
+   "code": "MAS",
+   "name": "Malaysia",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 52,
+   "reputation": 42,
+   "development": 50,
+   "economy": 58,
+   "game_importance": 92,
+   "capital": "Kuala Lumpur",
+   "stadium": "Bukit Jalil National Stadium",
+   "capacity": 87411,
+   "nickname": "Harimau Malaya",
+   "colours": [
+    "#FFCC00",
+    "#010066"
+   ],
+   "cultures": {
+    "southeast_asian": 100
+   },
+   "language": "Malay",
+   "leagues": []
+  },
+  {
+   "code": "IND",
+   "name": "India",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 48,
+   "reputation": 38,
+   "development": 46,
+   "economy": 46,
+   "game_importance": 60,
+   "capital": "New Delhi",
+   "stadium": "Salt Lake Stadium",
+   "capacity": 68000,
+   "nickname": "The Blue Tigers",
+   "colours": [
+    "#1F4E9E",
+    "#FF9933"
+   ],
+   "cultures": {
+    "south_asian": 100
+   },
+   "language": "Hindi",
+   "leagues": []
+  },
+  {
+   "code": "SIN",
+   "name": "Singapore",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 47,
+   "reputation": 36,
+   "development": 46,
+   "economy": 88,
+   "game_importance": 78,
+   "capital": "Singapore",
+   "stadium": "National Stadium",
+   "capacity": 55000,
+   "nickname": "The Lions",
+   "colours": [
+    "#EE2536",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "southeast_asian": 60,
+    "south_asian": 40
+   },
+   "language": "English",
+   "leagues": []
+  },
+  {
+   "code": "KGZ",
+   "name": "Kyrgyzstan",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 52,
+   "reputation": 36,
+   "development": 44,
+   "economy": 30,
+   "game_importance": 80,
+   "capital": "Bishkek",
+   "stadium": "Dolen Omurzakov Stadium",
+   "capacity": 23000,
+   "nickname": "The White Falcons",
+   "colours": [
+    "#E8112D",
+    "#FFEF00"
+   ],
+   "cultures": {
+    "uzbek": 100
+   },
+   "language": "Kyrgyz",
+   "leagues": [
+    "RUS",
+    "GER"
+   ]
+  },
+  {
+   "code": "PRK",
+   "name": "North Korea",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 54,
+   "reputation": 38,
+   "development": 48,
+   "economy": 18,
+   "game_importance": 88,
+   "capital": "Pyongyang",
+   "stadium": "Rungrado 1st of May Stadium",
+   "capacity": 114000,
+   "nickname": "Chollima",
+   "colours": [
+    "#ED1C27",
+    "#024FA2"
+   ],
+   "cultures": {
+    "korean": 100
+   },
+   "language": "Korean",
+   "leagues": []
+  },
+  {
+   "code": "PLE",
+   "name": "Palestine",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 55,
+   "reputation": 40,
+   "development": 44,
+   "economy": 22,
+   "game_importance": 90,
+   "capital": "Ramallah",
+   "stadium": "Faisal Al-Husseini International Stadium",
+   "capacity": 12500,
+   "nickname": "The Fida'i",
+   "colours": [
+    "#149954",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "levantine": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "SWE",
+    "BEL"
+   ]
+  },
+  {
+   "code": "TJK",
+   "name": "Tajikistan",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 53,
+   "reputation": 36,
+   "development": 44,
+   "economy": 20,
+   "game_importance": 86,
+   "capital": "Dushanbe",
+   "stadium": "Pamir Stadium",
+   "capacity": 20000,
+   "nickname": "The Persian Lions",
+   "colours": [
+    "#CC0000",
+    "#006600"
+   ],
+   "cultures": {
+    "uzbek": 100
+   },
+   "language": "Tajik",
+   "leagues": []
+  },
+  {
+   "code": "TKM",
+   "name": "Turkmenistan",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 48,
+   "reputation": 32,
+   "development": 42,
+   "economy": 44,
+   "game_importance": 78,
+   "capital": "Ashgabat",
+   "stadium": "Ashgabat Stadium",
+   "capacity": 20000,
+   "nickname": "The Akhal-Tekes",
+   "colours": [
+    "#00843D",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "uzbek": 100
+   },
+   "language": "Turkmen",
+   "leagues": []
+  },
+  {
+   "code": "KUW",
+   "name": "Kuwait",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 51,
+   "reputation": 42,
+   "development": 46,
+   "economy": 84,
+   "game_importance": 88,
+   "capital": "Kuwait City",
+   "stadium": "Jaber Al-Ahmad International Stadium",
+   "capacity": 60000,
+   "nickname": "Al-Azraq",
+   "colours": [
+    "#007A3D",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "gulf": 100
+   },
+   "language": "Arabic",
+   "leagues": []
+  },
+  {
+   "code": "YEM",
+   "name": "Yemen",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 46,
+   "reputation": 30,
+   "development": 38,
+   "economy": 12,
+   "game_importance": 88,
+   "capital": "Sanaa",
+   "stadium": "Althawra Sports City Stadium",
+   "capacity": 30000,
+   "nickname": "The Red Devils",
+   "colours": [
+    "#CE1126",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "gulf": 100
+   },
+   "language": "Arabic",
+   "leagues": []
+  },
+  {
+   "code": "LBN",
+   "name": "Lebanon",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 51,
+   "reputation": 38,
+   "development": 42,
+   "economy": 34,
+   "game_importance": 74,
+   "capital": "Beirut",
+   "stadium": "Camille Chamoun Sports City Stadium",
+   "capacity": 49500,
+   "nickname": "The Cedars",
+   "colours": [
+    "#EE161F",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "levantine": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "GER",
+    "SWE"
+   ]
+  },
+  {
+   "code": "PHI",
+   "name": "Philippines",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 48,
+   "reputation": 32,
+   "development": 40,
+   "economy": 42,
+   "game_importance": 44,
+   "capital": "Manila",
+   "stadium": "Rizal Memorial Stadium",
+   "capacity": 12873,
+   "nickname": "The Azkals",
+   "colours": [
+    "#0038A8",
+    "#CE1126"
+   ],
+   "cultures": {
+    "southeast_asian": 80,
+    "latin": 20
+   },
+   "language": "Filipino",
+   "leagues": []
+  },
+  {
+   "code": "HKG",
+   "name": "Hong Kong",
+   "confed": "Asia",
+   "shadow": true,
+   "light": true,
+   "strength": 47,
+   "reputation": 36,
+   "development": 44,
+   "economy": 86,
+   "game_importance": 66,
+   "capital": "Hong Kong",
+   "stadium": "Kai Tak Stadium",
+   "capacity": 50000,
+   "nickname": "The Strength",
+   "colours": [
+    "#DE2910",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "cantonese": 100
+   },
+   "language": "Cantonese",
+   "leagues": []
+  },
+  {
+   "code": "GAM",
+   "name": "Gambia",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 62,
+   "reputation": 46,
+   "development": 46,
+   "economy": 20,
+   "game_importance": 92,
+   "capital": "Banjul",
+   "stadium": "Independence Stadium",
+   "capacity": 20000,
+   "nickname": "The Scorpions",
+   "colours": [
+    "#CE1126",
+    "#3A7728"
+   ],
+   "cultures": {
+    "west_african_en": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ITA",
+    "BEL"
+   ]
+  },
+  {
+   "code": "GNB",
+   "name": "Guinea-Bissau",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 60,
+   "reputation": 44,
+   "development": 44,
+   "economy": 16,
+   "game_importance": 90,
+   "capital": "Bissau",
+   "stadium": "Estadio 24 de Setembro",
+   "capacity": 20000,
+   "nickname": "The Wild Dogs",
+   "colours": [
+    "#CE1126",
+    "#009E49"
+   ],
+   "cultures": {
+    "lusophone_african": 100
+   },
+   "language": "Portuguese",
+   "leagues": [
+    "POR",
+    "FRA"
+   ]
+  },
+  {
+   "code": "CGO",
+   "name": "Congo",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 58,
+   "reputation": 48,
+   "development": 44,
+   "economy": 34,
+   "game_importance": 90,
+   "capital": "Brazzaville",
+   "stadium": "Stade Alphonse Massemba-Debat",
+   "capacity": 33037,
+   "nickname": "The Red Devils",
+   "colours": [
+    "#DC241F",
+    "#009543"
+   ],
+   "cultures": {
+    "central_african": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA",
+    "BEL"
+   ]
+  },
+  {
+   "code": "SLE",
+   "name": "Sierra Leone",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 57,
+   "reputation": 42,
+   "development": 42,
+   "economy": 16,
+   "game_importance": 90,
+   "capital": "Freetown",
+   "stadium": "Siaka Stevens Stadium",
+   "capacity": 45000,
+   "nickname": "The Leone Stars",
+   "colours": [
+    "#1EB53A",
+    "#0072C6"
+   ],
+   "cultures": {
+    "west_african_en": 100
+   },
+   "language": "English",
+   "leagues": [
+    "SWE",
+    "ENG"
+   ]
+  },
+  {
+   "code": "ZIM",
+   "name": "Zimbabwe",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 58,
+   "reputation": 44,
+   "development": 44,
+   "economy": 24,
+   "game_importance": 88,
+   "capital": "Harare",
+   "stadium": "National Sports Stadium",
+   "capacity": 60000,
+   "nickname": "The Warriors",
+   "colours": [
+    "#FFD200",
+    "#006400"
+   ],
+   "cultures": {
+    "south_african": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "RSA"
+   ]
+  },
+  {
+   "code": "TOG",
+   "name": "Togo",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 58,
+   "reputation": 46,
+   "development": 44,
+   "economy": 22,
+   "game_importance": 90,
+   "capital": "Lome",
+   "stadium": "Stade de Kegue",
+   "capacity": 30000,
+   "nickname": "The Sparrowhawks",
+   "colours": [
+    "#FFCE00",
+    "#006A4E"
+   ],
+   "cultures": {
+    "west_african_fr": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA",
+    "BEL"
+   ]
+  },
+  {
+   "code": "KEN",
+   "name": "Kenya",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 56,
+   "reputation": 42,
+   "development": 46,
+   "economy": 36,
+   "game_importance": 84,
+   "capital": "Nairobi",
+   "stadium": "Moi International Sports Centre",
+   "capacity": 60000,
+   "nickname": "The Harambee Stars",
+   "colours": [
+    "#BB0000",
+    "#006600"
+   ],
+   "cultures": {
+    "east_african": 100
+   },
+   "language": "English",
+   "leagues": [
+    "SWE"
+   ]
+  },
+  {
+   "code": "MTN",
+   "name": "Mauritania",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 58,
+   "reputation": 42,
+   "development": 44,
+   "economy": 22,
+   "game_importance": 88,
+   "capital": "Nouakchott",
+   "stadium": "Stade Cheikha Ould Boidiya",
+   "capacity": 8200,
+   "nickname": "The Lions of Chinguetti",
+   "colours": [
+    "#00A95C",
+    "#FFC400"
+   ],
+   "cultures": {
+    "north_african": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "FRA"
+   ]
+  },
+  {
+   "code": "LBR",
+   "name": "Liberia",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 52,
+   "reputation": 40,
+   "development": 40,
+   "economy": 14,
+   "game_importance": 90,
+   "capital": "Monrovia",
+   "stadium": "Samuel Kanyon Doe Sports Complex",
+   "capacity": 22000,
+   "nickname": "The Lone Stars",
+   "colours": [
+    "#BF0A30",
+    "#002868"
+   ],
+   "cultures": {
+    "west_african_en": 100
+   },
+   "language": "English",
+   "leagues": [
+    "USA"
+   ]
+  },
+  {
+   "code": "COM",
+   "name": "Comoros",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 60,
+   "reputation": 40,
+   "development": 42,
+   "economy": 20,
+   "game_importance": 88,
+   "capital": "Moroni",
+   "stadium": "Stade de Moroni",
+   "capacity": 10000,
+   "nickname": "The Coelacanths",
+   "colours": [
+    "#3D8E33",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "comorian": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA"
+   ]
+  },
+  {
+   "code": "EQG",
+   "name": "Equatorial Guinea",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 60,
+   "reputation": 44,
+   "development": 42,
+   "economy": 40,
+   "game_importance": 90,
+   "capital": "Malabo",
+   "stadium": "Nuevo Estadio de Malabo",
+   "capacity": 15250,
+   "nickname": "The National Thunder",
+   "colours": [
+    "#E32118",
+    "#3E9A00"
+   ],
+   "cultures": {
+    "lusophone_african": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ESP"
+   ]
+  },
+  {
+   "code": "MAD",
+   "name": "Madagascar",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 58,
+   "reputation": 40,
+   "development": 42,
+   "economy": 14,
+   "game_importance": 82,
+   "capital": "Antananarivo",
+   "stadium": "Kianja Barea",
+   "capacity": 40880,
+   "nickname": "The Barea",
+   "colours": [
+    "#FC3D32",
+    "#007E3A"
+   ],
+   "cultures": {
+    "malagasy": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA"
+   ]
+  },
+  {
+   "code": "RWA",
+   "name": "Rwanda",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 54,
+   "reputation": 38,
+   "development": 44,
+   "economy": 24,
+   "game_importance": 88,
+   "capital": "Kigali",
+   "stadium": "Amahoro Stadium",
+   "capacity": 45000,
+   "nickname": "The Wasps",
+   "colours": [
+    "#00A1DE",
+    "#FAD201"
+   ],
+   "cultures": {
+    "great_lakes": 100
+   },
+   "language": "French",
+   "leagues": [
+    "BEL",
+    "SWE"
+   ]
+  },
+  {
+   "code": "NAM",
+   "name": "Namibia",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 56,
+   "reputation": 40,
+   "development": 42,
+   "economy": 40,
+   "game_importance": 80,
+   "capital": "Windhoek",
+   "stadium": "Independence Stadium",
+   "capacity": 25000,
+   "nickname": "The Brave Warriors",
+   "colours": [
+    "#003580",
+    "#D21034"
+   ],
+   "cultures": {
+    "south_african": 100
+   },
+   "language": "English",
+   "leagues": [
+    "RSA"
+   ]
+  },
+  {
+   "code": "NIG",
+   "name": "Niger",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 54,
+   "reputation": 38,
+   "development": 40,
+   "economy": 14,
+   "game_importance": 86,
+   "capital": "Niamey",
+   "stadium": "Stade General Seyni Kountche",
+   "capacity": 35000,
+   "nickname": "The Mena",
+   "colours": [
+    "#E05206",
+    "#0DB02B"
+   ],
+   "cultures": {
+    "west_african_fr": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA"
+   ]
+  },
+  {
+   "code": "MOZ",
+   "name": "Mozambique",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 59,
+   "reputation": 40,
+   "development": 42,
+   "economy": 18,
+   "game_importance": 88,
+   "capital": "Maputo",
+   "stadium": "Estadio do Zimpeto",
+   "capacity": 42000,
+   "nickname": "The Mambas",
+   "colours": [
+    "#DE2010",
+    "#007168"
+   ],
+   "cultures": {
+    "lusophone_african": 100
+   },
+   "language": "Portuguese",
+   "leagues": [
+    "POR"
+   ]
+  },
+  {
+   "code": "TAN",
+   "name": "Tanzania",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 57,
+   "reputation": 42,
+   "development": 46,
+   "economy": 28,
+   "game_importance": 92,
+   "capital": "Dodoma",
+   "stadium": "Benjamin Mkapa Stadium",
+   "capacity": 60000,
+   "nickname": "The Taifa Stars",
+   "colours": [
+    "#1EB53A",
+    "#00A3DD"
+   ],
+   "cultures": {
+    "east_african": 100
+   },
+   "language": "Swahili",
+   "leagues": []
+  },
+  {
+   "code": "SDN",
+   "name": "Sudan",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 57,
+   "reputation": 40,
+   "development": 42,
+   "economy": 14,
+   "game_importance": 92,
+   "capital": "Khartoum",
+   "stadium": "Al-Merrikh Stadium",
+   "capacity": 43000,
+   "nickname": "The Falcons of Jediane",
+   "colours": [
+    "#D21034",
+    "#007229"
+   ],
+   "cultures": {
+    "north_african": 100
+   },
+   "language": "Arabic",
+   "leagues": []
+  },
+  {
+   "code": "LBY",
+   "name": "Libya",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 56,
+   "reputation": 42,
+   "development": 42,
+   "economy": 46,
+   "game_importance": 90,
+   "capital": "Tripoli",
+   "stadium": "Tripoli International Stadium",
+   "capacity": 50000,
+   "nickname": "The Mediterranean Knights",
+   "colours": [
+    "#239E46",
+    "#E70013"
+   ],
+   "cultures": {
+    "north_african": 100
+   },
+   "language": "Arabic",
+   "leagues": []
+  },
+  {
+   "code": "BOT",
+   "name": "Botswana",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 55,
+   "reputation": 38,
+   "development": 42,
+   "economy": 44,
+   "game_importance": 84,
+   "capital": "Gaborone",
+   "stadium": "Obed Itani Chilume Stadium",
+   "capacity": 26000,
+   "nickname": "The Zebras",
+   "colours": [
+    "#6DA9D2",
+    "#000000"
+   ],
+   "cultures": {
+    "south_african": 100
+   },
+   "language": "English",
+   "leagues": [
+    "RSA"
+   ]
+  },
+  {
+   "code": "BDI",
+   "name": "Burundi",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 54,
+   "reputation": 36,
+   "development": 40,
+   "economy": 10,
+   "game_importance": 88,
+   "capital": "Gitega",
+   "stadium": "Intwari Stadium",
+   "capacity": 10000,
+   "nickname": "The Swallows",
+   "colours": [
+    "#CE1126",
+    "#1EB53A"
+   ],
+   "cultures": {
+    "great_lakes": 100
+   },
+   "language": "French",
+   "leagues": [
+    "BEL"
+   ]
+  },
+  {
+   "code": "CTA",
+   "name": "Central African Republic",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 54,
+   "reputation": 36,
+   "development": 38,
+   "economy": 10,
+   "game_importance": 88,
+   "capital": "Bangui",
+   "stadium": "Barthelemy Boganda Stadium",
+   "capacity": 20000,
+   "nickname": "The Wild Beasts",
+   "colours": [
+    "#003082",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "central_african": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA"
+   ]
+  },
+  {
+   "code": "ETH",
+   "name": "Ethiopia",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 53,
+   "reputation": 38,
+   "development": 42,
+   "economy": 20,
+   "game_importance": 86,
+   "capital": "Addis Ababa",
+   "stadium": "Addis Ababa Stadium",
+   "capacity": 35000,
+   "nickname": "The Walias",
+   "colours": [
+    "#078930",
+    "#FCDD09"
+   ],
+   "cultures": {
+    "ethiopian": 100
+   },
+   "language": "Amharic",
+   "leagues": []
+  },
+  {
+   "code": "MWI",
+   "name": "Malawi",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 53,
+   "reputation": 36,
+   "development": 42,
+   "economy": 12,
+   "game_importance": 88,
+   "capital": "Lilongwe",
+   "stadium": "Bingu National Stadium",
+   "capacity": 41100,
+   "nickname": "The Flames",
+   "colours": [
+    "#CE1126",
+    "#000000"
+   ],
+   "cultures": {
+    "south_african": 100
+   },
+   "language": "English",
+   "leagues": []
+  },
+  {
+   "code": "LES",
+   "name": "Lesotho",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 49,
+   "reputation": 32,
+   "development": 38,
+   "economy": 18,
+   "game_importance": 84,
+   "capital": "Maseru",
+   "stadium": "Setsoto Stadium",
+   "capacity": 20000,
+   "nickname": "The Crocodiles",
+   "colours": [
+    "#00209F",
+    "#009543"
+   ],
+   "cultures": {
+    "south_african": 100
+   },
+   "language": "English",
+   "leagues": []
+  },
+  {
+   "code": "SOM",
+   "name": "Somalia",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 46,
+   "reputation": 30,
+   "development": 32,
+   "economy": 10,
+   "game_importance": 86,
+   "capital": "Mogadishu",
+   "stadium": "Mogadishu Stadium",
+   "capacity": 35000,
+   "nickname": "The Ocean Stars",
+   "colours": [
+    "#4189DD",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "somali": 100
+   },
+   "language": "Somali",
+   "leagues": []
+  },
+  {
+   "code": "ERI",
+   "name": "Eritrea",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 47,
+   "reputation": 30,
+   "development": 30,
+   "economy": 10,
+   "game_importance": 84,
+   "capital": "Asmara",
+   "stadium": "Cicero Stadium",
+   "capacity": 10000,
+   "nickname": "The Red Sea Boys",
+   "colours": [
+    "#4189DD",
+    "#EA0437"
+   ],
+   "cultures": {
+    "eritrean": 100
+   },
+   "language": "Tigrinya",
+   "leagues": []
+  },
+  {
+   "code": "SSD",
+   "name": "South Sudan",
+   "confed": "Africa",
+   "shadow": true,
+   "light": true,
+   "strength": 49,
+   "reputation": 30,
+   "development": 36,
+   "economy": 10,
+   "game_importance": 84,
+   "capital": "Juba",
+   "stadium": "Juba National Stadium",
+   "capacity": 7000,
+   "nickname": "The Bright Stars",
+   "colours": [
+    "#078930",
+    "#000000"
+   ],
+   "cultures": {
+    "east_african": 100
+   },
+   "language": "English",
+   "leagues": [
+    "AUS"
+   ]
+  },
+  {
+   "code": "CUB",
+   "name": "Cuba",
+   "confed": "North America",
+   "shadow": true,
+   "light": true,
+   "strength": 48,
+   "reputation": 34,
+   "development": 42,
+   "economy": 30,
+   "game_importance": 60,
+   "capital": "Havana",
+   "stadium": "Estadio Pedro Marrero",
+   "capacity": 28000,
+   "nickname": "The Lions of the Caribbean",
+   "colours": [
+    "#CF142B",
+    "#002A8F"
+   ],
+   "cultures": {
+    "latin": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ESP"
+   ]
+  },
+  {
+   "code": "GUY",
+   "name": "Guyana",
+   "confed": "North America",
+   "shadow": true,
+   "light": true,
+   "strength": 50,
+   "reputation": 34,
+   "development": 40,
+   "economy": 48,
+   "game_importance": 74,
+   "capital": "Georgetown",
+   "stadium": "Synthetic Track and Field Facility",
+   "capacity": 3000,
+   "nickname": "The Golden Jaguars",
+   "colours": [
+    "#009E49",
+    "#FCD116"
+   ],
+   "cultures": {
+    "trinidadian": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG"
+   ]
+  },
+  {
+   "code": "LCA",
+   "name": "Saint Lucia",
+   "confed": "North America",
+   "shadow": true,
+   "light": true,
+   "strength": 47,
+   "reputation": 28,
+   "development": 36,
+   "economy": 40,
+   "game_importance": 72,
+   "capital": "Castries",
+   "stadium": "Daren Sammy Cricket Ground",
+   "capacity": 15000,
+   "nickname": "The Piton Boys",
+   "colours": [
+    "#66CCFF",
+    "#FCD116"
+   ],
+   "cultures": {
+    "trinidadian": 100
+   },
+   "language": "English",
+   "leagues": []
+  },
+  {
+   "code": "VIN",
+   "name": "Saint Vincent and the Grenadines",
+   "confed": "North America",
+   "shadow": true,
+   "light": true,
+   "strength": 48,
+   "reputation": 28,
+   "development": 36,
+   "economy": 32,
+   "game_importance": 74,
+   "capital": "Kingstown",
+   "stadium": "Arnos Vale Stadium",
+   "capacity": 18000,
+   "nickname": "Vincy Heat",
+   "colours": [
+    "#0072C6",
+    "#FCD116"
+   ],
+   "cultures": {
+    "trinidadian": 100
+   },
+   "language": "English",
+   "leagues": []
+  },
+  {
+   "code": "SUR",
+   "name": "Suriname",
+   "confed": "North America",
+   "shadow": true,
+   "light": true,
+   "strength": 58,
+   "reputation": 42,
+   "development": 42,
+   "economy": 36,
+   "game_importance": 82,
+   "capital": "Paramaribo",
+   "stadium": "Franklin Essed Stadion",
+   "capacity": 7000,
+   "nickname": "The Natio",
+   "colours": [
+    "#377E3F",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "curacao": 100
+   },
+   "language": "Dutch",
+   "leagues": [
+    "NED",
+    "BEL"
+   ]
+  },
+  {
+   "code": "NCA",
+   "name": "Nicaragua",
+   "confed": "North America",
+   "shadow": true,
+   "light": true,
+   "strength": 52,
+   "reputation": 34,
+   "development": 40,
+   "economy": 22,
+   "game_importance": 62,
+   "capital": "Managua",
+   "stadium": "Estadio Nacional de Futbol",
+   "capacity": 20000,
+   "nickname": "The Blue and White",
+   "colours": [
+    "#0067C6",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "central_american": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "CRC"
+   ]
+  },
+  {
+   "code": "DOM",
+   "name": "Dominican Republic",
+   "confed": "North America",
+   "shadow": true,
+   "light": true,
+   "strength": 51,
+   "reputation": 32,
+   "development": 40,
+   "economy": 46,
+   "game_importance": 40,
+   "capital": "Santo Domingo",
+   "stadium": "Estadio Olimpico Felix Sanchez",
+   "capacity": 27000,
+   "nickname": "The Tricolour",
+   "colours": [
+    "#002D62",
+    "#CE1126"
+   ],
+   "cultures": {
+    "latin": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ESP"
+   ]
+  },
+  {
+   "code": "GRN",
+   "name": "Grenada",
+   "confed": "North America",
+   "shadow": true,
+   "light": true,
+   "strength": 48,
+   "reputation": 28,
+   "development": 36,
+   "economy": 40,
+   "game_importance": 74,
+   "capital": "St. George's",
+   "stadium": "Kirani James Athletic Stadium",
+   "capacity": 8000,
+   "nickname": "The Spice Boys",
+   "colours": [
+    "#CE1126",
+    "#FCD116"
+   ],
+   "cultures": {
+    "trinidadian": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG"
+   ]
+  },
+  {
+   "code": "SKN",
+   "name": "Saint Kitts and Nevis",
+   "confed": "North America",
+   "shadow": true,
+   "light": true,
+   "strength": 47,
+   "reputation": 28,
+   "development": 36,
+   "economy": 58,
+   "game_importance": 72,
+   "capital": "Basseterre",
+   "stadium": "Warner Park",
+   "capacity": 4000,
+   "nickname": "The Sugar Boyz",
+   "colours": [
+    "#009E49",
+    "#CE1126"
+   ],
+   "cultures": {
+    "trinidadian": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG"
+   ]
+  },
+  {
+   "code": "PUR",
+   "name": "Puerto Rico",
+   "confed": "North America",
+   "shadow": true,
+   "light": true,
+   "strength": 48,
+   "reputation": 30,
+   "development": 38,
+   "economy": 66,
+   "game_importance": 40,
+   "capital": "San Juan",
+   "stadium": "Juan Ramon Loubriel Stadium",
+   "capacity": 22000,
+   "nickname": "The Blue Hurricane",
+   "colours": [
+    "#EF0000",
+    "#0050EF"
+   ],
+   "cultures": {
+    "latin": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "USA"
+   ]
   }
  ],
  "cultures": {
+  "south_asian": {
+   "first": [
+    "Aditya",
+    "Akash",
+    "Amrinder",
+    "Anirudh",
+    "Anwar",
+    "Apuia",
+    "Ashique",
+    "Bipin",
+    "Brandon",
+    "Gurpreet",
+    "Irfan",
+    "Jeakson",
+    "Lallianzuala",
+    "Liston",
+    "Mandar",
+    "Manvir",
+    "Naorem",
+    "Nikhil",
+    "Pritam",
+    "Rahul",
+    "Sahal",
+    "Sandesh",
+    "Subhasish",
+    "Suresh",
+    "Udanta",
+    "Vikram"
+   ],
+   "last": [
+    "Ali",
+    "Bheke",
+    "Bose",
+    "Chhangte",
+    "Colaco",
+    "Das",
+    "Desai",
+    "Fernandes",
+    "Gill",
+    "Jhingan",
+    "Kotal",
+    "Kumar",
+    "Mahesh",
+    "Mishra",
+    "Nair",
+    "Pandita",
+    "Pillai",
+    "Rai",
+    "Rajan",
+    "Rao",
+    "Samad",
+    "Sandhu",
+    "Sharma",
+    "Singh",
+    "Thapa",
+    "Wangjam",
+    "Yadav"
+   ],
+   "skin": [
+    0,
+    0,
+    15,
+    40,
+    35,
+    10
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "cantonese": {
+   "first": [
+    "Chun",
+    "Ho",
+    "Hin",
+    "Jun",
+    "Ka",
+    "Kin",
+    "Lok",
+    "Man",
+    "Ming",
+    "Philip",
+    "Shing",
+    "Siu",
+    "Tak",
+    "Tsz",
+    "Wai",
+    "Wang",
+    "Wing",
+    "Yat",
+    "Yiu",
+    "Yu"
+   ],
+   "last": [
+    "Au",
+    "Chan",
+    "Cheng",
+    "Cheung",
+    "Chow",
+    "Fung",
+    "Ho",
+    "Huang",
+    "Ip",
+    "Lam",
+    "Lau",
+    "Law",
+    "Lee",
+    "Leung",
+    "Li",
+    "Lo",
+    "Ng",
+    "Poon",
+    "Sun",
+    "Tam",
+    "Tan",
+    "Tsang",
+    "Wong",
+    "Wu",
+    "Yip",
+    "Yu",
+    "Yuen"
+   ],
+   "skin": [
+    10,
+    55,
+    30,
+    5,
+    0,
+    0
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "west_african_en": {
+   "first": [
+    "Abdoulie",
+    "Abdul",
+    "Alhaji",
+    "Alieu",
+    "Ansu",
+    "Assan",
+    "Bubacarr",
+    "Ebrima",
+    "Emmanuel",
+    "Foday",
+    "Ibrahim",
+    "James",
+    "Kei",
+    "Lamin",
+    "Mohamed",
+    "Momodou",
+    "Musa",
+    "Mustapha",
+    "Omar",
+    "Oscar",
+    "Patrick",
+    "Samuel",
+    "Sheriff",
+    "Sulayman",
+    "Yankuba",
+    "Yusupha"
+   ],
+   "last": [
+    "Bah",
+    "Bangura",
+    "Barrow",
+    "Bojang",
+    "Camara",
+    "Ceesay",
+    "Colley",
+    "Conteh",
+    "Cooper",
+    "Darboe",
+    "Fofana",
+    "Gomez",
+    "Jallow",
+    "Jammeh",
+    "Janneh",
+    "Johnson",
+    "Kamara",
+    "Kanu",
+    "Kargbo",
+    "Koroma",
+    "Mansaray",
+    "Minteh",
+    "Njie",
+    "Sanneh",
+    "Sanyang",
+    "Sesay",
+    "Sillah",
+    "Touray",
+    "Turay"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    15,
+    45,
+    38
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "lusophone_african": {
+   "first": [
+    "Alfa",
+    "Beto",
+    "Bruno",
+    "Bura",
+    "Carlos",
+    "Clesio",
+    "Domingos",
+    "Edmilson",
+    "Elias",
+    "Emilio",
+    "Fali",
+    "Geny",
+    "Iban",
+    "Jefferson",
+    "Jesus",
+    "Joao",
+    "Jorge",
+    "Jose",
+    "Judilson",
+    "Manuel",
+    "Mario",
+    "Marcelo",
+    "Nanu",
+    "Pablo",
+    "Pepe",
+    "Reinildo",
+    "Sori",
+    "Stanley",
+    "Witi",
+    "Zito"
+   ],
+   "last": [
+    "Balde",
+    "Bonde",
+    "Bikoro",
+    "Camara",
+    "Cande",
+    "Catamo",
+    "Cassama",
+    "Djalo",
+    "Dabo",
+    "Embalo",
+    "Esono",
+    "Fernandes",
+    "Ganet",
+    "Gomes",
+    "Lopes",
+    "Mabil",
+    "Mandava",
+    "Mane",
+    "Mendes",
+    "Mendy",
+    "Miquissone",
+    "Nlavo",
+    "Nsue",
+    "Obiang",
+    "Owono",
+    "Pinto",
+    "Rodrigues",
+    "Salvador",
+    "Sanca",
+    "Semedo"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    15,
+    45,
+    38
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "comorian": {
+   "first": [
+    "Abdallah",
+    "Ahmed",
+    "Ali",
+    "Anfane",
+    "Bendjaloud",
+    "Benjaloud",
+    "Chaker",
+    "Faiz",
+    "Fouad",
+    "Ibrahim",
+    "Iyad",
+    "Kassim",
+    "Mohamed",
+    "Myziane",
+    "Nakibou",
+    "Rafidine",
+    "Said",
+    "Salim",
+    "Yacine",
+    "Youssouf",
+    "Zaydou"
+   ],
+   "last": [
+    "Abdou",
+    "Ahamada",
+    "Ali",
+    "Aboubakari",
+    "Bachirou",
+    "Bakari",
+    "Boina",
+    "Boura",
+    "Changama",
+    "Hassan",
+    "M'Changama",
+    "M'Dahoma",
+    "Maolida",
+    "Mattoir",
+    "Mogni",
+    "Mohamed",
+    "Oussoufa",
+    "Said",
+    "Selemani",
+    "Soilihi",
+    "Youssouf",
+    "Zahary"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    15,
+    45,
+    38
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "malagasy": {
+   "first": [
+    "Andry",
+    "Anicet",
+    "Arnaud",
+    "Carolus",
+    "Clavin",
+    "Dax",
+    "Faneva",
+    "Hakim",
+    "Ibrahim",
+    "Jean",
+    "Jerome",
+    "Johann",
+    "Lalaina",
+    "Loic",
+    "Marco",
+    "Melvin",
+    "Njiva",
+    "Pascal",
+    "Rayan",
+    "Romain",
+    "Tendry",
+    "Thomas",
+    "Toky",
+    "Warren"
+   ],
+   "last": [
+    "Abel",
+    "Amada",
+    "Andriamahitsinoro",
+    "Andriamatsinoro",
+    "Andrianarimanana",
+    "Bapasy",
+    "Caddy",
+    "Couturier",
+    "Dabo",
+    "Fontaine",
+    "Ilaimaharitra",
+    "Lapoussin",
+    "Metanire",
+    "Morel",
+    "Mombris",
+    "Nomenjanahary",
+    "Paulin",
+    "Raheriniaina",
+    "Rakotoharimalala",
+    "Randriamanampy",
+    "Randrianantenaina",
+    "Randrianasolo",
+    "Ratsimbazafy",
+    "Raveloson",
+    "Razakanantenaina"
+   ],
+   "skin": [
+    0,
+    0,
+    10,
+    35,
+    40,
+    15
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "great_lakes": {
+   "first": [
+    "Abedi",
+    "Ange",
+    "Bienvenue",
+    "Bonfils",
+    "Christian",
+    "Claude",
+    "Cyubahiro",
+    "Dieudonne",
+    "Djihad",
+    "Eric",
+    "Frank",
+    "Gael",
+    "Haruna",
+    "Innocent",
+    "Jean",
+    "Jordan",
+    "Kevin",
+    "Lague",
+    "Muhadjiri",
+    "Olivier",
+    "Patrick",
+    "Saido",
+    "Saidi",
+    "Thierry",
+    "Yannick"
+   ],
+   "last": [
+    "Bigirimana",
+    "Bimenyimana",
+    "Bizimana",
+    "Hakizimana",
+    "Imanishimwe",
+    "Kagere",
+    "Kanakimana",
+    "Mangwende",
+    "Manzi",
+    "Mugisha",
+    "Mukunzi",
+    "Mutsinzi",
+    "Ndayishimiye",
+    "Ndikumana",
+    "Ngando",
+    "Ngendakumana",
+    "Niyomugabo",
+    "Niyonkuru",
+    "Niyonzima",
+    "Nkundimana",
+    "Nshimiyimana",
+    "Nshuti",
+    "Omborenga",
+    "Rwatubyaye",
+    "Tuyisenge"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    15,
+    45,
+    38
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "ethiopian": {
+   "first": [
+    "Abel",
+    "Abubeker",
+    "Aschalew",
+    "Beneyam",
+    "Biniyam",
+    "Bereket",
+    "Canaan",
+    "Dawa",
+    "Fasil",
+    "Gatoch",
+    "Getaneh",
+    "Girma",
+    "Mesfin",
+    "Mesud",
+    "Mignot",
+    "Ramadan",
+    "Shemeket",
+    "Shimeles",
+    "Surafel",
+    "Suleman",
+    "Tafesse",
+    "Wegene",
+    "Yared",
+    "Yohannes"
+   ],
+   "last": [
+    "Abebe",
+    "Alemu",
+    "Assefa",
+    "Bekele",
+    "Belay",
+    "Bogale",
+    "Desta",
+    "Fikre",
+    "Gebremariam",
+    "Gebremichael",
+    "Girma",
+    "Gugsa",
+    "Hamid",
+    "Hotessa",
+    "Kebede",
+    "Lemma",
+    "Markneh",
+    "Mohammed",
+    "Nasir",
+    "Panom",
+    "Solomon",
+    "Tadesse",
+    "Tamene",
+    "Teklemariam",
+    "Tesfaye",
+    "Worku",
+    "Yusuf"
+   ],
+   "skin": [
+    0,
+    0,
+    5,
+    30,
+    45,
+    20
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "somali": {
+   "first": [
+    "Abdi",
+    "Abdirahman",
+    "Abdulkadir",
+    "Abdullahi",
+    "Ahmed",
+    "Ali",
+    "Anwar",
+    "Ayub",
+    "Faysal",
+    "Guled",
+    "Hamza",
+    "Hassan",
+    "Ibrahim",
+    "Ismail",
+    "Liban",
+    "Mohamed",
+    "Mohamud",
+    "Mukhtar",
+    "Omar",
+    "Said",
+    "Yasin",
+    "Yusuf",
+    "Zakaria"
+   ],
+   "last": [
+    "Abdi",
+    "Abdullahi",
+    "Abukar",
+    "Aden",
+    "Ahmed",
+    "Ali",
+    "Awale",
+    "Dahir",
+    "Duale",
+    "Farah",
+    "Gedi",
+    "Hassan",
+    "Hersi",
+    "Hussein",
+    "Ibrahim",
+    "Isse",
+    "Jama",
+    "Mohamed",
+    "Muse",
+    "Nur",
+    "Omar",
+    "Osman",
+    "Sheikh",
+    "Warsame",
+    "Yusuf"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    25,
+    50,
+    23
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "eritrean": {
+   "first": [
+    "Abel",
+    "Alexander",
+    "Amanuel",
+    "Biniam",
+    "Daniel",
+    "Dawit",
+    "Ermias",
+    "Filmon",
+    "Henok",
+    "Isaias",
+    "Kidane",
+    "Meron",
+    "Merhawi",
+    "Metkel",
+    "Mohammed",
+    "Natnael",
+    "Robel",
+    "Samuel",
+    "Senai",
+    "Simon",
+    "Yonas",
+    "Yosief"
+   ],
+   "last": [
+    "Abraha",
+    "Andom",
+    "Araya",
+    "Asfaha",
+    "Berhane",
+    "Fessehaye",
+    "Gebremeskel",
+    "Ghebreab",
+    "Ghirmay",
+    "Habte",
+    "Habtemariam",
+    "Haile",
+    "Kahsay",
+    "Kidane",
+    "Medhanie",
+    "Mehari",
+    "Mesfin",
+    "Okbay",
+    "Solomon",
+    "Tecle",
+    "Tekle",
+    "Tesfagabir",
+    "Tesfay",
+    "Weldu",
+    "Yohannes"
+   ],
+   "skin": [
+    0,
+    0,
+    5,
+    30,
+    45,
+    20
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
   "albanian": {
    "first": [
     "Arber",

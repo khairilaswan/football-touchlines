@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 
+use super::crowns;
 use super::data::{self, confed_of};
 use super::setup::{competition_id, INTL};
 use super::{round_robin, table, window, Edition, Group, Intl, IntlFixture, Row, Stage, Tie};
@@ -22,11 +23,11 @@ use crate::rng::{hash_str, Rng};
 
 const GROUP_LETTERS: &str = "ABCDEFGHIJKL";
 
-fn letter(i: usize) -> char {
+pub(super) fn letter(i: usize) -> char {
     GROUP_LETTERS.chars().nth(i).unwrap_or('?')
 }
 
-fn rng_for(career: &Career, label: &str) -> Rng {
+pub(super) fn rng_for(career: &Career, label: &str) -> Rng {
     Rng::new(career.seed ^ hash_str(&format!("intl-{label}")))
 }
 
@@ -98,6 +99,16 @@ const GROUNDS_2028: [(&str, u32, &str); 9] = [
     ("Villa Park, Birmingham", 50_000, "ENG"),
 ];
 
+/// The grounds named for a real tournament, the final's first.
+fn named_grounds(edition: &str) -> &'static [(&'static str, u32, &'static str)] {
+    match edition {
+        "euro_crown-2028" => &GROUNDS_2028,
+        "asia_crown-2027" => &crowns::GROUNDS_ASIA_2027,
+        "africa_crown-2027" => &crowns::GROUNDS_AFRICA_2027,
+        _ => &[],
+    }
+}
+
 /// The smallest ground a tournament goes to while there are others.
 const TOURNAMENT_CAPACITY: u32 = 30_000;
 
@@ -105,8 +116,9 @@ const TOURNAMENT_CAPACITY: u32 = 30_000;
 /// where they have been named (in a real-data world), else the host
 /// nations' national stadiums and largest club grounds by size.
 pub fn host_grounds(world: &World, edition: &str, hosts: &[String]) -> Vec<Ground> {
-    if edition == "euro_crown-2028" && !world.meta.provenance.fictional && GROUNDS_2028.iter().all(|g| hosts.iter().any(|h| h == g.2)) {
-        return GROUNDS_2028.iter().map(|&(name, capacity, nation)| Ground { name: name.into(), capacity, nation: nation.into() }).collect();
+    let named = named_grounds(edition);
+    if !named.is_empty() && !world.meta.provenance.fictional && named.iter().all(|g| hosts.iter().any(|h| h == g.2)) {
+        return named.iter().map(|&(name, capacity, nation)| Ground { name: name.into(), capacity, nation: nation.into() }).collect();
     }
     let per = match hosts.len() {
         0..=1 => 9,
@@ -152,13 +164,14 @@ pub fn venue_capacity(world: &World, venue: &str) -> Option<u32> {
     }
     let club = || world.stadiums.iter().find(|s| venue.strip_prefix(s.name.as_str()).and_then(|r| r.strip_prefix(", ")) == Some(s.town.as_str())).map(|s| s.capacity);
     let national = || world.nations.iter().find(|n| home_venue(world, &n.code) == venue).map(|n| national_capacity(world, &n.code));
-    national().or_else(club).or_else(|| GROUNDS_2028.iter().find(|g| g.0 == venue).map(|g| g.1))
+    let named = || ["euro_crown-2028", "asia_crown-2027", "africa_crown-2027"].iter().flat_map(|e| named_grounds(e)).find(|g| g.0 == venue).map(|g| g.1);
+    national().or_else(club).or_else(named)
 }
 
 /// Grounds for a list of matches in date order: a host plays in its own
 /// country, no ground is used two days running while another is free, and
 /// the least used go first.
-fn share_grounds(grounds: &[Ground], hosts: &[String], matches: &[(Date, String, String)]) -> Vec<String> {
+pub(super) fn share_grounds(grounds: &[Ground], hosts: &[String], matches: &[(Date, String, String)]) -> Vec<String> {
     let mut used: Vec<Vec<Date>> = vec![Vec::new(); grounds.len()];
     let mut order: Vec<usize> = (0..matches.len()).collect();
     // Hosts choose first on each day.
@@ -269,7 +282,7 @@ fn sizes(n: usize, groups: usize) -> Vec<usize> {
 }
 
 /// Pots for groups of uneven sizes: as many pots as the largest group.
-fn draw_uneven(rng: &mut Rng, ranked: &[String], group_sizes: &[usize], ok: &dyn Fn(&[String], &str) -> bool) -> Vec<Vec<String>> {
+pub(super) fn draw_uneven(rng: &mut Rng, ranked: &[String], group_sizes: &[usize], ok: &dyn Fn(&[String], &str) -> bool) -> Vec<Vec<String>> {
     let groups = group_sizes.len();
     let mut pots = pots_of(ranked, groups);
     let mut out = draw_groups(rng, &pots, groups, ok);
@@ -293,7 +306,7 @@ fn ahead(dates: &[Date], today: Date) -> Vec<Date> {
 }
 
 /// Window dates for a list of (year, month).
-fn window_days(list: &[(i32, u8)]) -> Vec<Date> {
+pub(super) fn window_days(list: &[(i32, u8)]) -> Vec<Date> {
     list.iter().flat_map(|&(y, m)| window(y, m)).collect()
 }
 
@@ -301,7 +314,7 @@ fn window_days(list: &[(i32, u8)]) -> Vec<Date> {
 /// (single when the dates are short). `rest` lets a group put a team's
 /// rest rounds first (on the earliest dates).
 #[allow(clippy::too_many_arguments)]
-fn schedule_groups(
+pub(super) fn schedule_groups(
     world: &World,
     intl: &mut Intl,
     edition: &str,
@@ -342,7 +355,7 @@ fn schedule_groups(
     }
 }
 
-fn mark(career: &mut Career, key: &str) -> bool {
+pub(super) fn mark(career: &mut Career, key: &str) -> bool {
     if career.intl.done.iter().any(|k| k == key) {
         return false;
     }
@@ -352,6 +365,7 @@ fn mark(career: &mut Career, key: &str) -> bool {
 
 /// Scheduled steps by date: new editions and draws.
 pub fn plan(world: &World, career: &mut Career) {
+    crowns::plan(world, career);
     let today = career.date;
     let y = today.year;
     for e in [y - 1, y] {
@@ -557,7 +571,7 @@ fn create_ens(world: &World, career: &mut Career, e: i32) {
 }
 
 /// A group's table by index in its stage.
-fn group_table(intl: &Intl, ed: &Edition, stage: &str, gi: usize) -> Vec<Row> {
+pub(super) fn group_table(intl: &Intl, ed: &Edition, stage: &str, gi: usize) -> Vec<Row> {
     let s = ed.stage(stage).unwrap();
     table(intl, &ed.key, stage, gi as u8, &s.groups[gi].teams)
 }
@@ -786,11 +800,43 @@ fn create_confed_qualifying(world: &World, career: &mut Career, t: i32, confed: 
     let comp = comp_of(&key).to_string();
     let auto = auto_hosts(&career.intl, t);
     let teams: Vec<String> = of_confed(&career.intl, confed).into_iter().filter(|c| !auto.contains(c)).collect();
+    // With more than twelve nations North America starts with ties in March:
+    // the best go straight to the three groups of four in the autumn.
+    let march = window(t - 1, 3);
+    if confed == "North America" && teams.len() > NORTH_GROUPS && career.date < march[0] {
+        let ties = teams.len().min(2 * NORTH_GROUPS) - NORTH_GROUPS;
+        let pool = &teams[NORTH_GROUPS - ties..(NORTH_GROUPS + ties)];
+        let ties: Vec<Tie> = (0..ties)
+            .map(|i| Tie { label: format!("First round, tie {}", i + 1), a: pool[i].clone(), b: pool[2 * ties - 1 - i].clone(), legs: 2, ..Default::default() })
+            .collect();
+        let name = format!("{} {t}", display_name(world, &comp));
+        career.intl.editions.push(Edition { key: key.clone(), comp, name, year: t, ..Default::default() });
+        crowns::two_legged(world, career, &key, "r1", "First round", ties, march);
+        return;
+    }
+    let name = format!("{} {t}", display_name(world, &comp));
+    career.intl.editions.push(Edition { key, comp, name, year: t, ..Default::default() });
+    confed_groups(world, career, t, confed, teams);
+}
+
+/// Teams in North America's autumn groups.
+const NORTH_GROUPS: usize = 12;
+
+/// Draws a confederation's Globe Cup qualifying groups.
+fn confed_groups(world: &World, career: &mut Career, t: i32, confed: &str, mut teams: Vec<String>) {
+    let key = format!("globe_q_{}-{t}", confed_key(confed));
+    if confed == "North America" {
+        teams.truncate(NORTH_GROUPS);
+    }
+    // Every direct place in Africa goes to a group winner; Asia plays in
+    // groups of six at most. Two match days a window allow ten rounds.
+    let hosts = auto_hosts(&career.intl, t).iter().filter(|h| confed_of(h) == confed).count();
+    let africa = confed_slots(confed).0.saturating_sub(hosts).max(teams.len().div_ceil(6));
     let (n_groups, dates) = match confed {
         "South America" => (1, window_days(&[(t - 2, 6), (t - 2, 9), (t - 2, 10), (t - 2, 11), (t - 1, 3), (t - 1, 6), (t - 1, 9), (t - 1, 10), (t - 1, 11)])),
         "North America" => (3, window_days(&[(t - 1, 9), (t - 1, 10), (t - 1, 11)])),
-        "Africa" => (4, window_days(&[(t - 1, 3), (t - 1, 6), (t - 1, 9), (t - 1, 10), (t - 1, 11)])),
-        "Asia" => (3, window_days(&[(t - 1, 3), (t - 1, 6), (t - 1, 9), (t - 1, 10), (t - 1, 11)])),
+        "Africa" => (if teams.len() < 30 { 4 } else { africa }, window_days(&[(t - 1, 3), (t - 1, 6), (t - 1, 9), (t - 1, 10), (t - 1, 11)])),
+        "Asia" => (teams.len().div_ceil(6).max(3), window_days(&[(t - 1, 3), (t - 1, 6), (t - 1, 9), (t - 1, 10), (t - 1, 11)])),
         _ => (1, window_days(&[(t - 1, 3), (t - 1, 6), (t - 1, 9), (t - 1, 10), (t - 1, 11)])),
     };
     let dates = ahead(&dates, career.date);
@@ -801,8 +847,6 @@ fn create_confed_qualifying(world: &World, career: &mut Career, t: i32, confed: 
         .enumerate()
         .map(|(i, g)| Group { name: if n_groups == 1 { "Table".to_string() } else { format!("Group {}", letter(i)) }, teams: g })
         .collect();
-    let name = format!("{} {t}", display_name(world, &comp));
-    career.intl.editions.push(Edition { key: key.clone(), comp, name, year: t, ..Default::default() });
     schedule_groups(world, &mut career.intl, &key, "groups", "", &groups, 0, &dates, &|_| None, 25);
     let ed = career.intl.editions.iter_mut().find(|x| x.key == key).unwrap();
     ed.stages.push(Stage { key: "groups".into(), name: "Groups".into(), groups, ..Default::default() });
@@ -810,7 +854,7 @@ fn create_confed_qualifying(world: &World, career: &mut Career, t: i32, confed: 
 
 /// Every team of a group stage in place order: all group winners first
 /// (best record first), then all runners-up, and so on.
-fn by_place(intl: &Intl, ed: &Edition) -> Vec<(usize, Row)> {
+pub(super) fn by_place(intl: &Intl, ed: &Edition) -> Vec<(usize, Row)> {
     let Some(st) = ed.stage("groups") else { return Vec::new() };
     let mut all: Vec<(usize, Row)> = Vec::new();
     for gi in 0..st.groups.len() {
@@ -1067,69 +1111,45 @@ pub fn finalists(intl: &Intl, t: i32) -> Vec<String> {
 }
 
 /// Day offsets from a tournament's opening day for each stage.
-fn days_of(euro: bool, stage: &str) -> Vec<i64> {
-    match (euro, stage) {
-        (true, "r16") => vec![15, 15, 16, 16, 17, 17, 18, 18],
-        (true, "qf") => vec![21, 21, 22, 22],
-        (true, "sf") => vec![25, 26],
-        (true, "final") => vec![30],
-        (false, "r32") => (0..16).map(|i| 16 + i / 4).collect(),
-        (false, "r16") => (0..8).map(|i| 22 + i / 2).collect(),
-        (false, "qf") => vec![28, 28, 29, 29],
-        (false, "sf") => vec![32, 33],
-        (false, "third") => vec![36],
-        (false, "final") => vec![37],
-        _ => Vec::new(),
+pub(super) fn days_of(comp: &str, stage: &str) -> Vec<i64> {
+    match (comp, stage) {
+        ("euro_crown", "r16") => vec![15, 15, 16, 16, 17, 17, 18, 18],
+        ("euro_crown", "qf") => vec![21, 21, 22, 22],
+        ("euro_crown", "sf") => vec![25, 26],
+        ("euro_crown", "final") => vec![30],
+        ("globe_cup", "r32") => (0..16).map(|i| 16 + i / 4).collect(),
+        ("globe_cup", "r16") => (0..8).map(|i| 22 + i / 2).collect(),
+        ("globe_cup", "qf") => vec![28, 28, 29, 29],
+        ("globe_cup", "sf") => vec![32, 33],
+        ("globe_cup", "third") => vec![36],
+        ("globe_cup", "final") => vec![37],
+        _ => crowns::days(comp, stage),
     }
 }
 
-fn opening_day(t: i32, euro: bool) -> Date {
-    if euro {
-        Date::new(t, 6, 8).next_weekday(4)
-    } else {
-        Date::new(t, 6, 10).next_weekday(3)
+pub(super) fn opening_day(t: i32, comp: &str) -> Date {
+    match comp {
+        "euro_crown" => Date::new(t, 6, 8).next_weekday(4),
+        "globe_cup" => Date::new(t, 6, 10).next_weekday(3),
+        _ => crowns::opens(comp, t),
     }
 }
 
-fn create_tournament(world: &World, career: &mut Career, t: i32) {
-    let Some(kind) = super::tournament_of(t) else { return };
-    let euro = kind == "euro_crown";
-    let key = format!("{kind}-{t}");
-    if career.intl.edition(&key).is_none() {
-        hosts_for(world, career, t);
-    }
-    let teams = finalists(&career.intl, t);
-    let hosts: Vec<String> = career.intl.edition(&key).map(|e| e.hosts.clone()).unwrap_or_default().into_iter().filter(|h| teams.contains(h)).collect();
-    let n_groups = if euro { 6 } else { 12 };
-    let mut ranked: Vec<String> = teams.iter().filter(|c| !hosts.contains(c)).cloned().collect();
-    ranked.sort_by(|a, b| career.intl.points(b).total_cmp(&career.intl.points(a)));
-    let mut order = hosts.clone();
-    order.extend(ranked);
-    let mut pots = pots_of(&order, n_groups);
-    let mut rng = rng_for(career, &key);
+/// Draws a finals tournament's groups from pots of ranked teams (`order`:
+/// the hosts, then the rest by ranking). Hosts open groups A, B, C...
+pub(super) fn draw_finals(rng: &mut Rng, hosts: &[String], order: &[String], n_groups: usize, ok: &dyn Fn(&[String], &str) -> bool) -> Vec<Vec<String>> {
+    let mut pots = pots_of(order, n_groups);
     // Hosts open groups A, B, C...: take them out of pot 1 and seat them first.
     let host_n = hosts.len().min(n_groups);
     let pot1_rest: Vec<String> = pots[0].iter().skip(host_n).cloned().collect();
     pots[0] = pot1_rest;
-    let ok = |g: &[String], team: &str| -> bool {
-        if euro {
-            return true;
-        }
-        let c = confed_of(team);
-        let same = g.iter().filter(|x| confed_of(x) == c).count();
-        if c == "Europe" {
-            same < 2
-        } else {
-            same < 1
-        }
-    };
     // Draw pots 1 to 4 into the groups the hosts do not already lead.
     let mut groups: Vec<Vec<String>> = vec![Vec::new(); n_groups];
     for (i, h) in hosts.iter().take(n_groups).enumerate() {
         groups[i].push(h.clone());
     }
     let open: Vec<usize> = (host_n..n_groups).collect();
-    let drawn_first = draw_groups(&mut rng, &[pots[0].clone()], open.len(), &|_, _| true);
+    let drawn_first = draw_groups(rng, &[pots[0].clone()], open.len(), &|_, _| true);
     for (k, g) in open.iter().enumerate() {
         groups[*g].extend(drawn_first.get(k).cloned().unwrap_or_default());
     }
@@ -1165,8 +1185,35 @@ fn create_tournament(world: &World, career: &mut Career, t: i32) {
             }
         }
     }
+    groups
+}
+
+fn create_tournament(world: &World, career: &mut Career, t: i32) {
+    let Some(kind) = super::tournament_of(t) else { return };
+    let euro = kind == "euro_crown";
+    let key = format!("{kind}-{t}");
+    if career.intl.edition(&key).is_none() {
+        hosts_for(world, career, t);
+    }
+    let teams = finalists(&career.intl, t);
+    let hosts: Vec<String> = career.intl.edition(&key).map(|e| e.hosts.clone()).unwrap_or_default().into_iter().filter(|h| teams.contains(h)).collect();
+    let n_groups = if euro { 6 } else { 12 };
+    let mut ranked: Vec<String> = teams.iter().filter(|c| !hosts.contains(c)).cloned().collect();
+    ranked.sort_by(|a, b| career.intl.points(b).total_cmp(&career.intl.points(a)));
+    let mut order = hosts.clone();
+    order.extend(ranked);
+    let mut rng = rng_for(career, &key);
+    let ok = |g: &[String], team: &str| -> bool {
+        if euro {
+            return true;
+        }
+        let c = confed_of(team);
+        let same = g.iter().filter(|x| confed_of(x) == c).count();
+        same < if c == "Europe" { 2 } else { 1 }
+    };
+    let groups = draw_finals(&mut rng, &hosts, &order, n_groups, &ok);
     let groups: Vec<Group> = groups.into_iter().enumerate().map(|(i, g)| Group { name: format!("Group {}", letter(i)), teams: g }).collect();
-    let open_day = opening_day(t, euro);
+    let open_day = opening_day(t, kind);
     let all_hosts = career.intl.edition(&key).map(|e| e.hosts.clone()).unwrap_or_default();
     let grounds = host_grounds(world, &key, &all_hosts);
     let per_day = if euro { 2 } else { 3 };
@@ -1197,14 +1244,6 @@ fn create_tournament(world: &World, career: &mut Career, t: i32) {
 fn first_knockout(intl: &Intl, ed: &Edition, euro: bool) -> Vec<Tie> {
     let st = ed.stage("groups").unwrap();
     let tables: Vec<Vec<Row>> = (0..st.groups.len()).map(|gi| group_table(intl, ed, "groups", gi)).collect();
-    let pos = |g: char, p: usize| -> String {
-        let gi = GROUP_LETTERS.find(g).unwrap_or(0);
-        tables.get(gi).and_then(|t| t.get(p)).map(|r| r.code.clone()).unwrap_or_default()
-    };
-    let mut thirds: Vec<(char, Row)> = tables.iter().enumerate().filter_map(|(gi, t)| t.get(2).map(|r| (letter(gi), r.clone()))).collect();
-    thirds.sort_by(|a, b| b.1.per_game().partial_cmp(&a.1.per_game()).unwrap_or(std::cmp::Ordering::Equal));
-    let take = if euro { 4 } else { 8 };
-    let best: Vec<char> = thirds.iter().take(take).map(|t| t.0).collect();
     // (side a, side b): "1A" winner, "2C" runner-up, "3ADEF" best third from those groups.
     let plan: Vec<(&str, &str)> = if euro {
         vec![("1B", "3ADEF"), ("1A", "2C"), ("1F", "3ABC"), ("2D", "2E"), ("1E", "3ABCD"), ("1D", "2F"), ("1C", "3DEF"), ("2A", "2B")]
@@ -1228,8 +1267,22 @@ fn first_knockout(intl: &Intl, ed: &Edition, euro: bool) -> Vec<Tie> {
             ("1K", "3DEIJL"),
         ]
     };
+    seat_bracket(&tables, &plan, if euro { 4 } else { 8 }, if euro { "Round of 16" } else { "Round of 32" })
+}
+
+/// The first knockout round from a plan of sides: "1A" is group A's winner
+/// ("2A" its second, and so on), "3ADEF" one of the `take` best third-placed
+/// teams, from one of those groups.
+pub(super) fn seat_bracket(tables: &[Vec<Row>], plan: &[(&str, &str)], take: usize, name: &str) -> Vec<Tie> {
+    let pos = |g: char, p: usize| -> String {
+        let gi = GROUP_LETTERS.find(g).unwrap_or(0);
+        tables.get(gi).and_then(|t| t.get(p)).map(|r| r.code.clone()).unwrap_or_default()
+    };
+    let mut thirds: Vec<(char, Row)> = tables.iter().enumerate().filter_map(|(gi, t)| t.get(2).map(|r| (letter(gi), r.clone()))).collect();
+    thirds.sort_by(|a, b| b.1.per_game().partial_cmp(&a.1.per_game()).unwrap_or(std::cmp::Ordering::Equal));
+    let best: Vec<char> = thirds.iter().take(take).map(|t| t.0).collect();
     // Seat the best thirds into their slots (backtracking).
-    let slots: Vec<(usize, Vec<char>)> = plan.iter().enumerate().filter(|(_, p)| p.1.starts_with('3')).map(|(i, p)| (i, p.1[1..].chars().collect())).collect();
+    let slots: Vec<(usize, Vec<char>)> = plan.iter().enumerate().filter(|(_, p)| p.1.starts_with('3') && take > 0).map(|(i, p)| (i, p.1[1..].chars().collect())).collect();
     fn seat(slots: &[(usize, Vec<char>)], k: usize, left: &mut Vec<char>, out: &mut Vec<char>) -> bool {
         if k == slots.len() {
             return true;
@@ -1255,16 +1308,14 @@ fn first_knockout(intl: &Intl, ed: &Edition, euro: bool) -> Vec<Tie> {
     }
     let side = |s: &str, i: usize| -> String {
         let mut c = s.chars();
-        match c.next() {
-            Some('1') => pos(c.next().unwrap_or('A'), 0),
-            Some('2') => pos(c.next().unwrap_or('A'), 1),
+        match c.next().and_then(|d| d.to_digit(10)) {
+            Some(p) if p != 3 || take == 0 => pos(c.next().unwrap_or('A'), p as usize - 1),
             _ => {
                 let k = slots.iter().position(|x| x.0 == i).unwrap_or(0);
                 seated.get(k).map(|g| pos(*g, 2)).unwrap_or_default()
             }
         }
     };
-    let name = if euro { "Round of 16" } else { "Round of 32" };
     plan.iter()
         .enumerate()
         .map(|(i, p)| Tie { label: format!("{name}, match {}", i + 1), a: side(p.0, i), b: side(p.1, i), legs: 1, winner: None, stakes: None })
@@ -1288,7 +1339,7 @@ fn next_round(prev: &Stage, label: &str) -> Vec<Tie> {
         .collect()
 }
 
-fn add_round(world: &World, career: &mut Career, key: &str, stage: &str, name: &str, ties: Vec<Tie>, days: Vec<Date>, weight: u8) {
+pub(super) fn add_round(world: &World, career: &mut Career, key: &str, stage: &str, name: &str, ties: Vec<Tie>, days: Vec<Date>, weight: u8) {
     let hosts = career.intl.edition(key).map(|e| e.hosts.clone()).unwrap_or_default();
     let grounds = host_grounds(world, key, &hosts);
     let day = |ti: usize| days.get(ti).or(days.last()).copied().unwrap_or(career.date.add_days(1));
@@ -1490,18 +1541,27 @@ fn after_stage(world: &World, career: &mut Career, key: &str, stage: &str) {
             e.qualified = st.ties.iter().filter_map(|x| x.winner.clone()).collect();
             e.done = true;
         }
+        ("globe_q_nam", "r1") => {
+            // The winners join the nations that had no tie to play.
+            let auto = auto_hosts(&career.intl, t);
+            let lost = |c: &String| st.ties.iter().any(|x| (&x.a == c || &x.b == c) && x.winner.as_ref() != Some(c));
+            let teams = of_confed(&career.intl, "North America").into_iter().filter(|c| !auto.contains(c) && !lost(c)).collect();
+            confed_groups(world, career, t, "North America", teams);
+        }
+        ("africa_crown_q" | "north_crown_q", _) => crowns::qualifying_done(career, key, &st.ties),
+        (c, "groups") if crowns::is_crown(c) => crowns::knockouts(world, career, key),
         ("euro_crown" | "globe_cup", "groups") => {
             let euro = comp == "euro_crown";
             let ties = first_knockout(&career.intl, &ed, euro);
-            let open = opening_day(t, euro);
+            let open = opening_day(t, comp);
             let first = if euro { "r16" } else { "r32" };
-            let days = days_of(euro, first).into_iter().map(|d| open.add_days(d)).collect();
+            let days = days_of(comp, first).into_iter().map(|d| open.add_days(d)).collect();
             mark_out(career, &ed, &ties);
             add_round(world, career, key, first, if euro { "Round of 16" } else { "Round of 32" }, ties, days, 60);
         }
-        ("euro_crown" | "globe_cup", s) => {
-            let euro = comp == "euro_crown";
-            let open = opening_day(t, euro);
+        (_, s) if crowns::is_finals(key) => {
+            let open = opening_day(t, comp);
+            let weight = if crowns::is_crown(comp) { 40 } else { 60 };
             for tie in &st.ties {
                 if let Some(w) = &tie.winner {
                     let l = if w == &tie.a { &tie.b } else { &tie.a };
@@ -1512,27 +1572,24 @@ fn after_stage(world: &World, career: &mut Career, key: &str, stage: &str) {
                     }
                 }
             }
-            let next: Option<(&str, &str)> = match (euro, s) {
-                (true, "r16") => Some(("qf", "Quarter-final")),
-                (true, "qf") => Some(("sf", "Semi-final")),
-                (true, "sf") => Some(("final", "Final")),
-                (false, "r32") => Some(("r16", "Round of 16")),
-                (false, "r16") => Some(("qf", "Quarter-final")),
-                (false, "qf") => Some(("sf", "Semi-final")),
-                (false, "sf") => Some(("final", "Final")),
+            let next: Option<(&str, &str)> = match s {
+                "r32" => Some(("r16", "Round of 16")),
+                "r16" => Some(("qf", "Quarter-final")),
+                "qf" => Some(("sf", "Semi-final")),
+                "sf" => Some(("final", "Final")),
                 _ => None,
             };
             if let Some((nk, nn)) = next {
                 let ties = next_round(&st, nn);
-                let days = days_of(euro, nk).into_iter().map(|d| open.add_days(d)).collect();
-                if !euro && nk == "final" {
+                let days = days_of(comp, nk).into_iter().map(|d| open.add_days(d)).collect();
+                if (comp == "globe_cup" || crowns::has_third_place(comp)) && nk == "final" {
                     let losers: Vec<String> =
                         st.ties.iter().filter_map(|x| x.winner.as_ref().map(|w| if w == &x.a { x.b.clone() } else { x.a.clone() })).collect();
                     if losers.len() == 2 {
                         let third =
                             vec![Tie { label: "Third-place match".into(), a: losers[0].clone(), b: losers[1].clone(), legs: 1, winner: None, stakes: None }];
-                        let d = days_of(false, "third").into_iter().map(|d| open.add_days(d)).collect();
-                        add_round(world, career, key, "third", "Third-place match", third, d, 60);
+                        let d = days_of(comp, "third").into_iter().map(|d| open.add_days(d)).collect();
+                        add_round(world, career, key, "third", "Third-place match", third, d, weight);
                     }
                 }
                 let stage_name = match nk {
@@ -1541,7 +1598,7 @@ fn after_stage(world: &World, career: &mut Career, key: &str, stage: &str) {
                     "r16" => "Round of 16",
                     _ => "Final",
                 };
-                add_round(world, career, key, nk, stage_name, ties, days, 60);
+                add_round(world, career, key, nk, stage_name, ties, days, weight);
             } else if s == "final" {
                 let tie = &st.ties[0];
                 let ru = tie.winner.as_ref().map(|w| if w == &tie.a { tie.b.clone() } else { tie.a.clone() });
@@ -1550,7 +1607,7 @@ fn after_stage(world: &World, career: &mut Career, key: &str, stage: &str) {
                         team.out_on = Some(career.date);
                     }
                 }
-                // The third-place match may still be to play at the Globe Cup.
+                // The third-place match may still be to play.
                 let third_left = career.intl.fixtures.iter().any(|f| f.edition == key && f.stage == "third" && f.result.is_none());
                 if !third_left {
                     finish(world, career, key, tie.winner.clone(), ru);
@@ -1578,7 +1635,7 @@ fn after_stage(world: &World, career: &mut Career, key: &str, stage: &str) {
 }
 
 /// Teams knocked out in a group stage.
-fn mark_out(career: &mut Career, ed: &Edition, ties: &[Tie]) {
+pub(super) fn mark_out(career: &mut Career, ed: &Edition, ties: &[Tie]) {
     let through: Vec<&String> = ties.iter().flat_map(|t| [&t.a, &t.b]).collect();
     let today = career.date;
     if let Some(st) = ed.stage("groups") {

@@ -20,6 +20,7 @@ pub mod colour;
 pub mod commercial;
 pub mod confront;
 pub mod continental;
+pub mod continents;
 pub mod duties;
 pub mod dynamics;
 pub mod elo;

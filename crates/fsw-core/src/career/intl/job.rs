@@ -557,24 +557,23 @@ pub fn daily_after(world: &mut World, career: &mut Career, _pack: &Pack) {
 /// targets come from the seeding, and nations that were expected there but
 /// did not qualify are judged now.
 fn seed_tournaments(world: &mut World, career: &mut Career) {
-    let finals: Vec<(String, String, Vec<String>)> = career
+    let finals: Vec<(String, String, i32, Vec<String>)> = career
         .intl
         .editions
         .iter()
-        .filter(|e| (e.comp == "euro_crown" || e.comp == "globe_cup") && !e.done && !e.key.starts_with("globe_po") && !career.intl.seeding.contains_key(&e.key))
-        .filter_map(|e| e.stage("groups").map(|s| (e.key.clone(), e.comp.clone(), s.groups.iter().flat_map(|g| g.teams.clone()).collect())))
+        .filter(|e| super::crowns::is_finals(&e.key) && !e.done && !career.intl.seeding.contains_key(&e.key))
+        .filter_map(|e| e.stage("groups").map(|s| (e.key.clone(), e.comp.clone(), e.year, s.groups.iter().flat_map(|g| g.teams.clone()).collect())))
         .collect();
-    for (key, comp, teams) in finals {
+    for (key, comp, year, teams) in finals {
         let mut seeded = teams.clone();
         seeded.sort_by(|a, b| career.intl.points(b).total_cmp(&career.intl.points(a)).then(a.cmp(b)));
         career.intl.seeding.insert(key.clone(), seeded.clone());
-        let euro = comp == "euro_crown";
         let name = career.intl.edition(&key).map(|e| e.name.clone()).unwrap_or_default();
         // Nations expected to qualify that did not.
         let ranked = career.intl.ranked();
         let mut missed: Vec<String> = Vec::new();
         for confed in data::CONFEDS {
-            let slots = qualifying_slots(confed, euro);
+            let slots = qualifying_slots(confed, &comp, year);
             if slots == 0 {
                 continue;
             }
@@ -599,7 +598,7 @@ fn seed_tournaments(world: &mut World, career: &mut Career) {
         // The player's target.
         if let Some(code) = career.intl.job.as_ref().map(|j| j.nation.clone()) {
             if let Some(pos) = seeded.iter().position(|c| *c == code) {
-                let aim = aim_for(pos + 1, euro);
+                let aim = aim_for(pos + 1, seeded.len());
                 let nation = nation_name(world, &code);
                 if let Some(j) = career.intl.job.as_mut() {
                     j.targets.push(Target { edition: key.clone(), aim, reached: None });
@@ -615,8 +614,11 @@ fn seed_tournaments(world: &mut World, career: &mut Career) {
 }
 
 /// Places a confederation can expect at a finals tournament.
-fn qualifying_slots(confed: &str, euro: bool) -> usize {
-    if euro {
+fn qualifying_slots(confed: &str, comp: &str, year: i32) -> usize {
+    if super::crowns::is_crown(comp) {
+        return super::crowns::places(comp, year, confed);
+    }
+    if comp == "euro_crown" {
         return if confed == "Europe" { 24 } else { 0 };
     }
     match confed {
@@ -630,13 +632,13 @@ fn qualifying_slots(confed: &str, euro: bool) -> usize {
     }
 }
 
-/// The round a nation seeded `seed` is expected to reach.
-fn aim_for(seed: usize, euro: bool) -> u8 {
+/// The round a nation seeded `seed` of `teams` is expected to reach.
+fn aim_for(seed: usize, teams: usize) -> u8 {
     match seed {
         1..=4 => 4,
-        5..=8 => 3,
-        9..=16 => 2,
-        17..=32 if !euro => 1,
+        5..=8 if teams > 8 => 3,
+        9..=16 if teams > 16 => 2,
+        17..=32 if teams > 32 => 1,
         _ => 0,
     }
 }
@@ -665,7 +667,6 @@ fn judge_tournaments(world: &mut World, career: &mut Career) {
         let Some(e) = career.intl.edition(&key).cloned() else { continue };
         let first = career.intl.fixtures.iter().filter(|f| f.edition == key).map(|f| f.date).min();
         let Some(first) = first else { continue };
-        let euro = e.comp == "euro_crown";
         for (i, code) in teams.iter().enumerate() {
             let done_key = format!("judged:{key}:{code}");
             if career.intl.done.contains(&done_key) {
@@ -681,7 +682,7 @@ fn judge_tournaments(world: &mut World, career: &mut Career) {
                 continue;
             }
             career.intl.done.push(done_key);
-            let aim = aim_for(i + 1, euro);
+            let aim = aim_for(i + 1, teams.len());
             let diff = i32::from(level) - i32::from(aim);
             if career.intl.job.as_ref().is_some_and(|j| &j.nation == code) {
                 judge_player(world, career, &key, &e.name, aim, level);

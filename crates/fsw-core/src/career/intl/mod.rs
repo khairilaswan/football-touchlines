@@ -1,6 +1,6 @@
 //! International football: national teams, the international windows, the
 //! Euro Nations Series, Euro Crown and Globe Cup with their qualifying and
-//! play-offs, and friendlies. Real formats; only the names are the game's.
+//! play-offs, the other continents' crowns, and friendlies. Real formats; only the names are the game's.
 //!
 //! National teams are not clubs: their fixtures live here, apart from the
 //! club season, and are played with the same match engine (the quick model,
@@ -8,6 +8,7 @@
 //! squads; called-up players are away from their clubs for the window.
 
 pub mod comps;
+pub mod crowns;
 pub mod data;
 pub mod job;
 pub mod page;
@@ -421,11 +422,14 @@ pub fn rest_round(rounds: &[Vec<(String, String)>], code: &str) -> Option<usize>
 /// Sets up international football for a career: the world's shadow
 /// nations, coaches and pools, the ranking, and the first editions.
 pub fn setup(world: &mut World, career: &mut Career, pack: &Pack) {
-    if career.intl.ready && setup::is_set_up(world) {
+    if career.intl.ready && setup::is_complete(world) {
         return;
     }
-    setup::setup_world(world, pack, career.seed, career.date, career.club_id);
-    let codes: Vec<String> = data::data().nations.iter().map(|n| n.code.clone()).collect();
+    // Everything, or for a save under way the nations that are new to it.
+    let codes: Vec<String> = data::data().nations.iter().map(|n| n.code.clone()).filter(|c| !career.intl.teams.contains_key(c)).collect();
+    if !setup::setup_world(world, pack, career.seed, career.date, career.club_id) && !setup::is_complete(world) {
+        setup::top_up(world, pack, career.seed, career.date, &codes);
+    }
     for code in codes {
         let base = setup::strength(world, &code);
         let s = f32::from(base);
@@ -450,6 +454,7 @@ pub fn daily(world: &mut World, career: &mut Career, pack: &Pack) {
     play::withdrawals(world, career);
     play::play_today(world, career);
     comps::settle(world, career);
+    play::come_home(career);
     job::daily_after(world, career, pack);
     let today = career.date;
     career.intl.away.retain(|_, (_, until, _)| *until >= today);

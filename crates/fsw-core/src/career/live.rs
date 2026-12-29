@@ -192,13 +192,14 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
     let round_lc = fixture.round_name.to_ascii_lowercase();
     let is_final = round_lc.contains("final") && !round_lc.contains("quarter") && !round_lc.contains("semi");
     let is_semi = round_lc.contains("semi");
-    let is_euro = career.season.euro.iter().any(|e| e.competition_id == fixture.competition_id);
+    let abroad = career.season.euro.iter().find(|e| e.competition_id == fixture.competition_id);
+    let is_euro = abroad.is_some();
     let (atmosphere, atmosphere_note) = if is_final {
         ("cauldron".to_string(), Some("Cup Final atmosphere — deafening noise from both ends".to_string()))
     } else if is_derby {
         ("cauldron".to_string(), Some("Fierce derby rivalry — the stadium is a cauldron".to_string()))
     } else if is_euro && (fixture.knockout || is_semi) {
-        ("electric".to_string(), Some("European knockout night under the lights".to_string()))
+        ("electric".to_string(), Some(if abroad.is_some_and(|e| e.european()) { "European knockout night under the lights" } else { "Continental knockout night under the lights" }.to_string()))
     } else if is_semi {
         ("electric".to_string(), Some("Semi-final tension fills the ground".to_string()))
     } else if is_euro {

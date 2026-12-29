@@ -195,7 +195,7 @@ export default function CompetitionsOverview({
               League Tables
             </button>
             <button type="button" className="secondary v4-sec-gloss small" onClick={() => onTab("cups")}>
-              Cups &amp; Europe
+              Cups &amp; Continental
             </button>
             <button type="button" className="secondary v4-sec-gloss small" onClick={() => onTab("data_overview")}>
               Data Overview
@@ -405,7 +405,7 @@ export default function CompetitionsOverview({
           items={[
             { label: "Fixtures & Calendar", sub: "Full season schedule", targetTab: "fixtures" },
             { label: "League Tables", sub: header.competition, targetTab: "tables" },
-            { label: "Cups & Europe", sub: `${activeCups.length} active knockouts`, targetTab: "cups" },
+            { label: "Cups & Continental", sub: `${activeCups.length} active knockouts`, targetTab: "cups" },
             { label: "Data Hub", sub: "xG, opposition & stats", targetTab: "an:dash" },
           ]}
         />

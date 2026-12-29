@@ -99,7 +99,7 @@ export default function ImpactTab({ view, onOpen, onPlayer }: { view: StatLabVie
             <option value="competitive">All competitive</option>
             <option value="league">League</option>
             <option value="cup">Domestic cups</option>
-            <option value="continental">European</option>
+            <option value="continental">Continental</option>
           </select>
           <div className="sf-seg">
             {[

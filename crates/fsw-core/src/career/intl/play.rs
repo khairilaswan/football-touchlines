@@ -128,7 +128,7 @@ fn friendlies(world: &World, career: &mut Career, w: [Date; 2]) {
         .intl
         .fixtures
         .iter()
-        .filter(|f| (f.edition.starts_with("euro_crown-") || f.edition.starts_with("globe_cup-")) && f.date > w[1] && w[1].days_until(f.date) < 21)
+        .filter(|f| super::crowns::is_finals(&f.edition) && f.date > w[1] && w[1].days_until(f.date) < 21)
         .flat_map(|f| [f.home.clone(), f.away.clone()])
         .collect();
     let recent: Vec<(String, String)> =
@@ -187,7 +187,7 @@ pub fn announce(world: &mut World, career: &mut Career) {
         .intl
         .editions
         .iter()
-        .filter(|e| (e.comp == "euro_crown" || e.comp == "globe_cup") && !e.key.starts_with("globe_po") && !e.done)
+        .filter(|e| super::crowns::is_finals(&e.key) && !e.done)
         .filter_map(|e| {
             let fx: Vec<&IntlFixture> = career.intl.fixtures.iter().filter(|f| f.edition == e.key).collect();
             let first = fx.iter().map(|f| f.date).min()?;
@@ -454,10 +454,17 @@ pub fn play_today(world: &mut World, career: &mut Career) {
     if career.seat.at_club() && !ours.is_empty() {
         career.message("Head physio", "Injured on international duty", format!("{}.", ours.join("; ")));
     }
-    // Players of nations out of a tournament come home.
-    let out: Vec<String> = career.intl.teams.iter().filter(|(_, t)| t.out_on == Some(today)).map(|(c, _)| c.clone()).collect();
-    for (_, (_, until, code)) in career.intl.away.iter_mut() {
-        if out.contains(code) && *until > today {
+}
+
+/// Players of nations out of a tournament come home. Called once the day's
+/// results are settled, which is when a nation goes out; one that went out
+/// later in the day (the player's own match) is caught the day after.
+pub fn come_home(career: &mut Career) {
+    let today = career.date;
+    let out: Vec<String> =
+        career.intl.teams.iter().filter(|(_, t)| t.out_on.is_some_and(|d| d == today || d == today.add_days(-1))).map(|(c, _)| c.clone()).collect();
+    for (from, until, code) in career.intl.away.values_mut() {
+        if *from <= today && out.contains(code) && *until > today {
             *until = today.add_days(1);
         }
     }
@@ -693,7 +700,7 @@ pub fn withdrawals(world: &mut World, career: &mut Career) {
         }
         // At a tournament already under way the squad is fixed.
         let started = mine.iter().any(|(_, e)| {
-            (e.starts_with("euro_crown-") || e.starts_with("globe_cup-"))
+            super::crowns::is_finals(e)
                 && career.intl.fixtures.iter().any(|f| f.edition == *e && f.result.is_some() && (&f.home == code || &f.away == code))
         });
         if started {

@@ -264,6 +264,7 @@ export default function CupsPanel({ refresh, clubId }: { refresh: number; clubId
               </div>
             </div>
           )}
+          {cup.level === 0 && cup.user_path && <p className="strong">{cup.user_path}</p>}
           <p className="muted">{cup.format}</p>
           {cup.final_venue && <p className="muted small">Final: {cup.final_venue}.</p>}
           {cup.winner && (

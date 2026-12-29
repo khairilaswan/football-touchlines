@@ -292,7 +292,7 @@ pub fn season_end(world: &mut World, career: &mut Career, record: &SeasonRecord)
     let mut euro_l1_semis: BTreeSet<Id> = BTreeSet::new();
     let mut euro_l2_winner: Option<Id> = None;
     let mut euro_l3_winner: Option<Id> = None;
-    for cup in &career.season.euro {
+    for cup in career.season.euro.iter().filter(|c| c.european()) {
         match cup.level {
             1 => {
                 euro_l1_winner = cup.winner;
@@ -310,14 +310,14 @@ pub fn season_end(world: &mut World, career: &mut Career, record: &SeasonRecord)
         euro_l1_winner = record
             .cup_winners
             .iter()
-            .find(|(cid, _)| world.competition(*cid).is_some_and(|c| c.is_continental() && c.level == 1))
+            .find(|(cid, _)| world.competition(*cid).is_some_and(|c| super::continents::european(c) && c.level == 1))
             .map(|(_, w)| *w);
     }
     if euro_l2_winner.is_none() {
         euro_l2_winner = record
             .cup_winners
             .iter()
-            .find(|(cid, _)| world.competition(*cid).is_some_and(|c| c.is_continental() && c.level == 2))
+            .find(|(cid, _)| world.competition(*cid).is_some_and(|c| super::continents::european(c) && c.level == 2))
             .map(|(_, w)| *w);
     }
 

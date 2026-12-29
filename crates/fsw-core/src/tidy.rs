@@ -263,6 +263,10 @@ pub fn world(world: &mut World, pack: &Pack) -> Vec<String> {
         notes.push(format!("Dropped {prizes} league prize pots too small to be money (the league's default, in its nation's money, is used)"));
     }
     let parked = park_other_confederations(world);
+    let abroad = crate::career::continents::activate(world);
+    if abroad > 0 {
+        notes.push(format!("Turned on {abroad} club cups of other continents"));
+    }
     if parked > 0 {
         notes.push(format!("Set aside {parked} continental cups outside the home confederation"));
     }
@@ -889,6 +893,10 @@ fn park_other_confederations(world: &mut World) -> usize {
     let outside = |code: &str| conf.get(code).copied().flatten().is_some_and(|c| c != home);
     let mut n = 0;
     for c in world.competitions.iter_mut().filter(|c| c.is_continental() && !c.places.is_empty()) {
+        // Played in its own continent's format.
+        if crate::career::continents::format_of(&c.key).is_some() {
+            continue;
+        }
         if c.places.keys().all(|code| outside(code)) {
             c.cup_style = None;
             n += 1;

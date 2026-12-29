@@ -39,7 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::calendar::{EuroDates, SeasonDates};
-use super::{news, Career, Fixture, FixtureKind, TableRow};
+use super::{continents, news, Career, Fixture, FixtureKind, TableRow};
 use crate::date::Date;
 use crate::model::{Competition, CompetitionKind, Id, World};
 use crate::rng::Rng;
@@ -368,6 +368,12 @@ pub struct Round {
     pub winners: Vec<Id>,
     #[serde(default)]
     pub losers: Vec<Id>,
+    /// The round's own name, where a cup of another continent has one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Single matches at the first club's ground, not a neutral one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub at_home: bool,
 }
 
 fn main_path() -> Path {
@@ -375,8 +381,21 @@ fn main_path() -> Path {
 }
 
 impl Round {
-    fn new(stage: Stage, path: Path, dates: Vec<Date>) -> Self {
-        Round { stage, path, dates, entrants: Vec::new(), ties: Vec::new(), byes: Vec::new(), drawn: false, done: false, winners: Vec::new(), losers: Vec::new() }
+    pub(super) fn new(stage: Stage, path: Path, dates: Vec<Date>) -> Self {
+        Round {
+            stage,
+            path,
+            dates,
+            entrants: Vec::new(),
+            ties: Vec::new(),
+            byes: Vec::new(),
+            drawn: false,
+            done: false,
+            winners: Vec::new(),
+            losers: Vec::new(),
+            name: String::new(),
+            at_home: false,
+        }
     }
 
     pub fn two_legged(&self) -> bool {
@@ -385,6 +404,9 @@ impl Round {
 
     /// "Third qualifying round (Champions Path)".
     pub fn title(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
         match self.path {
             Path::Main => self.stage.name().to_string(),
             p => format!("{} ({})", self.stage.name(), p.label()),
@@ -392,7 +414,19 @@ impl Round {
     }
 }
 
-/// A European competition this season.
+/// A group of a cup outside Europe, or one of its league tables.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CupGroup {
+    pub name: String,
+    /// The part of the draw it belongs to ("West"), when there are several.
+    #[serde(default)]
+    pub zone: String,
+    /// Its clubs, in final order once every match is played.
+    pub clubs: Vec<Id>,
+}
+
+/// A continental competition this season: one of the European three, or
+/// (with `region` set) a cup of another continent (see [`super::continents`]).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EuroCup {
     pub competition_id: Id,
@@ -424,9 +458,20 @@ pub struct EuroCup {
     pub entrants: Vec<Id>,
     pub winner: Option<Id>,
     pub runner_up: Option<Id>,
+    /// Empty for the European competitions.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub region: String,
+    /// Groups or zone tables of a cup outside Europe.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<CupGroup>,
 }
 
 impl EuroCup {
+    /// Whether this is one of the three European competitions.
+    pub fn european(&self) -> bool {
+        self.region.is_empty()
+    }
+
     pub fn round(&self, stage: Stage, path: Path) -> Option<&Round> {
         if stage.qualifying() {
             self.qualifying.iter().find(|r| r.stage == stage && r.path == path)
@@ -472,9 +517,14 @@ pub struct Entries {
 
 /// The European competitions, by level.
 pub fn competitions(world: &World) -> Vec<&Competition> {
-    let mut out: Vec<&Competition> = world.competitions.iter().filter(|c| c.is_continental()).collect();
+    let mut out: Vec<&Competition> = world.competitions.iter().filter(|c| continents::european(c)).collect();
     out.sort_by_key(|c| (c.level, c.id));
     out
+}
+
+/// The super cup between the winners of the two senior European cups.
+pub fn european_super(c: &Competition) -> bool {
+    c.is_continental_super() && continents::format_of(&c.key).is_none()
 }
 
 fn top_division(world: &World, nation: &str) -> Option<Id> {
@@ -500,7 +550,7 @@ fn in_home_confederation(world: &World, code: &str) -> bool {
 /// The associations with a top division, best coefficient first.
 pub fn ranking(world: &World) -> Vec<String> {
     let mut nations: Vec<String> =
-        world.league_nations().into_iter().filter(|n| top_division(world, n).is_some() && in_home_confederation(world, n)).collect();
+        world.league_nations().into_iter().filter(|n| top_division(world, n).is_some() && in_home_confederation(world, n) && !continents::plays_elsewhere(world, n)).collect();
     let rep = |code: &str| world.nations.iter().find(|n| n.code == code).map(|n| n.record.reputation).unwrap_or(0);
     nations.sort_by(|a, b| nation_coefficient(world, b).total_cmp(&nation_coefficient(world, a)).then(rep(b).cmp(&rep(a))).then(a.cmp(b)));
     nations
@@ -841,8 +891,9 @@ pub(crate) fn initial_entries(world: &World) -> Entries {
         clubs.iter().map(|c| c.id).collect()
     };
     let mut e = build_entries(world, None, &order, &|_| None, [None, None, None]);
+    e.cups.extend(continents::entries(world, None, &order, &|_| None));
     // The Supereuro Cup: the two best-known clubs of different nations.
-    if let Some(sc) = world.competitions.iter().find(|c| c.is_continental_super()) {
+    if let Some(sc) = world.competitions.iter().find(|c| european_super(c)) {
         let ranked = ranking(world);
         let mut clubs: Vec<&crate::model::Club> = world.clubs.iter().filter(|c| c.tier == 1 && ranked.contains(&c.nation) && !world.is_reserve_club(c.id)).collect();
         clubs.sort_by(|a, b| b.reputation.cmp(&a.reputation).then(a.id.cmp(&b.id)));
@@ -861,7 +912,7 @@ fn winner_at(world: &World, career: &Career, level: u8) -> Option<Id> {
         .season
         .euro
         .iter()
-        .find(|s| s.level == level)
+        .find(|s| s.european() && s.level == level)
         .and_then(|s| s.winner)
         .or_else(|| career.season.continental.iter().find(|s| world.competition(s.competition_id).is_some_and(|c| c.level == level)).and_then(|s| s.winner))
 }
@@ -876,7 +927,8 @@ pub(crate) fn qualify(world: &World, career: &Career, tables: &BTreeMap<Id, Vec<
     };
     let holders = [winner_at(world, career, 1), winner_at(world, career, 2), winner_at(world, career, 3)];
     let mut e = build_entries(world, Some(career), &order, &cup, holders);
-    if let Some(sc) = world.competitions.iter().find(|c| c.is_continental_super()) {
+    e.cups.extend(continents::entries(world, Some(career), &order, &cup));
+    if let Some(sc) = world.competitions.iter().find(|c| european_super(c)) {
         if let (Some(a), Some(b)) = (holders[0], holders[1]) {
             if a != b && world.club(a).is_some() && world.club(b).is_some() && !world.is_reserve_club(a) && !world.is_reserve_club(b) {
                 e.super_cup = Some((sc.id, a, b));
@@ -890,7 +942,8 @@ pub(crate) fn qualify(world: &World, career: &Career, tables: &BTreeMap<Id, Vec<
 /// for next season (for qualification inspection and testing).
 pub fn qualify_clubs_by_level(world: &World, career: &Career, tables: &BTreeMap<Id, Vec<Id>>, cup_winners: &[(Id, Id)]) -> BTreeMap<u8, Vec<Id>> {
     let e = qualify(world, career, tables, cup_winners);
-    e.cups.into_iter().map(|c| (c.level, c.direct.into_iter().map(|(_, _, id)| id).collect())).collect()
+    let ours = |id: Id| world.competition(id).is_some_and(continents::european);
+    e.cups.into_iter().filter(|c| ours(c.competition_id)).map(|c| (c.level, c.direct.into_iter().map(|(_, _, id)| id).collect())).collect()
 }
 
 // ------------------------------------------------------------ season start
@@ -907,7 +960,7 @@ fn host(world: &World, year: i32, offset: usize) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add_fixture(career: &mut Career, comp: Id, round: u16, name: String, date: Date, home: Id, away: Id, leg: u8, knockout: bool, venue: Option<String>) {
+pub(super) fn add_fixture(career: &mut Career, comp: Id, round: u16, name: String, date: Date, home: Id, away: Id, leg: u8, knockout: bool, venue: Option<String>) {
     career.season.fixtures.push(Fixture {
         id: career.next_fixture_id,
         competition_id: comp,
@@ -962,6 +1015,10 @@ pub(crate) fn start(world: &World, career: &mut Career, dates: &SeasonDates, ent
         if e.size == 0 {
             continue;
         }
+        if let Some(f) = continents::format_of(&comp.key) {
+            continents::start(world, career, dates, &e, f);
+            continue;
+        }
         let d = dates.euro(e.level);
         let mut cup = EuroCup {
             competition_id: e.competition_id,
@@ -979,6 +1036,8 @@ pub(crate) fn start(world: &World, career: &mut Career, dates: &SeasonDates, ent
             entrants: Vec::new(),
             winner: None,
             runner_up: None,
+            region: String::new(),
+            groups: Vec::new(),
         };
         for &(stage, path, club) in &e.direct {
             if world.club(club).is_none() || cup.entrants.contains(&club) {
@@ -1016,19 +1075,20 @@ pub(crate) fn start(world: &World, career: &mut Career, dates: &SeasonDates, ent
             add_fixture(career, comp, 1, "Final".into(), dates.euro_super(), a, b, 0, true, Some(venue));
         }
     }
+    continents::start_world(world, career, dates);
 }
 
 // ------------------------------------------------------------ the draws
 
 fn round_done(career: &Career, level: u8, stage: Stage, path: Path) -> bool {
-    match career.season.euro.iter().find(|c| c.level == level) {
+    match career.season.euro.iter().find(|c| c.european() && c.level == level) {
         None => true,
         Some(c) => c.qualifying.iter().find(|r| r.stage == stage && r.path == path).is_none_or(|r| r.done),
     }
 }
 
 /// The winner of a tie once it is decided.
-fn tie_winner(career: &Career, comp: Id, round: &Round, tie: (Id, Id)) -> Option<Id> {
+pub(super) fn tie_winner(career: &Career, comp: Id, round: &Round, tie: (Id, Id)) -> Option<Id> {
     let fixtures = &career.season.fixtures;
     let r0 = round.stage.round();
     if round.two_legged() {
@@ -1053,7 +1113,7 @@ fn tie_winner(career: &Career, comp: Id, round: &Round, tie: (Id, Id)) -> Option
 /// Seeded draw for a qualifying or play-off round: the stronger half by
 /// club coefficient against the weaker, never two clubs of one nation when
 /// that can be avoided. An odd club out (the best) goes through on a bye.
-fn draw_ties(world: &World, career: &Career, clubs: &[Id], rng: &mut Rng) -> (Vec<(Id, Id)>, Vec<Id>) {
+pub(super) fn draw_ties(world: &World, career: &Career, clubs: &[Id], rng: &mut Rng) -> (Vec<(Id, Id)>, Vec<Id>) {
     let mut sorted: Vec<Id> = clubs.to_vec();
     sorted.sort_by(|a, b| club_coefficient(world, career, *b).total_cmp(&club_coefficient(world, career, *a)).then(a.cmp(b)));
     let mut byes = Vec::new();
@@ -1079,7 +1139,7 @@ fn draw_ties(world: &World, career: &Career, clubs: &[Id], rng: &mut Rng) -> (Ve
     (best.map(|b| b.1).unwrap_or_default(), byes)
 }
 
-fn add_ties(career: &mut Career, comp: Id, round: &Round, host: &str, world: &World) {
+pub(super) fn add_ties(career: &mut Career, comp: Id, round: &Round, host: &str, world: &World) {
     let r0 = round.stage.round();
     let title = round.title();
     for &(a, b) in &round.ties {
@@ -1087,12 +1147,13 @@ fn add_ties(career: &mut Career, comp: Id, round: &Round, host: &str, world: &Wo
             add_fixture(career, comp, r0, format!("{title}, first leg"), round.dates[0], a, b, 1, false, None);
             add_fixture(career, comp, r0 + 1, format!("{title}, second leg"), round.dates[1], b, a, 2, true, None);
         } else {
-            add_fixture(career, comp, r0, title.clone(), round.dates[0], a, b, 0, true, Some(world.national_stadium(host)));
+            let venue = (!round.at_home).then(|| world.national_stadium(host));
+            add_fixture(career, comp, r0, title.clone(), round.dates[0], a, b, 0, true, venue);
         }
     }
 }
 
-fn announce(world: &World, career: &mut Career, comp: Id, round: &Round) {
+pub(super) fn announce(world: &World, career: &mut Career, comp: Id, round: &Round) {
     let first = if round.two_legged() { format!("{}, first leg", round.title()) } else { round.title() };
     super::notify_draw(world, career, comp, &first);
     let name = |id: Id| world.club(id).map(|c| c.name.clone()).unwrap_or_default();
@@ -1110,7 +1171,7 @@ fn announce(world: &World, career: &mut Career, comp: Id, round: &Round) {
 /// the competition below when the access list says so.
 fn route(career: &mut Career, level: u8, stage: Stage, path: Path, winners: &[Id], losers: &[Id]) {
     let send = |career: &mut Career, (l, s, p): (u8, Stage, Path), clubs: &[Id]| {
-        let Some(cup) = career.season.euro.iter_mut().find(|c| c.level == l) else { return };
+        let Some(cup) = career.season.euro.iter_mut().find(|c| c.european() && c.level == l) else { return };
         for &club in clubs {
             if !cup.entrants.contains(&club) {
                 cup.entrants.push(club);
@@ -1138,6 +1199,10 @@ pub(crate) fn run(world: &World, career: &mut Career) {
     for _ in 0..12 {
         let mut progress = false;
         for ci in 0..career.season.euro.len() {
+            if !career.season.euro[ci].european() {
+                progress |= continents::step(world, career, ci);
+                continue;
+            }
             progress |= step_qualifying(world, career, ci);
             progress |= step_league(world, career, ci);
             progress |= step_knockout(world, career, ci);
@@ -1214,7 +1279,7 @@ pub fn crowded_nations(world: &World, pots: &[Vec<Id>]) -> BTreeSet<String> {
 /// (relaxed only when the clubs on offer leave no other way). `strict`: 3
 /// keeps both rules, 2 only the first, 1 lets clubs of a nation that
 /// crowds a pot meet each other, 0 drops both.
-fn league_pairings(world: &World, pots: &[Vec<Id>], rng: &mut Rng, strict: u8) -> Option<Vec<(Id, Id)>> {
+pub(super) fn league_pairings(world: &World, pots: &[Vec<Id>], rng: &mut Rng, strict: u8) -> Option<Vec<(Id, Id)>> {
     let nation = |id: Id| world.club_nation(id).to_string();
     let crowded = crowded_nations(world, pots);
     let mut games: Vec<(Id, Id)> = Vec::new();
@@ -1354,7 +1419,7 @@ fn single_pairings(world: &World, pots: &[Vec<Id>], rng: &mut Rng, strict: u8) -
 }
 
 /// Splits league phase games into matchdays, every club once a matchday.
-fn matchdays(clubs: &[Id], games: &[(Id, Id)], days: usize, rng: &mut Rng) -> Option<Vec<Vec<(Id, Id)>>> {
+pub(super) fn matchdays(clubs: &[Id], games: &[(Id, Id)], days: usize, rng: &mut Rng) -> Option<Vec<Vec<(Id, Id)>>> {
     for _ in 0..60 {
         let mut left: Vec<(Id, Id)> = games.to_vec();
         let mut out = Vec::new();
@@ -1611,7 +1676,7 @@ fn holders_in(world: &World, career: &Career, clubs: &[Id]) -> Option<Id> {
     let last = career.history.last()?;
     last.cup_winners
         .iter()
-        .find(|(comp, _)| world.competition(*comp).is_some_and(|c| c.is_continental() && c.level == 1))
+        .find(|(comp, _)| world.competition(*comp).is_some_and(|c| continents::european(c) && c.level == 1))
         .map(|(_, w)| *w)
         .filter(|w| clubs.contains(w))
 }
@@ -1694,6 +1759,9 @@ fn step_knockout(world: &World, career: &mut Career, ci: usize) -> bool {
 
 /// Whether a club is still in a European competition.
 pub fn still_in(career: &Career, cup: &EuroCup, club: Id) -> bool {
+    if !cup.european() {
+        return continents::still_in(career, cup, club);
+    }
     if cup.winner.is_some() || !cup.entrants.contains(&club) {
         return false;
     }
@@ -1742,7 +1810,7 @@ pub(crate) fn maybe_busy(career: &Career, club: Id) -> Vec<Date> {
         if !c.league_drawn {
             // Knocked out of qualifying, a club drops into the league phase
             // or qualifying of a competition below.
-            for lower in career.season.euro.iter().filter(|l| l.level >= c.level && !l.league_drawn) {
+            for lower in career.season.euro.iter().filter(|l| l.region == c.region && l.level >= c.level && !l.league_drawn) {
                 out.extend(lower.league_dates.iter().copied());
                 if lower.level > c.level {
                     for r in lower.qualifying.iter().filter(|r| !r.drawn) {
@@ -1774,6 +1842,11 @@ pub struct Prize {
     pub semi: i64,
     pub final_: i64,
     pub winner: i64,
+}
+
+/// The prize money of a competition under way.
+pub fn prize_of(world: &World, cup: &EuroCup) -> Prize {
+    continents::prize(world, cup.competition_id).unwrap_or_else(|| prize(cup.level))
 }
 
 pub fn prize(level: u8) -> Prize {
@@ -1823,7 +1896,7 @@ pub fn prize(level: u8) -> Prize {
 /// The Supereuro Cup: winners and runners-up.
 pub const SUPER_CUP_PRIZE: (i64, i64) = (4_300_000, 3_400_000);
 
-fn pay(world: &World, career: &mut Career, club: Id, amount: i64, _what: &str) {
+pub(super) fn pay(world: &World, career: &mut Career, club: Id, amount: i64, _what: &str) {
     if amount > 0 && world.club(club).is_some() {
         career.pending_prizes.push((club, amount));
     }
@@ -1843,7 +1916,7 @@ pub(crate) fn settle(world: &mut World, career: &mut Career) {
 pub fn season_points(world: &World, career: &Career) -> BTreeMap<Id, f32> {
     let mut pts: BTreeMap<Id, f32> = BTreeMap::new();
     for f in &career.season.fixtures {
-        let Some(comp) = world.competition(f.competition_id).filter(|c| c.is_continental()) else { continue };
+        let Some(comp) = world.competition(f.competition_id).filter(|c| c.is_continental() && c.key != continents::WORLD) else { continue };
         let Some(r) = &f.result else { continue };
         let euro = career.season.euro.iter().any(|c| c.competition_id == comp.id);
         let scale = if euro && Stage::of_round(f.round).qualifying() { 0.5 } else { 1.0 };
@@ -1857,7 +1930,7 @@ pub fn season_points(world: &World, career: &Career) -> BTreeMap<Id, f32> {
             };
         }
     }
-    for cup in &career.season.euro {
+    for cup in career.season.euro.iter().filter(|c| c.level > 0 && c.region != "world") {
         let (lp, ko) = match cup.level {
             1 => (6.0, 1.5),
             2 => (2.0, 1.0),
@@ -1866,7 +1939,7 @@ pub fn season_points(world: &World, career: &Career) -> BTreeMap<Id, f32> {
         for &c in cup.league_clubs.iter().filter(|_| cup.league_drawn) {
             *pts.entry(c).or_default() += lp;
         }
-        for r in cup.knockout.iter().skip(1).filter(|r| r.drawn) {
+        for r in cup.knockout.iter().filter(|r| r.drawn && r.stage != Stage::KnockoutPlayoff) {
             for &c in &r.entrants {
                 *pts.entry(c).or_default() += ko;
             }

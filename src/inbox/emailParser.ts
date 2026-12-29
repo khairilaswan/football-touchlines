@@ -77,6 +77,8 @@ function daysBetweenIso(a: string, b: string): number | null {
 
 function detectEuroLevel(text: string): number | undefined {
   const t = text.toLowerCase();
+  // The other continents' cups share names with the European ones.
+  if (/\b(afc|caf|concacaf|conmebol|leagues cup|club world cup)\b/.test(t)) return undefined;
   if (t.includes("super cup") || t.includes("supereuro cup")) return 4;
   if (t.includes("champions league") || t.includes("supereuro league") || t.includes("champions cup")) return 1;
   if (t.includes("europa league") || t.includes("premieuro league")) return 2;

@@ -105,7 +105,7 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
     }
     Page {
         title: "International".into(),
-        intro: "National teams: the international windows, call-ups from your squad, the Euro Nations Series, the Euro Crown and the Globe Cup with their qualifying, every national team and the world ranking.".into(),
+        intro: "National teams: the international windows, call-ups from your squad, the Euro Nations Series, the Globe Cup and every continent's crown with their qualifying, every national team and the world ranking.".into(),
         tabs,
         ..Default::default()
     }
@@ -150,7 +150,7 @@ fn overview(world: &World, career: &Career) -> Vec<Block> {
     out.push(fixtures_table(world, intl, "Recent results", &recent, true, "No international matches in the last weeks."));
     // Past winners.
     let mut won: Vec<&Edition> =
-        intl.editions.iter().filter(|e| e.winner.is_some() && (e.comp == "euro_crown" || e.comp == "globe_cup" || e.comp == "ens")).collect();
+        intl.editions.iter().filter(|e| e.winner.is_some() && (super::crowns::is_finals(&e.key) || e.comp == "ens")).collect();
     won.sort_by(|a, b| b.year.cmp(&a.year));
     if !won.is_empty() {
         let rows = won
@@ -237,7 +237,7 @@ fn competitions(world: &World, intl: &Intl, pick: &str) -> Vec<Block> {
     let options: Vec<(String, String)> = eds.iter().map(|e| (e.key.clone(), e.name.clone())).collect();
     let pick = if pick.is_empty() { eds.first().map(|e| e.key.as_str()).unwrap_or("") } else { pick };
     let mut out = vec![
-        note("The Euro Nations Series (four leagues, promotion and relegation, Finals Four), the Euro Crown every four years, the Globe Cup two years later, and their qualifying. Pick one to see its groups, ties and matches."),
+        note("The Euro Nations Series (four leagues, promotion and relegation, Finals Four), the Euro Crown every four years, the Globe Cup two years later, the crowns of Asia, Africa, the Americas, North America and Oceania, and their qualifying. Pick one to see its groups, ties and matches."),
         actions("", vec![act("Open", "show").input(select("edition", "Competition", options, pick)).primary()]),
     ];
     let Some(e) = intl.edition(pick) else {

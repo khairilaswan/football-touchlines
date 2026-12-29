@@ -269,7 +269,7 @@ export default function CompetitionsHub({
           {clubSub === "continental" && (
             <section className="stack">
               <h3>Continental Club Competitions</h3>
-              <p className="muted small">Supereuro League, Premieuro League, Segundoeuro League and the Supereuro Cup.</p>
+              <p className="muted small">The club cups of Europe, South America, Asia, Africa and North America.</p>
               <div className="comp-hub-grid">
                 {filterEntries(hub.club_continental).map((e) => (
                   <HubCard key={`eu-${e.competition_id}`} entry={e} onOpen={onOpenCompetition} />
@@ -321,7 +321,7 @@ export default function CompetitionsHub({
           {nationSub === "continental" && (
             <section className="stack">
               <h3>Continental National Competitions</h3>
-              <p className="muted small">Euro Crown, Euro Nations Series and continental qualification campaigns.</p>
+              <p className="muted small">Every continent&apos;s championship, the Euro Nations Series and continental qualifying.</p>
               <div className="comp-hub-grid">
                 {filterEntries(hub.nation_continental).map((e) => (
                   <HubCard key={`nc-${e.intl_key}`} entry={e} onOpen={onOpenCompetition} />

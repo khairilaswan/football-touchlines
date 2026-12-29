@@ -979,7 +979,7 @@ mod tests {
                 all.push(e.final_day);
                 assert!(all.windows(2).all(|w| w[0].days_until(w[1]) >= 7), "{year} level {level}: {all:?}");
                 assert!(all[0] > Date::new(year, 7, 1) && e.final_day < d.rollover(), "{year} level {level}");
-                assert!(e.qualifying[3][1] < e.league[0] && e.league[7] < e.playoff[0], "{year} level {level}");
+                assert!(e.qualifying[3][1] < e.league[0] && *e.league.last().unwrap() < e.playoff[0], "{year} level {level}");
                 // Qualifying ends before the league phase of every level starts.
                 for x in &all[..all.len() - 1] {
                     for y in &domestic {

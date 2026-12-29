@@ -38,6 +38,12 @@ fn full_cycle() {
             *seen.entry(&f.home).or_default() += 1;
             *seen.entry(&f.away).or_default() += 1;
         }
+        // Nobody stays away once his nation is out of a tournament.
+        for (from, until, code) in c.intl.away.values() {
+            if let Some(d) = c.intl.teams[code].out_on.filter(|d| d > from) {
+                assert!(*until <= d.add_days(2), "{code} went out on {d}, players away until {until}");
+            }
+        }
         assert!(seen.values().all(|n| *n == 1), "a team plays twice on {}: {:?}", c.date, seen.iter().filter(|x| *x.1 > 1).collect::<Vec<_>>());
         c.date = c.date.add_days(1);
         days += 1;
@@ -96,6 +102,9 @@ fn full_cycle() {
     let ens = c.intl.edition("ens-2026").expect("ENS 2026");
     assert!(ens.done && ens.winner.is_some());
     assert!(c.intl.edition("ens-2028").is_some_and(|e| e.done));
+    for key in ["africa_crown-2027", "north_crown-2027", "asia_crown-2027", "americas_crown-2028", "africa_crown-2028", "oceania_crown-2028", "north_crown-2029"] {
+        assert!(c.intl.edition(key).is_some_and(|e| e.done && e.winner.is_some()), "{key}");
+    }
     // Caps were won.
     assert!(world.players.iter().any(|p| p.caps >= 10));
     let r: Vec<String> = c.intl.ranked().into_iter().take(10).collect();

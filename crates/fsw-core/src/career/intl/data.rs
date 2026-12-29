@@ -18,6 +18,11 @@ pub struct NationDef {
     /// A nation with a national team and a player pool but no league.
     #[serde(default)]
     pub shadow: bool,
+    /// A small national team that lives on its stand-ins: no pool of players
+    /// at clubs here and no yearly youngsters, so that adding it doesn't
+    /// change the clubs' world.
+    #[serde(default)]
+    pub light: bool,
     /// About the ability of its best players (0: from the players already
     /// in the world).
     #[serde(default)]

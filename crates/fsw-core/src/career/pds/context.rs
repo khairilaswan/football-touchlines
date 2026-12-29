@@ -340,7 +340,7 @@ pub fn match_team(world: &World, career: &Career, f: &Fixture, club: Id, sheet: 
             && (1..=3).contains(&x.date.days_until(f.date))
             && !continental.contains(&f.competition_id)
     }) {
-        out.push(Tagged::new(Kind::EuropeanHangover, "away in Europe this week", true));
+        out.push(Tagged::new(Kind::EuropeanHangover, "a continental away trip this week", true));
     }
     // Five or more of the club's own academy in the side.
     let academy: std::collections::BTreeSet<Id> = world.squad(club).filter(|p| p.record.youth_club == Some(club)).map(|p| p.id).collect();

@@ -1422,6 +1422,7 @@ fn build_choices(world: &World, career: &Career) -> Vec<CompChoice> {
 
         if c.is_continental() || c.is_continental_super() {
             let subtitle = match c.level {
+                _ if crate::career::continents::format_of(&c.key).is_some() => format!("{} club competition", crate::career::continents::continent_word(&c.key)),
                 1 => "Continental Club · Tier 1".into(),
                 2 => "Continental Club · Tier 2".into(),
                 3 => "Continental Club · Tier 3".into(),
@@ -1438,7 +1439,7 @@ fn build_choices(world: &World, career: &Career) -> Vec<CompChoice> {
                 nation: c.nation.clone(),
                 nation_name,
                 tier: None,
-                level: c.level,
+                level: if crate::career::continents::european(c) { c.level } else { 0 },
                 user_in,
                 matches_played: played,
                 is_international: false,
@@ -1494,7 +1495,7 @@ fn build_choices(world: &World, career: &Career) -> Vec<CompChoice> {
             continue;
         }
         let played = intl_played.get(ed.key.as_str()).copied().unwrap_or(0);
-        let is_world = ed.comp.contains("globe") || ed.name.to_lowercase().contains("globe");
+        let region = intl::crowns::region_label(&ed.comp);
         intl_editions.push(CompChoice {
             key: format!("intl:{}", ed.key),
             name: ed.name.clone(),
@@ -1506,8 +1507,8 @@ fn build_choices(world: &World, career: &Career) -> Vec<CompChoice> {
             },
             group: "international".into(),
             kind: "international".into(),
-            nation: if is_world { "INT".into() } else { "EUR".into() },
-            nation_name: if is_world { "World".into() } else { "Europe".into() },
+            nation: region.0.into(),
+            nation_name: region.1.into(),
             tier: if ed.comp.contains("_q") { Some(2) } else { Some(1) },
             level: 0,
             user_in: intl_user_in.contains(ed.key.as_str()),

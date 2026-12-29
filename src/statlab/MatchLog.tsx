@@ -45,7 +45,7 @@ export default function MatchLog({ view }: { view: StatLabView; onPlayer?: (id: 
           <option value="competitive">Competitive only</option>
           <option value="league">League</option>
           <option value="cup">Domestic cups</option>
-          <option value="continental">European</option>
+          <option value="continental">Continental</option>
           <option value="friendly">Friendlies</option>
         </select>
         <div className="sf-seg">

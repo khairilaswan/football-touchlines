@@ -613,7 +613,7 @@ pub fn cups_for(world: &World, career: &Career, nation: Option<&str>) -> Vec<Cup
                 continental: comp.is_continental(),
                 groups: Vec::new(),
                 final_venue: None,
-                level: if comp.is_continental() { comp.level } else { 0 },
+                level: if super::continents::european(comp) { comp.level } else { 0 },
                 league: Vec::new(),
                 pots: Vec::new(),
                 user_path: None,
@@ -665,20 +665,21 @@ pub fn cups_for(world: &World, career: &Career, nation: Option<&str>) -> Vec<Cup
                     continue;
                 }
                 seen.push(r.stage);
-                rounds.push(CupRoundView { name: format!("{}, first leg", r.stage.name()), date: r.dates[0], fixtures: Vec::new() });
-                rounds.push(CupRoundView { name: format!("{}, second leg", r.stage.name()), date: r.dates[1], fixtures: Vec::new() });
+                rounds.push(CupRoundView { name: format!("{}, first leg", round_label(r)), date: r.dates[0], fixtures: Vec::new() });
+                rounds.push(CupRoundView { name: format!("{}, second leg", round_label(r)), date: r.dates[1], fixtures: Vec::new() });
             }
             if !cup.league_drawn {
                 for (i, d) in cup.league_dates.iter().enumerate() {
-                    rounds.push(CupRoundView { name: format!("League phase, matchday {}", i + 1), date: *d, fixtures: Vec::new() });
+                    let what = if cup.european() { "League phase" } else { "Matches" };
+                    rounds.push(CupRoundView { name: format!("{what}, matchday {}", i + 1), date: *d, fixtures: Vec::new() });
                 }
             }
             for r in cup.knockout.iter().filter(|r| !r.drawn) {
                 if r.two_legged() {
-                    rounds.push(CupRoundView { name: format!("{}, first leg", r.stage.name()), date: r.dates[0], fixtures: Vec::new() });
-                    rounds.push(CupRoundView { name: format!("{}, second leg", r.stage.name()), date: r.dates[1], fixtures: Vec::new() });
+                    rounds.push(CupRoundView { name: format!("{}, first leg", round_label(r)), date: r.dates[0], fixtures: Vec::new() });
+                    rounds.push(CupRoundView { name: format!("{}, second leg", round_label(r)), date: r.dates[1], fixtures: Vec::new() });
                 } else {
-                    rounds.push(CupRoundView { name: r.stage.name().to_string(), date: r.dates[0], fixtures: Vec::new() });
+                    rounds.push(CupRoundView { name: round_label(r), date: r.dates[0], fixtures: Vec::new() });
                 }
             }
             rounds.sort_by_key(|r| r.date);
@@ -738,8 +739,9 @@ pub fn cups_for(world: &World, career: &Career, nation: Option<&str>) -> Vec<Cup
                     })
                     .collect()
             })
+            .or(eu.filter(|c| !c.european()).map(|c| abroad_groups(world, career, c)))
             .unwrap_or_default();
-        let final_venue = cont.map(|st| world.national_stadium(&st.host)).or(eu.map(|c| world.national_stadium(&c.host))).or_else(|| {
+        let final_venue = cont.map(|st| world.national_stadium(&st.host)).or(eu.filter(|c| !c.host.is_empty()).map(|c| world.national_stadium(&c.host))).or_else(|| {
             if comp.is_continental_super() {
                 fixtures.first().and_then(|f| f.venue.clone())
             } else {
@@ -759,8 +761,8 @@ pub fn cups_for(world: &World, career: &Career, nation: Option<&str>) -> Vec<Cup
             continental: comp.nation == crate::model::CONTINENTAL,
             groups,
             final_venue,
-            level: if comp.is_continental() { comp.level } else { 0 },
-            league: eu.map(|c| euro_league_rows(world, career, c)).unwrap_or_default(),
+            level: if super::continents::european(comp) { comp.level } else { 0 },
+            league: eu.filter(|c| c.european()).map(|c| euro_league_rows(world, career, c)).unwrap_or_default(),
             pots: eu
                 .map(|c| {
                     c.pots
@@ -770,11 +772,80 @@ pub fn cups_for(world: &World, career: &Career, nation: Option<&str>) -> Vec<Cup
                 })
                 .unwrap_or_default(),
             user_path: eu.and_then(|c| euro_user_path(world, career, c)),
-            ranking: if comp.nation == crate::model::CONTINENTAL && comp.is_continental() { euro_ranking(world) } else { Vec::new() },
-            club_ranking: if comp.nation == crate::model::CONTINENTAL && comp.is_continental() { euro_club_ranking(world, career) } else { Vec::new() },
+            ranking: if super::continents::european(comp) && comp.nation == crate::model::CONTINENTAL { euro_ranking(world) } else { Vec::new() },
+            club_ranking: if super::continents::european(comp) && comp.nation == crate::model::CONTINENTAL { euro_club_ranking(world, career) } else { Vec::new() },
         });
     }
     out
+}
+
+/// A round's name without its qualifying path.
+fn round_label(r: &super::euro::Round) -> String {
+    if r.name.is_empty() {
+        r.stage.name().to_string()
+    } else {
+        r.name.clone()
+    }
+}
+
+/// The groups (or zone tables) of a cup outside Europe.
+fn abroad_groups(world: &World, career: &Career, cup: &super::euro::EuroCup) -> Vec<GroupView> {
+    (0..cup.groups.len())
+        .map(|g| {
+            let group = &cup.groups[g];
+            let through = match group.clubs.len() {
+                0..=4 => 2,
+                16 => 8,
+                _ => 4,
+            };
+            let rows = super::continents::group_table(career, cup, g)
+                .iter()
+                .enumerate()
+                .map(|(i, r)| TableRowView {
+                    position: i as u8 + 1,
+                    club_id: r.club_id,
+                    club: world.club(r.club_id).map(|c| c.name.clone()).unwrap_or_default(),
+                    played: r.played,
+                    won: r.won,
+                    drawn: r.drawn,
+                    lost: r.lost,
+                    goals_for: r.goals_for,
+                    goals_against: r.goals_against,
+                    goal_difference: i32::from(r.goals_for) - i32::from(r.goals_against),
+                    points: r.points,
+                    form: r.form.iter().collect(),
+                    zone: if i < through { "promotion".into() } else { String::new() },
+                })
+                .collect();
+            let name = if group.zone.is_empty() || group.name.starts_with(&group.zone) { group.name.clone() } else { format!("{} ({})", group.name, group.zone) };
+            GroupView { name, rows }
+        })
+        .collect()
+}
+
+/// Where the player's club stands in a cup outside Europe.
+fn abroad_user_path(world: &World, career: &Career, cup: &super::euro::EuroCup) -> Option<String> {
+    let user = career.club_id;
+    if !cup.entrants.contains(&user) {
+        return None;
+    }
+    let name = world.club(user).map(|c| c.name.clone()).unwrap_or_default();
+    if cup.winner == Some(user) {
+        return Some(format!("{name} won it."));
+    }
+    if let Some(r) = cup.knockout.iter().chain(&cup.qualifying).find(|r| r.losers.contains(&user)) {
+        return Some(format!("{name} went out in the {}.", round_label(r).to_lowercase()));
+    }
+    if super::euro::still_in(career, cup, user) {
+        return Some(match cup.groups.iter().find(|g| g.clubs.contains(&user)) {
+            Some(g) => format!("{name} are still in it, from {}.", g.name),
+            None => format!("{name} are still in it."),
+        });
+    }
+    Some(match cup.groups.iter().find_map(|g| g.clubs.iter().position(|&c| c == user).map(|p| (g, p))) {
+        Some((g, p)) => format!("{name} finished {} in {} and are out.", super::ordinal(p as u8 + 1), g.name),
+        None => format!("{name} are out."),
+    })
 }
 
 /// The league phase table with its zones.
@@ -809,6 +880,9 @@ fn euro_league_rows(world: &World, career: &Career, cup: &super::euro::EuroCup) 
 
 /// Where the player's club stands in a European competition.
 fn euro_user_path(world: &World, career: &Career, cup: &super::euro::EuroCup) -> Option<String> {
+    if !cup.european() {
+        return abroad_user_path(world, career, cup);
+    }
     let user = career.club_id;
     if !cup.entrants.contains(&user) {
         return None;
@@ -2132,7 +2206,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
                 .iter()
                 .rev()
                 .filter_map(|h| {
-                    let cid = h.cup_winners.iter().find(|(cid, _)| world.competition(*cid).is_some_and(|c| c.is_continental() && c.level == 1)).map(|(_, club)| *club)?;
+                    let cid = h.cup_winners.iter().find(|(cid, _)| world.competition(*cid).is_some_and(|c| super::continents::european(c) && c.level == 1)).map(|(_, club)| *club)?;
                     Some(PastWinnerRow {
                         season: h.year,
                         winner: world.club(cid).map(|c| c.name.clone()).unwrap_or_default(),
@@ -2144,7 +2218,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
             let elite_ids: std::collections::HashSet<Id> = elite.iter().map(|(c, _)| c.id).collect();
             let ovr_leaders = compute_ovr_leaders_for_clubs(world, &elite_ids);
             return Some(CompetitionDetail {
-                title: "World Club Championship".into(),
+                title: if world.competitions.iter().any(|c| c.key == super::continents::WORLD) { "World Club Ranking".into() } else { "World Club Championship".into() },
                 subtitle: "Global Club Elo Top 16 & Continental Champions".into(),
                 kind: "global".into(),
                 nation: String::new(),
@@ -2471,7 +2545,10 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
             rules.push(("Relegation".into(), format!("Bottom {}", comp.relegation)));
         }
     } else if comp.is_continental() {
-        rules.push(("Format".into(), "36-club League Phase + Knockouts".into()));
+        rules.push(("Format".into(), super::continents::rules(&comp.key).unwrap_or("36-club League Phase + Knockouts").into()));
+        if let Some(sz) = comp.size.filter(|_| !super::continents::european(comp)) {
+            rules.push(("Clubs".into(), sz.to_string()));
+        }
     } else {
         rules.push(("Format".into(), format!("{:?}", comp.format)));
     }
@@ -2497,7 +2574,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
         .collect();
 
     let subtitle = if comp.is_continental() {
-        "European club competition".into()
+        format!("{} club competition", super::continents::continent_word(&comp.key))
     } else if comp.kind == CompetitionKind::League {
         format!("{nation_name} · Tier {}", comp.tier.unwrap_or(1))
     } else {
@@ -2599,12 +2676,18 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
                     .and_then(|(_, club_id)| world.club(*club_id))
                     .map(|cl| cl.name.clone())
             });
-        if c.is_continental() {
+        if c.key == super::continents::WORLD {
+            continue;
+        }
+        if c.is_continental() || (c.is_continental_super() && super::continents::format_of(&c.key).is_some()) {
             club_continental.push(CompetitionHubEntry {
                 competition_id: Some(c.id),
                 intl_key: None,
                 name: c.name.clone(),
                 subtitle: match c.level {
+                    _ if !super::continents::european(c) => {
+                        format!("{} club competition · {}", super::continents::continent_word(&c.key), super::continents::rules(&c.key).unwrap_or("Knockout"))
+                    }
                     1 => "Europe's premier club league & knockout".into(),
                     2 => "Second-tier European club competition".into(),
                     3 => "Third-tier European club competition".into(),
@@ -2615,7 +2698,8 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
                 nation_name,
                 kind: "continental".into(),
                 tier: None,
-                level: c.level,
+                // The European marks only on the European cups.
+                level: if super::continents::european(c) { c.level } else { 0 },
                 holder,
                 user_in,
                 matches_played: played,
@@ -2649,14 +2733,35 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
     let top_euro_holder = career.history.last().and_then(|h| {
         h.cup_winners
             .iter()
-            .find(|(cid, _)| world.competition(*cid).is_some_and(|c| c.is_continental() && c.level == 1))
+            .find(|(cid, _)| world.competition(*cid).is_some_and(|c| super::continents::european(c) && c.level == 1))
             .and_then(|(_, cl)| world.club(*cl))
             .map(|c| c.name.clone())
     });
-    let club_global = vec![CompetitionHubEntry {
+    // The Club World Cup itself, where the world has one; the ranking page
+    // stands beside it.
+    let world_cup = world.competitions.iter().find(|c| c.key == super::continents::WORLD);
+    let mut club_global: Vec<CompetitionHubEntry> = Vec::new();
+    if let Some(c) = world_cup {
+        let year = (career.season.year + 1..).find(|y| super::continents::world_cup_season(y - 1)).unwrap_or_default();
+        club_global.push(CompetitionHubEntry {
+            competition_id: Some(c.id),
+            intl_key: None,
+            name: c.name.clone(),
+            subtitle: format!("32 clubs from every continent · next in June {year}"),
+            nation: "INT".into(),
+            nation_name: "World".into(),
+            kind: "global".into(),
+            tier: None,
+            level: 1,
+            holder: career.history.iter().rev().find_map(|h| h.cup_winners.iter().find(|(id, _)| *id == c.id).and_then(|(_, w)| world.club(*w)).map(|c| c.name.clone())),
+            user_in: career.season.euro.iter().any(|e| e.competition_id == c.id && e.entrants.contains(&career.club_id)),
+            matches_played: career.season.fixtures.iter().filter(|f| f.competition_id == c.id && f.result.is_some()).count() as u32,
+        });
+    }
+    club_global.push(CompetitionHubEntry {
         competition_id: None,
         intl_key: Some("world_club".into()),
-        name: "World Club Championship".into(),
+        name: if world_cup.is_some() { "World Club Ranking".into() } else { "World Club Championship".into() },
         subtitle: "Global club standings & reigning continental champions".into(),
         nation: "INT".into(),
         nation_name: "World".into(),
@@ -2666,7 +2771,7 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
         holder: top_euro_holder,
         user_in: false,
         matches_played: 0,
-    }];
+    });
 
     let friendly_played = career.season.fixtures.iter().filter(|f| f.kind == FixtureKind::Friendly && f.result.is_some()).count() as u32;
     let club_other = vec![CompetitionHubEntry {
@@ -2708,7 +2813,8 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
             .user_nation
             .as_deref()
             .is_some_and(|un| career.intl.fixtures.iter().any(|f| f.edition == ed.key && (f.home == un || f.away == un)));
-        let is_world = ed.comp.contains("globe") || ed.name.to_lowercase().contains("globe");
+        let region = super::intl::crowns::region_label(&ed.comp);
+        let is_world = region.0 == "INT";
         let entry = CompetitionHubEntry {
             competition_id: None,
             intl_key: Some(ed.key.clone()),
@@ -2718,8 +2824,8 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
             } else {
                 format!("Major international tournament · {}", ed.year)
             },
-            nation: if is_world { "INT".into() } else { "EUR".into() },
-            nation_name: if is_world { "World".into() } else { "Europe".into() },
+            nation: region.0.into(),
+            nation_name: region.1.into(),
             kind: "international".into(),
             tier: if ed.comp.contains("_q") { Some(2) } else { Some(1) },
             level: 0,

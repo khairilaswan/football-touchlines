@@ -136,6 +136,9 @@ pub(crate) fn open_save(path: &std::path::Path, pack: &Pack) -> Result<(World, O
     })?;
     // Older worlds: the two continental cups become the three European ones.
     career::euro::upgrade(&mut world);
+    // Saves from before the other continents' club cups: played from the
+    // next season on.
+    career::continents::activate(&mut world);
     // Older worlds: populate U21 / Reserve squads for playable clubs if none exist yet.
     fsw_core::worldgen::backfill_reserves(&mut world, pack);
     // Careers saved before the commercial department existed get one now.
