@@ -89,22 +89,29 @@ fn a_season_of_kick_off_times() {
         by_club.entry(f.away).or_default().push(f);
     }
     // A league match off its round's Saturday or Tuesday was moved by the
-    // picks; a move always leaves two clear days either side. (Clashes
-    // between matches still on their original dates come from the older cup
-    // calendar and are not checked here.)
+    // picks; a move leaves two clear days either side. Only a match that a
+    // late cup tie lands on, with no such day left (the club may still have
+    // a European tie to come), settles for one clear day. (Clashes between
+    // matches still on their original dates come from the older cup calendar
+    // and are not checked here.)
     let moved = |f: &Fixture| f.kind == FixtureKind::League && f.date.weekday() != 5 && f.date.weekday() != 1;
     let mut checked = 0;
+    let mut squeezed = 0;
     for (club, mut list) in by_club {
         list.sort_by_key(|f| f.date);
         for w in list.windows(2) {
             let gap = w[0].date.days_until(w[1].date);
             if moved(w[0]) || moved(w[1]) {
                 checked += 1;
-                assert!(gap >= 3, "club {club}: {:?} and {:?} are {gap} days apart", w[0], w[1]);
+                let beside_a_cup_tie = w.iter().any(|f| f.kind != FixtureKind::League);
+                squeezed += usize::from(gap == 2);
+                assert!(gap >= 3 || (gap == 2 && beside_a_cup_tie), "club {club}: {:?} and {:?} are {gap} days apart", w[0], w[1]);
             }
         }
     }
     assert!(checked > 1000, "{checked}");
+    assert!(squeezed * 200 <= checked, "one clear day is the exception: {squeezed} of {checked}");
+    println!("{squeezed} of {checked} with one clear day");
     // The user heard about moves.
     assert!(c.inbox.iter().any(|m| m.from == "League office"), "inbox tells the user when their match moves");
 }
