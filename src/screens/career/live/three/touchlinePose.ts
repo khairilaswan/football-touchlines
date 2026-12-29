@@ -11,17 +11,20 @@ const { lerp, smoothstep } = T.MathUtils;
 
 // The feet stay on the ground while the pelvis rises from the cushion.
 // Solve in pelvis space so short and tall players share a row of seats.
-export function benchPose(b: T.Bone[], profile: Identity, seat: number, time: number) {
+export function benchPose(b: T.Bone[], profile: Identity, seat: number, time: number, step = 0, sway = 0) {
   const root = b[0];
   const phase = profile.offset;
   const settle = smoothstep(seat, 0.4, 0.95);
   for (const i of [3, 9]) {
     const side = i === 3 ? -1 : 1;
     const stagger = side * Math.sin(phase) * 0.065;
+    // The back foot stays planted. The front boot clears the grass once
+    // on the way out and once on return as the manager shifts forward.
+    const lift = side === 1 ? 0.064 * Math.sin(Math.PI * step) : 0;
     target.set(
-      side * lerp(0.145, 0.19 + 0.025 * Math.cos(phase), seat),
-      soleHeight(0) - root.position.y / profile.scale,
-      lerp(0.01, 0.425 + stagger, seat),
+      side * lerp(0.145, 0.19 + 0.025 * Math.cos(phase), seat) + sway / profile.scale,
+      soleHeight(0) + lift - root.position.y / profile.scale,
+      lerp(0.01, 0.425 + stagger, seat) + side * 0.17 * step / profile.scale,
     );
     placeLeg(b[i], b[i + 1], b[i + 2], target, 0, side * (0.08 + 0.09 * seat));
     if (!settle) continue;
@@ -43,6 +46,10 @@ export function benchPose(b: T.Bone[], profile: Identity, seat: number, time: nu
     b[i + 4].getWorldQuaternion(targetRotation).invert().multiply(hand);
     wrist.quaternion.slerp(targetRotation, settle);
     wrist.rotateY(-side * (1.03 + 0.24 * together) * settle);
+    // A short arm reaching across a knee can otherwise put the wrist
+    // into deep flexion. Keep a soft continuation of the forearm.
+    const angle = 2 * Math.acos(Math.min(1, Math.abs(wrist.quaternion.w)));
+    if (angle > 0.74) wrist.quaternion.slerp(targetRotation.identity(), 1 - 0.74 / angle);
   }
 }
 

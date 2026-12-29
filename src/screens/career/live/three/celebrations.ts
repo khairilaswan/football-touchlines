@@ -7,6 +7,7 @@ import type { Id, MatchEvent, MatchPlayer } from "../../../../types";
 /** How a scorer celebrates. The last two depend on the goal, not on taste. */
 export const FAVOURITES = [
   "slide", "leap", "roar", "point", "sky", "ear", "badge", "wings", "salute", "applause", "pumps", "rally",
+  "bow", "boxing",
 ] as const;
 export type Celebration = (typeof FAVOURITES)[number] | "quiet" | "hurry";
 
@@ -43,6 +44,8 @@ export function celebrationFor(player: Pick<MatchPlayer, "id" | "attributes"> | 
     applause: 0.04 + 0.35 * n("teamwork") + 0.22 * n("leadership"),
     pumps: 0.09 + 0.48 * n("determination") + 0.22 * late,
     rally: 0.05 + 0.45 * n("leadership") + 0.18 * late,
+    bow: 0.04 + 0.45 * n("composure") + 0.16 * n("teamwork"),
+    boxing: 0.07 + 0.38 * n("agility") + 0.18 * n("flair"),
   };
   const random = randomStream(Math.imul(player?.id ?? 1, 48271) ^ 0x2f6b);
   const ranked = FAVOURITES.map((style) => ({ style, score: taste[style] + 1.2 * random() })).sort((a, b) => b.score - a.score);
@@ -163,6 +166,8 @@ const HOLD: Record<Celebration, number> = {
   applause: 2.55,
   pumps: 2.15,
   rally: 2.6,
+  bow: 2.35,
+  boxing: 2.25,
   quiet: 2.6,
   hurry: 2.9,
 };
@@ -287,10 +292,12 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
   switch (runStyle) {
     case "slide":
     case "wings":
-      both(run, -0.12, 1.36 + 0.06 * sin(beat * 5), -0.16);
+      pose(strong, run, -0.27, 1.24 + 0.13 * sin(age * 3.6), -0.42);
+      pose(weak, run, 0.06, 1.02 - 0.16 * sin(age * 3.6), -0.56);
       star.roll = runStyle === "wings" ? run * 0.2 * sin(age * 2.6) : 0;
       break;
     case "leap":
+    case "boxing":
     case "pumps":
     case "roar": {
       const pump = sin(beat * 9);
@@ -312,6 +319,7 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
       pose(strong, run, -0.32, 1.78 + 0.22 * sin(age * 4), -0.34);
       pose(weak, run, -0.26, 1.2, -0.23);
       break;
+    case "bow":
     case "badge":
       hold(strong, "crest", run);
       pose(weak, run * 0.8, -0.3, 2.3, -0.4);
@@ -386,9 +394,34 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
       break;
     case "wings":
       face(star, crowd + 0.5 * sin(t * 1.7), s);
-      both(s, -0.1, 1.5 + 0.08 * sin(t * 3), -0.14);
+      pose(strong, s, -0.26, 1.42 + 0.27 * sin(t * 3), -0.4);
+      pose(weak, s, 0.11, 1.26 - 0.26 * sin(t * 3), -0.49);
       star.roll += 0.17 * s * sin(t * 3.1);
       break;
+    case "bow": {
+      const dip = s * span(t, 0.38, 0.55, 1.18, 0.64);
+      face(star, crowd, s);
+      hold(strong, "crest", s);
+      pose(weak, s, 0.18 + 0.26 * dip, 0.24, -0.4);
+      star.lean = 0.48 * dip;
+      star.dip = 0.046 * dip;
+      star.nod += 0.22 * dip - 0.07 * s;
+      break;
+    }
+    case "boxing": {
+      // Two short punches into the air, each returning to guard.
+      face(star, crowd, s);
+      const jab = span(t, 0.52, 0.19, 0.71, 0.29);
+      const cross = span(t, 1.06, 0.21, 1.27, 0.35);
+      for (const [arm, hit] of [[weak, jab], [strong, cross]] as const) {
+        pose(arm, s, -0.45 - 1.12 * hit, 0.23, -1.97 + 1.73 * hit);
+        arm.fingers = 0.97;
+      }
+      star.twist = (hands[0] ? 1 : -1) * 0.3 * (jab - cross) * s;
+      star.lean = 0.095 * s * (jab + cross);
+      star.dip = 0.044 * s * (1 - jab - cross);
+      break;
+    }
     case "salute": {
       // Find the stand, bring the palm to the brow, then wave out to it.
       const wave = ease((t - 1.22) / 0.42);
@@ -528,9 +561,12 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
     });
     star.lift += bounce * w;
   } else if (style !== "hurry") {
-    // Nobody close enough yet: he waits for them with open arms.
-    face(star, upfield, settled);
-    both(settled, -0.5, 1.25, -0.3);
+    // No partner yet. Finish facing the stand, release one forearm
+    // a little later and let the recorded idle or stride take over.
+    const release = settled * (1 - ease((t - length - 0.43) / 0.85));
+    face(star, style === "point" ? behind : crowd, release);
+    pose(strong, release * 0.72, -0.24, 0.25, -0.95);
+    star.nod += 0.09 * release;
   }
   return { team, scorer, style, age, since, view, acts };
 }

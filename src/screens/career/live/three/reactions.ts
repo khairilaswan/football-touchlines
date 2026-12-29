@@ -5,12 +5,12 @@ import { act, hold, pose, span, type Act } from "./celebrations";
 import { ease } from "./motion";
 import { randomStream } from "./surfaces";
 
-type Response = "appeal" | "innocent" | "flag" | "disbelief" | "slump" | "hips" | "exhale" | "encourage";
+type Response = "appeal" | "innocent" | "flag" | "disbelief" | "slump" | "hips" | "exhale" | "encourage" | "brow" | "question";
 const { abs, sin, max, min } = Math;
 
 // Stagger the two hands. The eyes lead, the chest follows and the hands
 // release before the player looks up again. All times follow the replay.
-function gesture(style: Response, t: number, side: number, force: number, duration: number) {
+export function gesture(style: Response, t: number, side: number, force: number, duration: number) {
   const a = act();
   const w = span(t, 0, 0.3, duration - 0.38, 0.65);
   const hands = span(t, 0.09, 0.39, duration - 0.48, 0.54);
@@ -20,6 +20,25 @@ function gesture(style: Response, t: number, side: number, force: number, durati
   const shake = sin(10 * t) * span(t, 0.38, 0.28, 1.41, 0.5);
   a.upset = force * w;
   switch (style) {
+    case "question": {
+      // An open palm towards the official, then a cut back to the spot.
+      const cut = span(t, 0.84, 0.38, 1.54, 0.48);
+      pose(lead, hands, -0.63 - 0.47 * cut, 0.56 - 0.35 * cut, -1.15 + 0.95 * cut);
+      lead.palmUp = 1 - cut;
+      lead.swivel = 0.68 * (1 - cut);
+      hold(follow, "hip", other);
+      a.shake = 0.19 * shake;
+      a.lean = 0.14 * cut;
+      a.nod = -0.08 * w + 0.16 * cut;
+      break;
+    }
+    case "brow":
+      hold(lead, "brow", hands);
+      a.nod = w * (0.35 * ease((t - 0.33) / 0.57) - 0.03);
+      a.lean = w * 0.15;
+      a.roll = -sign * 0.065 * w;
+      a.shake = 0.09 * shake;
+      break;
     case "appeal":
     case "innocent": {
       // First show open hands, then indicate the spot of the challenge.
@@ -110,7 +129,7 @@ export function reactions(f: MatchFrame, actors: MatchActors, events: MatchEvent
     }
     a.lean *= free;
     a.nod *= free;
-    if (style === "appeal" || style === "innocent" || style === "flag") {
+    if (style === "appeal" || style === "innocent" || style === "flag" || style === "question") {
       const right = p.xm > f.L / 2;
       const x = style === "flag" ? (right ? officials.ar1X : officials.ar2X) : officials.refX;
       const z = style === "flag" ? (right ? -1.55 : f.W + 1.55) : officials.refY;
@@ -147,7 +166,7 @@ export function reactions(f: MatchFrame, actors: MatchActors, events: MatchEvent
       // A parry can come straight back to the striker. Keep their hands
       // free and react only after a clear chance was actually saved.
       if (shot.kind.on_target && shot.team !== e.team && e.frame - shot.frame <= 3 * fps && shot.kind.xg >= 0.18) {
-        respond(slots.indexOf(shot.kind.player), e.frame, "exhale", 1.48);
+        respond(slots.indexOf(shot.kind.player), e.frame, shot.kind.xg >= 0.55 ? "brow" : "exhale", 1.48);
       }
       shot = undefined;
     } else if (k.type === "yellow" || k.type === "red") {
@@ -167,9 +186,10 @@ export function reactions(f: MatchFrame, actors: MatchActors, events: MatchEvent
     if (frame < start) continue;
     switch (k.type) {
       case "foul":
+      case "shirt_pull":
       case "tactical_foul": {
         const i = slots.indexOf(k.offender);
-        if (!result.has(i)) respond(i, frame, "innocent", 2.1);
+        if (!result.has(i)) respond(i, frame, k.type === "foul" ? "innocent" : "question", 2.1);
         break;
       }
       case "penalty_waved":
