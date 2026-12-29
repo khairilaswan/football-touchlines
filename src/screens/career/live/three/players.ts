@@ -15,6 +15,7 @@ import {
   closestTouch,
   contactPoint,
   bootTurn,
+  groundElbow,
   holdPoint,
   kneelHeight,
   kneelLeg,
@@ -331,12 +332,18 @@ export function buildPlayers(
       brake = damp(brake, Math.max(plan?.brake ?? 0, plantLoad, ease(-effortChange / 6)), 10 - 5 * control);
       start = damp(start, Math.max(plan?.start ?? 0, stride * ease(effortChange / 6)), 10 - 5 * control);
       const save = keeper && !action ? interception(f, events, i) : undefined;
+      const attempt = keeper ? action?.acts[action.acts.length - 1] : undefined;
+      const diving = attempt?.dive;
+      const spreading = attempt && attempt.clip === modelled?.motion?.spread;
       const dive = save?.weight ?? 0;
       const diveSide = (save?.side ?? 1) * (x < f.L / 2 ? 1 : -1);
-      const gloveSide =
-        glove && touch.contact
-          ? Math.sign(f.fy(f.at(touch.frame, 4 + i * 2) / 10) - f.fy(touch.contact[1] / 100)) * (x < f.L / 2 ? 1 : -1) || preferred
-          : preferred;
+      let gloveSide = preferred;
+      if (glove && diving) gloveSide = impact.y > 1.65 ? -diving.side : diving.side;
+      else if (spreading) gloveSide = attempt.mirror ? -1 : 1;
+      else if (glove && touch.contact) {
+        const across = f.fy(f.at(touch.frame, 4 + i * 2) / 10) - f.fy(touch.contact[1] / 100);
+        gloveSide = Math.sign(across * (x < f.L / 2 ? 1 : -1)) || preferred;
+      }
       const distance = Math.hypot(bm - x, bym - z);
       const close = keeper ? ease((11 - distance) / 8) : 0;
       const gathering = keeper && f.moves.find(m => {
@@ -353,8 +360,17 @@ export function buildPlayers(
       const secured = !delivery && (holding || (!!gather && catchAge >= 0 && catchAge < 0.16));
       const distribute = secured && strike ? ease((strike.age + 0.265) / 0.235) : 0;
       cradle = damp(cradle, Number(secured) * (1 - distribute), 18);
-      guard = damp(guard, keeper && f.carrierIdx !== i && !taking ? ease((24 - distance) / 13) : 0, 12);
+      // Get set at the strike, including free kicks beyond the normal
+      // guarding distance. Land the split step before driving either way.
+      let setAge = Infinity;
+      if (keeper) for (const m of f.moves) {
+        if (m.slot === i && m.kind === "keeper_set") setAge = (viewFrame - moveFrame(m, fps)) / fps;
+      }
+      const alert = ease((setAge + 0.4) / 0.28) * (1 - ease((setAge - 1.2) / 0.55));
+      guard = damp(guard, keeper && f.carrierIdx !== i && !taking ? Math.max(alert, ease((24 - distance) / 13)) : 0, 12);
       const ready = guard * (1 - dive) * (1 - scoop) * (1 - plantThrow);
+      const spring = ready * (1 - ease(Math.abs(setAge + 0.015) / 0.085));
+      const compress = ready * (0.6 * (1 - ease(Math.abs(setAge + 0.16) / 0.12)) + 1 - ease(Math.abs(setAge - 0.108) / 0.135));
       const toBall = Math.atan2(bm - x, bym - z);
       let target = plan?.yaw ?? PI / 2 - (pos?.angle ?? (i === 22 ? officials.refAngle : i === 23 ? PI / 2 : -PI / 2));
       if (keeper) {
@@ -515,7 +531,7 @@ export function buildPlayers(
         if (keeper && move.kind !== "keeper_set" && (move.save === "step" || move.save === "spread")) {
           const direction = sin((move.direction ?? 0) * PI / 128) * (f.flip ? -1 : 1);
           const side = Math.sign(direction * (x < f.L / 2 ? -1 : 1)) || preferred;
-          if (move.save === "step") stepAcross = side * (1 - ease(Math.abs(age - 0.13) / 0.32));
+          if (move.save === "step") stepAcross = side * (1 - ease(Math.abs(age - 0.13) / 0.18));
           else {
             blockSide = side;
             block = Math.max(block, 1 - ease(Math.abs(age - 0.08) / 0.36)) * (1 - scoop);
@@ -691,6 +707,7 @@ export function buildPlayers(
           ball: action && f.bz < 0.25 && distance < 1.6 ? rolling.set(bm, f.bz + 0.119, bym) : undefined,
           ax: pos?.ax ?? 0, az: pos?.ay ?? 0,
           ready: Math.max(ready, 0.6 * contain, 0.45 * shielding),
+          keeper: keeper ? { spring, load: compress, step: stepAcross } : undefined,
           watch, gaze,
           nod: (1 - (taking?.scan ?? 0)) * clamp(Math.atan2(f.bz - 1.55, Math.hypot(bm - x, bym - z)), -0.32, 0.45),
           tired: Math.max(fatigue, strain),
@@ -698,7 +715,7 @@ export function buildPlayers(
         mover.wearBody(bones, natural);
       }
       root.updateMatrixWorld(true);
-      if (header || glove) aerialReach(root, skull, bones[12], bones[6], impact, touchAge, header ? "header" : caught ? "catch" : "parry");
+      if (header || (glove && !diving && !spreading)) aerialReach(root, skull, bones[12], bones[6], impact, touchAge, header ? "header" : caught ? "catch" : "parry");
       const otherPose = dribble && touch ? oppositeControl(f, touch, profile.seed, touchSide, speed) : undefined;
       let touchTurn = bootTurn(touch?.surface),
         otherTurn = 0;
@@ -846,11 +863,11 @@ export function buildPlayers(
         mover?.wearLeg(bones, side, Math.max(acting, natural * (1 - legBlend) * (1 - contest) * (action ? 1 : 1 - blend)));
         if (kneel) kneelLeg(hip, shin, ankle, side, kneel);
         if (scoop && side === preferred) kneelLeg(hip, shin, ankle, side, scoop);
-        if (block && side !== blockSide) kneelLeg(hip, shin, ankle, side, block);
+        if (block && !action && side !== blockSide) kneelLeg(hip, shin, ankle, side, block);
       }
       // Correct the landing before solving a glove contact. Lifting the
       // whole rig afterwards would pull the gloves off a low shot.
-      if (dive || scoop || block || fall > 0.001 || kneel) {
+      if (diving || dive || scoop || block || fall > 0.001 || kneel) {
         root.updateMatrixWorld(true);
         let floor = Math.min(0, soles.setFromMatrixPosition(skull.matrixWorld).y - 0.12);
         for (const { ankle, shin } of limbs) {
@@ -970,9 +987,9 @@ export function buildPlayers(
           const set = Math.max(ready, block) * (1 - liftArm);
           const phase = 2 * PI * breath + 0.65 * sin(angle) * drive;
           const stance = guardArm(side, phase, close, across, drive, block);
-          shoulder.rotation.set(lerp(shoulder.rotation.x, stance.pitch, set),
-            lerp(shoulder.rotation.y, -side * 0.22, set), lerp(shoulder.rotation.z, side * stance.open, set), "ZXY");
-          elbow.rotation.x = lerp(elbow.rotation.x, stance.bend, set);
+          shoulder.rotation.set(lerp(shoulder.rotation.x, stance.pitch - 0.14 * compress, set),
+            lerp(shoulder.rotation.y, -side * 0.22, set), lerp(shoulder.rotation.z, side * (stance.open + 0.12 * spring), set), "ZXY");
+          elbow.rotation.x = lerp(elbow.rotation.x, stance.bend + 0.18 * compress, set);
           wrist.rotation.y = lerp(wrist.rotation.y, side * 0.51, set);
           if (savePose && save) {
             const lead = side === -diveSide;
@@ -1053,15 +1070,24 @@ export function buildPlayers(
           const overhead = ease((delivery.angle + 0.04) / 1.22);
           palmReach(shoulder, elbow, wrist, targetHand, side, throwing, overhead);
         } else if (glove || secured || cradle > 0.001) {
-          const single = !secured && (touch?.save === "tip" || touch?.save === "punch" || (touch?.save === "parry" && !!save));
-          const approach = glove ? ease((touchAge + 0.31) / 0.29) * (1 - ease(touchAge / 0.31)) : 0;
-          const weight = secured ? 1 - distribute : Math.max(cradle, approach * (single && side !== gloveSide ? 0 : 1));
+          const single = !secured && (touch?.save === "tip" || touch?.save === "punch" || (spreading && !caught) ||
+            (touch?.save === "parry" && (!!save || (!!diving && (impact.y > 1.55 || impact.y < 0.55)))));
+          // Release the contact point as the ball deflects, so the wrist
+          // follows the falling shoulder instead of twisting back up.
+          const releaseTime = diving && !caught ? 0.16 : 0.31;
+          const approach = glove ? ease((touchAge + 0.31) / 0.29) * (1 - ease(touchAge / releaseTime)) : 0;
+          const offHand = single && side !== gloveSide;
+          const counterArm = touch?.save === "punch" ? 1 : diving && touch?.save === "tip" ? 0.55 : 0;
+          const weight = secured ? 1 - distribute : Math.max(cradle, approach * (offHand ? counterArm : 1));
           if (secured) targetHand.copy(displayBall);
           else if (glove) targetHand.copy(impact);
           else targetHand.set(0, 0.055, 0.28).applyMatrix4(chest.matrixWorld);
           if (!single) {
             const inset = caught || secured || !glove ? 0.137 : 0.081;
             targetHand.addScaledVector(footGoal.setFromMatrixColumn(chest.matrixWorld, 0).normalize(), side * inset);
+          } else if (offHand) {
+            // Counterbalance a one-fist clearance or trail a fingertip save.
+            targetHand.set(side * 0.46, 0.08, 0.38).applyMatrix4(chest.matrixWorld);
           } else {
             // A tip brushes the underside. A punch drives the knuckles
             // through the back of the ball, a parry angles it away.
@@ -1069,7 +1095,12 @@ export function buildPlayers(
             const tip = touch?.save === "tip", punch = touch?.save === "punch";
             const push = punch ? -0.132 + 0.22 * through : tip ? -0.043 : -0.112;
             targetHand.addScaledVector(footGoal.setFromMatrixColumn(root.matrixWorld, 2).normalize(), push);
-            if (tip) targetHand.y += -0.113 + 0.105 * through;
+            if (punch) {
+              // Cock the fist before driving it up and through the ball.
+              const draw = ease(-touchAge / 0.15);
+              targetHand.y += 0.07 * through - 0.29 * draw;
+              targetHand.addScaledVector(footGoal, -0.12 * draw);
+            } else if (tip) targetHand.y += -0.113 + 0.105 * through;
             else if (!punch) targetHand.addScaledVector(footGoal.setFromMatrixColumn(chest.matrixWorld, 0).normalize(), side * 0.14 * through);
           }
           targetHand.y = Math.max(0.083, targetHand.y);
@@ -1077,21 +1108,24 @@ export function buildPlayers(
           chest.worldToLocal(footGoal);
           palmReach(shoulder, elbow, wrist, targetHand, side, weight, ease((footGoal.y - 0.27) / 0.39));
         }
-        if (save && side === -diveSide && !secured && !caught) {
+        if ((diving ? side === diving.side : save && side === -diveSide) && !secured && !caught) {
           // After a deflection plant the bottom palm just ahead of the
           // shoulder. Unload the hand as the knees come underneath.
-          const brace = save.landing * ease(dive / 0.79) * (1 - cradle);
+          const brace = (diving?.brace ?? (save?.landing ?? 0) * ease(dive / 0.79)) * (1 - cradle);
           targetHand.setFromMatrixPosition(shoulder.matrixWorld);
-          targetHand.x += 0.32 * sin(yaw);
-          targetHand.z += 0.32 * cos(yaw);
+          targetHand.x += 0.32 * sin(yaw) + side * 0.17 * cos(yaw);
+          targetHand.z += 0.32 * cos(yaw) - side * 0.17 * sin(yaw);
           targetHand.y = 0.061;
-          palmReach(shoulder, elbow, wrist, targetHand, side, brace);
+          palmReach(shoulder, elbow, wrist, targetHand, side, brace, 0, attempt?.yaw);
         }
       }
-      if (dive || fall > 0.001 || kneel || scoop) {
+      if (diving || dive || fall > 0.001 || kneel || scoop) {
         root.updateMatrixWorld(true);
         let floor = 0;
-        for (const { wrist } of limbs) floor = Math.min(floor, soles.set(0, -0.12, 0).applyMatrix4(wrist.matrixWorld).y - 0.025);
+        for (const { wrist, shoulder, elbow } of limbs) {
+          if (diving) groundElbow(shoulder, elbow, wrist);
+          floor = Math.min(floor, soles.set(0, -0.12, 0).applyMatrix4(wrist.matrixWorld).y - 0.025);
+        }
         root.position.y -= floor;
         if (secured) displayBall.y -= floor * (gather?.tuck ?? 1);
       }

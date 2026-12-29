@@ -157,7 +157,7 @@ const guide = new T.Quaternion(), frontHinge = new T.Vector3(1, 0, 0);
 // Build the shoulder from the elbow hinge, avoiding the singularity of a
 // shortest-arc rotation from straight down to straight up.
 export function palmReach(
-  arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Vector3, side: number, blend: number, overhead = 0,
+  arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Vector3, side: number, blend: number, overhead = 0, braceYaw?: number,
 ) {
   if (blend <= 0) return;
   arm.parent!.worldToLocal(local.copy(point)).sub(arm.position);
@@ -169,6 +169,11 @@ export function palmReach(
   const d = clamp(length, Math.abs(a - b) + 0.04, a + b - 0.002);
   const along = (a * a - b * b + d * d) / (2 * d);
   pole.set(side * (0.48 + 0.42 * overhead), -1 + 0.82 * overhead, -0.34 + 1.34 * overhead);
+  if (braceYaw !== undefined) {
+    // The lower elbow points back towards the boots as the palm plants.
+    pole.set(-side * Math.cos(braceYaw), 0.08, side * Math.sin(braceYaw));
+    pole.applyQuaternion(arm.parent!.getWorldQuaternion(guide).invert());
+  }
   pole.addScaledVector(axis, -pole.dot(axis));
   if (pole.lengthSq() < 1e-6) pole.crossVectors(axis, down);
   mid.copy(axis).multiplyScalar(along).addScaledVector(pole.normalize(), Math.sqrt(Math.max(0, a * a - along * along)));
@@ -192,6 +197,29 @@ export function palmReach(
   wrist.quaternion.slerp(palmQ.setFromAxisAngle(upAxis, clamp(roll, -1.2, 1.2)), blend);
 }
 const upAxis = new T.Vector3(0, 1, 0);
+
+/** Roll a bent arm about the shoulder-to-palm line as the keeper lands.
+ * The elbow can rest on the pitch without moving the glove off the ball. */
+export function groundElbow(arm: T.Bone, elbow: T.Bone, wrist: T.Bone) {
+  const floor = 0.055;
+  if (elbow.matrixWorld.elements[13] >= floor) return;
+  const parent = arm.parent!;
+  parent.worldToLocal(axis.set(0, -0.085, 0).applyMatrix4(wrist.matrixWorld)).sub(arm.position).normalize();
+  parent.worldToLocal(mid.setFromMatrixPosition(elbow.matrixWorld)).sub(arm.position);
+  const e = parent.matrixWorld.elements;
+  normal.set(e[1], e[5], e[9]);
+  // The elbow traces a circle perpendicular to the arm's reach.
+  const along = mid.dot(axis);
+  const centre = arm.matrixWorld.elements[13] + along * normal.dot(axis);
+  mid.addScaledVector(axis, -along);
+  normal.addScaledVector(axis, -normal.dot(axis));
+  const radius = mid.length() * normal.length();
+  if (radius < 1e-5) return;
+  const angle = Math.atan2(hinge.crossVectors(normal, mid).dot(axis), normal.dot(mid));
+  const limit = Math.acos(clamp((floor - centre) / radius, -1, 1));
+  arm.quaternion.premultiply(upperQ.setFromAxisAngle(axis, clamp(angle, -limit, limit) - angle));
+  arm.updateMatrixWorld(true);
+}
 
 // Sliding on both knees: thighs forward of the hips, shins flat behind them
 // and the insteps on the grass.
