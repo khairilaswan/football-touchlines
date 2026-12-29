@@ -22,7 +22,6 @@ from groundkit.mesh import Mesh  # noqa: E402
 from groundkit.stands import (  # noqa: E402
     Block,
     Crowd,
-    Row,
     Straight,
     Way,
     band,
@@ -185,7 +184,7 @@ def dalglish(m: Mesh, crowd: Crowd, low: bool):
     for (s0, y0), (s1, y1) in zip(chord[:-1], chord[1:]):
         m.beam("Steel_Grey", p3(FAR, s0, d, y0), p3(FAR, s1, d, y1), 0.3, 4)
     m.beam("Steel_Grey", p3(FAR, -end, d, foot), p3(FAR, end - 1.5, d, foot), 0.3, 4)
-    for i, (s0, s1) in enumerate(zip(posts[:-1], posts[1:])):
+    for s0, s1 in zip(posts[:-1], posts[1:]):
         mid = (s0 + s1) / 2
         for s in (s0 + 0.35, s1 - 0.35):
             m.beam("Steel_Grey", p3(FAR, s, d, foot), p3(FAR, mid, d, height(mid)), 0.2, 4 if not low else 3)
@@ -676,7 +675,6 @@ def site(m: Mesh, low: bool):
             m.polygon("Brick_Dark", [(p[0], 0, p[1]), (q[0], 0, q[1]), (q[0], eaves, q[1]), (o[0], ridge, o[1]), (p[0], eaves, p[1])], shade=shade)
         if not low:
             for u in np.arange(-length / 2 + 5.2, length / 2, 10.4):
-                cx, cz = at(u, 0)
                 m.block("Brick_Dark", [at(u - 0.4, -0.9), at(u + 0.4, -0.9), at(u + 0.4, 0.9), at(u - 0.4, 0.9)], ridge - 0.8, ridge + 1.2, shade=shade, drop="y")
 
     # Across Walton Breck Road, behind the Kop.

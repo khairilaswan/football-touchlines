@@ -8,8 +8,6 @@ from pathlib import Path
 import numpy as np
 
 from . import glb
-from .mesh import Mesh
-from .stands import Crowd
 
 ROOT = Path(__file__).resolve().parents[3]
 

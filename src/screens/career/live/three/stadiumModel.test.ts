@@ -72,7 +72,9 @@ test("every part that a stadium's meta.json names is in both of its models", () 
       const { nodes, materials } = modelParts(slug, file);
       const surfaces = meta.surfaces!;
       const wanted = [...surfaces.scoreboards!, ...surfaces.led_boards!, ...(surfaces.lettering ?? [])].map((entry) => entry.node);
-      for (const node of [...wanted, ...Object.values(meta.cutaways!.groups!).flat()]) assert.ok(nodes.has(node), `${slug}/${file}: no ${node}`);
+      // The light model may leave the streets out.
+      const roofs = Object.entries(meta.cutaways!.groups!).filter(([group]) => group !== "exterior_site" || file === "model.glb");
+      for (const node of [...wanted, ...roofs.flatMap(([, names]) => names)]) assert.ok(nodes.has(node), `${slug}/${file}: no ${node}`);
       assert.ok(materials.has("Floodlight_Emissive"), `${slug}/${file}: no floodlights`);
     }
   }

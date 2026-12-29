@@ -157,12 +157,8 @@ def around(side, end, turn):
         n, at = (SIDE, side) if q % 2 == 0 else (END, end)
         a = [np.array(at(u), float) for u in np.linspace(-1, 1, n + 1)]
         # near: x falls; north: z falls; far: x rises; south: z rises
-        sign = [(-1, 1), (-1, -1), (1, -1), (1, 1)][q]
-        if q % 2 == 0:
-            run = [np.array([sign[0] * u[0], sign[1] * u[1]]) for u in a]
-        else:
-            run = [np.array([sign[0] * u[0], sign[1] * u[1]]) for u in a]
-        pts.append(run)
+        sign = ((-1, 1), (-1, -1), (1, -1), (1, 1))[q]
+        pts.append([np.array([sign[0] * u[0], sign[1] * u[1]]) for u in a])
     out = []
     for q in range(4):
         out += pts[q]

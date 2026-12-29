@@ -189,7 +189,7 @@ class Mesh:
         t = (np.arange(sides) + (0.5 if sides == 4 else 0)) * 2 * math.pi / sides
         ring = np.cos(t)[:, None] * side + np.sin(t)[:, None] * up
         r1 = r if r1 is None else r1
-        tu, tv = self.tile(material)
+        tv = self.tile(material)[1]
         if round_:
             p = np.concatenate([a + ring * r, b + ring * r1])
             uv = np.concatenate([np.stack([t / math.pi, np.zeros(sides)], 1), np.stack([t / math.pi, np.full(sides, length / tv)], 1)])
