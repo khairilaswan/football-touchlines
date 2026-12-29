@@ -7,10 +7,9 @@ import "../facilities/estate/estate.css";
 import { savedQuality } from "../screens/career/live/three/quality";
 import ChatFace from "../ui/ChatFace";
 import { cityApi } from "./api";
-import type { Target } from "./build";
 import "./city.css";
 import { planCity } from "./layout";
-import type { CityClub, CityView, Errand, Offer, Venue, VenueView } from "./types";
+import type { CityView, Errand, Offer, Venue, VenueView } from "./types";
 import type { CityViewer } from "./viewer";
 
 interface Props {
@@ -31,10 +30,10 @@ const signs: Record<Venue, string> = {
   estate_agent: "M14 10a4 4 0 1 0-4 4l8 8h3v-3l-7-7zM9 9.500h.01",
   car_dealer: "M3 16v-4l2-5h12l3 5v4zM5 16v2.500M18 16v2.500M3.500 12h16M7 14h.01M16 14h.01",
   pub: "M6 7h10v13H6zM16 10h3v7h-3M9 11v5M13 11v5M6 7a3 3 0 0 1 3-4 4 4 0 0 1 7 4",
+  hospital: "M4 21V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16M2 21h20M9 7v7M15 7v7M9 10.500h6M10 21v-3h4v3",
+  golf_club: "M9 18V3l9 4-9 4M5 19c0-1 2-2 4-2s4 1 4 2-2 2-4 2-4-1-4-2zM18 19h.01",
 };
-const house = "M3 11 12 4l9 7v9h-6v-6H9v6H3z",
-  sheet = "M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14",
-  ground = "M3 8c0-5 18-5 18 0v8c0 5-18 5-18 0zM7 10c0-3 10-3 10 0v4c0 3-10 3-10 0zM12 8v8";
+const sheet = "M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14";
 
 function Sign({ path, size = 14 }: { path: string; size?: number }) {
   return (
@@ -115,6 +114,7 @@ function VenueCard({ venue, city, run }: { venue: VenueView; city: CityView; run
         </span>
       </header>
       <p>{venue.blurb}</p>
+      {venue.yours && <p className="city-yours">{venue.yours}</p>}
       {venue.people.length > 0 && (
         <ul className="city-faces" aria-label="People here now">
           {venue.people.map((p) => (
@@ -139,38 +139,11 @@ function VenueCard({ venue, city, run }: { venue: VenueView; city: CityView; run
   );
 }
 
-function HomeCard({ city }: { city: CityView }) {
-  return (
-    <article className="city-card">
-      <header>
-        <span className="fac-eyebrow">Your home</span>
-        <h3>{city.home.title}</h3>
-      </header>
-      <p>{city.home.note}</p>
-      <p>{city.car ? "You drive a " + city.car + "." : "You have no car of your own."}</p>
-    </article>
-  );
-}
-
-function GroundCard({ club }: { club: CityClub }) {
-  return (
-    <article className="city-card">
-      <header>
-        <span className="fac-eyebrow">{club.mine ? "Your club" : "Neighbours"}</span>
-        <h3>{club.stadium || club.name}</h3>
-      </header>
-      <p>
-        {club.name} · {club.capacity.toLocaleString("en-GB")} seats
-      </p>
-    </article>
-  );
-}
-
-/** The city around the club: a model to look at, or a list with the same places. */
+/** The city as somewhere to go: a model to look at, or a list with the same places. */
 export default function CityPage({ stamp, notice, error, travel, run, onClose }: Props) {
   const [city, setCity] = useState<CityView>(),
     [failed, setFailed] = useState<string>(),
-    [target, setTarget] = useState<Target>();
+    [target, setTarget] = useState<Venue>();
   const [listed, setListed] = useState(false),
     [ready, setReady] = useState(false),
     [flat, setFlat] = useState(false);
@@ -190,8 +163,8 @@ export default function CityPage({ stamp, notice, error, travel, run, onClose }:
     };
   }, [stamp]);
 
-  // Only a new home, a new car or another club changes the model. The clock and the people do not.
-  const shape = city && JSON.stringify([city.seed, city.clubs, city.home.kind, city.car]);
+  // Only another city changes the model. The clock and the people do not.
+  const shape = city && city.key + city.seed;
   const latest = useRef({ city, target });
   latest.current = { city, target };
   const plan = useMemo(() => shape && planCity(latest.current.city!), [shape]);
@@ -247,15 +220,13 @@ export default function CityPage({ stamp, notice, error, travel, run, onClose }:
     return () => window.removeEventListener("keydown", escape);
   }, [onClose]);
 
-  const choose = (t: Target) => (t === target ? viewer.current?.focus(t) : setTarget(t));
+  const choose = (t: Venue) => (t === target ? viewer.current?.focus(t) : setTarget(t));
   const move = (zoom: number, yaw = 0) => viewer.current?.move(zoom, yaw);
   const overview = () => {
     setTarget(undefined);
     viewer.current?.focus();
   };
-  const venue = city?.venues.find((v) => v.venue === target),
-    club = city?.clubs.find((c) => target === `club:${c.id}`),
-    grounds = city?.clubs.filter((c) => plan && plan.grounds.some((g) => city.clubs[g.club].id === c.id)) ?? [];
+  const venue = city?.venues.find((v) => v.venue === target);
   const people = city?.venues.reduce((n, v) => n + v.people.length, 0) ?? 0;
 
   return createPortal(
@@ -307,7 +278,6 @@ export default function CityPage({ stamp, notice, error, travel, run, onClose }:
       {listed ? (
         <div className="city-list">
           {city?.venues.map((v) => <VenueCard key={v.venue} venue={v} city={city} run={run} />)}
-          {city && <HomeCard city={city} />}
         </div>
       ) : (
         <div className="estate-body">
@@ -327,24 +297,6 @@ export default function CityPage({ stamp, notice, error, travel, run, onClose }:
                     <Sign path={signs[v.venue]} />
                     <span>{v.name}</span>
                     {v.people.length > 0 && <b>{v.people.length}</b>}
-                  </button>
-                ))}
-                {city && (
-                  <button type="button" data-pin="home" className={"city-pin city-minor" + (target === "home" ? " chosen" : "")} onClick={() => choose("home")}>
-                    <Sign path={house} />
-                    <span>Your home</span>
-                  </button>
-                )}
-                {grounds.map((c) => (
-                  <button
-                    type="button"
-                    key={c.id}
-                    data-pin={`club:${c.id}`}
-                    className={"city-pin city-minor" + (club === c ? " chosen" : "")}
-                    onClick={() => choose(`club:${c.id}`)}
-                  >
-                    <Sign path={ground} />
-                    <span>{c.stadium || c.name}</span>
                   </button>
                 ))}
               </div>
@@ -374,16 +326,14 @@ export default function CityPage({ stamp, notice, error, travel, run, onClose }:
             </div>
           </div>
           <aside className="estate-rail" aria-label="Places">
-            {city && target && (venue || club || target === "home") ? (
+            {city && venue ? (
               <>
                 <div className="estate-nav">
                   <button type="button" onClick={overview}>
                     ‹ All places
                   </button>
                 </div>
-                {venue && <VenueCard key={venue.venue} venue={venue} city={city} run={run} />}
-                {club && <GroundCard club={club} />}
-                {target === "home" && <HomeCard city={city} />}
+                <VenueCard key={venue.venue} venue={venue} city={city} run={run} />
               </>
             ) : (
               city && (
@@ -400,22 +350,6 @@ export default function CityPage({ stamp, notice, error, travel, run, onClose }:
                         <small>{v.title}</small>
                       </span>
                       <small>{v.open ? (v.people.length ? `${v.people.length} here` : "Open") : "Closed"}</small>
-                    </button>
-                  ))}
-                  <button type="button" className="estate-row" onClick={() => choose("home")}>
-                    <Sign path={house} size={18} />
-                    <span>
-                      Your home
-                      <small>{city.home.title}</small>
-                    </span>
-                  </button>
-                  {grounds.map((c) => (
-                    <button type="button" className="estate-row" key={c.id} onClick={() => choose(`club:${c.id}`)}>
-                      <Sign path={ground} size={18} />
-                      <span>
-                        {c.stadium || c.name}
-                        <small>{c.name}</small>
-                      </span>
                     </button>
                   ))}
                 </>

@@ -1,19 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { overlap, type Rect } from "../facilities/estate/layout";
-import { groundSize, model, mostGrounds, planCity, skyline, type Site } from "./layout";
-import type { CityClub, Style } from "./types";
+import { model, planCity, riverAt, skyline, type Site } from "./layout";
+import type { Style } from "./types";
 
-const club = (id: number, capacity: number, mine = false): CityClub => ({
-  ...{ id, name: "Club " + id, short_name: "C" + id, stadium: "Ground " + id, capacity, mine },
-  ...{ primary: "#aa2222", secondary: "#ffffff" },
-});
 const styles: Style[] = ["british", "nordic", "continental", "mediterranean", "latin", "desert", "tropical", "modern"];
 const cities: Site[] = styles.flatMap((style, i) =>
   [0, 35, 70, 100].flatMap((size, k) =>
-    [1, 2, 3].map((n) => ({
-      ...{ seed: 7919 * (i * 40 + k * 7 + n), size, economy: 40 + 15 * k, style },
-      clubs: Array.from({ length: k === 3 ? 19 : k + 1 }, (_, c) => club(c + 1, 61000 / (c + 1), c === n % (k + 1))),
-    })),
+    [1, 2, 3].map((n) => ({ seed: 7919 * (i * 40 + k * 7 + n), size, economy: 40 + 15 * k, style })),
   ),
 );
 const inside = (a: Rect, b: Rect) =>
@@ -30,8 +23,6 @@ describe("city plan", () => {
       const plan = planCity(site),
         placed: [string, Rect][] = [
           ...Object.entries(plan.venues),
-          ...Object.entries(plan.homes),
-          ...plan.grounds.map((g) => ["ground " + g.club, g] as [string, Rect]),
           ...plan.buildings.map((b) => [b.use, b] as [string, Rect]),
         ];
       const name = `${site.style} ${site.size} ${site.seed}`;
@@ -52,14 +43,34 @@ describe("city plan", () => {
     }
   });
 
-  test("always has a ground for the player's club, and a few for the others", () => {
+  test("gives every place a plot of its own near the middle, with nothing tall in front", () => {
     for (const site of cities) {
-      const { grounds } = planCity(site);
-      expect(site.clubs[grounds[0].club].mine).toBe(true);
-      expect(grounds.length).toBeLessThanOrEqual(mostGrounds);
-      expect(new Set(grounds.map((g) => g.club)).size).toBe(grounds.length);
+      const plan = planCity(site),
+        places = Object.entries(plan.venues);
+      expect(places.length).toBe(7);
+      const plots = places.map(([, v]) => plan.blocks.findIndex((b) => inside(v, b)));
+      expect(new Set(plots).size).toBe(places.length);
+      for (const [what, v] of places) {
+        expect(Math.hypot(v.x, v.z)).toBeLessThan(what === "golf_club" ? 440 : 330);
+        const plot = plan.blocks[plots[places.findIndex(([name]) => name === what)]];
+        expect(plan.buildings.some((b) => inside(b, plot))).toBe(false);
+        for (const b of plan.buildings)
+          if (b.z > v.z && b.z - v.z < 90 && Math.abs(b.x - v.x) < 10) expect(b.floors <= 3 ? "" : `${what} is hidden`).toBe("");
+      }
     }
-    expect(groundSize(60000).width).toBeGreaterThan(groundSize(5000).width);
+  });
+
+  test("has suburbs around a large city and fields around a small one", () => {
+    for (const site of cities) {
+      const plan = planCity(site);
+      if (site.size < 40) expect([plan.suburbs.length, plan.extent]).toEqual([0, plan.reach]);
+      else expect(plan.suburbs.length).toBeGreaterThan(site.size);
+      expect(plan.suburbs.length).toBeLessThan(900);
+      for (const [i, s] of plan.suburbs.entries()) {
+        for (const other of [...plan.blocks, ...plan.suburbs.slice(i + 1)]) if (overlap(s, other)) throw new Error("A suburb stands on something");
+        if (plan.river) expect(Math.abs(s.z - riverAt(plan.river, s.x))).toBeGreaterThan(s.depth / 2 + plan.river.width / 2);
+      }
+    }
   });
 
   test("grows with people and money", () => {

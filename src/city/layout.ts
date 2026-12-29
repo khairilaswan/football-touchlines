@@ -1,13 +1,13 @@
 import { overlap, type Rect } from "../facilities/estate/layout";
 import { randomStream } from "../screens/career/live/three/surfaces";
-import type { CityView, HomeKind, Style, Venue } from "./types";
+import type { CityView, Style, Venue } from "./types";
 
 // Where everything in a city stands. The same city always gets the same plan,
-// whichever of its clubs looks at it. Only the ground of the player's own club
-// may be a different one. Metres, with the middle of the city at the origin.
+// whichever of its clubs looks at it. There are no football grounds in it: the
+// club has a map of its own. Metres, with the middle of the city at the origin.
 // The model on the screen is smaller than life, see `model`.
 
-export type Site = Pick<CityView, "seed" | "size" | "economy" | "style" | "clubs">;
+export type Site = Pick<CityView, "seed" | "size" | "economy" | "style">;
 /** Which side of the building is the front, as a quarter turn from +z. */
 export type Front = 0 | 1 | 2 | 3;
 export type Use = "tower" | "centre" | "slab" | "terrace" | "house";
@@ -22,7 +22,8 @@ export interface Building extends Rect {
   seed: number;
 }
 export interface Block extends Rect {
-  use: Use | "ground" | "park" | "square" | "retail";
+  /** A `place` is the plot of something to visit. */
+  use: Use | "park" | "square" | "place" | "retail" | "golf";
   /** 0 in the middle, 1 at the edge of the city. */
   away: number;
 }
@@ -32,10 +33,10 @@ export interface Road extends Rect {
   main: boolean;
   bridge: boolean;
 }
-export interface Ground extends Rect {
-  /** Index in the clubs of the view. */
-  club: number;
-  capacity: number;
+/** A block of the suburbs. They are only seen from far away, so a block and its streets are one thing. */
+export interface Suburb extends Rect {
+  use: "house" | "terrace" | "slab" | "works" | "park";
+  seed: number;
 }
 export interface Plot extends Rect {
   floors: number;
@@ -52,10 +53,11 @@ export interface CityPlan {
   roads: Road[];
   crossings: Rect[];
   buildings: Building[];
-  grounds: Ground[];
   venues: Record<Venue, Plot>;
-  /** Where each kind of home stands, and the flat that the club arranges. */
-  homes: Record<HomeKind | "club", Plot>;
+  /** What lies around a larger city. A small town ends in the fields. */
+  suburbs: Suburb[];
+  /** Half the width and depth of everything, suburbs included. */
+  extent: { x: number; z: number };
   river?: River;
 }
 export interface River {
@@ -74,8 +76,6 @@ export const storey = 3.3;
 const pavement = 3;
 const street = 9,
   avenue = 15;
-/** More grounds than this would leave no city. The list on the page names all clubs. */
-export const mostGrounds = 6;
 
 /** The middle of the river at `x`. */
 export const riverAt = ({ z, phase }: River, x: number) => z + 9 * Math.sin(x / 130 + phase) + 4 * Math.sin(x / 57 + phase * 2);
@@ -97,14 +97,6 @@ export function skyline({ size, economy, style }: Pick<Site, "size" | "economy" 
   const taste = style === "desert" || style === "modern" ? 16 : style === "tropical" || style === "latin" ? 8 : 0;
   const drive = size * 0.62 + economy * 0.38 + taste;
   return drive < 52 ? 0 : Math.round(8 + ((drive - 52) / 50) * 17);
-}
-
-/** Grounds are drawn at two thirds of their size, so that a city holds them. */
-export const pitch = { length: 68, width: 44 };
-/** Side lengths of a ground for so many people. */
-export function groundSize(capacity: number) {
-  const stand = 6 + Math.sqrt(Math.max(0, capacity)) * 0.062;
-  return { width: pitch.length + 8 + 2 * stand, depth: pitch.width + 8 + 2 * stand, stand };
 }
 
 interface Cell extends Rect {
@@ -165,8 +157,8 @@ export function planCity(site: Site): CityPlan {
     }),
   );
   const blocks: Block[] = [];
-  /** Takes the free blocks that suit best, together with the streets between them. */
-  function claim(width: number, depth: number, away: number, use: Block["use"], bearing?: number): Cell | undefined {
+  /** Takes the free blocks that suit best, `far` metres from the middle, together with the streets between them. */
+  function claim(width: number, depth: number, far: number, use: Block["use"], bearing?: number): Cell | undefined {
     let best: Cell | undefined,
       cost = Infinity;
     for (let i = 0; i < cols.length; i++)
@@ -179,7 +171,7 @@ export function planCity(site: Site): CityPlan {
           for (let p = i; p <= i + a; p++) for (let q = j; q <= j + b; q++) free &&= cells.includes(owner[p][q]!);
           if (!free) continue;
           const off = bearing === undefined ? 0 : Math.abs(Math.sin((Math.atan2(wanted.z, wanted.x) - bearing) / 2));
-          const price = Math.abs(wanted.away - away) + off * 0.9 + (a + b) * 0.22;
+          const price = Math.abs(Math.hypot(wanted.x, wanted.z * 1.25) - far) / 220 + off * 0.9 + (a + b) * 0.22;
           if (price < cost) [best, cost] = [wanted, price];
         }
     if (!best) return;
@@ -195,74 +187,40 @@ export function planCity(site: Site): CityPlan {
     return best;
   }
 
-  // Grounds first, because they need the most room. Each club looks for its own side of the city.
-  const grounds: Ground[] = [];
-  const mine = site.clubs.findIndex((c) => c.mine);
-  const order = [mine, ...site.clubs.map((_, i) => i).filter((i) => i !== mine)].filter((i) => i >= 0);
-  // The side of the city depends on the club, not on who looks.
-  const home = between(0, Math.PI * 2);
-  let own: Cell | undefined;
-  for (const club of order.slice(0, Math.min(mostGrounds, 1 + Math.round(share * 6)))) {
-    const { capacity } = site.clubs[club],
-      { width, depth } = groundSize(capacity);
-    const spot = claim(width + 6, depth + 6, club === mine ? 0.62 : 0.8, "ground", home + club * 2.4);
-    if (!spot) continue;
-    if (club === mine) own = spot;
-    grounds.push({ x: spot.x, z: spot.z, width, depth, club, capacity });
-  }
+  // Places to visit come first. Each has a plot of its own near the middle, so that nothing stands in front of it. They
+  // lie at the same distance in every city, and on all sides.
   claim(40, 40, 0, "square");
-  for (let i = 0; i < 1 + Math.round(share * 2.4); i++) claim(44, 40, between(0.3, 0.7), "park", between(0, 6));
-  const retail = claim(50, 44, 0.86, "retail", between(0, 6));
-
-  // Everything the player can visit or live in gets a place at the end of a row. The south side comes first, because
-  // the first camera looks at it.
-  const reserved: Rect[] = [];
-  /** A free place on the block that suits best: so far from the middle, or close to something. */
-  function corner(width: number, depth: number, floors: number, wanted: number | Rect): Plot {
-    let best: Plot | undefined,
-      cost = Infinity;
-    for (const c of cells)
-      for (const end of [1, -1])
-        for (const side of [1, -1]) {
-          const plot = {
-            ...{ x: c.x + side * (c.width / 2 - pavement - width / 2), z: c.z + end * (c.depth / 2 - pavement - depth / 2) },
-            ...{ width, depth, floors, front: (end > 0 ? 0 : 2) as Front },
-          };
-          const pad = { ...plot, width: width + 2, depth: depth + 2 };
-          if (width + 2 * pavement > c.width || reserved.some((r) => overlap(r, pad))) continue;
-          const crowd = reserved.filter((r) => overlap(r, c)).length;
-          const far = typeof wanted === "number" ? Math.abs(c.away - wanted) : Math.hypot(plot.x - wanted.x, plot.z - wanted.z) / reach.x;
-          const price = far + crowd * 0.13 + (end < 0 ? 0.12 : 0);
-          if (price < cost) [best, cost] = [plot, price];
-        }
-    if (!best) throw new Error("No room in this city");
-    reserved.push(best);
-    return best;
-  }
-  const show = retail && Math.min(40, retail.width - 10);
+  const side = rng() < 0.5 ? 0 : Math.PI,
+    [north, south] = [-Math.PI / 2, Math.PI / 2];
+  const plot = (use: Block["use"], far: number, bearing: number, floors: number, width: number, depth: number, room = [46, 46]): Plot => {
+    const c = claim(room[0], room[1], far, use, bearing) ?? claim(40, 40, far, use);
+    if (!c) throw new Error("No room in this city");
+    const [w, d] = [Math.min(width, c.width - 12), Math.min(depth, c.depth - 14)];
+    // A forecourt on the south side, where the first camera is.
+    return { x: c.x, z: c.z - (c.depth - d) / 2 + 5, width: w, depth: d, floors, front: 0 };
+  };
+  const course = claim(118, 98, 265, "golf", side + 0.3) ?? claim(100, 46, 265, "golf") ?? claim(46, 98, 265, "golf");
+  if (!course) throw new Error("No room for golf in this city");
   const venues: CityPlan["venues"] = {
-    hotel: corner(24, 14, 5 + Math.round(share * 6), 0),
-    restaurant: corner(15, 12, 2, 0),
-    estate_agent: corner(12, 11, 2, 0),
-    pub: corner(14, 11, 2, own ?? 0.5),
-    car_dealer: retail && show ? { x: retail.x, z: retail.z - retail.depth / 2 + 14, width: show, depth: 17, floors: 2, front: 0 } : corner(26, 14, 2, 0.9),
+    hotel: plot("place", 80, north, 7 + Math.round(share * 6), 38, 19),
+    restaurant: plot("place", 85, side, 2, 34, 20),
+    pub: plot("place", 85, Math.PI - side, 2, 32, 18),
+    estate_agent: plot("place", 110, south, 3, 29, 17),
+    hospital: plot("place", 175, Math.PI - side - (side ? -0.7 : 0.7), 6, 46, 24, [54, 46]),
+    car_dealer: plot("retail", 180, Math.PI - side + (side ? -0.6 : 0.6), 2, 42, 17, [54, 46]),
+    golf_club: { x: course.x, z: course.z, width: course.width - 8, depth: course.depth - 8, floors: 1, front: 0 },
   };
-  // Homes of the player. Each looks like its kind.
-  const homes: CityPlan["homes"] = {
-    city_flat: corner(15, 13, 5 + Math.round(share * 4), 0.25),
-    club: corner(18, 12, 4, 0.5),
-    terrace: corner(6.5, 9, 2, own ?? 0.6),
-    detached: corner(13, 9.5, 2, 0.8),
-    villa: corner(19, 11, 2, 1),
-  };
+  for (let i = 0; i < 1 + Math.round(share * 2.4); i++) claim(44, 40, between(0.45, 0.8) * reach.x, "park", between(0, 6));
+  /** Blocks between the first camera and a place have to be low. */
+  const hides = (c: Rect) =>
+    Object.values(venues).some((v) => c.z > v.z && c.z - v.z < 150 && Math.abs(c.x - v.x - (c.z - v.z) * 0.45) * 2 < c.width + v.width);
 
   // The rest is for everybody else.
   const buildings: Building[] = [];
   const tall = skyline(site);
   const usual = 2 + Math.round(share * 3);
   const put = (b: Omit<Building, "seed">) => {
-    const pad = { ...b, width: b.width + 2, depth: b.depth + 2 };
-    if (b.width < 5 || b.depth < 5 || reserved.some((r) => overlap(r, pad))) return;
+    if (b.width < 5 || b.depth < 5) return;
     buildings.push({ ...b, seed: Math.floor(rng() * 1e9) });
   };
   for (const c of cells) {
@@ -270,10 +228,12 @@ export function planCity(site: Site): CityPlan {
     // Towers stand together, and the block next to them is only half as high.
     if (use === "tower" && !tall) use = "slab";
     if (tall && c.away > 0.05 && c.away < 0.16 + share * 0.24 && rng() < 0.62) use = "tower";
+    const low = hides(c);
+    if (low && (use === "tower" || use === "slab")) use = "centre";
     blocks.push({ x: c.x, z: c.z, width: c.width, depth: c.depth, use, away: c.away });
-    fill(c, use);
+    fill(c, use, low);
   }
-  function fill(c: Cell, use: Use) {
+  function fill(c: Cell, use: Use, low: boolean) {
     const west = c.x - c.width / 2 + pavement,
       east = c.x + c.width / 2 - pavement,
       north = c.z - c.depth / 2 + pavement,
@@ -318,7 +278,7 @@ export function planCity(site: Site): CityPlan {
     if (use === "centre") {
       const deep = 11.5,
         gap = () => (rng() < 0.12 ? between(3, 6) : 0),
-        floors = () => Math.max(2, usual + Math.floor(between(-1, 2)) - (c.away > 0.6 ? 1 : 0));
+        floors = () => Math.max(2, Math.min(low ? 3 : 99, usual + Math.floor(between(-1, 2)) - (c.away > 0.6 ? 1 : 0)));
       for (const [z, front] of [[south - deep / 2, 0], [north + deep / 2, 2]] as const)
         row(west, east, 9, 19, gap, (x, width) => put({ x, z, width, depth: deep, use, floors: floors(), homes: 1, front }));
       if (c.width > 48 && c.depth > 44)
@@ -337,16 +297,7 @@ export function planCity(site: Site): CityPlan {
         let at = west + 1;
         while (east - 1 - at >= one * 2) {
           const homes = Math.min(4 + Math.floor(rng() * 5), Math.floor((east - 1 - at) / one));
-          // A run that would meet the player's own street door gets shorter instead of vanishing.
-          for (let n = homes, x = at; n > 0; ) {
-            const free = (k: number) => !reserved.some((r) => overlap(r, { x: x + (k * one) / 2, z, width: k * one + 2, depth: deep + 2 }));
-            let k = n;
-            while (k > 0 && !free(k)) k--;
-            if (k > 1) put({ x: x + (k * one) / 2, z, width: k * one, depth: deep, use, floors: 2, homes: k, front });
-            const step = Math.max(1, k);
-            x += step * one;
-            n -= step;
-          }
+          put({ x: at + (homes * one) / 2, z, width: homes * one, depth: deep, use, floors: 2, homes, front });
           at += homes * one + between(2.5, 4);
         }
       } else row(west + 2, east - 2, one, one, () => between(4, 7), (x, width) => put({ x, z, width: Math.min(width, 13), depth: deep, use, floors: 2, homes: 1, front }));
@@ -384,6 +335,44 @@ export function planCity(site: Site): CityPlan {
       if (meets) crossings.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, width: x1 - x0, depth: z1 - z0 });
     }
   }
-  const highest = Math.max(venues.hotel.floors, homes.city_flat.floors, ...buildings.map((b) => b.floors));
-  return { seed: site.seed, style, reach, top: highest * storey + 6, blocks, roads, crossings, buildings, grounds, venues, homes, river };
+  const highest = Math.max(venues.hotel.floors, ...buildings.map((b) => b.floors));
+  const around = suburbs(site, reach, { cols, rows }, blocks, river);
+  return { seed: site.seed, style, reach, top: highest * storey + 6, blocks, roads, crossings, buildings, venues, ...around, river };
+}
+
+type Line = { from: number; to: number; wet: boolean };
+
+/** The streets of the city go on into its suburbs, which thin out before the hills. */
+function suburbs({ seed, size, style }: Site, reach: CityPlan["reach"], { cols, rows }: { cols: Line[]; rows: Line[] }, blocks: Block[], river?: River) {
+  const grown = Math.min(1, Math.max(0, (size - 40) / 50)),
+    extent = { x: reach.x + 760 * grown, z: reach.z + 760 * grown },
+    found: Suburb[] = [];
+  if (!grown) return { suburbs: found, extent };
+  const rng = randomStream((seed ^ 0x5b0b) >>> 0),
+    phase = rng() * 6;
+  /** The same lines, with more of them on both sides. */
+  const longer = (list: Line[], limit: number, least: number, most: number) => {
+    const all = list.map(({ from, to }) => ({ from, to }));
+    for (let first = all[0]; first.from > -limit; all.unshift(first)) first = { from: first.from - street - least - rng() * (most - least), to: first.from - street };
+    for (let last = all[all.length - 1]; last.to < limit; all.push(last)) last = { from: last.to + street, to: last.to + street + least + rng() * (most - least) };
+    return all;
+  };
+  const usual = zones[style].outer.map((u) => (u === "centre" || u === "tower" ? "slab" : u));
+  const across = longer(rows, extent.z, 46, 66);
+  for (const col of longer(cols, extent.x, 54, 84))
+    for (const row of across) {
+      const [x, z, width, depth] = [(col.from + col.to) / 2, (row.from + row.to) / 2, col.to - col.from, row.to - row.from],
+        angle = Math.atan2(z, x),
+        // A ragged edge with a few long arms, like that of a real city.
+        edge = 0.86 + 0.1 * Math.sin(angle * 3 + phase) + 0.06 * Math.sin(angle * 7 + phase * 2),
+        dice = rng(),
+        kind = rng(),
+        own = Math.floor(rng() * 1e9);
+      if (Math.hypot(x / extent.x, z / extent.z) > edge - dice * 0.08) continue;
+      const lot = { x, z, width: width + street - 0.1, depth: depth + street - 0.1 };
+      if (blocks.some((b) => overlap(b, lot))) continue;
+      if (river && [-0.5, 0, 0.5].some((u) => Math.abs(z - riverAt(river, x + u * width)) < depth / 2 + river.band / 2 + 2)) continue;
+      found.push({ x, z, width, depth, use: kind < 0.1 ? "park" : kind < 0.16 ? "works" : usual[Math.floor(rng() * usual.length)], seed: own });
+    }
+  return { suburbs: found, extent };
 }

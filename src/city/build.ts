@@ -1,21 +1,19 @@
 import * as T from "three";
-import { Structure, glass, pale, steel, warm } from "../facilities/estate/architecture";
+import { Structure, glass, pale, warm } from "../facilities/estate/architecture";
 import type { EstateBudget } from "../facilities/estate/budget";
-import { hills } from "../facilities/estate/country";
+import { hills, onMap } from "../facilities/estate/country";
 import { lacquer, traffic, type Palette } from "../facilities/estate/materials";
 import { lampPost } from "../facilities/estate/props";
 import { lanes } from "../facilities/estate/streets";
 import type { TreeSpot } from "../facilities/estate/trees";
 import { randomStream } from "../screens/career/live/three/surfaces";
 import { looks, type Look } from "./looks";
-import { model, pitch, riverAt, storey, type Block, type Building, type CityPlan, type Front, type Ground, type Plot, type River } from "./layout";
-import type { CityClub, CityView, HomeKind, Venue } from "./types";
+import { model, riverAt, storey, type Block, type Building, type CityPlan, type Front, type Plot, type River } from "./layout";
+import { avenues, reachOf, suburbs } from "./suburbs";
+import type { CityView, Venue } from "./types";
 
 // Draws a plan. Everything is in metres and hangs in a group that is scaled to
 // the size of the model. Trees and hills come in the metres of the scene.
-
-/** What the player can point at: a place, the own home, or the ground of a club. */
-export type Target = Venue | "home" | `club:${number}`;
 
 /** Heights of the layers that lie on each other. They are thick enough to stay apart from far away. */
 const road = 0.24,
@@ -52,37 +50,25 @@ export function buildCity(site: T.Object3D, plan: CityPlan, city: CityView, pale
   lamps(town, plan);
   if (plan.river) banks(base, plan, plan.river, tree);
 
-  const targets = new Map<T.Object3D, Target>(),
-    pins = new Map<Target, T.Vector3>();
-  /** Something that can be pointed at, with its front along +z in its own coordinates. */
-  function own(target: Target, plot: Plot | (Ground & { front: Front; floors: number }), draw: (s: Structure) => number) {
-    const s = new Structure(palette, 0.05);
-    let top = 0;
-    s.turned(0, 0, 0, () => (top = draw(s)));
+  /** The places, which can be pointed at. Each is drawn with its front along +z in its own coordinates. */
+  const targets = new Map<T.Object3D, Venue>(),
+    pins = new Map<Venue, T.Vector3>();
+  for (const [venue, plot] of Object.entries(plan.venues) as [Venue, Plot][]) {
+    const s = new Structure(palette, 0.05),
+      name = city.venues.find((v) => v.venue === venue)?.name ?? "",
+      top = places[venue](s, plot, look, name, fine);
     s.root.position.set(plot.x, 0, plot.z);
     s.root.rotation.y = quarter(plot.front);
     s.finish(root);
-    s.root.traverse((o) => void (o instanceof T.Mesh && targets.set(o, target)));
-    pins.set(target, new T.Vector3(plot.x, top, plot.z).multiplyScalar(model));
+    s.root.traverse((o) => void (o instanceof T.Mesh && targets.set(o, venue)));
+    pins.set(venue, new T.Vector3(plot.x, top, plot.z).multiplyScalar(model));
   }
-  const nameOf = (venue: Venue) => city.venues.find((v) => v.venue === venue)?.name ?? "";
-  for (const [venue, plot] of Object.entries(plan.venues) as [Venue, Plot][]) own(venue, plot, (s) => places[venue](s, plot, look, nameOf(venue), fine));
-  for (const g of plan.grounds) {
-    const club = city.clubs[g.club];
-    own(`club:${club.id}`, { ...g, front: 0, floors: 1 }, (s) => arena(s, g, club));
-  }
-  for (const [kind, plot] of Object.entries(plan.homes) as [HomeKind | "club", Plot][]) {
-    const mine = kind === (city.home.kind ?? "club");
-    if (mine) own("home", plot, (s) => home(s, kind, plot, look, fine, city.car));
-    else town.turned(plot.x, plot.z, quarter(plot.front), () => void home(town, kind, plot, look, fine, null));
-  }
-
   // The country around, with the main roads running out into it.
   const luck = randomStream(plan.seed + 5);
   luck();
   const { river } = plan,
     beside = (x: number, z: number) => (river ? Math.abs(z - riverAt(river, x / model) * model) : Infinity);
-  const flat = Math.max(plan.reach.x, plan.reach.z) * model + 22;
+  const flat = onMap(reachOf(plan)) + 22;
   const land = hills(palette, flat, luck() * 6, luck, river && ((x, z) => T.MathUtils.smoothstep(beside(x, z), 24 + Math.abs(x) * 0.05, 130 + Math.abs(x) * 0.14)), look.sand ? look.lawn : undefined);
   site.add(land.mesh);
   const ways = waysOut(plan, luck);
@@ -90,10 +76,11 @@ export function buildCity(site: T.Object3D, plan: CityPlan, city: CityView, pale
   country.noShadow(() => lanes(country, ways, land.over));
   if (river) stream(country, river);
   country.finish(site);
-  outskirts(plan, luck, (x, z) => {
+  if (plan.suburbs.length) suburbs(root, plan, look, palette);
+  else outskirts(plan, luck, (x, z) => {
     if (!ways.some((way) => way.some((p) => Math.hypot(p.x - x * model, p.y - z * model) < 6))) tree(luck, x, z);
   });
-  if (!(look.sand! > 0.5)) trees.push(...land.trees(plan.seed + 9, flat + 45, 560, ways, (x, z) => beside(x, z) < 26 + Math.abs(x) * 0.06));
+  if (!(look.sand! > 0.5)) trees.push(...land.trees(plan.seed + 9, reachOf(plan) + 67, 560, ways, (x, z) => beside(x, z) < 26 + Math.abs(x) * 0.06));
   base.finish(root);
   town.finish(root);
   site.updateMatrixWorld(true);
@@ -132,14 +119,14 @@ function ground(s: Structure, town: Structure, b: Block, plan: CityPlan, look: L
   luck();
   const rim = 2.6,
     [w, d] = [b.width - 2 * rim, b.depth - 2 * rim];
-  const paved = b.use === "centre" || b.use === "tower" || b.use === "square" || b.use === "ground";
+  const paved = b.use === "centre" || b.use === "tower" || b.use === "square";
   s.noShadow(() => {
     s.use("concrete");
     s.box(b.x, kerb / 2 - 0.2, b.z, b.width, kerb + 0.4, b.depth, 0xb4b1a8);
     s.use(paved ? "paving" : b.use === "retail" ? "asphalt" : "lawn");
     s.box(b.x, floor / 2, b.z, w, floor, d, paved ? 0xb9b3a4 : b.use === "retail" ? 0x66686a : look.lawn);
   });
-  const used = [...plan.buildings, ...Object.values(plan.venues), ...Object.values(plan.homes), ...plan.grounds];
+  const used = [...plan.buildings, ...Object.values(plan.venues)];
   const inBlock = used.filter((r) => Math.abs(r.x - b.x) * 2 < b.width && Math.abs(r.z - b.z) * 2 < b.depth);
   const free = (x: number, z: number, r: number) =>
     !inBlock.some((o) => Math.abs(o.x - x) < o.width / 2 + r && Math.abs(o.z - z) < o.depth / 2 + r);
@@ -151,11 +138,11 @@ function ground(s: Structure, town: Structure, b: Block, plan: CityPlan, look: L
     }
   };
   /** Trees along the kerbs. */
-  const avenue = (step: number, share: number) => {
+  const avenue = (step: number, share: number, front = true) => {
     for (const [long, far, along] of [[b.width, b.depth, true], [b.depth, b.width, false]] as const)
       for (const e of [-1, 1])
         for (let u = step / 2 - long / 2; u < long / 2 - 2; u += step) {
-          if (luck() > share) continue;
+          if (luck() > share || (!front && along && e > 0)) continue;
           const [x, z] = along ? [b.x + u, b.z + e * (far / 2 - 1.3)] : [b.x + e * (far / 2 - 1.3), b.z + u];
           if (free(x, z, 0.8)) tree(luck, x, z, 1.9 + luck() * 1.1);
         }
@@ -170,8 +157,41 @@ function ground(s: Structure, town: Structure, b: Block, plan: CityPlan, look: L
       square(s, town, b, look);
       avenue(9, 0.9);
       break;
-    case "ground":
-      avenue(11, 0.8);
+    case "place": {
+      // A paved court at the door, then a car park or a garden with a path to the street.
+      const [kind, venue] = (Object.entries(plan.venues) as [Venue, Plot][]).find(([, v]) => inBlock.includes(v))!,
+        south = b.z + b.depth / 2 - rim,
+        back = venue.z - venue.depth / 2 - 1.5,
+        wide = Math.min(w, venue.width + 9),
+        parking = kind === "hospital" || kind === "estate_agent",
+        edge = venue.z + venue.depth / 2 + courts[kind],
+        // A strip that is too narrow for a row of cars stays paved.
+        end = south - edge < (parking ? 7 : 3) ? south : edge;
+      s.noShadow(() => {
+        const lay = (from: number, to: number, width: number, colour: number) => s.box(venue.x, floor / 2 + 0.03, (from + to) / 2, width, floor, to - from, colour);
+        s.use("paving");
+        lay(back, end, wide, 0xc4bca9);
+        if (end < south && !parking) lay(end, south, 5, 0xc4bca9);
+        s.use("asphalt");
+        if (end < south && parking) lay(end, south, wide, 0x66686a);
+      });
+      if (parking) bays(s, town, venue.x, wide, end, south, luck);
+      for (let i = 0; i < 60; i++) {
+        const [x, z] = [b.x + (luck() - 0.5) * (w - 4), b.z + (luck() - 0.5) * (d - 4)],
+          aside = Math.abs(x - venue.x) > wide / 2 + 2.5,
+          garden = !parking && z > end + 2.5 && Math.abs(x - venue.x) > 5;
+        // Small trees in front, so that the place can be seen.
+        if ((aside && i < 26 && free(x, z, 3)) || (garden && i % 3 === 0)) tree(luck, x, z, garden ? 1.3 + luck() * 0.7 : 2 + luck() * 1.8);
+      }
+      avenue(10, 0.6, false);
+      break;
+    }
+    case "golf":
+      for (let i = 0; i < (b.width * b.depth) / 120; i++) {
+        const [x, z] = [(luck() - 0.5) * (w - 4), (luck() - 0.5) * (d - 4)];
+        if (rough(plan.venues.golf_club, x, z)) tree(luck, b.x + x, b.z + z, 2.2 + luck() * 2.4);
+      }
+      avenue(7, 0.7, false);
       break;
     case "retail":
       retail(s, town, b, plan, luck);
@@ -251,10 +271,15 @@ function retail(s: Structure, town: Structure, b: Block, plan: CityPlan, luck: L
   const south = b.z + b.depth / 2,
     show = plan.venues.car_dealer,
     from = show.z + show.depth / 2 + 14;
-  for (let z = from + 3; z < south - 6; z += 12)
-    for (let u = 6 - b.width / 2; u < b.width / 2 - 6; u += 2.9) {
-      s.mark(b.x + u, floor, z, 0.12, 5, 0xe6e4da);
-      if (luck() < 0.55) car(town, b.x + u + 1.45, floor, z, luck() < 0.5 ? 0 : Math.PI, paintOf(luck));
+  bays(s, town, b.x, b.width - 6, from, south - 3, luck);
+}
+
+/** Rows of parking bays between two lines along the street, with cars in some of them. */
+function bays(s: Structure, town: Structure, x: number, width: number, from: number, to: number, luck: Luck) {
+  for (let z = from + 3; z < to - 2.6; z += 12)
+    for (let u = 3 - width / 2; u < width / 2 - 3; u += 2.9) {
+      s.mark(x + u, floor + 0.06, z, 0.12, 5, 0xe6e4da);
+      if (luck() < 0.55) car(town, x + u + 1.45, floor, z, luck() < 0.5 ? 0 : Math.PI, paintOf(luck));
     }
 }
 
@@ -322,26 +347,18 @@ function outskirts(plan: CityPlan, luck: Luck, put: (x: number, z: number) => vo
 
 /** The avenues leave the city and wind through the fields. Those beside a river turn away from it. */
 function waysOut(plan: CityPlan, luck: Luck) {
-  const mains = plan.roads.filter((r) => r.main && !r.bridge);
-  return [-1, 1].flatMap((e) =>
-    (["x", "z"] as const).flatMap((along) => {
-      const across = along === "x" ? "z" : "x";
-      const last = mains.filter((r) => r.along === along).sort((a, b) => e * (b[along] - a[along]))[0];
-      if (!last) return [];
-      const start = (e * last[along] + (along === "x" ? last.width : last.depth) / 2 + 9) * model,
-        side = last[across] * model;
-      const away = plan.river && along === "x" ? Math.sign(last.z - plan.river.z) || 1 : luck() < 0.5 ? -1 : 1;
-      const bend = away * (14 + luck() * 30),
-        turn = 90 + luck() * 40;
-      return [
-        Array.from({ length: 116 }, (_, i) => {
-          const u = i * 5,
-            off = side + Math.min(1, u / 110) ** 2 * bend * Math.sin(Math.min(Math.PI * 0.5, u / turn));
-          return along === "x" ? new T.Vector2(e * (start + u), off) : new T.Vector2(off, e * (start + u));
-        }),
-      ];
-    }),
-  );
+  return avenues(plan).map(({ along, way, at, end }) => {
+    const start = onMap(way * end * model),
+      side = at * model;
+    const away = plan.river && along === "x" ? Math.sign(at - plan.river.z) || 1 : luck() < 0.5 ? -1 : 1;
+    const bend = away * (14 + luck() * 30),
+      turn = 90 + luck() * 40;
+    return Array.from({ length: 116 }, (_, i) => {
+      const u = i * 5,
+        off = side + Math.min(1, u / 110) ** 2 * bend * Math.sin(Math.min(Math.PI * 0.5, u / turn));
+      return along === "x" ? new T.Vector2(way * (start + u), off) : new T.Vector2(off, way * (start + u));
+    });
+  });
 }
 
 // ---------------------------------------------------------------- buildings
@@ -548,10 +565,10 @@ function terrace(s: Structure, w: number, d: number, homes: number, look: Look, 
   if (look.chimneys) for (let i = 1; i < homes; i += 2) chimney(s, (i - homes / 2) * each, top);
 }
 
-function house(s: Structure, w: number, d: number, look: Look, luck: Luck, fine: boolean, own?: { wall: number; brick: boolean }) {
+function house(s: Structure, w: number, d: number, look: Look, luck: Luck, fine: boolean) {
   const pick = chooser(luck),
-    { wall, brick, surface } = own ? { ...own, surface: own.brick ? ("brick" as const) : ("render" as const) } : skin(look, luck),
-    low = !own && luck() < 0.25,
+    { wall, brick, surface } = skin(look, luck),
+    low = luck() < 0.25,
     eaves = low ? 3.2 : 5.8,
     tiles = pick(look.roofs);
   s.use(surface);
@@ -570,11 +587,10 @@ function house(s: Structure, w: number, d: number, look: Look, luck: Luck, fine:
     s.box(-wing * (w / 2 + 2) || w / 2 + 2, floor + 0.03, d / 2 - 1, 3, 0.1, 12, 0x9c988d);
   });
   if (luck() < 0.5) car(s, -wing * (w / 2 + 2) || w / 2 + 2, floor, d / 2, 0, paintOf(luck));
-  let top = eaves + 0.7;
   if (look.slope) {
-    top = gable(s, w, d, eaves, look.slope * 0.92, wall, brick, tiles);
+    const top = gable(s, w, d, eaves, look.slope * 0.92, wall, brick, tiles);
     if (look.chimneys) chimney(s, w / 2 - 1.2, top);
-  } else top = lid(s, w, d, eaves, wall, look, luck);
+  } else lid(s, w, d, eaves, wall, look, luck);
   if (look.walled) {
     s.use("render");
     for (const e of [-1, 1]) s.box((e * (w + 4.4)) / 2, floor + 0.7, 0, 0.25, 1.5, d + 7, wall);
@@ -583,8 +599,7 @@ function house(s: Structure, w: number, d: number, look: Look, luck: Luck, fine:
     for (const e of [-1, 1]) s.box((e * (w + 5)) / 2, floor + 0.6, -d / 2 - 2, 0.7, 1.3, 7, 0x31471d);
   }
   // A pool here and there where it is warm.
-  if (look.palms > 0.04 && (own || luck() < 0.22)) pool(s, w * 0.1, -d / 2 - 5, own ? 9 : 6.5, 3.6);
-  return top;
+  if (look.palms > 0.04 && luck() < 0.22) pool(s, w * 0.1, -d / 2 - 5, 6.5, 3.6);
 }
 
 function pool(s: Structure, x: number, z: number, w: number, d: number) {
@@ -596,49 +611,6 @@ function pool(s: Structure, x: number, z: number, w: number, d: number) {
     s.box(x, floor + 0.09, z, w, 0.14, d, 0x3fa3b5);
     s.wear = 0.1;
   });
-}
-
-function home(s: Structure, kind: HomeKind | "club", { width: w, depth: d, floors, front }: Plot, look: Look, fine: boolean, drives: string | null) {
-  const luck = randomStream(kind.length * 977 + Math.round(w * 31));
-  luck();
-  const sideways = front % 2 === 1;
-  if (sideways) [w, d] = [d, w];
-  const park = (x: number, z: number) => drives && car(s, x, floor, z, Math.PI / 2, ownCar[drives] ?? 0x2b2f35);
-  let top: number;
-  if (kind === "city_flat") {
-    const wall = 0xcfd2cf;
-    top = tallFlat(s, w, d, floors, wall, luck);
-    park(-w / 2 + 2, d / 2 + 5.2);
-  } else if (kind === "club") {
-    top = slab(s, w, d, floors, look, luck, fine);
-    park(-w / 2 + 2, d / 2 + 5.2);
-  } else if (kind === "terrace") {
-    terrace(s, w, d, 1, look, luck, fine);
-    top = 9.5;
-    park(0, d / 2 + 5.2);
-  } else {
-    const wall = kind === "villa" ? 0xf1ece0 : look.brick > 0.5 ? look.bricks[1] : look.walls[0];
-    top = house(s, w, d, look, luck, fine, { wall, brick: kind === "detached" && look.brick > 0.5 });
-    if (kind === "villa") {
-      s.use("render");
-      s.box(-w / 2 - 3, 1.9, -1, 7, 3.6, d - 2, wall);
-      s.box(-w / 2 - 3, 3.9, -1, 7.6, 0.4, d - 1.4, 0xd8d2c4);
-      if (!(look.palms > 0.04)) pool(s, 2, -d / 2 - 5, 9, 3.6);
-    }
-    if (drives) car(s, w / 2 + 2, floor, d / 2 - 2, 0, ownCar[drives] ?? 0x2b2f35);
-  }
-  return top;
-}
-
-function tallFlat(s: Structure, w: number, d: number, floors: number, wall: number, luck: Luck) {
-  const tall = floors * storey;
-  s.use("glass");
-  s.box(0, tall / 2, 0, w, tall, d, 0x2d4a5c);
-  s.use("concrete");
-  for (let k = 1; k <= floors; k++) s.box(0, k * storey, 0.6, w + 0.8, 0.35, d + 2, wall);
-  s.use("timber");
-  s.box(-w / 2 + 1, tall / 2, 0, 2.6, tall, d + 0.4, 0xa9794e);
-  return lid(s, w, d, tall, wall, looks.modern, luck);
 }
 
 // ---------------------------------------------------------------- places
@@ -667,19 +639,37 @@ const places: Record<Venue, (s: Structure, plot: Plot, look: Look, name: string,
     s.pool({ x: 0, z: d / 2 + 2, height: 4, reach: 13, colour: warm, power: 0.9 });
     s.use("fabric");
     s.box(0, floor + 0.02, d / 2 + 2, 2.4, 0.08, 4, 0x8a2430);
-    s.sign(name, 0, tall - 1.7, d / 2 + 0.35, Math.min(w - 3, 17), 2.1, "#3b2f2a");
-    return tall + 2;
+    s.sign(name, 0, tall + 2.6, d / 2 - 1, Math.min(w - 4, 27), 3.4, "#3b2f2a");
+    // A fountain to drive around, flags, and cars that wait for guests.
+    const front = d / 2 + 13;
+    s.use("asphalt");
+    s.noShadow(() => s.pipe([0, floor, front], [0, floor + 0.08, front], 9.5, 0x77756f));
+    s.use("concrete");
+    s.pipe([0, floor, front], [0, floor + 0.9, front], 4, 0xd8d2c2);
+    s.shape(new T.CircleGeometry(3.5, 28).rotateX(-Math.PI / 2).translate(0, floor + 0.96, front), "paint", water, lacquer);
+    s.pipe([0, floor, front], [0, floor + 2.8, front], 0.5, 0xd8d2c2);
+    for (const e of [-1, 1]) {
+      car(s, e * 6.8, floor + 0.08, front, 0, 0x15181c);
+      for (const u of [12, 15]) {
+        s.use("steel");
+        s.pipe([e * u, floor, front - 4], [e * u, 9.5, front - 4], 0.09, 0xd8dcde);
+        s.use("fabric");
+        s.box(e * u + 1.1, 8.6, front - 4, 2.1, 1.4, 0.06, u > 12 ? 0x8a2430 : 0xf3ecdc);
+      }
+    }
+    return tall + 4.5;
   },
   restaurant(s, { width: w, depth: d, floors }, look, name, fine) {
     const luck = randomStream(77),
       top = centre(s, w, d, floors, { ...look, pitched: look.slope ? 1 : 0 }, luck, fine, { wall: 0xb9543a, brick: false });
-    s.sign(name, 0, 4.15, d / 2 + 0.4, Math.min(w - 1, 11), 1.35, "#2a1a16");
+    s.sign(name, 0, 4.4, d / 2 + 0.4, Math.min(w - 1, 18), 2, "#2a1a16");
     // Striped awnings, and tables under parasols.
     s.noShadow(() => {
       s.use("fabric");
       for (let i = 0; i < 8; i++) s.box((i - 3.5) * (w / 8.4), 3.1, d / 2 + 0.95, w / 8.4, 0.12, 1.9, i % 2 ? 0xf2ede0 : 0xa8322b, 0, 0, 0.3);
     });
-    for (let i = 0; i < 4; i++) table(s, (i - 1.5) * (w / 4.4), d / 2 + 2.1, i % 2 ? 0xf2ede0 : 0xa8322b);
+    for (let i = 0; i < 18; i++) table(s, ((i % 6) - 2.5) * (w / 6), d / 2 + 3.4 + Math.floor(i / 6) * 3.6, i % 2 ? 0xf2ede0 : 0xa8322b);
+    fence(s, w + 3, d / 2 + 1.5, 12.5);
     s.lamp(0.6, 0, 2.7, d / 2 + 0.3, w - 2, 0.1, 0.1, warm);
     s.pool({ x: 0, z: d / 2 + 1.5, height: 3, spread: [w / 2, 1], reach: 9, colour: warm, power: 0.8 });
     return top + 1;
@@ -689,7 +679,19 @@ const places: Record<Venue, (s: Structure, plot: Plot, look: Look, name: string,
       top = centre(s, w, d, floors, { ...look, pitched: look.slope ? 1 : 0 }, luck, fine, { wall: 0xeef0ea, brick: false });
     s.use("paint");
     s.box(0, 3.75, d / 2 + 0.25, w - 0.2, 1.5, 0.4, 0x1f6f6b);
-    s.sign(name, 0, 3.75, d / 2 + 0.48, Math.min(w - 1, 10), 1.25, "#1f6f6b");
+    s.sign(name, 0, 4.2, d / 2 + 0.48, Math.min(w - 1, 17), 2, "#1f6f6b");
+    // Boards of homes for sale on the lawn.
+    s.noShadow(() => {
+      s.use("lawn");
+      s.box(0, floor + 0.06, d / 2 + 7.5, w, 0.12, 6, look.lawn);
+    });
+    for (let i = 0; i < 5; i++) {
+      const u = (i - 2) * (w / 5.5);
+      s.use("timber");
+      s.pipe([u, floor, d / 2 + 7.5], [u, floor + 3.2, d / 2 + 7.5], 0.1, 0xf0eee6);
+      s.use("paint");
+      s.box(u + 0.95, floor + 2.5, d / 2 + 7.5, 1.8, 1.3, 0.1, i % 2 ? 0xf0f4f0 : 0x1f6f6b);
+    }
     // Pictures of homes in the window.
     s.noShadow(() => {
       for (let i = 0; i < 6; i++) s.lamp(0.25, (i - 2.5) * 1.5, 1.9, d / 2 + 0.16, 1.1, 0.9, 0.06, [0xf4e3b8, 0xcfe3ea, 0xe8d5c2][i % 3]);
@@ -706,18 +708,32 @@ const places: Record<Venue, (s: Structure, plot: Plot, look: Look, name: string,
       s.use("glass");
       for (const u of [-0.36, -0.14, 0.14, 0.36]) s.box(u * w, 2.1, d / 2 + 0.3, 2, 1.7, 0.06, 0x6a5a30);
     });
-    s.sign(name, 0, 4.1, d / 2 + 0.4, Math.min(w - 1, 11.5), 1.3, "#14281e");
+    s.sign(name, 0, 4.4, d / 2 + 0.4, Math.min(w - 1, 18), 2, "#14281e");
     // The board over the pavement, barrels and benches.
     s.use("timber");
     s.pipe([w / 2 - 0.4, 6.2, d / 2], [w / 2 - 0.4, 6.2, d / 2 + 2], 0.08, 0x2a2420);
     s.box(w / 2 - 0.4, 5.3, d / 2 + 1.3, 0.14, 1.5, 1.2, 0xc9a24a);
-    for (const u of [-0.28, 0.02]) {
-      s.box(u * w, floor + 0.75, d / 2 + 2.1, 2.2, 0.12, 0.9, 0x8a6a4a);
-      for (const e of [-1, 1]) s.box(u * w, floor + 0.42, d / 2 + 2.1 + e * 0.8, 2.2, 0.1, 0.34, 0x8a6a4a);
+    // The garden, with lamps on a string from post to post.
+    s.noShadow(() => {
+      s.use("lawn");
+      s.box(0, floor + 0.03, d / 2 + 9, w + 2, 0.12, 11.5, look.lawn);
+    });
+    s.use("timber");
+    for (let i = 0; i < 10; i++) {
+      const [u, v] = [((i % 5) - 2) * (w / 5.2), d / 2 + 6.4 + Math.floor(i / 5) * 5];
+      s.box(u, floor + 0.85, v, 3, 0.14, 1.1, 0x9a7650);
+      for (const e of [-1, 1]) s.box(u, floor + 0.5, v + e * 1, 3, 0.12, 0.4, 0x9a7650);
     }
+    for (const v of [d / 2 + 4, d / 2 + 14])
+      for (let i = 0; i <= 4; i++) {
+        const u = (i - 2) * (w / 4);
+        s.pipe([u, floor, v], [u, floor + 3.4, v], 0.09, 0x3a2f28);
+        if (i < 4) for (let k = 1; k < 4; k++) s.lamp(0.7, u + (k * w) / 16, floor + 3.3 - (k === 2 ? 0.5 : 0.3), v, 0.24, 0.24, 0.24, warm);
+      }
+    fence(s, w + 3, d / 2 + 2.6, 12.8);
     // A string of lamps, so that it stands out at night.
     for (let i = 0; i < 9; i++) s.lamp(0.8, (i - 4) * (w / 9), 3.65 - Math.abs(i % 2) * 0.2, d / 2 + 0.6, 0.22, 0.22, 0.22, warm);
-    s.pool({ x: 0, z: d / 2 + 1.5, height: 3.4, spread: [w / 2, 1], reach: 11, colour: warm, power: 1 });
+    s.pool({ x: 0, z: d / 2 + 6, height: 3.4, spread: [w / 2, 4], reach: 13, colour: warm, power: 1 });
     return top + 1.5;
   },
   car_dealer(s, { width: w, depth: d }, _look, name) {
@@ -729,7 +745,7 @@ const places: Record<Venue, (s: Structure, plot: Plot, look: Look, name: string,
     s.use("cladding");
     s.box(0, 6.9, 0, w + 1.6, 1.6, d + 1.6, 0xf0f2f2);
     s.box(0, 7.75, 0, w + 1.7, 0.2, d + 1.7, 0xc23a2c);
-    s.sign(name, 0, 6.95, d / 2 + 0.86, Math.min(w - 4, 15), 1.45, "#c23a2c");
+    s.sign(name, 0, 9.6, d / 2, Math.min(w - 6, 24), 3, "#c23a2c");
     const shown = [0xb3261e, 0x1f4f8f, 0xe9eae8, 0x1d1f22, 0xd9a21b, 0x2f6b4f, 0x8f979c];
     const count = Math.floor(w / 4.6);
     for (let i = 0; i < count; i++) {
@@ -745,9 +761,150 @@ const places: Record<Venue, (s: Structure, plot: Plot, look: Look, name: string,
       s.box(x + 0.65, 6.9, d / 2 + 11, 1.2, 3.6, 0.06, e ? 0xc23a2c : 0xf0f2f2);
     }
     s.pool({ x: 0, z: d / 2 + 6, height: 6, spread: [w / 2, 3], reach: 14, colour: 0xe8f2ff, power: 1.1 });
-    return 9;
+    return 11.5;
+  },
+  hospital(s, { width: w, depth: d, floors }, _look, name, fine) {
+    const wall = 0xf1f3f1,
+      blue = 0x2f6f9f,
+      tall = floors * storey,
+      deep = d * 0.6,
+      back = deep / 2 - d / 2,
+      face = back + deep / 2;
+    s.use("render");
+    s.box(0, tall / 2, back, w, tall, deep, wall);
+    s.box(-w * 0.3, storey * 1.5, d / 2 - (d - deep) / 2, w * 0.4, storey * 3, d - deep, wall);
+    s.turned(0, back, 0, () => windows(s, w, deep, storey, floors - 1, wall, "render", fine, true));
+    s.turned(-w * 0.3, d / 2 - (d - deep) / 2, 0, () => windows(s, w * 0.4, d - deep, 0, 3, wall, "render", fine, true));
+    s.use("cladding");
+    s.box(w / 2 - 4, tall / 2 + 1.5, back, 7, tall + 3, deep + 0.8, blue);
+    s.use("concrete");
+    s.box(0, tall + 0.4, back, w + 0.6, 0.8, deep + 0.6, 0xdfe3e2);
+    // A glass hall, and a roof for the ambulances.
+    s.use("glass");
+    s.box(w * 0.08, 3.4, face + 2, w * 0.3, 6.4, 5, 0x3d6f86);
+    s.use("cladding");
+    s.box(w * 0.3, 4.6, face + 5, w * 0.34, 0.5, 9, blue);
+    s.use("steel");
+    for (const e of [-1, 1]) s.pipe([w * 0.3 + e * w * 0.15, floor, face + 9], [w * 0.3 + e * w * 0.15, 4.4, face + 9], 0.16, 0xd8dcde);
+    for (const [u, v] of [[w * 0.24, face + 6], [w * 0.36, face + 7], [w * 0.1, d / 2 + 9]]) ambulance(s, u, v);
+    s.sign(name, -w * 0.08, tall - 2, back + deep / 2 + 0.3, Math.min(w * 0.72, 30), 3, "#2f6f9f");
+    // The place for the helicopter.
+    const [u, y] = [-w * 0.22, tall + 1.6];
+    s.use("concrete");
+    s.pipe([u, tall, back], [u, y, back], 6.4, 0x6a7276);
+    for (const [x, z, long, wide] of [[-1.7, 0, 0.9, 6], [1.7, 0, 0.9, 6], [0, 0, 3, 0.9]]) s.mark(u + x, y + 0.08, back + z, long, wide, 0xffffff, 0);
+    for (let i = 0; i < 8; i++) s.lamp(0.8, u + Math.cos((i * Math.PI) / 4) * 6, y + 0.15, back + Math.sin((i * Math.PI) / 4) * 6, 0.3, 0.3, 0.3, 0xe8f6ff);
+    s.pool({ x: w * 0.15, z: face + 7, height: 4.4, spread: [w * 0.3, 2], reach: 16, colour: 0xe8f4ff, power: 1.1 });
+    return tall + 9;
+  },
+  golf_club(s, plot, look, name, fine) {
+    const { width: w, depth: d } = plot,
+      grass = new T.Color(look.lawn).lerp(new T.Color(0x5f9440), 0.6);
+    s.wear = 0;
+    s.noShadow(() => {
+      for (const hole of holesOf(plot)) {
+        const line = hole.getPoints(26);
+        const strip = new T.Shape([1, -1].flatMap((e) => {
+          const edge = line.map((p, i) => {
+            const [a, b] = [line[Math.max(0, i - 1)], line[Math.min(line.length - 1, i + 1)]],
+              way = b.clone().sub(a).normalize(),
+              half = fairway * (0.72 + 0.28 * Math.sin((i / 26) * Math.PI * 3)) * Math.min(1, 0.45 + i / 6, 0.45 + (26 - i) / 6);
+            return new T.Vector2(p.x - way.y * half * e, -(p.y + way.x * half * e));
+          });
+          return e > 0 ? edge : edge.reverse();
+        }));
+        s.shape(new T.ShapeGeometry(strip).rotateX(-Math.PI / 2).translate(0, floor + 0.1, 0), "lawn", grass);
+        const [tee, green, before] = [line[0], line[26], line[22]];
+        const disc = (x: number, z: number, wide: number, deep: number, up: number, colour: T.ColorRepresentation, surface: "lawn" | "render" = "lawn") =>
+          s.shape(new T.CircleGeometry(1, 24).rotateX(-Math.PI / 2).scale(wide, 1, deep).translate(x, floor + up, z), surface, colour);
+        const beside = before.clone().sub(green).rotateAround(new T.Vector2(), Math.PI / 2).normalize().multiplyScalar(8);
+        disc(green.x, green.y, 6.4, 5.4, 0.2, new T.Color(0x86bd52).lerp(grass, 0.15));
+        disc(green.x + beside.x, green.y + beside.y, 3.4, 2.4, 0.2, 0xe9dbab, "render");
+        disc(before.x - beside.x * 0.9, before.y - beside.y * 0.9, 2.8, 2.2, 0.2, 0xe9dbab, "render");
+        s.use("lawn");
+        s.box(tee.x, floor + 0.12, tee.y, 4, 0.2, 4, grass);
+        s.use("steel");
+        s.pipe([green.x, floor, green.y], [green.x, floor + 7, green.y], 0.12, 0xf4f4f0);
+        s.use("fabric");
+        s.box(green.x + 1.4, floor + 6.1, green.y, 2.7, 1.6, 0.1, 0xd0302a);
+      }
+      s.shape(new T.CircleGeometry(1, 28).rotateX(-Math.PI / 2).scale(w * 0.1, 1, d * 0.07).translate(-w * 0.04, floor + 0.12, d * 0.09), "paint", water, lacquer);
+    });
+    // The clubhouse with its terrace, and carts in a row.
+    const [u, v] = clubhouse(plot);
+    s.turned(u, v, 0, () => {
+      s.use("render");
+      s.box(0, 2.4, 0, 27, 4.8, 9, 0xf0e8d6);
+      s.box(-8, 4.4, 1, 9, 8.8, 9.6, 0xf0e8d6);
+      s.noShadow(() => {
+        s.use("glass");
+        s.box(4.5, 2.5, 4.55, 16, 2.6, 0.1, glass);
+        for (const y of [2.5, 6.6]) s.box(-8, y, 5.85, 6, 2, 0.1, glass);
+      });
+      gable(s, 27, 9, 4.8, 0.5, 0xf0e8d6, false, 0x4d5a52);
+      if (fine) for (let i = 0; i < 4; i++) table(s, 1 + i * 3.4, 7, i % 2 ? 0xf2ede0 : 0x1f4a30);
+      for (let i = 0; i < 4; i++) cart(s, -13 + i * 2.4, 9.5);
+    });
+    s.turned(u - 8, v + 1, Math.PI / 2, () => gable(s, 9.6, 9, 8.8, 0.62, 0xf0e8d6, false, 0x4d5a52));
+    s.sign(name, u + 4.5, 6.4, v + 5.2, 17, 2, "#1f4a30");
+    s.pool({ x: u, z: v + 6, height: 4, spread: [10, 1], reach: 12, colour: warm, power: 0.8 });
+    return 12;
   },
 };
+
+/** How far the paved court reaches from the door. */
+const courts: Record<Venue, number> = { hotel: 99, restaurant: 17, estate_agent: 12, car_dealer: 0, pub: 18, hospital: 16, golf_club: 0 };
+/** Half the width of a fairway. */
+const fairway = 6.5;
+/** The holes of the course as lines from the tee to the green, from the middle of its plot. */
+function holesOf({ width: w, depth: d }: Plot) {
+  const at = (x: number, z: number) => new T.Vector2(x * w, z * d);
+  return [
+    new T.QuadraticBezierCurve(at(-0.42, -0.24), at(-0.1, -0.52), at(0.4, -0.3)),
+    new T.QuadraticBezierCurve(at(0.42, -0.1), at(0.12, 0.1), at(-0.4, -0.06)),
+    new T.QuadraticBezierCurve(at(-0.42, 0.16), at(-0.3, 0.44), at(-0.02, 0.3)),
+  ];
+}
+const clubhouse = ({ width: w, depth: d }: Plot) => [w / 2 - 19, d / 2 - 17] as const;
+/** Whether a tree may stand at a place on the course. */
+function rough(plot: Plot, x: number, z: number) {
+  const [u, v] = clubhouse(plot),
+    here = new T.Vector2(x, z);
+  if (Math.abs(x - u) < 19 && z > v - 8) return false;
+  if (Math.hypot(x + plot.width * 0.04, z - plot.depth * 0.09) < plot.width * 0.1 + 3) return false;
+  return holesOf(plot).every((hole) => hole.getPoints(16).every((p) => p.distanceTo(here) > fairway + 4));
+}
+
+function cart(s: Structure, x: number, z: number) {
+  s.use("paint");
+  s.box(x, floor + 0.7, z, 1.2, 0.7, 2.2, 0xf4f4f0);
+  s.box(x, floor + 2, z - 0.2, 1.3, 0.1, 1.7, 0xf4f4f0);
+}
+
+function ambulance(s: Structure, x: number, z: number) {
+  s.use("paint");
+  s.box(x, floor + 1.6, z - 0.6, 2.1, 2.5, 4.4, 0xf6f7f4);
+  s.box(x, floor + 1.1, z + 2.3, 2, 1.5, 1.5, 0xf6f7f4);
+  s.noShadow(() => {
+    s.box(x, floor + 1.3, z - 0.6, 2.16, 0.6, 4.3, 0xd9c21f);
+    s.lamp(1, x, floor + 2.95, z + 1.2, 1.5, 0.22, 0.4, 0x3a8bff);
+  });
+}
+
+/** Low boxes with plants on the three outer sides of a terrace that begins at `from`. */
+function fence(s: Structure, w: number, from: number, deep: number) {
+  const plants = (x: number, z: number, width: number, depth: number) => {
+    s.use("timber");
+    s.box(x, floor + 0.3, z, width, 0.6, depth, 0x6b513a);
+    s.use("lawn");
+    s.box(x, floor + 0.85, z, width - 0.2, 0.6, depth - 0.2, 0x3f5e2a);
+  };
+  for (const e of [-1, 1]) {
+    plants((e * w) / 2, from + deep / 2, 0.8, deep);
+    // The way in is in the middle.
+    plants((e * (w / 2 + 2)) / 2, from + deep, w / 2 - 2, 0.8);
+  }
+}
 
 function table(s: Structure, x: number, z: number, colour: number) {
   s.use("timber");
@@ -756,102 +913,10 @@ function table(s: Structure, x: number, z: number, colour: number) {
   s.shape(new T.ConeGeometry(1.35, 0.55, 8).translate(x, floor + 2.55, z), "fabric", colour);
 }
 
-/** A ground with rows of seats in the colours of its club. */
-function arena(s: Structure, { capacity, width: w, depth: d }: Ground, club: CityClub) {
-  const luck = randomStream(club.id * 7919);
-  luck();
-  const first = new T.Color(club.primary || "#8c2f2f"),
-    second = new T.Color(club.secondary || "#ffffff"),
-    // Seats in white or nearly black would look like concrete.
-    seats = first.getHSL({ h: 0, s: 0, l: 0 }).l > 0.82 ? second : first,
-    closed = capacity > 24000,
-    [half, deep] = [pitch.length / 2 + 4, pitch.width / 2 + 4],
-    stand = Math.min(w / 2 - half, d / 2 - deep) - 1.2;
-  s.wear = 0;
-  s.noShadow(() => {
-    s.use("lawn");
-    for (let i = 0; i < 12; i++) s.box((i - 5.5) * (pitch.length / 12), floor / 2 + 0.05, 0, pitch.length / 12, floor + 0.1, pitch.width, i % 2 ? 0x4f8a35 : 0x5d9a3f);
-    s.use("rubber");
-    s.box(0, floor / 2, 0, 2 * half, floor, 2 * deep, 0x5c7a4a);
-  });
-  const y = floor + 0.12,
-    [l, b] = [pitch.length / 2 - 2.5, pitch.width / 2 - 2];
-  const mark = (x: number, z: number, width: number, depth: number) => s.mark(x, y, z, width, depth, 0xf4f4ee, 0);
-  for (const e of [-1, 1]) {
-    mark(0, e * b, 2 * l, 0.3);
-    mark(e * l, 0, 0.3, 2 * b);
-    mark(e * (l - 10.5), 0, 0.3, 26);
-    for (const k of [-1, 1]) mark(e * (l - 5.25), k * 13, 10.5, 0.3);
-  }
-  mark(0, 0, 0.3, 2 * b);
-  for (let i = 0; i < 20; i++) {
-    const a = (i / 20) * Math.PI * 2;
-    s.mark(Math.cos(a) * 6, y, Math.sin(a) * 6, 1.95, 0.3, 0xf4f4ee, 0, -a - Math.PI / 2);
-  }
-  // Rows climb away from the pitch. In a closed bowl each one is longer than the row before it.
-  const rows = Math.max(3, Math.round(stand / 1.5)),
-    step = stand / rows,
-    rise = 0.78,
-    top = floor + 1 + rows * rise;
-  const sides = [
-    { long: 2 * half, off: deep, yaw: 0, main: false },
-    { long: 2 * half, off: deep, yaw: Math.PI, main: true },
-    { long: 2 * deep, off: half, yaw: Math.PI / 2, main: false },
-    { long: 2 * deep, off: half, yaw: -Math.PI / 2, main: false },
-  ];
-  for (const { long, off, yaw, main } of sides)
-    s.turned(0, 0, yaw, () => {
-      const at = (i: number) => (closed ? long + 2 * step * i : long - 4);
-      for (let i = 0; i < rows; i++) {
-        const high = floor + 1 + (i + 1) * rise;
-        s.use("concrete");
-        s.box(0, high / 2, off + (i + 0.5) * step, at(i + 1), high, step, 0x9da09f);
-        s.noShadow(() => {
-          s.use("paint");
-          // A block of the other colour in the middle of the main stand.
-          s.box(0, high + 0.12, off + (i + 0.62) * step, at(i) - 0.6, 0.35, step * 0.5, seats);
-          if (main && at(i) > 30) s.box(0, high + 0.14, off + (i + 0.6) * step, 14, 0.36, step * 0.5, second);
-        });
-      }
-      const outer = off + stand;
-      s.use("cladding");
-      s.box(0, top / 2 + 0.7, outer + 0.4, at(rows) + (closed ? 1.6 : 0), top + 1.4, 0.8, first);
-      s.noShadow(() => {
-        s.use("glass");
-        s.box(0, 3.2, outer + 0.82, at(rows) - 6, 2.6, 0.1, glass);
-      });
-      // Small grounds keep the rain off the main stand only.
-      if (!main && capacity < 6000) return;
-      const cover = stand * (capacity > 24000 ? 0.78 : 0.66),
-        high = top + 4.4;
-      s.use("cladding");
-      s.box(0, high, outer - cover / 2 + 0.6, at(rows) + (closed ? 1.6 : 0.6), 0.4, cover, 0xdfe3e3, 0, 0, -0.06);
-      s.use("steel");
-      for (let u = 6 - at(rows) / 2; u < at(rows) / 2 - 4; u += 10) s.pipe([u, floor, outer + 0.2], [u, high, outer + 0.2], 0.22, 0x8f979b);
-      s.lamp(1, 0, high - 0.35, outer - cover + 1, at(rows) - 8, 0.16, 0.5, 0xf2f7ff);
-    });
-  if (!closed)
-    for (const [e, k] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
-      const [x, z] = [e * (w / 2 - 3), k * (d / 2 - 3)];
-      s.use("steel");
-      s.pipe([x, floor, z], [x, 21, z], 0.35, 0xa9b1b5);
-      s.turned(x, z, Math.atan2(-x, -z), () => {
-        s.use("steel");
-        s.box(0, 21.6, 0, 4.4, 2.8, 0.4, steel);
-        for (let i = 0; i < 8; i++) s.lamp(2, ((i % 4) - 1.5) * 1.05, 21 + Math.floor(i / 4) * 1.2, 0.26, 0.8, 0.9, 0.1, 0xf2f7ff);
-      });
-    }
-  s.pool({ x: 0, z: 0, height: top + 4, spread: [pitch.length / 2, pitch.width / 2], reach: 30, colour: 0xeaf4ff, power: 0.7 });
-  const face = Math.max(deep, d / 2 - 1.2) + 1;
-  s.sign(club.stadium || club.name, 0, top * 0.72, face, Math.min(30, w * 0.4), 2.8, "#" + first.getHexString());
-  return top + 7;
-}
-
 // ---------------------------------------------------------------- small things
 
 const paints = [0xe9eae8, 0x2b2f35, 0x7c1a1c, 0x1d2a44, 0x9ca2a7, 0x24507e, 0x5b6166, 0xd8d3c4, 0xb5551f];
 const paintOf = (luck: Luck) => paints[Math.floor(luck() * paints.length)];
-const ownCar: Record<string, number> = { "Merrow Dart": 0x3f7fb0, "Calder Tourer": 0x4a5a50, "Halden Regent": 0x15181c, "Vantello GT": 0xc81e1a };
 
 /** From the air a car is its paint, its windows and the shadow under it. */
 export function car(s: Structure, x: number, y: number, z: number, yaw: number, colour: T.ColorRepresentation) {

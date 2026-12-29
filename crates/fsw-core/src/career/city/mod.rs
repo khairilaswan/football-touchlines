@@ -1,5 +1,6 @@
 //! The club's city as somewhere to go: a restaurant, a hotel, an estate
-//! agent, a car dealer and the fans' pub.
+//! agent, a car dealer, the fans' pub, a hospital and a golf club. Grounds
+//! and homes are not part of it: they have pages of their own.
 //!
 //! What every place keeps to:
 //! - It changes a person, a decision or a story. Nothing here makes a team
@@ -14,9 +15,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::agenda::{self, Place};
+use super::extra::medical;
 use super::{kickfeed, market, news, supporters, wallet, Career};
 use crate::date::Date;
-use crate::model::{Climate, Id, SquadRole, World};
+use crate::model::{Climate, Id, SquadRole, StaffRole, World};
 use crate::rng::hash_str;
 use crate::talk::{self, relations, whereabouts, Who};
 
@@ -37,6 +39,10 @@ crate::knobs! {
     pub SHOWY_FANS: i32 = 4 => [0, 15];
     /// Days after joining in which a player can still be helped to settle.
     pub SETTLING_DAYS: i64 = 90 => [14, 365];
+    /// Fan mood from a visit to the children's ward, before it wears off.
+    pub WARD_FANS: f32 = 2.0 => [0, 12];
+    /// Trust from nine holes together, before it wears off.
+    pub GOLF_TRUST: f32 = 6.0 => [0, 20];
 }
 
 /// Days a visit is remembered.
@@ -45,6 +51,12 @@ const KEEP_DAYS: i64 = 120;
 const LEASE_DAYS: i64 = 182;
 /// Fans at or below this mood want results, not drinks.
 const FANS_ANGRY: i8 = -40;
+/// An injury of at least so many days is a matter for the hospital.
+const BAD_INJURY: u16 = 21;
+/// Days between two rounds of golf with the owner.
+const OWNER_GOLF: i64 = 14;
+/// A board with less confidence than this may soon look for a new manager.
+const BOARD_DOUBTS: f32 = 30.0;
 
 // ------------------------------------------------------------ places
 
@@ -56,10 +68,13 @@ pub enum Venue {
     EstateAgent,
     CarDealer,
     Pub,
+    Hospital,
+    GolfClub,
 }
 
 impl Venue {
-    pub const ALL: [Venue; 5] = [Venue::Restaurant, Venue::Hotel, Venue::EstateAgent, Venue::CarDealer, Venue::Pub];
+    pub const ALL: [Venue; 7] =
+        [Venue::Restaurant, Venue::Hotel, Venue::EstateAgent, Venue::CarDealer, Venue::Pub, Venue::Hospital, Venue::GolfClub];
 
     /// Opening and closing time, in minutes after midnight.
     pub fn hours(self) -> (u16, u16) {
@@ -68,6 +83,8 @@ impl Venue {
             Venue::Hotel => (0, 24 * 60),
             Venue::EstateAgent | Venue::CarDealer => (9 * 60, 18 * 60),
             Venue::Pub => (12 * 60, 23 * 60),
+            Venue::Hospital => (10 * 60, 20 * 60),
+            Venue::GolfClub => (8 * 60, 18 * 60),
         }
     }
 
@@ -79,6 +96,8 @@ impl Venue {
             Venue::CarDealer => "Car dealer",
             Venue::Pub if dry => "Fans' café",
             Venue::Pub => "Fans' pub",
+            Venue::Hospital => "Hospital",
+            Venue::GolfClub => "Golf club",
         }
     }
 
@@ -89,6 +108,8 @@ impl Venue {
             Venue::EstateAgent => "Find a home for yourself, or help a new signing find one.",
             Venue::CarDealer => "Your own car makes every trip across town quicker. People notice what you drive.",
             Venue::Pub => "Hear what the fans really think, without anyone from the club tidying it up.",
+            Venue::Hospital => "Players with a bad injury come here for scans. The children's ward likes visitors from the club.",
+            Venue::GolfClub => "Two hours with nobody else around. Managers and directors of other clubs talk in the clubhouse.",
         }
     }
 }
@@ -294,6 +315,15 @@ pub enum Errand {
     SellCar,
     Listen,
     Round,
+    /// Sit with an injured player.
+    Bedside {
+        player: Id,
+    },
+    ChildrensWard,
+    Golf {
+        who: Who,
+    },
+    Clubhouse,
 }
 
 impl Errand {
@@ -304,6 +334,8 @@ impl Errand {
             Errand::FindHouse { .. } | Errand::Rent { .. } | Errand::Buy { .. } | Errand::Leave { .. } => Venue::EstateAgent,
             Errand::BuyCar { .. } | Errand::SellCar => Venue::CarDealer,
             Errand::Listen | Errand::Round => Venue::Pub,
+            Errand::Bedside { .. } | Errand::ChildrensWard => Venue::Hospital,
+            Errand::Golf { .. } | Errand::Clubhouse => Venue::GolfClub,
         }
     }
 
@@ -325,6 +357,10 @@ impl Errand {
             Errand::SellCar => (-career.city.car.as_ref().map_or(0, |c| c.worth(career.date)), 30),
             Errand::Listen => (town.price(10), 45),
             Errand::Round => (town.price(260), 30),
+            Errand::Bedside { .. } => (0, 45),
+            Errand::ChildrensWard => (town.price(180), 60),
+            Errand::Golf { .. } => (town.price(140), 150),
+            Errand::Clubhouse => (town.price(20), 45),
         }
     }
 }
@@ -399,11 +435,7 @@ pub struct CityView {
     pub cost: u8,
     pub style: Style,
     pub climate: Option<Climate>,
-    /// Best first.
-    pub clubs: Vec<CityClub>,
     pub venues: Vec<VenueView>,
-    pub home: HomeView,
-    pub car: Option<&'static str>,
     pub money: i64,
     pub clock: String,
     pub minute: u16,
@@ -416,26 +448,6 @@ pub struct CityView {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct CityClub {
-    pub id: Id,
-    pub name: String,
-    pub short_name: String,
-    pub stadium: String,
-    pub capacity: u32,
-    pub primary: String,
-    pub secondary: String,
-    pub mine: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct HomeView {
-    /// `None` for the flat the club arranged.
-    pub kind: Option<HomeKind>,
-    pub title: String,
-    pub note: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
 pub struct VenueView {
     pub venue: Venue,
     pub title: &'static str,
@@ -444,6 +456,8 @@ pub struct VenueView {
     /// "09:00 to 18:00".
     pub hours: String,
     pub open: bool,
+    /// What the player already has from here: the home they live in, the car they drive.
+    pub yours: Option<String>,
     /// People the player knows who are there now.
     pub people: Vec<Face>,
     pub offers: Vec<Offer>,
@@ -486,22 +500,6 @@ pub fn view(world: &World, career: &Career) -> Result<CityView, String> {
     let minute = agenda::minute(career);
     let away = in_other_town(world, career);
     let faces = if away.is_none() { spotted(world, career, &town) } else { Vec::new() };
-    let clubs = place::clubs_in(world, &town)
-        .into_iter()
-        .map(|c| {
-            let ground = world.stadium(c.stadium_id);
-            CityClub {
-                id: c.id,
-                name: c.name.clone(),
-                short_name: c.short_name.clone(),
-                stadium: ground.map(|s| s.name.clone()).unwrap_or_default(),
-                capacity: ground.map_or(0, |s| s.capacity),
-                primary: c.home_kit.primary.clone(),
-                secondary: c.home_kit.secondary.clone(),
-                mine: c.id == career.club_id,
-            }
-        })
-        .collect();
     let venues = Venue::ALL
         .into_iter()
         .map(|venue| {
@@ -513,6 +511,11 @@ pub fn view(world: &World, career: &Career) -> Result<CityView, String> {
                 blurb: venue.blurb(),
                 hours: if closes - opens == 24 * 60 { "Open all day".into() } else { format!("{} to {}", agenda::clock(opens), agenda::clock(closes)) },
                 open: (opens..closes).contains(&minute),
+                yours: match venue {
+                    Venue::EstateAgent => Some(lives_in(world, career)),
+                    Venue::CarDealer => career.city.car.as_ref().map(|c| format!("You drive a {}.", c.model.title())),
+                    _ => None,
+                },
                 people: faces.iter().filter(|(v, _)| *v == venue).map(|(_, f)| f.clone()).collect(),
                 offers: offers(world, career, &town, venue),
             }
@@ -521,10 +524,7 @@ pub fn view(world: &World, career: &Career) -> Result<CityView, String> {
     Ok(CityView {
         seed: town.seed(),
         word: town.word(),
-        clubs,
         venues,
-        home: home_view(world, career),
-        car: career.city.car.as_ref().map(|c| c.model.title()),
         money: wallet::purse(world, career),
         clock: agenda::clock(minute),
         minute,
@@ -556,16 +556,16 @@ fn in_other_town(world: &World, career: &Career) -> Option<String> {
     (now != agenda::home(world, career).town).then_some(now)
 }
 
-fn home_view(world: &World, career: &Career) -> HomeView {
+fn lives_in(world: &World, career: &Career) -> String {
     let word = |[town, ground, training]: [u16; 3]| format!("{town} min to town, {ground} to the ground, {training} to training.");
     match home(world, career) {
-        None => HomeView { kind: None, title: "The club's flat".into(), note: format!("Arranged by the club and free. {}", word([20, 30, 30])) },
+        None => format!("You live in a flat that the club arranged. {}", word([20, 30, 30])),
         Some(h) => {
             let held = match h.lease_ends {
-                Some(d) => format!("Rented until {}.", day(d)),
-                None => format!("Bought for {}.", market::money(h.paid)),
+                Some(d) => format!("rented until {}", day(d)),
+                None => format!("bought for {}", market::money(h.paid)),
             };
-            HomeView { kind: Some(h.kind), title: h.kind.title().into(), note: format!("{held} {}", word(h.kind.commute())) }
+            format!("Your home: {}, {held}. {}", h.kind.title().to_lowercase(), word(h.kind.commute()))
         }
     }
 }
@@ -582,19 +582,21 @@ fn spotted(world: &World, career: &Career, town: &Town) -> Vec<(Venue, Face)> {
         let low = doing.to_lowercase();
         let says = |words: &[&str]| words.iter().any(|w| low.contains(w));
         let coin = hash_str(&format!("{}/{}/{}", town.key, who.key(), career.date));
-        let mut venue = if says(&["pub", "drink"]) {
+        let open = |v: &Venue| (v.hours().0..v.hours().1).contains(&minute);
+        let venue = if says(&["pub", "drink"]) {
             Venue::Pub
-        } else if says(&["interview", "charity", "his agent"]) {
+        } else if says(&["charity", "hospital"]) {
+            Venue::Hospital
+        } else if says(&["interview", "his agent"]) {
             Venue::Hotel
+        } else if says(&["golf"]) || (says(&["out and about"]) && coin % 4 == 0 && open(&Venue::GolfClub)) {
+            Venue::GolfClub
         } else if says(&["café", "lunch", "dining", "dinner", "meeting you", "teammates"]) || coin % 3 > 0 {
             Venue::Restaurant
         } else {
             Venue::Pub
         };
-        let (opens, closes) = venue.hours();
-        if !(opens..closes).contains(&minute) {
-            venue = Venue::Hotel;
-        }
+        let venue = Some(venue).filter(open).unwrap_or(Venue::Hotel);
         (venue, Face { who, name: talk::name(world, career, who), role: agenda::short_role_of(world, career, who), doing })
     });
     rows.collect()
@@ -726,6 +728,46 @@ fn offers(world: &World, career: &Career, town: &Town, venue: Venue) -> Vec<Offe
                 offer(Errand::Round, round.into(), "Good for the mood once in a while. It does not replace results.".into()),
             ]
         }
+        Venue::Hospital => {
+            let hurt = badly_hurt(world, career)
+                .into_iter()
+                .map(|(id, days)| {
+                    let what = career.extra.medical.open.get(&id).map_or("Injured", |i| i.name.as_str());
+                    Choice { label: player_name(world, id), note: format!("{what}, about {days} days to go"), here: false, errand: Errand::Bedside { player: id } }
+                })
+                .collect();
+            vec![
+                pick(
+                    "Which player?",
+                    "Sit with an injured player".into(),
+                    "A long injury is lonely. They notice who comes.".into(),
+                    "None of your players is hurt that badly. Good.",
+                    hurt,
+                ),
+                offer(Errand::ChildrensWard, "Visit the children's ward".into(), "Shirts and toys for everyone, and an hour of questions.".into()),
+            ]
+        }
+        Venue::GolfClub => {
+            let partners = golfers(world, career)
+                .into_iter()
+                .map(|(who, here)| Choice {
+                    label: talk::name(world, career, who),
+                    note: agenda::short_role_of(world, career, who),
+                    here,
+                    errand: Errand::Golf { who },
+                })
+                .collect();
+            vec![
+                pick(
+                    "Who with?",
+                    "Play nine holes".into(),
+                    "Two and a half hours to talk. People say more out here than in an office.".into(),
+                    "Nobody from the club can play right now.",
+                    partners,
+                ),
+                offer(Errand::Clubhouse, "Sit down in the clubhouse".into(), "Which boards are losing patience, and which jobs are open.".into()),
+            ]
+        }
     }
 }
 
@@ -743,6 +785,25 @@ fn guests(world: &World, career: &Career) -> Vec<(Who, bool)> {
     let here = agenda::people_at(world, career, Place::Town);
     let calls = agenda::summon_candidates(world, career).into_iter().map(|c| c.who).filter(|w| !here.contains(w)).collect::<Vec<_>>();
     here.iter().map(|w| (*w, true)).chain(calls.into_iter().map(|w| (w, false))).collect()
+}
+
+/// Who can play golf: the owner, and the club's staff and directors. Players are for the restaurant.
+fn golfers(world: &World, career: &Career) -> Vec<(Who, bool)> {
+    let owner = world.club(career.club_id).filter(|_| !career.seat.owner).map(|c| (Who::Owner(c.owner_id), false));
+    owner.into_iter().chain(guests(world, career).into_iter().filter(|(w, _)| matches!(w, Who::Staff(_)))).collect()
+}
+
+/// First-team players with a bad injury, and the days until they are fit.
+fn badly_hurt(world: &World, career: &Career) -> Vec<(Id, u16)> {
+    world
+        .squad(career.club_id)
+        .filter(|p| p.squad == SquadRole::Senior)
+        .filter_map(|p| {
+            let left = career.players.get(&p.id).map_or(0, |s| s.injury_days);
+            let whole = career.extra.medical.open.get(&p.id).map_or(0, |i| i.total_days);
+            (left > 0 && left.max(whole) >= BAD_INJURY).then_some((p.id, left))
+        })
+        .collect()
 }
 
 /// First-team players who joined in the last weeks.
@@ -806,6 +867,30 @@ fn blocked(world: &World, career: &Career, town: &Town, errand: Errand) -> Resul
         Errand::SellCar if career.city.car.is_none() => return Err("You have no car to sell.".into()),
         Errand::Listen if been_today(Venue::Pub, None) => return Err("You have been in today. Give them something new to talk about.".into()),
         Errand::Round if been_today(Venue::Pub, Some(Who::User)) => return Err("One round a day is plenty.".into()),
+        Errand::Bedside { player } => {
+            if !badly_hurt(world, career).iter().any(|(id, _)| *id == player) {
+                return Err("They are not in hospital.".into());
+            }
+            if been_today(Venue::Hospital, Some(Who::Player(player))) {
+                return Err("You have already been to see them today.".into());
+            }
+            whereabouts::can_summon(world, career, Who::Player(player))?;
+        }
+        Errand::ChildrensWard if been_today(Venue::Hospital, Some(Who::User)) => {
+            return Err("You have been on the ward today. The children need their rest.".into());
+        }
+        Errand::Golf { who } => {
+            if !matches!(who, Who::Staff(_)) && who != owner_of(world, career) {
+                return Err("They do not play golf with you.".into());
+            }
+            if been_today(Venue::GolfClub, Some(who)) {
+                return Err("You have already played together today.".into());
+            }
+            if who == owner_of(world, career) {
+                owner_is_free(world, career, who)?;
+            }
+        }
+        Errand::Clubhouse if been_today(Venue::GolfClub, None) => return Err("You have heard today's gossip.".into()),
         _ => {}
     }
     let (price, _) = errand.terms(career, town);
@@ -814,6 +899,27 @@ fn blocked(world: &World, career: &Career, town: &Town, errand: Errand) -> Resul
         return Err(format!("You have {}.", market::money(have)));
     }
     Ok(())
+}
+
+fn owner_of(world: &World, career: &Career) -> Who {
+    world.club(career.club_id).map_or(Who::User, |c| Who::Owner(c.owner_id))
+}
+
+/// The owner has other things to do as well.
+fn owner_is_free(world: &World, career: &Career, owner: Who) -> Result<(), String> {
+    if career.seat.owner {
+        return Err("You own the club.".into());
+    }
+    let recent = |v: &Visit| v.venue == Venue::GolfClub && v.who == Some(owner) && v.date.days_until(career.date) < OWNER_GOLF;
+    if career.city.visits.iter().any(recent) {
+        return Err("The owner has played with you in the last two weeks.".into());
+    }
+    match whereabouts::whereabouts(world, career, owner, agenda::minute(career)) {
+        Some(w) if w.at.is_some() => Err("The owner is busy at the club.".into()),
+        Some(w) if w.doing.contains("match") => Err("The owner is with the team today.".into()),
+        Some(w) if w.doing.contains("business") => Err("The owner is away on business. Try a day at the weekend without a match.".into()),
+        _ => Ok(()),
+    }
 }
 
 // ------------------------------------------------------------ doing it
@@ -841,8 +947,8 @@ pub fn run(world: &mut World, career: &mut Career, errand: Errand) -> Result<Str
     blocked(world, career, &town, errand)?;
 
     let mut came = String::new();
-    if let Errand::Meal { who, .. } | Errand::Lounge { who } = errand {
-        if !agenda::people_at(world, career, Place::Town).contains(&who) {
+    if let Errand::Meal { who, .. } | Errand::Lounge { who } | Errand::Golf { who } = errand {
+        if !matches!(who, Who::Owner(_)) && !agenda::people_at(world, career, Place::Town).contains(&who) {
             whereabouts::summon(world, career, who, Place::Town)?;
             came = format!("{} comes into town to join you. ", talk::name(world, career, who));
         }
@@ -874,10 +980,15 @@ pub fn run(world: &mut World, career: &mut Career, errand: Errand) -> Result<Str
         }
         Errand::Listen => listen(world, career, &town),
         Errand::Round => round(career, &town),
+        Errand::Bedside { player } => bedside(world, career, player),
+        Errand::ChildrensWard => childrens_ward(world, career, &town),
+        Errand::Golf { who } => nine_holes(world, career, who),
+        Errand::Clubhouse => clubhouse(world, career),
     };
     let who = match errand {
-        Errand::Meal { who, .. } | Errand::Lounge { who } => Some(who),
-        Errand::Round => Some(Who::User),
+        Errand::Meal { who, .. } | Errand::Lounge { who } | Errand::Golf { who } => Some(who),
+        Errand::Bedside { player } => Some(Who::Player(player)),
+        Errand::Round | Errand::ChildrensWard => Some(Who::User),
         _ => None,
     };
     career.city.visits.push(Visit { date: career.date, venue, who });
@@ -903,6 +1014,10 @@ fn paid_for(world: &World, career: &Career, town: &Town, errand: Errand) -> Stri
         Errand::SellCar => career.city.car.as_ref().map_or_else(String::new, |c| format!("Sold: {}", c.model.title())),
         Errand::Listen => format!("An evening at {at}"),
         Errand::Round => format!("A round at {at}"),
+        Errand::Bedside { .. } => at.to_string(),
+        Errand::ChildrensWard => format!("Shirts and toys for the children's ward, {at}"),
+        Errand::Golf { who } => format!("Golf with {}, {at}", talk::name(world, career, who)),
+        Errand::Clubhouse => format!("Drinks in the clubhouse, {at}"),
     }
 }
 
@@ -1097,6 +1212,89 @@ fn round(career: &mut Career, town: &Town) -> String {
         2.. => format!("The whole room raises a glass, and somebody starts your song. The {what} will be talked about at the next match."),
         _ => format!("They thank you for the {what}. It was a bigger surprise the first time."),
     }
+}
+
+fn bedside(world: &World, career: &mut Career, player: Id) -> String {
+    let who = Who::Player(player);
+    let fresh = fresh(career, Venue::Hospital, Some(who));
+    career.talk.shift_mood(player, (6.0 * fresh).round() as i32);
+    relations::adjust(career, who, Who::User, (5.0 * fresh).round() as i32, 0, 0);
+    let name = player_name(world, player);
+    let what = medical::describe(career, player).map_or_else(String::new, |i| format!(" ({i})"));
+    if fresh < 0.4 {
+        return format!("{name} is glad of the company, but the two of you have run out of news.");
+    }
+    let days = career.players.get(&player).map_or(0, |s| s.injury_days);
+    format!("{name} has come in for a scan{what}. You wait with them until the doctor is back. It will be about {days} more days, and it helped not to hear that alone.")
+}
+
+fn childrens_ward(world: &World, career: &mut Career, town: &Town) -> String {
+    let fresh = fresh(career, Venue::Hospital, Some(Who::User));
+    // People who are angry about the football would call it a show.
+    if career.kickfeed.fan_mood > FANS_ANGRY {
+        supporters::nudge_fan_mood(career, (WARD_FANS() * fresh).round() as i32);
+    }
+    let said = "They ask harder questions than any reporter, and everyone gets a shirt.";
+    if fresh < 0.9 {
+        return format!("The nurses know you by now. {said}");
+    }
+    let me = talk::name(world, career, Who::User);
+    papers(world, career, None, &format!("{me} spent time with the children at {}, without telling the press first.", town.venue_name(Venue::Hospital)), vec![]);
+    format!("{said} A nurse posts a photo, and it reaches the papers by the evening.")
+}
+
+fn nine_holes(world: &World, career: &mut Career, who: Who) -> String {
+    let gain = (GOLF_TRUST() * fresh(career, Venue::GolfClub, Some(who))).round() as i32;
+    relations::adjust(career, who, Who::User, gain, 0, 0);
+    let name = talk::name(world, career, who);
+    let truth = if matches!(who, Who::Owner(_)) {
+        match career.clubs.get(&career.club_id).map_or(50.0, |c| c.board_confidence) {
+            65.0.. => "\"I sleep well at the moment. Carry on.\"",
+            45.0.. => "\"I have no complaints. I would like a few more wins.\"",
+            BOARD_DOUBTS.. => "\"Some of the board ask me about you. I would like to have better answers.\"",
+            _ => "\"I will be honest with you, because we are out here. I cannot hold the board back much longer.\"",
+        }
+        .to_string()
+    } else {
+        let low = world.squad(career.club_id).filter(|p| p.squad == SquadRole::Senior).map(|p| (career.talk.mood(p.id), p.id)).min();
+        match low {
+            Some((mood, id)) if mood <= -20 => format!("\"Talk to {}. It is not going well there, and nobody has told you.\"", player_name(world, id)),
+            _ => "\"The dressing room is fine. I would tell you if it was not.\"".to_string(),
+        }
+    };
+    format!("You lose two balls and {name} loses three. On the last green they say what they came to say. {truth}")
+}
+
+/// What managers and directors know about each other's jobs. All of it is true.
+fn clubhouse(world: &World, career: &Career) -> String {
+    let Some(mine) = world.club(career.club_id) else { return "The clubhouse is empty.".into() };
+    let near = |id: Id| world.club(id).filter(|c| c.id != mine.id && c.nation == mine.nation && world.competition(c.competition_id).is_some_and(|x| x.playable));
+    let mut parts = Vec::new();
+    let doubted = career
+        .clubs
+        .iter()
+        .filter(|(_, s)| s.board_confidence < BOARD_DOUBTS)
+        .filter_map(|(id, s)| {
+            let club = near(*id)?;
+            let manager = world.club_staff(*id).find(|m| m.role == StaffRole::Manager)?;
+            Some((club.competition_id != mine.competition_id, s.board_confidence, club, manager))
+        })
+        .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.id.cmp(&b.2.id)));
+    if let Some((_, _, club, manager)) = doubted {
+        parts.push(format!("The board of {} is losing patience with {}.", club.name, manager.person.full_name()));
+    }
+    let opening = career.extra.jobs.openings.iter().filter(|o| o.closes >= career.date).filter_map(|o| Some((o.closes, near(o.club)?))).min_by_key(|(d, c)| (*d, c.id));
+    if let Some((closes, club)) = opening {
+        parts.push(format!("{} still have no manager and want one by {}.", club.name, day(closes)));
+    }
+    if parts.is_empty() {
+        parts.push("The talk is about putting and the weather. No manager around here is in trouble.".into());
+    }
+    let doubts = career.clubs.get(&career.club_id).is_some_and(|c| c.board_confidence < BOARD_DOUBTS);
+    if doubts && !career.seat.owner {
+        parts.push("Two of them stopped talking when you sat down.".into());
+    }
+    parts.join(" ")
 }
 
 /// A story in the local papers, from `reporter` or from whoever covers the club.

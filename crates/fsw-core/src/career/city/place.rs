@@ -109,6 +109,10 @@ impl Town {
             Venue::Pub if self.dry => &["The Touchline Café", "The Full-Time Café", "Café Corner Flag", "The Turnstile Café"],
             Venue::Pub if self.style == Style::British => &["The Offside Arms", "The Old Turnstile", "The Corner Flag", "The Crossbar Inn", "The Lucky Scarf"],
             Venue::Pub => &["The Corner Flag Bar", "Bar Turnstile", "The Crossbar", "Bar Last Minute", "The Twelfth Seat"],
+            Venue::Hospital if south => &["Hospital Belsano", "Hospital Rio Alveda", "Hospital Vista Morena", "Hospital Monteluz"],
+            Venue::Hospital => &["Larkmoor Hospital", "Wrenfield General", "The Hollin Hospital", "Amberlea Hospital", "Tarnbrook General"],
+            Venue::GolfClub if south => &["Golf Las Almenas", "Golf Valdorena", "Club de Golf Miradorra", "Golf Pinar Alto"],
+            Venue::GolfClub => &["Heathmoor Golf Club", "Larch Hollow Golf Club", "Fernbank Golf Club", "Old Quarry Golf Club", "Saltmere Links"],
         };
         names[(hash_str(&format!("{}/{venue:?}", self.key)) >> 8) as usize % names.len()]
     }
@@ -189,7 +193,7 @@ fn key(world: &World, club: &Club) -> String {
 }
 
 /// The first teams that play in the same city as `club`, best first.
-pub fn clubs_in<'a>(world: &'a World, town: &Town) -> Vec<&'a Club> {
+fn clubs_in<'a>(world: &'a World, town: &Town) -> Vec<&'a Club> {
     let mut all: Vec<&Club> = world.clubs.iter().filter(|c| !c.is_reserve_team() && key(world, c) == town.key).collect();
     all.sort_by_key(|c| (c.tier, std::cmp::Reverse(c.reputation), c.id));
     all
