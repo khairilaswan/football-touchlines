@@ -198,6 +198,11 @@ setting a minimum GPU or system memory requirement.
 - The boards round the pitch show the home club and its sponsors, or both
   clubs' sponsors on neutral ground. Uploaded stadiums show up to four of them
   on their LED boards. A club with fewer than two sponsors keeps the old boards.
+- An uploaded stadium can leave patches of seats and plates on its walls for the
+  game to letter. `surfaces.lettering` in its `meta.json` names the node and which
+  of the game's own names to spell: the club, its three-letter code, the last word
+  of its name, or the stadium. `stadiumModel.ts` paints them when the ground loads,
+  so a renamed club or stadium still reads right and no real wordmark is in a file.
 - `supporters.ts` groups distant spectators by location so the camera can
   skip entire blocks. The closest visible lower sections get rounded bodies,
   hands and scarves up to the preset limit. Distant sleeves and legs use

@@ -1,0 +1,290 @@
+{
+  "schema": "fsw.stadium.v1",
+  "slug": "etihad-stadium",
+  "version": "1.0.0",
+  "name": "Etihad Stadium",
+  "aliases": [
+    "The Etihad",
+    "Etihad",
+    "City of Manchester Stadium"
+  ],
+  "source_ids": {
+    "main_db": "stadium:etihad-stadium"
+  },
+  "author": "Football Touchlines",
+  "license": "CC-BY-4.0",
+  "assets": {
+    "model": "model.glb",
+    "lod_low": "lod_low.glb",
+    "seats": "seats.bin",
+    "preview": "preview.webp"
+  },
+  "pitch": {
+    "length": 105.0,
+    "width": 68.0,
+    "clearance_x": 5.9,
+    "clearance_z": 6.3
+  },
+  "bounds": {
+    "radius": 298.3,
+    "roof_max_y": 45.8
+  },
+  "touchline": {
+    "side": "+z",
+    "dugout_x": [
+      -9.5,
+      9.5
+    ],
+    "dugout_z": 38.4,
+    "hide_procedural_dugouts": false
+  },
+  "cutaways": {
+    "groups": {
+      "near_roof": [
+        "Cutaway_Near_Roof"
+      ],
+      "far_roof": [
+        "Cutaway_Far_Roof"
+      ],
+      "left_roof": [
+        "Cutaway_Left_Roof"
+      ],
+      "right_roof": [
+        "Cutaway_Right_Roof"
+      ],
+      "exterior_site": [
+        "Site_Exterior_Context"
+      ]
+    },
+    "rules": {
+      "broadcast": [
+        "near_roof"
+      ],
+      "coOp": [
+        "near_roof"
+      ],
+      "reverseBroadcast": [
+        "far_roof"
+      ],
+      "aerial": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "blimp": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "end": [
+        "left_roof"
+      ],
+      "behindKeeper": [],
+      "touchline": [],
+      "goalLine": [],
+      "follow": [],
+      "managerPov": [],
+      "dugoutSeat": [],
+      "playerPov": [],
+      "ballCam": [],
+      "refCam": [],
+      "fanPov": [],
+      "spidercam": [],
+      "helicopter": [],
+      "cornerJib": [],
+      "goalNet": [],
+      "freeDrone": [],
+      "stadium_pan": [],
+      "procession": [],
+      "photo": [],
+      "huddle": [],
+      "dugout": [],
+      "crowd": [],
+      "portrait": []
+    }
+  },
+  "cameras": {
+    "stadium_pan": {
+      "orbit_radius": 128.0,
+      "height_y": 92.0,
+      "target_y": 6.0,
+      "start_angle_deg": 44.0,
+      "sweep_deg": 32.0
+    },
+    "crowd_home": {
+      "pos": [
+        0.0,
+        2.8,
+        -22.0
+      ],
+      "aim": [
+        0.0,
+        4.4,
+        -48.0
+      ]
+    },
+    "crowd_away": {
+      "pos": [
+        40.0,
+        2.8,
+        -10.0
+      ],
+      "aim": [
+        64.0,
+        6.0,
+        -22.0
+      ]
+    }
+  },
+  "surfaces": {
+    "scoreboards": [
+      {
+        "node": "Hook_Scoreboard_NW",
+        "aspect": 2.0
+      },
+      {
+        "node": "Hook_Scoreboard_SE",
+        "aspect": 2.0
+      }
+    ],
+    "led_boards": [
+      {
+        "node": "Hook_LED_Far",
+        "repeat_x": 3.0
+      },
+      {
+        "node": "Hook_LED_Right",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Left",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Near",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Near_Left",
+        "repeat_x": 1.0
+      }
+    ],
+    "emissive_night": [
+      {
+        "material": "Floodlight_Emissive",
+        "day": 0.12,
+        "night": 4.5
+      },
+      {
+        "material": "Glass_Exec_Box",
+        "day": 0.08,
+        "night": 0.9
+      },
+      {
+        "material": "Glass_Curtain",
+        "day": 0.0,
+        "night": 0.7
+      },
+      {
+        "material": "Glass_Green",
+        "day": 0.0,
+        "night": 0.5
+      },
+      {
+        "material": "Fascia_Ribbon",
+        "day": 0.3,
+        "night": 1.3
+      },
+      {
+        "material": "Fascia_Sky",
+        "day": 0.1,
+        "night": 0.8
+      },
+      {
+        "material": "Ramp_Light",
+        "day": 0.15,
+        "night": 1.8
+      }
+    ],
+    "shadow_casters": [
+      "Bowl_Structure",
+      "Cutaway_Near_Roof",
+      "Cutaway_Far_Roof",
+      "Cutaway_Left_Roof",
+      "Cutaway_Right_Roof"
+    ],
+    "no_shadow_cast": [
+      "Roof_Polycarb",
+      "Roof_Polycarb_Dark",
+      "Glass_Band",
+      "Glass_Exec_Box",
+      "Floodlight_Emissive",
+      "Cable",
+      "Site_Exterior_Context"
+    ],
+    "team_recolour": [],
+    "lettering": [
+      {
+        "node": "Hook_Letters_North",
+        "text": "stadium_first_word",
+        "colour": "#eef2f5"
+      },
+      {
+        "node": "Hook_Letters_Far",
+        "text": "club_last_word",
+        "colour": "#eef2f5"
+      },
+      {
+        "node": "Hook_Sign_South",
+        "text": "stadium",
+        "colour": "#eef2f5",
+        "ground": "#20262e",
+        "aspect": 6.9
+      },
+      {
+        "node": "Hook_Sign_Near",
+        "text": "stadium",
+        "colour": "#eef2f5",
+        "ground": "#20262e",
+        "aspect": 7.3
+      }
+    ]
+  },
+  "lighting": {
+    "floodlights": [
+      [
+        -40.0,
+        33.0,
+        -54.0
+      ],
+      [
+        40.0,
+        33.0,
+        -54.0
+      ],
+      [
+        -40.0,
+        33.0,
+        54.0
+      ],
+      [
+        40.0,
+        33.0,
+        54.0
+      ]
+    ],
+    "roof_cast_shadow": true
+  },
+  "seats": {
+    "capacity": 60450,
+    "count": 29157,
+    "sections": 34,
+    "away_sections": [
+      22,
+      23,
+      24
+    ]
+  }
+}

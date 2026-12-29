@@ -8,13 +8,14 @@ import {
   applyEmissiveProfile,
   applyShadowFlags,
   decodeSeatsBin,
+  letteringWords,
   slugifyStadiumName,
   validateStadiumMeta,
   type StadiumMeta,
 } from "./stadiumModel";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../../..");
-const STADIUMS = ["stamford-bridge", "old-trafford", "emirates-stadium"] as const;
+const STADIUMS = ["stamford-bridge", "old-trafford", "emirates-stadium", "anfield", "etihad-stadium"] as const;
 
 function readBundle(slug: string) {
   const dir = path.join(REPO_ROOT, "assets", "stadiums", slug);
@@ -52,6 +53,43 @@ test("all bundled stadium meta.json files validate against fsw.stadium.v1", () =
   assert.equal(validateStadiumMeta({ schema: "wrong.v1", slug: "foo", name: "Foo" }), null);
   assert.equal(validateStadiumMeta({ schema: "fsw.stadium.v1", slug: "../evil", name: "Evil", assets: { model: "m.glb" }, pitch: { length: 105, width: 68 } }), null);
   assert.equal(validateStadiumMeta({ schema: "fsw.stadium.v1", slug: "bad-pitch", name: "Bad", assets: { model: "m.glb" }, pitch: { length: 10, width: 10 } }), null);
+});
+
+/** The parts a bundle's model file names, read without a graphics card. */
+function modelParts(slug: string, file: string) {
+  const glb = readFileSync(path.join(REPO_ROOT, "assets", "stadiums", slug, file));
+  const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString("utf8"));
+  return {
+    nodes: new Set<string>(json.nodes.map((n: { name?: string }) => n.name)),
+    materials: new Set<string>(json.materials.map((m: { name?: string }) => m.name)),
+  };
+}
+
+test("every part that a stadium's meta.json names is in both of its models", () => {
+  for (const slug of STADIUMS) {
+    const meta = validateStadiumMeta(readBundle(slug).rawMeta)!;
+    for (const file of ["model.glb", "lod_low.glb"]) {
+      const { nodes, materials } = modelParts(slug, file);
+      const surfaces = meta.surfaces!;
+      const wanted = [...surfaces.scoreboards!, ...surfaces.led_boards!, ...(surfaces.lettering ?? [])].map((entry) => entry.node);
+      // The light model may leave the streets out.
+      const roofs = Object.entries(meta.cutaways!.groups!).filter(([group]) => group !== "exterior_site" || file === "model.glb");
+      for (const node of [...wanted, ...roofs.flatMap(([, names]) => names)]) assert.ok(nodes.has(node), `${slug}/${file}: no ${node}`);
+      assert.ok(materials.has("Floodlight_Emissive"), `${slug}/${file}: no floodlights`);
+    }
+  }
+});
+
+test("stands and signs spell the game's own names", () => {
+  const club = { name: "Riverton City", short_name: "riv" };
+  assert.equal(letteringWords("club_code", club, "The Meadow"), "RIV");
+  assert.equal(letteringWords("club_code", { name: "Riverton City", short_name: "Riverton & C" }, ""), "RIV");
+  assert.equal(letteringWords("club_code", { name: "Riverton City", short_name: "" }, ""), "RCI");
+  assert.equal(letteringWords("club_last_word", club, "The Meadow"), "CITY");
+  assert.equal(letteringWords("club", club, "The Meadow"), "RIVERTON CITY");
+  assert.equal(letteringWords("stadium", club, "The Meadow"), "THE MEADOW");
+  assert.equal(letteringWords("stadium_first_word", club, "Meadow Park"), "MEADOW");
+  assert.equal(letteringWords("stadium", club, ""), "RIVERTON CITY");
 });
 
 test("all bundled seats.bin files decode cleanly with dynamic attendance, away allocation, and pitch/dugout clearance", () => {
