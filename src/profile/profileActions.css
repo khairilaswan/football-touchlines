@@ -330,3 +330,8 @@ button.car-btn-danger:hover:not(:disabled) {
   text-transform: uppercase;
   color: var(--accent);
 }
+
+/* Personal finances: money in and out */
+.money-log { margin-top: 8px; }
+.money-log li { display: flex; justify-content: space-between; gap: 12px; }
+.money-log li > span:first-child { display: grid; min-width: 0; overflow-wrap: anywhere; }

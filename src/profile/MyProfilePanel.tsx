@@ -390,16 +390,27 @@ export default function MyProfilePanel({ refresh, header, onTab }: { refresh: nu
           <section className="card">
             <h3>Personal finances</h3>
             <dl className="facts">
-              <dt>Savings</dt>
+              <dt>{p.owner_wealth !== null ? "Private wealth" : "Savings"}</dt>
               <dd>{money(p.savings)}</dd>
-              {p.owner_wealth !== null && (
-                <>
-                  <dt>Money you can put into the club</dt>
-                  <dd>{money(p.owner_wealth)}</dd>
-                </>
-              )}
             </dl>
-            <p className="small muted">Savings are what you started with plus your pay so far. Spending them comes later.</p>
+            {p.money_log.length > 0 && (
+              <ul className="plain money-log">
+                {p.money_log.map((l, i) => (
+                  <li key={i}>
+                    <span>
+                      {l.text}
+                      <span className="small muted">{niceDate(l.date)}</span>
+                    </span>
+                    <span className={`num ${l.amount < 0 ? "negative" : ""}`}>{money(l.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="small muted">
+              {p.owner_wealth !== null
+                ? "Your own money, which you can also put into the club."
+                : "What you started with plus your wages, less what you spend. You are paid every week you are in work."}
+            </p>
           </section>
 
           <section className="card car-decisions-card">

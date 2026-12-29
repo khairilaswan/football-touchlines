@@ -89,6 +89,7 @@ export interface MyProfile {
   wage_weekly: number;
   contract_until: string | null;
   savings: number;
+  money_log: { date: string; text: string; amount: number }[];
   owner_wealth: number | null;
 }
 
