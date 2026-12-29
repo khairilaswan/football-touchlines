@@ -28,7 +28,7 @@ pub const COMPETITIONS: [(&str, &str, &str, &str); 11] = [
         "euro_crown_q",
         "Euro Crown qualifying",
         "ECQ",
-        "Twelve groups of four or five, March to November. Group winners and the eight best runners-up qualify; the last places go through play-offs in March fed by the Euro Nations Series.",
+        "Twelve groups of four or five, March to November. Group winners and the eight best runners-up qualify; the last places go through play-offs in March fed by the Euro Nations Series. When more than two nations share the finals they all play in qualifying, and two places are held back for the best of them that fail.",
     ),
     (
         "euro_crown",

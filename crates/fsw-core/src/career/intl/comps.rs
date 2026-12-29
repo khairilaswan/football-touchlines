@@ -62,40 +62,118 @@ pub fn of_confed(intl: &Intl, confed: &str) -> Vec<String> {
 /// The venue of a home match: the nation's national stadium.
 pub fn home_venue(world: &World, code: &str) -> String {
     let n = world.nations.iter().find(|n| n.code == code);
-    match n.map(|n| &n.record.profile).filter(|p| !p.national_stadium.is_empty()) {
+    let name = match n.map(|n| &n.record.profile).filter(|p| !p.national_stadium.is_empty()) {
         Some(p) if !p.national_stadium_city.is_empty() && !p.national_stadium.contains(&p.national_stadium_city) => {
             format!("{}, {}", p.national_stadium, p.national_stadium_city)
         }
         Some(p) => p.national_stadium.clone(),
         None => world.national_stadium(code),
+    };
+    // A ground without a name of its own takes the nation's.
+    match n {
+        Some(n) if name == "National Stadium" => format!("{} {name}", n.name),
+        _ => name,
     }
 }
 
-/// Grounds a tournament is played at: the host nations' biggest grounds
-/// (their national stadium and their largest club stadiums).
-pub fn host_venues(world: &World, hosts: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
+/// A ground a tournament is played at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ground {
+    pub name: String,
+    pub capacity: u32,
+    pub nation: String,
+}
+
+/// The grounds named for the real 2028 finals: the final's first, then the
+/// other hosts' national stadiums, then the rest by size.
+const GROUNDS_2028: [(&str, u32, &str); 9] = [
+    ("Wembley Stadium, London", 86_000, "ENG"),
+    ("Principality Stadium, Cardiff", 73_931, "WAL"),
+    ("Hampden Park, Glasgow", 51_866, "SCO"),
+    ("Aviva Stadium, Dublin", 51_711, "IRL"),
+    ("Tottenham Hotspur Stadium, London", 62_850, "ENG"),
+    ("Etihad Stadium, Manchester", 61_038, "ENG"),
+    ("Hill Dickinson Stadium, Liverpool", 52_769, "ENG"),
+    ("St James' Park, Newcastle", 52_719, "ENG"),
+    ("Villa Park, Birmingham", 50_000, "ENG"),
+];
+
+/// The smallest ground a tournament goes to while there are others.
+const TOURNAMENT_CAPACITY: u32 = 30_000;
+
+/// Grounds a tournament is played at, the final's first: the real ones
+/// where they have been named (in a real-data world), else the host
+/// nations' national stadiums and largest club grounds by size.
+pub fn host_grounds(world: &World, edition: &str, hosts: &[String]) -> Vec<Ground> {
+    if edition == "euro_crown-2028" && !world.meta.provenance.fictional && GROUNDS_2028.iter().all(|g| hosts.iter().any(|h| h == g.2)) {
+        return GROUNDS_2028.iter().map(|&(name, capacity, nation)| Ground { name: name.into(), capacity, nation: nation.into() }).collect();
+    }
+    let per = match hosts.len() {
+        0..=1 => 9,
+        2 => 5,
+        _ => 3,
+    };
+    let mut out: Vec<Ground> = Vec::new();
     for h in hosts {
-        out.push(home_venue(world, h));
-        let mut grounds: Vec<(u32, String)> = world
+        let name = home_venue(world, h);
+        let capacity = national_capacity(world, h);
+        let mut clubs: Vec<Ground> = world
             .clubs
             .iter()
             .filter(|c| &c.nation == h && c.tier == 1)
-            .filter_map(|c| world.stadium(c.stadium_id).map(|s| (s.capacity, format!("{}, {}", s.name, s.town))))
+            .filter_map(|c| world.stadium(c.stadium_id))
+            .map(|s| Ground { name: format!("{}, {}", s.name, s.town), capacity: s.capacity, nation: h.clone() })
+            .filter(|g| g.name != name)
             .collect();
-        grounds.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        grounds.dedup_by(|a, b| a.1 == b.1);
-        let per = if hosts.len() >= 3 {
-            3
-        } else if hosts.len() == 2 {
-            5
-        } else {
-            9
-        };
-        out.extend(grounds.into_iter().take(per).map(|g| g.1));
+        clubs.sort_by(|a, b| b.capacity.cmp(&a.capacity).then(a.name.cmp(&b.name)));
+        clubs.dedup_by(|a, b| a.name == b.name);
+        out.push(Ground { name, capacity, nation: h.clone() });
+        out.extend(clubs.into_iter().take(per));
     }
+    out.sort_by(|a, b| b.capacity.cmp(&a.capacity).then(a.name.cmp(&b.name)));
+    // Small grounds only make up the numbers.
+    let large = out.iter().filter(|g| g.capacity >= TOURNAMENT_CAPACITY).count();
+    out.truncate(large.max(6));
     if out.is_empty() {
-        out.push("National Stadium".into());
+        out.push(Ground { name: "National Stadium".into(), capacity: 30_000, nation: String::new() });
+    }
+    out
+}
+
+/// Seats at a nation's national stadium.
+fn national_capacity(world: &World, code: &str) -> u32 {
+    world.nations.iter().find(|n| n.code == code).map(|n| n.record.profile.national_stadium_capacity).filter(|c| *c > 0).unwrap_or(30_000)
+}
+
+/// Seats at a venue as the fixtures name it, when it is a known ground.
+pub fn venue_capacity(world: &World, venue: &str) -> Option<u32> {
+    if venue.is_empty() {
+        return None;
+    }
+    let club = || world.stadiums.iter().find(|s| venue.strip_prefix(s.name.as_str()).and_then(|r| r.strip_prefix(", ")) == Some(s.town.as_str())).map(|s| s.capacity);
+    let national = || world.nations.iter().find(|n| home_venue(world, &n.code) == venue).map(|n| national_capacity(world, &n.code));
+    national().or_else(club).or_else(|| GROUNDS_2028.iter().find(|g| g.0 == venue).map(|g| g.1))
+}
+
+/// Grounds for a list of matches in date order: a host plays in its own
+/// country, no ground is used two days running while another is free, and
+/// the least used go first.
+fn share_grounds(grounds: &[Ground], hosts: &[String], matches: &[(Date, String, String)]) -> Vec<String> {
+    let mut used: Vec<Vec<Date>> = vec![Vec::new(); grounds.len()];
+    let mut order: Vec<usize> = (0..matches.len()).collect();
+    // Hosts choose first on each day.
+    let host = |m: &(Date, String, String)| hosts.iter().find(|h| **h == m.1 || **h == m.2);
+    order.sort_by_key(|&i| (matches[i].0, host(&matches[i]).is_none(), i));
+    let mut out = vec![String::new(); matches.len()];
+    for i in order {
+        let m = &matches[i];
+        let home = host(m).filter(|h| grounds.iter().any(|g| &g.nation == *h));
+        let pick = (0..grounds.len())
+            .filter(|&g| home.is_none_or(|h| &grounds[g].nation == h))
+            .min_by_key(|&g| (used[g].iter().any(|d| d.days_until(m.0).abs() < 2), used[g].len(), g))
+            .unwrap_or(0);
+        used[pick].push(m.0);
+        out[i] = grounds[pick].name.clone();
     }
     out
 }
@@ -380,17 +458,28 @@ pub fn hosts_for(world: &World, career: &mut Career, t: i32) -> Vec<String> {
     hosts
 }
 
-/// Hosts who skip qualifying. When four nations share the Euro Crown, the
-/// two best ranked go straight in and the others try to qualify.
+/// Places held back for hosts who fail to qualify, when more than two
+/// nations share the Euro Crown.
+const HELD_PLACES: usize = 2;
+
+/// Whether the hosts of a tournament all play in its qualifying: when more
+/// than two nations share the Euro Crown.
+fn hosts_qualify(comp: &str, hosts: usize) -> bool {
+    comp == "euro_crown" && hosts > 2
+}
+
+/// Hosts who skip qualifying. When more than two nations share the Euro
+/// Crown they all play in it, with two places held back for the best that
+/// fail; only a career whose groups were drawn without some of them (an
+/// older save) still sends those straight in.
 pub fn auto_hosts(intl: &Intl, t: i32) -> Vec<String> {
     let comp = super::tournament_of(t).unwrap_or("globe_cup");
     let Some(e) = intl.edition(&format!("{comp}-{t}")) else { return Vec::new() };
-    let mut h = e.hosts.clone();
-    if comp == "euro_crown" && h.len() > 2 {
-        h.sort_by(|a, b| intl.points(b).total_cmp(&intl.points(a)));
-        h.truncate(2);
+    if hosts_qualify(comp, e.hosts.len()) {
+        let Some(groups) = intl.edition(&format!("euro_crown_q-{t}")).and_then(|q| q.stage("groups")) else { return Vec::new() };
+        return e.hosts.iter().filter(|h| !groups.groups.iter().any(|g| g.teams.contains(h))).cloned().collect();
     }
-    h
+    e.hosts.clone()
 }
 
 // ------------------------------------------------------------ Euro Nations Series
@@ -573,14 +662,14 @@ fn ens_finals(world: &World, career: &mut Career, key: &str) {
     let mut host = w.clone();
     host.sort_by(|a, b| career.intl.points(b).total_cmp(&career.intl.points(a)));
     let host = host[0].clone();
-    let venues = host_venues(world, std::slice::from_ref(&host));
+    let grounds = host_grounds(world, key, std::slice::from_ref(&host));
     let jun = window(ed.year + 1, 6);
     let ties = vec![
         Tie { label: "Semi-final 1".into(), a: w[0].clone(), b: w[2].clone(), legs: 1, winner: None, stakes: None },
         Tie { label: "Semi-final 2".into(), a: w[1].clone(), b: w[3].clone(), legs: 1, winner: None, stakes: None },
     ];
     for (ti, t) in ties.iter().enumerate() {
-        let v = venues[ti % venues.len()].clone();
+        let v = grounds[ti % grounds.len()].name.clone();
         add_fixture(&mut career.intl, key, "sf", t.label.clone(), None, Some(ti as u16), jun[0].add_days(ti as i64 - 1), &t.a, &t.b, true, v, true, 0, 25);
     }
     let ed = career.intl.editions.iter_mut().find(|x| x.key == key).unwrap();
@@ -596,6 +685,9 @@ fn create_qualifying(world: &World, career: &mut Career, t: i32) {
     let comp = comp_of(&key).to_string();
     let auto = auto_hosts(&career.intl, t);
     let teams: Vec<String> = european(&career.intl).into_iter().filter(|c| !auto.contains(c)).collect();
+    // Hosts who play in qualifying are kept in different groups.
+    let hosts = career.intl.edition(&format!("{kind}-{t}")).map(|e| e.hosts.clone()).unwrap_or_default();
+    let apart = |g: &[String], team: &str| !(hosts.iter().any(|h| h == team) && g.iter().any(|x| hosts.contains(x)));
     let n = teams.len();
     let fives = n.saturating_sub(48).min(12);
     let fours = 12 - fives;
@@ -628,11 +720,13 @@ fn create_qualifying(world: &World, career: &mut Career, t: i32) {
     rank(&mut in5, &career.intl);
     let busy5 = in5.iter().filter(|c| po.contains(c)).cloned().collect::<Vec<_>>();
     let g5 = if fives > 0 {
-        draw_uneven(&mut rng, &in5, &sizes(in5.len(), fives), &|g, t| !(busy5.iter().any(|b| b == t) && g.iter().any(|x| busy5.contains(x))))
+        draw_uneven(&mut rng, &in5, &sizes(in5.len(), fives), &|g, t| {
+            apart(g, t) && !(busy5.iter().any(|b| b == t) && g.iter().any(|x| busy5.contains(x)))
+        })
     } else {
         Vec::new()
     };
-    let g4 = if fours > 0 { draw_uneven(&mut rng, &in4, &sizes(in4.len(), fours), &|_, _| true) } else { Vec::new() };
+    let g4 = if fours > 0 { draw_uneven(&mut rng, &in4, &sizes(in4.len(), fours), &apart) } else { Vec::new() };
     let mut groups: Vec<Group> = Vec::new();
     for g in g5.into_iter().chain(g4) {
         groups.push(Group { name: format!("Group {}", letter(groups.len())), teams: g });
@@ -759,15 +853,25 @@ fn create_playoffs(world: &World, career: &mut Career, t: i32) {
         let winners: Vec<String> = places.iter().filter(|x| x.0 == 0).map(|x| x.1.code.clone()).collect();
         let runners: Vec<String> = places.iter().filter(|x| x.0 == 1).map(|x| x.1.code.clone()).collect();
         let eu_hosts = auto.iter().filter(|h| confed_of(h) == "Europe").count();
+        let mut two_legs = false;
         let (qualified, pool): (Vec<String>, Vec<String>) = if euro {
             let slots = 24usize.saturating_sub(auto.len());
             let direct_ru = slots.saturating_sub(groups).min(8);
             let mut q = winners.clone();
             q.extend(runners.iter().take(direct_ru).cloned());
+            // The places held back go to the best hosts that failed.
+            if hosts_qualify(kind, hosts.len()) {
+                let failed: Vec<String> = places.iter().map(|x| &x.1.code).filter(|c| hosts.contains(c) && !q.contains(c)).cloned().collect();
+                q.extend(failed.into_iter().take(HELD_PLACES.saturating_sub(auto.len())));
+            }
+            // The places left: one per path of four teams, or, when there
+            // are too many for that, one per tie between two teams.
             let paths = slots.saturating_sub(q.len());
-            let mut pool: Vec<String> = runners.iter().skip(direct_ru).take(paths * 4).cloned().collect();
+            two_legs = paths > 3;
+            let size = if two_legs { paths * 2 } else { paths * 4 };
+            let mut pool: Vec<String> = runners.iter().skip(direct_ru).filter(|c| !q.contains(c)).take(size).cloned().collect();
             for c in ens_ranking(&career.intl, t) {
-                if pool.len() >= paths * 4 {
+                if pool.len() >= size {
                     break;
                 }
                 if !q.contains(&c) && !pool.contains(&c) && !auto.contains(&c) {
@@ -797,11 +901,29 @@ fn create_playoffs(world: &World, career: &mut Career, t: i32) {
             }
             (winners.clone(), pool)
         };
-        let paths = pool.len() / 4;
+        let paths = if two_legs { 0 } else { pool.len() / 4 };
         let ed = career.intl.editions.iter_mut().find(|x| x.key == qkey).unwrap();
         ed.qualified = qualified;
         ed.playoff = pool.clone();
         let mar = window(t, 3);
+        if two_legs {
+            // Home and away, best against worst, the better team at home
+            // second; the winners are through.
+            let mut ties = Vec::new();
+            for i in 0..pool.len() / 2 {
+                let (a, b) = (pool[i].clone(), pool[pool.len() - 1 - i].clone());
+                ties.push(Tie { label: format!("Play-off {}", i + 1), a, b, legs: 2, winner: None, stakes: None });
+            }
+            for (ti, tie) in ties.iter().enumerate() {
+                let tie_no = Some(ti as u16);
+                let (first, second) = (home_venue(world, &tie.b), home_venue(world, &tie.a));
+                let intl = &mut career.intl;
+                add_fixture(intl, &qkey, "po-final", format!("{}, 1st leg", tie.label), None, tie_no, mar[0], &tie.b, &tie.a, false, first, false, 1, 30);
+                add_fixture(intl, &qkey, "po-final", format!("{}, 2nd leg", tie.label), None, tie_no, mar[1], &tie.a, &tie.b, false, second, true, 2, 30);
+            }
+            let ed = career.intl.editions.iter_mut().find(|x| x.key == qkey).unwrap();
+            ed.stages.push(Stage { key: "po-final".into(), name: "Play-off ties".into(), ties, ..Default::default() });
+        }
         let mut ties = Vec::new();
         for p in 0..paths {
             let s = [&pool[p], &pool[2 * paths - 1 - p], &pool[2 * paths + p], &pool[4 * paths - 1 - p]];
@@ -844,7 +966,7 @@ fn create_playoffs(world: &World, career: &mut Career, t: i32) {
         ic.sort_by(|a, b| career.intl.points(b).total_cmp(&career.intl.points(a)));
         let key = format!("globe_po-{t}");
         let name = format!("{} play-off tournament {t}", display_name(world, "globe_cup"));
-        let venues = host_venues(world, &hosts);
+        let grounds = host_grounds(world, &key, &hosts);
         let mar = window(t, 3);
         let ties = vec![
             Tie { label: "Semi-final 1".into(), a: ic[3].clone(), b: ic[4].clone(), legs: 1, winner: None, stakes: None },
@@ -871,7 +993,7 @@ fn create_playoffs(world: &World, career: &mut Career, t: i32) {
                 &tie.a,
                 &tie.b,
                 true,
-                venues[ti % venues.len()].clone(),
+                grounds[ti % grounds.len()].name.clone(),
                 true,
                 0,
                 30,
@@ -890,6 +1012,9 @@ pub fn finalists(intl: &Intl, t: i32) -> Vec<String> {
     let Some(kind) = super::tournament_of(t) else { return Vec::new() };
     let euro = kind == "euro_crown";
     let mut out: Vec<String> = auto_hosts(intl, t);
+    if euro && intl.edition(&format!("euro_crown_q-{t}")).is_none() {
+        out = intl.edition(&format!("{kind}-{t}")).map(|e| e.hosts.clone()).unwrap_or_default();
+    }
     let keys: Vec<String> = if euro {
         vec![format!("euro_crown_q-{t}")]
     } else {
@@ -1042,35 +1167,23 @@ fn create_tournament(world: &World, career: &mut Career, t: i32) {
     }
     let groups: Vec<Group> = groups.into_iter().enumerate().map(|(i, g)| Group { name: format!("Group {}", letter(i)), teams: g }).collect();
     let open_day = opening_day(t, euro);
-    let venues = host_venues(world, &career.intl.edition(&key).map(|e| e.hosts.clone()).unwrap_or_default());
-    let mut vi = 0usize;
+    let all_hosts = career.intl.edition(&key).map(|e| e.hosts.clone()).unwrap_or_default();
+    let grounds = host_grounds(world, &key, &all_hosts);
     let per_day = if euro { 2 } else { 3 };
+    let mut matches: Vec<(usize, usize, Date, String, String)> = Vec::new();
     for (gi, g) in groups.iter().enumerate() {
         let rounds = round_robin(&g.teams, false);
         for (ri, round) in rounds.iter().enumerate() {
             let day = (gi / per_day) as i64 + ri as i64 * if euro { 4 } else { 5 };
             for (h, a) in round {
-                let v = venues[vi % venues.len()].clone();
-                vi += 1;
-                let neutral = !hosts.contains(h);
-                add_fixture(
-                    &mut career.intl,
-                    &key,
-                    "groups",
-                    format!("{}, Matchday {}", g.name, ri + 1),
-                    Some(gi as u8),
-                    None,
-                    open_day.add_days(day),
-                    h,
-                    a,
-                    neutral,
-                    v,
-                    false,
-                    0,
-                    50,
-                );
+                matches.push((gi, ri, open_day.add_days(day), h.clone(), a.clone()));
             }
         }
+    }
+    let share: Vec<(Date, String, String)> = matches.iter().map(|m| (m.2, m.3.clone(), m.4.clone())).collect();
+    for ((gi, ri, date, h, a), v) in matches.iter().zip(share_grounds(&grounds, &all_hosts, &share)) {
+        let label = format!("{}, Matchday {}", groups[*gi].name, ri + 1);
+        add_fixture(&mut career.intl, &key, "groups", label, Some(*gi as u8), None, *date, h, a, !hosts.contains(h), v, false, 0, 50);
     }
     let ed = career.intl.editions.iter_mut().find(|x| x.key == key).unwrap();
     ed.stages.push(Stage { key: "groups".into(), name: "Group stage".into(), groups, ..Default::default() });
@@ -1177,10 +1290,22 @@ fn next_round(prev: &Stage, label: &str) -> Vec<Tie> {
 
 fn add_round(world: &World, career: &mut Career, key: &str, stage: &str, name: &str, ties: Vec<Tie>, days: Vec<Date>, weight: u8) {
     let hosts = career.intl.edition(key).map(|e| e.hosts.clone()).unwrap_or_default();
-    let venues = host_venues(world, &hosts);
-    let base = career.intl.fixtures.iter().filter(|f| f.edition == key).count();
+    let grounds = host_grounds(world, key, &hosts);
+    let day = |ti: usize| days.get(ti).or(days.last()).copied().unwrap_or(career.date.add_days(1));
+    // The final is at the biggest ground, or the one named for it; so are
+    // the semi-finals of a tournament whose real grounds are named. Other
+    // late rounds take the next grounds in order, early ones share them all.
+    let named = key == "euro_crown-2028" && grounds.len() == GROUNDS_2028.len() && grounds[0].name == GROUNDS_2028[0].0;
+    let venues: Vec<String> = match stage {
+        "final" if ties.len() == 1 => vec![grounds[0].name.clone()],
+        "sf" if named => vec![grounds[0].name.clone(); ties.len()],
+        "qf" if named => (0..ties.len()).map(|i| grounds[i % grounds.len()].name.clone()).collect(),
+        "sf" | "qf" | "third" => (0..ties.len()).map(|i| grounds[(i + 1) % grounds.len()].name.clone()).collect(),
+        _ => share_grounds(&grounds, &hosts, &ties.iter().enumerate().map(|(i, t)| (day(i), t.a.clone(), t.b.clone())).collect::<Vec<_>>()),
+    };
     for (ti, t) in ties.iter().enumerate() {
         let date = days.get(ti).or(days.last()).copied().unwrap_or(career.date.add_days(1));
+        let venue = venues[ti].clone();
         let neutral = !hosts.contains(&t.a);
         add_fixture(
             &mut career.intl,
@@ -1193,7 +1318,7 @@ fn add_round(world: &World, career: &mut Career, key: &str, stage: &str, name: &
             &t.a,
             &t.b,
             neutral,
-            venues[(base + ti) % venues.len()].clone(),
+            venue,
             true,
             0,
             weight,

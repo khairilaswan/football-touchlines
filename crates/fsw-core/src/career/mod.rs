@@ -2993,7 +2993,7 @@ fn run_draws(world: &World, career: &mut Career, pack: &Pack) {
                 break;
             }
             let cup = &career.season.cups[ci];
-            if today.days_until(cup.rounds[ri].date) > 35 {
+            if cup.winner.is_some() || today.days_until(cup.rounds[ri].date) > 35 {
                 break;
             }
             draw_cup_round(world, career, ci, ri, pack);
@@ -3128,7 +3128,10 @@ fn settle_cup_round(career: &mut Career, ci: usize) -> bool {
             cup.alive.push(w);
         }
     }
-    if last + 1 == cup.rounds.len() && cup.winner.is_none() {
+    // One club left with nobody still to come in: that tie was the final,
+    // also when the cup had more rounds pencilled in than it needed.
+    let over = last + 1 == cup.rounds.len() || (cup.alive.len() == 1 && cup.rounds[last + 1..].iter().all(|r| r.entrants.is_empty()));
+    if over && cup.winner.is_none() {
         if let Some(f) = fixtures.first() {
             let w = if f.result.as_ref().unwrap().winner() == Some(1) { f.away } else { f.home };
             cup.winner = Some(w);
@@ -3165,7 +3168,9 @@ fn draw_cup_round(world: &World, career: &mut Career, ci: usize, ri: usize, pack
             let ties = field.len() - p;
             // Weakest clubs (lowest tier, lowest reputation) play; others wait.
             let mut sorted = field.clone();
-            sorted.sort_by_key(|&id| world.club(id).map(|c| (c.tier, 100 - c.reputation)).unwrap_or((9, 0)));
+            // Clubs in Europe wait before anyone else.
+            let abroad: std::collections::BTreeSet<Id> = career.season.euro.iter().flat_map(|e| e.entrants.iter().copied()).collect();
+            sorted.sort_by_key(|&id| world.club(id).map(|c| (!abroad.contains(&id), c.tier, 100 - c.reputation)).unwrap_or((true, 9, 0)));
             byes = sorted[..field.len() - 2 * ties].to_vec();
             playing = sorted[field.len() - 2 * ties..].to_vec();
         }

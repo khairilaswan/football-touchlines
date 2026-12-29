@@ -57,6 +57,37 @@ fn full_cycle() {
     }
     let euro = c.intl.edition("euro_crown-2028").expect("Euro Crown 2028");
     assert!(euro.done && euro.winner.is_some());
+    // The four hosts play in qualifying, in different groups, and at most
+    // two of those that fail are let in all the same.
+    let quali = c.intl.edition("euro_crown_q-2028").expect("Euro Crown qualifying");
+    let qg = &quali.stage("groups").unwrap().groups;
+    assert_eq!(euro.hosts.len(), 4);
+    for h in &euro.hosts {
+        assert_eq!(qg.iter().filter(|g| g.teams.contains(h)).count(), 1, "{h} plays in qualifying");
+    }
+    assert!(qg.iter().all(|g| g.teams.iter().filter(|t| euro.hosts.contains(t)).count() <= 1), "hosts in different groups");
+    assert_eq!(quali.qualified.len(), 24);
+    let on_merit = |t: &String| {
+        let place = qg.iter().enumerate().find_map(|(gi, g)| {
+            let rows = intl::table(&c.intl, "euro_crown_q-2028", "groups", gi as u8, &g.teams);
+            rows.iter().position(|r| &r.code == t)
+        });
+        place.is_some_and(|p| p < 2) || quali.stage("po-final").is_some_and(|s| s.ties.iter().any(|x| x.winner.as_ref() == Some(t)))
+    };
+    let let_in = quali.qualified.iter().filter(|t| !on_merit(t)).collect::<Vec<_>>();
+    eprintln!("let in as hosts: {let_in:?}; play-offs {:?}", quali.stages.iter().map(|s| (s.name.as_str(), s.ties.len())).collect::<Vec<_>>());
+    assert!(let_in.len() <= 2 && let_in.iter().all(|t| euro.hosts.contains(t)), "{let_in:?}");
+    // Grounds: no crowd bigger than its ground, no small grounds, the final
+    // at the biggest.
+    let ec: Vec<&intl::IntlFixture> = c.intl.fixtures.iter().filter(|f| f.edition == "euro_crown-2028").collect();
+    assert_eq!(ec.len(), 51);
+    let seats = |v: &str| intl::comps::venue_capacity(&world, v).unwrap_or_else(|| panic!("{v} is not a known ground"));
+    for f in &ec {
+        assert!(f.result.as_ref().unwrap().attendance <= seats(&f.venue), "{} at {}", f.label, f.venue);
+        assert!(ec.iter().filter(|g| g.venue == f.venue && g.date == f.date).count() == 1, "two matches at {} on {}", f.venue, f.date);
+    }
+    let last = ec.iter().find(|f| f.stage == "final").unwrap();
+    assert!(ec.iter().all(|f| seats(&f.venue) <= seats(&last.venue)), "the final at {}", last.venue);
     let groups = euro.stage("groups").unwrap();
     assert_eq!(groups.groups.iter().map(|g| g.teams.len()).sum::<usize>(), 24);
     let globe = c.intl.edition("globe_cup-2030").expect("Globe Cup 2030");
