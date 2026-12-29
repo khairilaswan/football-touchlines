@@ -1543,6 +1543,14 @@ fn contract_end(today: Date, years: u8) -> Date {
     Date::new(base + i32::from(years.max(1)) - 1, 6, 30)
 }
 
+/// When a renewal signed on `today` runs out. Years count the season under way,
+/// as in [`contract_end`], but the player is already signed for that one, so a
+/// renewal always covers at least the season after it. Without this a one-year
+/// renewal ended on the same day as the contract it replaced.
+fn renewal_end(today: Date, years: u8) -> Date {
+    contract_end(today, years.max(2))
+}
+
 /// Carries out an agreed deal: money, registration and news.
 fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
     let Some(d) = career.market.deals.iter().find(|d| d.id == deal_id).cloned() else { return };
@@ -2689,7 +2697,7 @@ pub(crate) fn write_renewal(world: &mut World, career: &mut Career, club: Id, pl
     clauses.live_release_until = None;
     pl.contract = Some(Contract {
         wage_weekly: terms.wage_weekly,
-        expires: contract_end(today, terms.years),
+        expires: renewal_end(today, terms.years),
         squad_number: number,
         release_clause: terms.release_clause,
         terms: ContractTerms {
