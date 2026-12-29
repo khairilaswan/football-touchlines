@@ -20,6 +20,8 @@ use super::awards::{avg, line_of, AwardLine, Nominee, Pick, StatTable, KEEP_SEAS
 use crate::career::elo;
 use crate::career::continents;
 use crate::career::euro::{self, Stage as EuroStage};
+use crate::career::intl::comps::comp_of;
+use crate::career::intl::crowns;
 use crate::career::intl::setup::STAND_IN_BASE;
 use crate::career::kickfeed::{self, Author, Draft, PostKind, Tone};
 use crate::career::news;
@@ -400,10 +402,11 @@ fn tournament_awards_from_table(
     (awards, team)
 }
 
-/// Called when an international finals tournament (`globe_cup`, `euro_crown`, `ens`) finishes.
+/// Called when an international finals tournament (the Globe Cup, a
+/// continental crown or the Euro Nations Series) finishes.
 pub fn on_intl_tournament_finished(world: &World, career: &mut Career, edition_key: &str) {
     let Some(ed) = career.intl.edition(edition_key).cloned() else { return };
-    if !matches!(ed.comp.as_str(), "globe_cup" | "euro_crown" | "ens") || edition_key.starts_with("globe_po") {
+    if ed.comp != "ens" && !crowns::is_finals(edition_key) {
         return;
     }
     if career.extra.awards.global.tournaments.iter().any(|t| t.key == edition_key) {
@@ -687,6 +690,27 @@ struct Candidate {
     summary: String,
 }
 
+/// How much a continental championship outside Europe counts towards the
+/// individual awards, against the Euro Crown's 1.
+fn crown_weight(comp: &str) -> Option<f32> {
+    match comp {
+        "americas_crown" => Some(0.9),
+        "africa_crown" => Some(0.7),
+        "asia_crown" => Some(0.55),
+        "north_crown" => Some(0.45),
+        "oceania_crown" => Some(0.15),
+        _ => None,
+    }
+}
+
+/// The season (by the year it starts in) whose awards an international
+/// tournament counts for: the one its last match falls in, a summer's
+/// tournaments belonging to the season just played.
+fn award_season(career: &Career, ed: &crate::career::intl::Edition) -> i32 {
+    let last = career.intl.fixtures.iter().filter(|f| f.edition == ed.key).map(|f| f.date).max();
+    last.map_or(ed.year - 1, |d| if d.month >= 9 { d.year } else { d.year - 1 })
+}
+
 /// Aggregates senior international performance in `[from, to]` for each real player.
 fn intl_window_stats(world: &World, career: &Career, from: Date, to: Date) -> BTreeMap<Id, (StatLine, f32, Vec<String>)> {
     let mut out: BTreeMap<Id, (StatLine, f32, Vec<String>)> = BTreeMap::new();
@@ -699,6 +723,8 @@ fn intl_window_stats(world: &World, career: &Career, from: Date, to: Date) -> BT
             if f.knockout { 2.2 } else { 1.5 }
         } else if f.edition.starts_with("euro_crown-") {
             if f.knockout { 1.8 } else { 1.25 }
+        } else if let Some(w) = crown_weight(comp_of(&f.edition)) {
+            if f.knockout { 1.8 * w } else { 1.25 * w }
         } else if f.edition.starts_with("ens-") {
             if f.knockout { 0.85 } else { 0.45 }
         } else if f.weight >= 25 {
@@ -742,12 +768,15 @@ fn intl_window_stats(world: &World, career: &Career, from: Date, to: Date) -> BT
         }
     }
     // Add international tournament silverware & Golden Ball bonuses.
-    for ed in career.intl.editions.iter().filter(|e| e.done && e.year >= from.year && e.year <= to.year && !e.key.starts_with("globe_po")) {
+    for ed in career.intl.editions.iter().filter(|e| e.done && !e.key.starts_with("globe_po") && award_season(career, e) == from.year) {
         let (win_b, ru_b, label) = match ed.comp.as_str() {
             "globe_cup" => (28.0f32, 14.0f32, format!("{} winner", ed.name)),
             "euro_crown" => (22.0, 11.0, format!("{} winner", ed.name)),
             "ens" => (6.0, 2.5, format!("{} winner", ed.name)),
-            _ => continue,
+            c => match crown_weight(c) {
+                Some(w) => (22.0 * w, 11.0 * w, format!("{} winner", ed.name)),
+                None => continue,
+            },
         };
         // Identify players who actually played for the winning / runner-up nation in this edition.
         let mut played_ed: BTreeSet<(Id, String)> = BTreeSet::new();
@@ -1178,11 +1207,10 @@ fn build_manager_and_club_awards(world: &World, career: &Career, season_year: i3
         };
         coach_cands.push((staff_id, Some(*cid), name, club_name(world, *cid), world.club_nation(*cid).to_string(), detail, *sc));
     }
-    // Summer international tournament champions (Globe Cup / Euro Crown) coaches compete directly!
-    let ceremony_year = season_year + 1;
-    for ed in career.intl.editions.iter().filter(|e| e.done && e.year == ceremony_year && matches!(e.comp.as_str(), "globe_cup" | "euro_crown")) {
+    // Head coaches who won an international tournament compete directly!
+    for ed in career.intl.editions.iter().filter(|e| e.done && crowns::is_finals(&e.key) && award_season(career, e) == season_year) {
         let Some(winner) = ed.winner.as_deref() else { continue };
-        let bonus = if ed.comp == "globe_cup" { 52.0 } else { 44.0 };
+        let bonus = if ed.comp == "globe_cup" { 52.0 } else { 44.0 * crown_weight(&ed.comp).unwrap_or(1.0) };
         let nat_name = crate::career::intl::play::nation_name(world, winner);
         let (staff_id, name) = if career.intl.user_nation.as_deref() == Some(winner) {
             (None, career.profile.name().unwrap_or_else(|| "You".into()))

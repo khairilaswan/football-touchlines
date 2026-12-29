@@ -2698,7 +2698,8 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
                 nation_name,
                 kind: "continental".into(),
                 tier: None,
-                level: c.level,
+                // The European marks only on the European cups.
+                level: if super::continents::european(c) { c.level } else { 0 },
                 holder,
                 user_in,
                 matches_played: played,
@@ -2812,7 +2813,8 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
             .user_nation
             .as_deref()
             .is_some_and(|un| career.intl.fixtures.iter().any(|f| f.edition == ed.key && (f.home == un || f.away == un)));
-        let is_world = ed.comp.contains("globe") || ed.name.to_lowercase().contains("globe");
+        let region = super::intl::crowns::region_label(&ed.comp);
+        let is_world = region.0 == "INT";
         let entry = CompetitionHubEntry {
             competition_id: None,
             intl_key: Some(ed.key.clone()),
@@ -2822,8 +2824,8 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
             } else {
                 format!("Major international tournament · {}", ed.year)
             },
-            nation: if is_world { "INT".into() } else { "EUR".into() },
-            nation_name: if is_world { "World".into() } else { "Europe".into() },
+            nation: region.0.into(),
+            nation_name: region.1.into(),
             kind: "international".into(),
             tier: if ed.comp.contains("_q") { Some(2) } else { Some(1) },
             level: 0,

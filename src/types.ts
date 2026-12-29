@@ -390,7 +390,7 @@ export interface CupView {
   continental: boolean;
   groups: { name: string; rows: TableRowView[] }[];
   final_venue: string | null;
-  /** European competitions: 1 Supereuro, 2 Premieuro, 3 Segundoeuro; 0 otherwise. */
+  /** European competitions: 1 Supereuro, 2 Premieuro, 3 Segundoeuro; 0 otherwise, the other continents' cups included. */
   level: number;
   /** League phase table: zone "champions" 1st-8th, "playoff" 9th-24th, "relegation" out. */
   league: TableRowView[];

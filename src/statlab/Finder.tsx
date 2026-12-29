@@ -194,7 +194,7 @@ export default function Finder({
                 ["competitive", "All competitive matches"],
                 ["league", "League"],
                 ["cup", "Domestic cups"],
-                ["continental", "European"],
+                ["continental", "Continental"],
                 ["playoff", "Play-offs"],
                 ["friendly", "Friendlies"],
                 ["all", "Everything incl. friendlies"],

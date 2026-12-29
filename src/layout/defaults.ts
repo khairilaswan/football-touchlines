@@ -175,7 +175,7 @@ export function createDefaultMenus(): MenuGroupConfig[] {
           [
             { target: "competitions", label: "All Competitions" },
             { target: "tables", label: "League Tables" },
-            { target: "cups", label: "Cups & Europe" },
+            { target: "cups", label: "Cups & Continental" },
             { target: "comp_analysis", label: "Analysis" },
             { target: "page:referees", label: "Referees" },
           ],

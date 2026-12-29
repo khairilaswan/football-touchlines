@@ -16,7 +16,7 @@ use crate::rng::{hash_str, Rng};
 pub const INTL: &str = "INT";
 
 /// Every international competition: key, name, short name, format.
-pub const COMPETITIONS: [(&str, &str, &str, &str); 11] = [
+pub const COMPETITIONS: [(&str, &str, &str, &str); 18] = [
     ("intl_friendly", "International friendly", "Friendly", "Friendlies arranged in the international windows."),
     (
         "ens",
@@ -47,10 +47,10 @@ pub const COMPETITIONS: [(&str, &str, &str, &str); 11] = [
         "globe_q_nam",
         "Globe Cup qualifying: North and Central America",
         "GCQ North America",
-        "Three groups of four, home and away. The best placed teams qualify (hosts take places first); the next two go to the play-off tournament.",
+        "Two-legged ties in March for all but the best nations, then three groups of four in the autumn, home and away. The best placed teams qualify (hosts take places first); the next two go to the play-off tournament.",
     ),
-    ("globe_q_afr", "Globe Cup qualifying: Africa", "GCQ Africa", "Four groups of five, home and away. Winners, runners-up and the best third qualify; the next best third goes to the play-off tournament."),
-    ("globe_q_asi", "Globe Cup qualifying: Asia", "GCQ Asia", "Three groups, home and away. The top two and the two best thirds qualify; the next third goes to the play-off tournament."),
+    ("globe_q_afr", "Globe Cup qualifying: Africa", "GCQ Africa", "Nine groups of five or six, home and away (one fewer for each African host). Group winners qualify; the best runner-up goes to the play-off tournament."),
+    ("globe_q_asi", "Globe Cup qualifying: Asia", "GCQ Asia", "Groups of six, home and away. Group winners and the best runners-up take the eight places; the next runner-up goes to the play-off tournament."),
     ("globe_q_oce", "Globe Cup qualifying: Oceania", "GCQ Oceania", "One group, home and away. The winner qualifies; the runner-up goes to the play-off tournament."),
     (
         "globe_cup",
@@ -58,6 +58,43 @@ pub const COMPETITIONS: [(&str, &str, &str, &str); 11] = [
         "GC",
         "The world championship every four years: 48 teams, twelve groups of four, the top two and the eight best third-placed teams into the round of 32, then knockouts to the final. The six-team play-off tournament in March decides the last two places.",
     ),
+    (
+        "asia_crown",
+        "Asia Crown",
+        "ASC",
+        "The Asian championship every four years, in December and January: 24 teams, six groups of four, the top two and the four best third-placed teams into the round of 16, then knockouts to the final. After 2027 the last Globe Cup qualifying decides who plays.",
+    ),
+    (
+        "africa_crown_q",
+        "Africa Crown qualifying",
+        "AFQ",
+        "Twelve groups of four, home and away, in September, November and March. The first two of every group qualify (a host counts as one of its group's two), and the four best third-placed teams when the finals have 28 places.",
+    ),
+    (
+        "africa_crown",
+        "Africa Crown",
+        "AFC",
+        "The African championship in June and July of 2027 and 2028, then every two years from 2031. In 2027, 24 teams in six groups of four; after that 28 in seven. Sixteen go on to the knockouts: the top two of each group and the best third-placed teams.",
+    ),
+    (
+        "americas_crown",
+        "Americas Crown",
+        "AMC",
+        "The South American championship every four years: the ten South American nations and six from the last North America Crown, in four groups of four. The top two reach the quarter-finals.",
+    ),
+    (
+        "north_crown_q",
+        "North America Crown qualifying",
+        "NCQ",
+        "Two-legged ties for the last places at the finals, in March, or in the November before when Globe Cup qualifying takes the March.",
+    ),
+    (
+        "north_crown",
+        "North America Crown",
+        "NAC",
+        "The North and Central American championship every odd year: 16 teams in two groups of eight. Everybody plays four matches, one against a team from each of the four ranking bands; the top four of each group reach the quarter-finals.",
+    ),
+    ("oceania_crown", "Oceania Crown", "OCC", "The Oceanian championship every four years: six teams in two groups of three, then semi-finals and a final."),
 ];
 
 /// The world competition id for a key, if the world has it.
@@ -133,11 +170,28 @@ pub fn setup_world(world: &mut World, pack: &Pack, seed: u64, today: Date, keep:
     }
     add_nations(world);
     add_competitions(world);
-    add_coaches(world, pack, seed, today);
+    let all: Vec<String> = data::data().nations.iter().map(|n| n.code.clone()).collect();
+    add_coaches(world, pack, seed, today, &all);
     add_pools(world, pack, seed, today, keep);
     crate::database::fill_world(world);
     crate::attrs::fill_world(world);
     true
+}
+
+/// Brings a world from before the other continents' championships up to
+/// date: the nations and competitions it lacks, and head coaches for the
+/// nations `new` to it.
+pub fn top_up(world: &mut World, pack: &Pack, seed: u64, today: Date, new: &[String]) {
+    add_nations(world);
+    add_competitions(world);
+    add_coaches(world, pack, seed, today, new);
+    crate::database::fill_world(world);
+    crate::attrs::fill_world(world);
+}
+
+/// Whether the world has every international competition.
+pub fn is_complete(world: &World) -> bool {
+    COMPETITIONS.iter().all(|c| competition_id(world, c.0) > 0)
 }
 
 fn add_nations(world: &mut World) {
@@ -261,8 +315,8 @@ const LEAGUE_NATION_STRENGTH: [(&str, u8); 28] = [
     ("CYP", 58),
 ];
 
-fn add_coaches(world: &mut World, pack: &Pack, seed: u64, today: Date) {
-    for def in &data::data().nations {
+fn add_coaches(world: &mut World, pack: &Pack, seed: u64, today: Date, codes: &[String]) {
+    for def in data::data().nations.iter().filter(|d| codes.contains(&d.code)) {
         if world.staff.iter().any(|s| s.profile.national_team.as_deref() == Some(def.code.as_str())) {
             continue;
         }
@@ -402,7 +456,7 @@ fn add_pools(world: &mut World, pack: &Pack, seed: u64, today: Date, keep: Id) {
     let mut new_players: Vec<Player> = Vec::new();
     let mut replaced: Vec<usize> = Vec::new();
     for def in &data::data().nations {
-        if def.strength == 0 {
+        if def.strength == 0 || def.light {
             continue;
         }
         let s = f64::from(def.strength);
@@ -475,7 +529,13 @@ pub fn yearly_supply(world: &mut World, career: &mut crate::career::Career, pack
     // could not fill.
     if !career.intl.done.iter().any(|d| d == "supply-start") {
         career.intl.done.push("supply-start".into());
+        career.intl.done.push("supply-light".into());
         supply(world, career, pack);
+    }
+    // The small nations a save from before them has just been given.
+    if !career.intl.done.iter().any(|d| d == "supply-light") {
+        career.intl.done.push("supply-light".into());
+        supply_to(world, career, pack, &|def| def.light);
     }
     if today.month != 7 || today.day != 1 {
         return;
@@ -493,6 +553,10 @@ pub fn yearly_supply(world: &mut World, career: &mut crate::career::Career, pack
 /// grown players it is short of at its level, kept out of the world.
 /// Returns how many young players each nation got.
 pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack) -> BTreeMap<String, usize> {
+    supply_to(world, career, pack, &|_| true)
+}
+
+fn supply_to(world: &mut World, career: &mut crate::career::Career, pack: &Pack, who: &dyn Fn(&NationDef) -> bool) -> BTreeMap<String, usize> {
     let today = career.date;
     let mut out = BTreeMap::new();
     // Each club's level (the average of its sixteen best) and nation.
@@ -531,7 +595,7 @@ pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack
         .nations
         .iter()
         // A nation with its own league here gets players from its academies.
-        .filter(|def| clubs_of.get(&def.code).copied().unwrap_or(0) < 10)
+        .filter(|def| who(def) && clubs_of.get(&def.code).copied().unwrap_or(0) < 10)
         .map(|def| {
             let base = career.intl.teams.get(&def.code).map(|t| t.base).unwrap_or(0);
             (def, if base > 0 { base } else { strength(world, &def.code) })
@@ -556,7 +620,7 @@ pub fn supply(world: &mut World, career: &mut crate::career::Career, pack: &Pack
         let mut rng = Rng::new(career.seed ^ hash_str(&format!("intl-supply-{}-{}", def.code, today)));
         stand_ins(&factory, pack, def, sf, good, &mut rng, career);
         let have = good + coming / 2;
-        if have >= POOL {
+        if have >= POOL || def.light {
             continue;
         }
         let n = (POOL - have).min(SUPPLY_PER_YEAR);

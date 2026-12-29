@@ -77,7 +77,7 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "saved", label: "Saved Replays", category: "matches", icon: "saved", tip: "Saved full matches to rewatch in 2D with stats", kind: "screen" },
   { key: "competitions", label: "Competitions", category: "matches", icon: "competitions", tip: "All Club and National Team competitions with full pages", kind: "screen", large: true },
   { key: "tables", label: "League Tables", category: "matches", icon: "tables", tip: "League tables, top scorers and competition stats", kind: "screen", large: true },
-  { key: "cups", label: "Cups & Europe", category: "matches", icon: "cups", tip: "Domestic cup draws and European league/knockout brackets", kind: "screen", large: true },
+  { key: "cups", label: "Cups & Continental", category: "matches", icon: "cups", tip: "Domestic cup draws and continental league/knockout brackets", kind: "screen", large: true },
   { key: "comp_analysis", label: "Competition Analysis", category: "matches", icon: "comp_analysis", tip: "Opta-style Player, Club and Nation stats across competitions", kind: "screen", large: true },
   { key: "page:referees", label: "Referees", category: "matches", icon: "staff", tip: "Match officials, tendencies and records", kind: "core-page" },
 

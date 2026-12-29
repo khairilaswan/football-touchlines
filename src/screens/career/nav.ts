@@ -245,7 +245,7 @@ const HUBS: HubSpec[] = [
     keys: [
       { key: "competitions", tabLabel: "All Competitions" },
       { key: "tables", tabLabel: "League Tables" },
-      { key: "cups", tabLabel: "Cups & Europe" },
+      { key: "cups", tabLabel: "Cups & Continental" },
       { key: "comp_analysis", tabLabel: "Analysis" },
       { key: "page:referees", tabLabel: "Referees" },
     ],

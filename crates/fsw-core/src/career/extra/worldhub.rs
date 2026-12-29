@@ -736,6 +736,7 @@ const GLOSSARY: [(&str, &str); 35] = [
     ("European Golden Shoe", "Awarded to Europe's leading top-flight league goalscorer, weighted by association rank (2.0× top 5, 1.5× ranks 6–22, 1.0× others)."),
     ("Euro Nations Series", "The European national teams' league every other autumn: four leagues with promotion and relegation, quarter-finals and a Finals Four in June."),
     ("Euro Crown", "The European championship every four years: 24 teams, hosts plus qualifiers and play-off winners."),
+    ("Continental crowns", "The other continents' championships: Asia (every four years, December and January), Africa (2027, 2028, then every two years from 2031), the Americas (every four years, with six guests from the north), North America (every two years) and Oceania."),
     ("Globe Cup", "The world championship every four years, two years after the Euro Crown: 48 teams from every confederation."),
     ("Ability", "How good a player is now, from 1 to 100, worked out from his attributes for his position."),
     ("Potential", "How good he can become. Scouts and coaches estimate it; they are not always right."),
