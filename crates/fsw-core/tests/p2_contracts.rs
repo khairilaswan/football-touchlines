@@ -76,6 +76,39 @@ fn renewal_talks_pay_the_agent_settle_loyalty_and_keep_conditional_releases() {
     assert_eq!(k.terms.loyalty_bonus, ask.loyalty_bonus);
 }
 
+/// A one-year renewal used to end on the same 30 June as the deal it replaced,
+/// so the club paid for nothing and hands-off staff signed the player again
+/// every week.
+#[test]
+fn a_one_year_renewal_adds_a_season_whenever_it_is_signed() {
+    let (_pack, mut world, mut c) = setup(204, 2);
+    let me = c.club_id;
+    money(&mut world, me);
+    let year = c.season.year;
+    let pid = world
+        .squad(me)
+        .filter(|p| p.squad == SquadRole::Senior && p.loan.is_none())
+        .map(|p| p.id)
+        .find(|&id| market::renewal_blocker(&world, &c, id).is_none())
+        .expect("a player who will talk");
+    // (signed on, years, runs until)
+    for (today, years, until) in [
+        (Date::new(year, 11, 1), 1, year + 2),
+        (Date::new(year + 1, 1, 3), 1, year + 2),
+        (Date::new(year + 1, 6, 26), 1, year + 2),
+        (Date::new(year + 1, 1, 3), 2, year + 2),
+        (Date::new(year + 1, 1, 3), 3, year + 3),
+    ] {
+        c.date = today;
+        world.players.iter_mut().find(|x| x.id == pid).unwrap().contract.as_mut().unwrap().expires = Date::new(year + 1, 6, 30);
+        let mut terms = market::renewal_demand(&world, &c, pid).unwrap();
+        terms.years = years;
+        market::sign_renewal(&mut world, &mut c, pid, &terms, Default::default(), 0).unwrap();
+        let ends = world.player(pid).unwrap().contract.as_ref().unwrap().expires;
+        assert_eq!(ends, Date::new(until, 6, 30), "{years} years signed on {today}");
+    }
+}
+
 #[test]
 fn a_walk_out_in_personal_terms_ends_the_move_and_loans_are_confirmed() {
     let (_pack, mut world, mut c) = setup(202, 2);
