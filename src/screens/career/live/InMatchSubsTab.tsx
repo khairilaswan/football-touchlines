@@ -13,17 +13,20 @@ import type {
 import { roleShort } from "../tactics/controls";
 import { toBoard } from "../tactics/ShapeBoard";
 import { spotLabel } from "../../../ui/pitchSpots";
-import { autoAssign, energyColour, EnergyMeter, energyTip, SubWord } from "./TouchlineDialog";
-import { computeSubAllowance, queueSubPair, swapPitchAssignment } from "./matchUiHelpers";
+import { energyColour, EnergyMeter, energyTip, SubWord } from "./TouchlineDialog";
+import {
+  buildLiveBaseline,
+  computeSubAllowance,
+  liveShapeSignature,
+  planOfLivePlayer,
+  queueSubPair,
+  swapPitchAssignment,
+} from "./matchUiHelpers";
 import "../tactics/tactics-v3.css";
 import "../tactics/roles-fm.css";
 import "./in-match-tactics.css";
 
-const planOf = (p: LivePlayer): SlotPlan => ({
-  role: p.role,
-  oop_role: p.oop_role,
-  instructions: p.instructions,
-});
+const planOf = planOfLivePlayer;
 
 const GROUP: Record<Position, string> = {
   GK: "gk",
@@ -137,14 +140,13 @@ export default function InMatchSubsTab({
     [catalogue.layouts, snapshot.formation, side],
   );
 
-  const baseAssignment = useMemo(
-    () =>
-      autoAssign(
-        layout.map((s) => s.position),
-        onPitch.map((p) => ({ id: p.id, position: p.position, natural: natural(p.id) })),
-      ),
-    [layout, onPitch, natural],
+  const liveSig = useMemo(() => liveShapeSignature(onPitch), [onPitch]);
+  const liveBaseline = useMemo(
+    () => buildLiveBaseline(onPitch, layout),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveSig, layout],
   );
+  const baseAssignment = liveBaseline.assignment;
 
   const [assignment, setAssignment] = useState<(Id | null)[]>(baseAssignment);
 
@@ -154,16 +156,7 @@ export default function InMatchSubsTab({
     }
   }, [baseAssignment, shapeDirty]);
 
-  const displaySlots: Slot[] = useMemo(
-    () =>
-      layout.map((s, i) => {
-        const pid = baseAssignment[i];
-        const p = pid != null ? onPitch.find((x) => x.id === pid) : undefined;
-        if (!p) return s;
-        return p.ip_slot.position === s.position ? p.ip_slot : s;
-      }),
-    [layout, baseAssignment, onPitch],
-  );
+  const displaySlots: Slot[] = liveBaseline.isLiveShape ? liveBaseline.ipSlots : layout;
 
   const byPitchId = useMemo(() => new Map(onPitch.map((p) => [p.id, p])), [onPitch]);
   const byBenchId = useMemo(() => new Map(bench.map((p) => [p.id, p])), [bench]);
@@ -276,7 +269,9 @@ export default function InMatchSubsTab({
           formation: snapshot.formation[side],
           assignment,
           plans: stagedPlans,
+          shape: liveBaseline.isLiveShape ? liveBaseline.ipSlots : undefined,
           oop_formation: null,
+          oop_shape: liveBaseline.isLiveShape ? liveBaseline.oopSlots : undefined,
         });
         if (line) notes.push(line);
         setShapeDirty(false);

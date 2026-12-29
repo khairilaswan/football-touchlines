@@ -6647,7 +6647,16 @@ pub struct LivePlayer {
     pub role: crate::tactics::Role,
     /// Role out of possession.
     pub oop_role: crate::tactics::Role,
+    /// Phase-specific in-possession duty, if explicitly set on the slot plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip_duty: Option<crate::tactics::IpDuty>,
+    /// Targeted out-of-possession duty (CBs and Sweeper Keeper), if explicitly set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oop_duty: Option<crate::tactics::OopDuty>,
     pub instructions: crate::tactics::PlayerInstructions,
+    /// Custom or legend role layered on top of `role`, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom: Option<crate::tactics::CustomRole>,
     /// Where the player's slot stands in and out of possession.
     pub ip_slot: Slot,
     pub oop_slot: Slot,
@@ -6991,7 +7000,10 @@ impl LiveMatch {
                 position: a.slot.position,
                 role: a.plan.role,
                 oop_role: a.plan.oop(a.oop_slot.position),
+                ip_duty: a.plan.ip_duty,
+                oop_duty: a.plan.oop_duty,
                 instructions: a.plan.instructions.clone(),
+                custom: a.plan.custom.clone(),
                 ip_slot: a.slot,
                 oop_slot: a.oop_slot,
                 on_pitch: a.on_pitch,

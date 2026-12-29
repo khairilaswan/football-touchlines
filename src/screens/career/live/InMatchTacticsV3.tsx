@@ -25,6 +25,7 @@ import {
 } from "../tactics/structuredInstructions";
 import { spotLabel } from "../../../ui/pitchSpots";
 import { autoAssign, energyColour, EnergyMeter, energyTip } from "./TouchlineDialog";
+import { buildLiveBaseline, liveShapeSignature, planOfLivePlayer } from "./matchUiHelpers";
 import "../tactics/tactics-v3.css";
 import "../tactics/roles-fm.css";
 import "./in-match-tactics.css";
@@ -84,11 +85,7 @@ function bodyLanguage(p: LivePlayer): { text: string; tone: "good" | "warn" | "b
   return { text: "Composed", tone: "neutral" };
 }
 
-const planOf = (p: LivePlayer): SlotPlan => ({
-  role: p.role,
-  oop_role: p.oop_role,
-  instructions: p.instructions,
-});
+const planOf = planOfLivePlayer;
 
 export interface InMatchTacticsV3Props {
   catalogue: Catalogue;
@@ -148,21 +145,21 @@ export default function InMatchTacticsV3({
   const [hoverSlot, setHoverSlot] = useState<number | null>(null);
   const [applying, setApplying] = useState(false);
 
-  const pitchKey = onPitch.map((p) => p.id).join(",");
+  const liveSig = useMemo(() => liveShapeSignature(onPitch), [onPitch]);
+  const liveBaseline = useMemo(
+    () => buildLiveBaseline(onPitch, layoutOf(snapshot.formation[side])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveSig, snapshot.formation[side]],
+  );
 
-  // Sync baseline assignment whenever the on-pitch XI changes (after confirmed sub/red card).
+  // Sync baseline assignment whenever the on-pitch XI, slots, or formation changes.
   useEffect(() => {
-    const baseLayout = layoutOf(snapshot.formation[side]);
-    const assigned = autoAssign(
-      baseLayout.map((s) => s.position),
-      onPitch.map((p) => ({ id: p.id, position: p.position, natural: natural(p.id) })),
-    );
     setFormation(snapshot.formation[side]);
     setOopFormation("__keep");
-    setAssignment(assigned);
+    setAssignment(liveBaseline.assignment);
     setShapeDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pitchKey, snapshot.formation[side]]);
+  }, [liveBaseline]);
 
   // Keep instructions synced when not dirty.
   useEffect(() => {
@@ -170,21 +167,17 @@ export default function InMatchTacticsV3({
   }, [snapshot.instructions, side, instrDirty]);
 
   const layout = useMemo(() => layoutOf(formation), [formation, catalogue.layouts]);
-  const oopLayout = useMemo(
-    () => (oopFormation !== "__keep" ? layoutOf(oopFormation) : layout),
-    [oopFormation, layout, catalogue.layouts],
+  const sameFormation = formation === snapshot.formation[side];
+  const ipDisplaySlots: Slot[] = useMemo(
+    () => (sameFormation && liveBaseline.isLiveShape ? liveBaseline.ipSlots : layout),
+    [sameFormation, liveBaseline, layout],
   );
-  const displaySlots: Slot[] = useMemo(() => {
-    const base = phaseTab === "oop" ? oopLayout : layout;
-    const sameForm = formation === snapshot.formation[side] && oopFormation === "__keep";
-    return base.map((s, i) => {
-      const pid = assignment[i];
-      const p = sameForm && pid != null ? onPitch.find((x) => x.id === pid) : undefined;
-      if (!p) return s;
-      const liveSlot = phaseTab === "oop" ? p.oop_slot : p.ip_slot;
-      return liveSlot.position === s.position ? liveSlot : s;
-    });
-  }, [phaseTab, oopLayout, layout, formation, oopFormation, snapshot.formation, side, assignment, onPitch]);
+  const oopDisplaySlots: Slot[] = useMemo(() => {
+    if (oopFormation !== "__keep" && oopFormation !== "") return layoutOf(oopFormation);
+    if (oopFormation === "") return ipDisplaySlots;
+    return sameFormation && liveBaseline.isLiveShape ? liveBaseline.oopSlots : layout;
+  }, [oopFormation, ipDisplaySlots, sameFormation, liveBaseline, layout, catalogue.layouts]);
+  const displaySlots: Slot[] = phaseTab === "oop" ? oopDisplaySlots : ipDisplaySlots;
 
   const byPitchId = useMemo(() => new Map(onPitch.map((p) => [p.id, p])), [onPitch]);
 
@@ -209,12 +202,7 @@ export default function InMatchTacticsV3({
     setInstrDirty(false);
     setFormation(snapshot.formation[side]);
     setOopFormation("__keep");
-    setAssignment(
-      autoAssign(
-        layoutOf(snapshot.formation[side]).map((s) => s.position),
-        onPitch.map((p) => ({ id: p.id, position: p.position, natural: natural(p.id) })),
-      ),
-    );
+    setAssignment(liveBaseline.assignment);
     setShapeDirty(false);
     setRoleEdits({});
     setEditingPlayer(null);
@@ -231,7 +219,7 @@ export default function InMatchTacticsV3({
           ? assignment.map((pid, k) => {
               const lp = pid != null ? byPitchId.get(pid) : undefined;
               if (lp) return effectivePlan(lp);
-              const pos = layout[k]?.position ?? "CM";
+              const pos = ipDisplaySlots[k]?.position ?? "CM";
               const defRole = catalogue.defaults.find(([p]) => p === pos)?.[1] ?? "central_midfielder";
               return {
                 role: defRole,
@@ -278,7 +266,12 @@ export default function InMatchTacticsV3({
           formation,
           assignment,
           plans: stagedPlans,
+          shape: keepRoles && liveBaseline.isLiveShape ? liveBaseline.ipSlots : undefined,
           oop_formation: oopFormation === "__keep" ? null : oopFormation === "" ? "" : oopFormation,
+          oop_shape:
+            keepRoles && oopFormation === "__keep" && liveBaseline.isLiveShape
+              ? liveBaseline.oopSlots
+              : undefined,
         });
         if (line) notes.push(line);
         setShapeDirty(false);

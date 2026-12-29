@@ -340,8 +340,49 @@ export function applyMatchdayPreviewCommand(
     };
   }
   if (cmd.type === "formation") {
+    const targetSlots =
+      cmd.shape && cmd.shape.length === 11
+        ? cmd.shape
+        : (V4_PREVIEW_CATALOGUE.layouts.find(([n]) => n === cmd.formation)?.[1] ?? HOME_SLOTS);
+    const targetOopSlots =
+      cmd.oop_shape && cmd.oop_shape.length === 11
+        ? cmd.oop_shape
+        : cmd.oop_formation
+          ? (V4_PREVIEW_CATALOGUE.layouts.find(([n]) => n === cmd.oop_formation)?.[1] ?? targetSlots)
+          : targetSlots;
+    const slotByPlayer = new Map<Id, number>();
+    cmd.assignment.forEach((pid, k) => {
+      if (pid != null) slotByPlayer.set(pid, k);
+    });
     return {
-      snapshot: { ...snap, formation: [cmd.formation, snap.formation[1]] },
+      snapshot: {
+        ...snap,
+        formation: [cmd.formation, snap.formation[1]],
+        players: snap.players.map((p) => {
+          if (p.team !== 0 || !p.on_pitch) return p;
+          const k = slotByPlayer.get(p.id);
+          if (k === undefined) return p;
+          const nextIp = targetSlots[k] ?? p.ip_slot;
+          const nextOop = targetOopSlots[k] ?? nextIp;
+          const nextPlan = cmd.plans[k];
+          return {
+            ...p,
+            position: nextIp.position,
+            ip_slot: nextIp,
+            oop_slot: nextOop,
+            ...(nextPlan
+              ? {
+                  role: nextPlan.role,
+                  oop_role: nextPlan.oop_role ?? nextPlan.role,
+                  ip_duty: nextPlan.ip_duty ?? null,
+                  oop_duty: nextPlan.oop_duty ?? null,
+                  instructions: nextPlan.instructions,
+                  custom: nextPlan.custom ?? null,
+                }
+              : {}),
+          };
+        }),
+      },
       line: `Shape switched to ${cmd.formation}.`,
     };
   }
@@ -351,7 +392,15 @@ export function applyMatchdayPreviewCommand(
         ...snap,
         players: snap.players.map((p) =>
           p.id === cmd.player
-            ? { ...p, role: cmd.plan.role, oop_role: cmd.plan.oop_role ?? cmd.plan.role, instructions: cmd.plan.instructions }
+            ? {
+                ...p,
+                role: cmd.plan.role,
+                oop_role: cmd.plan.oop_role ?? cmd.plan.role,
+                ip_duty: cmd.plan.ip_duty ?? null,
+                oop_duty: cmd.plan.oop_duty ?? null,
+                instructions: cmd.plan.instructions,
+                custom: cmd.plan.custom ?? null,
+              }
             : p,
         ),
       },

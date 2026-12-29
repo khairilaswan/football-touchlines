@@ -1,4 +1,4 @@
-import type { Position } from "../../../types";
+import type { Id, LivePlayer, Position, Slot, SlotPlan } from "../../../types";
 
 export interface OverlaySettingsSnapshot {
   cameraMode: "full" | "zoom";
@@ -319,5 +319,135 @@ export function resolveTouchlineDrop(
     return { kind: "sub", offId: src.playerId, onId: target.id };
   }
   return null;
+}
+
+/**
+ * Reconstructs a full `SlotPlan` from a live engine player snapshot, preserving
+ * explicit IP/OOP duties and custom role overlays when present.
+ */
+export function planOfLivePlayer(p: LivePlayer): SlotPlan {
+  return {
+    role: p.role,
+    oop_role: p.oop_role,
+    ...(p.ip_duty != null ? { ip_duty: p.ip_duty } : {}),
+    ...(p.oop_duty != null ? { oop_duty: p.oop_duty } : {}),
+    instructions: p.instructions,
+    ...(p.custom != null ? { custom: p.custom } : {}),
+  };
+}
+
+/**
+ * Stable signature of the live on-pitch players and their IP/OOP tactical slots.
+ * Changes whenever players enter/leave or move tactical slots (subs, swaps, red cards, saved tactics),
+ * while staying constant across ordinary match ticks so staged UI edits are never reset.
+ */
+export function liveShapeSignature(onPitch: LivePlayer[]): string {
+  return onPitch
+    .map(
+      (p) =>
+        `${p.id}:${p.slot ?? -1}:${p.ip_slot.position}:${p.ip_slot.x.toFixed(3)}:${p.ip_slot.y.toFixed(3)}:${p.oop_slot.position}:${p.oop_slot.x.toFixed(3)}:${p.oop_slot.y.toFixed(3)}`,
+    )
+    .join("|");
+}
+
+export interface LiveBaselineShape {
+  ipSlots: Slot[];
+  oopSlots: Slot[];
+  assignment: (Id | null)[];
+  /** True when the 11 slots come from live on-pitch player coordinates (preserves custom shapes). */
+  isLiveShape: boolean;
+}
+
+/**
+ * Builds the live tactical board baseline directly from the on-pitch players' actual
+ * `ip_slot` and `oop_slot` coordinates instead of forcing them through a stock formation
+ * template. Guarantees index 0 is GK (required by Rust `Tactic::validated()`) and pads
+ * any missing slots (e.g. after a red card) from `fallbackLayout` with `null` assignment.
+ */
+export function buildLiveBaseline(
+  onPitch: LivePlayer[],
+  fallbackLayout: Slot[],
+): LiveBaselineShape {
+  if (onPitch.length === 0) {
+    return {
+      ipSlots: fallbackLayout,
+      oopSlots: fallbackLayout,
+      assignment: fallbackLayout.map(() => null),
+      isLiveShape: false,
+    };
+  }
+
+  // Sort deterministically by replay slot index (falling back to player id), keeping GK first.
+  const byOrder = [...onPitch].sort((a, b) => {
+    const aGk = a.ip_slot.position === "GK" ? 0 : 1;
+    const bGk = b.ip_slot.position === "GK" ? 0 : 1;
+    if (aGk !== bGk) return aGk - bGk;
+    const aSlot = a.slot ?? Number.MAX_SAFE_INTEGER;
+    const bSlot = b.slot ?? Number.MAX_SAFE_INTEGER;
+    if (aSlot !== bSlot) return aSlot - bSlot;
+    return a.id - b.id;
+  });
+
+  const targetLen = Math.max(fallbackLayout.length, byOrder.length);
+
+  if (byOrder.length >= targetLen) {
+    const picked = byOrder.slice(0, targetLen);
+    return {
+      ipSlots: picked.map((p) => p.ip_slot),
+      oopSlots: picked.map((p) => p.oop_slot),
+      assignment: picked.map((p) => p.id),
+      isLiveShape: picked.length === 11,
+    };
+  }
+
+  // Fewer than 11 players on pitch (e.g. red card): keep every active player at their exact
+  // live slot and fill remaining empty slots from unmatched spots in `fallbackLayout`.
+  const hasGk = byOrder[0]?.ip_slot.position === "GK";
+  const ipSlots: Slot[] = [];
+  const oopSlots: Slot[] = [];
+  const assignment: (Id | null)[] = [];
+
+  const usedFallback = new Set<number>();
+  if (!hasGk && fallbackLayout.length > 0) {
+    ipSlots.push(fallbackLayout[0]);
+    oopSlots.push(fallbackLayout[0]);
+    assignment.push(null);
+    usedFallback.add(0);
+  }
+
+  for (const p of byOrder) {
+    ipSlots.push(p.ip_slot);
+    oopSlots.push(p.oop_slot);
+    assignment.push(p.id);
+
+    let bestIdx = -1;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < fallbackLayout.length; i++) {
+      if (usedFallback.has(i)) continue;
+      const fs = fallbackLayout[i];
+      const posPenalty = fs.position === p.ip_slot.position ? 0 : 10;
+      const dist = Math.hypot(fs.x - p.ip_slot.x, fs.y - p.ip_slot.y);
+      const score = posPenalty + dist;
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) usedFallback.add(bestIdx);
+  }
+
+  for (let i = 0; i < fallbackLayout.length && ipSlots.length < targetLen; i++) {
+    if (usedFallback.has(i)) continue;
+    ipSlots.push(fallbackLayout[i]);
+    oopSlots.push(fallbackLayout[i]);
+    assignment.push(null);
+  }
+
+  return {
+    ipSlots,
+    oopSlots,
+    assignment,
+    isLiveShape: ipSlots.length === 11,
+  };
 }
 

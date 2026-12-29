@@ -31,6 +31,7 @@ import {
   buildV4InstructionControls,
   computeBestLineupAndBench,
   computeV4Duty,
+  computeV4FluidityWord,
   computeV4ZoneCoverage,
   estimateV4Intensity,
   evaluateSlotSuitability,
@@ -276,14 +277,7 @@ export default function TacticsV4Screen({
   const familiarityPct = Math.round(view.familiarity <= 1 ? view.familiarity * 100 : view.familiarity);
   const styleProfile = useMemo(() => getV4StyleProfile(tactic.instructions), [tactic.instructions]);
 
-  const fluidityWord =
-    tactic.instructions.creative_freedom >= 65
-      ? "Very Fluid"
-      : tactic.instructions.creative_freedom >= 55
-        ? "Fluid"
-        : tactic.instructions.creative_freedom <= 35
-          ? "Highly Structured"
-          : "Structured";
+  const fluidityWord = computeV4FluidityWord(tactic.instructions.creative_freedom);
 
   // Suitability per slot
   const slotSuitabilities = useMemo(() => {

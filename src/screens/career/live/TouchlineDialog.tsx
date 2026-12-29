@@ -13,7 +13,7 @@ import { sayLines } from "../../../voice/say";
 import ChatFace from "../../../ui/ChatFace";
 import { EntityLink } from "../../../ui/EntityCard";
 import InMatchTacticsV4 from "./InMatchTacticsV4";
-import { normalizeTouchTab } from "./matchUiHelpers";
+import { buildLiveBaseline, liveShapeSignature, normalizeTouchTab, planOfLivePlayer } from "./matchUiHelpers";
 
 export type TouchTab = "tactics" | "talk" | "subs" | "in" | "transition" | "out" | "roles" | "shape" | "plan" | "analysis";
 
@@ -115,7 +115,7 @@ const NEUTRAL: PlayerInstructions = {
   effort: 0,
 };
 
-const planOf = (p: LivePlayer): SlotPlan => ({ role: p.role, oop_role: p.oop_role, instructions: p.instructions });
+const planOf = planOfLivePlayer;
 
 export default function TouchlineDialog({
   catalogue,
@@ -201,24 +201,28 @@ export default function TouchlineDialog({
   const [formation, setFormation] = useState(snapshot.formation[side]);
   const [assignment, setAssignment] = useState<(Id | null)[]>([]);
   const [slotSel, setSlotSel] = useState(0);
-  const pitchKey = onPitch.map((p) => p.id).join(",");
+  const liveSig = useMemo(() => liveShapeSignature(onPitch), [onPitch]);
+  const liveBaseline = useMemo(
+    () => buildLiveBaseline(onPitch, layoutOf(snapshot.formation[side])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveSig, snapshot.formation[side]],
+  );
   const reassign = (f: string) =>
     setAssignment(
-      autoAssign(
-        layoutOf(f).map((s) => s.position),
-        onPitch.map((p) => ({ id: p.id, position: p.position, natural: natural(p.id) })),
-      ),
+      f === snapshot.formation[side] && liveBaseline.isLiveShape
+        ? liveBaseline.assignment
+        : autoAssign(
+            layoutOf(f).map((s) => s.position),
+            onPitch.map((p) => ({ id: p.id, position: p.position, natural: natural(p.id) })),
+          ),
     );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => reassign(formation), [pitchKey]);
+  useEffect(() => reassign(formation), [liveBaseline]);
   const layout = layoutOf(formation);
   // Spots dragged on the board; null until something is moved.
   const [spots, setSpots] = useState<Slot[] | null>(null);
   const sameFormation = formation === snapshot.formation[side];
-  const baseSpots: Slot[] = layout.map((s, i) => {
-    const p = sameFormation ? onPitch.find((x) => x.id === assignment[i]) : undefined;
-    return p && p.ip_slot.position === s.position ? p.ip_slot : s;
-  });
+  const baseSpots: Slot[] = sameFormation && liveBaseline.isLiveShape ? liveBaseline.ipSlots : layout;
   const shownSpots = spots ?? baseSpots;
   function place(i: number, id: Id) {
     const next = [...assignment];

@@ -646,7 +646,14 @@ function Touchline({
 }
 
 /** A live player's roles and instructions, as a slot plan (as the game's touchline reads them). */
-const planOf = (p: LivePlayer): SlotPlan => ({ role: p.role, oop_role: p.oop_role, instructions: p.instructions });
+const planOf = (p: LivePlayer): SlotPlan => ({
+  role: p.role,
+  oop_role: p.oop_role,
+  ...(p.ip_duty != null ? { ip_duty: p.ip_duty } : {}),
+  ...(p.oop_duty != null ? { oop_duty: p.oop_duty } : {}),
+  instructions: p.instructions,
+  ...(p.custom != null ? { custom: p.custom } : {}),
+});
 
 export function PlayerTable({ rows, name, names }: { rows: Step["players"]; name: (id: number) => string; names: [string, string] }) {
   const cols: [string, string, number][] = [

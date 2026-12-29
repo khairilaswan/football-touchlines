@@ -2847,7 +2847,10 @@ export interface LivePlayer {
   position: Position;
   role: TacticalRole;
   oop_role: TacticalRole;
+  ip_duty?: IpDuty | null;
+  oop_duty?: OopDuty | null;
   instructions: PlayerInstructions;
+  custom?: CustomRole | null;
   ip_slot: Slot;
   oop_slot: Slot;
   on_pitch: boolean;

@@ -24,6 +24,7 @@ import { MiniJersey, RolePopoverV3 } from "../tactics/TacticsV3Popovers";
 import {
   buildV4InstructionControls,
   computeV4Duty,
+  computeV4FluidityWord,
   computeV4ZoneCoverage,
   estimateV4Intensity,
   getV4StyleProfile,
@@ -35,11 +36,14 @@ import {
 } from "../tactics/tacticsV4Helpers";
 import { autoAssign, energyTip, SubWord } from "./TouchlineDialog";
 import {
+  buildLiveBaseline,
   computeSubAllowance,
   decodeTouchlineDragText,
   encodeTouchlineDragText,
   evaluateLiveSlotFit,
   formatQueuedTouchlineSummary,
+  liveShapeSignature,
+  planOfLivePlayer,
   queueSubPair,
   resolveTouchlineDrop,
   swapPitchAssignment,
@@ -52,11 +56,7 @@ import "./in-match-tactics-v4.css";
 
 type SquadFilter = "all" | "pitch" | "bench" | "DEF" | "MID" | "ATT";
 
-const planOf = (p: LivePlayer): SlotPlan => ({
-  role: p.role,
-  oop_role: p.oop_role,
-  instructions: p.instructions,
-});
+const planOf = planOfLivePlayer;
 
 function bodyLanguage(p: LivePlayer): { text: string; tone: "good" | "warn" | "bad" | "neutral" } {
   const st = (p.states ?? []).map((s) => s.toLowerCase());
@@ -258,7 +258,7 @@ export default function InMatchTacticsV4({
   const benchHeaderRef = useRef<HTMLTableRowElement | null>(null);
   const squadScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const pitchKey = onPitch.map((p) => p.id).join(",");
+  const liveSig = useMemo(() => liveShapeSignature(onPitch), [onPitch]);
 
   useEffect(
     () => () => {
@@ -283,46 +283,40 @@ export default function InMatchTacticsV4({
     }
   }, [focusBench, preselectOff]);
 
-  // Baseline slot mapping stays fixed while the user stages swaps so same-position swaps visibly move players
-  const initialAssignment = useMemo(() => {
-    const baseLayout = layoutOf(snapshot.formation[side]);
-    return autoAssign(
-      baseLayout.map((s) => s.position),
-      onPitch.map((p) => ({ id: p.id, position: p.position, natural: natural(p.id) })),
-    );
+  // Baseline shape and assignment come directly from live on-pitch ip_slot/oop_slot
+  // so asymmetric or custom-dragged shapes never collapse back to stock formation templates.
+  const liveBaseline = useMemo(
+    () => buildLiveBaseline(onPitch, layoutOf(snapshot.formation[side])),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pitchKey, snapshot.formation[side]]);
+    [liveSig, snapshot.formation[side]],
+  );
 
-  // Keep baseline pitch assignment aligned when live XI or formation updates
+  // Keep baseline pitch assignment aligned when live XI, slots, or formation updates
   useEffect(() => {
     setFormation(snapshot.formation[side]);
     setOopFormation("__keep");
-    setAssignment(initialAssignment);
+    setAssignment(liveBaseline.assignment);
     setShapeDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialAssignment]);
+  }, [liveBaseline]);
 
   useEffect(() => {
     if (!instrDirty) setInstr(snapshot.instructions[side]);
   }, [snapshot.instructions, side, instrDirty]);
 
   const layout = useMemo(() => layoutOf(formation), [formation, catalogue.layouts]);
-  const oopLayout = useMemo(
-    () => (oopFormation !== "__keep" && oopFormation !== "" ? layoutOf(oopFormation) : layout),
-    [oopFormation, layout, catalogue.layouts],
+  const sameFormation = formation === snapshot.formation[side];
+  const ipDisplaySlots: Slot[] = useMemo(
+    () => (sameFormation && liveBaseline.isLiveShape ? liveBaseline.ipSlots : layout),
+    [sameFormation, liveBaseline, layout],
   );
+  const oopDisplaySlots: Slot[] = useMemo(() => {
+    if (oopFormation !== "__keep" && oopFormation !== "") return layoutOf(oopFormation);
+    if (oopFormation === "") return ipDisplaySlots;
+    return sameFormation && liveBaseline.isLiveShape ? liveBaseline.oopSlots : layout;
+  }, [oopFormation, ipDisplaySlots, sameFormation, liveBaseline, layout, catalogue.layouts]);
   const pitchPhase: "ip" | "oop" = activePhase === "oop" ? "oop" : "ip";
-  const displaySlots: Slot[] = useMemo(() => {
-    const base = pitchPhase === "oop" ? oopLayout : layout;
-    const sameForm = formation === snapshot.formation[side] && oopFormation === "__keep";
-    return base.map((s, i) => {
-      const origPid = initialAssignment[i];
-      const p = sameForm && origPid != null ? onPitch.find((x) => x.id === origPid) : undefined;
-      if (!p) return s;
-      const liveSlot = pitchPhase === "oop" ? p.oop_slot : p.ip_slot;
-      return liveSlot.position === s.position ? liveSlot : s;
-    });
-  }, [pitchPhase, oopLayout, layout, formation, oopFormation, snapshot.formation, side, initialAssignment, onPitch]);
+  const displaySlots: Slot[] = pitchPhase === "oop" ? oopDisplaySlots : ipDisplaySlots;
 
   const byPitchId = useMemo(() => new Map(onPitch.map((p) => [p.id, p])), [onPitch]);
   const byBenchId = useMemo(() => new Map(bench.map((p) => [p.id, p])), [bench]);
@@ -344,8 +338,7 @@ export default function InMatchTacticsV4({
   const styleProfile = useMemo(() => getV4StyleProfile(instr), [instr]);
   const intensity = useMemo(() => estimateV4Intensity(instr), [instr]);
   const intensityInfo = useMemo(() => intensityTier(intensity), [intensity]);
-  const fluidityWord =
-    instr.creative_freedom >= 65 ? "Fluid" : instr.creative_freedom <= 35 ? "Structured" : "Flexible";
+  const fluidityWord = computeV4FluidityWord(instr.creative_freedom);
 
   const phaseControls = useMemo(() => buildV4InstructionControls(instr, activePhase), [instr, activePhase]);
   const activeControlCount = useMemo(() => phaseControls.filter((c) => c.active).length, [phaseControls]);
@@ -415,14 +408,14 @@ export default function InMatchTacticsV4({
   const resolvedIpPitch = useMemo(
     () =>
       pitchPhase === "oop"
-        ? resolvePitchTokenPositions(layout, {
+        ? resolvePitchTokenPositions(ipDisplaySlots, {
             width: pitchSize.width,
             height: pitchSize.height,
             tokenWidth: 94,
             tokenHeight: 82,
           })
         : resolvedPitch,
-    [pitchPhase, layout, pitchSize.width, pitchSize.height, resolvedPitch],
+    [pitchPhase, ipDisplaySlots, pitchSize.width, pitchSize.height, resolvedPitch],
   );
 
   const zoneCells = useMemo(() => {
@@ -610,12 +603,7 @@ export default function InMatchTacticsV4({
     setInstrDirty(false);
     setFormation(snapshot.formation[side]);
     setOopFormation("__keep");
-    setAssignment(
-      autoAssign(
-        layoutOf(snapshot.formation[side]).map((s) => s.position),
-        onPitch.map((p) => ({ id: p.id, position: p.position, natural: natural(p.id) })),
-      ),
-    );
+    setAssignment(liveBaseline.assignment);
     setShapeDirty(false);
     setRoleEdits({});
     setPairs([]);
@@ -635,7 +623,7 @@ export default function InMatchTacticsV4({
           ? assignment.map((pid, k) => {
               const lp = pid != null ? byPitchId.get(pid) : undefined;
               if (lp) return effectivePlan(lp);
-              const pos = layout[k]?.position ?? "CM";
+              const pos = ipDisplaySlots[k]?.position ?? "CM";
               const defRole = catalogue.defaults.find(([p]) => p === pos)?.[1] ?? "central_midfielder";
               return {
                 role: defRole,
@@ -682,7 +670,12 @@ export default function InMatchTacticsV4({
           formation,
           assignment,
           plans: stagedPlans,
+          shape: keepRoles && liveBaseline.isLiveShape ? liveBaseline.ipSlots : undefined,
           oop_formation: oopFormation === "__keep" ? null : oopFormation === "" ? "" : oopFormation,
+          oop_shape:
+            keepRoles && oopFormation === "__keep" && liveBaseline.isLiveShape
+              ? liveBaseline.oopSlots
+              : undefined,
         });
         if (line) notes.push(line);
         setShapeDirty(false);
@@ -1544,7 +1537,7 @@ export default function InMatchTacticsV4({
                     >
                       <td>
                         <div className="imtv4-pos-cell">
-                          <span className={`v4t-pos-pill tone-${lineTone}`}>{s.position}</span>
+                          <span className={`v4t-pos-pill tone-${lineTone}`}>{spotLabel(s.x, s.y, s.position)}</span>
                           <button
                             type="button"
                             className="imtv4-role-link"
@@ -1831,8 +1824,8 @@ export default function InMatchTacticsV4({
       {editedLivePlayer && (
         <RolePopoverV3
           slotIndex={editedSlotIndex}
-          slot={editedLivePlayer.ip_slot}
-          oopSlot={editedLivePlayer.oop_slot}
+          slot={ipDisplaySlots[editedSlotIndex] ?? editedLivePlayer.ip_slot}
+          oopSlot={oopDisplaySlots[editedSlotIndex] ?? editedLivePlayer.oop_slot}
           player={{ id: editedLivePlayer.id, name: name(editedLivePlayer.id) }}
           plan={effectivePlan(editedLivePlayer)}
           catalogue={catalogue}

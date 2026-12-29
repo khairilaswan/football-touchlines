@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildLiveBaseline,
   computeLiveHighWater,
   computeSubAllowance,
   computeTimelineExtent,
@@ -10,7 +11,9 @@ import {
   evaluateLiveSlotFit,
   formatQueuedTouchlineSummary,
   isBehindLiveEdge,
+  liveShapeSignature,
   normalizeTouchTab,
+  planOfLivePlayer,
   queueSubPair,
   resolveTouchlineDrop,
   shouldBufferMatchFrames,
@@ -23,7 +26,9 @@ import {
   structuredOutOfPossession,
   structuredTransition,
 } from "../tactics/structuredInstructions";
-import type { Instructions } from "../../../types";
+import { computeV4Duty, computeV4FluidityWord } from "../tactics/tacticsV4Helpers";
+import { spotLabel } from "../../../ui/pitchSpots";
+import type { Instructions, LivePlayer, PlayerInstructions, Slot, TacticalRole } from "../../../types";
 
 const DEFAULT_OVERLAYS: OverlaySettingsSnapshot = {
   cameraMode: "full",
@@ -343,4 +348,132 @@ test("resolveTouchlineDrop handles swaps and bidirectional bench substitutions w
   // Null source is a no-op
   assert.equal(resolveTouchlineDrop(null, { kind: "slot", index: 0, playerId: 101 }), null);
 });
+
+const STOCK_4231: Slot[] = [
+  { position: "GK", x: 0.04, y: 0.5 },
+  { position: "LB", x: 0.22, y: 0.1 },
+  { position: "CB", x: 0.2, y: 0.3 },
+  { position: "CB", x: 0.2, y: 0.7 },
+  { position: "RB", x: 0.22, y: 0.9 },
+  { position: "DM", x: 0.34, y: 0.38 },
+  { position: "DM", x: 0.34, y: 0.62 },
+  { position: "LW", x: 0.56, y: 0.15 },
+  { position: "AM", x: 0.55, y: 0.5 },
+  { position: "RW", x: 0.56, y: 0.85 },
+  { position: "ST", x: 0.68, y: 0.5 },
+];
+
+function mkLivePlayer(
+  id: number,
+  slot: number,
+  ipSlot: Slot,
+  role: TacticalRole,
+  ipDuty?: LivePlayer["ip_duty"],
+  oopSlot?: Slot,
+): LivePlayer {
+  return {
+    id,
+    team: 0,
+    number: id,
+    slot,
+    position: ipSlot.position,
+    role,
+    oop_role: role,
+    ip_duty: ipDuty,
+    instructions: {} as PlayerInstructions,
+    ip_slot: ipSlot,
+    oop_slot: oopSlot ?? ipSlot,
+    on_pitch: true,
+    fitness: 0.95,
+    energy: 0.9,
+    energy_cap: 0.95,
+    rating: 6.2,
+    goals: 0,
+    assists: 0,
+    yellow: 0,
+    red: false,
+    injured: false,
+    minutes: 10,
+  };
+}
+
+test("buildLiveBaseline preserves asymmetric custom 4-2-3-1 (LCM + RDM) without swapping or collapsing onto stock DM slots", () => {
+  const lcmSlot: Slot = { position: "CM", x: 0.43, y: 0.3 };
+  const rdmSlot: Slot = { position: "DM", x: 0.34, y: 0.62 };
+  const customXI: LivePlayer[] = [
+    mkLivePlayer(1, 0, STOCK_4231[0], "goalkeeper", "defend"),
+    mkLivePlayer(29, 1, STOCK_4231[1], "wing_back", "support"),
+    mkLivePlayer(3, 2, STOCK_4231[2], "central_defender", "defend"),
+    mkLivePlayer(6, 3, STOCK_4231[3], "central_defender", "defend"),
+    mkLivePlayer(24, 4, STOCK_4231[4], "wing_back", "support"),
+    mkLivePlayer(14, 5, lcmSlot, "central_midfielder", "automatic"), // Henderson LCM
+    mkLivePlayer(25, 6, rdmSlot, "box_to_box", "support"), // Caicedo RDM
+    mkLivePlayer(17, 7, STOCK_4231[7], "inside_forward", "attack"),
+    mkLivePlayer(10, 8, STOCK_4231[8], "attacking_midfielder", "attack"), // Palmer AM AT
+    mkLivePlayer(41, 9, STOCK_4231[9], "winger", "attack"), // Estevao W AT
+    mkLivePlayer(9, 10, STOCK_4231[10], "pressing_forward", "support"),
+  ];
+
+  const base = buildLiveBaseline(customXI, STOCK_4231);
+  assert.equal(base.isLiveShape, true);
+  assert.equal(base.ipSlots.length, 11);
+  assert.equal(base.assignment[5], 14);
+  assert.equal(base.assignment[6], 25);
+  assert.deepEqual(base.ipSlots[5], lcmSlot);
+  assert.deepEqual(base.ipSlots[6], rdmSlot);
+  assert.equal(spotLabel(base.ipSlots[5].x, base.ipSlots[5].y, base.ipSlots[5].position), "LCM");
+  assert.equal(spotLabel(base.ipSlots[6].x, base.ipSlots[6].y, base.ipSlots[6].position), "RDM");
+  assert.equal(evaluateLiveSlotFit("CM", base.ipSlots[5].position).score, 96);
+  assert.equal(evaluateLiveSlotFit("DM", base.ipSlots[6].position).score, 96);
+
+  // Duties round-trip cleanly via planOfLivePlayer -> computeV4Duty
+  const hendersonPlan = planOfLivePlayer(customXI[5]);
+  const palmerPlan = planOfLivePlayer(customXI[8]);
+  const estevaoPlan = planOfLivePlayer(customXI[9]);
+  assert.equal(computeV4Duty(hendersonPlan.role, "CM", { plan: hendersonPlan, mentality: 75 }).code, "AU");
+  assert.equal(computeV4Duty(palmerPlan.role, "AM", { plan: palmerPlan, mentality: 75 }).code, "AT");
+  assert.equal(computeV4Duty(estevaoPlan.role, "RW", { plan: estevaoPlan, mentality: 75 }).code, "AT");
+
+  // Signature changes when a player's live slot moves
+  const sigBefore = liveShapeSignature(customXI);
+  const moved = customXI.map((p) => (p.id === 14 ? { ...p, ip_slot: rdmSlot } : p));
+  assert.notEqual(liveShapeSignature(moved), sigBefore);
+});
+
+test("buildLiveBaseline keeps GK at index 0 and pads missing slots on red cards", () => {
+  // Put GK at a non-zero slot index and drop one outfield player (10 men)
+  const tenMen: LivePlayer[] = [
+    mkLivePlayer(29, 1, STOCK_4231[1], "wing_back", "support"),
+    mkLivePlayer(3, 2, STOCK_4231[2], "central_defender", "defend"),
+    mkLivePlayer(6, 3, STOCK_4231[3], "central_defender", "defend"),
+    mkLivePlayer(24, 4, STOCK_4231[4], "wing_back", "support"),
+    mkLivePlayer(14, 5, { position: "CM", x: 0.43, y: 0.3 }, "central_midfielder", "automatic"),
+    mkLivePlayer(25, 6, { position: "DM", x: 0.34, y: 0.62 }, "box_to_box", "support"),
+    mkLivePlayer(17, 7, STOCK_4231[7], "inside_forward", "attack"),
+    mkLivePlayer(10, 8, STOCK_4231[8], "attacking_midfielder", "attack"),
+    mkLivePlayer(41, 9, STOCK_4231[9], "winger", "attack"),
+    mkLivePlayer(1, 10, STOCK_4231[0], "goalkeeper", "defend"), // GK in slot 10
+  ];
+
+  const base = buildLiveBaseline(tenMen, STOCK_4231);
+  assert.equal(base.ipSlots.length, 11);
+  assert.equal(base.assignment.length, 11);
+  assert.equal(base.ipSlots[0].position, "GK");
+  assert.equal(base.assignment[0], 1);
+  // Missing striker padded with null assignment
+  assert.equal(base.assignment.filter((x) => x === null).length, 1);
+  assert.equal(base.ipSlots[10].position, "ST");
+  // Custom LCM still intact
+  const hendIdx = base.assignment.indexOf(14);
+  assert.equal(base.ipSlots[hendIdx].position, "CM");
+});
+
+test("computeV4FluidityWord matches pre-match TacticsV4 thresholds", () => {
+  assert.equal(computeV4FluidityWord(30), "Highly Structured");
+  assert.equal(computeV4FluidityWord(35), "Highly Structured");
+  assert.equal(computeV4FluidityWord(50), "Structured");
+  assert.equal(computeV4FluidityWord(55), "Fluid");
+  assert.equal(computeV4FluidityWord(65), "Very Fluid");
+});
+
 

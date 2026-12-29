@@ -139,6 +139,16 @@ export function intensityTier(score: number): { label: string; tone: "low" | "mi
   return { label: "Controlled", tone: "low" };
 }
 
+/** Shared V4 Style Fingerprint fluidity label for both pre-match and live Touchline tactics. */
+export function computeV4FluidityWord(
+  creativeFreedom: number,
+): "Very Fluid" | "Fluid" | "Structured" | "Highly Structured" {
+  if (creativeFreedom >= 65) return "Very Fluid";
+  if (creativeFreedom >= 55) return "Fluid";
+  if (creativeFreedom <= 35) return "Highly Structured";
+  return "Structured";
+}
+
 export function computeV4Duty(
   roleId: string | null | undefined,
   pos: Position,
