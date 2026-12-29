@@ -921,6 +921,7 @@ export async function createStadium(
             ? { x: op.managerPos.x, z: op.managerPos.z, side: userSideNow, zone: managerZoneNow.zone }
             : undefined,
           before,
+          actors.recentNotes,
         );
         // Hide self-occluding meshes in first-person POV angles (manager, player, referee)
         for (let ci = 0; ci < staff.coaches.length; ci++) {

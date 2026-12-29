@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::comps::{add_fixture, home_venue};
+use super::comps::{add_fixture, home_venue, venue_capacity};
 use super::data::{self, confed_of};
 use super::setup::eligible;
 use super::{windows_of, Intl, IntlFixture, Request};
@@ -476,7 +476,10 @@ pub(crate) fn apply(world: &mut World, career: &mut Career, i: usize, home: &Tea
         })
         .collect();
     let (players, events) = crate::career::result_lines(home, away, outcome);
-    let capacity = world.nations.iter().find(|n| n.code == f.home).map(|n| n.record.profile.national_stadium_capacity).filter(|c| *c > 0).unwrap_or(30_000);
+    // The ground's own size; the home nation's stadium when the venue is
+    // not a known ground.
+    let national = || world.nations.iter().find(|n| n.code == f.home).map(|n| n.record.profile.national_stadium_capacity).filter(|c| *c > 0);
+    let capacity = venue_capacity(world, &f.venue).or_else(national).unwrap_or(30_000);
     let fill = if f.weight >= 50 {
         0.95
     } else if f.weight >= 20 {

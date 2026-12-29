@@ -5,7 +5,10 @@ import type { MatchFrame } from "../matchFrame";
 import type { Id, MatchEvent, MatchPlayer } from "../../../../types";
 
 /** How a scorer celebrates. The last two depend on the goal, not on taste. */
-export const FAVOURITES = ["slide", "leap", "roar", "point", "sky", "ear", "badge", "wings"] as const;
+export const FAVOURITES = [
+  "slide", "leap", "roar", "point", "sky", "ear", "badge", "wings", "salute", "applause", "pumps", "rally",
+  "bow", "boxing",
+] as const;
 export type Celebration = (typeof FAVOURITES)[number] | "quiet" | "hurry";
 
 export interface GoalContext {
@@ -37,6 +40,12 @@ export function celebrationFor(player: Pick<MatchPlayer, "id" | "attributes"> | 
     ear: 0.4 * n("flair") + 0.4 * n("aggression") + (goal.away ? (goal.derby ? 0.8 : 0.2) : -0.8),
     badge: 0.05 + 0.5 * n("leadership") + (goal.derby ? 0.4 : 0) + (goal.away ? 0 : 0.15),
     wings: 0.05 + 0.5 * n("flair") + 0.3 * n("agility"),
+    salute: 0.06 + 0.35 * n("composure") + 0.25 * n("flair"),
+    applause: 0.04 + 0.35 * n("teamwork") + 0.22 * n("leadership"),
+    pumps: 0.09 + 0.48 * n("determination") + 0.22 * late,
+    rally: 0.05 + 0.45 * n("leadership") + 0.18 * late,
+    bow: 0.04 + 0.45 * n("composure") + 0.16 * n("teamwork"),
+    boxing: 0.07 + 0.38 * n("agility") + 0.18 * n("flair"),
   };
   const random = randomStream(Math.imul(player?.id ?? 1, 48271) ^ 0x2f6b);
   const ranked = FAVOURITES.map((style) => ({ style, score: taste[style] + 1.2 * random() })).sort((a, b) => b.score - a.score);
@@ -51,7 +60,11 @@ export interface ArmPose {
   bend: number;
   palm: number;
   /** A place on the body for the hand, and how firmly it is there. */
-  hold?: "ear" | "crest" | "clap";
+  hold?: "ear" | "crest" | "clap" | "highClap" | "brow" | "crown" | "hip";
+  fingers?: number;
+  /** Turn the elbow crease upwards for a beckon or an open-handed appeal. */
+  swivel?: number;
+  palmUp?: number;
   grip: number;
   beat: number;
   /** A point in the world for the hand, in metres. */
@@ -74,6 +87,14 @@ export interface Act {
   nod: number;
   roll: number;
   joy: number;
+  upset?: number;
+  shake?: number;
+  twist?: number;
+  dip?: number;
+  /** Signed knee drive in the celebration leap. Positive lifts the left knee. */
+  knee?: number;
+  /** Look towards an official without turning the running stride. */
+  look?: number;
   /** Right, then left. */
   arms: [ArmPose, ArmPose];
 }
@@ -94,10 +115,10 @@ const { sin, cos, hypot, atan2, max, min, abs } = Math;
 const wrap = (a: number) => atan2(sin(a), cos(a));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const arm = (): ArmPose => ({ weight: 0, pitch: 0, out: 0, bend: 0, palm: 0, grip: 0, beat: 0, reach: 0, x: 0, y: 0, z: 0 });
-const act = (): Act => ({ yaw: 0, turn: 0, dx: 0, dz: 0, kneel: 0, lift: 0, lean: 0, nod: 0, roll: 0, joy: 0, arms: [arm(), arm()] });
+export const act = (): Act => ({ yaw: 0, turn: 0, dx: 0, dz: 0, kneel: 0, lift: 0, lean: 0, nod: 0, roll: 0, joy: 0, arms: [arm(), arm()] });
 
 // Lay a pose over whatever is there already, as paint over paint.
-function pose(a: ArmPose, weight: number, pitch: number, out: number, bend: number, palm = 0) {
+export function pose(a: ArmPose, weight: number, pitch: number, out: number, bend: number, palm = 0) {
   if (weight <= 0) return;
   const total = a.weight + weight - a.weight * weight;
   const k = weight / total;
@@ -107,10 +128,12 @@ function pose(a: ArmPose, weight: number, pitch: number, out: number, bend: numb
   a.palm = lerp(a.palm, palm, k);
   a.weight = total;
 }
-function hold(a: ArmPose, place: ArmPose["hold"], grip: number, beat = 0) {
+export function hold(a: ArmPose, place: ArmPose["hold"], grip: number, beat = 0) {
   if (grip <= 0) return;
+  // Two phases can meet at the same contact, e.g. arriving with a
+  // hand already on the crest. Don't drop the hand in between them.
+  a.grip = a.hold === place ? min(1, grip + a.grip) : grip;
   a.hold = place;
-  a.grip = grip;
   a.beat = beat;
 }
 function reach(a: ArmPose, weight: number, x: number, y: number, z: number) {
@@ -127,7 +150,7 @@ function face(a: Act, yaw: number, weight: number) {
   a.turn = total;
 }
 /** 0 before `from`, up over `rise`, held, and back down over `fall` at `to`. */
-const span = (t: number, from: number, rise: number, to: number, fall: number) => ease((t - from) / rise) * (1 - ease((t - to) / fall));
+export const span = (t: number, from: number, rise: number, to: number, fall: number) => ease((t - from) / rise) * (1 - ease((t - to) / fall));
 
 // Seconds each signature lasts once the scorer has arrived.
 const HOLD: Record<Celebration, number> = {
@@ -139,6 +162,12 @@ const HOLD: Record<Celebration, number> = {
   ear: 2.5,
   badge: 2.3,
   wings: 2.1,
+  salute: 2.35,
+  applause: 2.55,
+  pumps: 2.15,
+  rally: 2.6,
+  bow: 2.35,
+  boxing: 2.25,
   quiet: 2.6,
   hurry: 2.9,
 };
@@ -213,6 +242,7 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
     }
   }
   const since = arrived < 0 ? -1 : (viewFrame - arrived) / fps;
+  const runStyle = style;
   if (style === "slide" && arrived >= 0 && peak < 5) style = "leap";
   const out = 1 - ease((age - secs + 0.5) / 0.7);
   const run = ease((age - 0.2) / 0.35) * (since < 0 ? 1 : 1 - ease(since / 0.3)) * out;
@@ -231,7 +261,7 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
   const [strong, weak] = hands.map((h) => star.arms[h]);
   const both = (w: number, pitch: number, lift: number, bend: number, palm = 0) =>
     star.arms.forEach((a) => pose(a, w, pitch, lift, bend, palm));
-  star.joy = style === "quiet" ? 0 : out;
+  star.joy = style === "quiet" || style === "hurry" ? 0 : ease(age / 0.38) * out;
   // Away from the middle of the pitch is where the crowd is.
   const crowd = atan2((him.xm - f.L / 2) / f.L, (him.ym - f.W / 2) / f.W);
   const upfield = atan2(f.L / 2 - him.xm, f.W / 2 - him.ym);
@@ -259,26 +289,37 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
   const view = heading + 0.28 + 0.5 * wrap(behind - heading) * ease((since - 0.1) / 2.4);
 
   // The run to the corner.
-  switch (style) {
+  switch (runStyle) {
     case "slide":
     case "wings":
-      both(run, -0.12, 1.36 + 0.06 * sin(beat * 5), -0.16);
-      star.roll = style === "wings" ? run * 0.2 * sin(age * 2.6) : 0;
+      pose(strong, run, -0.27, 1.24 + 0.13 * sin(age * 3.6), -0.42);
+      pose(weak, run, 0.06, 1.02 - 0.16 * sin(age * 3.6), -0.56);
+      star.roll = runStyle === "wings" ? run * 0.2 * sin(age * 2.6) : 0;
       break;
     case "leap":
+    case "boxing":
+    case "pumps":
     case "roar": {
       const pump = sin(beat * 9);
       pose(strong, run, -0.4, 2.3 + 0.25 * pump, -1.05 + 0.45 * pump);
+      strong.fingers = 0.96;
       break;
     }
     case "hurry":
       pose(strong, run * 0.9, -0.35 + 0.35 * sin(beat * 8), 0.38, -1.85);
       break;
     case "point":
+    case "salute":
     case "sky":
     case "ear":
       pose(strong, run, -0.22, 2.72, -0.16);
       break;
+    case "rally":
+    case "applause":
+      pose(strong, run, -0.32, 1.78 + 0.22 * sin(age * 4), -0.34);
+      pose(weak, run, -0.26, 1.2, -0.23);
+      break;
+    case "bow":
     case "badge":
       hold(strong, "crest", run);
       pose(weak, run * 0.8, -0.3, 2.3, -0.4);
@@ -300,16 +341,21 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
       both(s, -0.1, lerp(1.5, 2.05, ease((t - 0.5) / 0.6)), -0.22);
       break;
     case "leap": {
-      const air = t < 0.62 ? 4 * (t / 0.62) * (1 - t / 0.62) : 0;
-      star.lift = 0.44 * air * out;
+      // Load the legs before driving up, then absorb the landing.
+      const flight = max(0, t - 0.24);
+      star.lift = max(0, 4.905 * flight * (0.56 - flight)) * out;
+      star.knee = (hands[0] ? -1 : 1) * span(flight, 0, 0.22, 0.28, 0.28) * out;
+      strong.fingers = 0.98;
+      star.dip = (0.095 * span(t, 0, 0.14, 0.14, 0.1) + 0.12 * span(t, 0.8, 0.13, 0.93, 0.32)) * out;
       face(star, crowd, s);
-      const punch = 1 - ease((t - 0.55) / 0.3);
+      const punch = 1 - ease((t - 0.66) / 0.3);
       pose(strong, s, lerp(-0.3 + 0.4 * sin(t * 9), -0.2, punch), lerp(0.4, 2.8, punch), lerp(-1.85, -0.25, punch));
       pose(weak, s * 0.7, 0.2, 0.55, -0.9);
-      star.lean = 0.12 * s * (1 - punch);
+      star.lean = 1.25 * star.dip + 0.07 * s * (1 - punch);
       break;
     }
     case "roar": {
+      weak.fingers = 0.94;
       const shake = 0.05 * sin(beat * 34) * (1 - ease((t - 0.6) / 1.2));
       const drop = 0.5 + 0.5 * sin(t * 6.4);
       face(star, crowd, s);
@@ -342,15 +388,87 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
       break;
     case "badge":
       face(star, crowd, s);
-      hold(strong, "crest", s, t < 1.4 ? max(0, sin(t * 12)) : 0);
+      hold(strong, "crest", s, max(0, sin(t * 12)) * (1 - ease((t - 1.22) / 0.28)));
       pose(weak, s, -0.4, 2.35, -0.25);
       star.nod -= 0.12 * s;
       break;
     case "wings":
       face(star, crowd + 0.5 * sin(t * 1.7), s);
-      both(s, -0.1, 1.5 + 0.08 * sin(t * 3), -0.14);
+      pose(strong, s, -0.26, 1.42 + 0.27 * sin(t * 3), -0.4);
+      pose(weak, s, 0.11, 1.26 - 0.26 * sin(t * 3), -0.49);
       star.roll += 0.17 * s * sin(t * 3.1);
       break;
+    case "bow": {
+      const dip = s * span(t, 0.38, 0.55, 1.18, 0.64);
+      face(star, crowd, s);
+      hold(strong, "crest", s);
+      pose(weak, s, 0.18 + 0.26 * dip, 0.24, -0.4);
+      star.lean = 0.48 * dip;
+      star.dip = 0.046 * dip;
+      star.nod += 0.22 * dip - 0.07 * s;
+      break;
+    }
+    case "boxing": {
+      // Two short punches into the air, each returning to guard.
+      face(star, crowd, s);
+      const jab = span(t, 0.52, 0.19, 0.71, 0.29);
+      const cross = span(t, 1.06, 0.21, 1.27, 0.35);
+      for (const [arm, hit] of [[weak, jab], [strong, cross]] as const) {
+        pose(arm, s, -0.45 - 1.12 * hit, 0.23, -1.97 + 1.73 * hit);
+        arm.fingers = 0.97;
+      }
+      star.twist = (hands[0] ? 1 : -1) * 0.3 * (jab - cross) * s;
+      star.lean = 0.095 * s * (jab + cross);
+      star.dip = 0.044 * s * (1 - jab - cross);
+      break;
+    }
+    case "salute": {
+      // Find the stand, bring the palm to the brow, then wave out to it.
+      const wave = ease((t - 1.22) / 0.42);
+      face(star, crowd, s);
+      hold(strong, "brow", s * (1 - wave));
+      pose(strong, s * wave, -0.34, 2.45 - 0.32 * ease((t - 1.76) / 0.46), -0.17);
+      pose(weak, s, 0.12, 0.43, -0.53);
+      star.nod -= s * (0.14 - 0.12 * span(t, 0.7, 0.16, 0.86, 0.23));
+      break;
+    }
+    case "applause": {
+      const beat = abs(sin(7.4 * t + 0.35 * sin(t * 3)));
+      face(star, crowd, s);
+      star.arms.forEach(a => hold(a, "highClap", s, beat));
+      star.nod -= s * (0.21 + 0.035 * beat);
+      star.twist = s * 0.24 * sin(2.1 * t);
+      break;
+    }
+    case "pumps": {
+      // A quick pull down across the ribs, a breath, then a shorter second one.
+      const pull = span(t, 0.32, 0.22, 0.64, 0.36) + 0.84 * span(t, 1.02, 0.19, 1.37, 0.48);
+      face(star, crowd, s);
+      pose(strong, s, -0.64 + 0.96 * pull, 1.79 - 1.38 * pull, -1.18 - 0.65 * pull);
+      pose(weak, s, 0.18 - 0.57 * pull, 0.42, -1.31);
+      strong.swivel = s * (1.21 - 0.88 * pull);
+      weak.swivel = s * 0.22;
+      weak.fingers = 0.8;
+      star.twist = s * (hands[0] ? 1 : -1) * (0.19 - 0.48 * pull);
+      star.lean = s * (0.24 * pull - 0.1);
+      star.nod += s * (0.14 * pull - 0.13);
+      star.dip = 0.055 * s * pull;
+      break;
+    }
+    case "rally": {
+      face(star, crowd, s);
+      // Scoop the crowd up twice. One arm leads the other by a fraction.
+      star.arms.forEach((a, k) => {
+        const u = t - (k === hands[0] ? 0 : 0.09);
+        const up = span(u, 0.28, 0.37, 0.76, 0.45) + span(u, 1.28, 0.33, 1.77, 0.64);
+        pose(a, s, -0.51, 0.73 + 1.32 * up, -0.54 - 0.53 * up, -0.12);
+        a.swivel = 1.01 * s;
+        a.palmUp = s;
+      });
+      star.lean = 0.13 * s * cos(6 * t - 1);
+      star.nod -= 0.14 * s;
+      break;
+    }
     case "quiet":
       // Both palms up: no offence meant.
       face(star, crowd, s);
@@ -370,8 +488,8 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
   // Team-mates run to him, crowd round and share the hug.
   const order = [...joined].sort((a, b) => a[1] - b[1] || a[0] - b[0]).map(([slot]) => slot);
   const subdued = style === "quiet" || style === "hurry";
-  // The whole group bounces together.
-  const bounce = subdued ? 0 : 0.1 * max(0, sin(beat * 6.2)) ** 2;
+  // Only the pair in the embrace share a rhythm. Others follow their own arrival.
+  const bounce = subdued ? 0 : 0.075 * max(0, sin(t * 6.2)) ** 2;
   const hugger = style === "hurry" ? -1 : (order[0] ?? -1);
   for (let i = team * 11; i < team * 11 + 11; i++) {
     const pos = coords[i];
@@ -390,20 +508,22 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
       a.joy = w;
       continue;
     }
-    a.joy = out;
+    a.joy = subdued ? 0 : ease((age - late) / 0.38) * out;
     face(a, atan2(rx, rz), ease((age - 0.3) / 0.5) * out);
     const there = joined.get(i);
     const near = there === undefined ? 0 : ease((viewFrame - there) / fps / 0.9) * (1 - ease((d - 2.4) / 1.6)) * out;
     const chase = subdued ? 0 : ease((age - late) / 0.4) * (1 - near) * out;
     a.arms.forEach((side, k) => pose(side, mood < 0.3 ? chase : mood < 0.7 && !k ? chase : 0, -0.3, 2.3 + 0.12 * sin(beat * 6 + i), -0.5));
-    if (!near) continue;
+    if (!near || there === undefined) continue;
     const rank = order.indexOf(i);
     const hug = i === hugger ? settled * near : 0;
     const gap = lerp(i === hugger ? 1.05 : 1.15, i === hugger ? 0.46 : 0.86, settled);
     const pull = max(-0.4, min(0.9, d - gap)) * near;
     a.dx = (rx / d) * pull;
     a.dz = (rz / d) * pull;
-    a.lift = bounce * near * (star.kneel > 0.05 ? 0 : 1);
+    const joinedAge = (viewFrame - there) / fps;
+    const hop = max(0, sin((joinedAge - 0.42) * (5.5 + mood))) ** 2;
+    a.lift = (i === hugger ? bounce : subdued || mood < 0.45 ? 0 : 0.085 * hop) * near * (1 - star.kneel);
     const nx = rx / d,
       nz = rz / d;
     if (i === hugger) {
@@ -441,9 +561,12 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
     });
     star.lift += bounce * w;
   } else if (style !== "hurry") {
-    // Nobody close enough yet: he waits for them with open arms.
-    face(star, upfield, settled);
-    both(settled, -0.5, 1.25, -0.3);
+    // No partner yet. Finish facing the stand, release one forearm
+    // a little later and let the recorded idle or stride take over.
+    const release = settled * (1 - ease((t - length - 0.43) / 0.85));
+    face(star, style === "point" ? behind : crowd, release);
+    pose(strong, release * 0.72, -0.24, 0.25, -0.95);
+    star.nod += 0.09 * release;
   }
   return { team, scorer, style, age, since, view, acts };
 }

@@ -3513,6 +3513,21 @@ pub fn chat_prompt(world: &World, career: &Career, text: &str, screens: &[Screen
 /// stays under [`fit::MAX_TOKENS`]: how-tos, then menu descriptions, then
 /// the least important facts give way first.
 pub fn chat_prompt_with(world: &World, career: &Career, text: &str, screens: &[Screen], recent: &[String]) -> (String, String) {
+    chat_prompt_with_budget(world, career, text, screens, recent, None)
+}
+
+/// Like [`chat_prompt_with`], capping the prompt to `budget` (from the effective
+/// local model context window) so tight 2K–4K windows trim facts, menu notes,
+/// and guides cleanly instead of falling back to middle-line slicing.
+pub fn chat_prompt_with_budget(
+    world: &World,
+    career: &Career,
+    text: &str,
+    screens: &[Screen],
+    recent: &[String],
+    budget: Option<u32>,
+) -> (String, String) {
+    let max_toks = budget.unwrap_or_else(fit::MAX_TOKENS).min(fit::MAX_TOKENS()).max(600);
     let screens = registry(world, career, screens);
     let query = fit::with_hints(&format!("{text} {}", recent.iter().rev().take(2).cloned().collect::<Vec<_>>().join(" ")));
     let me = talk::user_title(world, career);
@@ -3525,14 +3540,14 @@ pub fn chat_prompt_with(world: &World, career: &Career, text: &str, screens: &[S
     // The fixed part first: rules, commands and the facts.
     let names_only = fit::menu(&screens, &query, 0);
     let mut fact_text = facts.join("\n");
-    while estimate(&build(&fact_text, "", &names_only)) + 300 > fit::MAX_TOKENS() && facts.len() > 4 {
+    while estimate(&build(&fact_text, "", &names_only)) + 300 > max_toks && facts.len() > 4 {
         facts.pop();
         fact_text = facts.join("\n");
     }
-    let left = fit::MAX_TOKENS().saturating_sub(estimate(&build(&fact_text, "", &names_only)));
+    let left = max_toks.saturating_sub(estimate(&build(&fact_text, "", &names_only)));
     let menu_budget = fit::MENU_TOKENS().min(left / 3);
     let menu = fit::menu(&screens, &query, menu_budget);
-    let left = fit::MAX_TOKENS().saturating_sub(estimate(&build(&fact_text, "", &menu)));
+    let left = max_toks.saturating_sub(estimate(&build(&fact_text, "", &menu)));
     let guide = fit::guide(&sources, &query, fit::GUIDE_TOKENS().min(left));
     let system = build(&fact_text, &guide, &menu);
     (system, text.chars().take(400).collect())

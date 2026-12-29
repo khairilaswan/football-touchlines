@@ -27,6 +27,12 @@ pub use match_resources::*;
 
 pub struct AiState {
     pub(crate) allocation: tokio::sync::RwLock<()>,
+    /// Coordinates `drawing()` unloading local engines against concurrent LLM calls
+    /// without deadlocking `portraits::render()` (which holds `allocation.read()`).
+    /// Lock order: `allocation` -> `drawing_rw` -> `local` / `small`.
+    drawing_rw: tokio::sync::RwLock<()>,
+    /// Serializes engine/model downloads without blocking `ai.local` status/shutdown.
+    download_lock: tauri::async_runtime::Mutex<()>,
     stage: Mutex<Stage>,
     paused_voice: Mutex<Option<crate::voice::VoicePause>>,
     timings: Mutex<match_resources::Timings>,
@@ -57,8 +63,14 @@ pub(crate) const RESTING: &str = "the AI is resting while a picture is drawn";
 
 impl AiState {
     pub fn new(dir: PathBuf) -> AiState {
+        let local = Local::new(&dir);
+        // Reap any orphaned `llama-server` left holding VRAM from an earlier
+        // crashed session before either `local` or `small` is spawned.
+        local.kill_strays();
         AiState {
             allocation: Default::default(),
+            drawing_rw: Default::default(),
+            download_lock: tauri::async_runtime::Mutex::new(()),
             stage: Default::default(),
             paused_voice: Default::default(),
             timings: Default::default(),
@@ -66,7 +78,7 @@ impl AiState {
             config: Mutex::new(AiConfig::load(&dir)),
             catalogue: Catalogue::load(&dir),
             hardware: Mutex::new(None),
-            local: tauri::async_runtime::Mutex::new(Local::new(&dir)),
+            local: tauri::async_runtime::Mutex::new(local),
             small: tauri::async_runtime::Mutex::new(Local::new(&dir)),
             drawing: std::sync::atomic::AtomicUsize::new(0),
             dir,
@@ -76,6 +88,36 @@ impl AiState {
     pub async fn shutdown(&self) {
         self.local.lock().await.stop().await;
         self.small.lock().await.stop().await;
+    }
+
+    /// Approximate VRAM (GiB) used by the configured local LLM(s) including
+    /// KV-cache overhead. Returns 0 when AI is off, online, or CPU-only.
+    pub(crate) fn estimated_vram_gb(&self) -> f64 {
+        let cfg = self.effective();
+        if cfg.mode != Mode::Local || cfg.gpu_layers == 0 {
+            return 0.0;
+        }
+        let kv_q = cfg.advanced.kv_quant;
+        let main_gb = cfg
+            .local_model
+            .as_deref()
+            .and_then(|id| self.catalogue.model(id))
+            .map(|m| resources::estimate_vram_gb(m, cfg.context, cfg.engine_slots(), kv_q))
+            .unwrap_or(0.0);
+        let small_gb = cfg
+            .small_model
+            .as_deref()
+            .filter(|id| Some(*id) != cfg.local_model.as_deref())
+            .and_then(|id| self.catalogue.model(id))
+            .map(|m| resources::estimate_vram_gb(m, cfg.context.min(4096), cfg.engine_slots().min(2), kv_q))
+            .unwrap_or(0.0);
+        let hw = self.hardware();
+        let small_on_gpu = small_gb > 0.0 && hw.vram_gb.is_none_or(|v| main_gb + small_gb <= (v - 0.8).max(0.0));
+        if small_on_gpu {
+            main_gb + small_gb
+        } else {
+            main_gb
+        }
     }
 
     /// A picture starts drawing on this PC. With "rest while drawing" on and
@@ -93,8 +135,10 @@ impl AiState {
         let cfg = self.config();
         if cfg.rest_while_drawing && cfg.mode == Mode::Local {
             // Taking turns: replies already being written finish first (a
-            // few seconds at most), then the engines make way for the picture.
+            // few seconds at most), then acquire `drawing_rw.write()` so no
+            // concurrent request can respawn `llama-server` mid-unload.
             self.gateway.drain(std::time::Duration::from_secs(8)).await;
+            let _exclusive_draw = tokio::time::timeout(std::time::Duration::from_secs(4), self.drawing_rw.write()).await;
             self.local.lock().await.stop().await;
             self.small.lock().await.stop().await;
         }
@@ -105,10 +149,6 @@ impl AiState {
     pub(crate) fn resting(&self) -> bool {
         let cfg = self.config();
         cfg.rest_while_drawing && cfg.runs_here() && self.drawing.load(std::sync::atomic::Ordering::SeqCst) > 0
-    }
-
-    pub(crate) fn catalogue(&self) -> &Catalogue {
-        &self.catalogue
     }
 
     pub(crate) fn config(&self) -> AiConfig {
@@ -124,6 +164,7 @@ impl AiState {
 #[derive(Serialize)]
 pub struct AiSettings {
     config: AiConfig,
+    resolved_profile: Profile,
     catalogue: Catalogue,
     hardware: Hardware,
     recommended: Option<String>,
@@ -137,11 +178,22 @@ pub struct AiSettings {
 async fn settings(ai: &AiState) -> AiSettings {
     let config = ai.config();
     let hardware = ai.hardware();
+    let resolved_profile = config.profile.resolve(&hardware);
     let recommended = resources::recommend(&hardware, &ai.catalogue).map(|m| m.id.clone());
     let local = ai.local.lock().await.status(&ai.catalogue);
     let keys = ai.catalogue.providers.iter().filter(|p| p.needs_key).filter_map(|p| keys::masked(&p.id).map(|k| (p.id.clone(), k))).collect();
     let season_cost = ai.catalogue.season_cost(&config.provider, &config.quick_model, &config.big_model);
-    AiSettings { meter: ai.gateway.meter.lock().unwrap().clone(), catalogue: ai.catalogue.clone(), config, hardware, recommended, local, keys, season_cost }
+    AiSettings {
+        meter: ai.gateway.meter.lock().unwrap().clone(),
+        catalogue: ai.catalogue.clone(),
+        config,
+        resolved_profile,
+        hardware,
+        recommended,
+        local,
+        keys,
+        season_cost,
+    }
 }
 
 #[tauri::command(async)]
@@ -189,9 +241,12 @@ pub async fn ai_install(app: tauri::AppHandle, ai: State<'_, AiState>, model: St
         let _ = app.emit("ai-progress", Progress { label: label.to_string(), done, total });
     };
     {
-        let local = ai.local.lock().await;
-        local.install_server(ai.gateway.http(), &ai.catalogue, &platform, &report).await?;
-        local.download_model(ai.gateway.http(), &m, &report).await?;
+        // Serialize downloads on a dedicated lock rather than holding `ai.local`
+        // so `ai_settings`, `ai_match_stage`, and `shutdown()` never stall.
+        let _dl = ai.download_lock.lock().await;
+        let files = Local::new(&ai.dir);
+        files.install_server(ai.gateway.http(), &ai.catalogue, &platform, &report).await?;
+        files.download_model(ai.gateway.http(), &m, &report).await?;
     }
     if download_only == Some(true) {
         return Ok(settings(&ai).await);
@@ -229,8 +284,14 @@ async fn ensure_local(ai: &AiState, cfg: &AiConfig) -> Result<Option<u16>, Strin
         return Ok(None);
     }
     let mut local = ai.local.lock().await;
+    if ai.resting() {
+        return Err(RESTING.into());
+    }
     let m = cfg.local_model.as_deref().and_then(|id| ai.catalogue.model(id)).ok_or("Pick a model for the AI engine first.")?.clone();
-    local.start_with_threads(&m, cfg.gpu_layers, cfg.context, cfg.engine_slots(), cfg.threads).await.map(Some)
+    local
+        .start_with_options(&m, cfg.gpu_layers, cfg.context, cfg.engine_slots(), cfg.threads, cfg.advanced.kv_quant)
+        .await
+        .map(Some)
 }
 
 pub(crate) async fn ask(ai: &AiState, req: &Request) -> Result<fsw_ai::Completion, String> {
@@ -243,6 +304,10 @@ async fn request_text(ai: &AiState, req: &Request, schema: Option<&serde_json::V
     }
     let start = std::time::Instant::now();
     let _guard = ai.allocation.read().await;
+    let _draw_guard = ai.drawing_rw.read().await;
+    if ai.resting() {
+        return Err(RESTING.into());
+    }
     let result = async {
         let mut cfg = ai.effective();
         if schema.is_some() {
@@ -258,7 +323,8 @@ async fn request_text(ai: &AiState, req: &Request, schema: Option<&serde_json::V
         } else {
             ai.gateway.complete(&cfg, &ai.catalogue, route, req).await.map_err(|e| e.to_string())
         }
-    }.await;
+    }
+    .await;
     ai.timings.lock().unwrap().observe(start.elapsed(), &result);
     result
 }
@@ -270,6 +336,36 @@ async fn request_text(ai: &AiState, req: &Request, schema: Option<&serde_json::V
 pub(crate) async fn grounded<T>(
     state: &State<'_, AppState>,
     ai: &AiState,
+    req: &Request,
+    first: T,
+    text_of: impl Fn(&T) -> String,
+    parse: impl Fn(&str) -> Option<T>,
+    earlier: &[String],
+) -> (T, Vec<String>) {
+    grounded_inner(state, ai, None, req, first, text_of, parse, earlier).await
+}
+
+/// Like [`grounded`], resetting and re-streaming the UI bubble on retries so
+/// streamed dialogue never abruptly snaps to a different unstreamed reply.
+async fn grounded_streaming<T>(
+    app: &tauri::AppHandle,
+    conv_id: u32,
+    state: &State<'_, AppState>,
+    ai: &AiState,
+    req: &Request,
+    first: T,
+    text_of: impl Fn(&T) -> String,
+    parse: impl Fn(&str) -> Option<T>,
+    earlier: &[String],
+) -> (T, Vec<String>) {
+    grounded_inner(state, ai, Some((app, conv_id)), req, first, text_of, parse, earlier).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn grounded_inner<T>(
+    state: &State<'_, AppState>,
+    ai: &AiState,
+    stream_target: Option<(&tauri::AppHandle, u32)>,
     req: &Request,
     first: T,
     text_of: impl Fn(&T) -> String,
@@ -314,8 +410,22 @@ pub(crate) async fn grounded<T>(
             fresh_tries += 1;
             extra.push(fresh::correction());
         }
-        let again = Request { system: format!("{}\n{}", req.system, extra.join("\n")), history: req.history.clone(), user: req.user.clone(), big: req.big };
-        let Ok(c) = ask(ai, &again).await else { break };
+        let again = Request {
+            system: format!("{}\n{}", req.system, extra.join("\n")),
+            history: req.history.clone(),
+            user: req.user.clone(),
+            big: req.big,
+            json_mode: req.json_mode,
+        };
+        let done = if let Some((app, conv_id)) = stream_target {
+            // Clear the rejected streamed bubble back to the typing indicator
+            // and stream the replacement response progressively.
+            let _ = app.emit("talk-stream", TalkStream { id: conv_id, text: String::new() });
+            ask_streaming(app, ai, conv_id, &again).await
+        } else {
+            ask(ai, &again).await
+        };
+        let Ok(c) = done else { break };
         let Some(a) = parse(&c.text) else { break };
         answer = a;
         bad = check(&answer);
@@ -326,6 +436,8 @@ pub(crate) async fn grounded<T>(
 }
 
 /// Starts the small model's engine if one is chosen. Returns its port.
+/// Clamps slots and falls back to CPU (or skips) if running alongside the main
+/// model would exceed the graphics card's VRAM budget.
 async fn ensure_small(ai: &AiState, cfg: &AiConfig) -> Result<Option<u16>, String> {
     if cfg.mode != Mode::Local {
         return Ok(None);
@@ -333,9 +445,39 @@ async fn ensure_small(ai: &AiState, cfg: &AiConfig) -> Result<Option<u16>, Strin
     let Some(m) = cfg.small_model.as_deref().filter(|id| Some(*id) != cfg.local_model.as_deref()).and_then(|id| ai.catalogue.model(id)).cloned() else {
         return Ok(None);
     };
+    let small_ctx = cfg.context.min(4096);
+    let small_slots = cfg.engine_slots().min(2);
+    let kv_q = cfg.advanced.kv_quant;
+    let hw = ai.hardware();
+    let mut gpu_layers = cfg.gpu_layers;
+    let mut threads = cfg.threads;
+    if gpu_layers > 0 {
+        if let Some(vram) = hw.vram_gb {
+            let main_gb = cfg
+                .local_model
+                .as_deref()
+                .and_then(|id| ai.catalogue.model(id))
+                .map(|main| resources::estimate_vram_gb(main, cfg.context, cfg.engine_slots(), kv_q))
+                .unwrap_or(0.0);
+            let small_gb = resources::estimate_vram_gb(&m, small_ctx, small_slots, kv_q);
+            if main_gb + small_gb > (vram - 0.8).max(0.0) {
+                if m.cpu_ram_gb.is_some_and(|ram| hw.ram_gb >= ram) {
+                    gpu_layers = 0;
+                    let cores = std::thread::available_parallelism().map_or(2, usize::from) as u32;
+                    let cap = cores.saturating_sub(2).clamp(1, 4);
+                    threads = Some(threads.unwrap_or(cap).clamp(1, cap));
+                } else {
+                    return Ok(None);
+                }
+            }
+        }
+    }
     let mut small = ai.small.lock().await;
-    // Short posts need little context.
-    small.start_with(&m, cfg.gpu_layers, cfg.context.min(4096), cfg.parallel).await.map(Some)
+    if ai.resting() {
+        return Err(RESTING.into());
+    }
+    // Short posts need little context and at most 2 slots.
+    small.start_with_options(&m, gpu_layers, small_ctx, small_slots, threads, kv_q).await.map(Some)
 }
 
 /// A PC that cannot word background lines quickly: no graphics card with
@@ -355,6 +497,10 @@ pub(crate) async fn ask_background(ai: &AiState, req: &Request) -> Result<fsw_ai
         return Err(RESTING.into());
     }
     let _guard = ai.allocation.read().await;
+    let _draw_guard = ai.drawing_rw.read().await;
+    if ai.resting() {
+        return Err(RESTING.into());
+    }
     if ai.in_match() {
         return Err(fsw_ai::gateway::AiError::Busy.to_string());
     }
@@ -368,6 +514,7 @@ pub(crate) async fn ask_background(ai: &AiState, req: &Request) -> Result<fsw_ai
             cfg.context = cfg.context.min(4096);
             Gateway::route(&cfg, &ai.catalogue, false, Some(port), keys::get)
         }
+        Err(e) if e == RESTING => return Err(e),
         _ => {
             let port = ensure_local(ai, &cfg).await?;
             Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get)
@@ -397,6 +544,7 @@ pub async fn ai_test(ai: State<'_, AiState>, name: Option<String>) -> Result<AiT
         history: vec![],
         user,
         big: false,
+        json_mode: true,
     };
     let c = ask(&ai, &req).await?;
     let text = chat::parse_reply(&c.text).map(|r| r.reply).unwrap_or(c.text);
@@ -449,7 +597,7 @@ fn spawn_ai_summary(app: &tauri::AppHandle, state: &State<'_, AppState>, cfg: &A
     let prompt = with_career(state, |w, c, _| Ok(chat::summary_prompt(w, c, id))).ok().flatten();
     let Some((system, user)) = prompt else { return };
     let app = app.clone();
-    let req = Request { system, history: vec![], user, big: false };
+    let req = Request { system, history: vec![], user, big: false, json_mode: false };
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
         let ai = app.state::<AiState>();
@@ -476,6 +624,10 @@ async fn ask_streaming(app: &tauri::AppHandle, ai: &AiState, conv_id: u32, req: 
     }
     let start = std::time::Instant::now();
     let _guard = ai.allocation.read().await;
+    let _draw_guard = ai.drawing_rw.read().await;
+    if ai.resting() {
+        return Err(RESTING.into());
+    }
     let result = async {
         let cfg = ai.effective();
         let port = ensure_local(ai, &cfg).await?;
@@ -492,7 +644,8 @@ async fn ask_streaming(app: &tauri::AppHandle, ai: &AiState, conv_id: u32, req: 
             })
             .await
             .map_err(|e| e.to_string())
-    }.await;
+    }
+    .await;
     ai.timings.lock().unwrap().observe(start.elapsed(), &result);
     result
 }
@@ -511,6 +664,7 @@ pub async fn talk_say(
     let cfg = ai.config();
     let eff = ai.effective();
     let budget = fsw_ai::gateway::prompt_budget(&eff, fsw_core::talk::prompt::MAX_TOKENS());
+    let history_turns = eff.advanced.history_turns;
     let level = match cfg.intensity {
         fsw_ai::Intensity::Low => 0,
         fsw_ai::Intensity::Normal => 1,
@@ -521,14 +675,20 @@ pub async fn talk_say(
     let led = cfg.mode != Mode::Off && chat::ai_decides();
     let plan = with_career(&state, |w, c, _| {
         ai.gateway.reset_season(c.season.year);
-        chat::prepare_led_with_budget(w, c, id, &text, approach, level, led, tone.as_deref(), screen_ctx.as_ref(), Some(budget))
+        chat::prepare_led_with_options(w, c, id, &text, approach, level, led, tone.as_deref(), screen_ctx.as_ref(), Some(budget), history_turns)
     })?;
     let mut note = None;
     let mut tps: Option<f32> = None;
     let reply = if cfg.mode == Mode::Off {
         None
     } else {
-        let req = Request { system: plan.prompt.system.clone(), history: plan.prompt.history.clone(), user: plan.prompt.user.clone(), big: plan.prompt.big };
+        let req = Request {
+            system: plan.prompt.system.clone(),
+            history: plan.prompt.history.clone(),
+            user: plan.prompt.user.clone(),
+            big: plan.prompt.big,
+            json_mode: true,
+        };
         match ask_streaming(&app, &ai, id, &req).await {
             Ok(c) => {
                 tps = c.tokens_per_sec;
@@ -545,7 +705,7 @@ pub async fn talk_say(
                                 .map(|x| x.turns.iter().filter(|t| !t.user).map(|t| t.text.clone()).collect())
                                 .unwrap_or_default())
                         })?;
-                        let (mut r, bad) = grounded(&state, &ai, &req, r, text_of, chat::parse_reply, &earlier).await;
+                        let (mut r, bad) = grounded_streaming(&app, id, &state, &ai, &req, r, text_of, chat::parse_reply, &earlier).await;
                         // Sentences that only repeat an earlier line go; nothing new left means the game's own words.
                         // Keep an intentionally empty `reply` when `question` carries a press follow-up.
                         let had_reply = !r.reply.trim().is_empty();
@@ -604,12 +764,13 @@ pub async fn talk_say(
             .unwrap_or_default();
         let handoff_who = with_career(&state, |w, c, _| Ok(chat::handoff_target(w, c, id, &text, &primary_reply_text))).ok().flatten();
         if let Some(target_who) = handoff_who {
-            if let Ok(hp) = with_career(&state, |w, c, _| chat::prepare_handoff_with_budget(w, c, id, target_who, screen_ctx.as_ref(), Some(budget))) {
+            if let Ok(hp) = with_career(&state, |w, c, _| chat::prepare_handoff_with_options(w, c, id, target_who, screen_ctx.as_ref(), Some(budget), history_turns)) {
                 let hreq = Request {
                     system: hp.prompt.system.clone(),
                     history: hp.prompt.history.clone(),
                     user: hp.prompt.user.clone(),
                     big: hp.prompt.big,
+                    json_mode: true,
                 };
                 if let Ok(hc) = ask(&ai, &hreq).await {
                     if let Some(hr) = chat::parse_reply(&hc.text) {
@@ -643,7 +804,7 @@ pub async fn talk_say(
     if cfg.mode != Mode::Off && level >= 1 && !view.conv.open && view.conv.presser.as_ref().is_some_and(|p| !p.headlines.is_empty()) {
         let hp = with_career(&state, |w, c, _| Ok(fsw_core::talk::press::headline_prompt(w, c, &view.conv)))?;
         if let Some(hp) = hp {
-            let req = Request { system: hp.system, history: hp.history, user: hp.user, big: false };
+            let req = Request { system: hp.system, history: hp.history, user: hp.user, big: false, json_mode: true };
             tauri::async_runtime::spawn(async move {
                 use tauri::Manager;
                 let ai = app.state::<AiState>();
@@ -679,7 +840,7 @@ pub async fn talk_suggest_replies(
         return Ok(fallback);
     }
     let ctx = format!("{system}\n{user}");
-    let req = Request { system, history: vec![], user, big: false };
+    let req = Request { system, history: vec![], user, big: false, json_mode: true };
     match ask_background(&ai, &req).await {
         Ok(done) => {
             let clean = fsw_core::talk::model_text::strip_thinking(&done.text);
@@ -764,7 +925,7 @@ pub async fn talk_quick_word(
         None
     } else {
         let p = with_career(&state, |w, c, _| Ok(fsw_core::talk::quick::quick_word_prompt(w, c, who, &text)))?;
-        let req = Request { system: p.system, history: p.history, user: p.user, big: false };
+        let req = Request { system: p.system, history: p.history, user: p.user, big: false, json_mode: false };
         let clean_line = |raw: &str| -> Option<String> {
             let stripped = fsw_core::talk::model_text::strip_thinking(raw);
             stripped
@@ -788,6 +949,7 @@ pub async fn talk_quick_word(
                             history: req.history.clone(),
                             user: req.user.clone(),
                             big: false,
+                            json_mode: false,
                         };
                         if let Ok(retry_done) = ask_background(&ai, &retry_req).await {
                             if let Some(retry_line) = clean_line(&retry_done.text) {
@@ -873,13 +1035,14 @@ pub async fn talk_action(
     let cfg = ai.config();
     let eff = ai.effective();
     let budget = fsw_ai::gateway::prompt_budget(&eff, fsw_core::talk::prompt::MAX_TOKENS());
+    let history_turns = eff.advanced.history_turns;
     let led = cfg.mode != Mode::Off && chat::ai_decides();
 
     let (prepared, plan_opt) = with_career(&state, |w, c, _| {
         ai.gateway.reset_season(c.season.year);
         let prepared = actions::perform_mechanics(w, c, id, action)?;
         let plan = if led && prepared.use_ai {
-            Some(actions::prepare_ai_reaction(w, c, &prepared, Some(budget))?)
+            Some(actions::prepare_ai_reaction_with_options(w, c, &prepared, Some(budget), history_turns)?)
         } else {
             None
         };
@@ -907,6 +1070,7 @@ pub async fn talk_action(
         history: plan.prompt.history.clone(),
         user: plan.prompt.user.clone(),
         big: plan.prompt.big,
+        json_mode: true,
     };
     let reply = match ask_streaming(&app, &ai, id, &req).await {
         Ok(c) => {
@@ -922,7 +1086,7 @@ pub async fn talk_action(
                             .map(|x| x.turns.iter().filter(|t| !t.user).map(|t| t.text.clone()).collect())
                             .unwrap_or_default())
                     })?;
-                    let (mut r, bad) = grounded(&state, &ai, &req, r, text_of, chat::parse_reply, &earlier).await;
+                    let (mut r, bad) = grounded_streaming(&app, id, &state, &ai, &req, r, text_of, chat::parse_reply, &earlier).await;
                     if !r.reply.trim().is_empty() {
                         r.reply = fsw_core::talk::fresh::new_part(&r.reply, &earlier);
                         if r.reply.is_empty() {
@@ -1222,6 +1386,9 @@ pub async fn match_talk(
         }
     }
     let cfg = ai.config();
+    let eff = ai.effective();
+    let budget = fsw_ai::gateway::prompt_budget(&eff, 4096);
+    let history_turns = eff.advanced.history_turns;
     // A quick shout button during play is instant and on rules.
     let led = cfg.mode != Mode::Off && match_ai::ai_decides() && !(phase == Phase::InPlay && shout.is_some());
     let rules_tone = shout.unwrap_or_else(|| tt::read_tone(&plain));
@@ -1250,9 +1417,27 @@ pub async fn match_talk(
             let live = state.live.lock().map_err(|e| e.to_string())?;
             let session = live.as_ref().ok_or("no match is being played")?;
             with_career(&state, |w, c, _| {
-                let (p, roster) = match_ai::talk_prompt_at(w, c, session, phase, player, shout, &plain, &history, &extra, at_frame);
+                let (p, roster) = match_ai::talk_prompt_at_with_options(
+                    w,
+                    c,
+                    session,
+                    phase,
+                    player,
+                    shout,
+                    &plain,
+                    &history,
+                    &extra,
+                    Some(budget),
+                    history_turns,
+                    at_frame,
+                );
                 let opps = match_ai::opp_roster(w, c, session);
-                Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, tt::speaker_names(w, c, session, player), roster, opps))
+                Ok((
+                    Request { system: p.system, history: p.history, user: p.user, big: false, json_mode: true },
+                    tt::speaker_names(w, c, session, player),
+                    roster,
+                    opps,
+                ))
             })?
         };
         let one = player;
@@ -1283,6 +1468,7 @@ pub async fn match_talk(
                             history: req.history.clone(),
                             user: req.user.clone(),
                             big: req.big,
+                            json_mode: req.json_mode,
                         };
                         if let Ok(c) = ask(&ai, &again).await {
                             if let Some((s2, v2)) = parse(&c.text) {
@@ -1443,9 +1629,9 @@ pub async fn match_talk(
                     note_private(w, c, session, Listener::Player(id), &plain);
                 }
             }
-            let p = tt::build_prompt_at(w, c, session, phase, player, tone, &plain, &landed, &history, &extra, at_frame);
+            let p = tt::build_prompt_at_with_options(w, c, session, phase, player, tone, &plain, &landed, &history, &extra, Some(budget), history_turns, at_frame);
             let classic = tt::classic_reply(w, c, session, phase, player, tone, !line.is_empty() || !apply, &plain, &extra);
-            Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, tt::speaker_names(w, c, session, player), classic))
+            Ok((Request { system: p.system, history: p.history, user: p.user, big: false, json_mode: false }, tt::speaker_names(w, c, session, player), classic))
         })?;
         (line, session.snapshot(), req, names, classic, singled, effect)
     };
@@ -1522,7 +1708,7 @@ pub async fn match_talk_guest(
             let g = tt::guest(w, c, session, phase, who)?;
             let led_req = led.then(|| {
                 let (p, roster) = match_ai::guest_prompt(w, c, session, phase, &g);
-                (Request { system: p.system, history: p.history, user: p.user, big: false }, tt::guest_names(w, c, session, &g), roster)
+                (Request { system: p.system, history: p.history, user: p.user, big: false, json_mode: true }, tt::guest_names(w, c, session, &g), roster)
             });
             Ok((g, led_req))
         })?
@@ -1595,7 +1781,7 @@ pub async fn match_talk_guest(
         let (req, names, classic) = with_career(&state, |w, c, _| {
             let p = tt::guest_prompt(w, c, session, phase, &g);
             Ok((
-                Request { system: p.system, history: p.history, user: p.user, big: false },
+                Request { system: p.system, history: p.history, user: p.user, big: false, json_mode: false },
                 tt::guest_names(w, c, session, &g),
                 tt::guest_reply(w, c, session, phase, &g),
             ))
@@ -1674,6 +1860,9 @@ pub async fn bench_talk(
         }
     }
     let cfg = ai.config();
+    let eff = ai.effective();
+    let budget = fsw_ai::gateway::prompt_budget(&eff, 4096);
+    let history_turns = eff.advanced.history_turns;
     let led = cfg.mode != Mode::Off && match_ai::ai_decides() && ask_as.is_none();
     let mut note = None;
     // AI-led: the model reads the request first.
@@ -1683,7 +1872,7 @@ pub async fn bench_talk(
             let session = live.as_ref().ok_or("no match is being played")?;
             with_career(&state, |w, c, _| {
                 let name = talk::name(w, c, who);
-                let (facts, asked, rule) = match who {
+                let (facts, asked, rule, json_mode) = match who {
                     Who::Staff(id) => {
                         if !w.staff.iter().any(|s| s.id == id && s.club_id == Some(c.club_id)) {
                             return Err("he is not on your staff".into());
@@ -1699,21 +1888,21 @@ pub async fn bench_talk(
                             )
                         };
                         facts.extend(extra);
-                        (facts, Ask::Advice, rule)
+                        (facts, Ask::Advice, rule, false)
                     }
                     Who::Player(id) => {
                         if !session.sheets()[session.side()].bench.iter().any(|p| p.id == id) {
                             return Err("he is not on the bench".into());
                         }
-                        (bench::sub_state(w, c, session, id), Ask::Chat, match_ai::sub_rule())
+                        (bench::sub_state(w, c, session, id), Ask::Chat, match_ai::sub_rule(), true)
                     }
                     _ => return Err("only staff and substitutes sit on the bench".into()),
                 };
-                let mut p = bench::bench_prompt_at(w, c, session, who, asked, &facts, "", &plain, &history, at_frame);
+                let mut p = bench::bench_prompt_at_with_options(w, c, session, who, asked, &facts, "", &plain, &history, Some(budget), history_turns, at_frame);
                 p.system.push_str(&rule);
                 let snap = session.snapshot_at(at_frame);
                 let known = format!("{} {} {} {}", facts.join(" "), snap.minute, snap.score[0], snap.score[1]);
-                Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, name, known))
+                Ok((Request { system: p.system, history: p.history, user: p.user, big: false, json_mode }, name, known))
             })?
         };
         match (who, ask(&ai, &req).await) {
@@ -1824,8 +2013,8 @@ pub async fn bench_talk(
                 Who::Staff(id) => note_private(w, c, session, Listener::Staff(id), &plain),
                 _ => {}
             }
-            let p = bench::bench_prompt_at(w, c, session, who, asked, &facts, &line, &plain, &history, at_frame);
-            Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, bench::bench(w, c, session)))
+            let p = bench::bench_prompt_at_with_options(w, c, session, who, asked, &facts, &line, &plain, &history, Some(budget), history_turns, at_frame);
+            Ok((Request { system: p.system, history: p.history, user: p.user, big: false, json_mode: false }, bench::bench(w, c, session)))
         })?;
         (classic, name, line, asked, req, bench_now, session.snapshot())
     };
@@ -1872,7 +2061,7 @@ pub async fn match_colour(state: State<'_, AppState>, ai: State<'_, AiState>, mo
         let session = live.as_ref().ok_or("no match is being played")?;
         with_career(&state, |w, c, _| {
             let (p, names) = colour::colour_prompt(w, c, session, &moment);
-            Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, names))
+            Ok((Request { system: p.system, history: p.history, user: p.user, big: false, json_mode: false }, names))
         })?
     };
     match ask(&ai, &req).await {

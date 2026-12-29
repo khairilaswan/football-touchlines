@@ -490,6 +490,9 @@ pub fn is_reserve_club_name(raw: &str) -> bool {
         " b-team",
         " ii fc",
         " b fc",
+        // Club Brugge and Anderlecht.
+        " nxt",
+        " futures",
     ];
     if SUFFIXES.iter().any(|s| lower.ends_with(s)) {
         return true;

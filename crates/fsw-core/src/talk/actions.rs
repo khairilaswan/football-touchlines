@@ -1218,6 +1218,17 @@ pub fn prepare_ai_reaction(
     prepared: &PreparedAction,
     budget: Option<u32>,
 ) -> Result<chat::Plan, String> {
+    prepare_ai_reaction_with_options(world, career, prepared, budget, None)
+}
+
+/// Like [`prepare_ai_reaction`], also forwarding `history_turns`.
+pub fn prepare_ai_reaction_with_options(
+    world: &World,
+    career: &Career,
+    prepared: &PreparedAction,
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+) -> Result<chat::Plan, String> {
     chat::prepare_ai_action_plan(
         world,
         career,
@@ -1227,6 +1238,7 @@ pub fn prepare_ai_reaction(
         &prepared.action_brief,
         &prepared.fallback.reply,
         budget,
+        history_turns,
     )
 }
 

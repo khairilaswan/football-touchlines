@@ -136,7 +136,11 @@ export default function AiSetup({
   const options = [...s.catalogue.models].sort((a, b) => a.params_b - b.params_b);
   const managed =
     cfg.mode === "local" &&
-    (cfg.profile == null || cfg.profile === "auto" ? hw.ram_gb < 24 || (hw.vram_gb ?? 0) < 11 : cfg.profile !== "custom");
+    (cfg.profile == null || cfg.profile === "auto"
+      ? s.resolved_profile != null
+        ? s.resolved_profile !== "custom"
+        : hw.ram_gb < 24 || (hw.vram_gb ?? 0) < 11
+      : cfg.profile !== "custom");
 
   const pick = (c: Choice) => {
     setChoice(c);

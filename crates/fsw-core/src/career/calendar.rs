@@ -522,6 +522,51 @@ impl SeasonDates {
         clear_christmas(dates)
     }
 
+    /// A midweek for cup rounds that only clubs below the top division play
+    /// (the lower-league trophy, the main cup's early rounds): the Wednesday
+    /// nearest `want` with no shared cup week, no round in `taken` and no
+    /// midweek league round of a long league beside it. European weeks are
+    /// fine, since none of these clubs play in Europe.
+    fn lower_midweek(&self, want: Date, taken: &[Date]) -> Date {
+        let first = want.next_weekday(WED);
+        let league: Vec<Date> = self.league_dates(LONG_LEAGUE).into_iter().filter(|d| d.weekday() < 5).collect();
+        let free = |d: Date| {
+            !no_match_day(d)
+                && d > self.league_start
+                && self.cup_weeks.iter().chain(taken).all(|c| d.days_until(*c).abs() >= 4)
+                && league.iter().all(|l| d.days_until(*l).abs() >= 2)
+        };
+        (0..=6i64).flat_map(|k| [7 * k, -7 * k]).map(|k| first.add_days(k)).find(|&d| free(d)).unwrap_or(first)
+    }
+
+    /// The home nation's three cups, on the real pattern, so that no club
+    /// can have two cup ties in one week.
+    fn home_cups(&self) -> HomeCups {
+        let w = &self.cup_weeks;
+        let y = self.year;
+        // The main cup starts in November with clubs from the third tier
+        // down, before the big clubs join in January. Its second round
+        // leaves the shared week in early December to the league cup.
+        let main_second = self.lower_midweek(w[4].add_days(-9), &[w[3]]);
+        let main = vec![w[3], main_second, w[5], w[7], w[8], w[9], w[9].add_days(17), self.cup_final()];
+        // The league cup: a first round between the opening weekends, then
+        // shared weeks to a semi-final in late January and a final on a
+        // Sunday in late February.
+        let league = vec![self.league_start.add_days(4), w[0], w[1], w[2], w[4], w[6], w[7].add_days(11)];
+        // The lower-league trophy takes free midweeks around both, and has
+        // its final on a Sunday in April.
+        let mut taken = main.clone();
+        taken.extend(&league);
+        let mut trophy = Vec::new();
+        for want in [Date::new(y, 9, 30), Date::new(y, 11, 4), Date::new(y, 12, 15), Date::new(y + 1, 1, 13), Date::new(y + 1, 2, 24)] {
+            let d = self.lower_midweek(want, &taken);
+            taken.push(d);
+            trophy.push(d);
+        }
+        trophy.push(w[9].add_days(11));
+        HomeCups { main, league, trophy }
+    }
+
     pub fn playoff_semi(&self) -> Date {
         self.league_end.add_days(4)
     }
@@ -652,10 +697,15 @@ impl SeasonDates {
         let mut last: Option<Date> = Some(qualifying[3][1]);
         let mut next = |want: Date| step(&mut last, want);
         let m = |mo: u8, d: u8, yy: i32| Date::new(yy, mo, d);
-        let league: Vec<Date> = [m(9, 15, y), m(9, 29, y), m(10, 20, y), m(11, 3, y), m(11, 24, y), m(12, 8, y), m(1, 19, y + 1), m(1, 26, y + 1)]
-            .into_iter()
-            .map(&mut next)
-            .collect();
+        // Level 3 plays six matchdays, October to mid-December.
+        let league: Vec<Date> = if level >= 3 {
+            vec![m(10, 13, y), m(10, 20, y), m(11, 3, y), m(11, 24, y), m(12, 8, y), m(12, 15, y)]
+        } else {
+            vec![m(9, 15, y), m(9, 29, y), m(10, 20, y), m(11, 3, y), m(11, 24, y), m(12, 8, y), m(1, 19, y + 1), m(1, 26, y + 1)]
+        }
+        .into_iter()
+        .map(&mut next)
+        .collect();
         let playoff = [next(m(2, 16, y + 1)), next(m(2, 23, y + 1))];
         let last16 = [next(m(3, 9, y + 1)), next(m(3, 16, y + 1))];
         let quarter = [next(m(4, 6, y + 1)), next(m(4, 13, y + 1))];
@@ -672,12 +722,19 @@ impl SeasonDates {
     }
 }
 
+/// Round dates of the home nation's three cups, first round to final.
+struct HomeCups {
+    main: Vec<Date>,
+    league: Vec<Date>,
+    trophy: Vec<Date>,
+}
+
 /// When a European competition's rounds are played.
 #[derive(Debug, Clone)]
 pub struct EuroDates {
     /// First and second legs of Q1, Q2, Q3 and the play-off round.
     pub qualifying: [[Date; 2]; 4],
-    /// Eight league phase matchdays.
+    /// Eight league phase matchdays (six at level 3).
     pub league: Vec<Date>,
     /// Knockout phase play-offs.
     pub playoff: [Date; 2],
@@ -727,6 +784,9 @@ pub fn intl_windows(year: i32, cup_weeks: &[Date], league_end: Date) -> Vec<[Dat
 /// ones play every Saturday from the start (and add Tuesdays when needed).
 const SPREAD_BELOW: usize = 34;
 
+/// Rounds of the longest leagues (24 clubs), which need midweek dates.
+const LONG_LEAGUE: usize = 46;
+
 /// The rounds of a league whose clubs meet `robins` times: the double round
 /// robin, then again from its start for a third or fourth meeting.
 pub fn league_rounds(clubs: &[Id], robins: usize, rng: &mut Rng) -> Vec<Vec<(Id, Id)>> {
@@ -774,40 +834,48 @@ pub fn league_fixtures(world: &World, dates: &SeasonDates, rng: &mut Rng, next_i
 /// Cup plans: which clubs enter which round and when each round is played.
 pub fn cup_plans(world: &World, dates: &SeasonDates) -> Vec<CupState> {
     let w = &dates.cup_weeks;
+    let home = dates.home_cups();
     let round = |date: Date, entrants: Vec<Id>, regional: bool, trim: bool| CupRound { date, entrants, regional, trim, drawn: false };
     let mut out = Vec::new();
     for comp in world.competitions.iter().filter(|c| c.kind == CompetitionKind::Cup) {
         // Only clubs of the cup's own nation enter.
-        let clubs_in = |tiers: &[u8]| -> Vec<Id> { world.clubs.iter().filter(|c| c.nation == comp.nation && tiers.contains(&c.tier)).map(|c| c.id).collect() };
+        // B teams stay out of their nation's cups, so the number of rounds
+        // is counted without them (unless there are too few other clubs).
+        let clubs_in = |tiers: &[u8]| -> Vec<Id> {
+            let all: Vec<Id> = world.clubs.iter().filter(|c| c.nation == comp.nation && tiers.contains(&c.tier)).map(|c| c.id).collect();
+            let first_teams: Vec<Id> = all.iter().copied().filter(|&c| !world.is_reserve_club(c)).collect();
+            if first_teams.len() >= 2 {
+                first_teams
+            } else {
+                all
+            }
+        };
         let rounds = match comp.key.as_str() {
-            "kingdom_cup" => vec![
-                round(w[3], clubs_in(&[3, 4, 5]), false, false),
-                round(w[4], vec![], false, false),
-                round(w[5], clubs_in(&[1, 2]), false, false),
-                round(w[6], vec![], false, false),
-                round(w[7], vec![], false, false),
-                round(w[8], vec![], false, false),
-                round(w[9], vec![], false, false),
-                round(dates.cup_final(), vec![], false, false),
-            ],
-            "pyramid_cup" => vec![
-                round(w[0], clubs_in(&[1, 2, 3, 4]), false, true),
-                round(w[1], vec![], false, false),
-                round(w[2], vec![], false, false),
-                round(w[4], vec![], false, false),
-                round(w[5], vec![], false, false),
-                round(w[7], vec![], false, false),
-                // Final on a Sunday in late February.
-                round(w[7].add_days(11), vec![], false, false),
-            ],
-            "lower_trophy" => vec![
-                round(w[1], clubs_in(&[3, 4]), true, true),
-                round(w[3], vec![], true, false),
-                round(w[5], vec![], false, false),
-                round(w[6], vec![], false, false),
-                round(w[8], vec![], false, false),
-                round(w[9].add_days(17), vec![], false, false),
-            ],
+            "kingdom_cup" => home
+                .main
+                .iter()
+                .enumerate()
+                .map(|(i, &d)| {
+                    let entrants = match i {
+                        0 => clubs_in(&[3, 4, 5]),
+                        2 => clubs_in(&[1, 2]),
+                        _ => vec![],
+                    };
+                    round(d, entrants, false, false)
+                })
+                .collect(),
+            "pyramid_cup" => home
+                .league
+                .iter()
+                .enumerate()
+                .map(|(i, &d)| round(d, if i == 0 { clubs_in(&[1, 2, 3, 4]) } else { vec![] }, false, i == 0))
+                .collect(),
+            "lower_trophy" => home
+                .trophy
+                .iter()
+                .enumerate()
+                .map(|(i, &d)| round(d, if i == 0 { clubs_in(&[3, 4]) } else { vec![] }, i < 2, i == 0))
+                .collect(),
             // A nation's main cup abroad: the field is trimmed to a power
             // of two in the first round (the strongest clubs get byes), then
             // one-off ties to a final.

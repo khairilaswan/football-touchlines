@@ -49,9 +49,25 @@ const OPENERS: Record<TalkPhase, string> = {
   in_play: "e.g. “Push up, lads, press them!”",
 };
 
+/** Strips markdown `*stage directions*` while preserving `[action]` beats and unwrapping single-word emphasis. */
+export function stripAsteriskActions(text: string): string {
+  return text
+    .replace(/\*{1,2}([^*\n]+?)\*{1,2}/g, (match, inner: string, offset: number, full: string) => {
+      const trimmed = inner.trim();
+      if (!trimmed) return "";
+      const beforeEmpty = full.slice(0, offset).trim().length === 0;
+      const afterEmpty = full.slice(offset + match.length).trim().length === 0;
+      const multiWord = trimmed.split(/\s+/).length >= 2;
+      return beforeEmpty || afterEmpty || multiWord ? " " : trimmed;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** A spoken line; a leading [action] is shown as body language. */
 export function Spoken({ text }: { text: string }) {
-  const parts = text.split(/(\[[^\]]{1,80}\])/g).filter((p) => p.trim());
+  const cleaned = stripAsteriskActions(text);
+  const parts = cleaned.split(/(\[[^\]]{1,80}\])/g).filter((p) => p.trim());
   return (
     <>
       {parts.map((p, i) =>

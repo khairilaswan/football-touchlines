@@ -25,6 +25,9 @@ pub struct LlamaCpp {
     pub fallback_tag: String,
     /// Release asset suffix by "os-arch".
     pub assets: BTreeMap<String, String>,
+    /// CPU-only release asset suffix by "os-arch", used when no Vulkan ICD is present.
+    #[serde(default)]
+    pub cpu_assets: BTreeMap<String, String>,
     pub licence: String,
 }
 

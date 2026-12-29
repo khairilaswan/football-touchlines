@@ -380,7 +380,7 @@ pub fn build_prompt(
     history: &[(bool, String)],
     extra: &Extra,
 ) -> Prompt {
-    build_prompt_at(world, career, session, phase, player, tone, text, line, history, extra, None)
+    build_prompt_at_with_options(world, career, session, phase, player, tone, text, line, history, extra, None, None, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -397,29 +397,93 @@ pub fn build_prompt_at(
     extra: &Extra,
     at_frame: Option<u32>,
 ) -> Prompt {
+    build_prompt_at_with_options(world, career, session, phase, player, tone, text, line, history, extra, None, None, at_frame)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_prompt_with_options(
+    world: &World,
+    career: &Career,
+    session: &LiveSession,
+    phase: Phase,
+    player: Option<Id>,
+    tone: Shout,
+    text: &str,
+    line: &str,
+    history: &[(bool, String)],
+    extra: &Extra,
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+) -> Prompt {
+    build_prompt_at_with_options(world, career, session, phase, player, tone, text, line, history, extra, budget, history_turns, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_prompt_at_with_options(
+    world: &World,
+    career: &Career,
+    session: &LiveSession,
+    phase: Phase,
+    player: Option<Id>,
+    tone: Shout,
+    text: &str,
+    line: &str,
+    history: &[(bool, String)],
+    extra: &Extra,
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+    at_frame: Option<u32>,
+) -> Prompt {
     let mut system = talk_scene_at(world, career, session, phase, player, tone, extra, at_frame);
     system.push_str(&format!(
-        "\nHow the talk lands has already been decided: \"{line}\" Make the reactions match it. Talk like real footballers: natural, specific to this match and these names, emotional, never generic. No narration outside the brackets, no lists, no hashtags. Never repeat an earlier line. Never mention being an AI."
+        "\nHow the talk lands has already been decided: \"{line}\" Make the reactions match it. Talk like real footballers: natural, specific to this match and these names, emotional, never generic. Any action must be a brief beat in [square brackets] only — never use *asterisks* or third-person narration. No lists, no hashtags. Never repeat an earlier line. Never mention being an AI."
     ));
-    finish_prompt(system, text, history)
+    finish_prompt_with_options(system, text, history, budget, history_turns)
 }
 
 /// The prompt's user line around a system text. Earlier lines of this talk
 /// go into the system text as a labelled transcript, not as chat turns:
 /// small models given their earlier replies as their own turns copy them
-/// word for word for every new line the manager says.
-pub(crate) fn finish_prompt(mut system: String, text: &str, history: &[(bool, String)]) -> Prompt {
-    let recent: Vec<&(bool, String)> = history.iter().rev().take(usize::from(crate::talk::fresh::RECORD_LINES())).rev().collect();
-    if !recent.is_empty() {
-        let lines: Vec<String> = recent.iter().map(|(theirs, t)| if *theirs { format!("- {t}") } else { format!("- Manager: \"{t}\"") }).collect();
-        system.push_str(&format!(
-            "\nEarlier in this talk:\n{}\nThose replies have been said. React only to the manager's new words below, with new lines: never reuse an earlier reply or its opening, and react to what he means now.",
-            lines.join("\n")
-        ));
-    }
+/// word for word for every new line the manager says. Respects `budget` and
+/// `history_turns` so live-match 2K–4K local windows trim earlier transcript
+/// lines before falling back to `fit::squeeze`.
+pub(crate) fn finish_prompt_with_options(
+    base_system: String,
+    text: &str,
+    history: &[(bool, String)],
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+) -> Prompt {
+    let cap = history_turns
+        .map(|n| (n as usize).min(usize::from(crate::talk::fresh::RECORD_LINES())))
+        .unwrap_or_else(|| usize::from(crate::talk::fresh::RECORD_LINES()));
+    let mut recent: Vec<&(bool, String)> = if cap == 0 {
+        Vec::new()
+    } else {
+        history.iter().rev().take(cap).rev().collect()
+    };
     let user = format!("The manager now says: \"{}\"", text.trim());
+    let assemble = |recs: &[&(bool, String)]| {
+        let mut s = base_system.clone();
+        if !recs.is_empty() {
+            let lines: Vec<String> = recs.iter().map(|(theirs, t)| if *theirs { format!("- {t}") } else { format!("- Manager: \"{t}\"") }).collect();
+            s.push_str(&format!(
+                "\nEarlier in this talk:\n{}\nThose replies have been said. React only to the manager's new words below, with new lines: never reuse an earlier reply or its opening, and react to what he means now.",
+                lines.join("\n")
+            ));
+        }
+        crate::talk::grounding::with_rule(s)
+    };
+    let mut system = assemble(&recent);
+    if let Some(limit) = budget {
+        let limit = limit.max(600);
+        while prompt::estimate(&system) + prompt::estimate(&user) + 24 > limit && !recent.is_empty() {
+            recent.remove(0);
+            system = assemble(&recent);
+        }
+    }
     let tokens = prompt::estimate(&system) + prompt::estimate(&user);
-    Prompt { system: crate::talk::grounding::with_rule(system), history: Vec::new(), user, tokens, big: false }
+    Prompt { system, history: Vec::new(), user, tokens, big: false }
 }
 
 /// The players' earlier lines in this talk (history entries they said),
@@ -789,6 +853,63 @@ pub fn speaker_ids(world: &World, career: &Career, session: &LiveSession, phase:
     speakers(world, career, &session.snapshot(), session.side(), phase, tone, &[])
 }
 
+/// Strips markdown `*stage directions*` from dialogue while keeping short
+/// `[square bracket]` actions intact and unwrapping single-word mid-sentence
+/// emphasis (e.g. `We *must* press` -> `We must press`).
+pub fn strip_asterisk_actions(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+    while i < len {
+        if bytes[i] == b'*' {
+            let start = i;
+            let mut stars = 0;
+            while i < len && bytes[i] == b'*' && stars < 2 {
+                stars += 1;
+                i += 1;
+            }
+            let content_start = i;
+            let mut close = None;
+            let mut j = content_start;
+            while j < len {
+                if bytes[j] == b'*' {
+                    let mut c = 0;
+                    while j + c < len && bytes[j + c] == b'*' && c < stars {
+                        c += 1;
+                    }
+                    if c == stars {
+                        close = Some((j, j + c));
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            if let Some((content_end, after_close)) = close {
+                let inner = text[content_start..content_end].trim();
+                let before_empty = text[..start].trim().is_empty();
+                let after_empty = text[after_close..].trim().is_empty();
+                let multi_word = inner.split_whitespace().count() >= 2;
+                if inner.is_empty() || before_empty || after_empty || multi_word {
+                    if !out.is_empty() && !out.ends_with(char::is_whitespace) {
+                        out.push(' ');
+                    }
+                } else {
+                    out.push_str(inner);
+                }
+                i = after_close;
+                continue;
+            }
+            // Unmatched asterisk: drop it.
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Splits a model's answer into lines by speaker. Lines that do not start with
 /// a known name are kept unattributed; the whole is capped in length.
 pub fn parse_reply(text: &str, names: &[String]) -> Vec<Said> {
@@ -810,6 +931,7 @@ pub fn parse_reply(text: &str, names: &[String]) -> Vec<Said> {
             }
             None => (None, l.to_string()),
         };
+        let words = strip_asterisk_actions(&words);
         if !words.is_empty() {
             out.push(Said { speaker, text: words.chars().take(400).collect() });
         }
@@ -1271,8 +1393,13 @@ pub fn guest_prompt(world: &World, career: &Career, session: &LiveSession, phase
     let [home, away] = session.sheets();
     let (us, them) = if side == 0 { (&home.name, &away.name) } else { (&away.name, &home.name) };
     let story = if phase == Phase::PreMatch { String::new() } else { match_story(world, career, session) };
+    let match_state = if phase == Phase::PreMatch {
+        format!("{us} are about to play {them} at {}.", session.stadium())
+    } else {
+        format!("against {them}; the score is {gf}-{ga}.")
+    };
     let mut system = format!(
-        "Scene: the {us} dressing room {}, against {them}; the score is {gf}-{ga}. {} {story}\nThe manager has asked {} to speak to the team. You are {}. {} {}\n",
+        "Scene: the {us} dressing room {}, {match_state} {} {story}\nThe manager has asked {} to speak to the team. You are {}. {} {}\n",
         phase.scene(),
         session.occasion_line(),
         g.name,
@@ -1300,7 +1427,7 @@ pub fn guest_prompt(world: &World, career: &Career, session: &LiveSession, phase
         system.push_str(&format!("- {} ({})\n", crate::talk::name(world, career, Who::Player(id)), temper_text(temper(world, career, id))));
     }
     system.push_str(&format!(
-        "Start with '{}: ' for the speech. How it lands has already been decided: \"{}\" Match it. Any line may start with a short action in square brackets. No narration, no lists. Never mention being an AI.",
+        "Start with '{}: ' for the speech. How it lands has already been decided: \"{}\" Match it. Any action must be a brief beat in [square brackets] only — never use *asterisks* or third-person narration. No lists. Never mention being an AI.",
         g.name, g.line
     ));
     let user = "Speak to the team.".to_string();
@@ -1368,5 +1495,16 @@ mod tests {
         assert!(after_match(Shout::Praise, -2, 6.5, false).0 < 0);
         assert!(after_match(Shout::Praise, 2, 6.5, false).0 > 0);
         assert!(after_match(Shout::DemandMore, 1, 7.0, true).0 < after_match(Shout::DemandMore, 1, 7.0, false).0);
+    }
+
+    #[test]
+    fn asterisk_stage_directions_are_stripped_while_brackets_stay() {
+        assert_eq!(
+            strip_asterisk_actions("*looks down at his boots, then meets the manager's gaze* I won't drift. I'll find the gap."),
+            "I won't drift. I'll find the gap."
+        );
+        assert_eq!(strip_asterisk_actions("[nods] Ready, boss."), "[nods] Ready, boss.");
+        assert_eq!(strip_asterisk_actions("We *must* keep our shape. *claps twice*"), "We must keep our shape.");
+        assert_eq!(strip_asterisk_actions("*sighs*"), "");
     }
 }

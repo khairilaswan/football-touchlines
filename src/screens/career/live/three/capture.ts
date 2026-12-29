@@ -214,6 +214,20 @@ const SPINE = [
   [0, 0.0986, 0.0351],
   [0, 0.062, 0.018],
 ] as const;
+
+/** Open the chest to meet a cross. The running take started as a hurdle
+ * jump, so let the push-off leg trail rather than tucking both knees up.
+ * Use the same shape when measuring the reach and dressing the player. */
+export function extendHeader(pose: Pose, running: boolean, weight: number) {
+  pose.bend(TRUNK[0], -(running ? 0.28 : 0.15) * weight);
+  pose.bend(TRUNK[2], -0.09 * weight);
+  if (running) {
+    pose.bend(LEG.left[0], 0.72 * weight);
+    pose.bend(LEG.left[1], -0.29 * weight);
+    pose.bend(LEG.right[0], 0.19 * weight);
+  }
+}
+
 /** The middle of the head, measured like a foot. */
 export function headOf(pose: Pose, leg: number, out: T.Vector3) {
   out.set(pose.hips[0], hipHeight(pose.hips[1], leg), pose.hips[2]);

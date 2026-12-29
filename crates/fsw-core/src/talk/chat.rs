@@ -2817,11 +2817,28 @@ pub fn prepare_led_with_budget(
     screen_ctx: Option<&super::screen::ScreenContext>,
     budget: Option<u32>,
 ) -> Result<Plan, String> {
+    prepare_led_with_options(world, career, conv_id, text, approach, level, led, user_tone, screen_ctx, budget, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_led_with_options(
+    world: &World,
+    career: &Career,
+    conv_id: u32,
+    text: &str,
+    approach: Option<Approach>,
+    level: u8,
+    led: bool,
+    user_tone: Option<&str>,
+    screen_ctx: Option<&super::screen::ScreenContext>,
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+) -> Result<Plan, String> {
     let i = conv_index(career, conv_id)?;
     let (legacy_tone, clean_text) = parse_user_tone(text);
     let tone = user_tone.filter(|s| !s.trim().is_empty()).or(legacy_tone);
     if led && career.talk.conversations[i].presser.is_none() {
-        return prepare_ai_led(world, career, i, clean_text, approach, level, tone, screen_ctx, budget);
+        return prepare_ai_led(world, career, i, clean_text, approach, level, tone, screen_ctx, budget, history_turns);
     }
     if career.talk.conversations[i].presser.is_some() {
         let conv = &career.talk.conversations[i];
@@ -2878,7 +2895,7 @@ pub fn prepare_led_with_budget(
             }
         }
     }
-    let (prompt, _shareable) = prompt::build_with_budget(world, career, conv, &mentions::plain(&said), &extra, false, budget);
+    let (prompt, _shareable) = prompt::build_with_options(world, career, conv, &mentions::plain(&said), &extra, false, budget, history_turns);
     Ok(Plan { approach: a, prompt, fallback, led: false })
 }
 
@@ -2893,6 +2910,7 @@ fn prepare_ai_led(
     user_tone: Option<&str>,
     screen_ctx: Option<&super::screen::ScreenContext>,
     budget: Option<u32>,
+    history_turns: Option<u32>,
 ) -> Result<Plan, String> {
     let mentioned = with_mentions(world, career, &career.talk.conversations[i], text);
     // No keyword reading for the verdict itself; use a lightweight topic hint purely
@@ -2942,7 +2960,7 @@ fn prepare_ai_led(
             }
         }
     }
-    let (prompt, _shareable) = prompt::build_with_budget(world, career, conv, &mentions::plain(&said), &extra, true, budget);
+    let (prompt, _shareable) = prompt::build_with_options(world, career, conv, &mentions::plain(&said), &extra, true, budget, history_turns);
     Ok(Plan { approach: a, prompt, fallback, led: true })
 }
 
@@ -2960,6 +2978,7 @@ pub(crate) fn prepare_ai_action_plan(
     action_brief: &str,
     fallback_reply: &str,
     budget: Option<u32>,
+    history_turns: Option<u32>,
 ) -> Result<Plan, String> {
     let i = conv_index(career, conv_id)?;
     let mentioned = with_mentions(world, career, &career.talk.conversations[i], user_line_text);
@@ -2981,7 +3000,7 @@ pub(crate) fn prepare_ai_action_plan(
     if mentioned.room.is_some() {
         extra.push_str("\nThe manager directed this action to you in particular.");
     }
-    let (prompt, _shareable) = prompt::build_with_budget(world, career, conv, &mentions::plain(user_line_text), &extra, true, budget);
+    let (prompt, _shareable) = prompt::build_with_options(world, career, conv, &mentions::plain(user_line_text), &extra, true, budget, history_turns);
     Ok(Plan { approach: Approach::Other, prompt, fallback: fallback_reply.to_string(), led: true })
 }
 
@@ -7703,6 +7722,18 @@ pub fn prepare_handoff_with_budget(
     screen_ctx: Option<&super::screen::ScreenContext>,
     budget: Option<u32>,
 ) -> Result<Plan, String> {
+    prepare_handoff_with_options(world, career, conv_id, target_who, screen_ctx, budget, None)
+}
+
+pub fn prepare_handoff_with_options(
+    world: &World,
+    career: &Career,
+    conv_id: u32,
+    target_who: Who,
+    screen_ctx: Option<&super::screen::ScreenContext>,
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+) -> Result<Plan, String> {
     let i = conv_index(career, conv_id)?;
     let conv_base = &career.talk.conversations[i];
     let room = conv_base.room.as_ref().ok_or("Not in a room conversation.")?;
@@ -7740,7 +7771,7 @@ pub fn prepare_handoff_with_budget(
         last_npc.0,
         last_user.chars().take(140).collect::<String>()
     ));
-    let (prompt, _shareable) = prompt::build_with_budget(world, career, &conv, &trigger, &extra, true, budget);
+    let (prompt, _shareable) = prompt::build_with_options(world, career, &conv, &trigger, &extra, true, budget, history_turns);
     Ok(Plan { approach: Approach::Other, prompt, fallback, led: true })
 }
 

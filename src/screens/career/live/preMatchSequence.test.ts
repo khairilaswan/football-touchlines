@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { LiveStart, MatchPlayer, TeamSheet } from "../../../types";
+import type { LivePlayer, LiveStart, MatchPlayer, TeamSheet } from "../../../types";
+import type { MatchdayOverview } from "../../../pds/types";
 import {
   broadcastLineupState,
   buildBroadcastTicker,
   buildSocialRoundup,
   buildStaffReaction,
   compute2DWalkoutFrame,
+  dressingRoomSubtitle,
   isPreMatchCinema,
   shouldShowCommentaryTicker,
   shouldShowLiveChrome,
   summarizeLineupChanges,
+  summarizeSquadMood,
   WALKOUT_LINEUP_END,
   WALKOUT_PROCESSION_END,
   WALKOUT_TOTAL_DURATION,
@@ -153,4 +156,102 @@ test("pre-match cinema hides live match chrome and commentary ticker until actua
   assert.equal(isPreMatchCinema("team_news", true), false);
   assert.equal(shouldShowLiveChrome("team_news", true), true);
 });
+
+test("summarizeSquadMood reflects live talk mood/focus/fire, per-player lifts, and pre-match PDS states", () => {
+  const players: LivePlayer[] = Array.from({ length: 11 }, (_, i) => ({
+    id: i + 1,
+    team: 1,
+    number: i + 1,
+    slot: i,
+    position: i === 0 ? "GK" : "CM",
+    role: "box_to_box",
+    oop_role: "box_to_box",
+    instructions: {} as LivePlayer["instructions"],
+    ip_slot: { position: "CM", x: 0.5, y: 0.5 },
+    oop_slot: { position: "CM", x: 0.5, y: 0.5 },
+    on_pitch: true,
+    fitness: 1,
+    energy: 1,
+    energy_cap: 1,
+    rating: 6.8,
+    goals: 0,
+    assists: 0,
+    yellow: 0,
+    red: false,
+    injured: false,
+    minutes: 0,
+    states: [],
+    mood: 0,
+  }));
+
+  // Before Turn 1 with no PDS states: all 11 composed.
+  assert.deepEqual(summarizeSquadMood(players), { inspired: 0, focused: 0, motivated: 0, composed: 11, tense: 0 });
+
+  // After a "Focused · It hits home" talk + @Palmer individual lift.
+  const afterTalk = players.map((p) => (p.id === 10 ? { ...p, mood: 0.35 } : p));
+  assert.deepEqual(summarizeSquadMood(afterTalk, { teamMood: 0.2, teamFocus: 0.35 }), {
+    inspired: 1,
+    focused: 10,
+    motivated: 0,
+    composed: 0,
+    tense: 0,
+  });
+
+  // Deflated live state shows as Tense rather than Composed.
+  const deflated = players.map((p, idx) => (idx < 3 ? { ...p, states: ["deflated"] } : p));
+  assert.equal(summarizeSquadMood(deflated).tense, 3);
+
+  // Pre-match PDS states seed pills before Turn 1.
+  const pds = {
+    players: [
+      { id: 2, name: "P2", position: "CB", states: [{ kind: "big_game_nerves", name: "Big-game nerves" }], impact: { technical: 0, mental: 0, physical: 0, keeping: 0 }, net: -1 },
+      { id: 3, name: "P3", position: "CM", states: [{ kind: "buzzing", name: "Buzzing" }], impact: { technical: 0, mental: 0, physical: 0, keeping: 0 }, net: 1 },
+    ],
+  } as unknown as MatchdayOverview;
+  assert.deepEqual(summarizeSquadMood(players, { pds }), { inspired: 0, focused: 0, motivated: 1, composed: 9, tense: 1 });
+});
+
+test("dressingRoomSubtitle adapts home-support atmosphere notes for the away dressing room", () => {
+  const awayStart = makeStart();
+  awayStart.side = 1;
+  awayStart.stadium = "MKM Stadium";
+  awayStart.atmosphere_note = "Packed house — lively Hull support";
+  assert.equal(dressingRoomSubtitle(awayStart), "Packed MKM Stadium — loud home crowd to silence");
+
+  // Neutral big-occasion notes stay intact for away sides.
+  awayStart.atmosphere_note = "Fierce derby rivalry — the stadium is a cauldron";
+  assert.equal(dressingRoomSubtitle(awayStart), "Fierce derby rivalry — the stadium is a cauldron");
+
+  // Home team keeps its home-support note.
+  const homeStart = makeStart();
+  homeStart.side = 0;
+  homeStart.atmosphere_note = "Packed house — lively home support";
+  assert.equal(dressingRoomSubtitle(homeStart), "Packed house — lively home support");
+});
+
+test("buildSocialRoundup uses GK-appropriate copy and ignores bench-only flying players", () => {
+  const start = makeStart();
+  start.side = 1;
+  // Make the goalkeeper (id 201, number 1) the away captain and recalled starter.
+  start.away.captain_id = 201;
+  start.away.starters[0].name = "Emiliano Martínez";
+  start.away.changes_in = ["Emiliano Martínez"];
+
+  // Bench player (id 220) is flying — must NOT trigger "Martínez has been flying all week".
+  const pds = {
+    players: [{ id: 220, name: "Bench Sub", position: "ST", states: [], impact: { technical: 0, mental: 0, physical: 0, keeping: 0 }, net: 2 }],
+  } as unknown as MatchdayOverview;
+
+  const posts = buildSocialRoundup(start, null, pds);
+  const keyPost = posts.find((p) => p.id === "key-starter");
+  assert.ok(keyPost);
+  assert.doesNotMatch(keyPost.text, /Everything runs through him/i);
+  assert.doesNotMatch(keyPost.text, /flying all week/i);
+  assert.match(keyPost.text, /between the sticks/i);
+
+  const recallPost = posts.find((p) => p.id === "fresh-recall");
+  assert.ok(recallPost);
+  assert.match(recallPost.text, /between the sticks/i);
+});
+
 

@@ -35,7 +35,7 @@ pub async fn match_word(
     let reply = if cfg.mode == Mode::Off {
         None
     } else {
-        let req = Request { system: draft.system.clone(), history: draft.history.clone(), user: draft.user.clone(), big: false };
+        let req = Request { system: draft.system.clone(), history: draft.history.clone(), user: draft.user.clone(), big: false, json_mode: true };
         let schema = draft.schema();
         tokio::time::timeout(std::time::Duration::from_secs(8), request_text(&ai, &req, Some(&schema))).await.ok().and_then(Result::ok).map(|r| r.text)
     };
