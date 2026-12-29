@@ -129,6 +129,7 @@ pub fn dismissed(world: &mut World, career: &mut Career) {
         return;
     }
     ensure_spell(career);
+    super::super::wallet::settle_pay(career);
     let today = career.date;
     if let Some(s) = career.extra.jobs.spells.last_mut() {
         s.to = Some(today);
@@ -156,6 +157,7 @@ pub fn resign(world: &mut World, career: &mut Career) -> Result<String, String> 
         return Err("You have no manager's job to resign from.".into());
     }
     ensure_spell(career);
+    super::super::wallet::settle_pay(career);
     let today = career.date;
     if let Some(s) = career.extra.jobs.spells.last_mut() {
         s.to = Some(today);
@@ -203,6 +205,7 @@ pub fn retire(world: &mut World, career: &mut Career) -> Result<RetirementSummar
 
     if !out_of_work(career) && !career.sacked {
         ensure_spell(career);
+        super::super::wallet::settle_pay(career);
         if let Some(s) = career.extra.jobs.spells.last_mut() {
             s.to = Some(today);
             s.ended = "Retired".into();
@@ -757,6 +760,7 @@ pub fn take_job(world: &mut World, career: &mut Career, pack: &Pack, club: Id) -
         .ok_or("That club has not offered you the job.")?;
     let name = world.club(club).map(|c| c.name.clone()).ok_or("No such club.")?;
     ensure_spell(career);
+    super::super::wallet::settle_pay(career);
     let today = career.date;
     let old = career.club_id;
     if !out_of_work(career) {

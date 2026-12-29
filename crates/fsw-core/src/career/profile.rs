@@ -2,14 +2,14 @@
 //! birthplace, look and background), the leagues simulated in full detail,
 //! and the My Profile screen.
 //!
-//! The background's effects are placeholders for now: it sets a starting
-//! reputation and savings shown on My Profile, and nothing else reads them.
+//! The background sets a starting reputation and the savings the player's
+//! wallet opens with (see `wallet`).
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::{roles, Career};
+use super::{roles, wallet, Career};
 use crate::date::Date;
 use crate::model::{CompetitionKind, Id, SquadRole, StaffRole, World};
 use crate::talk::{relations, Who};
@@ -156,6 +156,7 @@ pub fn start(world: &World, career: &mut Career) {
         p.wage_weekly = 0;
         p.contract_until = None;
     }
+    career.wallet = Some(wallet::Wallet::open(career.profile.background.savings(), today, today));
 }
 
 // ------------------------------------------------------------ active leagues
@@ -373,8 +374,10 @@ pub struct MyProfile {
     pub job_security: String,
     pub wage_weekly: i64,
     pub contract_until: Option<Date>,
-    /// The manager's own savings (savings at the start plus pay so far).
+    /// The player's own money: savings, or an owner's private wealth.
     pub savings: i64,
+    /// Money in and out lately, newest first.
+    pub money_log: Vec<wallet::Line>,
     /// For owners: private wealth available to the club.
     pub owner_wealth: Option<i64>,
 }
@@ -517,7 +520,6 @@ pub fn my_profile(world: &World, career: &Career) -> MyProfile {
             _ => "The next results decide your job".into(),
         }
     };
-    let weeks = days_in_job / 7;
     MyProfile {
         age: p.birth_date.map(|b| age_on(b, career.date)),
         role: career.seat.title().to_string(),
@@ -534,7 +536,8 @@ pub fn my_profile(world: &World, career: &Career) -> MyProfile {
         job_security,
         wage_weekly: p.wage_weekly,
         contract_until: p.contract_until,
-        savings: p.background.savings() + weeks * p.wage_weekly,
+        savings: wallet::purse(world, career),
+        money_log: wallet::lines(world, career, 6),
         owner_wealth: if career.seat.owner { club.and_then(|c| world.owner(c.owner_id)).map(|o| o.wealth) } else { None },
         name,
         profile: p,

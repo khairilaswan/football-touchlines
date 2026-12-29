@@ -60,6 +60,7 @@ pub mod training;
 pub mod travel;
 pub mod tv;
 pub mod view;
+pub mod wallet;
 pub mod whistle;
 pub mod will;
 pub mod youth;
@@ -963,6 +964,9 @@ pub struct Career {
     /// The player as a person, from the new-game intro.
     #[serde(default)]
     pub profile: profile::Profile,
+    /// The player's own money. Empty until first needed in saves from before it.
+    #[serde(default)]
+    pub wallet: Option<wallet::Wallet>,
     /// Leagues simulated in full detail; empty means all of them.
     #[serde(default)]
     pub active_leagues: Vec<Id>,
@@ -1250,6 +1254,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         board: board::Board::default(),
         facilities: facilities::Facilities::default(),
         profile: profile::Profile::default(),
+        wallet: None,
         active_leagues: Vec::new(),
         last_match: None,
         chronicle: Default::default(),
@@ -2757,6 +2762,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
         }
     });
     if today.weekday() == 6 {
+        wallet::settle_pay(career);
         span("training::weekly", || training::weekly(world, career));
         archive::weekly(career);
         span("tactics_lab::weekly", || tactics_lab::weekly(world, career));
