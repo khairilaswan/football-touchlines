@@ -200,6 +200,7 @@ export function touchline(
     const { surface, geometry: shape, rig, style } = body(profile, player, coach, clothes(shirt, edge, player, team));
     const { material, animate } = surface;
     const mesh = new T.SkinnedMesh(shape, material);
+    if (modelled) mesh.customDepthMaterial = modelled.shadow;
     const b = rig.bones;
     const [root, spine, head] = b;
     mesh.add(root);

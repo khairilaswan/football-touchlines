@@ -254,7 +254,7 @@ export function buildStands(
   // The players' way out, in the middle of the main stand.
   const level = sections?.[0].levels[0] ?? { rows: lower, rise: 0.365, base: 1.2 };
   const mouth = tunnelMouth(level);
-  const flags: { cloth: T.Mesh<T.PlaneGeometry>; team: number }[] = [];
+  const flags: { cloth: T.Mesh; team: number }[] = [];
   const awayStart = bays.findIndex((b) => b.yaw === Math.PI / 2);
   bays.forEach(({ x, z, yaw, width, curve, side, index }, i) => {
     const stand = design?.sides[side];
@@ -305,14 +305,16 @@ export function buildStands(
     if (image && !closed && !curve && occupancy > 0.08 && quality > 0 && (i % 3 === 0 || (i === awayStart && visitors))) {
       const team = visitors ? away : home;
       block(-1, 2.49, -1.14, 0.032, 2.24, 0.032, "#cdd5d8");
-      const fabric = new T.PlaneGeometry(1.86, 1.11, 12, 4).translate(0.93, 0, 0);
+      // Bands with crisp edges: the rows of the cloth end where the colours change.
+      const plane = new T.PlaneGeometry(1.86, 1.11, 12, 5).translate(0.93, 0, 0),
+        rows = [0.555, 0.42, 0.26, -0.26, -0.42, -0.555];
+      for (let j = 0; j < plane.attributes.position.count; j++) plane.attributes.position.setY(j, rows[Math.floor(j / 13)]);
+      const fabric = plane.toNonIndexed();
+      plane.dispose();
       const stripes = new Float32Array(fabric.attributes.position.count * 3);
       const edge = new T.Color(team.kit_secondary),
         main = new T.Color(team.kit_primary);
-      for (let j = 0; j < fabric.attributes.position.count; j++) {
-        const y = fabric.attributes.position.getY(j);
-        (Math.abs(y) > 0.26 && Math.abs(y) < 0.42 ? edge : main).toArray(stripes, j * 3);
-      }
+      for (let j = 0; j < fabric.attributes.position.count; j++) (Math.floor(j / 72) % 2 ? edge : main).toArray(stripes, j * 3);
       fabric.setAttribute("color", new T.BufferAttribute(stripes, 3));
       const cloth = new T.Mesh(fabric, new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }));
       cloth.position.set(...pos(-1, 3.04, -1.15));
@@ -667,16 +669,22 @@ export function buildStands(
       mesh.visible = distance < focal / [Infinity, 21, 14, 9][quality];
     }
     for (const { cloth, team } of flags) {
-      const p = cloth.geometry.attributes.position;
+      const { position: p, normal: n } = cloth.geometry.attributes;
       const amp = pulse.reaction === team ? 0.14 + 0.16 * pulse.energy : 0.14;
       const phase = time * 4.1 + cloth.position.x;
       cloth.rotation.z = 0.065 * Math.sin(phase);
       for (let j = 0; j < p.count; j++) {
-        const x = p.getX(j);
-        p.setZ(j, x * amp * Math.sin(phase - 4.55 * x + p.getY(j) * 1.1));
+        const x = p.getX(j),
+          fold = phase - 4.55 * x + p.getY(j) * 1.1,
+          turn = amp * x * Math.cos(fold);
+        p.setZ(j, x * amp * Math.sin(fold));
+        // The bands have edges of their own, so the light comes from the wave and not from the faces.
+        const across = 4.55 * turn - amp * Math.sin(fold),
+          up = -1.1 * turn,
+          size = 1 / Math.hypot(across, up, 1);
+        n.setXYZ(j, across * size, up * size, size);
       }
-      p.needsUpdate = true;
-      cloth.geometry.computeVertexNormals();
+      p.needsUpdate = n.needsUpdate = true;
     }
     return animate(time, team, age, camera, height, pulse, welcome);
   };

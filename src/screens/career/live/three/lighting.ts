@@ -1,7 +1,8 @@
 import * as T from "three";
 import type { Daylight } from "./daylight";
 import type { Budget } from "./quality";
-import { eveningOf, eveningSky } from "./sky";
+import { daySky, eveningOf, eveningSky } from "./sky";
+import { softSun } from "./sunShadow";
 import { randomStream } from "./surfaces";
 
 // Tileable value noise for the high cloud layer. The sky texture is
@@ -31,7 +32,10 @@ export function skyMap(dark: number, cloudy: boolean, sun: T.Vector3) {
   const horizon = mixed(cloudy ? 0xdce1ea : 0xd7ebff, 0x44547c);
   const zenith = mixed(cloudy ? 0x8899ac : 0x4189d0, 0x070e22);
   const bowl = mixed(0x435165, 0x121927);
-  const grass = mixed(0x406137, 0x1b3424);
+  const grass = mixed(cloudy ? 0x406137 : 0x687647, 0x1b3424);
+  // On the pitch the stands hide the sky up to some twenty degrees, so by day the light comes from
+  // above. Without them it comes from all around, and a body in the shade of a roof looks flat.
+  const rim = (ray: T.Vector3) => (1 - dark) * (1 - T.MathUtils.smoothstep(ray.y, 0.22, 0.42));
   const mist = mixed(cloudy ? 0xe7edf6 : 0xfff8ed, 0x465577);
   const color = new T.Color(),
     ray = new T.Vector3();
@@ -54,6 +58,7 @@ export function skyMap(dark: number, cloudy: boolean, sun: T.Vector3) {
         color.lerp(mist, cover * (0.8 - 0.48 * dark));
         color.multiplyScalar(1 + (1 - dark) * cover * (0.27 * silver - 0.33 * field));
       }
+      if (ray.y > 0) color.lerp(bowl, 0.86 * rim(ray));
       const lamps = dark && dark * Math.exp(-Math.pow((phi - 0.38) * 36, 2)) * Math.pow(Math.abs(Math.sin(2 * theta)), 48) * 16;
       const disc = (1 - dark) * Math.pow(Math.max(0, ray.dot(sun)), cloudy ? 12 : 310) * (cloudy ? 0.42 : 8);
       const k = (row * w + col) * 4;
@@ -108,6 +113,20 @@ function floodlight([x, y, z]: Point, centre: T.Vector3, power: number, size: nu
     },
   };
 }
+/** Half the width, in metres, of the finer map for the sun's shadows: around a low
+ * camera, and for a view of a third of the pitch or more. */
+export const NEAR_SHADOWS = 13;
+const WIDE_SHADOWS = 32;
+/** How far off the sun's cameras stand, and how far they see. */
+const AWAY = 170,
+  FAR = 360;
+/** What reaches the fans, who are pictures and take no light of their own: the sun's
+ * shadow map, its matrix, and the way to the sun with its strength (0 for none). */
+export interface Sunlight {
+  sunMap: T.IUniform<T.Texture | null>;
+  sunMatrix: T.IUniform<T.Matrix4>;
+  sunWay: T.IUniform<T.Vector4>;
+}
 type Point = [x: number, y: number, z: number];
 /** Strength of the four banks. The main camera's side gets more, as television asks for. */
 const banks = [0.9, 2.3, 1.05, 2.4];
@@ -156,20 +175,33 @@ export function lights(
     scene.add(key, key.target);
     return key;
   }
-  const power = cloudy ? 1.52 : 3.34;
-  const key = sunny ? parallel(cloudy ? 0xf1f6ff : 0xfff2d9, power) : null;
-  // Split the key intensity between the whole-pitch shadow map and a
-  // higher-resolution field around play to preserve exposure.
-  const local = key && q.detail >= 2 && !floodlit ? new T.DirectionalLight(key.color, key.intensity * 0.32) : null;
-  if (key && local) {
-    key.intensity -= local.intensity;
-    local.castShadow = true;
-    const size = Math.min(limit, 1024);
-    local.shadow.mapSize.set(size, size);
-    Object.assign(local.shadow.camera, { left: -14, right: 14, bottom: -14, top: 14, near: 1, far: 240 });
+  // Low has no light from the sky picture and no film curve, so its sun is softer.
+  const plain = q.detail === 0;
+  const power = cloudy ? 1.05 : plain ? 3.34 : 5.2;
+  const key = sunny ? parallel(cloudy ? 0xf1f6ff : 0xfff0d6, power) : null;
+  // High and Ultra draw the shadows near the camera from a second, finer map,
+  // and blur each one by how far away the thing that throws it is.
+  const local = key && q.detail >= 2 && !floodlit ? new T.DirectionalLight(key.color, 0) : null;
+  const sunlight: Sunlight = { sunMap: { value: null }, sunMatrix: { value: new T.Matrix4() }, sunWay: { value: new T.Vector4(0, 1, 0, 0) } };
+  scene.userData.sunlight = sunlight;
+  let reach = 0;
+  function sharpen(half: number) {
+    if (!key || !local || half === reach) return;
+    reach = half;
+    Object.assign(local.shadow.camera, { left: -half, right: half, bottom: -half, top: half, near: 1, far: FAR });
     local.shadow.camera.updateProjectionMatrix();
-    local.shadow.bias = -0.00003;
-    local.shadow.normalBias = 0.004;
+    softSun(key, local, cloudy ? 0.11 : 0.0075);
+  }
+  if (key && local) {
+    // The coarse map takes in the stands, so that the roofs shade the fans as well.
+    Object.assign(key.shadow.camera, { left: -106, right: 106, top: 106, bottom: -106, far: FAR });
+    key.shadow.camera.updateProjectionMatrix();
+    local.castShadow = true;
+    const size = Math.min(limit, 2048);
+    local.shadow.mapSize.set(size, size);
+    local.shadow.bias = -0.00002;
+    local.shadow.normalBias = 0.011;
+    sharpen(NEAR_SHADOWS);
     scene.add(local, local.target);
   }
   const side = floodlit && !corners ? parallel(0xe6f3ff, 2.05) : null;
@@ -225,7 +257,7 @@ export function lights(
   // is bounce light off the turf, cooler sky against a warmer sun.
   const hemisphere = new T.HemisphereLight();
   const skies = blend(0xd8e6ff, 0xdce9ff),
-    turf = blend(0x818985, 0xa19d83);
+    turf = blend(0x818985, cloudy || plain ? 0xa19d83 : 0x7a7a5e);
   // Broad, low-angle light reflected from the open side of the dugout.
   // Grazes the grass and reaches the eyes even under a canopy.
   const bounce = new T.DirectionalLight();
@@ -237,6 +269,8 @@ export function lights(
   scene.add(hemisphere, bounce, fill);
   const dome = floodlit ? eveningSky(cloudy, q.detail) : null;
   if (dome) scene.add(dome);
+  const daylight = !floodlit && q.detail > 0 ? daySky(cloudy, q.detail) : null;
+  if (daylight) scene.add(daylight);
 
   const original = key?.color.clone(),
     amber = new T.Color(0xffbe8f),
@@ -255,7 +289,7 @@ export function lights(
     } else sun.set(-Math.sin(angle), 0.53 + 0.75 * Math.max(0, Math.cos(angle)), -0.5);
     sun.normalize();
     if (key) {
-      key.position.copy(centre).addScaledVector(sun, 112);
+      key.position.copy(centre).addScaledVector(sun, local ? AWAY : 112);
       if (floodlit) {
         key.intensity = power * light.sun;
         // Nothing to draw in it once the sun is down. The light stays in the scene, as another count of lights means new shaders.
@@ -264,10 +298,13 @@ export function lights(
       } else if (!cloudy) key.color.copy(original!).lerp(amber, T.MathUtils.smoothstep(clock, 970, 1110));
     }
     if (key && local) {
-      const grid = 28 / local.shadow.mapSize.x;
-      local.color.copy(key.color);
+      sharpen(view.half > 24 ? WIDE_SHADOWS : NEAR_SHADOWS);
+      const grid = (2 * reach) / local.shadow.mapSize.x;
       local.target.position.set(Math.round(x / grid) * grid, 0, Math.round(z / grid) * grid);
-      local.position.copy(local.target.position).addScaledVector(sun, 112);
+      local.position.copy(local.target.position).addScaledVector(sun, AWAY);
+      sunlight.sunMap.value = key.shadow.map?.texture ?? null;
+      sunlight.sunMatrix.value.copy(key.shadow.matrix);
+      sunlight.sunWay.value.set(sun.x, sun.y, sun.z, sunlight.sunMap.value && !cloudy ? 1 : 0);
     }
     // The camera opens up as the day fades, so the lamps seem to grow.
     const { air } = light,
@@ -281,12 +318,13 @@ export function lights(
     fogged(fog.color, air);
     skies(hemisphere.color, air);
     turf(hemisphere.groundColor, air);
-    hemisphere.intensity = lerp(corners ? 0.72 : 1.38, cloudy ? 1.74 : 1.22, air) - (env ? 0.34 : 0);
+    hemisphere.intensity = lerp(corners ? 0.72 : 1.38, cloudy ? 2 : plain ? 1.22 : 0.78, air) - (env ? 0.34 : 0);
     bounced(bounce.color, air);
-    bounce.intensity = lerp(corners ? 0.25 : 0.4, cloudy ? 0.49 : 0.51, air);
-    fill.intensity = lerp(corners ? 0.2 : 1.32, 0.4, air);
-    scene.environmentIntensity = lerp(0.64, cloudy ? 0.56 : 0.7, air);
+    bounce.intensity = lerp(corners ? 0.25 : 0.4, cloudy ? 0.49 : plain ? 0.51 : 0.3, air);
+    fill.intensity = lerp(corners ? 0.2 : 1.32, cloudy || plain ? 0.4 : 0.22, air);
+    scene.environmentIntensity = lerp(0.64, cloudy ? 0.85 : 1.5, air);
     dome?.show(clock, above);
+    daylight?.show(clock, sun);
     state.sun = floodlit ? light.sun : 1;
     state.lamps = lit;
     state.air = air;
@@ -300,8 +338,7 @@ export function lights(
     // Visible floodlights belong on the stadium structure, never in the sky.
     const sky = skyMap(1 - lightAt(kickoff + 55).air, cloudy, sun);
     scene.environment = sky;
-    if (!floodlit) scene.background = sky;
   }
-  if (floodlit) scene.background = null;
+  if (dome || daylight) scene.background = null;
   return Object.assign(position, { state });
 }

@@ -11,6 +11,8 @@ export function apertureFor(mode: Angle, targetDistance?: number) {
   // while looking directly at a nearby person or prop in the technical area.
   if (mode === "managerPov" && targetDistance !== undefined)
     return 3.7 * (1 - T.MathUtils.smoothstep(targetDistance, 2.4, 4.5));
+  // The same for a free camera that somebody flies right up to a player.
+  if (mode === "freeDrone" && targetDistance !== undefined) return 2.8 * (1 - T.MathUtils.smoothstep(targetDistance, 3.6, 7.5));
   if (mode === "portrait" || mode === "dugout") return 6.7;
   if (mode === "dugoutSeat") return 3.4;
   return 0;
@@ -24,7 +26,7 @@ export function gradeFor(night: boolean, weather: string) {
   if (night) return { exposure: 1.04, saturation: 0.97, lift: [0.0, 0.004, 0.014], gain: [0.985, 1.0, 1.035] };
   if (wet) return { exposure: 1.06, saturation: 0.86, lift: [0.004, 0.007, 0.013], gain: [0.975, 0.995, 1.03] };
   if (cloudy) return { exposure: 1.05, saturation: 0.91, lift: [0.003, 0.006, 0.012], gain: [0.99, 1.0, 1.02] };
-  return { exposure: 1.0, saturation: 0.96, lift: [0.001, 0.002, 0.004], gain: [1.015, 1.0, 0.985] };
+  return { exposure: 1.07, saturation: 0.97, lift: [0.002, 0.003, 0.005], gain: [1.015, 1.0, 0.985] };
 }
 
 /** Between two grades: 0 is all of the first, 1 all of the second. */
@@ -84,7 +86,7 @@ export function broadcastLens(
   renderer: T.WebGLRenderer,
   camera: T.PerspectiveCamera,
   q: Budget,
-  look: { night: boolean; weather: string; glow?: boolean } = { night: false, weather: "clear" },
+  look: { night: boolean; weather: string; glow?: boolean; film?: boolean } = { night: false, weather: "clear" },
   quiet?: Quiet,
 ) {
   // Low skips the full-screen resolve and its second pair of render targets.
@@ -246,6 +248,7 @@ export function broadcastLens(
   if (history.length) defines.TEMPORAL = 1;
   if (taps) defines.OCCLUSION = 1;
   if (quiet) defines.QUIET = 1;
+  if (look.film) defines.FILM = 1;
   const bloom = (quiet ? quiet.bloom : look.glow) && hdr ? glowChain(renderer, screen) : undefined;
   if (bloom) defines.GLOW = 1;
   const mat = new T.ShaderMaterial({
@@ -291,6 +294,23 @@ export function broadcastLens(
       }
       return total>0.?sum/total:vec3(0.);
     }
+    #ifdef FILM
+    // How film and television cameras draw light: a soft toe, a steep middle and
+    // a long shoulder (Uchimura's curve for the three parts). Half of it works on
+    // each colour alone, so highlights pale as they do in a photo, and half on the
+    // brightest, so kits keep their hue.
+    vec3 filmPart(vec3 x){
+      const float m=.20,a=1.22,c=1.26;
+      const float l0=(1.-m)*.36/a,S0=m+l0,S1=m+a*l0,k=a/(1.-S1);
+      vec3 toe=m*pow(max(x,vec3(1e-5))/m,vec3(c)),line=m+a*(x-m),top=1.-(1.-S1)*exp(-k*(x-S0));
+      vec3 w0=1.-smoothstep(vec3(0.),vec3(m),x),w2=step(vec3(S0),x);
+      return toe*w0+line*(1.-w0-w2)+top*w2;
+    }
+    vec3 filmCurve(vec3 c){
+      float peak=max(max(c.r,max(c.g,c.b)),1e-4);
+      return mix(c/peak*filmPart(vec3(peak)).x,filmPart(c),.55);
+    }
+    #endif
     // Khronos PBR Neutral: linear below 0.76, then a smooth shoulder that
     // keeps kit colours and hues instead of clipping sunlit white shirts.
     vec3 neutralCurve(vec3 c){
@@ -366,8 +386,16 @@ export function broadcastLens(
       #endif
       // Tone curve, then the weather grade in display-referred linear light.
       vec2 radial=(coord-.5)*2.;
+      #ifdef FILM
+      // Bring back the fine detail that smoothing takes out, and let the corners fall off a little.
+      vec3 around=.25*(lightAt(coord+vec2(pixel.x,0.))+lightAt(coord-vec2(pixel.x,0.))+lightAt(coord+vec2(0.,pixel.y))+lightAt(coord-vec2(0.,pixel.y)));
+      light=max(light+clamp((centre-around)*.42,-.22*light,.22*light),vec3(0.));
+      light*=exposure*(1.04-.11*dot(radial,radial));
+      light=filmCurve(light);
+      #else
       light*=exposure*(1.03-.05*dot(radial,radial));
       light=neutralCurve(max(light,vec3(0.)));
+      #endif
       float lum=dot(light,vec3(.2126,.7152,.0722));
       light=mix(vec3(lum),light,saturation);
       light=clamp(light*gain+lift*(1.-light),0.,1.);
