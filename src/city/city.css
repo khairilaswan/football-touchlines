@@ -1,0 +1,45 @@
+/* The page uses the frame of the club estate (estate.css). */
+.city.estate-wide { grid-template-rows: auto auto 1fr; outline: none; }
+.city .estate-body { grid-template-columns: minmax(0, 1fr) 330px; }
+.city-status { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; margin: 0 8px; font-size: 13px; color: var(--muted); }
+.city-status strong { font-size: 16px; color: var(--text); font-variant-numeric: tabular-nums; }
+.city-here { color: var(--accent); font-weight: 650; }
+.city .estate-body, .city-list { grid-row: 3; }
+.city-notes p { margin: 0 0 6px; }
+.city .estate-markers .city-pin {
+  position: absolute; transform: translate(-50%, -100%); pointer-events: auto;
+  display: flex; align-items: center; gap: 6px; min-height: 0; padding: 5px 10px 5px 8px;
+  font-size: 12px; font-weight: 650; line-height: 1.2; white-space: nowrap; text-transform: none;
+  color: #fff; background: #0c202be8; border: 1px solid #ffffff66; border-radius: 999px; box-shadow: 0 2px 7px #00141e77;
+}
+.city .estate-markers .city-pin[hidden] { display: none; }
+.city-pin b { min-width: 17px; padding: 1px 5px; border-radius: 999px; background: #dcff64; color: #14201f; font-size: 11px; text-align: center; }
+.city .estate-markers .city-minor { font-weight: 500; background: #0c202bb8; border-color: #ffffff33; padding: 4px 7px; }
+.city-minor:not(:hover, :focus-visible, .chosen) span { display: none; }
+.city .estate-markers .city-pin.city-shut { color: #c4cdd1; }
+.city .estate-markers .city-pin:is(:hover, :focus-visible, .chosen) { z-index: 2; background: #dcff64; border-color: #dcff64; color: #14201f; }
+.city .estate-row > span { display: grid; min-width: 0; font-weight: 600; }
+.city .estate-row > span small { margin: 0; white-space: normal; }
+.city-about { margin: 6px 9px 10px; font-size: 13px; color: var(--muted); }
+.city-list { overflow-y: auto; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-content: start; }
+.city-list .city-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+.city-card { display: grid; gap: 10px; align-content: start; padding: 6px 8px; font-size: 13px; }
+.city-card h3 { margin: 0; font-size: 19px; color: var(--text); text-transform: none; letter-spacing: 0; }
+.city-card p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.city-hours { font-size: 12px; color: var(--accent); }
+.city-hours.city-shut { color: var(--muted); }
+.city-faces, .city-offers, .city-picks ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.city-faces li { display: flex; align-items: center; gap: 9px; }
+.city-faces span { display: grid; min-width: 0; }
+.city-faces small, .city-offer-head span, .city-picks small { font-size: 12px; color: var(--muted); }
+.city-offer { display: grid; justify-items: start; gap: 6px; border-top: 1px solid var(--border); padding-top: 9px; }
+.city-offer-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; width: 100%; }
+.city-offer-head span { font-variant-numeric: tabular-nums; }
+.city-card .city-blocked { color: var(--text); font-style: italic; }
+.city-picks { width: 100%; display: grid; gap: 6px; }
+.city-picks ul { max-height: 260px; overflow-y: auto; gap: 2px; }
+.city-picks li button { display: grid; justify-items: start; gap: 1px; width: 100%; min-height: 0; padding: 6px 9px; text-align: left; text-transform: none; color: var(--text); background: var(--surface-2); border: 1px solid transparent; box-shadow: none; }
+.city-picks li button:hover { border-color: var(--accent); }
+.city-picks em { font-style: normal; color: var(--accent); margin-right: 6px; }
+@media (max-width: 1040px) { .city .estate-body { grid-template-columns: minmax(0, 1fr) 280px; } }
+@media (max-width: 780px) { .city .estate-body { grid-template-columns: 1fr; } }

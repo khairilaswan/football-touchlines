@@ -35,6 +35,7 @@ const vertexBody = `
   mat4 place = modelMatrix*instanceMatrix;
   vec3 size = vec3(length(place[0].xyz),length(place[1].xyz),length(place[2].xyz));
   mat3 axes = mat3(place[0].xyz/size.x,place[1].xyz/size.y,place[2].xyz/size.z);
+  size /= SCALE;
   bool lid = abs(normal.y)>.5;
   vec3 across = lid ? vec3(1.,0.,0.) : vec3(normal.z,0.,-normal.x);
   vec3 upward = lid ? vec3(0.,0.,-normal.y) : vec3(0.,1.,0.);
@@ -43,7 +44,7 @@ const vertexBody = `
   vec3 along = axes*across, rise = axes*upward;
   vAcross = mat3(viewMatrix)*along;
   vec4 layer = coatLayers[int(finish.x+.5)];
-  vPlace = vec4((place*vec4(position,1.)).xyz, axes[1].y>.9 ? (.5-position.y)*size.y : 99.);
+  vPlace = vec4((place*vec4(position,1.)).xyz/SCALE, axes[1].y>.9 ? (.5-position.y)*size.y : 99.);
   if(layer.w>1.5 && abs((axes*normal).y)>.999){
     // Neighbouring slabs share one world grid, whatever way their plot faces.
     along = vec3(1.,0.,0.);
@@ -75,7 +76,7 @@ const vertexBody = `
   #ifdef USE_INSTANCING
     place = instanceMatrix*place;
   #endif
-  vPlace = vec4((modelMatrix*place).xyz,99.);
+  vPlace = vec4((modelMatrix*place).xyz/SCALE,99.);
   vFinish = vec4(finish,0.,0.);
   vCoat = vec4(uv,0.,0.);
 #endif
@@ -87,8 +88,9 @@ const vertexBody = `
 
 /** Beyond the estate lie fields, each with its crop, with hedges between them and a few woods. `field.ts` has the same map for the trees. */
 const farmland = `
+uniform vec2 coatFields; // metres from the middle to the first of them, and the share of bare sand
 void farmland(inout vec3 colour, vec2 p, float grain){
-  float away = smoothstep(${farm.start}.,${farm.start + 70}.,length(p)+(haze(p*.03)-.5)*50.);
+  float away = smoothstep(coatFields.x,coatFields.x+70.,length(p)+(haze(p*.03)-.5)*50.);
   if(away<=0.) return;
   vec2 q = p/${farm.size}., cell = floor(q), mine = vec2(0.), next = vec2(0.), id = vec2(0.);
   float a = 9., b = 9.;
@@ -114,6 +116,7 @@ void farmland(inout vec3 colour, vec2 p, float grain){
   field *= wood ? .55+.95*haze(p*.17)*haze(p*.43+3.)*1.6 : (.84+.32*cloud(p*.021))*(1.+(crop<.55 ? .05 : .16)*sin(lane*.7)*(1.-smoothstep(.8,4.,grain)));
   float hedge = 1.-smoothstep(1.6,3.4+grain,rim+(haze(p*.35)-.5)*3.);
   field = mix(field,vec3(.026,.043,.015)*(.7+.6*haze(p*.6)),hedge);
+  field = mix(field,vec3(.47,.34,.2)*(.72+.4*haze(p*.012)+.16*haze(p*.09)),coatFields.y);
   colour = mix(colour,field,away);
 }`;
 
@@ -659,9 +662,26 @@ type Spend = Pick<EstateBudget, "blend" | "rooms" | "near"> & { maps: number; an
 
 /**
  * The estate's materials, shared by every mesh of one viewer. They live until the viewer closes, so a scene must not dispose them.
- * `kinds` are the surfaces that get maps. Any other surface keeps its average colour.
  */
-export function palette(budget: Spend, changed: () => void, kinds: readonly Mapped[] = mapped) {
+export function palette(
+  budget: Spend,
+  changed: () => void,
+  {
+    kinds = mapped,
+    fields = farm.start,
+    sand = 0,
+    scale = 1,
+  }: {
+    /** The surfaces that get maps. Any other surface keeps its average colour. */
+    kinds?: readonly Mapped[];
+    /** Distance from the middle at which the farmland begins. */
+    fields?: number;
+    /** Share of the farmland that is bare sand. */
+    sand?: number;
+    /** Metres of the scene for one metre of what is built, so that a model has bricks of its own size. */
+    scale?: number;
+  } = {},
+) {
   let maps = plainMaps(kinds),
     disposed = false;
   const uniforms = {
@@ -673,6 +693,7 @@ export function palette(budget: Spend, changed: () => void, kinds: readonly Mapp
     coatPieces: { value: pieces },
     /** Strength of the lamps and of the daylight in the rooms behind windows, and of the lamps outside. */
     coatRooms: { value: new T.Vector3(0.15, 0.13, 0) },
+    coatFields: { value: new T.Vector2(fields, sand) },
   };
   type Own = NonNullable<T.ShaderMaterialParameters["uniforms"]>;
   /** `head` and `body` place the vertices of the blades of grass, and `own` are their uniforms. */
@@ -690,6 +711,7 @@ export function palette(budget: Spend, changed: () => void, kinds: readonly Mapp
     const defines = {
       STANDARD: "",
       LAYERS: surfaces.length,
+      SCALE: (kind === "LAND" || kind === "BLADES" ? 1 : scale).toFixed(3),
       GLAZED: "",
       [kind]: "",
       ...(kind === "MARK" && { BOX: "" }),

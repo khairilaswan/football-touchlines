@@ -81,7 +81,7 @@ export function standFinish(quality: Quality, { night, wet }: { night: boolean; 
     ? palette(
         { maps: size, anisotropy: quality === "medium" ? 2 : 4, blend: false, rooms: quality !== "medium", near: 0 },
         () => {},
-        needed,
+        { kinds: needed },
       )
     : undefined;
   const first = new T.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
