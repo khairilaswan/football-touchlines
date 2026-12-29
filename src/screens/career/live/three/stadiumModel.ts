@@ -509,9 +509,8 @@ function sponsorRibbon(adverts: Mark[]) {
 
 /** Three letters for a club, as on a scoreboard: Riverton City is RCI. */
 function clubCode(name: string): string {
-  const [first = "", ...rest] = name.trim().split(/[\s-]+/);
-  if (!rest.length) return first.slice(0, 3);
-  return first[0] + rest[0].slice(0, 2);
+  const [first = "", second = ""] = name.match(/[\p{L}\p{N}]+/gu) ?? [];
+  return second.length > 1 ? first[0] + second.slice(0, 2) : first.slice(0, 3);
 }
 
 /** The words for a stand or a sign, always from the game's own names, so a renamed club or ground reads right. */
