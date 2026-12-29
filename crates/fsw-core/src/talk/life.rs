@@ -403,6 +403,7 @@ fn pals_except(world: &World, career: &Career, who: Id, rng: &mut Rng, n: usize,
         .squad(career.club_id)
         .filter(|p| p.id != who && p.squad == SquadRole::Senior && !except.contains(&p.id))
         .filter(|p| career.players.get(&p.id).is_none_or(|s| s.injury_days == 0))
+        .filter(|p| !super::comms::on_leave(career, p.id))
         .map(|p| {
             let rel = relations::get(world, career, Who::Player(who), Who::Player(p.id));
             let s = i32::from(rel.trust) + i32::from(p.hidden.personality.sociability) / 2 + rng.range_i64(0, 30) as i32;
@@ -435,6 +436,9 @@ pub fn daily(world: &World, career: &mut Career) {
     }
     let players: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
     for id in players {
+        if super::comms::on_leave(career, id) {
+            continue;
+        }
         let plan = plan_for(career, Who::Player(id)).cloned();
         if plan.as_ref().is_some_and(|p| p.host.is_some()) {
             // Out with a teammate: his evening runs with the host's.
@@ -464,24 +468,27 @@ pub fn daily(world: &World, career: &mut Career) {
         league_lives(world, career, &mut rng);
     }
     // Tomorrow evening's plans, so tomorrow shows where people are.
+    // Reuse existing tomorrow plans if they were already pre-generated (e.g. for clash detection).
     let tomorrow = today.add_days(1);
     career.talk.life.plans.retain(|p| p.d >= tomorrow);
-    let mut plans = plan_players(world, career, tomorrow);
-    plans.extend(plan_staff(world, career, tomorrow));
-    career.talk.life.plans.extend(plans);
+    ensure_plans_for(world, career, tomorrow);
 }
 
 /// Makes today's plans if there are none yet (the first day of a career).
 pub fn ensure_plans(world: &World, career: &mut Career) {
+    ensure_plans_for(world, career, career.date);
+}
+
+/// Makes plans for `date` if there are none yet, without duplicating existing plans.
+pub fn ensure_plans_for(world: &World, career: &mut Career, date: Date) {
     if !career.seat.at_club() || career.talk.life.off {
         return;
     }
-    let today = career.date;
-    if career.talk.life.plans.iter().any(|p| p.d == today) {
+    if career.talk.life.plans.iter().any(|p| p.d == date) {
         return;
     }
-    let mut plans = plan_players(world, career, today);
-    plans.extend(plan_staff(world, career, today));
+    let mut plans = plan_players(world, career, date);
+    plans.extend(plan_staff(world, career, date));
     career.talk.life.plans.extend(plans);
 }
 
@@ -709,7 +716,7 @@ pub fn detect_training_clashes(world: &World, career: &mut Career, date: Date) {
     if date != today && date != today.add_days(1) {
         return;
     }
-    ensure_plans(world, career);
+    ensure_plans_for(world, career, date);
     let blocks = active_training_intervals(world, career, date);
     let last_end = blocks.iter().map(|&(_, e)| e).max().unwrap_or(17 * 60);
 
@@ -774,11 +781,20 @@ pub fn detect_training_clashes(world: &World, career: &mut Career, date: Date) {
 pub fn resolve_training_clash(world: &World, career: &mut Career, player_id: Id, date: Date, excuse: bool) {
     let who = Who::Player(player_id);
     let mut act_label = String::new();
+    let mut cancelled_host: Option<Who> = None;
+    let mut was_host = false;
     for plan in career.talk.life.plans.iter_mut() {
         if plan.d == date && plan.who == who {
             plan.clash_status = if excuse { ClashStatus::Excused } else { ClashStatus::Cancelled };
             if excuse {
                 plan.late_minutes = 0;
+                plan.club_late_minutes = 0;
+            } else {
+                cancelled_host = plan.host.take();
+                if !plan.with.is_empty() {
+                    was_host = true;
+                    plan.with.clear();
+                }
             }
             act_label = plan.a.label().to_lowercase();
         }
@@ -786,6 +802,56 @@ pub fn resolve_training_clash(world: &World, career: &mut Career, player_id: Id,
     if act_label.is_empty() {
         return;
     }
+    // Keep linked host/guest plans coherent when one participant is cancelled.
+    if !excuse {
+        if let Some(host_who) = cancelled_host {
+            for plan in career.talk.life.plans.iter_mut() {
+                if plan.d == date && plan.who == host_who {
+                    plan.with.retain(|w| *w != who);
+                }
+            }
+        }
+        if was_host {
+            let remaining_guests: Vec<Who> = career
+                .talk
+                .life
+                .plans
+                .iter()
+                .filter(|p| p.d == date && p.host == Some(who) && p.clash_status != ClashStatus::Cancelled)
+                .map(|p| p.who)
+                .collect();
+            if let Some((&new_host, rest)) = remaining_guests.split_first() {
+                for plan in career.talk.life.plans.iter_mut() {
+                    if plan.d == date && plan.who == new_host {
+                        plan.host = None;
+                        plan.with = rest.to_vec();
+                    } else if plan.d == date && plan.host == Some(who) {
+                        if plan.clash_status == ClashStatus::Cancelled {
+                            plan.host = None;
+                        } else {
+                            plan.host = Some(new_host);
+                        }
+                    }
+                }
+            } else {
+                for plan in career.talk.life.plans.iter_mut() {
+                    if plan.d == date && plan.host == Some(who) {
+                        plan.host = None;
+                    }
+                }
+            }
+        }
+    }
+    // Mark the corresponding KickChat clash request answered so it cannot expire into ignored().
+    let clash_key = format!("clash-{player_id}-{date}");
+    let clash_prefix = format!("{clash_key}~");
+    for req in career.talk.comms.requests.iter_mut() {
+        if req.answered.is_none() && (req.key == clash_key || req.key.starts_with(&clash_prefix)) {
+            req.answered = Some(true);
+        }
+    }
+    career.talk.life.queue.retain(|q| q.key != clash_key && !q.key.starts_with(&clash_prefix));
+
     if excuse {
         career.talk.shift_mood(player_id, 2);
         memory::remember(career, who, MemKind::Activity, &[], &format!("excused from training to attend {act_label}"), 2, 4);
@@ -1448,6 +1514,28 @@ fn gym(world: &World, career: &mut Career, id: Id, rng: &mut Rng) {
     );
 }
 
+/// True when tomorrow has no early-morning training session to be late for
+/// (e.g. a rest day, +1MD recovery morning, or a day with no morning active sessions).
+/// Match days are never a free morning.
+fn next_morning_is_free(world: &World, career: &Career, today: Date) -> bool {
+    let next_dp = training::day_plan(world, career, today.add_days(1));
+    if next_dp.match_today.is_some() {
+        return false;
+    }
+    if next_dp.rest_day || next_dp.after_match {
+        return true;
+    }
+    if !next_dp.hourly.is_empty() {
+        !next_dp
+            .hourly
+            .iter()
+            .enumerate()
+            .any(|(idx, s)| training::HOUR_STARTS.get(idx).is_some_and(|&st| st < 13 * 60) && s.is_active_player())
+    } else {
+        !next_dp.sessions.first().is_some_and(|s| s.is_active_player())
+    }
+}
+
 fn night_out(world: &World, career: &mut Career, id: Id, soon: bool, after_win: bool, planned: Option<Vec<Who>>, rng: &mut Rng) {
     let Some(p) = world.player(id) else { return };
     let who = Who::Player(id);
@@ -1486,14 +1574,14 @@ fn night_out(world: &World, career: &mut Career, id: Id, soon: bool, after_win: 
     );
     // Trouble: a photo in the papers, or a row.
     let risk = (f(t.impulsiveness) + f(t.controversy) + (1.0 - f(t.temperament))) / 3.0;
+    let free_morning = next_morning_is_free(world, career, today);
     // The morning after: late for training, or hurt.
     for x in std::iter::once(id).chain(mates.iter().copied()) {
         let Some(q) = world.player(x) else { continue };
         let qt = &q.hidden.personality;
         // Late the next morning: mostly the unprofessional; a squad with a
-        // free morning after a match has nothing to be late for.
+        // free morning (rest day, +1MD recovery, or no morning session) has nothing to be late for.
         let slack = (1.0 - f(qt.professionalism)).powi(2);
-        let free_morning = after_win;
         let late = if free_morning || qt.professionalism >= 75 {
             0.0
         } else {
