@@ -10,7 +10,8 @@ depends on its rank in the association ranking (five seasons of club results): t
 the Supereuro league phase, smaller nations' champions go through qualifying (a Champions Path and a League Path, four two-legged rounds \
 in July and August). The two nations whose clubs did best last season get one extra Supereuro place. Clubs knocked out of qualifying drop \
 into the competition below. Each competition has a 36-club league phase from September to January: eight matches against eight different \
-clubs, two from each of four pots, four at home and four away, never a club of your own nation. 1st to 8th go straight into the round of \
+clubs, two from each of four pots, four at home and four away, never a club of your own nation. The Segundoeuro League plays six, October \
+to December, one against a club from each of six pots. 1st to 8th go straight into the round of \
 16, 9th to 24th play two-legged knockout play-offs in February, 25th to 36th are out. From the round of 16 the bracket is fixed by \
 league position, every tie is over two legs (extra time and penalties, no away goals) with the better-placed club at home second, and \
 the final is one match at a host nation's national stadium in late May. Prize money: a share for reaching the league phase, money for \
@@ -40,7 +41,7 @@ pub(super) fn help(t: &str) -> Option<Reply> {
         return Some(
             Reply::new(
                 Intent::Open,
-                "Each European competition has a 36-club league phase: eight matches, two opponents from each of four pots. 1st to 8th go \
+                "Each European competition has a 36-club league phase: eight matches, two opponents from each of four pots (six in the Segundoeuro League, one from each of six pots). 1st to 8th go \
                  into the round of 16, 9th to 24th play the knockout play-offs, the rest are out. Then two-legged ties and a one-off final. \
                  Cups shows the league phase table and the pots.",
             )

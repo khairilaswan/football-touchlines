@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use fsw_core::career::euro::{EuroCup, Stage};
+use fsw_core::career::euro::{matchday_count, EuroCup, Stage};
 use fsw_core::career::{self, Career, Fixture, Seat, Stop};
 use fsw_core::model::{Id, World, CONTINENTAL};
 use fsw_core::{generate, validate, Pack};
@@ -45,11 +45,15 @@ fn check_finished(world: &World, c: &Career, cup: &EuroCup) {
         assert_eq!(r.winners.len(), r.ties.len() + r.byes.len());
     }
     // League phase: the right number of clubs, eight matches each, four at
-    // home, eight different opponents, two from each pot.
+    // home, eight different opponents, two from each pot; at the lowest
+    // level six matches, three at home, one opponent from each of six pots.
+    let games = matchday_count(cup.level);
+    let (pots, each) = if cup.level == 3 { (6, 1) } else { (4, 2) };
+    assert_eq!(games, if cup.level == 3 { 6 } else { 8 });
     assert_eq!(cup.league_clubs.len(), cup.size, "{name}: league phase size");
-    assert_eq!(cup.pots.len(), 4);
+    assert_eq!(cup.pots.len(), pots);
     let lp: Vec<&&Fixture> = fixtures.iter().filter(|f| Stage::of_round(f.round) == Stage::League).collect();
-    assert_eq!(lp.len(), cup.size * 4, "{name}: league phase matches");
+    assert_eq!(lp.len(), cup.size * games / 2, "{name}: league phase matches");
     let pot_of: BTreeMap<Id, usize> = cup.pots.iter().enumerate().flat_map(|(i, p)| p.iter().map(move |&c| (c, i))).collect();
     // A nation with more than half of a pot cannot be kept apart.
     let crowded = fsw_core::career::euro::crowded_nations(world, &cup.pots);
@@ -57,10 +61,10 @@ fn check_finished(world: &World, c: &Career, cup: &EuroCup) {
     let mut avoidable = 0;
     for &club in &cup.league_clubs {
         let mine: Vec<&&&Fixture> = lp.iter().filter(|f| f.home == club || f.away == club).collect();
-        assert_eq!(mine.len(), 8, "{name}: {} plays {} league phase matches", world.club(club).unwrap().name, mine.len());
-        assert_eq!(mine.iter().filter(|f| f.home == club).count(), 4, "{name}: four at home");
+        assert_eq!(mine.len(), games, "{name}: {} plays {} league phase matches", world.club(club).unwrap().name, mine.len());
+        assert_eq!(mine.iter().filter(|f| f.home == club).count(), games / 2, "{name}: half at home");
         let mut opps: Vec<Id> = mine.iter().map(|f| if f.home == club { f.away } else { f.home }).collect();
-        let mut per_pot = [0; 4];
+        let mut per_pot = vec![0; pots];
         for o in &opps {
             per_pot[pot_of[o]] += 1;
             if world.club_nation(*o) == world.club_nation(club) {
@@ -70,15 +74,22 @@ fn check_finished(world: &World, c: &Career, cup: &EuroCup) {
                 }
             }
         }
-        assert_eq!(per_pot, [2, 2, 2, 2], "{name}: two from each pot");
+        assert_eq!(per_pot, vec![each; pots], "{name}: opponents from each pot");
+        if cup.level == 3 {
+            // One at home and one away in each pair of pots.
+            for pair in 0..3 {
+                let home = mine.iter().filter(|f| f.home == club && pot_of[&f.away] / 2 == pair).count();
+                assert_eq!(home, 1, "{name}: one at home in each pair of pots");
+            }
+        }
         opps.sort_unstable();
         opps.dedup();
-        assert_eq!(opps.len(), 8, "{name}: eight different opponents");
+        assert_eq!(opps.len(), games, "{name}: different opponents");
         // One match a matchday.
         let mut days: Vec<u16> = mine.iter().map(|f| f.round).collect();
         days.sort_unstable();
         days.dedup();
-        assert_eq!(days.len(), 8);
+        assert_eq!(days.len(), games);
     }
     // With only five nations a lower competition can hold seven clubs of
     // one nation, so a few same-nation games may be unavoidable (each game

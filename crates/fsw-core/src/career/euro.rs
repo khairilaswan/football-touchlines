@@ -13,7 +13,9 @@
 //! In each league phase the clubs are drawn from four pots of nine (by club
 //! coefficient; the Supereuro holders head pot 1) and play two clubs from
 //! every pot, one at home and one away, eight matches in all, never a club
-//! of their own nation and at most two of any other. One table: 1st to 8th
+//! of their own nation and at most two of any other. The Segundoeuro League
+//! has six pots of six and six matches, one against a club from every pot,
+//! with one at home and one away in each pair of pots. One table: 1st to 8th
 //! go straight into the round of 16, 9th to 24th play two-legged knockout
 //! play-offs (9th-16th seeded), 25th to 36th are out. From the round of 16
 //! the bracket is fixed by league position (1st and 2nd can only meet in
@@ -48,6 +50,39 @@ pub const LEAGUE_SIZE: usize = 36;
 pub const MIN_LEAGUE: usize = 24;
 /// League phase matchdays.
 pub const MATCHDAYS: usize = 8;
+
+/// Matchdays of the Segundoeuro League's league phase: one match against a
+/// club from each of six pots, three at home.
+pub const MATCHDAYS_LOWEST: usize = 6;
+
+/// Matches each club plays in the league phase of a competition.
+pub fn matchday_count(level: u8) -> usize {
+    if level >= 3 {
+        MATCHDAYS_LOWEST
+    } else {
+        MATCHDAYS
+    }
+}
+
+/// How many pots a league phase is drawn from: four with two opponents
+/// from each, or at the lowest level six with one opponent from each.
+fn pot_count(level: u8) -> usize {
+    if level >= 3 {
+        6
+    } else {
+        4
+    }
+}
+
+/// What a league phase's number of clubs must divide by: full pots, of an
+/// even number of clubs where clubs of one pot meet in single matches.
+fn size_step(level: u8) -> usize {
+    if level >= 3 {
+        12
+    } else {
+        4
+    }
+}
 /// Fixture round of league phase matchday 1.
 pub const LEAGUE_ROUND: u16 = 11;
 
@@ -488,7 +523,8 @@ pub fn club_coefficient(world: &World, career: &Career, club: Id) -> f32 {
 /// The European Performance Spots: the two associations whose clubs did
 /// best last season (best coefficients before any season is recorded).
 fn performance_spots(world: &World, ranked: &[String]) -> Vec<String> {
-    let last = world.nations.iter().filter_map(|n| n.record.profile.coefficient_history.last().map(|h| h.0)).max();
+    // Only the ranked nations: another confederation's record may run on.
+    let last = world.nations.iter().filter(|n| ranked.contains(&n.code)).filter_map(|n| n.record.profile.coefficient_history.last().map(|h| h.0)).max();
     let mut v: Vec<(String, f32)> = ranked
         .iter()
         .map(|code| {
@@ -509,12 +545,13 @@ fn performance_spots(world: &World, ranked: &[String]) -> Vec<String> {
 
 /// League phase sizes for a world with `pool` top-division clubs in its
 /// ranked associations: 36 each while there are clubs enough, else as many
-/// as fit (a multiple of four, at least 24), else none.
+/// as fill the pots evenly (at least 24), else none.
 pub fn league_sizes(pool: usize) -> [usize; 3] {
     let mut left = pool;
     let mut out = [0; 3];
-    for o in out.iter_mut() {
-        let n = (left.min(LEAGUE_SIZE) / 4) * 4;
+    for (i, o) in out.iter_mut().enumerate() {
+        let step = size_step(i as u8 + 1);
+        let n = (left.min(LEAGUE_SIZE) / step) * step;
         if n >= MIN_LEAGUE {
             *o = n;
             left -= n;
@@ -704,7 +741,10 @@ fn counts(entries: &Entries) -> BTreeMap<(u8, Stage, Path), usize> {
 }
 
 /// Moves clubs between competitions until every league phase will hold
-/// exactly its number of clubs: short ones take the best-placed clubs of
+/// exactly its number of clubs. In the Supereuro League free places (the
+/// holders got in by their league place, or some associations have no clubs
+/// here) go to the best clubs of its own qualifying, from the Champions
+/// Path and the League Path in turn. After that, short ones take the best-placed clubs of
 /// the competition below (the lowest takes clubs not yet placed), full
 /// ones send their last direct entrants to the play-off round.
 fn balance(world: &World, career: Option<&Career>, entries: &mut Entries, ranked: &[String], orders: &BTreeMap<String, Vec<Id>>, taken: &mut BTreeSet<Id>) {
@@ -714,8 +754,10 @@ fn balance(world: &World, career: Option<&Career>, entries: &mut Entries, ranked
         if size == 0 {
             continue;
         }
+        let arriving = |e: &Entries| counts(e).get(&(level, Stage::League, Path::Main)).copied().unwrap_or(0);
+        let mut turn = [Path::Champions, Path::League];
         for _ in 0..200 {
-            let arrive = counts(entries).get(&(level, Stage::League, Path::Main)).copied().unwrap_or(0);
+            let arrive = arriving(entries);
             if arrive == size {
                 break;
             }
@@ -727,6 +769,26 @@ fn balance(world: &World, career: Option<&Career>, entries: &mut Entries, ranked
                 entries.cups[me].direct[i].0 = Stage::Playoff;
                 entries.cups[me].direct[i].1 = path;
                 continue;
+            }
+            // The best club of a qualifying path whose move fills a place
+            // (one that only leaves a bye behind it does not).
+            if level == 1 {
+                let promoted = turn.iter().find_map(|&path| {
+                    let direct = &entries.cups[me].direct;
+                    let mut order: Vec<usize> = (0..direct.len()).filter(|&i| direct[i].0 != Stage::League && direct[i].1 == path).collect();
+                    order.sort_by(|&a, &b| coeff(direct[b].2).total_cmp(&coeff(direct[a].2)).then(a.cmp(&b)));
+                    order.into_iter().find_map(|i| {
+                        let mut trial = entries.clone();
+                        trial.cups[me].direct[i].0 = Stage::League;
+                        trial.cups[me].direct[i].1 = Path::Main;
+                        (arriving(&trial) > arrive).then_some(trial)
+                    })
+                });
+                if let Some(e) = promoted {
+                    *entries = e;
+                    turn.reverse();
+                    continue;
+                }
             }
             // Short: the best club starting lower down moves up (without
             // introducing a multi-club ownership clash in `level`).
@@ -867,6 +929,15 @@ fn add_fixture(career: &mut Career, comp: Id, round: u16, name: String, date: Da
     career.next_fixture_id += 1;
 }
 
+/// The number of league phase matches, in words.
+fn count_word(level: u8) -> &'static str {
+    if level >= 3 {
+        "six"
+    } else {
+        "eight"
+    }
+}
+
 fn round_dates(d: &EuroDates, stage: Stage) -> Vec<Date> {
     match stage {
         Stage::Q1 => d.qualifying[0].to_vec(),
@@ -924,7 +995,7 @@ pub(crate) fn start(world: &World, career: &mut Career, dates: &SeasonDates, ent
         let user = career.club_id;
         if let Some(&(stage, path, _)) = e.direct.iter().find(|d| d.2 == user) {
             let start = if stage == Stage::League {
-                format!("go straight into the league phase, eight matches from {}", d.league[0])
+                format!("go straight into the league phase, {} matches from {}", count_word(e.level), d.league[0])
             } else {
                 let r = Round::new(stage, path, round_dates(&d, stage));
                 format!("start in the {} on {}", r.title().to_lowercase(), r.dates[0])
@@ -1215,6 +1286,73 @@ fn league_pairings(world: &World, pots: &[Vec<Id>], rng: &mut Rng, strict: u8) -
     Some(games)
 }
 
+/// The Segundoeuro League's opponents: one from each pot, its own pot
+/// included, under the same nation rules as [`league_pairings`]; of the two
+/// matches against each pair of pots (1 and 2, 3 and 4, 5 and 6) one is at
+/// home and one away.
+fn single_pairings(world: &World, pots: &[Vec<Id>], rng: &mut Rng, strict: u8) -> Option<Vec<(Id, Id)>> {
+    let nation = |id: Id| world.club_nation(id).to_string();
+    let crowded = crowded_nations(world, pots);
+    let mut vs: BTreeMap<(Id, String), u8> = BTreeMap::new();
+    let mut games: Vec<(Id, Id)> = Vec::new();
+    for i in 0..pots.len() {
+        for j in i..pots.len() {
+            let mut placed = false;
+            for _ in 0..400 {
+                let mut other = pots[j].clone();
+                rng.shuffle(&mut other);
+                // Clubs of one pot pair up; two pots are matched one to one.
+                let pairs: Vec<(Id, Id)> =
+                    if i == j { other.chunks_exact(2).map(|p| (p[0], p[1])).collect() } else { pots[i].iter().copied().zip(other).collect() };
+                let good = pairs.iter().all(|&(a, b)| {
+                    let (na, nb) = (nation(a), nation(b));
+                    if na == nb {
+                        return strict == 0 || (strict == 1 && crowded.contains(&na));
+                    }
+                    let seen = |c: Id, n: String| vs.get(&(c, n)).copied().unwrap_or(0);
+                    strict < 3 || (seen(a, nb) < 2 && seen(b, na) < 2)
+                });
+                if good {
+                    for &(a, b) in &pairs {
+                        *vs.entry((a, nation(b))).or_default() += 1;
+                        *vs.entry((b, nation(a))).or_default() += 1;
+                    }
+                    games.extend(pairs);
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                return None;
+            }
+        }
+    }
+    // Home and away: every club has two matches in each pair of pots, so
+    // following a match to a club and leaving by that club's other match in
+    // the same pair of pots runs in closed loops. Playing each loop in one
+    // direction gives every club one home and one away match per pair.
+    let pot_of: BTreeMap<Id, usize> = pots.iter().enumerate().flat_map(|(k, p)| p.iter().map(move |&c| (c, k))).collect();
+    let mut by_pair: BTreeMap<(Id, usize), Vec<usize>> = BTreeMap::new();
+    for (g, &(a, b)) in games.iter().enumerate() {
+        by_pair.entry((a, pot_of[&b] / 2)).or_default().push(g);
+        by_pair.entry((b, pot_of[&a] / 2)).or_default().push(g);
+    }
+    let mut out: Vec<Option<(Id, Id)>> = vec![None; games.len()];
+    for start in 0..games.len() {
+        let (mut g, mut home) = (start, games[start].0);
+        while out[g].is_none() {
+            let (a, b) = games[g];
+            let away = if home == a { b } else { a };
+            out[g] = Some((home, away));
+            // The club that was away here is at home in its other match.
+            let two = &by_pair[&(away, pot_of[&home] / 2)];
+            g = if two[0] == g { two[1] } else { two[0] };
+            home = away;
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// Splits league phase games into matchdays, every club once a matchday.
 fn matchdays(clubs: &[Id], games: &[(Id, Id)], days: usize, rng: &mut Rng) -> Option<Vec<Vec<(Id, Id)>>> {
     for _ in 0..60 {
@@ -1295,7 +1433,8 @@ fn step_league(world: &World, career: &mut Career, ci: usize) -> bool {
         // Too many (never by the access list): the weakest drop out.
         let mut by_coeff = clubs.clone();
         by_coeff.sort_by(|a, b| club_coefficient(world, career, *b).total_cmp(&club_coefficient(world, career, *a)).then(a.cmp(b)));
-        let n = by_coeff.len().min(cup.size) / 4 * 4;
+        let step = size_step(cup.level);
+        let n = by_coeff.len().min(cup.size) / step * step;
         by_coeff.truncate(n);
         // Pot 1: the Supereuro holders, then the best coefficients.
         let holder = if cup.level == 1 { holders_in(world, career, &by_coeff) } else { None };
@@ -1303,7 +1442,7 @@ fn step_league(world: &World, career: &mut Career, ci: usize) -> bool {
             by_coeff.retain(|&c| c != h);
             by_coeff.insert(0, h);
         }
-        let per = by_coeff.len() / 4;
+        let per = by_coeff.len() / pot_count(cup.level);
         if by_coeff.len() < MIN_LEAGUE {
             // Too few clubs to play it this season.
             let st = &mut career.season.euro[ci];
@@ -1323,8 +1462,9 @@ fn step_league(world: &World, career: &mut Career, ci: usize) -> bool {
                 _ => 150,
             };
             for _ in 0..tries {
-                if let Some(games) = league_pairings(world, &pots, &mut rng, strict) {
-                    if let Some(days) = matchdays(&by_coeff, &games, MATCHDAYS, &mut rng) {
+                let drawn = if cup.level >= 3 { single_pairings(world, &pots, &mut rng, strict) } else { league_pairings(world, &pots, &mut rng, strict) };
+                if let Some(games) = drawn {
+                    if let Some(days) = matchdays(&by_coeff, &games, matchday_count(cup.level), &mut rng) {
                         schedule = Some(days);
                         break 'outer;
                     }
@@ -1369,8 +1509,9 @@ fn step_league(world: &World, career: &mut Career, ci: usize) -> bool {
                 "Competitions",
                 &format!("{comp_name} league phase draw"),
                 format!(
-                    "{} have their eight league phase opponents:\n{}\nThe top eight go straight into the round of 16; 9th to 24th play the knockout play-offs.",
+                    "{} have their {} league phase opponents:\n{}\nThe top eight go straight into the round of 16; 9th to 24th play the knockout play-offs.",
                     name(user),
+                    count_word(cup.level),
                     lines.join("\n")
                 ),
             );
@@ -1379,7 +1520,7 @@ fn step_league(world: &World, career: &mut Career, ci: usize) -> bool {
         news::draw(
             career,
             format!("{comp_name} league phase drawn"),
-            format!("The {comp_name} league phase is set: {} clubs, eight matches each. Pot 1 includes {}.", by_coeff.len(), heads.join(", ")),
+            format!("The {comp_name} league phase is set: {} clubs, {} matches each. Pot 1 includes {}.", by_coeff.len(), count_word(cup.level), heads.join(", ")),
             by_coeff,
         );
         return true;

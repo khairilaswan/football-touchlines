@@ -266,6 +266,13 @@ pub fn world(world: &mut World, pack: &Pack) -> Vec<String> {
     if parked > 0 {
         notes.push(format!("Set aside {parked} continental cups outside the home confederation"));
     }
+    let ranked = real_coefficients(world);
+    if ranked > 0 {
+        notes.push(format!("Set the association coefficients of {ranked} European nations to the real five-season figures"));
+    }
+    if futures_parent(world) {
+        notes.push("Set RSC Anderlecht as the parent club of RSCA Futures".into());
+    }
     let (trained, nationalities, comp_rules) = copy_pack_fields(world);
     if trained > 0 {
         notes.push(format!("Took where {trained} players were trained from the pack's homegrown records"));
@@ -752,6 +759,122 @@ pub fn next_ids(world: &World) -> (Id, Id) {
 }
 
 // ------------------------------------------------------------ continental
+
+/// Real association coefficients of the European nations, season by season
+/// from 2020/21 to 2025/26, in the order of the access list for 2026/27
+/// (the first five seasons added up). Source: UEFA's association club
+/// coefficients.
+const COEFFICIENTS: [(&str, [f32; 6]); 55] = [
+    ("ENG", [24.357, 21.000, 23.000, 17.375, 29.464, 28.680]),
+    ("ITA", [16.285, 15.714, 22.357, 21.000, 21.875, 19.000]),
+    ("ESP", [19.500, 18.428, 16.571, 16.062, 23.892, 22.093]),
+    ("GER", [15.214, 16.214, 17.125, 19.357, 18.421, 21.785]),
+    ("FRA", [7.916, 18.416, 12.583, 16.250, 17.928, 18.321]),
+    ("NED", [9.200, 19.200, 13.500, 10.000, 15.250, 9.979]),
+    ("POR", [9.600, 12.916, 12.500, 11.000, 16.250, 20.500]),
+    ("BEL", [6.000, 6.600, 14.200, 14.400, 15.650, 11.400]),
+    ("CZE", [6.600, 6.700, 6.750, 13.500, 10.550, 11.025]),
+    ("TUR", [3.100, 6.700, 11.800, 12.000, 10.300, 11.075]),
+    ("NOR", [6.500, 7.625, 5.750, 8.000, 11.812, 8.050]),
+    ("GRE", [5.100, 8.000, 2.125, 11.400, 12.687, 14.200]),
+    ("AUT", [6.700, 10.400, 4.900, 4.800, 9.650, 4.100]),
+    ("SCO", [8.500, 7.900, 3.500, 6.400, 9.250, 5.000]),
+    ("POL", [4.000, 4.625, 7.750, 6.875, 11.750, 15.750]),
+    ("DEN", [4.125, 7.800, 5.900, 8.500, 7.656, 12.250]),
+    ("SUI", [5.125, 7.750, 8.500, 5.200, 7.050, 6.200]),
+    ("ISR", [7.000, 6.750, 6.250, 8.750, 2.875, 2.875]),
+    ("CYP", [4.000, 4.125, 5.100, 3.750, 10.562, 12.156]),
+    ("SWE", [2.500, 5.125, 6.250, 1.875, 11.375, 5.000]),
+    ("CRO", [5.900, 6.000, 3.375, 5.875, 5.875, 7.031]),
+    ("SRB", [5.500, 9.500, 5.375, 1.400, 3.725, 5.750]),
+    ("UKR", [6.800, 4.200, 5.700, 4.100, 3.600, 8.312]),
+    ("HUN", [4.250, 2.750, 5.875, 4.500, 6.625, 7.437]),
+    ("ROU", [3.750, 2.250, 6.250, 3.250, 7.750, 5.750]),
+    ("RUS", [4.333, 5.300, 4.333, 4.333, 4.333, 4.333]),
+    ("SVK", [1.500, 4.125, 6.000, 5.000, 4.625, 2.625]),
+    ("SVN", [2.250, 3.000, 2.125, 3.875, 9.093, 6.375]),
+    ("BUL", [4.000, 3.375, 4.500, 4.375, 3.625, 5.187]),
+    ("AZE", [2.500, 4.375, 4.000, 5.875, 2.875, 5.812]),
+    ("IRL", [1.875, 2.875, 3.375, 1.500, 5.343, 4.250]),
+    ("MDA", [1.375, 5.250, 3.750, 2.000, 2.125, 1.500]),
+    ("ISL", [0.625, 1.500, 3.000, 3.833, 4.562, 3.625]),
+    ("BIH", [2.625, 1.625, 2.000, 2.250, 4.531, 3.312]),
+    ("KVX", [2.166, 2.333, 2.875, 3.000, 2.000, 3.781]),
+    ("ARM", [1.375, 1.875, 2.375, 2.250, 4.375, 4.187]),
+    ("LVA", [1.375, 2.625, 2.750, 1.625, 3.875, 2.000]),
+    ("FIN", [1.375, 3.750, 2.625, 1.750, 2.250, 3.625]),
+    ("KAZ", [1.000, 2.875, 1.125, 3.125, 3.000, 3.625]),
+    ("FRO", [2.750, 1.500, 2.250, 2.750, 1.500, 1.750]),
+    ("NIR", [3.166, 1.625, 1.250, 1.125, 1.500, 1.750]),
+    ("MLT", [1.500, 1.875, 2.625, 1.500, 1.000, 2.000]),
+    ("LTU", [1.625, 1.750, 2.375, 1.125, 1.375, 1.125]),
+    ("LIE", [0.500, 0.000, 6.500, 0.500, 0.500, 1.000]),
+    ("EST", [1.375, 3.666, 1.166, 0.125, 1.625, 1.625]),
+    ("ALB", [2.000, 1.625, 0.875, 2.125, 1.250, 2.250]),
+    ("MNE", [1.625, 0.750, 1.000, 1.333, 2.500, 1.000]),
+    ("LUX", [1.000, 1.250, 1.125, 2.250, 1.250, 0.750]),
+    ("WAL", [1.500, 1.500, 1.166, 0.625, 2.000, 0.333]),
+    ("GEO", [1.750, 1.250, 1.125, 1.250, 1.250, 1.125]),
+    ("MKD", [1.750, 0.625, 1.625, 1.500, 0.666, 3.343]),
+    ("BLR", [1.500, 0.250, 0.625, 1.750, 1.875, 2.125]),
+    ("AND", [0.833, 1.500, 0.666, 1.666, 1.000, 2.000]),
+    ("GIB", [1.666, 1.250, 0.875, 0.166, 1.500, 3.333]),
+    ("SMR", [0.666, 0.166, 0.833, 0.333, 0.666, 0.833]),
+];
+
+/// First season of [`COEFFICIENTS`].
+const COEFFICIENTS_FROM: i32 = 2020;
+
+/// A real-data world starting in 2026 whose European coefficients are not
+/// five-season totals (some packs carry a figure made from the national
+/// team's reputation, about the size of one season) gets the real ones, so
+/// each nation sends the clubs it really sends to the European cups. A pack
+/// whose totals agree with their seasons keeps its own.
+fn real_coefficients(world: &mut World) -> usize {
+    if world.meta.provenance.fictional || world.meta.start_date.year != COEFFICIENTS_FROM + 6 {
+        return 0;
+    }
+    let real = |code: &str| {
+        let code = match code {
+            "KOS" => "KVX",
+            "SLO" => "SVN",
+            c => c,
+        };
+        COEFFICIENTS.iter().find(|c| c.0 == code).map(|c| c.1)
+    };
+    let european = |n: &crate::model::Nation| real(&n.code).is_some();
+    let mut given = world.nations.iter().filter(|n| european(n)).map(|n| &n.record.profile).filter(|p| p.coefficient > 0.0).peekable();
+    let whole = given.peek().is_some()
+        && given.all(|p| {
+            let seasons: f32 = p.coefficient_history.iter().rev().take(5).map(|h| h.1).sum();
+            p.coefficient_history.len() < 5 || p.coefficient >= seasons * 0.5
+        });
+    if whole {
+        return 0;
+    }
+    let mut n = 0;
+    for nation in world.nations.iter_mut() {
+        let Some(seasons) = real(&nation.code) else { continue };
+        let p = &mut nation.record.profile;
+        // The places of 2026/27 were set by the five seasons to 2024/25;
+        // 2025/26 counts from the next ranking on.
+        p.coefficient = (seasons[..5].iter().sum::<f32>() * 1000.0).round() / 1000.0;
+        p.coefficient_history = (1..6).map(|i| (COEFFICIENTS_FROM + i as i32, seasons[i])).collect();
+        n += 1;
+    }
+    n
+}
+
+/// Some packs link RSCA Futures, Anderlecht's second team, to another club.
+fn futures_parent(world: &mut World) -> bool {
+    use crate::model::AffiliationKind;
+    let Some(parent) = world.clubs.iter().find(|c| c.nation == "BEL" && c.name.ends_with("Anderlecht")).map(|c| c.id) else { return false };
+    let Some(b) = world.clubs.iter_mut().find(|c| c.nation == "BEL" && c.name == "RSCA Futures") else { return false };
+    let Some(link) = b.record.heritage.affiliations.iter_mut().find(|a| a.kind == AffiliationKind::Parent && a.club_id != parent) else { return false };
+    link.club_id = parent;
+    link.terms = "Official parent club".into();
+    true
+}
 
 /// Continental cups whose places all belong to nations outside the home
 /// nation's confederation (the Libertadores in a world played from
