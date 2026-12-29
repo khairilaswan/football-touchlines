@@ -132,6 +132,34 @@ function follow(players: ReturnType<typeof buildPlayers>, at: ReturnType<typeof 
   }
 }
 
+test("a tracked player brings both palms to the head, then releases them without snapping", () => {
+  const slot = 4;
+  const at = play(slot, () => [30, 35], () => [0, 33, 1], []);
+  const officials = createOfficialsState(105, 68);
+  const note = { minute: 10, stoppage: 0, team: 0, frame: 8, kind: { type: "woodwork", player: 105, bar: true } } as const;
+  onPitch(players => {
+    const mesh = players.models[slot];
+    const bones = mesh.skeleton.bones;
+    let previous: T.Vector3[] = [];
+    for (let k = 0; k <= 240; k++) {
+      const f = at(k / 6);
+      players.step(f, stageMatch(f, [], [note], officials), [], k ? 1 / 60 : -1);
+      mesh.updateMatrixWorld(true);
+      const palms = [8, 14].map(j => new T.Vector3(0, -0.085, 0).applyMatrix4(bones[j].matrixWorld));
+      for (const [i, palm] of palms.entries()) {
+        if (k) assert.ok(palm.distanceTo(previous[i]) < 0.15, `palm ${i} at frame ${k}`);
+        const local = bones[2].worldToLocal(palm.clone());
+        if (k >= 108 && k <= 168) {
+          assert.ok(local.y > 0.12 && local.y < 0.2);
+          assert.ok(local.x * (i ? 1 : -1) > 0.05 && Math.abs(local.x) < 0.11);
+        }
+        if (k === 240) assert.ok(local.y < -0.4);
+      }
+      previous = palms;
+    }
+  });
+});
+
 test("boots stay where they land at every pace, and stay out of the ground", () => {
   // Where a flat boot has the joint of its toes.
   const flat = SOLE + TOE[0];

@@ -38,7 +38,8 @@ import { soleHeight, armCycle, stepPose, swingFreedom, strideShape, strideDynami
 import { swingFor } from "./swingLibrary";
 import { strikePose, techniqueFor, strikeTravel } from "./kicks";
 import { closeStride, carryPhase, contactWeight, dribblePose, oppositeControl, isControl, touchIntensity } from "./dribble";
-import { party, type Party } from "./celebrations";
+import { party, type Act, type Party } from "./celebrations";
+import { reactions } from "./reactions";
 import { captains, coldWear } from "./coldWear";
 import { PRESS } from "./capture";
 import { Mover } from "./mover";
@@ -216,7 +217,7 @@ export function buildPlayers(
       events: MatchEvent[],
       elapsed: number,
       legacyStrike: ReturnType<typeof release>,
-      celebrating: Party | undefined,
+      act: Act | undefined,
       leader: boolean,
     ) => {
       const { coords, slots, bm, bym, viewFrame, fps } = f;
@@ -280,11 +281,12 @@ export function buildPlayers(
       fatigue = damp(fatigue, ease((0.93 - fitness) / 0.62) * (1 - 0.13 * profile.stamina), 2.2);
       strain = damp(strain, pos?.condition?.overdrafting ? 1 : ease((0.49 - reserve) / 0.49) * 0.79, reserve < 0.3 ? 4 : 1.3);
       const time = viewFrame / fps;
-      const act = official ? undefined : celebrating?.acts.get(i);
       const kneel = act?.kneel ?? 0;
       const posed = poses.get(i);
-      // The scoring side has poses of its own here; the 2D view shares these.
-      const pose = (act && (posed === "arms_up" || posed === "jump")) || (action && (posed === "down" || posed === "dive")) ? undefined : posed;
+      // The fixed hands-on-head hold is for 2D. Never bring it back as a
+      // shorter 3D reaction fades or after a card at the end of a period.
+      const pose = posed === "hands_head" || (act && (posed === "arms_up" || posed === "jump")) ||
+        (action && (posed === "down" || posed === "dive")) ? undefined : posed;
       const moved = Math.hypot(x - lastX, z - lastZ);
       const vx = (pos?.vx ?? 0) + extraX,
         vz = (pos?.vy ?? 0) + extraZ;
@@ -367,7 +369,7 @@ export function buildPlayers(
         if (m.slot === i && m.kind === "keeper_set") setAge = (viewFrame - moveFrame(m, fps)) / fps;
       }
       const alert = ease((setAge + 0.4) / 0.28) * (1 - ease((setAge - 1.2) / 0.55));
-      guard = damp(guard, keeper && f.carrierIdx !== i && !taking ? Math.max(alert, ease((24 - distance) / 13)) : 0, 12);
+      guard = damp(guard, keeper && f.carrierIdx !== i && !taking ? Math.max(alert, ease((24 - distance) / 13)) * (1 - (act?.upset ?? 0)) : 0, 12);
       const ready = guard * (1 - dive) * (1 - scoop) * (1 - plantThrow);
       const spring = ready * (1 - ease(Math.abs(setAge + 0.015) / 0.085));
       const compress = ready * (0.6 * (1 - ease(Math.abs(setAge + 0.16) / 0.12)) + 1 - ease(Math.abs(setAge - 0.108) / 0.135));
@@ -386,6 +388,8 @@ export function buildPlayers(
         target += clamp(wrap(bearing - target), -1.45, 1.45) * (1 - ease(Math.abs(touchAge) / 0.35));
       }
       if (act) target += wrap(act.yaw - target) * act.turn;
+      const protesting = act?.look === undefined ? 0 : (act.upset ?? 0) * (1 - Math.max(acting, kick, fall, challenge, throwing));
+      if (act?.look !== undefined) target += wrap(act.look - target) * protesting * (1 - ease((speed - 0.45) / 1.8));
       if (action?.face) target += wrap(action.yaw - target) * action.face;
       const turn = wrap(target - yaw);
       bank = damp(bank, clamp(turn + 0.65 * (plan?.curve ?? 0), -1, 1), 7);
@@ -417,11 +421,12 @@ export function buildPlayers(
       // Shoulders follow a fraction later than the eyes. Leave contact,
       // fall and aerial poses in charge throughout their own actions.
       const attentionWeight = 1 - Math.max(kick, challenge, fall, throwing, Number(header));
-      watch = damp(watch, (look?.chest ?? 0) * attentionWeight, 9);
+      watch = damp(watch, (look?.chest ?? 0) * attentionWeight * (1 - protesting), 9);
       const glance = look ? look.head * attentionWeight * (1 - (act?.turn ?? 0)) : clamp(wrap(toBall - yaw), -0.86, 0.86);
       // Waiting to take a dead ball, they look for a team-mate here, then there.
       const around = taking?.scan ? glance + (0.75 * sin(Math.floor(time / 1.6 + 7 * profile.seed) * 91.7 + i) - glance) * taking.scan : glance;
-      const nextGaze = damp(gaze, around, look ? 16 : 9);
+      const focus = act?.look === undefined ? around : lerp(around, clamp(wrap(act.look - yaw), -1.02, 1.02), protesting);
+      const nextGaze = damp(gaze, focus, look ? 16 : 9);
       // A new marker can become closest mid-glance. Limit neck speed
       // when the target changes shoulders, including across the yaw seam.
       gaze = reset || !look ? nextGaze : gaze + clamp(nextGaze - gaze, -dt * 8, dt * 8);
@@ -430,15 +435,15 @@ export function buildPlayers(
       braceSide = damp(braceSide, touch?.kind === "control" ? load * touchSide : 0, 15);
       const down = Number(pose === "down" || pose === "dive");
       fall = tumble?.grounded ?? damp(fall, down, 9);
-      arms = damp(arms, Number(!delivery && (pose === "arms_up" || pose === "jump" || pose === "hands_head")), 10);
+      arms = damp(arms, Number(!delivery && (pose === "arms_up" || pose === "jump")), 10);
       animate(
         time,
         profile.offset,
         effort,
         fatigue,
         strain,
-        (!delivery && pose === "arms_up") || pose === "jump" || (act?.joy ?? 0) > 0.3,
-        pose === "hands_head",
+        (!delivery && pose === "arms_up") || pose === "jump" ? 1 : (act?.joy ?? 0),
+        act?.upset ?? 0,
         Math.max(dive, fall),
       );
       const jump = (action ? undefined : actors.jumps.get(i)) ?? act?.lift ?? (pose === "jump" ? 0.245 * Math.max(0, sin(time * 6.1 + i)) ** 2 : 0);
@@ -556,6 +561,7 @@ export function buildPlayers(
       const [lean, twist, roll, drop, armPitch, spreadArm, curl, nod] = layers.values;
       const balanceSpread = spreadArm > 0.23 && !keeper ? 0.23 + 0.32 * Math.tanh((spreadArm - 0.23) / 0.32) : spreadArm;
       const aerial = header ? 1 - ease(Math.abs(touchAge) / 0.35) : 0;
+      const free = act ? 1 - Math.max(acting, kick, throwing, plantThrow, challenge, fall, dive, scoop, block, aerial, cradle, proximity) : 0;
       const steadyHead = drive * (1 - Math.max(kick, challenge, throwing, arms, dive, fall, aerial));
       const reachSide = header ? clamp((impact.x - x) * cos(yaw) - (impact.z - z) * sin(yaw), -0.43, 0.43) * aerial : 0;
       const aim = header ? clamp((impact.x - x) * sin(yaw) + (impact.z - z) * cos(yaw), -0.55, 0.55) * aerial : 0;
@@ -590,7 +596,7 @@ export function buildPlayers(
         0.014 * running +
         shape.bounce * drive * bob * 0.71 -
         clamp(drop, -0.04, 0.1) * 0.32;
-      const hips = lerp(baseHips, carryHips, settleBody) - 0.036 * prepare;
+      const hips = lerp(baseHips, carryHips, settleBody) - 0.036 * prepare - (act?.dip ?? 0);
       const rise = header ? clamp(impact.y - 0.12 - (hips + 0.81) * profile.scale, -0.12, 0.65) : jump;
       // Transfer weight to the support foot before a cut or a boot contact.
       const shift =
@@ -640,8 +646,7 @@ export function buildPlayers(
           0.044 * drive +
           (0.18 + 0.13 * close) * ready -
           (0.045 + 0.095 * effort) * kick -
-          0.055 * arms +
-          0.62 * (act?.lean ?? 0),
+          0.055 * arms,
         0.35 * watch + 0.4 * twist -
           (dribble?.twist ?? 0) * 0.8 -
           rest.twist * idle * 0.65 +
@@ -653,11 +658,10 @@ export function buildPlayers(
           0.46 * roll -
           0.11 * bank * effort +
           0.058 * swing +
-          0.16 * kick * kickingSide +
-          (act?.roll ?? 0),
+          0.16 * kick * kickingSide,
       );
       chest.rotation.set(
-        0.4 * lean + 0.018 * sin(breath * 2 * PI) + 0.38 * (act?.lean ?? 0),
+        0.4 * lean + 0.018 * sin(breath * 2 * PI),
         0.65 * watch + 0.6 * twist + (contact?.rotation ?? 0) * kick * kickingSide,
         0.54 * roll,
       );
@@ -677,12 +681,11 @@ export function buildPlayers(
         spine.rotation.y -= 0.42 * rollIn;
         chest.rotation.y -= 0.21 * rollIn;
       }
-      neck.rotation.set(-0.45 * profile.posture + 0.4 * nod + 0.4 * (act?.nod ?? 0), 0.38 * gaze - 0.29 * twist, 0.045 * bank);
+      neck.rotation.set(-0.45 * profile.posture + 0.4 * nod, 0.38 * gaze - 0.29 * twist, 0.045 * bank);
       for (const side of [-1, 1])
         bones[side === 1 ? 19 : 18].rotation.set(0, side * 0.07 * armPitch, 0.047 * swing + side * (0.16 * arms + 0.065 * ready));
       skull.rotation.set(
-        0.6 * (act?.nod ?? 0) +
-          0.14 * prepare +
+        0.14 * prepare +
           0.6 * nod -
           0.035 -
           0.14 * effort -
@@ -714,6 +717,17 @@ export function buildPlayers(
           tired: Math.max(fatigue, strain),
         });
         mover.wearBody(bones, natural);
+      }
+      // Add body language after the recorded stride, leaving the legs and
+      // the root on their track. Contacts and recoveries still take priority.
+      if (act && free > 0) {
+        spine.rotateX(0.62 * act.lean * free);
+        spine.rotateZ(act.roll * free);
+        chest.rotateX(0.38 * act.lean * free);
+        chest.rotateY((act.twist ?? 0) * free);
+        neck.rotateX(0.4 * act.nod * free);
+        skull.rotateX(0.6 * act.nod * free);
+        skull.rotateY((act.shake ?? 0) * free);
       }
       root.updateMatrixWorld(true);
       if (header || (glove && !diving && !spreading)) aerialReach(root, skull, bones[12], bones[6], impact, touchAge, header ? "header" : caught ? "catch" : "parry");
@@ -862,6 +876,15 @@ export function buildPlayers(
           ankle.rotation.x = lerp(ankle.rotation.x, 0.56, prone);
         }
         mover?.wearLeg(bones, side, Math.max(acting, natural * (1 - legBlend) * (1 - contest) * (action ? 1 : 1 - blend)));
+        if (act?.knee && free > 0) {
+          // Drive the knee opposite the punching arm. The trailing foot
+          // leaves the turf last and both boots unfold before touchdown.
+          const driveKnee = act.knee * side > 0;
+          const air = Math.abs(act.knee) * free;
+          hip.rotateX((driveKnee ? -0.94 : 0.19) * air);
+          shin.rotateX((driveKnee ? 0.88 : 0.33) * air);
+          ankle.rotateX((driveKnee ? 0.44 : 0.19) * air);
+        }
         if (kneel) kneelLeg(hip, shin, ankle, side, kneel);
         if (scoop && side === preferred) kneelLeg(hip, shin, ankle, side, scoop);
         if (block && !action && side !== blockSide) kneelLeg(hip, shin, ankle, side, block);
@@ -927,11 +950,7 @@ export function buildPlayers(
         const braceArm = strikeFoot ? 0.28 : 1;
         const settle = sin(breath * 2 * PI + side * 0.7) * (1 - drive);
         const liftArm = signal ? 1 : Math.max(arms * (1 - dive), pose === "dive" ? fall : 0);
-        const spread = signal
-          ? 3.07
-          : pose === "hands_head"
-              ? 2.21
-              : 2.39 + 0.15 * sin(time * 5 + i + side);
+        const spread = signal ? 3.07 : 2.39 + 0.15 * sin(time * 5 + i + side);
         shoulder.rotation.set(
           armPitch +
             lerp(
@@ -958,11 +977,11 @@ export function buildPlayers(
         elbow.rotation.set(
           curl + lerp(lerp(-0.29, cycle.elbow, drive) + 0.13 * counter, -0.14, liftArm),
           0,
-          side * ((pose === "hands_head" ? 1.99 : 0.15) * liftArm - 0.045 * drive * (1 - liftArm)),
+          side * (0.15 * liftArm - 0.045 * drive * (1 - liftArm)),
         );
         // Locomotion clips, marking and braking all add balance. Compress
         // their combined excursion before applying deliberate gestures.
-        if (!official && !act) {
+        if (!official) {
           const natural = 1 - Math.max(liftArm, kick, challenge, fall, aerial, shielding);
           const open = side * shoulder.rotation.z;
           const limit = 0.12 + 0.10 * contain + 0.09 * Math.abs(bank) + 0.05 * prepare;
@@ -984,7 +1003,7 @@ export function buildPlayers(
           elbow.rotation.x = lerp(elbow.rotation.x, -0.89 + 0.6 * tumble.brace, fall);
         }
         wrist.rotation.set(-0.025 + cycle.wrist * drive * 0.64, side * (0.14 + 0.07 * running), side * (0.024 * settle - 0.048 * running));
-        if (keeper && !act) {
+        if (keeper) {
           const set = Math.max(ready, block) * (1 - liftArm);
           const phase = 2 * PI * breath + 0.65 * sin(angle) * drive;
           const stance = guardArm(side, phase, close, across, drive, block);
@@ -1000,26 +1019,6 @@ export function buildPlayers(
             elbow.rotation.x = lerp(elbow.rotation.x, savePose.curl - 0.32 * brace, dive);
           }
         }
-        if (act) {
-          const a = act.arms[side === 1 ? 1 : 0];
-          shoulder.rotation.x = lerp(shoulder.rotation.x, a.pitch, a.weight);
-          shoulder.rotation.y *= 1 - a.weight;
-          shoulder.rotation.z = lerp(shoulder.rotation.z, side * a.out, a.weight);
-          elbow.rotation.x = lerp(elbow.rotation.x, a.bend, a.weight);
-          elbow.rotation.z *= 1 - a.weight;
-          wrist.rotation.x = lerp(wrist.rotation.x, a.palm, a.weight);
-          if (a.hold) {
-            const crest = a.hold === "crest";
-            reachHand(shoulder, elbow, wrist, holdPoint(a, bones, side, targetHand), side, a.grip, false, crest);
-            // Roll the forearm and wrist over to lay the palm on the badge.
-            if (crest) for (const bone of [elbow, wrist]) bone.rotateY(-0.8 * side * a.grip);
-          }
-          if (a.reach) {
-            // Turn round first: an arm can't reach through the body.
-            const ahead = cos(Math.atan2(a.x - strideX, a.z - strideZ) - yaw);
-            reachHand(shoulder, elbow, wrist, targetHand.set(a.x, a.y, a.z), side, a.reach * ease((ahead - 0.15) / 0.55));
-          }
-        }
         if (tumble && fall > 0) {
           // Bend the arm into a turf contact. A straight hanging arm
           // would prop the entire torso up on one wrist after impact.
@@ -1032,6 +1031,30 @@ export function buildPlayers(
           reachHand(shoulder, elbow, wrist, targetHand, side, ease(fall / 0.82));
         }
         mover?.wearArm(bones, side, Math.max(acting, natural * (1 - liftArm) * (1 - (keeper ? Math.max(ready, cradle) : 0))));
+        if (act && free > 0) {
+          const index = side === 1 ? 1 : 0;
+          const a = act.arms[index];
+          const weight = a.weight * free;
+          if (weight) {
+            raised.setFromEuler(gestureAngle.set(a.pitch, side * (a.swivel ?? 0), side * a.out, "ZXY"));
+            shoulder.quaternion.slerp(raised, weight);
+            elbow.quaternion.slerp(raised.setFromAxisAngle(ELBOW, a.bend), weight);
+            wrist.quaternion.slerp(raised.setFromAxisAngle(ELBOW, a.palm), weight);
+            if (a.palmUp) {
+              const turnPalm = side * weight * a.palmUp;
+              elbow.rotateY(1.12 * turnPalm);
+              wrist.rotateY(0.44 * turnPalm);
+            }
+          }
+          if (modelSurface) {
+            const curl = modelSurface.grip.getComponent(index);
+            modelSurface.grip.setComponent(index, lerp(curl, a.fingers ?? 0.06, free * Math.max(a.weight, a.grip, a.reach)));
+          }
+          if (a.reach) {
+            const ahead = cos(Math.atan2(a.x - strideX, a.z - strideZ) - yaw);
+            reachHand(shoulder, elbow, wrist, targetHand.set(a.x, a.y, a.z), side, a.reach * free * ease((ahead - 0.15) / 0.55));
+          }
+        }
         if (taking?.arm && side === -preferred) {
           // An arm straight up before a corner, for everybody in the box to see.
           raised.setFromEuler(shoulder.rotation.clone().set(-0.12, 0, side * (2.82 + 0.05 * sin(time * 2.1)), "ZXY"));
@@ -1046,6 +1069,21 @@ export function buildPlayers(
           elbow.quaternion.slerp(raised.setFromAxisAngle(ELBOW, -0.25 - 0.85 * beat), taking.wave);
         }
         shrug(bones[side === 1 ? 19 : 18], shoulder, side);
+        // Solve contact after the collarbone moves. Otherwise a shrug can
+        // lift the hands clear of the scalp or pull clapping palms apart.
+        const hand = act?.arms[side === 1 ? 1 : 0];
+        if (hand?.hold && free > 0) {
+          holdPoint(hand, bones, side, targetHand);
+          const grip = hand.grip * free;
+          if (hand.hold === "crest" || hand.hold === "ear") {
+            const crest = hand.hold === "crest";
+            reachHand(shoulder, elbow, wrist, targetHand, side, grip, false, crest);
+            if (crest) for (const bone of [elbow, wrist]) bone.rotateY(-0.8 * side * grip);
+          } else {
+            const high = hand.hold === "crown" || hand.hold === "brow" || hand.hold === "highClap";
+            palmReach(shoulder, elbow, wrist, targetHand, side, grip, Number(high));
+          }
+        }
         if (taking?.hands) {
           const alone = taking.hand && !taking.grip;
           if (!alone || taking.hand === side) {
@@ -1140,7 +1178,8 @@ export function buildPlayers(
     const strike = f.tracked ? undefined : release(f);
     celebrating = party(f, events, guests);
     const leaders = captains(f, [home.captain_id, away.captain_id], people);
-    rigs.forEach((update, i) => update(f, actors, events, dt, strike, celebrating, leaders.includes(i)));
+    const responses = reactions(f, actors, events, people);
+    rigs.forEach((update, i) => update(f, actors, events, dt, strike, celebrating?.acts.get(i) ?? responses.get(i), leaders.includes(i)));
   };
   function detail(camera: T.PerspectiveCamera, height: number) {
     const projected = height * 0.91 * camera.projectionMatrix.elements[5];
@@ -1163,6 +1202,7 @@ export function buildPlayers(
 }
 
 const ELBOW = new T.Vector3(1, 0, 0);
+const gestureAngle = new T.Euler();
 const OFFICIAL: Outfit = {
   shirt: "#171b24",
   trim: "#d8e552",

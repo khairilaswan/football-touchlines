@@ -2,6 +2,7 @@ import { isBallImpact, moveFrame } from "../tracking";
 import * as T from "three";
 import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
+import type { ArmPose } from "./celebrations";
 import { contactReach, ease, legAngles } from "./motion";
 
 const { clamp } = T.MathUtils;
@@ -236,8 +237,12 @@ export function kneelHeight(p: { leg: number; scale: number }) {
   return p.scale * (0.435 * p.leg * Math.cos(THIGH) + 0.018) + 0.05;
 }
 
-/** Where a hand goes to cup the ear, thump the badge or clap. */
-export function holdPoint(a: { hold?: "ear" | "crest" | "clap"; beat: number }, bones: T.Bone[], side: number, out: T.Vector3) {
+/** Hand targets follow the moving bone, including its individual build and scale. */
+export function holdPoint(a: Pick<ArmPose, "hold" | "beat">, bones: T.Bone[], side: number, out: T.Vector3) {
+  if (a.hold === "brow") return out.set(side * 0.095, 0.085, 0.133).applyMatrix4(bones[2].matrixWorld);
+  if (a.hold === "crown") return out.set(side * 0.079, 0.162, 0.04).applyMatrix4(bones[2].matrixWorld);
+  if (a.hold === "hip") return out.set(side * 0.162, 0.045, 0.075).applyMatrix4(bones[0].matrixWorld);
+  if (a.hold === "highClap") return out.set(side * (0.022 + 0.18 * a.beat), 0.66 - 0.04 * a.beat, 0.32).applyMatrix4(bones[16].matrixWorld);
   if (a.hold === "ear") return out.set(side * 0.125, 0.03, 0).applyMatrix4(bones[2].matrixWorld);
   if (a.hold === "crest") return out.set(0.08, 0.175, 0.185 + 0.13 * a.beat).applyMatrix4(bones[16].matrixWorld);
   return out.set(side * (0.03 + 0.13 * a.beat), 0.17, 0.36).applyMatrix4(bones[16].matrixWorld);
