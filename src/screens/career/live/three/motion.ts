@@ -2,6 +2,7 @@ import { isDive, isStrike, moveFrame } from "../tracking";
 import type { MatchFrame } from "../matchFrame";
 import type { MatchEvent, MatchMove } from "../../../../types";
 import { stepPose, strideShape, movementStyle } from "./gait";
+import { crossing, keeperTouch } from "./keeper";
 export { strikePose } from "./kicks";
 
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
@@ -77,42 +78,44 @@ export function release(f: MatchFrame, slot?: number) {
   return strike;
 }
 
+const savePoint = { x: 0, y: 0, z: 0 };
 export function interception(f: MatchFrame, events: MatchEvent[], i: number) {
   const { at, viewFrame, fps, slots } = f;
   if (f.tracked) {
     let dive;
     for (const m of f.moves) {
       const age = (viewFrame - moveFrame(m, fps)) / fps;
-      if (m.slot !== i || age < 0 || age >= 1.35) continue;
+      if (m.slot !== i || age < 0) continue;
       if (m.kind === "keeper_set") dive = undefined;
       if (isDive(m)) dive = m;
     }
     if (!dive) return;
-    const age = (viewFrame - moveFrame(dive, fps)) / fps;
+    const start = moveFrame(dive, fps) / fps;
+    const age = viewFrame / fps - start;
     const across = Math.sin(((dive.direction ?? 0) * Math.PI) / 128) * (f.flip ? -1 : 1);
-      const high = dive.save === "high", collapse = dive.save === "collapse";
-      const touch = f.moves.find((m) => m.kind === "keeper_touch" && m.slot === i &&
-        moveFrame(m, fps) >= moveFrame(dive, fps) && m.frame <= dive.frame + 0.65 * fps);
-      const contact = touch ? (moveFrame(touch, fps) - moveFrame(dive, fps)) / fps : 0.26;
-      const peak = Math.max(collapse ? 0.14 : 0.19, contact);
-      const launch = ease(age / Math.min(peak, collapse ? 0.23 : 0.29));
-      const landing = ease((age - peak) / (collapse ? 0.22 : 0.32));
-      const recover = ease((age - Math.min(0.79, peak + (collapse ? 0.29 : 0.39))) / 0.56);
-      const weight = launch * (1 - recover);
-      const stretch = 0.48 + Math.abs(across) * 0.52;
-      const height = touch?.contact ? touch.contact[2] / 100 : at(dive.frame, 2) / 10;
-      const low = 1 - ease(height / 1.75);
-      // Drive off the outside foot, meet the ball, land on the flank,
-      // then gather the knees before lifting the pelvis.
-      const lean = high ? 0.43 + 0.36 * low : collapse ? 1.12 : 0.84 + 0.39 * low;
-      const drop = high ? -0.21 : collapse ? 0.36 + 0.11 * low : 0.04 + 0.25 * low;
+    const high = dive.save === "high", collapse = dive.save === "collapse";
+    const touch = keeperTouch(f, dive);
+    const x = f.fx(at(dive.frame, 3 + i * 2) / 10);
+    const atGoal = touch ? moveFrame(touch, fps) / fps : crossing(f, dive, x, savePoint);
+    const peak = Math.max(collapse ? 0.14 : 0.19, atGoal === undefined ? 0.26 : atGoal - start);
+    const wind = Math.min(peak, collapse ? 0.23 : 0.31);
+    const launch = ease((age - peak + wind) / wind);
+    const landing = ease((age - peak) / (collapse ? 0.22 : 0.32));
+    const recover = ease((age - peak - (collapse ? 0.29 : 0.39)) / 0.56);
+    if (recover >= 1) return;
+    const weight = launch * (1 - recover);
+    const stretch = 0.48 + Math.abs(across) * 0.52;
+    const height = touch?.contact ? touch.contact[2] / 100 : atGoal !== undefined && !touch ? savePoint.y : at(dive.frame, 2) / 10;
+    const low = 1 - ease(height / 1.75);
+    const lean = high ? 0.43 + 0.36 * low : collapse ? 1.12 : 0.84 + 0.39 * low;
+    const drop = high ? -0.21 : collapse ? 0.36 + 0.11 * low : 0.04 + 0.25 * low;
     return {
       weight,
       style: dive.save,
       landing,
       side: across < 0 ? -1 : 1,
-        lean: weight * stretch * mix(lean, 1.49, landing),
-        drop: weight * stretch * mix(drop, 0.76, landing) + 0.095 * Math.sin(Math.PI * recover),
+      lean: weight * stretch * mix(lean, 1.49, landing),
+      drop: weight * stretch * mix(drop, 0.76, landing) + 0.095 * Math.sin(Math.PI * recover),
     };
   }
   const e = events.find(

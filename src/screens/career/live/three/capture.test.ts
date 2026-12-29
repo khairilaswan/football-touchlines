@@ -9,6 +9,8 @@ import { skeleton } from "./athlete";
 import { parseAthlete, type AthleteMeta } from "./athleteModel";
 import { JOINTS, parseMotion, Pose, SOLE, TOE } from "./capture";
 import { buildPlayers } from "./players";
+import { crossing, keeperTouch, precedingDive } from "./keeper";
+import { interception } from "./motion";
 
 const read = (path: string) => {
   const file = readFileSync(new URL(path, import.meta.url));
@@ -66,7 +68,7 @@ test("a mirrored pose swaps sides, and swaps back", () => {
 const pitch = { frame_len: 47, fps: 10, pitch_length: 105, pitch_width: 68, slot_players: Array.from({ length: 22 }, (_, i) => 101 + i) };
 
 /** One player on a path of their own, with the ball on another, and the moves the engine would record. */
-function play(slot: number, path: (t: number) => [number, number], ball: (t: number) => [number, number, number], moves: Partial<MatchMove>[], secs = 6, held = false) {
+function play(slot: number, path: (t: number) => [number, number], ball: (t: number) => [number, number, number], moves: Partial<MatchMove>[], secs = 6, held: boolean | number = false) {
   const n = secs * 10;
   const data = new Int16Array(47 * n).fill(-1),
     fine = new Int16Array(141 * n).fill(-1),
@@ -87,10 +89,12 @@ function play(slot: number, path: (t: number) => [number, number], ball: (t: num
     const vx = (xb - xa) * 10,
       vz = (zb - za) * 10;
     const turn = Math.round((Math.atan2(vz, vx) / Math.PI) * 128) & 255;
-    speeds.set([turn, Math.round(Math.hypot(vx, vz) * 10), turn], tick * 66 + slot * 3);
+    speeds.set([turn, Math.round(vx * 10), Math.round(vz * 10)], tick * 66 + slot * 3);
   }
-  const state = (slot < 11 ? 0 : 4) | (held ? (slot + 1) << 3 : 1);
-  const track = { motion: speeds, fine, ball_state: new Uint8Array(n).fill(state), moves: moves.map((m) => ({ slot, ...m })) as MatchMove[] };
+  const team = slot < 11 ? 0 : 4;
+  const states = new Uint8Array(n).fill(team | 1);
+  if (held !== false) states.fill(team | ((slot + 1) << 3), held === true ? 0 : held * pitch.fps);
+  const track = { motion: speeds, fine, ball_state: states, moves: moves.map((m) => ({ slot, ...m })) as MatchMove[] };
   return (frame: number) => sampleMatch(pitch, data, [], [], frame, track)!;
 }
 
@@ -316,6 +320,107 @@ test("a dive takes both gloves to the ball and the body to the grass", () => {
     assert.ok(lowest < 0.32, `hips ${lowest.toFixed(2)} m up after landing`);
     assert.ok(up > 0.75, `back on the feet, hips at ${up.toFixed(2)} m`);
   });
+});
+
+test("a long free kick leaves time for a split step and shuffle before full extension at either end", () => {
+  onPitch((players) => {
+    for (const slot of [0, 11]) {
+      const x = (u: number) => slot === 0 ? u : 105 - u;
+      const at = play(slot, t => [x(1.25), 34 + 2.2 * Math.min(1, Math.max(0, (t - 1.6) / 0.6))],
+        t => [x(Math.max(-1, 1.65 + 17 * (3 - t))), 36.7, 1.35], [
+          { kind: "keeper_set", frame: 14, save: "extension" },
+          { kind: "dive", frame: 16, save: "extension", direction: 64 },
+        ]);
+      const f = at(25);
+      const dive = f.moves.find(m => m.kind === "dive")!;
+      assert.ok(Math.abs(crossing(f, dive, x(1.25), new T.Vector3())! - 3) < 0.002);
+      assert.equal(interception(f, [], slot)?.weight, 0);
+      assert.ok(interception(at(30), [], slot)!.weight > 0.99);
+      let rise = 0, last: T.Quaternion | undefined;
+      follow(players, at, slot, 0.8, 5.7, (t, bone, turn) => {
+        if (Math.abs(t - 1.4) < 0.001) rise = bone(0).y;
+        if (Math.abs(t - 1.5) < 0.001) assert.ok(rise - bone(0).y > 0.04, "knees absorb the split step");
+        if (t > 1.7 && t < 2.5) assert.ok(bone(2).y > 1.2, "still on the feet as the ball travels");
+        if (Math.abs(t - 3) < 0.001) {
+          const hand = Math.max(bone(8).z, bone(14).z);
+          assert.ok(hand > 36.15 && hand < 36.6, `miss should fall just short, wrist at ${hand}`);
+          assert.ok(bone(0).y > 0.85 && bone(2).y > 1.1);
+          assert.equal(players.handBall, undefined);
+        }
+        if (t > 3.25 && t < 3.7) assert.ok(bone(0).y < 0.36);
+        const shoulder = turn(slot === 0 ? 6 : 12);
+        if (last) assert.ok(shoulder.angleTo(last) < 0.7, "the bracing arm must not flip");
+        last = shoulder.clone();
+        assert.ok(Math.min(bone(7).y, bone(13).y) > 0.045, "elbow above the turf");
+        if (t > 5.5) assert.ok(bone(0).y > 0.72, "back on the feet");
+      });
+    }
+  });
+});
+
+test("a late tip belongs to one dive, and a second shot starts a new attempt", () => {
+  const at = play(0, () => [1.25, 34], t => [1.65 + 15 * Math.abs(t - 2.95), 31.8, 2.1], [
+    { kind: "dive", frame: 15, save: "high", direction: 192 },
+    { kind: "keeper_touch", frame: 30, early_ms: 50, contact: [165, 3180, 210], save: "tip" },
+    { kind: "dive", frame: 34, save: "extension", direction: 64 },
+    { kind: "keeper_set", frame: 37, save: "step" },
+    { kind: "keeper_touch", frame: 39, save: "catch", contact: [160, 3410, 94] },
+  ]);
+  const f = at(27);
+  const [first, tip, second, , caught] = f.movesFrom(10, 40);
+  assert.equal(keeperTouch(f, first), tip);
+  assert.equal(precedingDive(f, tip), first);
+  assert.equal(keeperTouch(f, second), undefined);
+  assert.equal(precedingDive(f, caught), undefined);
+  onPitch(players => follow(players, at, 0, 1, 2.95, (t, bone) => {
+    if (Math.abs(t - 2.95) > 0.001) return;
+    const ball = new T.Vector3(1.65, 2.219, 31.8);
+    assert.ok(bone(8).distanceTo(ball) < 0.27, "top hand reaches the high shot");
+    assert.ok(bone(14).distanceTo(ball) > 0.5, "lower hand trails the tip");
+    assert.ok(bone(0).y > 1.05);
+    assert.equal(players.handBall, undefined);
+  }));
+});
+
+test("a punched clearance drives one fist through and opens the other arm for balance", () => {
+  const at = play(0, () => [1.25, 34], t => [1.65 + 15 * Math.abs(t - 3), 34.46, 2.34], [
+    { kind: "keeper_touch", frame: 30, save: "punch", contact: [165, 3446, 234] },
+  ]);
+  onPitch(players => follow(players, at, 0, 1.7, 3, (t, bone) => {
+    if (t < 3) return;
+    const ball = new T.Vector3(1.65, 2.459, 34.46);
+    assert.ok(bone(8).distanceTo(ball) < 0.26);
+    assert.ok(bone(14).distanceTo(ball) > 0.65);
+    assert.equal(players.handBall, undefined);
+  }));
+});
+
+test("a low smother keeps the ball between the gloves on landing", () => {
+  const at = play(0, () => [1.25, 34], t => t <= 3 ? [1.65 + 17 * (3 - t), 35.61, 0.03] : [1.7, 35.3, 0.98], [
+    { kind: "dive", frame: 25, save: "collapse", direction: 64 },
+    { kind: "keeper_touch", frame: 30, save: "smother", contact: [165, 3561, 3] },
+  ], 6, 3);
+  onPitch(players => follow(players, at, 0, 2, 3.9, (t, bone) => {
+    if (t < 3) return;
+    const held = players.handBall!;
+    assert.ok(held.y >= 0.119 && held.y < 0.62);
+    for (const hand of [8, 14]) assert.ok(bone(hand).distanceTo(held) < 0.31);
+    assert.ok(bone(7).y > 0.045);
+  }));
+});
+
+test("a close-range block keeps the other arm wide and the bent knee down", () => {
+  const at = play(0, () => [1.25, 34], t => [1.65 + 16 * Math.abs(3 - t), 33.34, 0.33], [
+    { kind: "keeper_set", frame: 26, save: "spread" },
+    { kind: "dive", frame: 28, save: "spread", direction: 192 },
+    { kind: "keeper_touch", frame: 30, save: "parry", contact: [165, 3334, 33] },
+  ]);
+  onPitch(players => follow(players, at, 0, 2, 3, (t, bone) => {
+    if (t < 3) return;
+    assert.ok(bone(4).y < 0.14);
+    assert.ok(bone(14).distanceTo(new T.Vector3(1.65, 0.449, 33.34)) < 0.26);
+    assert.ok(bone(8).distanceTo(bone(14)) > 1);
+  }));
 });
 
 test("a pass is struck with the right boot, after a backswing", () => {

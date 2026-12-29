@@ -1,6 +1,6 @@
 import * as T from "three";
 import type { Act, Guide, Reach } from "./actions";
-import { ARM, footOf, hipHeight, newFoot, plantLeg, Pose, SOLE, TOE, TRUNK, wear, type Motion } from "./capture";
+import { ARM, footOf, hipHeight, LEG, newFoot, plantLeg, Pose, SOLE, TOE, TRUNK, wear, type Motion } from "./capture";
 import { ease } from "./motion";
 
 // Carries one player across the pitch on recorded strides. The match track
@@ -57,6 +57,8 @@ export interface Stride {
   pivot: number;
   /** Knees bent and arms ready, 0 to 1. */
   ready: number;
+  /** The keeper's split step, knee compression and signed step across goal. */
+  keeper?: { spring: number; load: number; step: number };
   /** Turns of the chest and head towards the play, and the head's lift to a high ball. */
   watch: number;
   gaze: number;
@@ -154,7 +156,8 @@ export class Mover {
       // slower moments. Each choice holds until the direction clearly changes.
       const wide = 1.08 + (this.family === 0 ? 0.22 : 0) + 0.75 * ease((speed - 2.6) / 0.9);
       const behind = 2.12 - (this.family === 2 ? 0.22 : 0) + 0.5 * ease((speed - 3.3) / 0.8);
-      this.family = off < wide ? 0 : off > behind ? 2 : 1;
+      const shuffling = this.keeper && s.ready > 0.4 && speed < 4.6 && Math.abs(across) > 1.2 * Math.abs(forward);
+      this.family = shuffling ? 1 : off < wide ? 0 : off > behind ? 2 : 1;
       if (this.family === 1 || reset) this.side = Math.sign(across) || 1;
     }
     let total = 0;
@@ -191,10 +194,13 @@ export class Mover {
       if (this.flip) family.mirror();
       pose.mix(family, still);
     }
-    const poised = clamp(this.poise.to(s.ready * (1 - 0.7 * ease(Math.hypot(s.ax, s.az) / 5)), 12, dt, reset), 0, 1);
+    const poised = clamp(this.poise.to(s.ready * (1 - (this.keeper ? 0.2 : 0.7) * ease(Math.hypot(s.ax, s.az) / 5)), 12, dt, reset), 0, 1);
     if (poised > 0.002) {
       family.read(motion.ready, s.time * 0.13 + 0.4 * this.set);
       if (this.flip) family.mirror();
+      // Keep the chest forward and feet apart, retaining a little of the
+      // recorded weight transfer while waiting for the shot.
+      if (this.keeper) family.mix(other.read(motion.guard, 0), 0.82);
       // On the move only the upper body keeps the guard; the legs have work to do.
       const legs = poised * still;
       const w = poised * 0.45;
@@ -205,7 +211,13 @@ export class Mover {
       pose.hips.set(hips);
       pose.feet.set(feet);
     }
-    this.crouch = poised * (1 - still) * 0.035;
+    this.crouch = poised * (1 - still) * (this.keeper ? 0.08 : 0.035);
+    const set = s.keeper;
+    if (set) {
+      this.crouch += 0.071 * set.load;
+      pose.hips[0] += 0.068 * set.step;
+      pose.bend(TRUNK[0], 0.09 * set.load, 0, -0.105 * set.step);
+    }
 
     // The hips face the travel and the chest keeps watching the play.
     let heading = yaw + hipTurn;
@@ -231,7 +243,7 @@ export class Mover {
 
     // A whole-body action takes over from the stride and hands back to it.
     let free = 1,
-      lift = 0,
+      lift = (set?.spring ?? 0) * 0.035 * this.scale,
       guide: Guide | undefined,
       guided = 0;
     for (const act of s.acts) {
@@ -239,6 +251,25 @@ export class Mover {
       if (w <= 0) continue;
       family.read(act.clip, act.at);
       if (act.also && act.blend) family.mix(other.read(act.also, act.at), act.blend);
+      if (this.keeper && act.clip === motion.spread) {
+        // Sink onto the bent knee and drop the extended boot with the hips.
+        const { hit } = act.clip.marks;
+        family.hips[1] -= 0.215 * ease(act.at / hit) * (1 - ease((act.at - hit - 0.27) / 0.34));
+      }
+      if (act.dive) {
+        // Before mirroring, the left side leads. The trailing knee folds
+        // in flight and the top shoulder rolls over a secured ball.
+        const { stretch, tuck } = act.dive;
+        // Compress over the push-off foot. A low collapse stays lower
+        // throughout instead of rising as high as the jumping take.
+        const load = ease((act.at - 0.08) / 0.17) * (1 - ease((act.at - 0.27) / 0.18));
+        const low = act.clip === motion.dive0 ? 1 - (act.blend ?? 0) : 0;
+        family.hips[1] -= load * (0.115 + 0.13 * low);
+        family.bend(LEG.right[0], -0.2 * stretch - 0.26 * tuck);
+        family.bend(LEG.right[1], 0.42 * stretch + 0.33 * tuck);
+        family.bend(TRUNK[0], 0.13 * tuck, 0.21 * tuck);
+        family.bend(TRUNK[2], 0.24 * tuck);
+      }
       if (act.placed) family.hips[0] = family.hips[2] = 0;
       if (act.mirror) family.mirror();
       pose.mix(family, w);
@@ -281,6 +312,14 @@ export class Mover {
       boot.want.copy(foot.ankle).multiplyScalar(this.scale).applyAxisAngle(UP, h);
       boot.ball.copy(foot.toe).multiplyScalar(this.scale).applyAxisAngle(UP, h);
       const raise = Math.max(0, lift);
+      const step = set ? Math.max(0, side * set.step) * free : 0;
+      if (step) {
+        for (const p of [boot.want, boot.ball]) {
+          p.x += side * cos(h) * 0.12 * step;
+          p.z -= side * sin(h) * 0.12 * step;
+          p.y += 0.052 * step;
+        }
+      }
       // A leg in the air goes with the lean of the body; one on the grass stays under it.
       const airy = 0.85 * ease((boot.want.y - 0.13 * this.scale) / (0.26 * this.scale));
       const leanX = tiltX * up * airy,
@@ -321,7 +360,7 @@ export class Mover {
         boot.ball.copy(KNUCKLE).multiplyScalar(this.scale).applyQuaternion(boot.turn).add(boot.want);
       }
       if (s.ball && touch < 1) boot.avoid(s.ball, side, h, this.scale, 1 - touch);
-      const standing = pose.feet[side === 1 ? 0 : 1] > 0.5 && touch < 0.25;
+      const standing = pose.feet[side === 1 ? 0 : 1] > 0.5 && touch < 0.25 && step < 0.12 && (!set || set.spring * free < 0.1);
       boot.settle(standing, h, this.scale, dt, reset, still * free * Number(this.boot(-side).planted), carry * free);
     }
     // Sink a little when a planted boot would otherwise be out of reach.

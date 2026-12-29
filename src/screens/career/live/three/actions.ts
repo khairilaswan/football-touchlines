@@ -1,10 +1,11 @@
 import * as T from "three";
 import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
-import { isBallImpact, moveFrame } from "../tracking";
+import { isBallImpact, isDive, moveFrame } from "../tracking";
 import { headOf, hipsAt, Pose, type Clip, type Motion } from "./capture";
 import { isControl, stopReach, touchIntensity } from "./dribble";
 import { contactPoint } from "./ik";
+import { crossing, keeperTouch, precedingDive } from "./keeper";
 import { controlTravel } from "./kicks";
 import { ease } from "./motion";
 
@@ -38,6 +39,8 @@ export interface Act {
   twist?: number;
   /** Bring one boot onto the ball. */
   guide?: Guide;
+  /** Bottom arm, flight and weight on the palm during a diving save. */
+  dive?: { side: number; stretch: number; brace: number; tuck: number };
 }
 
 export interface Guide {
@@ -615,16 +618,12 @@ function stretch(motion: Motion, height: number, scale: number) {
 function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, residue: { x: number; z: number }): Plan | undefined {
   const start = moveFrame(move, f.fps) / f.fps;
   const slot = move.slot;
-  const diving = (m: MatchMove) => m.kind === "dive" && (m.save === "collapse" || m.save === "extension" || m.save === "high");
-  const touch =
-    move.kind === "keeper_touch"
-      ? move
-      : f.movesFrom(start * f.fps, (start + 1.3) * f.fps).find((m) => m.slot === slot && m.kind === "keeper_touch");
+  const touch = move.kind === "keeper_touch" ? move : keeperTouch(f, move);
   if (move.kind === "keeper_touch") {
     // The dive or the spread that led to this touch already has it covered.
-    const led = f.movesFrom((start - 1.3) * f.fps, start * f.fps).some((m) => m.slot === slot && (diving(m) || (m.kind === "dive" && m.save === "spread")));
-    if (led) return;
-  } else if (!diving(move) && move.save !== "spread") return;
+    const led = precedingDive(f, move);
+    if (led && (isDive(led) || led.save === "spread")) return;
+  } else if (!isDive(move) && move.save !== "spread") return;
   if (!f.placeAt(slot, start * f.fps, place)) return;
   const x0 = place.x + residue.x,
     z0 = place.z + residue.z;
@@ -635,8 +634,28 @@ function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, resi
   const { scale } = body;
   const next = touch ? nextTouch(f, slot, time, 5) : 5;
 
-  if (move.kind === "keeper_touch") {
-    const { save } = move;
+  if (!touch) {
+    const at = crossing(f, move, x0, ball);
+    const across = sin((move.direction ?? 0) * (PI / 128)) * (f.flip ? -1 : 1);
+    time = at ?? start + (move.save === "spread" ? 0.3 : 0.6);
+    if (at === undefined || (Math.abs(across) > 0.2 && (ball.z - z0) * across < -0.15)) {
+      // Preserve a wrong-way guess, even when the ball goes to the other side.
+      ball.set(x0 + out * 0.5, move.save === "high" ? 1.9 : move.save === "extension" ? 0.95 : 0.24, z0 + Math.sign(across || 1) * 2.4);
+    } else {
+      // The glove must fall short on a miss. Reach underneath a high shot
+      // and inside a wide one, without changing the ball or the result.
+      const side = ball.z - z0;
+      const high = ease((ball.y - 1.45) / 0.65);
+      ball.z = z0 + Math.sign(side) * clamp(Math.abs(side) - (0.36 - 0.18 * high), 0, 2.85);
+      ball.y = clamp(ball.y - high * 0.3, 0.14, 2.3);
+    }
+  }
+
+  // On a ball just above the head, spring upwards. Starting a sideways
+  // dive here would first slide the keeper away from the shot.
+  const overhead = move.save === "high" && Math.abs(ball.z - z0) < 0.85 && ball.y > 1.65;
+  if (move.kind === "keeper_touch" || overhead) {
+    const save = touch?.save;
     const height = ball.y;
     const side = (ball.z - z0) * -out;
     const low = height < 0.62;
@@ -646,7 +665,7 @@ function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, resi
       const bearing = Math.atan2(ball.x - x0, ball.z - z0);
       const yaw = upfield + clamp(wrap(bearing - upfield), -0.8, 0.8) * (Math.hypot(ball.x - x0, ball.z - z0) > 0.5 ? 1 : 0);
       const { marks } = clip;
-      const mirror = high && !!(body.seed & 1);
+      const mirror = high && (Math.abs(side) > 0.18 ? side < 0 : !!(body.seed & 1));
       const hx = high ? (mirror ? -1 : 1) * marks.x * scale : 0,
         hz = (high || low ? marks.z : 0.5) * scale;
       const dx = ball.x - (cos(yaw) * hx + sin(yaw) * hz) - x0,
@@ -671,7 +690,10 @@ function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, resi
             const at =
               age < -hang ? off + age + hang : age < 0 ? hit + (age * (hit - off)) / hang : age < hang ? hit + (age * (land - hit)) / hang : land + age - hang;
             const weight = ease((age + hang + 0.42) / 0.24) * (1 - ease((age - hang - 0.3) / 0.5));
-            return { clip, mirror, at, yaw, weight, lift: lift * Math.max(0, 1 - (age / hang) ** 2) };
+            // Turn the striking shoulder through a clearance and unwind on landing.
+            const twist = save === "punch" ? (mirror ? -1 : 1) *
+              (0.21 - 0.47 * ease((age + 0.15) / 0.22)) * Math.max(0, 1 - (age / hang) ** 2) : 0;
+            return { clip, mirror, at, yaw, weight, twist, lift: lift * Math.max(0, 1 - (age / hang) ** 2) };
           },
         };
       }
@@ -695,10 +717,11 @@ function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, resi
   if (move.save === "spread") {
     const clip = motion.spread;
     const { hit, up } = clip.marks;
-    if (!touch) f.placeAt(-1, (start + 0.3) * f.fps, ball);
     const side = (ball.z - z0) * -out;
-    time = Math.min(touch ? time : start + 0.3, start + 0.45);
-    const yaw = upfield + clamp(wrap(Math.atan2(ball.x - x0, ball.z - z0) - upfield), -0.75, 0.75);
+    // Stay square to the shooter. Turning straight at the contact point
+    // takes the extended leg out of the line of the shot.
+    f.placeAt(-1, (time - 0.18) * f.fps, before);
+    const yaw = upfield + clamp(wrap(Math.atan2(before.x - x0, before.z - z0) - upfield), -0.75, 0.75);
     const length = clip.frames / clip.fps;
     const fast = next < 1 ? 1.35 : 1;
     const at = (age: number) => (age < 0 ? hit + age : hit + age * fast);
@@ -710,33 +733,18 @@ function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, resi
         o.x = o.z = 0;
       },
       face: (age) => ease((age + 0.5) / 0.3) * (1 - ease((age - 0.6) / 0.5)),
-      act: (age) => ({ clip, mirror: side < 0, at: at(age), yaw, lift: 0, weight: ease((age + hit) / 0.12) * (1 - ease((at(age) - up) / 0.35)) }),
+      act: (age) => ({
+        clip, mirror: side < 0, at: at(age), yaw,
+        lift: 0,
+        weight: ease((age + hit) / 0.12) * (1 - ease((at(age) - up) / 0.35)),
+      }),
     };
   }
 
-  if (!touch) {
-    // Beaten, or the ball never came: still go for where it crossed.
-    let found = false;
-    const line = x0 + out * 0.4;
-    for (let t = 0.12; t < 1.25 && !found; t += 0.03) {
-      f.placeAt(-1, (start + t) * f.fps, ball);
-      if ((ball.x - line) * out <= 0) {
-        found = true;
-        time = start + t;
-      }
-    }
-    if (!found || Math.abs(ball.z - z0) > 4.5) {
-      time = start + 0.6;
-      const way = sin((move.direction ?? 0) * (PI / 128)) * (f.flip ? -1 : 1) || 1;
-      ball.set(x0 + out * 0.5, move.save === "high" ? 1.9 : move.save === "extension" ? 0.95 : 0.24, z0 + Math.sign(way) * 2.4);
-    }
-    // A save that fails falls short of the ball rather than through it.
-    const reach = Math.hypot(ball.x - x0, ball.z - z0);
-    if (reach > 2.9) {
-      ball.x = x0 + ((ball.x - x0) * 2.9) / reach;
-      ball.z = z0 + ((ball.z - z0) * 2.9) / reach;
-    }
-    ball.y = clamp(ball.y + 0.1, 0.14, 2.3);
+  // A fingertip save uses the top hand at full reach, underneath the ball.
+  if (touch?.save === "tip") {
+    ball.y -= 0.13;
+    ball.z -= Math.sign(ball.z - z0) * 0.09;
   }
   const reachAt = stretch(motion, ball.y, scale);
   const { a: clip, b: also, u: blend, at: mark } = reachAt;
@@ -765,12 +773,14 @@ function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, resi
   const down = mark("down") - hit,
     rest = mark("up") - hit;
   // Straight back up for a second save; no hurry when the danger is over.
-  let chased = next < rest + 0.4;
-  if (f.placeAt(-1, (time + 1.6) * f.fps, other) && f.placeAt(slot, (time + 1.6) * f.fps, before)) chased ||= Math.hypot(other.x - before.x, other.z - before.z) < 9 && !(touch && (touch.save === "catch" || touch.save === "claim" || touch.save === "smother"));
+  const caught = touch && (touch.save === "catch" || touch.save === "claim" || touch.save === "smother");
+  const chased = next < rest + 0.4 || (!caught && f.placeAt(-1, (time + 1.6) * f.fps, other) &&
+    f.placeAt(slot, (time + 1.6) * f.fps, before) && Math.hypot(other.x - before.x, other.z - before.z) < 9);
   const hurry = chased ? clamp((rest - down) / Math.max(0.3, next - down - 0.6), 1.5, 2.3) : 1;
   const inTake = (age: number) => (age < 0 ? hit + age * rush : age < down + 0.15 ? hit + age : hit + down + 0.15 + (age - down - 0.15) * hurry);
   const up = Math.max(down + 0.1, Math.min(down + 0.15 + (rest - down - 0.15) / hurry, next - 0.42));
-  const setOff = Math.min(-wind - 0.3, start - time - 0.05);
+  const steps = lead > wind + 0.3;
+  const setOff = steps ? -lead : -wind - 0.3;
   const length = clip.frames / clip.fps;
   const lift = clamp(ball.y - mark("y") * scale, -0.1, 0.4);
   const p = new T.Vector3(),
@@ -796,13 +806,22 @@ function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, resi
       const h = path(Math.max(-wind, age));
       const px = fromX + cos(yaw) * m * h.x + sin(yaw) * h.z,
         pz = fromZ + cos(yaw) * h.z - sin(yaw) * m * h.x;
-      o.x = (px - tx) * w;
-      o.z = (pz - tz) * w;
+      // Spread the approach over the available steps. The simulation can
+      // already be at the end of its dive before this take even pushes off.
+      const approach = age < -wind && steps;
+      o.x = approach ? x0 + (px - x0) * w - tx : (px - tx) * w;
+      o.z = approach ? z0 + (pz - z0) * w - tz : (pz - tz) * w;
     },
     face: (age) => ease((age + wind + 0.35) / 0.3) * (1 - ease((age - up) / 0.7)),
     act: (age) => ({
       clip, also, blend, mirror, yaw, placed: true,
       at: inTake(age),
+      dive: {
+        side: m,
+        stretch: ease((age + wind * 0.55) / (wind * 0.5)) * (1 - ease((age - 0.025) / (down + 0.12))),
+        brace: caught ? 0 : ease((age - down * 0.5) / 0.23) * (1 - ease((inTake(age) - hit - down - 0.48) / 0.36)),
+        tuck: caught ? ease(age / 0.28) * (1 - ease((inTake(age) - hit - down - 0.6) / 0.45)) : 0,
+      },
       lift: lift * Math.max(0, 1 - (age / (age < 0 ? wind * 0.4 : Math.max(0.2, down))) ** 2),
       weight: ease((age + wind) / 0.14) * (1 - ease((age - up) / 0.4)),
     }),
@@ -816,6 +835,7 @@ const REACH = 0.215;
  * plan looks at the match well before and after its own contact. */
 export class Actions {
   private plans = new Map<MatchMove, Plan | null>();
+  private recorded = 0;
   /** How far the body is from the recorded track, and what it is doing. */
   x = 0;
   z = 0;
@@ -835,8 +855,14 @@ export class Actions {
     const now = f.viewFrame / f.fps;
     this.x = this.z = this.face = 0;
     this.acts.length = 0;
-    const near = f.movesFrom(f.viewFrame - 4.5 * f.fps, f.viewFrame + 1.25 * f.fps);
-    if (this.plans.size > 24) this.plans.clear();
+    // A distant shot can have two seconds of flight before the dive and
+    // another five for the landing, get-up and return to the track.
+    const history = slot % 11 === 0 ? 8 : 4.5;
+    const near = f.movesFrom(f.viewFrame - history * f.fps, f.viewFrame + 1.25 * f.fps);
+    // A live chunk can end while a shot is still in flight. Re-plan once
+    // the continuation, including any glove contact, becomes available.
+    if (this.plans.size > 24 || (slot % 11 === 0 && this.recorded !== f.total)) this.plans.clear();
+    this.recorded = f.total;
     for (const move of near) {
       if (move.slot !== slot) continue;
       let plan = this.plans.get(move);
