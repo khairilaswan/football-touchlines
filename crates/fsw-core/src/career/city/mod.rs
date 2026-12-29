@@ -1,6 +1,6 @@
 //! The club's city as somewhere to go: a restaurant, a hotel, an estate
 //! agent, a car dealer, the fans' pub, a hospital and a golf club. Grounds
-//! and homes are not part of it: they have pages of their own.
+//! and homes are not part of it: they have pages of their own (see `home`).
 //!
 //! What every place keeps to:
 //! - It changes a person, a decision or a story. Nothing here makes a team
@@ -27,6 +27,7 @@ use crate::rng::hash_str;
 use crate::talk::{self, chat, relations, whereabouts, Who};
 
 pub mod around;
+pub mod home;
 mod place;
 pub use place::{of_club, Style, Town};
 
@@ -250,6 +251,7 @@ impl Model {
 pub struct CityLife {
     /// At most one in each city.
     pub homes: Vec<Home>,
+    pub flat: Option<home::Flat>,
     pub car: Option<Car>,
     pub visits: Vec<Visit>,
     /// Signings the player has helped to find a house.
@@ -269,6 +271,9 @@ pub struct Home {
     /// The last day of a lease. `None` for a home that was bought.
     #[serde(default)]
     pub lease_ends: Option<Date>,
+    /// `None` until the player changes something in it.
+    #[serde(default)]
+    pub look: Option<home::HomeLook>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1469,16 +1474,23 @@ fn rent(world: &World, career: &mut Career, town: &Town, kind: HomeKind, paid: i
     // A renewal follows the lease it renews.
     let from = home(world, career).filter(|h| h.kind == kind).and_then(|h| h.lease_ends).unwrap_or(today);
     let ends = from.add_days(LEASE_DAYS);
+    let look = furnished(world, career, kind);
     career.city.homes.retain(|h| h.city != town.key);
-    career.city.homes.push(Home { city: town.key.clone(), town: town.name.clone(), kind, paid, since: today, lease_ends: Some(ends) });
+    career.city.homes.push(Home { city: town.key.clone(), town: town.name.clone(), kind, paid, since: today, lease_ends: Some(ends), look });
     format!("You sign for the {} and get the keys. The rent is paid until {}.", kind.title().to_lowercase(), day(ends))
+}
+
+/// What the player has done to the home they live in, when the next contract is for the same one.
+fn furnished(world: &World, career: &Career, kind: HomeKind) -> Option<home::HomeLook> {
+    home(world, career).filter(|h| h.kind == kind)?.look.clone()
 }
 
 fn buy(world: &World, career: &mut Career, town: &Town, kind: HomeKind, paid: i64) -> String {
     // Coming back to buy again does not win anybody over twice.
     let first = !career.city.visits.iter().any(|v| v.venue == Venue::EstateAgent && v.who == Some(Who::User));
+    let look = furnished(world, career, kind);
     career.city.homes.retain(|h| h.city != town.key);
-    career.city.homes.push(Home { city: town.key.clone(), town: town.name.clone(), kind, paid, since: career.date, lease_ends: None });
+    career.city.homes.push(Home { city: town.key.clone(), town: town.name.clone(), kind, paid, since: career.date, lease_ends: None, look });
     let what = kind.title().to_lowercase();
     if first {
         supporters::nudge_fan_mood(career, ROOTS_FANS());

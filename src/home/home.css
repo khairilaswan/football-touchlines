@@ -1,0 +1,42 @@
+/* The page uses the frame of the club estate (estate.css). */
+.own-home.estate-wide { grid-template-rows: auto auto 1fr; outline: none; }
+.own-home .estate-body { grid-row: 3; grid-template-columns: minmax(0, 1fr) 330px; }
+.own-home .estate-body.own-home-full { grid-template-columns: minmax(0, 1fr); }
+.own-home .estate-stage { background: #0a1420; }
+.own-home .estate-orbit canvas { outline: none; touch-action: none; }
+.own-home-notes p { margin: 0 0 6px; }
+.own-home-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); margin: 0; padding: 5px 12px; border-radius: 999px; background: #0c202bcc; color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; }
+.own-home .own-home-rooms { max-width: calc(100% - 24px); flex-wrap: wrap; justify-content: center; }
+.own-home .own-home-rooms button { font-size: 12.5px; height: 30px; padding-inline: 11px; }
+.own-home .own-home-rail { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0; overflow: hidden; }
+.own-home-scroll { overflow-y: auto; padding: 12px 14px; display: grid; gap: 14px; align-content: start; }
+.own-home-scroll > p { margin: 0; }
+.own-home-tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border); }
+.own-home .own-home-tabs button { min-height: 0; padding: 11px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; box-shadow: none; color: var(--muted); font-size: 13px; text-transform: none; }
+.own-home .own-home-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.own-home-rail footer { display: grid; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.own-home-rail footer p { margin: 0; }
+.own-home-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.own-home-field { display: grid; gap: 6px; }
+.own-home-field p { margin: 0; font-size: 13px; font-weight: 650; color: var(--text); }
+.own-home-field p span { font-weight: 400; color: var(--muted); margin-left: 4px; }
+.own-home-swatches { display: grid; grid-template-columns: repeat(auto-fill, 36px); gap: 6px; }
+.own-home .own-home-swatches button { width: 36px; height: 28px; min-height: 0; padding: 0; border: 1px solid #8884; border-radius: 6px; box-shadow: none; }
+.own-home .own-home-swatches button:hover { border-color: var(--text); }
+.own-home .own-home-swatches button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.own-home .own-home-swatches .own-home-none { background: linear-gradient(to top right, transparent 47%, #c0504a 47% 53%, transparent 53%), var(--surface-2) !important; }
+.own-home-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.own-home .own-home-chips button { min-height: 0; padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; box-shadow: none; color: var(--text); font-size: 12px; font-weight: 500; text-transform: none; }
+.own-home .own-home-chips button:hover { border-color: var(--accent); }
+.own-home .own-home-chips button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 650; }
+.own-home-piece { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.own-home-piece header { display: flex; justify-content: space-between; align-items: baseline; }
+.own-home-piece h3 { margin: 0; font-size: 16px; color: var(--text); text-transform: none; letter-spacing: 0; }
+.own-home-piece p { margin: 0; }
+.own-home-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.own-home .own-home-list button { display: grid; grid-template-columns: 1fr auto auto; align-items: baseline; gap: 10px; width: 100%; min-height: 0; padding: 8px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--surface-2); box-shadow: none; color: var(--text); text-align: left; text-transform: none; font-size: 13px; }
+.own-home .own-home-list button:hover:not(:disabled) { border-color: var(--accent); }
+.own-home-list small { color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.own-home-list b { color: var(--accent); font-size: 12px; }
+@media (max-width: 1040px) { .own-home .estate-body { grid-template-columns: minmax(0, 1fr) 280px; } }
+@media (max-width: 780px) { .own-home .estate-body { grid-template-columns: 1fr; } }

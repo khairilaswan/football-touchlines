@@ -28,6 +28,8 @@ interface Props {
   talk: (who: Who) => (() => void) | null;
   /** Do something here that takes `minutes`, with the usual questions. */
   run: (label: string, minutes: number, errand: Errand) => void;
+  /** Open the player's own home. */
+  seeHome: () => void;
   onClose: () => void;
 }
 
@@ -110,7 +112,7 @@ function OfferRow({ offer, venue, city, run }: { offer: Offer; venue: VenueView;
   );
 }
 
-function VenueCard({ venue, city, run, talk }: { venue: VenueView; city: CityView } & Pick<Props, "run" | "talk">) {
+function VenueCard({ venue, city, run, talk, seeHome }: { venue: VenueView; city: CityView } & Pick<Props, "run" | "talk" | "seeHome">) {
   return (
     <article className="city-card">
       <header>
@@ -122,6 +124,11 @@ function VenueCard({ venue, city, run, talk }: { venue: VenueView; city: CityVie
       </header>
       <p>{venue.blurb}</p>
       {venue.yours && <p className="city-yours">{venue.yours}</p>}
+      {venue.yours && venue.venue === "estate_agent" && (
+        <button type="button" className="secondary small city-home" onClick={seeHome}>
+          See your home
+        </button>
+      )}
       {venue.people.length > 0 && (
         <ul className="city-faces" aria-label="People here now">
           {venue.people.map((p) => {
@@ -198,7 +205,7 @@ function TownPicker({ onPick, onClose }: { onPick: (town: TownRow) => void; onCl
 }
 
 /** The city as somewhere to go: a model to look at, or a list with the same places. */
-export default function CityPage({ stamp, town, notice, error, travel, goHome, talk, run, onClose }: Props) {
+export default function CityPage({ stamp, town, notice, error, travel, goHome, talk, run, seeHome, onClose }: Props) {
   const [look, setLook] = useState<number>(),
     [browsing, setBrowsing] = useState(false);
   const [city, setCity] = useState<CityView>(),
@@ -358,7 +365,7 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
       )}
       {listed ? (
         <div className="city-list">
-          {city?.venues.map((v) => <VenueCard key={v.venue} venue={v} city={city} run={run} talk={talk} />)}
+          {city?.venues.map((v) => <VenueCard key={v.venue} venue={v} city={city} run={run} talk={talk} seeHome={seeHome} />)}
         </div>
       ) : (
         <div className="estate-body">
@@ -414,7 +421,7 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
                     ‹ All places
                   </button>
                 </div>
-                <VenueCard key={venue.venue} venue={venue} city={city} run={run} talk={talk} />
+                <VenueCard key={venue.venue} venue={venue} city={city} run={run} talk={talk} seeHome={seeHome} />
               </>
             ) : (
               city && (
