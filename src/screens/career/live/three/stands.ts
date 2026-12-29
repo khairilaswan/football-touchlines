@@ -2,7 +2,7 @@ import type { Pulse } from "./atmosphere";
 import * as T from "three";
 import { Blocks, Panels, randomStream, texture } from "./surfaces";
 import { dugouts } from "./dugout";
-import { hybridCrowd, seats, type Seats } from "./supporters";
+import { hybridCrowd, seatHeight, seats, type Seats } from "./supporters";
 import { greeting, wavedFlags } from "./flags";
 import type { Angle } from "./cameras";
 import { unlike } from "./crowdPoses";
@@ -396,9 +396,10 @@ export function buildStands(
         let previousFan = -1;
         for (let u = -w / 2 + start + 0.26; u < w / 2 - 0.18; u += 0.56) {
           if (gap !== undefined && (parts(u, y + 0.6, d, 0.6, 0.6)[0]?.w ?? 0) < 0.59) continue;
-          const matrix = new T.Matrix4().makeRotationY(yaw + Math.PI);
-          matrix.scale(new T.Vector3(0.565 + random() * 0.075, 0.97 + random() * 0.17, 1));
-          matrix.setPosition(...pos(u + (random() - 0.5) * 0.09, y + 0.35 + random() * 0.15, d + (random() - 0.5) * 0.13));
+          const scale = new T.Vector3(0.565 + random() * 0.075, 0.97 + random() * 0.17, 1);
+          const across = u + (random() - 0.5) * 0.09, turn = (random() - 0.5) * 0.16;
+          const matrix = new T.Matrix4().makeRotationY(yaw + Math.PI + turn).scale(scale);
+          matrix.setPosition(...pos(across, y + seatHeight(scale.y), d + (random() - 0.5) * 0.13));
 
           const empty = random() > occupancy;
           const shade = (0.68 + random() * 0.43) * (1 - shelter * 0.49) * (night ? 0.71 : 1);

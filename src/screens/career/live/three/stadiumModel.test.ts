@@ -82,6 +82,10 @@ test("all bundled seats.bin files decode cleanly with dynamic attendance, away a
       assert.equal(group.data.length, group.matrices.length * 4);
       for (const mat of group.matrices) {
         pos.setFromMatrixPosition(mat);
+        // The seat table stores tread heights to the centimetre. The sole
+        // must stay on that grid regardless of this supporter's build.
+        const soleCm = (pos.y - 0.417 * mat.elements[5]) * 100;
+        assert.ok(Math.abs(soleCm - Math.round(soleCm)) < 1e-5);
         const insidePitch = pos.x > 1.5 && pos.x < L - 1.5 && pos.z > 1.5 && pos.z < W - 1.5;
         assert.ok(!insidePitch, `${slug}: spectator placed inside pitch at (${pos.x.toFixed(1)}, ${pos.z.toFixed(1)})`);
       }

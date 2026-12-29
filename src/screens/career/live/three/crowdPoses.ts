@@ -1,88 +1,95 @@
-// The photo sheet `crowd.webp` holds 24 people with one picture each. A far
-// fan borrows the pictures of lookalikes to watch, clap, celebrate and
-// despair, and a dye keeps their clothes the same colour throughout.
+import { MathUtils } from "three";
+import type { CrowdCue } from "./atmosphere";
 
-/** Dyes, added to a picture's number. Without one, red clothes take the club's colour and others stay as they are. */
-const CLUB = 32,
-  DARK = 64,
-  WHITE = 96;
+const { smoothstep: ease } = MathUtils;
+const { sin, cos, max, PI } = Math;
+const fract = (x: number) => x - Math.floor(x);
 
-/** For each of the 24 people: their picture when they watch, clap, celebrate and despair. */
-export const LOOKS: readonly (readonly [number, number, number, number])[] = [
-  [7, 0, 9, 7],
-  [6, 20, 1, 12 + DARK],
-  [19, 2, 2, 19],
-  [3, 11, 18, 3],
-  [13, 4, 4, 13],
-  [10, 5, 15 + WHITE, 10],
-  [6, 20, 1 + DARK, 12 + DARK],
-  [7, 0, 9, 7],
-  [8, 8, 15, 8],
-  [7, 21, 9, 7],
-  [10, 5, 1 + WHITE, 10],
-  [3, 11, 18, 3],
-  [16, 16, 1 + CLUB, 12],
-  [13, 22, 4 + DARK, 13],
-  [14, 14, 14, 19],
-  [17, 8, 15, 17],
-  [16, 16, 1 + CLUB, 16],
-  [17, 8, 18 + DARK, 17],
-  [6, 20, 18, 6],
-  [19, 2, 2, 19],
-  [20, 20, 1, 20],
-  [16, 21, 15 + CLUB, 16],
-  [22, 22, 4 + DARK, 22],
-  [3, 23, 18 + CLUB, 3],
-];
-
-/** `fan`, or somebody else when they would look like a twin of `neighbour` in either sheet (-1: nobody there). */
+// Use one portrait for the whole match. An adjacent fan may share a team
+// shirt, but shouldn't have the same face even if the shirt is different.
 export function unlike(fan: number, neighbour: number, noise: () => number) {
-  const twins = (a: number, b: number) => a % 12 === b % 12 || LOOKS[a].some((look, pose) => look === LOOKS[b][pose]);
-  while (neighbour >= 0 && twins(fan, neighbour)) fan = (fan + 1 + Math.floor(noise() * 10)) % LOOKS.length;
-  return fan;
+  return fan === neighbour ? (fan + 1 + Math.floor(noise() * 23)) % 24 : fan;
 }
 
-// Both kinds of seat card and the 3D fans share timing, reaction seeds and exit thresholds.
-export const sectionMotion = `
- uniform vec2 departures;
- uniform float welcome;
- vec3 response(float team,float seed){
-   float section=dot(instanceMatrix[3].xz,vec2(.13,.07));
-   float chant=smoothstep(.66,1.,sin(clock*.37-section+team*3.14));
-   float wave=sin(clock*5.3-section*.2+seed*.65);
-   float support=1.-step(.5,abs(cheer-team));
-   float intensity=energy*smoothstep(seed*.24,seed*.24+.35,energy);
-   float lift=chant*(.16+.13*wave)+intensity*support;
-   float slump=intensity*(1.-support);
-   float gone=step(fract(seed*83.23)+.0001,mix(departures.x,departures.y,team));
-   // Both ends greet the teams: most clap and sing, the keenest are on their feet.
-   lift=max(lift,welcome*(.1+.8*fract(seed*29.7)));
-   return vec3(min(1.,lift),slump,gone);
- }
-`;
+// A few hundred shared skeletons, independent of ground capacity. Each
+// section has its own place in the chant, with independent rhythms inside it.
+const sections = 8, people = 24;
+export const perEnd = sections * people;
 
-/** What a fan does now, by the same rules in every row. x is the pose (0
- * watch, 1 clap, 2 sing, 3 celebrate, 4 despair), y how far they are on their
- * feet. Each fan has their own timing, so rows react together but not in step. */
-export const fanAct = `
- vec2 act(float team,float seed,vec3 mood){
-   float phase=seed*79.,habit=fract(seed*13.7);
-   float beat=sin(clock*(2.2+seed*.8)+phase);
-   float pose=habit>.82&&sin(clock*.23+phase)>.6?1.:0.;
-   float up=smoothstep(.92,1.,seed+.1*sin(clock*1.74+phase)+mood.x*.98);
-   if(mood.x>.12+.18*habit)pose=beat>0.?1.:2.;
-   if(mood.x>.55+.3*habit)pose=3.;
-   if(mood.y>.3+.3*habit)pose=4.;
-   // A goal: the scorers' fans are up for several seconds, then sing;
-   // most of the other end hold their heads, then sit back down.
-   float since=goal.x-.25-.6*habit;
-   if(since>0.){
-     if(abs(goal.y-team)<.5){
-       if(since<5.+6.*habit)pose=3.;
-       else if(since<16.+6.*habit)pose=beat>0.?1.:2.;
-       up=max(up,smoothstep(0.,.3,since)*(1.-smoothstep(16.,17.5,since-6.*habit)));
-     }else if(since<3.+4.*habit&&habit>.25)pose=4.;
-   }
-   return vec2(pose,up);
- }
-`;
+export function poseIndex(x: number, z: number, team: number, seed: number) {
+  const section = Math.floor(fract(x * 0.017 + z * 0.013) * sections);
+  return team * perEnd + section * people + Math.floor(seed * people);
+}
+
+export function temperament(index: number) {
+  const team = Math.floor(index / perEnd);
+  const section = Math.floor((index % perEnd) / people) * (2 * PI / sections);
+  const seed = fract((index + 1) * 0.618033989);
+  return {
+    team, section,
+    phase: seed * 2 * PI,
+    delay: 0.12 + 0.29 * fract(seed * 11.3) + 0.12 * (1 + sin(section)),
+    enthusiasm: fract(seed * 17.12),
+    style: fract(seed * 49.53),
+    tempo: fract(seed * 23.71),
+    lead: fract(seed * 6.24) < 0.5 ? -1 : 1,
+  };
+}
+type Person = ReturnType<typeof temperament>;
+
+/** Continuous weights, sampled from match time. There is no previous frame
+ * to reset on a replay seek, camera cut, change of speed or pause. */
+export function reaction(person: Person, time: number, cues: readonly CrowdCue[], welcome: number) {
+  const { team, section, phase, delay, enthusiasm: keen, style, tempo } = person;
+  const chant = ease(sin(time * 0.31 - section + team * PI + 0.26 * sin(phase)), 0.61, 0.99);
+  const singing = chant * ease(keen, 0.24, 0.89);
+  const fidget = ease(sin(time * (0.39 + tempo * 0.23) + phase), 0.42, 0.99);
+  let up = max(welcome * ease(keen, 0.27, 0.65), singing * ease(keen, 0.78, 0.96)),
+    clap = max(welcome * (0.7 + 0.3 * keen), singing * (style < 0.6 ? 1 : 0.22)),
+    pump = style >= 0.6 ? singing : 0,
+    roar = 0, slump = 0, appeal = 0, tense = 0;
+  for (const cue of cues) {
+    const t = cue.age - delay;
+    if (t <= 0) continue;
+    const theirSide = cue.team === team;
+    const rise = ease(t, 0, 0.44 + 0.26 * tempo) * cue.release;
+    if (cue.type === "goal") {
+      if (theirSide) {
+        // Fists first, then a mix of chants and applause as the end settles.
+        const party = style < 0.19 ? 0 : rise * (1 - ease(t, 3.5 + 5 * keen, 4.7 + 5 * keen));
+        const sustain = rise * (1 - ease(t, 12 + 5 * keen, 13.5 + 5 * keen));
+        up = max(up, sustain);
+        roar = max(roar, party);
+        clap = max(clap, sustain * (1 - party));
+        pump = max(pump, sustain * (style > 0.57 ? 1 : 0));
+      } else {
+        const dismay = rise * (1 - ease(t, 2 + 4 * keen, 3.4 + 4 * keen));
+        slump = max(slump, dismay);
+        if (style > 0.83) up = max(up, dismay);
+      }
+    } else {
+      const short = rise * (1 - ease(t, 0.8 + keen, 2.3 + keen));
+      if (cue.type === "shot") {
+        tense = max(tense, short);
+        if (theirSide && keen > 0.76) up = max(up, short);
+      } else if (cue.type === "yellow" || cue.type === "red") {
+        if (!theirSide && keen > 0.29) appeal = max(appeal, short);
+        if (theirSide && keen > 0.64) clap = max(clap, short);
+      } else if (theirSide) {
+        clap = max(clap, short);
+        if (cue.type === "save" && keen > 0.53) pump = max(pump, short);
+      } else if (cue.type === "save") {
+        slump = max(slump, short * (0.5 + 0.5 * keen));
+      }
+    }
+  }
+  clap *= (1 - slump) * (1 - appeal) * (1 - roar);
+  pump *= (1 - slump) * (1 - appeal);
+  const beat = time * (12.4 + tempo * 4.1) + phase;
+  const bounce = 0.5 - 0.5 * cos(time * (8.4 + tempo * 2.5) + phase);
+  // Palms meet briefly. The backswing occupies most of the beat.
+  const gap = ease(0.5 - 0.5 * cos(beat + 0.24 * sin(beat)), 0.055, 1);
+  const sway = sin(time * (0.98 + 0.23 * tempo) + phase) * 0.017 +
+    singing * 0.059 * sin(time * 3.15 - section + 0.35 * sin(phase)) + 0.042 * roar * sin(time * 4.3 + phase);
+  return { up, clap, pump, roar, slump, appeal, tense, gap, bounce, sway, fidget };
+}

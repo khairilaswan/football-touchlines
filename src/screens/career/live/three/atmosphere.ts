@@ -1,7 +1,17 @@
 import type { MatchEvent } from "../../../../types";
 
+/** A short history lets a stand finish reacting to a shot while the save or goal arrives. */
+export interface CrowdCue {
+  type: MatchEvent["kind"]["type"];
+  team: number;
+  age: number;
+  /** Remaining reaction weight. A restart releases over 1.35 seconds. */
+  release: number;
+}
+
 // Only events already shown to the viewer may influence presentation.
 export function matchPulse(events: MatchEvent[], frame: number, fps: number, minute: number) {
+  const crowd: CrowdCue[] = [];
   const score = [0, 0],
     shots = [0, 0],
     onTarget = [0, 0],
@@ -25,6 +35,9 @@ export function matchPulse(events: MatchEvent[], frame: number, fps: number, min
     const t = e.team,
       k = e.kind;
     if (k.type === "kickoff" || k.type === "half_time" || k.type === "full_time" || k.type === "extra_time") {
+      const progress = Math.min(1, (frame - e.frame) / (fps * 1.35));
+      const weight = 1 - progress * progress * (3 - 2 * progress);
+      for (const cue of crowd) cue.release = Math.min(cue.release, weight);
       goal = undefined;
       event = e;
       reaction = -1;
@@ -67,6 +80,10 @@ export function matchPulse(events: MatchEvent[], frame: number, fps: number, min
     if (k.type === "shot" || k.type === "save") goal = undefined;
     event = e;
     reaction = k.type === "yellow" || k.type === "red" ? 1 - t : t;
+    const since = (frame - e.frame) / fps;
+    if (strength && since < (k.type === "goal" ? 21 : 5)) {
+      crowd.push({ type: k.type, team: reaction, age: since, release: 1 });
+    }
   }
   leave(frame);
   const goalAge = goal ? (frame - goal.frame) / fps : Infinity;
@@ -75,6 +92,6 @@ export function matchPulse(events: MatchEvent[], frame: number, fps: number, min
     strength *
     Math.min(1, age / 0.34) *
     Math.max(0, Math.min(1, (event?.kind.type === "goal" ? 6 - age : 2.35 - age) / (strength === 1 ? 3 : 1.3)));
-  return { used, score, shots, onTarget, xg, event, goal, goalAge, age, reaction, energy, departures };
+  return { used, score, shots, onTarget, xg, event, goal, goalAge, age, reaction, energy, departures, crowd };
 }
 export type Pulse = ReturnType<typeof matchPulse>;

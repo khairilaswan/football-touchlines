@@ -73,8 +73,8 @@ export async function maps(renderer: T.WebGLRenderer, signal: AbortSignal, names
   }
 }
 
-// The front-row fans: twelve MakeHuman fans in five poses (tools/makehuman/crowd.py).
-// Without them the front rows fall back to the code-built spectators.
+// Twelve additional faces with several expressions (tools/makehuman/crowd.py).
+// The photo atlas alone can dress the whole crowd if this sheet is missing.
 async function fanSheet() {
   try {
     const sheet = new T.Texture(await decode(new URL("./maps/fans.webp", import.meta.url)));
@@ -83,7 +83,7 @@ async function fanSheet() {
     sheet.needsUpdate = true;
     return sheet;
   } catch (error) {
-    console.warn("Using the code-built front-row fans", error);
+    console.warn("Using only the crowd photo atlas", error);
     return undefined;
   }
 }
@@ -93,6 +93,7 @@ export async function loadStadiumArt(renderer: T.WebGLRenderer, signal: AbortSig
   signal.throwIfAborted();
   const [turf, crowd] = await maps(renderer, signal, ["turf", "crowd"]);
   crowd.colorSpace = T.SRGBColorSpace;
+  crowd.anisotropy = 4;
   turf.colorSpace = T.NoColorSpace;
   return { turf, crowd, faces, fans };
 }
