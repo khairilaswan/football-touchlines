@@ -659,49 +659,90 @@ pub fn bench_prompt(
     text: &str,
     history: &[(bool, String)],
 ) -> Prompt {
+    bench_prompt_with_options(world, career, session, who, ask, facts, landed, text, history, None, None)
+}
+
+/// Like [`bench_prompt`], respecting `budget` and `history_turns` so live-match
+/// 2K–4K local windows trim earlier lines and extra observations cleanly.
+#[allow(clippy::too_many_arguments)]
+pub fn bench_prompt_with_options(
+    world: &World,
+    career: &Career,
+    session: &LiveSession,
+    who: Who,
+    ask: Ask,
+    facts: &[String],
+    landed: &str,
+    text: &str,
+    history: &[(bool, String)],
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+) -> Prompt {
     let snap = session.snapshot();
     let side = session.side();
     let [home, away] = session.sheets();
     let (us, them) = if side == 0 { (&home.name, &away.name) } else { (&away.name, &home.name) };
     let story = teamtalk::match_story(world, career, session);
     let name = crate::talk::name(world, career, who);
-    let mut system = format!(
-        "Scene: the {us} bench during the match against {them}, {}-{} after {} minutes. {} {story}\nYou are {name}. {} {}\n",
-        snap.score[side],
-        snap.score[1 - side],
-        snap.minute,
-        session.occasion_line(),
-        prompt::persona(world, career, who),
-        voice::line(&voice::of(world, career, who)),
-    );
-    match who {
-        Who::Staff(_) => system.push_str(
-            "You sit next to the manager in the dugout. He leans over to ask you something. Answer in one to three short spoken sentences, over the noise of the crowd, in your own way. Never suggest substituting a healthy goalkeeper unless he is injured or playing catastrophically (< 5.5). Use only these observations of yours, and do not invent others: ",
-        ),
-        _ => system.push_str("You are a substitute on the bench. The manager talks to you. Answer as yourself in one or two short spoken sentences; you may start with a short action in square brackets. What you know: "),
-    }
-    system.push_str(&facts.join("; "));
-    system.push_str(&super::sideline::direct_recall(career, who));
-    system.push('.');
-    if !landed.is_empty() {
-        system.push_str(&format!(" What happens has been decided: \"{landed}\" Match it."));
-    }
-    if ask == Ask::Ready {
-        system.push_str(" He asks if you're ready: answer directly from what you know about your warm-up and fitness.");
-    }
-    system.push_str(
-        " Answer the manager's newest question itself: pick the observations that fit it, not all of them. Talk like real football people: natural, specific, never generic, and avoid filler openers like 'Honestly'. No narration outside brackets, no lists. Never mention being an AI.",
-    );
-    // Earlier lines go in as a record, never as the model's own turns:
-    // small models copy their earlier replies word for word otherwise.
-    let lines: Vec<(String, String)> = history
+    let mut fact_vec: Vec<String> = facts.to_vec();
+    let mut lines: Vec<(String, String)> = history
         .iter()
         .map(|(theirs, t)| (if *theirs { name.clone() } else { "Manager".to_string() }, crate::talk::fresh::theirs(&[(true, t.clone())]).remove(0)))
         .collect();
-    system.push_str(&crate::talk::fresh::transcript("Earlier on the bench in this match", &lines));
+    if let Some(ht) = history_turns {
+        let keep = (ht as usize).min(lines.len());
+        let drop_n = lines.len().saturating_sub(keep);
+        lines.drain(..drop_n);
+    }
     let user = format!("The manager now says: \"{}\"", crate::talk::mentions::plain(text.trim()));
+    let recall = super::sideline::direct_recall(career, who);
+    let persona_card = prompt::persona(world, career, who);
+    let voice_card = voice::line(&voice::of(world, career, who));
+    let assemble = |fv: &[String], lv: &[(String, String)]| {
+        let mut system = format!(
+            "Scene: the {us} bench during the match against {them}, {}-{} after {} minutes. {} {story}\nYou are {name}. {persona_card} {voice_card}\n",
+            snap.score[side],
+            snap.score[1 - side],
+            snap.minute,
+            session.occasion_line(),
+        );
+        match who {
+            Who::Staff(_) => system.push_str(
+                "You sit next to the manager in the dugout. He leans over to ask you something. Answer in one to three short spoken sentences, over the noise of the crowd, in your own way. Never suggest substituting a healthy goalkeeper unless he is injured or playing catastrophically (< 5.5). Use only these observations of yours, and do not invent others: ",
+            ),
+            _ => system.push_str("You are a substitute on the bench. The manager talks to you. Answer as yourself in one or two short spoken sentences; you may start with a short action in square brackets. What you know: "),
+        }
+        system.push_str(&fv.join("; "));
+        system.push_str(&recall);
+        system.push('.');
+        if !landed.is_empty() {
+            system.push_str(&format!(" What happens has been decided: \"{landed}\" Match it."));
+        }
+        if ask == Ask::Ready {
+            system.push_str(" He asks if you're ready: answer directly from what you know about your warm-up and fitness.");
+        }
+        system.push_str(
+            " Answer the manager's newest question itself: pick the observations that fit it, not all of them. Talk like real football people: natural, specific, never generic, and avoid filler openers like 'Honestly'. No narration outside brackets, no lists. Never mention being an AI.",
+        );
+        system.push_str(&crate::talk::fresh::transcript_with_limit("Earlier on the bench in this match", lv, history_turns.map(|n| n as usize)));
+        crate::talk::grounding::with_rule(system)
+    };
+    let mut system = assemble(&fact_vec, &lines);
+    if let Some(limit) = budget {
+        let limit = limit.max(600);
+        while prompt::estimate(&system) + prompt::estimate(&user) + 24 > limit {
+            if !lines.is_empty() {
+                lines.remove(0);
+            } else if fact_vec.len() > 2 {
+                fact_vec.pop();
+            } else {
+                break;
+            }
+            system = assemble(&fact_vec, &lines);
+        }
+    }
     let tokens = prompt::estimate(&system) + prompt::estimate(&user);
-    Prompt { system: crate::talk::grounding::with_rule(system), history: Vec::new(), user, tokens, big: false }
+    Prompt { system, history: Vec::new(), user, tokens, big: false }
 }
 
 /// Cleans a model's bench reply to one speaker's words.

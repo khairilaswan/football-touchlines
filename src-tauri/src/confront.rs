@@ -52,7 +52,7 @@ pub async fn match_confront(
         confront::check(session, Some(target))?;
         with_career(&state, |w, c, _| {
             let p = confront::prompt(w, c, session, target, &approach, &text)?;
-            Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, confront::speakers(w, c, session)))
+            Ok((Request { system: p.system, history: p.history, user: p.user, big: false, json_mode: true }, confront::speakers(w, c, session)))
         })?
     };
     let mut note = None;

@@ -268,12 +268,12 @@ fn clean_dangling_tail(s: &str) -> String {
     cur
 }
 
-fn tidy(text: &str) -> String {
+fn tidy_to(text: &str, max: usize) -> String {
     let t = text.trim().trim_end_matches('.');
-    if t.chars().count() <= MAX_TEXT {
+    if t.chars().count() <= max {
         return clean_dangling_tail(t);
     }
-    let mut s: String = t.chars().take(MAX_TEXT).collect();
+    let mut s: String = t.chars().take(max).collect();
     if let Some(i) = s.rfind(' ') {
         s.truncate(i);
     }
@@ -283,6 +283,10 @@ fn tidy(text: &str) -> String {
     } else {
         format!("{cleaned}…")
     }
+}
+
+fn tidy(text: &str) -> String {
+    tidy_to(text, MAX_TEXT)
 }
 
 fn norm_mem_text(s: &str) -> String {
@@ -385,6 +389,10 @@ pub fn weekly(world: &World, career: &mut Career) {
         .filter(|k| match parse_key(k) {
             Some(Who::Player(i)) => world.player(i).is_none(),
             Some(Who::Staff(i)) => !world.staff.iter().any(|s| s.id == i),
+            Some(Who::Owner(i)) => world.owner(i).is_none(),
+            Some(Who::Agent(i)) => !world.agents.iter().any(|a| a.id == i),
+            Some(Who::Journalist(i)) => !world.journalists.iter().any(|j| j.id == i),
+            Some(Who::Referee(i)) => !world.referees.iter().any(|r| r.id == i),
             _ => false,
         })
         .cloned()
@@ -496,10 +504,7 @@ pub fn fold(world: &World, career: &mut Career) {
         w.sort();
         w.dedup();
         w.truncate(4);
-        let mut text = format!("Looking back on last season: {}", parts.join("; "));
-        if text.chars().count() > 120 {
-            text = text.chars().take(120).collect();
-        }
+        let text = tidy_to(&format!("Looking back on last season: {}", parts.join("; ")), 120);
         let summary = Mem { d: today, k: Kind::Summary, w, t: text, e, i: 6, n: 0, src: None };
         let mut list = keep;
         list.insert(0, summary);

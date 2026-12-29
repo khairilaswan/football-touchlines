@@ -1302,5 +1302,146 @@ fn qa_r4_sidebar_action_ai_decides_fallback_memory_sentiment_and_positions() {
     );
 }
 
+#[test]
+fn llm_audit_kv_cache_prefix_stable_and_history_turns_respected() {
+    let (world, mut c) = start(401);
+    let p = a_player(&world, &c);
+    let id = chat::start(&world, &mut c, Kind::Player { player: p }).unwrap();
+
+    // Turn 1: casual topic.
+    let plan1 = chat::prepare_led_with_options(&world, &c, id, "Good training session today.", None, 1, true, None, None, None, None).unwrap();
+
+    // Mutate mood, advance clock, record turns (including common catchphrases), and switch topic on turn 2.
+    let npc_reply = "Listen, to be honest, at the end of the day — thanks gaffer, legs feel sharp.";
+    chat::apply_led(&world, &mut c, id, "Good training session today.", None, Some(reply(npc_reply, json!({}))), true).unwrap();
+    c.talk.shift_mood(p, -25);
+    fsw_core::career::agenda::spend_talk(&mut c, 20);
+
+    let plan2 = chat::prepare_led_with_options(
+        &world,
+        &c,
+        id,
+        "Let's talk about your contract and playing time this season.",
+        None,
+        1,
+        true,
+        None,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+
+    // Everything before the dynamic per-turn section starts with static_rules + static_persona
+    // and must remain byte-for-byte identical across turns for KV-cache reuse.
+    let prefix_len = plan1
+        .prompt
+        .system
+        .bytes()
+        .zip(plan2.prompt.system.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    assert!(
+        prefix_len >= 600,
+        "expected a long byte-identical static prefix across turns for KV-cache reuse, got only {prefix_len} bytes\n--- turn 1 ---\n{}\n--- turn 2 ---\n{}",
+        &plan1.prompt.system[..plan1.prompt.system.len().min(700)],
+        &plan2.prompt.system[..plan2.prompt.system.len().min(700)]
+    );
+
+    // Add several more turns and verify history_turns caps the embedded transcript when fresh::on() is enabled.
+    for i in 1..=5 {
+        let user_line = format!("Unique manager question number {i}.");
+        let npc_line = format!("Unique player answer number {i}.");
+        chat::apply_led(&world, &mut c, id, &user_line, None, Some(reply(&npc_line, json!({}))), true).unwrap();
+    }
+    let capped = chat::prepare_led_with_options(&world, &c, id, "Final follow-up question.", None, 1, true, None, None, None, Some(2)).unwrap();
+    assert!(capped.prompt.history.is_empty(), "fresh transcript mode folds history into system prompt");
+    assert!(
+        capped.prompt.system.contains("Unique player answer number 5."),
+        "most recent turn must stay in capped transcript"
+    );
+    assert!(
+        !capped.prompt.system.contains("Unique manager question number 1."),
+        "oldest turns must be dropped when history_turns = Some(2): {}",
+        capped.prompt.system
+    );
+}
+
+#[test]
+fn llm_audit_memory_fold_word_boundary_and_weekly_prunes_all_deleted_kinds() {
+    let (world, mut c) = start(402);
+    let live_player = a_player(&world, &c);
+    let old_date = c.date.add_days(-120);
+
+    // Seed long older memories that will exceed 120 chars when folded.
+    let saved_date = c.date;
+    c.date = old_date;
+    memory::remember(
+        &mut c,
+        Who::Player(live_player),
+        memory::Kind::Row,
+        &[Who::User],
+        "heated dressing room disagreement about tactical positioning and defensive responsibilities",
+        -4,
+        6,
+    );
+    memory::remember(
+        &mut c,
+        Who::Player(live_player),
+        memory::Kind::Starred,
+        &[Who::User],
+        "unforgettable matchwinning performance under the floodlights with tremendous composure",
+        4,
+        6,
+    );
+    c.date = saved_date;
+    c.talk.memory.folded = 0;
+
+    memory::fold(&world, &mut c);
+    let summary = c
+        .talk
+        .memory
+        .of(Who::Player(live_player))
+        .iter()
+        .find(|m| m.k == memory::Kind::Summary)
+        .expect("expected folded season summary");
+    assert!(summary.t.chars().count() <= 120, "summary exceeded 120 chars: {}", summary.t);
+    assert!(
+        !summary.t.ends_with("responsibiliti") && !summary.t.ends_with("disagreemen"),
+        "summary appears sliced mid-word: {}",
+        summary.t
+    );
+
+    // Seed memories for deleted Owner, Agent, Journalist, and Referee IDs.
+    for ghost in [
+        Who::Owner(999_991),
+        Who::Agent(999_992),
+        Who::Journalist(999_993),
+        Who::Referee(999_994),
+    ] {
+        memory::remember(&mut c, ghost, memory::Kind::Row, &[Who::User], "brief chat", 1, 5);
+        assert!(c.talk.memory.minds.contains_key(&ghost.key()));
+    }
+
+    memory::weekly(&world, &mut c);
+
+    for ghost in [
+        Who::Owner(999_991),
+        Who::Agent(999_992),
+        Who::Journalist(999_993),
+        Who::Referee(999_994),
+    ] {
+        assert!(
+            !c.talk.memory.minds.contains_key(&ghost.key()),
+            "weekly() should prune deleted person {:?}",
+            ghost
+        );
+    }
+    assert!(
+        c.talk.memory.minds.contains_key(&Who::Player(live_player).key()),
+        "weekly() must keep live player memories"
+    );
+}
+
 
 

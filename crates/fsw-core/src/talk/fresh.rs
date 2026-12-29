@@ -147,7 +147,16 @@ pub const RULE: &str = "Never repeat an earlier line, its opening words or its s
 /// `lines` are (speaker label, words), oldest first; only the last
 /// [`RECORD_LINES`] go in. Empty when there is nothing yet.
 pub fn transcript(title: &str, lines: &[(String, String)]) -> String {
-    let n = usize::from(RECORD_LINES());
+    transcript_with_limit(title, lines, None)
+}
+
+/// Like [`transcript`], with an explicit upper limit on earlier lines
+/// (e.g. from the player's `history_turns` setting; `Some(0)` omits the record).
+pub fn transcript_with_limit(title: &str, lines: &[(String, String)], limit: Option<usize>) -> String {
+    let n = limit.map(|l| l.min(usize::from(RECORD_LINES()))).unwrap_or_else(|| usize::from(RECORD_LINES()));
+    if n == 0 {
+        return String::new();
+    }
     let recent: Vec<&(String, String)> = lines.iter().rev().take(n).rev().collect();
     if recent.is_empty() {
         return String::new();

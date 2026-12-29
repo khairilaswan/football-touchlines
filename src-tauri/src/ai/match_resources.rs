@@ -33,7 +33,7 @@ impl AiState {
         *self.stage.lock().unwrap() != Stage::Career
     }
 
-    pub(super) fn effective(&self) -> AiConfig {
+    pub(crate) fn effective(&self) -> AiConfig {
         let cfg = self.config();
         if cfg.mode != Mode::Local {
             return cfg;
@@ -62,8 +62,14 @@ fn allocation(ai: &AiState, cfg: &AiConfig, stage: Stage) -> Allocation {
     let hw = ai.hardware();
     let profile = cfg.profile.resolve(&hw);
     let model = (cfg.mode == Mode::Local && stage != Stage::Replay).then(|| cfg.local_model.clone()).flatten();
-    let reserve =
-        if cfg.gpu_layers == 0 { 0.0 } else { model.as_deref().and_then(|id| ai.catalogue.model(id)).map_or(0., |m| m.min_vram_gb) };
+    let reserve = if cfg.gpu_layers == 0 {
+        0.0
+    } else {
+        model
+            .as_deref()
+            .and_then(|id| ai.catalogue.model(id))
+            .map_or(0., |m| resources::estimate_vram_gb(m, cfg.context, cfg.engine_slots(), cfg.advanced.kv_quant).max(m.min_vram_gb))
+    };
     let quality = profile.quality(&hw, reserve);
     Allocation {
         profile,
@@ -85,7 +91,7 @@ pub async fn ai_match_stage(app: tauri::AppHandle, ai: State<'_, AiState>, stage
     let plan = allocation(&ai, &cfg, stage);
     ai.small.lock().await.stop().await;
     let mut server = ai.local.lock().await;
-    if !plan.model.as_deref().is_some_and(|id| server.matches(id, cfg.gpu_layers, cfg.context, cfg.engine_slots(), cfg.threads)) {
+    if !plan.model.as_deref().is_some_and(|id| server.matches_with(id, cfg.gpu_layers, cfg.context, cfg.engine_slots(), cfg.threads, cfg.advanced.kv_quant)) {
         server.stop().await;
     }
     drop(server);

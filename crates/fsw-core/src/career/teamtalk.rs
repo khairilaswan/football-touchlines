@@ -375,29 +375,74 @@ pub fn build_prompt(
     history: &[(bool, String)],
     extra: &Extra,
 ) -> Prompt {
+    build_prompt_with_options(world, career, session, phase, player, tone, text, line, history, extra, None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_prompt_with_options(
+    world: &World,
+    career: &Career,
+    session: &LiveSession,
+    phase: Phase,
+    player: Option<Id>,
+    tone: Shout,
+    text: &str,
+    line: &str,
+    history: &[(bool, String)],
+    extra: &Extra,
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+) -> Prompt {
     let mut system = talk_scene(world, career, session, phase, player, tone, extra);
     system.push_str(&format!(
         "\nHow the talk lands has already been decided: \"{line}\" Make the reactions match it. Talk like real footballers: natural, specific to this match and these names, emotional, never generic. No narration outside the brackets, no lists, no hashtags. Never repeat an earlier line. Never mention being an AI."
     ));
-    finish_prompt(system, text, history)
+    finish_prompt_with_options(system, text, history, budget, history_turns)
 }
 
 /// The prompt's user line around a system text. Earlier lines of this talk
 /// go into the system text as a labelled transcript, not as chat turns:
 /// small models given their earlier replies as their own turns copy them
-/// word for word for every new line the manager says.
-pub(crate) fn finish_prompt(mut system: String, text: &str, history: &[(bool, String)]) -> Prompt {
-    let recent: Vec<&(bool, String)> = history.iter().rev().take(usize::from(crate::talk::fresh::RECORD_LINES())).rev().collect();
-    if !recent.is_empty() {
-        let lines: Vec<String> = recent.iter().map(|(theirs, t)| if *theirs { format!("- {t}") } else { format!("- Manager: \"{t}\"") }).collect();
-        system.push_str(&format!(
-            "\nEarlier in this talk:\n{}\nThose replies have been said. React only to the manager's new words below, with new lines: never reuse an earlier reply or its opening, and react to what he means now.",
-            lines.join("\n")
-        ));
-    }
+/// word for word for every new line the manager says. Respects `budget` and
+/// `history_turns` so live-match 2K–4K local windows trim earlier transcript
+/// lines before falling back to `fit::squeeze`.
+pub(crate) fn finish_prompt_with_options(
+    base_system: String,
+    text: &str,
+    history: &[(bool, String)],
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+) -> Prompt {
+    let cap = history_turns
+        .map(|n| (n as usize).min(usize::from(crate::talk::fresh::RECORD_LINES())))
+        .unwrap_or_else(|| usize::from(crate::talk::fresh::RECORD_LINES()));
+    let mut recent: Vec<&(bool, String)> = if cap == 0 {
+        Vec::new()
+    } else {
+        history.iter().rev().take(cap).rev().collect()
+    };
     let user = format!("The manager now says: \"{}\"", text.trim());
+    let assemble = |recs: &[&(bool, String)]| {
+        let mut s = base_system.clone();
+        if !recs.is_empty() {
+            let lines: Vec<String> = recs.iter().map(|(theirs, t)| if *theirs { format!("- {t}") } else { format!("- Manager: \"{t}\"") }).collect();
+            s.push_str(&format!(
+                "\nEarlier in this talk:\n{}\nThose replies have been said. React only to the manager's new words below, with new lines: never reuse an earlier reply or its opening, and react to what he means now.",
+                lines.join("\n")
+            ));
+        }
+        crate::talk::grounding::with_rule(s)
+    };
+    let mut system = assemble(&recent);
+    if let Some(limit) = budget {
+        let limit = limit.max(600);
+        while prompt::estimate(&system) + prompt::estimate(&user) + 24 > limit && !recent.is_empty() {
+            recent.remove(0);
+            system = assemble(&recent);
+        }
+    }
     let tokens = prompt::estimate(&system) + prompt::estimate(&user);
-    Prompt { system: crate::talk::grounding::with_rule(system), history: Vec::new(), user, tokens, big: false }
+    Prompt { system, history: Vec::new(), user, tokens, big: false }
 }
 
 /// The players' earlier lines in this talk (history entries they said),

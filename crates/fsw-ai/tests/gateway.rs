@@ -55,7 +55,48 @@ fn local_cfg() -> AiConfig {
 }
 
 fn req(user: &str) -> Request {
-    Request { system: "You are a footballer.".into(), history: vec![(false, "You wanted to see me?".into())], user: user.into(), big: false }
+    Request { system: "You are a footballer.".into(), history: vec![(false, "You wanted to see me?".into())], user: user.into(), big: false, json_mode: false }
+}
+
+/// Raw chunked SSE mock server: sends `chunks` with tiny delays between TCP writes
+/// so we can test UTF-8 multi-byte characters split across network packets.
+fn mock_sse(chunks: Vec<Vec<u8>>) -> (u16, Arc<Mutex<Vec<Value>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(1) {
+            let Ok(mut s) = stream else { continue };
+            let _ = s.set_nodelay(true);
+            let mut reader = BufReader::new(s.try_clone().unwrap());
+            let mut len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).ok();
+            let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            log.lock().unwrap().push(v);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+            let _ = s.flush();
+            for chunk in &chunks {
+                let _ = s.write_all(chunk);
+                let _ = s.flush();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    });
+    (port, seen)
 }
 
 #[tokio::test]
@@ -88,6 +129,12 @@ async fn off_missing_key_budget_and_timeout_all_fall_back() {
     let api = AiConfig { mode: Mode::Api, ..AiConfig::default() };
     assert!(matches!(Gateway::route(&api, &cat, false, None, |_| None), Err(AiError::NoKey(_))));
     assert!(matches!(Gateway::route(&local_cfg(), &cat, false, None, |_| None), Err(AiError::NotRunning)));
+
+    // Custom provider with base_url routes cleanly instead of returning "unknown provider custom".
+    let custom = AiConfig { mode: Mode::Api, provider: "custom".into(), base_url: Some("http://127.0.0.1:8080/v1".into()), ..AiConfig::default() };
+    let cr = Gateway::route(&custom, &cat, false, None, |_| None).unwrap();
+    assert_eq!(cr.provider, "custom");
+    assert!(cr.local);
 
     // An online provider over its season cap is not called at all.
     let (port, seen) = mock(|_| openai_reply("hi"), Duration::ZERO);
@@ -133,16 +180,118 @@ async fn anthropic_requests_use_the_messages_api() {
     let mut route = Gateway::route(&cfg, &cat, false, None, |_| Some("test-key".into())).unwrap();
     // Count this mock as an online provider for the cost meter.
     route.local = false;
-    let c = gw.complete(&cfg, &cat, route, &req("Any news?")).await.unwrap();
+    // History ends with a user turn to verify consecutive user messages are merged cleanly.
+    let mut r = req("Any news?");
+    r.history = vec![(false, "Lead assistant".into()), (true, "First user line".into()), (true, "Second user line".into())];
+    let c = gw.complete(&cfg, &cat, route, &r).await.unwrap();
     assert_eq!(c.text, "{\"reply\": \"Noted.\"}");
     let body = seen.lock().unwrap()[0].clone();
     assert_eq!(body["model"], "claude-haiku-5-5");
     assert_eq!(body["system"], "You are a footballer.");
-    // The NPC's opening line is dropped so the conversation starts with the player.
-    assert_eq!(body["messages"][0]["role"], "user");
+    // Consecutive user turns + final user turn are merged into one user message.
+    let msgs = body["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0]["role"], "user");
+    assert!(msgs[0]["content"].as_str().unwrap().contains("First user line"));
+    assert!(msgs[0]["content"].as_str().unwrap().contains("Any news?"));
     assert!(body.get("temperature").is_none());
+    // Default (thinking=false, effort="") does not send unconditional output_config.
+    assert!(body.get("output_config").is_none());
     let cost = gw.meter.lock().unwrap().session_cost;
     assert!((cost - (600.0 * 0.10 + 30.0 * 0.50) / 1e6).abs() < 1e-12, "{cost}");
+}
+
+#[tokio::test]
+async fn sse_stream_preserves_split_utf8_and_meters_usage() {
+    let payload = "data: {\"model\":\"gpt-5-mini\",\"choices\":[{\"delta\":{\"content\":\"{\\\"reply\\\": \\\"£50m for José Müller — done!\\\"}\"}}]}\n\ndata: {\"model\":\"gpt-5-mini\",\"choices\":[],\"usage\":{\"prompt_tokens\":1234,\"completion_tokens\":25}}\n\ndata: [DONE]\n\n";
+    let raw = payload.as_bytes();
+    // Split directly inside the multi-byte UTF-8 sequence of '£' (0xC2 0xA3) and 'é' (0xC3 0xA9).
+    let pound = raw.iter().position(|&b| b == 0xC2).unwrap();
+    let e_acute = raw.iter().position(|&b| b == 0xC3).unwrap();
+    let chunks = vec![raw[..pound + 1].to_vec(), raw[pound + 1..e_acute + 1].to_vec(), raw[e_acute + 1..].to_vec()];
+    let (port, seen) = mock_sse(chunks);
+    let gw = Gateway::new();
+    let cat = Catalogue::built_in();
+    let cfg = AiConfig {
+        mode: Mode::Api,
+        provider: "openai".into(),
+        quick_model: "gpt-5-mini".into(),
+        base_url: Some(format!("http://127.0.0.1:{port}/v1")),
+        ..AiConfig::default()
+    };
+    let mut route = Gateway::route(&cfg, &cat, false, None, |_| Some("k".into())).unwrap();
+    route.local = false;
+    let mut streamed = String::new();
+    let mut r = req("Deal?");
+    r.json_mode = true;
+    r.system = "Reply in JSON only.".into();
+    let c = gw.complete_streaming(&cfg, &cat, route, &r, |s| streamed = s.to_string()).await.unwrap();
+    assert_eq!(c.text, "{\"reply\": \"£50m for José Müller — done!\"}");
+    assert!(!c.text.contains('\u{FFFD}'));
+    assert_eq!(streamed, c.text);
+    assert_eq!(c.input_tokens, 1234);
+    assert_eq!(c.output_tokens, 25);
+    let body = seen.lock().unwrap()[0].clone();
+    assert_eq!(body["stream_options"]["include_usage"], true);
+    assert!(body.get("temperature").is_none(), "reasoning model must not receive temperature");
+    assert_eq!(body["response_format"]["type"], "json_object");
+    let m = gw.meter.lock().unwrap().clone();
+    assert_eq!(m.session_in, 1234);
+    assert_eq!(m.session_out, 25);
+}
+
+#[tokio::test]
+async fn anthropic_streaming_parses_deltas_and_usage() {
+    let sse = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-haiku-5-5\",\"usage\":{\"input_tokens\":420}}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"{\\\"reply\\\": \\\"José \"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"is ready.\\\"}\"}}\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":18}}\n\n",
+    );
+    let raw = sse.as_bytes();
+    let split = raw.iter().position(|&b| b == 0xC3).unwrap();
+    let (port, seen) = mock_sse(vec![raw[..split + 1].to_vec(), raw[split + 1..].to_vec()]);
+    let gw = Gateway::new();
+    let cat = Catalogue::built_in();
+    let cfg = AiConfig { mode: Mode::Api, provider: "anthropic".into(), base_url: Some(format!("http://127.0.0.1:{port}/v1")), ..AiConfig::default() };
+    let mut route = Gateway::route(&cfg, &cat, false, None, |_| Some("k".into())).unwrap();
+    route.local = false;
+    let mut saw_chunks = 0usize;
+    let c = gw.complete_streaming(&cfg, &cat, route, &req("Ready?"), |_| saw_chunks += 1).await.unwrap();
+    assert_eq!(c.text, "{\"reply\": \"José is ready.\"}");
+    assert_eq!(saw_chunks, 2);
+    assert_eq!(c.input_tokens, 420);
+    assert_eq!(c.output_tokens, 18);
+    assert_eq!(seen.lock().unwrap()[0]["stream"], true);
+}
+
+#[tokio::test]
+async fn provider_parameters_and_cache_disabled_behave_cleanly() {
+    let (port, seen) = mock(|_| openai_reply("{\"reply\": \"Okay.\"}"), Duration::ZERO);
+    let gw = Gateway::new();
+    let cat = Catalogue::built_in();
+
+    // 1. Ollama must NOT receive llama.cpp's chat_template_kwargs.
+    let mut ollama = AiConfig { mode: Mode::Api, provider: "ollama".into(), quick_model: "qwen3:8b".into(), base_url: Some(format!("http://127.0.0.1:{port}/v1")), ..AiConfig::default() };
+    ollama.advanced.cache = false;
+    let route = Gateway::route(&ollama, &cat, false, None, |_| None).unwrap();
+    gw.complete(&ollama, &cat, route, &req("Hi")).await.unwrap();
+    // Re-enabling cache after an uncached call must NOT hit an entry from when cache was off.
+    ollama.advanced.cache = true;
+    let route = Gateway::route(&ollama, &cat, false, None, |_| None).unwrap();
+    let second = gw.complete(&ollama, &cat, route, &req("Hi")).await.unwrap();
+    assert!(!second.cached);
+
+    // 2. Gemini 2.5 Pro gets >= 2048 default max_tokens instead of 400.
+    let gemini = AiConfig { mode: Mode::Api, provider: "gemini".into(), big_model: "gemini-2.5-pro".into(), base_url: Some(format!("http://127.0.0.1:{port}/v1")), ..AiConfig::default() };
+    let mut gr = Gateway::route(&gemini, &cat, true, None, |_| Some("k".into())).unwrap();
+    gr.local = false;
+    gw.complete(&gemini, &cat, gr, &req("Hi")).await.unwrap();
+
+    let log = seen.lock().unwrap();
+    assert!(log[0].get("chat_template_kwargs").is_none(), "ollama must not get chat_template_kwargs");
+    assert!(log[0]["max_tokens"].as_u64().unwrap() >= 1024);
+    assert!(log[2]["max_tokens"].as_u64().unwrap() >= 2048);
 }
 
 /// The phase 3 gate end to end: an NPC turn worded by a model running on
@@ -178,7 +327,13 @@ async fn an_npc_chat_runs_offline_through_a_local_model() {
     let cat = Catalogue::built_in();
     let cfg = local_cfg();
     let route = Gateway::route(&cfg, &cat, plan.prompt.big, Some(port), |_| None).unwrap();
-    let r = Request { system: plan.prompt.system.clone(), history: plan.prompt.history.clone(), user: plan.prompt.user.clone(), big: plan.prompt.big };
+    let r = Request {
+        system: plan.prompt.system.clone(),
+        history: plan.prompt.history.clone(),
+        user: plan.prompt.user.clone(),
+        big: plan.prompt.big,
+        json_mode: true,
+    };
     let done = gw.complete(&cfg, &cat, route, &r).await.unwrap();
     let reply = chat::parse_reply(&done.text).unwrap();
     let before = c.talk.mood(player);
