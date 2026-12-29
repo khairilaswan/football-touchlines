@@ -263,9 +263,9 @@ pub fn pages(world: &World, career: &Career) -> Vec<PageInfo> {
     v.push(info("world", "World hub", "world", "Global Club Elo ranking, UEFA-style club & nation coefficients, international weeks, competition rules, search, glossary and holidays.", 0));
     v.push(info(
         "speed",
-        "Game speed and archive",
+        "Game speed & detail level",
         "world",
-        "How much of the world is simulated in detail (Balanced or Full), fast-forward on holidays, the cores in use, how the last save went, and the archive of old Kickfeed posts, messages and conversations by season.",
+        "Football Manager–style Match Detail Level (choose which leagues, cups, continental and international rounds run on the full 2D engine), world build-up detail, holiday fast-forward, cores in use, and seasonal archives.",
         0,
     ));
     v

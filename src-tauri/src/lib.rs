@@ -390,6 +390,7 @@ fn new_career(
     seat: Seat,
     profile: Option<career::profile::Profile>,
     active: Option<Vec<Id>>,
+    match_detail: Option<career::speed::MatchDetailPreset>,
 ) -> Result<view::CareerHeader, String> {
     *save_state.last_auto.lock().map_err(|e| e.to_string())? = None;
     let mut w = state.world.write().map_err(|e| e.to_string())?;
@@ -413,6 +414,9 @@ fn new_career(
         leagues.sort_unstable();
         leagues.dedup();
         career.active_leagues = leagues;
+    }
+    if let Some(preset) = match_detail {
+        career::speed::set_preset(&mut career, preset);
     }
     if career.seat.at_club() {
         career::commercial::setup(&fresh, &mut career, &state.pack);

@@ -490,6 +490,10 @@ pub struct Season {
     /// The three European competitions this season.
     #[serde(default)]
     pub euro: Vec<euro::EuroCup>,
+    /// Compact per-player full-engine telemetry for AI fixtures this season,
+    /// keyed by `Fixture::id` (automatically cleared on season rollover).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tracked: BTreeMap<u32, calendar::TrackedMatch>,
 }
 
 /// A player's numbers in one competition this season.
@@ -1224,6 +1228,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
             stats: BTreeMap::new(),
             continental: Vec::new(),
             euro: Vec::new(),
+            tracked: BTreeMap::new(),
         },
         clubs: BTreeMap::new(),
         players: BTreeMap::new(),
@@ -1510,6 +1515,7 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
         stats: BTreeMap::new(),
         continental: Vec::new(),
         euro: Vec::new(),
+        tracked: BTreeMap::new(),
     };
     euro::start(world, career, &dates, entries);
     // The broadcasters' first picks for the opening weeks.
@@ -1942,8 +1948,8 @@ fn play_fixture(world: &mut World, career: &mut Career, idx: usize, full_engine:
 /// reads the world, and each match draws from its own seed (its fixture's
 /// stream), never from a shared one. Last, the results are applied one by
 /// one in fixture order, so the save is identical whatever the number of
-/// cores. Fixtures far from the player's world get the instant model; see
-/// `detail::level`.
+/// cores. Which fixtures run on the full 2D engine versus the instant model
+/// is controlled by `speed::level`.
 fn play_day(world: &mut World, career: &mut Career, todays: &[usize]) {
     let user_of = |career: &Career, idx: usize| {
         let f = &career.season.fixtures[idx];
@@ -1956,12 +1962,16 @@ fn play_day(world: &mut World, career: &mut Career, todays: &[usize]) {
     let played: Vec<(Prepared, MatchOutcome)> = crate::model::squad_index::with(w, || {
         crate::par::map(todays, 2, |&idx| {
             let user = user_of(c, idx);
-            let light = speed::level(w, c, &c.season.fixtures[idx]) == speed::Level::Light;
+            let lvl = speed::level(w, c, &c.season.fixtures[idx]);
+            let light = lvl == speed::Level::Light;
             let prep = prepare_fixture_at(w, c, idx, light);
-            let outcome = if user {
+            let can_engine = prep.home.starters.len() >= 11 && prep.away.starters.len() >= 11;
+            let outcome = if user && can_engine {
                 // Unwatched / holiday-simmed user matches hand touchline
                 // management to the assistant rather than freezing subs.
                 matchsim::engine::simulate_managed(&prep.home, &prep.away, &prep.cond, true, [false, false])
+            } else if lvl == speed::Level::Engine && can_engine {
+                span("ai full sim", || matchsim::engine::simulate_managed(&prep.home, &prep.away, &prep.cond, false, [false, false]))
             } else {
                 span("quick sim", || matchsim::quick::simulate(&prep.home, &prep.away, &prep.cond))
             };
@@ -2039,7 +2049,7 @@ pub(crate) fn prepare_fixture(world: &World, career: &Career, idx: usize) -> Pre
 /// As [`prepare_fixture`]; `light` skips the build-up that only matters
 /// where someone is watching (opposition plans, preparation days and
 /// Performance Dynamics), for fixtures far from the player (`speed`).
-fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -> Prepared {
+pub(crate) fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -> Prepared {
     let fixture = career.season.fixtures[idx].clone();
     // The referee and the weather come first from the fixture's own stream,
     // so the forecast and the appointment seen beforehand are the day's.
@@ -2411,6 +2421,11 @@ fn apply_result(
     record_stats(career, &fixture, home, away, outcome);
     extra::tactics_plus::record(world, career, &fixture, home, away, outcome);
     statlab::record(world, career, &fixture, home, away, outcome);
+    if fixture.home != career.club_id && fixture.away != career.club_id {
+        if let Some(tm) = calendar::TrackedMatch::from_outcome(home, away, outcome) {
+            career.season.tracked.insert(fixture.id, tm);
+        }
+    }
 
     // The analyst's call, judged on the result.
     for (club, opp, gf, ga, at_home) in [

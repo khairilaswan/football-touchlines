@@ -25,7 +25,7 @@ import {
   buildBackendProfile,
   createDefaultDna,
 } from "./managerProfile";
-import { estimateGameSpeed, type PcSpec } from "./leagueSetup";
+import { estimateGameSpeed, type MatchDetailPreset, type PcSpec } from "./leagueSetup";
 import {
   CHALLENGE_PRESETS,
   applyLeaguePreset,
@@ -112,6 +112,7 @@ export default function NewGameWizard({
   const [builtFrom, setBuiltFrom] = useState<string | null>(null);
   const [leagues, setLeagues] = useState<LeagueChoice[]>([]);
   const [active, setActive] = useState<Set<Id>>(new Set());
+  const [matchDetail, setMatchDetail] = useState<MatchDetailPreset>("division_and_key_ties");
 
   // Club browser
   const [clubs, setClubs] = useState<ClubChoice[]>([]);
@@ -236,7 +237,10 @@ export default function NewGameWizard({
     return () => window.clearInterval(t);
   }, [phase]);
 
-  const speed = useMemo(() => estimateGameSpeed(leagues, active, pcSpec), [leagues, active, pcSpec]);
+  const speed = useMemo(
+    () => estimateGameSpeed(leagues, active, pcSpec, matchDetail),
+    [leagues, active, pcSpec, matchDetail],
+  );
   const playableOn = useMemo(
     () => leagues.some((l) => active.has(l.id) && l.playable),
     [leagues, active],
@@ -291,7 +295,7 @@ export default function NewGameWizard({
       const finalActive = new Set(active);
       finalActive.add(chosen.competition_id);
       const [h] = await Promise.all([
-        introApi.start(chosen.id, roleToSeat(DEFAULT_EARLY_ACCESS_ROLE), backendProfile, [...finalActive]),
+        introApi.start(chosen.id, roleToSeat(DEFAULT_EARLY_ACCESS_ROLE), backendProfile, [...finalActive], matchDetail),
         new Promise((r) => window.setTimeout(r, 2200)),
       ]);
       setStarted(h);
@@ -729,6 +733,8 @@ export default function NewGameWizard({
               leagues={leagues}
               active={active}
               onChangeActive={setActive}
+              matchDetail={matchDetail}
+              onChangeMatchDetail={setMatchDetail}
               chosenClub={chosen}
               world={world}
               pcSpec={pcSpec}

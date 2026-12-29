@@ -142,12 +142,24 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
 
     let comp_name = |id: Id| world.competitions.iter().find(|c| c.id == id).map(|c| c.name.clone()).unwrap_or_default();
     let club_name = |id: Id| world.club(id).map(|c| c.short_name.clone()).unwrap_or_default();
-    let mut others = Vec::new();
-    let mut ticker = Vec::new();
-    for i in other_fixtures_today(career) {
-        let p = prepare_fixture(world, career, i);
-        let outcome = matchsim::quick::simulate(&p.home, &p.away, &p.cond);
-        let f = &career.season.fixtures[i];
+    let other_indices = other_fixtures_today(career);
+    let others: Vec<(Prepared, MatchOutcome)> = crate::model::squad_index::with(world, || {
+        crate::par::map(&other_indices, 2, |&i| {
+            let lvl = super::speed::level(world, career, &career.season.fixtures[i]);
+            let light = lvl == super::speed::Level::Light;
+            let p = super::prepare_fixture_at(world, career, i, light);
+            let can_engine = p.home.starters.len() >= 11 && p.away.starters.len() >= 11;
+            let outcome = if lvl == super::speed::Level::Engine && can_engine {
+                matchsim::engine::simulate_managed(&p.home, &p.away, &p.cond, false, [false, false])
+            } else {
+                matchsim::quick::simulate(&p.home, &p.away, &p.cond)
+            };
+            (p, outcome)
+        })
+    });
+    let mut ticker = Vec::with_capacity(others.len());
+    for (p, outcome) in &others {
+        let f = &career.season.fixtures[p.idx];
         let goals = outcome
             .events
             .iter()
@@ -169,7 +181,6 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
             kickoff: super::tv::clock(f.ko()),
             offset: i32::from(career.season.fixtures[idx].ko()) - i32::from(f.ko()),
         });
-        others.push((p, outcome));
     }
     // The player's own competition first.
     ticker.sort_by_key(|o| (o.competition_id != fixture.competition_id, o.competition_id, -o.offset, o.fixture_id));

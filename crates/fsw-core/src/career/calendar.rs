@@ -146,6 +146,136 @@ impl FixtureResult {
     }
 }
 
+/// Compact per-player telemetry from a full-engine AI fixture (no heatmaps,
+/// replays or pass coordinates), feeding Competition Analysis (`STATS`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TrackedPlayer {
+    pub id: Id,
+    /// 0 home, 1 away.
+    pub team: u8,
+    /// Index in `Position::ALL` for starters; `255` for substitutes.
+    pub pos: u8,
+    pub minutes: u16,
+    pub rating: f32,
+    pub goals: u8,
+    pub assists: u8,
+    pub shots: u16,
+    pub shots_on_target: u16,
+    pub xg: f32,
+    pub pen_shots: u8,
+    pub pen_goals: u8,
+    pub pen_xg: f32,
+    pub passes: u16,
+    pub passes_completed: u16,
+    pub progressive: u16,
+    pub key_passes: u16,
+    pub xa: f32,
+    pub tackles: u16,
+    pub tackles_attempted: u16,
+    pub interceptions: u16,
+    pub clearances: u16,
+    pub poss_won: u16,
+    pub aerials_won: u16,
+    pub aerials_lost: u16,
+    pub fouls: u16,
+    pub touches: u16,
+    pub touches_in_box: u16,
+    pub dribbles: u16,
+    pub dribbles_attempted: u16,
+    /// Metres covered in the match.
+    pub distance_m: u16,
+    pub sprints: u16,
+    pub yellow: u8,
+    pub red: bool,
+}
+
+/// Compact full-engine telemetry kept for AI fixtures simulated on the 2D engine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TrackedMatch {
+    pub players: Vec<TrackedPlayer>,
+}
+
+impl TrackedMatch {
+    /// Extracts compact per-player telemetry from a full-engine `MatchOutcome`.
+    pub fn from_outcome(
+        home: &crate::matchsim::TeamSheet,
+        away: &crate::matchsim::TeamSheet,
+        outcome: &crate::matchsim::MatchOutcome,
+    ) -> Option<Self> {
+        let a = outcome.analysis.as_deref()?;
+        let mut pen_shots: std::collections::HashMap<(u8, Id), (u8, u8, f32)> = std::collections::HashMap::new();
+        for sh in &a.shots {
+            if matches!(sh.phase, crate::matchsim::analysis::Phase::Penalty) {
+                let e = pen_shots.entry((sh.team, sh.player)).or_default();
+                e.0 = e.0.saturating_add(1);
+                if sh.goal {
+                    e.1 = e.1.saturating_add(1);
+                }
+                e.2 += sh.xg;
+            }
+        }
+        let pos_of = |sheet: &crate::matchsim::TeamSheet, id: Id| -> u8 {
+            sheet
+                .starters
+                .iter()
+                .position(|m| m.id == id)
+                .and_then(|i| sheet.slots.get(i))
+                .and_then(|sl| crate::model::Position::ALL.iter().position(|p| *p == sl.position))
+                .map(|i| i as u8)
+                .unwrap_or(255)
+        };
+        let r3 = |v: f32| (v * 1000.0).round() / 1000.0;
+        let mut players = Vec::with_capacity(outcome.players.len());
+        for l in &outcome.players {
+            if l.minutes == 0 {
+                continue;
+            }
+            let pa = a.players.iter().find(|p| p.id == l.id);
+            let sheet = if l.team == 0 { home } else { away };
+            let (ps, pg, pxg) = pen_shots.get(&(l.team, l.id)).copied().unwrap_or((0, 0, 0.0));
+            players.push(TrackedPlayer {
+                id: l.id,
+                team: l.team,
+                pos: pos_of(sheet, l.id),
+                minutes: l.minutes,
+                rating: l.rating,
+                goals: l.goals,
+                assists: l.assists,
+                shots: pa.map(|p| p.shots).unwrap_or(0),
+                shots_on_target: pa.map(|p| p.shots_on_target).unwrap_or(0),
+                xg: r3(pa.map(|p| p.xg).unwrap_or(0.0)),
+                pen_shots: ps,
+                pen_goals: pg,
+                pen_xg: r3(pxg),
+                passes: pa.map(|p| p.passes).unwrap_or(0),
+                passes_completed: pa.map(|p| p.passes_completed).unwrap_or(0),
+                progressive: pa.map(|p| p.progressive).unwrap_or(0),
+                key_passes: pa.map(|p| p.key_passes).unwrap_or(0),
+                xa: r3(pa.map(|p| p.xa).unwrap_or(0.0)),
+                tackles: pa.map(|p| p.tackles).unwrap_or(0),
+                tackles_attempted: pa.map(|p| p.tackles_attempted).unwrap_or(0),
+                interceptions: pa.map(|p| p.interceptions).unwrap_or(0),
+                clearances: pa.map(|p| p.clearances).unwrap_or(0),
+                poss_won: pa.map(|p| p.poss_won).unwrap_or(0),
+                aerials_won: pa.map(|p| p.aerials_won).unwrap_or(0),
+                aerials_lost: pa.map(|p| p.aerials_lost).unwrap_or(0),
+                fouls: pa.map(|p| p.fouls).unwrap_or(0),
+                touches: pa.map(|p| p.touches).unwrap_or(0),
+                touches_in_box: pa.map(|p| p.touches_in_box).unwrap_or(0),
+                dribbles: pa.map(|p| p.dribbles).unwrap_or(0),
+                dribbles_attempted: pa.map(|p| p.dribbles_attempted).unwrap_or(0),
+                distance_m: pa.map(|p| p.distance.round().clamp(0.0, 60000.0) as u16).unwrap_or(0),
+                sprints: pa.map(|p| p.sprints).unwrap_or(0),
+                yellow: l.yellow,
+                red: l.red,
+            });
+        }
+        Some(TrackedMatch { players })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Fixture {
     pub id: u32,
