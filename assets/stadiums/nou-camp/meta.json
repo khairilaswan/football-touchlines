@@ -1,0 +1,247 @@
+{
+  "schema": "fsw.stadium.v1",
+  "slug": "nou-camp",
+  "version": "1.0.0",
+  "name": "Nou Camp",
+  "aliases": [
+    "Camp Nou",
+    "Spotify Camp Nou",
+    "Estadi Camp Nou",
+    "Estadio Camp Nou"
+  ],
+  "source_ids": {
+    "main_db": "stadium:nou-camp"
+  },
+  "author": "Football Touchlines",
+  "license": "CC-BY-4.0",
+  "assets": {
+    "model": "model.glb",
+    "lod_low": "lod_low.glb",
+    "seats": "seats.bin",
+    "preview": "preview.webp"
+  },
+  "pitch": {
+    "length": 105.0,
+    "width": 68.0,
+    "clearance_x": 6.1,
+    "clearance_z": 6.6
+  },
+  "bounds": {
+    "radius": 294.7,
+    "roof_max_y": 49.5
+  },
+  "touchline": {
+    "side": "+z",
+    "dugout_x": [
+      -9.5,
+      9.5
+    ],
+    "dugout_z": 38.4,
+    "hide_procedural_dugouts": false
+  },
+  "cutaways": {
+    "groups": {
+      "near_roof": [
+        "Cutaway_Near_Roof"
+      ],
+      "far_roof": [
+        "Cutaway_Far_Roof"
+      ],
+      "left_roof": [
+        "Cutaway_Left_Roof"
+      ],
+      "right_roof": [
+        "Cutaway_Right_Roof"
+      ],
+      "exterior_site": [
+        "Site_Exterior_Context"
+      ]
+    },
+    "rules": {
+      "broadcast": [
+        "near_roof"
+      ],
+      "coOp": [
+        "near_roof"
+      ],
+      "reverseBroadcast": [
+        "far_roof"
+      ],
+      "aerial": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "blimp": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "end": [
+        "left_roof"
+      ],
+      "behindKeeper": [],
+      "touchline": [],
+      "goalLine": [],
+      "follow": [],
+      "managerPov": [],
+      "dugoutSeat": [],
+      "playerPov": [],
+      "ballCam": [],
+      "refCam": [],
+      "fanPov": [],
+      "spidercam": [],
+      "helicopter": [],
+      "cornerJib": [],
+      "goalNet": [],
+      "freeDrone": [],
+      "stadium_pan": [],
+      "procession": [],
+      "photo": [],
+      "huddle": [],
+      "dugout": [],
+      "crowd": [],
+      "portrait": []
+    }
+  },
+  "cameras": {
+    "stadium_pan": {
+      "orbit_radius": 58.0,
+      "height_y": 27.0,
+      "target_y": 15.0,
+      "start_angle_deg": 50.0,
+      "sweep_deg": 34.0
+    },
+    "crowd_home": {
+      "pos": [
+        0.0,
+        2.8,
+        -22.0
+      ],
+      "aim": [
+        0.0,
+        4.6,
+        -50.0
+      ]
+    },
+    "crowd_away": {
+      "pos": [
+        -30.0,
+        3.4,
+        -10.0
+      ],
+      "aim": [
+        -66.0,
+        14.0,
+        -52.0
+      ]
+    }
+  },
+  "surfaces": {
+    "scoreboards": [
+      {
+        "node": "Hook_Scoreboard_NW",
+        "aspect": 2.0
+      },
+      {
+        "node": "Hook_Scoreboard_SE",
+        "aspect": 2.0
+      }
+    ],
+    "led_boards": [
+      {
+        "node": "Hook_LED_Far",
+        "repeat_x": 3.0
+      },
+      {
+        "node": "Hook_LED_Right",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Left",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Near",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Near_Left",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Ribbon",
+        "repeat_x": 18.0
+      }
+    ],
+    "emissive_night": [
+      {
+        "material": "Floodlight_Emissive",
+        "day": 0.12,
+        "night": 4.5
+      },
+      {
+        "material": "Glass_Exec_Box",
+        "day": 0.08,
+        "night": 1.0
+      },
+      {
+        "material": "Glass_Curtain",
+        "day": 0.0,
+        "night": 0.8
+      }
+    ],
+    "shadow_casters": [
+      "Bowl_Structure",
+      "Cutaway_Near_Roof",
+      "Cutaway_Far_Roof",
+      "Cutaway_Left_Roof",
+      "Cutaway_Right_Roof"
+    ],
+    "no_shadow_cast": [
+      "Glass_Rail",
+      "Glass_Exec_Box",
+      "Floodlight_Emissive",
+      "Site_Exterior_Context"
+    ],
+    "team_recolour": [],
+    "nameless": true
+  },
+  "lighting": {
+    "floodlights": [
+      [
+        -44.0,
+        45.0,
+        -92.0
+      ],
+      [
+        44.0,
+        45.0,
+        -92.0
+      ],
+      [
+        -44.0,
+        45.0,
+        92.0
+      ],
+      [
+        44.0,
+        45.0,
+        92.0
+      ]
+    ],
+    "roof_cast_shadow": true
+  },
+  "seats": {
+    "capacity": 62652,
+    "count": 30293,
+    "sections": 42,
+    "away_sections": [
+      12,
+      13,
+      14
+    ]
+  }
+}

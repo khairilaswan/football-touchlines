@@ -91,6 +91,8 @@ export interface StadiumMeta {
     no_shadow_cast?: string[];
     team_recolour?: { material: string; role: "primary" | "secondary" }[];
     lettering?: StadiumLettering[];
+    /** Shows no club's name or crest anywhere round the pitch, only colours and the sponsors. */
+    nameless?: boolean;
   };
   lighting?: {
     floodlights?: [number, number, number][];
@@ -466,7 +468,7 @@ function contrastColour(bg: string): string {
   return c.r * 0.3 + c.g * 0.59 + c.b * 0.11 > 0.43 ? "#101c31" : "#ffffff";
 }
 
-function createLedRibbonTexture(home: Team, stadium: string): T.CanvasTexture {
+function createLedRibbonTexture(home: Team, words: [string, string]): T.CanvasTexture {
   const map = texture(1024, 96, (g) => {
     const bg = home.kit_primary || "#101b30";
     const fg = contrastColour(bg);
@@ -478,9 +480,9 @@ function createLedRibbonTexture(home: Team, stadium: string): T.CanvasTexture {
     g.textBaseline = "middle";
     g.font = "900 54px sans-serif";
     g.fillStyle = fg;
-    g.fillText(home.name.toUpperCase(), 256, 51, 470);
+    g.fillText(words[0].toUpperCase(), 256, 51, 470);
     g.fillStyle = "#c2fc51";
-    g.fillText((stadium || "TOUCHLINES").toUpperCase(), 768, 51, 470);
+    g.fillText(words[1].toUpperCase(), 768, 51, 470);
     // Subtle LED pixel scanlines
     g.fillStyle = "#14142740";
     for (let y = 0; y < 96; y += 4) g.fillRect(0, y, 1024, 1);
@@ -633,6 +635,10 @@ export function mountStadiumModel(
 ) {
   const { meta, root } = loaded;
   const { home, away, stadium, attendance, away_attendance } = venue;
+  // What the dugouts, the tunnel and the flags wear. A nameless ground leaves them their colours alone.
+  const nameless = !!meta.surfaces?.nameless;
+  const sides = [home, away].map((team) => (nameless ? { ...team, name: "", short_name: "" } : team)) as [Team, Team];
+  const badges = nameless ? undefined : brands;
 
   // Canonical bundle origin is pitch centre; runtime world pitch spans [0..L] x [0..W].
   root.position.set(L * 0.5, 0, W * 0.5);
@@ -678,15 +684,15 @@ export function mountStadiumModel(
     g.fillStyle = "#ffffff";
     g.font = "900 108px sans-serif";
     g.fillText(score, 384, 153, 208);
-    for (const [team, x] of [
-      [home, 135],
-      [away, 633],
+    for (const [team, x, side] of [
+      [home, 135, "HOME"],
+      [away, 633, "AWAY"],
     ] as const) {
       g.fillStyle = team.kit_primary;
       g.fillRect(x - 115, 85, 230, 128);
       g.font = "bold 48px sans-serif";
       g.fillStyle = contrastColour(team.kit_primary);
-      g.fillText(team.short_name.toUpperCase(), x, 149, 211);
+      g.fillText(nameless ? side : team.short_name.toUpperCase(), x, 149, 211);
     }
     screen.needsUpdate = true;
   }
@@ -708,8 +714,12 @@ export function mountStadiumModel(
 
   // Live club/venue LED perimeter board texture bound onto declared `Hook_LED_*` meshes.
   if (meta.surfaces?.led_boards?.length) {
-    const adverts = perimeter([home, away], brands).slice(0, 4);
-    const baseLedTex = adverts.length ? sponsorRibbon(adverts) : createLedRibbonTexture(home, stadium);
+    const adverts = perimeter([home, away], brands)
+      .filter((mark) => !nameless || !mark.club)
+      .slice(0, 4);
+    const baseLedTex = adverts.length
+      ? sponsorRibbon(adverts)
+      : createLedRibbonTexture(home, nameless ? ["Matchday", "Touchlines"] : [home.name, stadium || "Touchlines"]);
     // The club's own ribbon holds two boards. One with more covers as many metres for each.
     const share = adverts.length ? 2 / adverts.length : 1;
     for (const entry of meta.surfaces.led_boards) {
@@ -755,7 +765,7 @@ export function mountStadiumModel(
 
   // Keep interactive bolstered +Z dugouts so Manager POV, Dugout Seat, and subs work on every venue.
   if (!meta.touchline?.hide_procedural_dugouts) {
-    dugouts(scene, L, W, [home, away], budget.detail, true);
+    dugouts(scene, L, W, sides, budget.detail, true);
   }
 
   const way = modelTunnel(
@@ -763,7 +773,7 @@ export function mountStadiumModel(
     root,
     L,
     W,
-    { name: home.name, colours: [home.kit_primary, home.kit_secondary], crest: brands?.[0].crest },
+    { name: sides[0].name, colours: [home.kit_primary, home.kit_secondary], crest: badges?.[0].crest },
     budget.detail,
     night,
   );
@@ -811,7 +821,7 @@ export function mountStadiumModel(
           budget,
           fansSheet,
         );
-        wave = wavedFlags(scene, [decoded.far, ...decoded.sections], [home, away], brands, L, W, budget.detail, night);
+        wave = wavedFlags(scene, [decoded.far, ...decoded.sections], sides, badges, L, W, budget.detail, night);
       }
     } catch (err) {
       console.warn(`[stadiumModel] Failed to decode seats.bin for ${meta.slug}`, err);
