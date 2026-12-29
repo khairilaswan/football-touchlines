@@ -130,7 +130,11 @@ pub fn roster(world: &World, career: &Career, session: &LiveSession, phase: Phas
 /// One short line per player for the model: role, today's game, character
 /// and how he feels.
 fn roster_lines(world: &World, career: &Career, session: &LiveSession, phase: Phase, roster: &[(Id, String)]) -> String {
-    let snap = session.snapshot();
+    roster_lines_at(world, career, session, phase, roster, None)
+}
+
+fn roster_lines_at(world: &World, career: &Career, session: &LiveSession, phase: Phase, roster: &[(Id, String)], at_frame: Option<u32>) -> String {
+    let snap = session.snapshot_at(at_frame);
     let mut out = String::new();
     for (id, name) in roster.iter().take(20) {
         let mut bits: Vec<String> = Vec::new();
@@ -352,11 +356,27 @@ pub fn talk_prompt(
     history: &[(bool, String)],
     extra: &Extra,
 ) -> (Prompt, Vec<(Id, String)>) {
+    talk_prompt_at(world, career, session, phase, player, hint, text, history, extra, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn talk_prompt_at(
+    world: &World,
+    career: &Career,
+    session: &LiveSession,
+    phase: Phase,
+    player: Option<Id>,
+    hint: Option<Shout>,
+    text: &str,
+    history: &[(bool, String)],
+    extra: &Extra,
+    at_frame: Option<u32>,
+) -> (Prompt, Vec<(Id, String)>) {
     let roster = roster(world, career, session, phase, player);
     let opps = opp_roster(world, career, session);
-    let mut system = tt::talk_scene(world, career, session, phase, player, hint.unwrap_or(Shout::Encourage), extra);
+    let mut system = tt::talk_scene_at(world, career, session, phase, player, hint.unwrap_or(Shout::Encourage), extra, at_frame);
     if player.is_none() {
-        system.push_str(&format!("\nThe squad, for judging who it reaches:\n{}", roster_lines(world, career, session, phase, &roster)));
+        system.push_str(&format!("\nThe squad, for judging who it reaches:\n{}", roster_lines_at(world, career, session, phase, &roster, at_frame)));
     }
     if phase != Phase::FullTime && !opps.is_empty() {
         let opp_txt: Vec<String> = opps
@@ -582,7 +602,8 @@ pub fn apply_talk(world: &World, career: &Career, session: &mut LiveSession, pha
         }
     }
     let mut line = session.command(MatchCommand::Verdict { tone, team_talk: !in_play, mood, fire, focus, players: players.clone() })?.0;
-    if let (Some(p), Some(&(_, d))) = (player, players.first()) {
+    if let Some(p) = player {
+        let d = players.first().map(|x| x.1).unwrap_or(0.0);
         line = player_word(&name(p), d);
     }
     // Execute any tactical or dark-arts player orders emitted by the talk/shout!
@@ -681,10 +702,14 @@ pub fn apply_guest(world: &World, career: &Career, session: &mut LiveSession, ph
 /// judge still sees less). With AI on, the model works out what was asked
 /// and answers from these only.
 pub fn staff_facts(world: &World, career: &Career, session: &LiveSession, staff: Id) -> Vec<String> {
-    use super::bench::{read_game, Topic};
+    staff_facts_at(world, career, session, staff, None)
+}
+
+pub fn staff_facts_at(world: &World, career: &Career, session: &LiveSession, staff: Id, at_frame: Option<u32>) -> Vec<String> {
+    use super::bench::{read_game_at, Topic};
     let mut out: Vec<String> = Vec::new();
     for t in [Topic::General, Topic::Subs, Topic::Shape, Topic::Fitness, Topic::Opponent, Topic::Keeper] {
-        for f in read_game(world, career, session, staff, t) {
+        for f in read_game_at(world, career, session, staff, t, at_frame) {
             if !out.contains(&f) {
                 out.push(f);
             }
@@ -693,7 +718,7 @@ pub fn staff_facts(world: &World, career: &Career, session: &LiveSession, staff:
     out.truncate(18);
     // The analyst also has the engine's numbers for both teams.
     if world.staff.iter().any(|s| s.id == staff && super::analyst::is_analyst(s.role)) {
-        out.extend(super::analyst::match_numbers(world, career, session, staff));
+        out.extend(super::analyst::match_numbers_at(world, career, session, staff, at_frame));
     }
     out
 }

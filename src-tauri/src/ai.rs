@@ -1202,6 +1202,7 @@ pub async fn match_talk(
     shout: Option<fsw_core::matchsim::engine::Shout>,
     apply: bool,
     history: Vec<(bool, String)>,
+    at_frame: Option<u32>,
 ) -> Result<TeamTalkReply, String> {
     use fsw_core::career::match_ai;
     use fsw_core::career::teamtalk::{self as tt, Listening, Phase};
@@ -1249,7 +1250,7 @@ pub async fn match_talk(
             let live = state.live.lock().map_err(|e| e.to_string())?;
             let session = live.as_ref().ok_or("no match is being played")?;
             with_career(&state, |w, c, _| {
-                let (p, roster) = match_ai::talk_prompt(w, c, session, phase, player, shout, &plain, &history, &extra);
+                let (p, roster) = match_ai::talk_prompt_at(w, c, session, phase, player, shout, &plain, &history, &extra, at_frame);
                 let opps = match_ai::opp_roster(w, c, session);
                 Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, tt::speaker_names(w, c, session, player), roster, opps))
             })?
@@ -1320,6 +1321,7 @@ pub async fn match_talk(
                             (rules_tone, String::new(), Vec::new())
                         }
                     };
+                    let used_ai = !said.is_empty();
                     if said.is_empty() {
                         // The game's own lines, when the model only repeated itself.
                         said = with_career(&state, |w, c, _| Ok(tt::classic_reply(w, c, session, phase, player, tone, true, &plain, &extra)))?;
@@ -1328,12 +1330,13 @@ pub async fn match_talk(
                     if said.is_empty() {
                         said.push(tt::Said { speaker: None, text: "The players listen and nod.".into() });
                     }
+                    let used_voice = if used_ai { voice(&cfg) } else { "classic".to_string() };
                     return Ok(TeamTalkReply {
                         tone,
                         line,
                         said,
                         snapshot: session.snapshot(),
-                        voice: voice(&cfg),
+                        voice: used_voice,
                         ai_note: note,
                         patience,
                         listening,
@@ -1440,7 +1443,7 @@ pub async fn match_talk(
                     note_private(w, c, session, Listener::Player(id), &plain);
                 }
             }
-            let p = tt::build_prompt(w, c, session, phase, player, tone, &plain, &landed, &history, &extra);
+            let p = tt::build_prompt_at(w, c, session, phase, player, tone, &plain, &landed, &history, &extra, at_frame);
             let classic = tt::classic_reply(w, c, session, phase, player, tone, !line.is_empty() || !apply, &plain, &extra);
             Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, tt::speaker_names(w, c, session, player), classic))
         })?;
@@ -1461,6 +1464,7 @@ pub async fn match_talk(
     }
     let earlier = tt::earlier_lines(&history);
     said.retain(|s| !tt::is_repeat(&s.text, &earlier));
+    let used_ai = !said.is_empty();
     if said.is_empty() {
         said = classic;
     }
@@ -1468,7 +1472,8 @@ pub async fn match_talk(
         let fallback = if line.is_empty() { "The players listen and nod.".to_string() } else { line.clone() };
         said.push(tt::Said { speaker: None, text: fallback });
     }
-    Ok(TeamTalkReply { tone, line, said, snapshot, voice: voice(&cfg), ai_note: note, patience, listening, singled, effect })
+    let used_voice = if used_ai { voice(&cfg) } else { "classic".to_string() };
+    Ok(TeamTalkReply { tone, line, said, snapshot, voice: used_voice, ai_note: note, patience, listening, singled, effect })
 }
 
 /// Who the manager could ask to speak to the team in a team talk.
@@ -1487,6 +1492,7 @@ pub struct GuestReply {
     line: String,
     said: Vec<fsw_core::career::teamtalk::Said>,
     snapshot: fsw_core::matchsim::engine::LiveSnapshot,
+    voice: String,
     ai_note: Option<String>,
 }
 
@@ -1553,10 +1559,12 @@ pub async fn match_talk_guest(
                         }
                     };
                     session.mark_guest(phase);
+                    let used_ai = !said.is_empty();
                     if said.is_empty() {
                         said = with_career(&state, |w, c, _| Ok(tt::guest_reply(w, c, session, phase, &g)))?;
                     }
-                    return Ok(GuestReply { tone, power: g.power, line, said, snapshot: session.snapshot(), ai_note: note });
+                    let used_voice = if used_ai { voice(&cfg) } else { "classic".to_string() };
+                    return Ok(GuestReply { tone, power: g.power, line, said, snapshot: session.snapshot(), voice: used_voice, ai_note: note });
                 }
                 _ => note = Some("The AI's answer could not be read, so the classic rules decided.".to_string()),
             },
@@ -1602,10 +1610,12 @@ pub async fn match_talk_guest(
         }
     }
     // The speech must come from him; otherwise use the classic words.
-    if said.first().and_then(|s| s.speaker.as_deref()) != Some(g.name.as_str()) {
+    let used_ai = said.first().and_then(|s| s.speaker.as_deref()) == Some(g.name.as_str());
+    if !used_ai {
         said = classic;
     }
-    Ok(GuestReply { tone: g.tone, power: g.power, line, said, snapshot, ai_note: note })
+    let used_voice = if used_ai { voice(&cfg) } else { "classic".to_string() };
+    Ok(GuestReply { tone: g.tone, power: g.power, line, said, snapshot, voice: used_voice, ai_note: note })
 }
 
 /// Everyone on the bench: staff and the substitutes still free.
@@ -1624,6 +1634,7 @@ pub struct BenchReply {
     ask: fsw_core::career::bench::Ask,
     bench: Vec<fsw_core::career::bench::BenchPerson>,
     snapshot: fsw_core::matchsim::engine::LiveSnapshot,
+    voice: String,
     ai_note: Option<String>,
 }
 
@@ -1634,6 +1645,7 @@ pub struct BenchReply {
 /// reaction and lift are the model's, capped). The bench buttons (`ask_as`)
 /// stay instant, on rules.
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub async fn bench_talk(
     state: State<'_, AppState>,
     ai: State<'_, AiState>,
@@ -1642,6 +1654,7 @@ pub async fn bench_talk(
     shout: Option<fsw_core::matchsim::engine::Shout>,
     ask_as: Option<fsw_core::career::bench::Ask>,
     history: Vec<(bool, String)>,
+    at_frame: Option<u32>,
 ) -> Result<BenchReply, String> {
     use fsw_core::career::bench::{self, Ask};
     use fsw_core::career::match_ai;
@@ -1675,7 +1688,7 @@ pub async fn bench_talk(
                         if !w.staff.iter().any(|s| s.id == id && s.club_id == Some(c.club_id)) {
                             return Err("he is not on your staff".into());
                         }
-                        let mut facts = match_ai::staff_facts(w, c, session, id);
+                        let mut facts = match_ai::staff_facts_at(w, c, session, id, at_frame);
                         let extra = fsw_core::career::analyst::referral(w, c, id, &plain);
                         let rule = if extra.is_empty() {
                             match_ai::STAFF_RULE.to_string()
@@ -1696,9 +1709,9 @@ pub async fn bench_talk(
                     }
                     _ => return Err("only staff and substitutes sit on the bench".into()),
                 };
-                let mut p = bench::bench_prompt(w, c, session, who, asked, &facts, "", &plain, &history);
+                let mut p = bench::bench_prompt_at(w, c, session, who, asked, &facts, "", &plain, &history, at_frame);
                 p.system.push_str(&rule);
-                let snap = session.snapshot();
+                let snap = session.snapshot_at(at_frame);
                 let known = format!("{} {} {} {}", facts.join(" "), snap.minute, snap.score[0], snap.score[1]);
                 Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, name, known))
             })?
@@ -1723,7 +1736,7 @@ pub async fn bench_talk(
                             with_career(&state, |w, c, _| Ok(note_private(w, c, session, Listener::Staff(id), &plain)))?;
                         }
                         let bench_now = with_career(&state, |w, c, _| Ok(bench::bench(w, c, session)))?;
-                        return Ok(BenchReply { said, line: String::new(), ask: Ask::Advice, bench: bench_now, snapshot: session.snapshot(), ai_note: None });
+                        return Ok(BenchReply { said, line: String::new(), ask: Ask::Advice, bench: bench_now, snapshot: session.snapshot(), voice: voice(&cfg), ai_note: None });
                     }
                 }
                 note = Some("The AI's answer could not be used, so the classic reply was used.".to_string());
@@ -1753,7 +1766,7 @@ pub async fn bench_talk(
                     }
                     let bench_now = with_career(&state, |w, c, _| Ok(bench::bench(w, c, session)))?;
                     with_career(&state, |w, c, _| Ok(note_private(w, c, session, Listener::Sub(id), &plain)))?;
-                    return Ok(BenchReply { said, line, ask: v.ask, bench: bench_now, snapshot: session.snapshot(), ai_note: None });
+                    return Ok(BenchReply { said, line, ask: v.ask, bench: bench_now, snapshot: session.snapshot(), voice: voice(&cfg), ai_note: None });
                 }
                 note = Some("The AI's answer could not be read, so the classic rules decided.".to_string());
             }
@@ -1770,7 +1783,7 @@ pub async fn bench_talk(
                 let (classic, facts) = with_career(&state, |w, c, _| {
                     let role = w.staff.iter().find(|s| s.id == id && s.club_id == Some(c.club_id)).map(|s| s.role).ok_or("he is not on your staff")?;
                     let topic = bench::read_topic(&plain, role);
-                    let mut facts = bench::read_game(w, c, session, id, topic);
+                    let mut facts = bench::read_game_at(w, c, session, id, topic, at_frame);
                     for f in fsw_core::career::analyst::for_question(w, c, session, id, &plain, false) {
                         if !facts.contains(&f) {
                             facts.push(f);
@@ -1811,7 +1824,7 @@ pub async fn bench_talk(
                 Who::Staff(id) => note_private(w, c, session, Listener::Staff(id), &plain),
                 _ => {}
             }
-            let p = bench::bench_prompt(w, c, session, who, asked, &facts, &line, &plain, &history);
+            let p = bench::bench_prompt_at(w, c, session, who, asked, &facts, &line, &plain, &history, at_frame);
             Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, bench::bench(w, c, session)))
         })?;
         (classic, name, line, asked, req, bench_now, session.snapshot())
@@ -1833,8 +1846,10 @@ pub async fn bench_talk(
             Err(e) => note = Some(format!("Classic reply used: {e}.")),
         }
     }
+    let used_ai = said.is_some();
     let said = said.unwrap_or(tt::Said { speaker: Some(name), text: said_classic });
-    Ok(BenchReply { said, line, ask: asked, bench: bench_now, snapshot, ai_note: note })
+    let used_voice = if used_ai { voice(&cfg) } else { "classic".to_string() };
+    Ok(BenchReply { said, line, ask: asked, bench: bench_now, snapshot, voice: used_voice, ai_note: note })
 }
 
 #[derive(Serialize)]

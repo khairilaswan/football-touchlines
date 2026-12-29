@@ -135,10 +135,14 @@ fn pct(part: f32, whole: f32) -> f32 {
 /// The analyst's live numbers for both teams, by his level of detail. Each
 /// line is a plain fact from the engine.
 pub fn match_numbers(world: &World, career: &Career, session: &LiveSession, staff: Id) -> Vec<String> {
+    match_numbers_at(world, career, session, staff, None)
+}
+
+pub fn match_numbers_at(world: &World, career: &Career, session: &LiveSession, staff: Id, at_frame: Option<u32>) -> Vec<String> {
     if ANALYST_STATS_ON() == 0 {
         return Vec::new();
     }
-    let snap = session.snapshot();
+    let snap = session.snapshot_at(at_frame);
     let side = session.side();
     if snap.minute < 3 {
         return vec!["it's too early for the numbers to mean anything yet".into()];

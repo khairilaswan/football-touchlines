@@ -328,12 +328,17 @@ pub(crate) fn speakers(world: &World, career: &Career, snap: &LiveSnapshot, side
 
 /// The match so far in a line or two: goals, cards and injuries.
 pub fn match_story(world: &World, career: &Career, session: &LiveSession) -> String {
+    match_story_at(world, career, session, None)
+}
+
+/// The match up to playback frame `at_frame` (or live frontier when `None`).
+pub fn match_story_at(world: &World, career: &Career, session: &LiveSession, at_frame: Option<u32>) -> String {
     use crate::matchsim::EventKind;
     let [home, away] = session.sheets();
     let team = |t: u8| if t == 0 { home.short_name.as_str() } else { away.short_name.as_str() };
     let who = |id: Id| crate::talk::name(world, career, Who::Player(id));
     let mut bits = Vec::new();
-    for e in session.events() {
+    for e in session.events_until(at_frame) {
         let m = if e.stoppage > 0 { format!("{}+{}'", e.minute, e.stoppage) } else { format!("{}'", e.minute) };
         match &e.kind {
             EventKind::Goal { scorer, own_goal, penalty, .. } => {
@@ -375,7 +380,24 @@ pub fn build_prompt(
     history: &[(bool, String)],
     extra: &Extra,
 ) -> Prompt {
-    let mut system = talk_scene(world, career, session, phase, player, tone, extra);
+    build_prompt_at(world, career, session, phase, player, tone, text, line, history, extra, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_prompt_at(
+    world: &World,
+    career: &Career,
+    session: &LiveSession,
+    phase: Phase,
+    player: Option<Id>,
+    tone: Shout,
+    text: &str,
+    line: &str,
+    history: &[(bool, String)],
+    extra: &Extra,
+    at_frame: Option<u32>,
+) -> Prompt {
+    let mut system = talk_scene_at(world, career, session, phase, player, tone, extra, at_frame);
     system.push_str(&format!(
         "\nHow the talk lands has already been decided: \"{line}\" Make the reactions match it. Talk like real footballers: natural, specific to this match and these names, emotional, never generic. No narration outside the brackets, no lists, no hashtags. Never repeat an earlier line. Never mention being an AI."
     ));
@@ -414,8 +436,23 @@ pub fn is_repeat(line: &str, earlier: &[String]) -> bool {
 
 /// The scene of a talk for the model: the match so far, who is listening
 /// and how they answer, and how the room is listening.
+#[allow(dead_code)]
 pub(crate) fn talk_scene(world: &World, career: &Career, session: &LiveSession, phase: Phase, player: Option<Id>, tone: Shout, extra: &Extra) -> String {
-    let snap = session.snapshot();
+    talk_scene_at(world, career, session, phase, player, tone, extra, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn talk_scene_at(
+    world: &World,
+    career: &Career,
+    session: &LiveSession,
+    phase: Phase,
+    player: Option<Id>,
+    tone: Shout,
+    extra: &Extra,
+    at_frame: Option<u32>,
+) -> String {
+    let snap = session.snapshot_at(at_frame);
     let side = session.side();
     let (gf, ga) = (snap.score[side], snap.score[1 - side]);
     let [home, away] = session.sheets();
@@ -435,7 +472,7 @@ pub(crate) fn talk_scene(world: &World, career: &Career, session: &LiveSession, 
             format!("{us} {res} {gf}-{ga} against {them}.")
         }
     };
-    let story = if phase == Phase::PreMatch { String::new() } else { match_story(world, career, session) };
+    let story = if phase == Phase::PreMatch { String::new() } else { match_story_at(world, career, session, at_frame) };
     let live = |id: Id| snap.players.iter().find(|p| p.id == id);
     let form = |id: Id| {
         if phase == Phase::PreMatch {

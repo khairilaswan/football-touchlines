@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::live::LiveSession;
-use super::teamtalk::{match_story, Said};
+use super::teamtalk::{match_story_at, Said};
 use super::Career;
 use crate::model::World;
 use crate::talk::prompt::{self, Prompt};
@@ -23,6 +23,9 @@ pub struct Moment {
     /// The last few lines of play-by-play, oldest first.
     #[serde(default)]
     pub recent: Vec<String>,
+    /// Playback frame currently shown on screen (prevents spoiling pre-simulated future events).
+    #[serde(default)]
+    pub at_frame: Option<u32>,
 }
 
 /// The two voices in the gantry for this match: the play-by-play caller and
@@ -45,14 +48,14 @@ pub fn commentators(world: &World, session: &LiveSession) -> (String, String) {
 
 /// The prompt for a line or two of colour on `m`.
 pub fn colour_prompt(world: &World, career: &Career, session: &LiveSession, m: &Moment) -> (Prompt, [String; 2]) {
-    let snap = session.snapshot();
+    let snap = session.snapshot_at(m.at_frame);
     let [home, away] = session.sheets();
     let (lead, pundit) = commentators(world, session);
-    let story = match_story(world, career, session);
+    let story = match_story_at(world, career, session, m.at_frame);
     let st = &snap.stats;
     let weather = format!("{:?}", session.weather()).to_lowercase();
     let mut system = format!(
-        "You are the TV commentary team for {} v {} at {} (weather: {weather}). {} Score {}-{}, {} minutes played. {story}\n\
+        "You are the neutral TV commentary team for {} v {} at {} (weather: {weather}). {} Score {}-{}, {} minutes played. {story}\n\
          Shots {}-{}, on target {}-{}, possession {:.0}%-{:.0}%.\n\
          Voices:\n- {lead}: the play-by-play caller, vivid and quick, loves a turn of phrase.\n\
          - {pundit}: the summariser, a former pro, opinionated, explains why it happened and who is to blame or praise.\n",
@@ -76,7 +79,7 @@ pub fn colour_prompt(world: &World, career: &Career, session: &LiveSession, m: &
         _ => "one or two lines",
     };
     system.push_str(&format!(
-        "React to the moment below with {size}, each as 'Name: words', one or two spoken sentences each. Be specific to these teams, names and the score; add colour the play-by-play did not: emotion, the crowd, what it means, a tactical point. Never invent goals, cards or events that are not given. No hashtags, no lists. Never mention being an AI."
+        "React to the moment below with {size}, each as 'Name: words', one or two spoken sentences each. Both voices are neutral TV broadcasters: always refer to both clubs and their players in the third person, never 'we', 'us' or 'our'. Be specific to these teams, names and the score; add colour the play-by-play did not: emotion, the crowd, what it means, a tactical point. Never invent goals, cards or events that are not given. No hashtags, no lists. Never mention being an AI."
     ));
     let used = session.colour_said();
     if !used.is_empty() {

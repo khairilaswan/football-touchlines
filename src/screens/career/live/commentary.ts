@@ -153,8 +153,46 @@ export function buildCommentary(
   };
 
   // ----- events --------------------------------------------------------
-  const goalFrames = sorted.filter((e) => e.kind.type === "goal").map((e) => e.frame);
-  const partOfGoal = (e: MatchEvent) => (e.kind.type === "shot" || e.kind.type === "save") && goalFrames.some((g) => Math.abs(g - e.frame) <= 2 * Math.max(1, fps / 5));
+  const goalEvents = sorted.filter((e) => e.kind.type === "goal");
+  const penaltyNotes = notes.filter((n) => n.kind.type === "penalty").sort((a, b) => a.frame - b.frame);
+  const penaltyFrames = new Set<number>(penaltyNotes.map((n) => n.frame));
+  const penaltyCardNoteFrames = new Set<number>(
+    notes
+      .filter(
+        (n) =>
+          n.kind.type === "tactical" &&
+          (n.kind.text.startsWith("PENALTY & RED CARD!") || n.kind.text.startsWith("Penalty and a yellow card")),
+      )
+      .map((n) => n.frame),
+  );
+  const consumedPenaltyNotes = new Set<number>();
+  const isPenaltyShot = (e: MatchEvent): boolean => {
+    const window = Math.max(10, Math.round(fps * 90));
+    let matchIdx = -1;
+    for (let i = 0; i < penaltyNotes.length; i++) {
+      const pn = penaltyNotes[i];
+      if (pn.frame > e.frame) break;
+      if (pn.team === e.team && e.frame - pn.frame <= window && !consumedPenaltyNotes.has(i)) {
+        matchIdx = i;
+      }
+    }
+    if (matchIdx >= 0) {
+      consumedPenaltyNotes.add(matchIdx);
+      return true;
+    }
+    return false;
+  };
+  const shotGoalWindow = Math.max(2, Math.round(fps * 3));
+  const saveGoalWindow = Math.max(2, Math.round(fps * 1.2));
+  const partOfGoal = (e: MatchEvent) => {
+    if (e.kind.type === "shot") {
+      return goalEvents.some((g) => g.team === e.team && g.frame >= e.frame - 1 && g.frame - e.frame <= shotGoalWindow);
+    }
+    if (e.kind.type === "save") {
+      return goalEvents.some((g) => Math.abs(g.frame - e.frame) <= saveGoalWindow);
+    }
+    return false;
+  };
   const score: [number, number] = [0, 0];
   const goalsBy = new Map<Id, number>();
   const yellows = new Map<Id, number>();
@@ -227,9 +265,17 @@ export function buildCommentary(
         break;
       }
       case "shot": {
+        const penaltyKick = isPenaltyShot(e);
         lastShot = { frame: e.frame, xg: k.xg, player: k.player, team: e.team };
         if (partOfGoal(e)) break;
         const who = w.name(k.player);
+        if (penaltyKick) {
+          const text = k.on_target
+            ? pick(e.frame, [`${who} steps up from the spot and strikes it towards goal...`, `${who} drives the penalty low towards the corner...`])
+            : pick(e.frame, [`PENALTY MISSED! ${who} drags it wide of the post!`, `OFF TARGET! ${who} blazes the penalty over the bar!`]);
+          lines.push({ ...at, text, tone: "chance", kind: "chance" });
+          break;
+        }
         const ball = ballAt(e.frame);
         const d = ball ? distToGoal(e.team, ball, length, width) : 18;
         const where = d > 22 ? `from ${yards(d)} yards` : d < 10 ? "from close in" : `from the edge of the box`;
@@ -314,6 +360,19 @@ export function buildCommentary(
     const side = w.team(n.team);
     switch (k.type) {
       case "foul": {
+        if (penaltyCardNoteFrames.has(n.frame)) break;
+        if (penaltyFrames.has(n.frame)) {
+          lines.push({
+            ...at,
+            text: pick(n.frame, [
+              `Foul in the box by ${w.name(k.offender)} on ${w.short(k.victim)}!`,
+              `${w.short(k.victim)} is brought down inside the area by ${w.name(k.offender)}!`,
+            ]),
+            tone: "info",
+            kind: "foul",
+          });
+          break;
+        }
         const ball = ballAt(n.frame);
         const victimSide = 1 - n.team;
         const zone = ball ? zoneFor(victimSide, ball, length, width) : "middle";

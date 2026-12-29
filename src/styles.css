@@ -1517,6 +1517,24 @@ td.score small.agg { display: block; font-size: 11px; }
 .commentary li.c-colour { background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 4px; font-style: italic; }
 .commentary li.c-colour .c-speaker { font-style: normal; }
 .tt-action { color: var(--muted); font-style: italic; }
+.tt-voice-badge {
+  display: inline-block;
+  margin-left: 6px;
+  margin-right: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.tt-voice-badge.is-ai {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+}
 
 /* Touchline dock under the pitch — compact, zero wasted void */
 .touchline-dock:has(.match-talk) { grid-template-rows: auto minmax(0, 1fr); min-width: 0; }

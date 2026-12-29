@@ -4,7 +4,7 @@ import type { ConfrontView, Id, LiveSnapshot, Shout } from "../../../types";
 import MatchTalk from "./MatchTalk";
 import ShoutMeter from "./ShoutMeter";
 import { SHOUTS, type TouchTab } from "./TouchlineDialog";
-import { Spoken } from "./TeamTalk";
+import { Spoken, VoiceBadge } from "./TeamTalk";
 import { answers, sayLines, shoutTone } from "../../../voice/say";
 import ChatFace from "../../../ui/ChatFace";
 import { EntityLink } from "../../../ui/EntityCard";
@@ -29,6 +29,7 @@ interface Exchange {
   you: string;
   to: string;
   landed: string;
+  voice?: string;
   said: { speaker: string | null; text: string }[];
 }
 
@@ -41,6 +42,7 @@ interface Exchange {
 export default function TouchlineDock({
   snapshot,
   side,
+  atFrame,
   minute,
   disabled,
   benchDisabled = disabled,
@@ -54,6 +56,7 @@ export default function TouchlineDock({
 }: {
   snapshot: LiveSnapshot;
   side: number;
+  atFrame?: number;
   minute: string;
   disabled: boolean;
   /** The bench can be talked to at breaks too; only full time closes it. */
@@ -96,10 +99,10 @@ export default function TouchlineDock({
     const pending: Exchange = { key, minute, you: words, to: target === null ? "Everyone" : name(target), landed: "", said: [] };
     setLog((l) => [...l.slice(-19), pending]);
     try {
-      const r = await api.matchTalk("in_play", target, words, tone, true, []);
+      const r = await api.matchTalk("in_play", target, words, tone, true, [], atFrame);
       onSnapshot(r.snapshot);
       onLine(r.line);
-      setLog((l) => l.map((x) => (x.key === key ? { ...x, landed: r.line, said: r.said } : x)));
+      setLog((l) => l.map((x) => (x.key === key ? { ...x, landed: r.line, voice: r.voice, said: r.said } : x)));
       for (const s of r.said) if (s.speaker) onSpeech(s.speaker, s.text);
       // Your shout in your voice across the pitch, then whoever shouts back (briefly).
       sayLines("touchline", [{ who: { kind: "user" }, text: words, tone: shoutTone(r.tone) ?? "excited", short: true }, ...answers(r.said, 0)], "stadium");
@@ -185,8 +188,8 @@ export default function TouchlineDock({
           </button>
         </div>
       </div>
-      <MatchTalk active={view === "talk"} snapshot={snapshot} disabled={disabled} onSnapshot={onSnapshot} onTouch={onTouch} onSpeech={onSpeech} />
-      {view === "bench" && <BenchChat snapshot={snapshot} disabled={!!benchDisabled} onSnapshot={onSnapshot} />}
+      <MatchTalk active={view === "talk"} snapshot={snapshot} atFrame={atFrame} disabled={disabled} onSnapshot={onSnapshot} onTouch={onTouch} onSpeech={onSpeech} />
+      {view === "bench" && <BenchChat snapshot={snapshot} atFrame={atFrame} disabled={!!benchDisabled} onSnapshot={onSnapshot} />}
       {view === "around" && touch && onTouch && (
         <Confront
           view={touch}
@@ -264,6 +267,7 @@ export default function TouchlineDock({
               <div className="dock-you">
                 <span className="muted minute">{x.minute}</span> <strong>You</strong>
                 <span className="muted"> to {x.to}:</span> “{x.you}”{x.landed && <span className="muted small"> · {x.landed}</span>}
+                {x.voice && <VoiceBadge voice={x.voice} />}
               </div>
               {x.said.length === 0 && <div className="dock-them muted small">…</div>}
               {x.said.map((s, i) => (
