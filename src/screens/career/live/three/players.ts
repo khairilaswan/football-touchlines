@@ -16,7 +16,8 @@ import {
   contactPoint,
   bootTurn,
   groundElbow,
-  holdPoint,
+  gestureArm,
+  gestureContact,
   kneelHeight,
   kneelLeg,
   placeLeg,
@@ -1034,26 +1035,7 @@ export function buildPlayers(
         if (act && free > 0) {
           const index = side === 1 ? 1 : 0;
           const a = act.arms[index];
-          const weight = a.weight * free;
-          if (weight) {
-            raised.setFromEuler(gestureAngle.set(a.pitch, side * (a.swivel ?? 0), side * a.out, "ZXY"));
-            shoulder.quaternion.slerp(raised, weight);
-            elbow.quaternion.slerp(raised.setFromAxisAngle(ELBOW, a.bend), weight);
-            wrist.quaternion.slerp(raised.setFromAxisAngle(ELBOW, a.palm), weight);
-            if (a.palmUp) {
-              const turnPalm = side * weight * a.palmUp;
-              elbow.rotateY(1.12 * turnPalm);
-              wrist.rotateY(0.44 * turnPalm);
-            }
-          }
-          if (modelSurface) {
-            const curl = modelSurface.grip.getComponent(index);
-            modelSurface.grip.setComponent(index, lerp(curl, a.fingers ?? 0.06, free * Math.max(a.weight, a.grip, a.reach)));
-          }
-          if (a.reach) {
-            const ahead = cos(Math.atan2(a.x - strideX, a.z - strideZ) - yaw);
-            reachHand(shoulder, elbow, wrist, targetHand.set(a.x, a.y, a.z), side, a.reach * free * ease((ahead - 0.15) / 0.55));
-          }
+          gestureArm(bones, side, a, free, modelSurface?.grip);
         }
         if (taking?.arm && side === -preferred) {
           // An arm straight up before a corner, for everybody in the box to see.
@@ -1069,19 +1051,12 @@ export function buildPlayers(
           elbow.quaternion.slerp(raised.setFromAxisAngle(ELBOW, -0.25 - 0.85 * beat), taking.wave);
         }
         shrug(bones[side === 1 ? 19 : 18], shoulder, side);
-        // Solve contact after the collarbone moves. Otherwise a shrug can
-        // lift the hands clear of the scalp or pull clapping palms apart.
-        const hand = act?.arms[side === 1 ? 1 : 0];
-        if (hand?.hold && free > 0) {
-          holdPoint(hand, bones, side, targetHand);
-          const grip = hand.grip * free;
-          if (hand.hold === "crest" || hand.hold === "ear") {
-            const crest = hand.hold === "crest";
-            reachHand(shoulder, elbow, wrist, targetHand, side, grip, false, crest);
-            if (crest) for (const bone of [elbow, wrist]) bone.rotateY(-0.8 * side * grip);
-          } else {
-            const high = hand.hold === "crown" || hand.hold === "brow" || hand.hold === "highClap";
-            palmReach(shoulder, elbow, wrist, targetHand, side, grip, Number(high));
+        if (act && free > 0) {
+          const a = act.arms[side === 1 ? 1 : 0];
+          gestureContact(bones, side, a, free);
+          if (a.reach) {
+            const ahead = cos(Math.atan2(a.x - strideX, a.z - strideZ) - yaw);
+            palmReach(shoulder, elbow, wrist, targetHand.set(a.x, a.y, a.z), side, a.reach * free * ease((ahead - 0.15) / 0.55));
           }
         }
         if (taking?.hands) {
@@ -1202,7 +1177,7 @@ export function buildPlayers(
 }
 
 const ELBOW = new T.Vector3(1, 0, 0);
-const gestureAngle = new T.Euler();
+
 const OFFICIAL: Outfit = {
   shirt: "#171b24",
   trim: "#d8e552",

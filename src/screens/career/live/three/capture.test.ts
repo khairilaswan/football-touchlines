@@ -9,6 +9,7 @@ import { skeleton } from "./athlete";
 import { parseAthlete, type AthleteMeta } from "./athleteModel";
 import { JOINTS, parseMotion, Pose, SOLE, TOE } from "./capture";
 import { buildPlayers } from "./players";
+import { celebrationFor } from "./celebrations";
 import { crossing, keeperTouch, precedingDive } from "./keeper";
 import { interception } from "./motion";
 
@@ -131,6 +132,40 @@ function follow(players: ReturnType<typeof buildPlayers>, at: ReturnType<typeof 
     each(t, (id) => new T.Vector3().setFromMatrixPosition(mesh.skeleton.bones[id].matrixWorld), (id) => mesh.skeleton.bones[id].quaternion);
   }
 }
+
+test("a solo scorer releases the badge smoothly and drops both arms when nobody joins", () => {
+  const slot = 4;
+  const at = play(slot, () => [52.5, 64], () => [106, 34, 0], [], 9);
+  const officials = createOfficialsState(105, 68);
+  const context = { lead: 1, minute: 20, away: false, derby: false, oldClub: false, assisted: false, nth: 1 };
+  onPitch(players => {
+    for (const style of ["bow", "boxing", "applause", "wings"]) {
+      const scorer = Array.from({ length: 500 }, (_, i) => i + 1)
+        .find(id => celebrationFor({ id, attributes: {} }, context) === style)!;
+      const event = { frame: 8, team: 0, minute: 20, stoppage: 0, kind: { type: "goal", scorer, assist: null, own_goal: false, penalty: false } } as const;
+      const mesh = players.models[slot];
+      let previous: T.Vector3[] = [];
+      for (let k = 0; k < 420; k++) {
+        const f = at(k / 6);
+        f.slots[slot] = scorer;
+        f.coords[slot]!.angle = Math.PI / 2;
+        players.step(f, stageMatch(f, [event], [], officials), [event], k ? 1 / 60 : -1);
+        mesh.updateMatrixWorld(true);
+        const b = mesh.skeleton.bones;
+        const palms = [8, 14].map(j => new T.Vector3(0, -0.085, 0).applyMatrix4(b[j].matrixWorld));
+        for (const [i, palm] of palms.entries()) {
+          if (k) assert.ok(palm.distanceTo(previous[i]) < 0.2, `${style} arm ${i} snapped at ${k}`);
+          if (k >= 380) {
+            assert.equal(players.celebration()?.style, style);
+            const shoulder = b[i ? 12 : 6].getWorldPosition(new T.Vector3());
+            assert.ok(shoulder.y - palm.y > 0.35, `${style} left arm ${i} hanging in the air`);
+          }
+        }
+        previous = palms;
+      }
+    }
+  });
+});
 
 test("a tracked player brings both palms to the head, then releases them without snapping", () => {
   const slot = 4;
