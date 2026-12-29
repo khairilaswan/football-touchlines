@@ -21,6 +21,27 @@ use serde_json::{json, Value};
 use crate::catalogue::{Catalogue, ProviderKind};
 use crate::config::{Advanced, AiConfig, Mode};
 
+/// Reply/thinking token reserve capped relative to `context` so tight windows
+/// (e.g. 2048 tokens with `thinking = true`) never collapse prompt room to 0.
+pub fn effective_reserve(context: u32, adv: &Advanced) -> u32 {
+    let raw = adv.max_reply_tokens.unwrap_or(if adv.thinking { 2048 } else { 512 });
+    if context > 0 {
+        let cap = (context / 3).max(256).min(context.saturating_sub(256).max(128));
+        raw.min(cap)
+    } else {
+        raw
+    }
+}
+
+/// Prompt token room left inside `context` after reserving reply/thinking tokens
+/// and a 15% safety margin. Shared by [`prompt_budget`] and pre-flight `fit::fit`.
+pub fn prompt_room(context: u32, adv: &Advanced) -> u32 {
+    let reserve = effective_reserve(context, adv);
+    let room = (context.saturating_sub(reserve) as f64 * 0.85) as u32;
+    let floor = 600u32.min(context.saturating_sub(256).max(200));
+    room.max(floor)
+}
+
 /// Computes the smart-trim prompt token budget for a single conversation turn
 /// from the effective AI configuration and the configured upper `ceiling`.
 ///
@@ -29,16 +50,15 @@ use crate::config::{Advanced, AiConfig, Mode};
 /// before `fit::squeeze` ever needs to slice the middle of the system prompt.
 pub fn prompt_budget(cfg: &AiConfig, ceiling: u32) -> u32 {
     let ceiling = ceiling.max(600);
-    if cfg.mode == Mode::Local && cfg.context > 0 {
-        let reserve = cfg.advanced.max_reply_tokens.unwrap_or(if cfg.advanced.thinking { 2048 } else { 512 });
-        let room = (cfg.context.saturating_sub(reserve) as f64 * 0.85) as u32;
-        room.min(ceiling).max(600)
+    let local_ctx = cfg.mode == Mode::Local || (cfg.mode == Mode::Api && matches!(cfg.provider.as_str(), "ollama" | "lmstudio"));
+    if local_ctx && cfg.context > 0 {
+        prompt_room(cfg.context, &cfg.advanced).min(ceiling).max(600)
     } else {
         ceiling
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Request {
     pub system: String,
     /// Earlier lines, oldest first: (from the player, text).
@@ -46,6 +66,9 @@ pub struct Request {
     pub user: String,
     /// Use the stronger model profile.
     pub big: bool,
+    /// Request JSON object decoding when supported by the provider.
+    #[serde(default)]
+    pub json_mode: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -191,6 +214,33 @@ pub struct Route {
     pub local: bool,
 }
 
+fn is_local_url(url: &str) -> bool {
+    let low = url.to_ascii_lowercase();
+    ["://localhost", "://127.", "://[::1]", "://0.0.0.0"].iter().any(|h| low.contains(h))
+}
+
+fn is_openai_reasoning(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    let tail = m.rsplit('/').next().unwrap_or(&m);
+    tail.starts_with("o1") || tail.starts_with("o3") || tail.starts_with("o4") || tail.starts_with("gpt-5")
+}
+
+fn is_gemini_thinking(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.contains("gemini-2.5") || m.contains("gemini-3") || m.contains("thinking")
+}
+
+fn is_anthropic_adaptive(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    // Claude 4.5 / 4.6 / 5.x support adaptive thinking & output_config.effort.
+    m.contains("claude-5") || m.contains("claude-sonnet-5") || m.contains("claude-haiku-5") || m.contains("claude-opus-5") || m.contains("4-5") || m.contains("4-6") || m.contains("5-5")
+}
+
+fn is_local_thinking_model(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.contains("qwen3") || m.contains("deepseek-r1") || m.contains("qwq")
+}
+
 impl Gateway {
     pub fn new() -> Gateway {
         Gateway {
@@ -235,15 +285,34 @@ impl Gateway {
                 })
             }
             Mode::Api => {
-                let p = cat.provider(&cfg.provider).ok_or_else(|| AiError::Http(format!("unknown provider {}", cfg.provider)))?;
-                let k = key(&p.id);
-                if p.needs_key && k.is_none() {
-                    return Err(AiError::NoKey(p.name.clone()));
+                if let Some(p) = cat.provider(&cfg.provider) {
+                    let k = key(&p.id);
+                    if p.needs_key && k.is_none() {
+                        return Err(AiError::NoKey(p.name.clone()));
+                    }
+                    let model = if big { &cfg.big_model } else { &cfg.quick_model };
+                    let base_url = cfg.base_url.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| p.base_url.clone());
+                    let local = is_local_url(&base_url);
+                    Ok(Route { kind: p.kind, base_url, model: model.clone(), key: k, provider: p.id.clone(), local })
+                } else if cfg.provider == "custom" {
+                    let base_url = cfg
+                        .base_url
+                        .clone()
+                        .filter(|s| !s.trim().is_empty())
+                        .ok_or_else(|| AiError::Http("custom provider requires a server address".into()))?;
+                    let model = if big { &cfg.big_model } else { &cfg.quick_model };
+                    let local = is_local_url(&base_url);
+                    Ok(Route {
+                        kind: ProviderKind::Openai,
+                        base_url,
+                        model: model.clone(),
+                        key: key("custom"),
+                        provider: "custom".into(),
+                        local,
+                    })
+                } else {
+                    Err(AiError::Http(format!("unknown provider {}", cfg.provider)))
                 }
-                let model = if big { &cfg.big_model } else { &cfg.quick_model };
-                let base_url = cfg.base_url.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| p.base_url.clone());
-                let local = base_url.contains("127.0.0.1") || base_url.contains("localhost");
-                Ok(Route { kind: p.kind, base_url, model: model.clone(), key: k, provider: p.id.clone(), local })
             }
         }
     }
@@ -274,6 +343,22 @@ impl Gateway {
         h.finish()
     }
 
+    fn cache_put(&self, key: u64, c: &Completion, enabled: bool) {
+        if !enabled {
+            return;
+        }
+        let mut cache = self.cache.lock().unwrap();
+        let existed = cache.0.insert(key, c.clone()).is_some();
+        if !existed {
+            cache.1.push_back(key);
+            if cache.1.len() > CACHE_SIZE {
+                if let Some(old) = cache.1.pop_front() {
+                    cache.0.remove(&old);
+                }
+            }
+        }
+    }
+
     /// Sends a request someone is waiting on. Errors mean "use the template
     /// text instead".
     pub async fn complete(&self, cfg: &AiConfig, cat: &Catalogue, route: Route, req: &Request) -> Result<Completion, AiError> {
@@ -281,15 +366,12 @@ impl Gateway {
     }
 
     /// Sends a conversation request while streaming accumulated text deltas to `on_text`
-    /// on OpenAI-compatible endpoints (llama.cpp, Ollama, LM Studio, OpenAI, etc., C1.14).
-    /// Falls back cleanly to non-streaming for Anthropic or cached hits.
+    /// on both OpenAI-compatible endpoints and the Anthropic Messages API.
+    /// Returns cached hits immediately without re-streaming.
     pub async fn complete_streaming<F>(&self, cfg: &AiConfig, cat: &Catalogue, route: Route, req: &Request, mut on_text: F) -> Result<Completion, AiError>
     where
         F: FnMut(&str) + Send,
     {
-        if route.kind != ProviderKind::Openai {
-            return self.complete_in(cfg, cat, route, req, Lane::Talk).await;
-        }
         if self.over_budget(cfg, &route) {
             return Err(AiError::Budget);
         }
@@ -322,20 +404,28 @@ impl Gateway {
         let _turn = self.slots.take(slots, None).await;
         let started = std::time::Instant::now();
         let timeout = Duration::from_secs(if route.local { cfg.timeout_secs.max(60) } else { cfg.timeout_secs.max(5) });
-        let reserve = adv.max_reply_tokens.unwrap_or(if adv.thinking { 2048 } else { 512 });
-        let room = |limit: u32| (limit.saturating_sub(reserve) as f64 * 0.9) as u32;
+        let room = |limit: u32| prompt_room(limit, adv);
         let sized;
-        let req = if cfg.mode == Mode::Local && cfg.context > 0 && crate::fit::tokens(req) > room(cfg.context) {
+        let req = if route.local && cfg.context > 0 && crate::fit::tokens(req) > room(cfg.context) {
             sized = crate::fit::fit(req, room(cfg.context));
             &sized
         } else {
             req
         };
+        let local_ctx = if cfg.mode == Mode::Local { cfg.context } else { 0 };
         let call = async {
-            match self.openai_stream(&route, req, adv, &mut on_text).await {
+            let first = match route.kind {
+                ProviderKind::Anthropic => self.anthropic_stream(&route, req, adv, &mut on_text).await,
+                ProviderKind::Openai => self.openai_stream(&route, req, adv, local_ctx, &mut on_text).await,
+            };
+            match first {
                 Err(AiError::Http(e)) if crate::fit::is_overflow(&e) => {
                     let limit = crate::fit::overflow_limit(&e).unwrap_or_else(|| crate::fit::tokens(req) * 3 / 4);
-                    self.openai_stream(&route, &crate::fit::fit(req, room(limit)), adv, &mut on_text).await
+                    let fitted = crate::fit::fit(req, room(limit));
+                    match route.kind {
+                        ProviderKind::Anthropic => self.anthropic_stream(&route, &fitted, adv, &mut on_text).await,
+                        ProviderKind::Openai => self.openai_stream(&route, &fitted, adv, local_ctx, &mut on_text).await,
+                    }
                 }
                 r => r,
             }
@@ -363,14 +453,7 @@ impl Gateway {
                 }
                 m.last_error = None;
                 drop(m);
-                let mut cache = self.cache.lock().unwrap();
-                cache.0.insert(key, c.clone());
-                cache.1.push_back(key);
-                if cache.1.len() > CACHE_SIZE {
-                    if let Some(old) = cache.1.pop_front() {
-                        cache.0.remove(&old);
-                    }
-                }
+                self.cache_put(key, &c, adv.cache);
                 Ok(c)
             }
             Err(e) => {
@@ -437,17 +520,16 @@ impl Gateway {
         };
         let started = std::time::Instant::now();
         let timeout = Duration::from_secs(if route.local { cfg.timeout_secs.max(60) } else { cfg.timeout_secs.max(5) });
-        // Room left for the answer inside the model's context window.
-        let reserve = adv.max_reply_tokens.unwrap_or(if adv.thinking { 2048 } else { 512 });
-        let room = |limit: u32| (limit.saturating_sub(reserve) as f64 * 0.9) as u32;
-        // The built-in engine's window is known: never send more than fits.
+        let room = |limit: u32| prompt_room(limit, adv);
+        // Pre-flight fitting for local servers (built-in, Ollama, LM Studio).
         let sized;
-        let req = if cfg.mode == Mode::Local && cfg.context > 0 && crate::fit::tokens(req) > room(cfg.context) {
+        let req = if route.local && cfg.context > 0 && crate::fit::tokens(req) > room(cfg.context) {
             sized = crate::fit::fit(req, room(cfg.context));
             &sized
         } else {
             req
         };
+        let local_ctx = if cfg.mode == Mode::Local { cfg.context } else { 0 };
         let call = async {
             let send = |r: &Request| {
                 let r = r.clone();
@@ -455,7 +537,7 @@ impl Gateway {
                 async move {
                     match route.kind {
                         ProviderKind::Anthropic => self.anthropic(route, &r, adv).await,
-                        ProviderKind::Openai => self.openai(route, &r, adv, schema).await,
+                        ProviderKind::Openai => self.openai(route, &r, adv, local_ctx, schema).await,
                     }
                 }
             };
@@ -492,14 +574,7 @@ impl Gateway {
                 }
                 m.last_error = None;
                 drop(m);
-                let mut cache = self.cache.lock().unwrap();
-                cache.0.insert(key, c.clone());
-                cache.1.push_back(key);
-                if cache.1.len() > CACHE_SIZE {
-                    if let Some(old) = cache.1.pop_front() {
-                        cache.0.remove(&old);
-                    }
-                }
+                self.cache_put(key, &c, adv.cache);
                 Ok(c)
             }
             Err(e) => {
@@ -525,43 +600,98 @@ impl Gateway {
         Ok(v)
     }
 
-    fn openai_body(route: &Route, req: &Request, adv: &Advanced, stream: bool) -> Value {
+    fn openai_body(route: &Route, req: &Request, adv: &Advanced, local_ctx: u32, stream: bool) -> Value {
         let mut messages = vec![json!({"role": "system", "content": req.system})];
         for (user, text) in &req.history {
             messages.push(json!({"role": if *user { "user" } else { "assistant" }, "content": text}));
         }
         messages.push(json!({"role": "user", "content": req.user}));
         let mut body = json!({"model": route.model, "messages": messages, "stream": stream});
+        if stream {
+            body["stream_options"] = json!({"include_usage": true});
+        }
+        let openai_reasoning = route.provider == "openai" && is_openai_reasoning(&route.model);
+        let gemini_thinking = route.provider == "gemini" && is_gemini_thinking(&route.model);
         if route.provider == "openai" {
-            body["max_completion_tokens"] = json!(adv.max_reply_tokens.unwrap_or(1024));
+            let default_max = if adv.thinking {
+                4096
+            } else if openai_reasoning {
+                2048
+            } else {
+                1024
+            };
+            let mut max_out = adv.max_reply_tokens.unwrap_or(default_max);
+            if openai_reasoning {
+                // Reasoning tokens share max_completion_tokens; avoid starving the visible reply.
+                max_out = max_out.max(if adv.thinking { 2048 } else { 512 });
+            }
+            body["max_completion_tokens"] = json!(max_out);
             if adv.thinking {
                 body["reasoning_effort"] = json!(if adv.effort.is_empty() { "medium" } else { adv.effort.as_str() });
+            } else if openai_reasoning {
+                body["reasoning_effort"] = json!("low");
+            }
+        } else if gemini_thinking {
+            // Gemini 2.5 thinking models share max_tokens with internal thinking tokens.
+            let default_max = if adv.thinking { 4096 } else { 2048 };
+            let mut max_out = adv.max_reply_tokens.unwrap_or(default_max);
+            if route.model.to_ascii_lowercase().contains("pro") {
+                max_out = max_out.max(1024);
+            }
+            body["max_tokens"] = json!(max_out);
+            if adv.thinking {
+                body["reasoning_effort"] = json!(if adv.effort.is_empty() { "medium" } else { adv.effort.as_str() });
+            } else if route.model.to_ascii_lowercase().contains("flash") {
+                body["reasoning_effort"] = json!("none");
             }
         } else {
-            body["max_tokens"] = json!(adv.max_reply_tokens.unwrap_or(if adv.thinking { 2048 } else { 400 }));
+            let default_max = if adv.thinking {
+                2048
+            } else if route.local && route.provider != "local" && is_local_thinking_model(&route.model) {
+                // Ollama/LM Studio ignore llama.cpp's chat_template_kwargs; give thinking models room.
+                1024
+            } else {
+                400
+            };
+            let mut max_out = adv.max_reply_tokens.unwrap_or(default_max);
+            if local_ctx > 0 {
+                max_out = max_out.min(effective_reserve(local_ctx, adv));
+            }
+            body["max_tokens"] = json!(max_out);
         }
         if route.local {
-            // Qwen3 and similar: answer directly, no visible reasoning, unless asked.
+            // Qwen3 and similar: steady sampling with light anti-looping penalties.
             body["temperature"] = json!(0.7);
-            // Small local models loop on the same phrases; nudge them off it
-            // without pushing them off valid JSON syntax/braces.
             body["presence_penalty"] = json!(0.3);
             body["frequency_penalty"] = json!(0.25);
-            body["chat_template_kwargs"] = json!({"enable_thinking": adv.thinking});
+            // `chat_template_kwargs` is a llama.cpp / vLLM extension; Ollama & LM Studio
+            // ignore or reject it, so only send it to the bundled llama-server.
+            if route.provider == "local" {
+                let enable_thinking = adv.thinking && (local_ctx == 0 || local_ctx >= 4096);
+                body["chat_template_kwargs"] = json!({"enable_thinking": enable_thinking});
+            }
         }
-        if let Some(t) = adv.temperature {
-            body["temperature"] = json!(t.clamp(0.0, 2.0));
-        }
-        if let Some(p) = adv.top_p {
-            body["top_p"] = json!(p.clamp(0.0, 1.0));
+        // OpenAI reasoning models reject temperature and top_p.
+        if !openai_reasoning {
+            if let Some(t) = adv.temperature {
+                body["temperature"] = json!(t.clamp(0.0, 2.0));
+            }
+            if let Some(p) = adv.top_p {
+                body["top_p"] = json!(p.clamp(0.0, 1.0));
+            }
         }
         body
     }
 
-    async fn openai(&self, route: &Route, req: &Request, adv: &Advanced, schema: Option<&Value>) -> Result<Completion, AiError> {
-        let mut body = Self::openai_body(route, req, adv, false);
+    async fn openai(&self, route: &Route, req: &Request, adv: &Advanced, local_ctx: u32, schema: Option<&Value>) -> Result<Completion, AiError> {
+        let mut body = Self::openai_body(route, req, adv, local_ctx, false);
         if let Some(schema) = schema {
             body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "match_reply", "strict": true, "schema": schema}});
+        } else if req.json_mode && !adv.thinking && matches!(route.provider.as_str(), "local" | "openai" | "gemini" | "ollama" | "lmstudio") {
+            let has_json_word = route.provider != "openai" || req.system.to_ascii_lowercase().contains("json") || req.user.to_ascii_lowercase().contains("json");
+            if has_json_word {
+                body["response_format"] = json!({"type": "json_object"});
+            }
         }
         let mut headers = Vec::new();
         if let Some(k) = &route.key {
@@ -588,14 +718,16 @@ impl Gateway {
         })
     }
 
-    async fn openai_stream<F: FnMut(&str)>(&self, route: &Route, req: &Request, adv: &Advanced, on_text: &mut F) -> Result<Completion, AiError> {
+    async fn openai_stream<F: FnMut(&str)>(&self, route: &Route, req: &Request, adv: &Advanced, local_ctx: u32, on_text: &mut F) -> Result<Completion, AiError> {
         use futures_util::StreamExt;
-        let mut body = Self::openai_body(route, req, adv, true);
-        // Bundled llama-server supports GBNF json_object decoding with streaming.
-        // Skip when thinking is enabled because `<think>` tags precede the `{`,
-        // and only apply when the prompt requests JSON output.
-        if route.provider == "local" && !adv.thinking && req.system.contains("JSON") {
-            body["response_format"] = json!({"type": "json_object"});
+        let mut body = Self::openai_body(route, req, adv, local_ctx, true);
+        // Apply `json_object` decoding only when explicitly requested via `req.json_mode`
+        // (and never when thinking is enabled because `<think>` precedes `{`).
+        if req.json_mode && !adv.thinking && matches!(route.provider.as_str(), "local" | "openai" | "gemini" | "ollama" | "lmstudio") {
+            let has_json_word = route.provider != "openai" || req.system.to_ascii_lowercase().contains("json") || req.user.to_ascii_lowercase().contains("json");
+            if has_json_word {
+                body["response_format"] = json!({"type": "json_object"});
+            }
         }
         let url = format!("{}/chat/completions", route.base_url.trim_end_matches('/'));
         let mut r = self.http.post(&url).json(&body);
@@ -610,47 +742,58 @@ impl Gateway {
             return Err(AiError::Http(format!("{status}: {msg}")));
         }
         let mut text = String::new();
-        let mut buf = String::new();
+        // Buffer raw bytes until ASCII `\n` (0x0A) so multi-byte UTF-8 characters
+        // split across TCP chunks are never corrupted into replacement chars.
+        let mut raw_buf: Vec<u8> = Vec::new();
         let mut input_tokens = 0u64;
         let mut output_tokens = 0u64;
         let mut model = route.model.clone();
         let mut tps: Option<f32> = None;
+        let mut handle_line = |raw_line: &[u8]| {
+            let line = String::from_utf8_lossy(raw_line);
+            let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else { return };
+            if data.is_empty() || data == "[DONE]" {
+                return;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(data) else { return };
+            if let Some(m) = v["model"].as_str() {
+                model = m.to_string();
+            }
+            if let Some(u) = v.get("usage") {
+                if let Some(i) = u["prompt_tokens"].as_u64() {
+                    input_tokens = i;
+                }
+                if let Some(o) = u["completion_tokens"].as_u64() {
+                    output_tokens = o;
+                }
+            }
+            if let Some(p) = v["timings"]["predicted_per_second"].as_f64().filter(|&x| x.is_finite() && x > 0.0) {
+                tps = Some((p * 10.0).round() as f32 / 10.0);
+            }
+            if let Some(delta) = v["choices"][0]["delta"]["content"].as_str() {
+                if !delta.is_empty() {
+                    text.push_str(delta);
+                    on_text(&text);
+                }
+            }
+        };
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let bytes = chunk.map_err(|e| AiError::Http(format!("stream read error: {e}")))?;
-            buf.push_str(&String::from_utf8_lossy(&bytes));
-            while let Some(nl) = buf.find('\n') {
-                let line = buf[..nl].trim().to_string();
-                buf.drain(..=nl);
-                let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
-                if data.is_empty() || data == "[DONE]" {
-                    continue;
-                }
-                let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
-                if let Some(m) = v["model"].as_str() {
-                    model = m.to_string();
-                }
-                if let Some(u) = v.get("usage") {
-                    if let Some(i) = u["prompt_tokens"].as_u64() {
-                        input_tokens = i;
-                    }
-                    if let Some(o) = u["completion_tokens"].as_u64() {
-                        output_tokens = o;
-                    }
-                }
-                if let Some(p) = v["timings"]["predicted_per_second"].as_f64().filter(|&x| x.is_finite() && x > 0.0) {
-                    tps = Some((p * 10.0).round() as f32 / 10.0);
-                }
-                if let Some(delta) = v["choices"][0]["delta"]["content"].as_str() {
-                    if !delta.is_empty() {
-                        text.push_str(delta);
-                        on_text(&text);
-                    }
-                }
+            raw_buf.extend_from_slice(&bytes);
+            while let Some(nl) = raw_buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = raw_buf.drain(..=nl).collect();
+                handle_line(&line[..nl]);
             }
+        }
+        if !raw_buf.is_empty() {
+            handle_line(&raw_buf);
         }
         if text.trim().is_empty() {
             return Err(AiError::Http("empty reply".into()));
+        }
+        if input_tokens == 0 {
+            input_tokens = u64::from(crate::fit::tokens(req));
         }
         if output_tokens == 0 {
             output_tokens = (text.len() as u64 / 4).max(1);
@@ -658,38 +801,59 @@ impl Gateway {
         Ok(Completion { text, input_tokens, output_tokens, model, cached: false, millis: 0, tokens_per_sec: tps })
     }
 
-    /// The Anthropic Messages API over plain HTTP.
-    async fn anthropic(&self, route: &Route, req: &Request, adv: &Advanced) -> Result<Completion, AiError> {
-        let mut messages = Vec::new();
+    fn anthropic_body(route: &Route, req: &Request, adv: &Advanced, stream: bool) -> Value {
+        let mut messages: Vec<Value> = Vec::new();
+        let push_msg = |msgs: &mut Vec<Value>, role: &str, text: &str| {
+            if let Some(last) = msgs.last_mut() {
+                if last["role"] == role {
+                    let prev = last["content"].as_str().unwrap_or("");
+                    last["content"] = json!(format!("{prev}\n\n{text}"));
+                    return;
+                }
+            }
+            msgs.push(json!({"role": role, "content": text}));
+        };
         for (user, text) in &req.history {
-            messages.push(json!({"role": if *user { "user" } else { "assistant" }, "content": text}));
+            push_msg(&mut messages, if *user { "user" } else { "assistant" }, text);
         }
-        // The conversation must start with the player; drop a leading NPC line.
+        // The conversation must start with the player; drop leading assistant lines.
         while messages.first().is_some_and(|m| m["role"] == "assistant") {
             messages.remove(0);
         }
-        messages.push(json!({"role": "user", "content": req.user}));
-        // Short in-character replies need little reasoning. Claude models
-        // pick their own sampling, so temperature and top_p are not sent.
-        let effort = if adv.effort.is_empty() {
-            if adv.thinking {
-                "medium"
-            } else {
-                "low"
-            }
-        } else {
-            adv.effort.as_str()
-        };
+        push_msg(&mut messages, "user", &req.user);
+
+        let max_tokens = adv.max_reply_tokens.unwrap_or(if adv.thinking { 4096 } else { 2048 }).max(256);
         let mut body = json!({
             "model": route.model,
-            "max_tokens": adv.max_reply_tokens.unwrap_or(2048).max(256),
+            "max_tokens": max_tokens,
             "system": req.system,
             "messages": messages,
-            "output_config": {"effort": effort},
         });
-        if adv.thinking {
-            body["thinking"] = json!({"type": "adaptive"});
+        if stream {
+            body["stream"] = json!(true);
         }
+        let adaptive = is_anthropic_adaptive(&route.model);
+        if adv.thinking {
+            if adaptive {
+                body["thinking"] = json!({"type": "adaptive"});
+                let effort = if adv.effort.is_empty() { "medium" } else { adv.effort.as_str() };
+                body["output_config"] = json!({"effort": effort});
+            } else {
+                let budget = (max_tokens / 2).clamp(1024, 4096).min(max_tokens.saturating_sub(256).max(1024));
+                if max_tokens <= budget {
+                    body["max_tokens"] = json!(budget + 512);
+                }
+                body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+            }
+        } else if !adv.effort.is_empty() && adaptive {
+            body["output_config"] = json!({"effort": adv.effort.as_str()});
+        }
+        body
+    }
+
+    /// The Anthropic Messages API over plain HTTP.
+    async fn anthropic(&self, route: &Route, req: &Request, adv: &Advanced) -> Result<Completion, AiError> {
+        let body = Self::anthropic_body(route, req, adv, false);
         let key = route.key.clone().ok_or_else(|| AiError::NoKey("Anthropic".into()))?;
         let headers = [("x-api-key", key), ("anthropic-version", "2023-06-01".to_string())];
         let url = format!("{}/messages", route.base_url.trim_end_matches('/'));
@@ -713,6 +877,97 @@ impl Gateway {
             millis: 0,
             tokens_per_sec: None,
         })
+    }
+
+    /// Streaming Anthropic Messages API over SSE with UTF-8 byte buffering.
+    async fn anthropic_stream<F: FnMut(&str)>(&self, route: &Route, req: &Request, adv: &Advanced, on_text: &mut F) -> Result<Completion, AiError> {
+        use futures_util::StreamExt;
+        let body = Self::anthropic_body(route, req, adv, true);
+        let key = route.key.clone().ok_or_else(|| AiError::NoKey("Anthropic".into()))?;
+        let url = format!("{}/messages", route.base_url.trim_end_matches('/'));
+        let resp = self
+            .http
+            .post(&url)
+            .header("x-api-key", key)
+            .header("anthropic-version", "2023-06-01")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| if e.is_timeout() { AiError::Timeout } else { AiError::Http(format!("could not reach {url}: {e}")) })?;
+        let status = resp.status();
+        if !status.is_success() {
+            let v: Value = resp.json().await.unwrap_or_default();
+            let msg = v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("request failed");
+            return Err(AiError::Http(format!("{status}: {msg}")));
+        }
+        let mut text = String::new();
+        let mut raw_buf: Vec<u8> = Vec::new();
+        let mut input_tokens = 0u64;
+        let mut output_tokens = 0u64;
+        let mut model = route.model.clone();
+        let mut refused = false;
+        let mut handle_line = |raw_line: &[u8]| {
+            let line = String::from_utf8_lossy(raw_line);
+            let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else { return };
+            if data.is_empty() {
+                return;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(data) else { return };
+            match v["type"].as_str() {
+                Some("message_start") => {
+                    if let Some(m) = v["message"]["model"].as_str() {
+                        model = m.to_string();
+                    }
+                    if let Some(i) = v["message"]["usage"]["input_tokens"].as_u64() {
+                        input_tokens = i;
+                    }
+                }
+                Some("content_block_delta") => {
+                    if v["delta"]["type"] == "text_delta" {
+                        if let Some(delta) = v["delta"]["text"].as_str() {
+                            if !delta.is_empty() {
+                                text.push_str(delta);
+                                on_text(&text);
+                            }
+                        }
+                    }
+                }
+                Some("message_delta") => {
+                    if v["delta"]["stop_reason"] == "refusal" {
+                        refused = true;
+                    }
+                    if let Some(o) = v["usage"]["output_tokens"].as_u64() {
+                        output_tokens = o;
+                    }
+                }
+                _ => {}
+            }
+        };
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| AiError::Http(format!("stream read error: {e}")))?;
+            raw_buf.extend_from_slice(&bytes);
+            while let Some(nl) = raw_buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = raw_buf.drain(..=nl).collect();
+                handle_line(&line[..nl]);
+            }
+        }
+        if !raw_buf.is_empty() {
+            handle_line(&raw_buf);
+        }
+        if refused {
+            return Err(AiError::Refused);
+        }
+        if text.trim().is_empty() {
+            return Err(AiError::Http("empty reply".into()));
+        }
+        if input_tokens == 0 {
+            input_tokens = u64::from(crate::fit::tokens(req));
+        }
+        if output_tokens == 0 {
+            output_tokens = (text.len() as u64 / 4).max(1);
+        }
+        Ok(Completion { text, input_tokens, output_tokens, model, cached: false, millis: 0, tokens_per_sec: None })
     }
 }
 
@@ -879,8 +1134,19 @@ mod stream_tests {
         cfg.context = 20480;
         assert_eq!(prompt_budget(&cfg, 6000), 6000);
 
-        cfg.mode = Mode::Api;
+        // Tight 2K window with thinking enabled must never collapse prompt_room to 0.
         cfg.context = 2048;
+        cfg.advanced.thinking = true;
+        assert!(crate::gateway::prompt_room(2048, &cfg.advanced) >= 1000);
+        assert_eq!(prompt_budget(&cfg, 6000), crate::gateway::prompt_room(2048, &cfg.advanced));
+
+        // Cloud API providers ignore local context; Ollama/LM Studio honor it.
+        cfg.mode = Mode::Api;
+        cfg.provider = "anthropic".into();
+        cfg.context = 2048;
+        cfg.advanced.thinking = false;
         assert_eq!(prompt_budget(&cfg, 6000), 6000);
+        cfg.provider = "ollama".into();
+        assert_eq!(prompt_budget(&cfg, 6000), 1305);
     }
 }

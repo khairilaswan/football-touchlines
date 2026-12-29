@@ -1843,6 +1843,7 @@ export interface AiAdvanced {
   system_prompt: string;
   history_turns: number | null;
   cache: boolean;
+  kv_quant?: boolean;
 }
 
 export interface LocalModel {
@@ -1916,6 +1917,7 @@ export interface AiSettings {
   keys: [string, string][];
   meter: Meter;
   season_cost: number | null;
+  resolved_profile?: AiProfile;
 }
 
 export interface AiProgress {

@@ -12,6 +12,7 @@ export default function AiAdvanced({ s, cfg, onChange }: { s: AiSettings; cfg: A
   const set = (patch: Partial<Adv>) => onChange({ ...cfg, advanced: { ...a, ...patch } });
   const provider = s.catalogue.providers.find((p) => p.id === cfg.provider);
   const claude = cfg.mode === "api" && provider?.kind === "anthropic";
+  const localServer = cfg.mode === "api" && (cfg.provider === "ollama" || cfg.provider === "lmstudio");
 
   return (
     <div className="ai-adv">
@@ -142,25 +143,41 @@ export default function AiAdvanced({ s, cfg, onChange }: { s: AiSettings; cfg: A
             <span>Timeout (seconds)</span>
             <input inputMode="numeric" value={cfg.timeout_secs} onChange={(e) => onChange({ ...cfg, timeout_secs: num(e.target.value) ?? 30 })} />
           </label>
+          {(cfg.mode === "local" || localServer) && (
+            <label
+              className="field"
+              data-tip={
+                localServer
+                  ? "Match your local server's context window so prompts fit cleanly without being silently cut off."
+                  : "How much text the built-in model can hold for each reply. More needs more memory; above 10,240 fewer replies are worked on at once."
+              }
+            >
+              <span>Context size (tokens)</span>
+              <select value={cfg.context} onChange={(e) => onChange({ ...cfg, context: Number(e.target.value) })}>
+                {[4096, 8192, 16384, 20480, 32768].map((n) => (
+                  <option key={n} value={n}>
+                    {n.toLocaleString()}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {cfg.mode === "local" && (
-            <>
-              <label className="field" data-tip="How much text the built-in model can hold for each reply. More needs more memory; above 10,240 fewer replies are worked on at once.">
-                <span>Context size (tokens)</span>
-                <select value={cfg.context} onChange={(e) => onChange({ ...cfg, context: Number(e.target.value) })}>
-                  {[4096, 8192, 16384, 20480, 32768].map((n) => (
-                    <option key={n} value={n}>
-                      {n.toLocaleString()}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field" data-tip="Layers run on the graphics card; 99 means all of them. Lower it if the card runs out of memory.">
-                <span>GPU layers</span>
-                <input inputMode="numeric" value={cfg.gpu_layers} onChange={(e) => onChange({ ...cfg, gpu_layers: num(e.target.value) ?? 99 })} />
-              </label>
-            </>
+            <label className="field" data-tip="Layers run on the graphics card; 99 means all of them. Lower it if the card runs out of memory.">
+              <span>GPU layers</span>
+              <input inputMode="numeric" value={cfg.gpu_layers} onChange={(e) => onChange({ ...cfg, gpu_layers: num(e.target.value) ?? 99 })} />
+            </label>
           )}
         </div>
+        {cfg.mode === "api" && cfg.provider === "ollama" && (
+          <p className="small muted">Ollama defaults to a 4,096-token context unless you raise num_ctx in Ollama; set this to match your server.</p>
+        )}
+        {cfg.mode === "local" && (
+          <label className="check">
+            <input type="checkbox" checked={a.kv_quant ?? true} onChange={(e) => set({ kv_quant: e.target.checked })} />
+            Quantise KV cache (Q8 + flash attention — halves context VRAM with minimal quality impact)
+          </label>
+        )}
         <label className="check">
           <input type="checkbox" checked={a.cache} onChange={(e) => set({ cache: e.target.checked })} />
           Reuse answers to identical questions (saves tokens)

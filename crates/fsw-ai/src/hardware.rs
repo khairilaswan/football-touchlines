@@ -69,6 +69,35 @@ fn nvidia() -> Option<(String, f64)> {
         .map(|(n, v)| (n, (v * 10.0).round() / 10.0))
 }
 
+/// Parses a `reg query` line for `HardwareInformation.qwMemorySize`, handling
+/// both `REG_QWORD` / `REG_DWORD` (big-endian `0x...` integer) and `REG_BINARY`
+/// (raw little-endian hex bytes written by many Windows display drivers).
+fn parse_reg_memory_bytes(line: &str) -> Option<u64> {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    let idx = parts.iter().position(|p| p.starts_with("REG_"))?;
+    let kind = parts[idx];
+    let val = parts.get(idx + 1)?;
+    match kind {
+        "REG_QWORD" | "REG_DWORD" => {
+            let hex = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")).unwrap_or(val);
+            u64::from_str_radix(hex, 16).ok()
+        }
+        "REG_BINARY" => {
+            let hex = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")).unwrap_or(val);
+            if hex.len() < 8 || hex.len() % 2 != 0 {
+                return None;
+            }
+            let mut bytes = [0u8; 8];
+            let count = (hex.len() / 2).min(8);
+            for i in 0..count {
+                bytes[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+            }
+            Some(u64::from_le_bytes(bytes))
+        }
+        _ => None,
+    }
+}
+
 /// Windows keeps each display adapter's memory size (64-bit) in the registry.
 fn windows_gpu() -> Option<(String, f64)> {
     if !cfg!(windows) {
@@ -76,6 +105,10 @@ fn windows_gpu() -> Option<(String, f64)> {
     }
     let key = r"HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
     let out = run("reg", &["query", key, "/s"])?;
+    parse_windows_gpu_reg(&out)
+}
+
+fn parse_windows_gpu_reg(out: &str) -> Option<(String, f64)> {
     let mut best: Option<(String, f64)> = None;
     let mut name = String::new();
     for line in out.lines() {
@@ -85,10 +118,9 @@ fn windows_gpu() -> Option<(String, f64)> {
         } else if l.starts_with("DriverDesc") {
             name = l.split("REG_SZ").nth(1).unwrap_or("").trim().to_string();
         } else if l.starts_with("HardwareInformation.qwMemorySize") {
-            let hex = l.split_whitespace().last().unwrap_or("0").trim_start_matches("0x");
-            if let Ok(bytes) = u64::from_str_radix(hex, 16) {
+            if let Some(bytes) = parse_reg_memory_bytes(l) {
                 let gb = bytes as f64 / 1024f64.powi(3);
-                if best.as_ref().is_none_or(|b| gb > b.1) {
+                if gb > 0.0 && best.as_ref().is_none_or(|b| gb > b.1) {
                     best = Some((if name.is_empty() { "Graphics card".into() } else { name.clone() }, (gb * 10.0).round() / 10.0));
                 }
             }
@@ -147,6 +179,21 @@ mod tests {
         assert_eq!(pick(4.0, None), None);
         let _ = detect();
     }
+
+    #[test]
+    fn parses_windows_registry_qword_and_binary_vram() {
+        // 16 GiB = 0x4_0000_0000 (little-endian bytes: 00 00 00 00 04 00 00 00)
+        let qword = "HKEY_LOCAL_MACHINE\\...\\0000\n    DriverDesc    REG_SZ    AMD Radeon RX 7800 XT\n    HardwareInformation.qwMemorySize    REG_QWORD    0x400000000\n";
+        assert_eq!(parse_windows_gpu_reg(qword), Some(("AMD Radeon RX 7800 XT".into(), 16.0)));
+
+        // 12 GiB = 0x3_0000_0000 (little-endian bytes: 00 00 00 00 03 00 00 00)
+        let binary = "HKEY_LOCAL_MACHINE\\...\\0001\n    DriverDesc    REG_SZ    Intel Arc B580\n    HardwareInformation.qwMemorySize    REG_BINARY    0000000003000000\n";
+        assert_eq!(parse_windows_gpu_reg(binary), Some(("Intel Arc B580".into(), 12.0)));
+
+        // 8 GiB REG_BINARY beats 4 GiB REG_DWORD
+        let multi = "HKEY_LOCAL_MACHINE\\...\\0000\n    DriverDesc    REG_SZ    iGPU\n    HardwareInformation.qwMemorySize    REG_DWORD    0x40000000\nHKEY_LOCAL_MACHINE\\...\\0001\n    DriverDesc    REG_SZ    AMD Radeon RX 7600\n    HardwareInformation.qwMemorySize    REG_BINARY    0000000002000000\n";
+        assert_eq!(parse_windows_gpu_reg(multi), Some(("AMD Radeon RX 7600".into(), 8.0)));
+    }
 }
 
 /// Available system RAM and free device memory in MiB. Missing driver
@@ -156,22 +203,40 @@ pub fn available(hw: &Hardware) -> (Option<u64>, Option<u64>) {
         s.refresh_memory();
         s.available_memory() / (1024 * 1024)
     });
-    let vram = hw.gpu.as_ref().and_then(|gpu| {
-        if gpu.to_lowercase().contains("nvidia") {
-            let out = run("nvidia-smi", &["--query-gpu=name,memory.free", "--format=csv,noheader,nounits"])?;
-            return out.lines().find_map(|line| {
-                let (id, value) = line.rsplit_once(',')?;
-                if id.trim() == gpu { value.trim().parse().ok() } else { None }
-            });
-        }
-        if hw.os == "linux" {
-            let read = |i: usize, key: &str| {
-                std::fs::read_to_string(format!("/sys/class/drm/card{i}/device/mem_info_vram_{key}")).ok()?.trim().parse::<u64>().ok()
-            };
-            return (0..16).filter_map(|i| Some((read(i, "total")?, read(i, "used")?))).max()
-                .map(|(total, used)| total.saturating_sub(used) / (1024 * 1024));
-        }
-        None
-    });
+    let vram = if hw.unified {
+        // Apple silicon shares system memory with the GPU (up to ~70% of total RAM).
+        ram.map(|avail| {
+            let cap = hw.vram_gb.map(|g| (g * 1024.0) as u64).unwrap_or(avail);
+            avail.min(cap)
+        })
+    } else {
+        hw.gpu.as_ref().and_then(|gpu| {
+            let low = gpu.to_ascii_lowercase();
+            if low.contains("nvidia") || low.contains("geforce") || low.contains("rtx") || low.contains("quadro") || low.contains("tesla") {
+                if let Some(out) = run("nvidia-smi", &["--query-gpu=name,memory.free", "--format=csv,noheader,nounits"]) {
+                    let parsed: Vec<(&str, u64)> = out
+                        .lines()
+                        .filter_map(|line| {
+                            let (id, value) = line.rsplit_once(',')?;
+                            Some((id.trim(), value.trim().parse().ok()?))
+                        })
+                        .collect();
+                    if let Some((_, mib)) = parsed.iter().find(|(id, _)| *id == gpu).or_else(|| parsed.first()) {
+                        return Some(*mib);
+                    }
+                }
+            }
+            if hw.os == "linux" {
+                let read = |i: usize, key: &str| {
+                    std::fs::read_to_string(format!("/sys/class/drm/card{i}/device/mem_info_vram_{key}")).ok()?.trim().parse::<u64>().ok()
+                };
+                return (0..16)
+                    .filter_map(|i| Some((read(i, "total")?, read(i, "used")?)))
+                    .max()
+                    .map(|(total, used)| total.saturating_sub(used) / (1024 * 1024));
+            }
+            None
+        })
+    };
     (ram, vram)
 }

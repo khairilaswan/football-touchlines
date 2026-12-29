@@ -352,15 +352,41 @@ pub fn talk_prompt(
     history: &[(bool, String)],
     extra: &Extra,
 ) -> (Prompt, Vec<(Id, String)>) {
+    talk_prompt_with_options(world, career, session, phase, player, hint, text, history, extra, None, None)
+}
+
+/// Like [`talk_prompt`], respecting `budget` and `history_turns` so tight
+/// 2K–4K live-match local contexts trim secondary roster/opponent lines and
+/// history cleanly instead of severing the JSON verdict schema.
+#[allow(clippy::too_many_arguments)]
+pub fn talk_prompt_with_options(
+    world: &World,
+    career: &Career,
+    session: &LiveSession,
+    phase: Phase,
+    player: Option<Id>,
+    hint: Option<Shout>,
+    text: &str,
+    history: &[(bool, String)],
+    extra: &Extra,
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+) -> (Prompt, Vec<(Id, String)>) {
     let roster = roster(world, career, session, phase, player);
     let opps = opp_roster(world, career, session);
+    let compact = budget.is_some_and(|b| b < 2200);
     let mut system = tt::talk_scene(world, career, session, phase, player, hint.unwrap_or(Shout::Encourage), extra);
     if player.is_none() {
-        system.push_str(&format!("\nThe squad, for judging who it reaches:\n{}", roster_lines(world, career, session, phase, &roster)));
+        let mut r_lines: Vec<String> = roster_lines(world, career, session, phase, &roster).lines().map(String::from).collect();
+        if compact && r_lines.len() > 11 {
+            r_lines.truncate(11);
+        }
+        system.push_str(&format!("\nThe squad, for judging who it reaches:\n{}", r_lines.join("\n")));
     }
     if phase != Phase::FullTime && !opps.is_empty() {
         let opp_txt: Vec<String> = opps
             .iter()
+            .take(if compact { 6 } else { opps.len() })
             .map(|(_, n, num, y)| if *y > 0 { format!("#{num} {n} [YELLOW CARD]") } else { format!("#{num} {n}") })
             .collect();
         system.push_str(&format!("\nOpposition currently on the pitch: {}", opp_txt.join(", ")));
@@ -407,7 +433,7 @@ pub fn talk_prompt(
          Talk like real footballers: natural, specific to this match and these names, emotional, never generic. Any action must be a brief beat in [square brackets] only — never use *asterisks* or third-person narration. Never repeat an earlier line. Never mention being an AI.\n\
          Answer with JSON only: {{{lines}, \"tone\": \"encourage|praise|demand_more|fire_up|calm_down|focus|rage\" (how the manager came across), \"changes\": {{{changes}}}}}. Use 0 or leave keys out when nothing changed."
     ));
-    (tt::finish_prompt(system, text, history), roster)
+    (tt::finish_prompt_with_options(system, text, history, budget, history_turns), roster)
 }
 
 /// Reads an AI-led talk without opponent roster (kept for tests & full-time).

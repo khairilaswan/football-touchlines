@@ -103,6 +103,14 @@ pub struct Advanced {
     pub history_turns: Option<u32>,
     /// Reuse answers to identical prompts.
     pub cache: bool,
+    /// Use Flash Attention and Q8_0 KV-cache quantization on the built-in local
+    /// engine (cuts KV VRAM roughly in half; disable if a driver dislikes it).
+    #[serde(default = "default_true")]
+    pub kv_quant: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Advanced {
@@ -116,6 +124,7 @@ impl Default for Advanced {
             system_prompt: String::new(),
             history_turns: None,
             cache: true,
+            kv_quant: true,
         }
     }
 }

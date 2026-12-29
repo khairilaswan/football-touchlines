@@ -40,12 +40,20 @@ pub struct Prompt {
     pub big: bool,
 }
 
-/// A conservative token estimate for English text: the larger of about 3.6
-/// characters a token and 1.33 tokens a word.
+/// A conservative token estimate aligned with `fsw_ai::fit::estimate`:
+/// accounts for structured JSON punctuation and non-ASCII characters.
 pub fn estimate(text: &str) -> u32 {
-    let chars = text.chars().count() as f64;
+    let mut chars = 0u32;
+    let mut dense = 0u32;
+    for c in text.chars() {
+        chars += 1;
+        if !c.is_ascii() || matches!(c, '{' | '}' | '[' | ']' | '"' | ':' | ',') {
+            dense += 1;
+        }
+    }
     let words = text.split_whitespace().count() as f64;
-    (chars / 3.6).max(words * 1.33).ceil() as u32
+    let eff_chars = f64::from(chars) + 0.5 * f64::from(dense);
+    (eff_chars / 3.5).max(words * 1.33).ceil() as u32
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -261,9 +269,10 @@ pub fn persona(world: &World, career: &Career, who: Who) -> String {
     persona_for_conv(world, career, who, &[])
 }
 
-/// Like [`persona`], suppressing quoted verbal catchphrases once the speaker
-/// has already used them in earlier lines of the same conversation.
-pub fn persona_for_conv(world: &World, career: &Career, who: Who, earlier_lines: &[&str]) -> String {
+/// Immutable identity block for `who` (name, role, traits, speech style, fixed
+/// voice card, character stance, language). Placed in the static prompt prefix
+/// so local LLM KV-cache prefix reuse survives across turns.
+fn persona_static(world: &World, career: &Career, who: Who) -> String {
     let Some((n, age, nation)) = person_line(world, who) else { return "You are a member of the football club.".into() };
     let mut s = format!("You are {n} ({age}, from {nation}), {}.", with_article(&role_text(world, career, who)));
     let traits = trait_words(world, who);
@@ -281,35 +290,11 @@ pub fn persona_for_conv(world: &World, career: &Career, who: Who, earlier_lines:
     };
     s.push_str(&format!(" You speak {style}."));
     s.push(' ');
-    s.push_str(&super::voice::line_for_conv(&super::voice::of(world, career, who), earlier_lines));
+    s.push_str(&super::voice::line(&super::voice::of(world, career, who)));
     let stance = trait_behavior_cues(world, who);
     if !stance.is_empty() {
         s.push_str(&stance);
     }
-    if let Who::Player(i) = who {
-        if club_of(world, career, who) == Some(career.club_id) {
-            s.push_str(&format!(" Right now you are {}.", super::events::mood_word(career.talk.mood(i))));
-            if let Some(b) = crate::career::dynamics::briefing(world, career, i) {
-                s.push_str(&format!(" In the squad you are {b}."));
-            }
-            if let Some(c) = crate::career::extra::tactics_plus::complaints::persona_line(world, career, i) {
-                s.push(' ');
-                s.push_str(&c);
-            }
-        }
-        // His own ups and downs: he knows them, and says them only to
-        // someone he trusts (the rest he keeps to himself).
-        let trust = relations::get(world, career, who, Who::User).trust;
-        if let Some(st) = crate::career::pds::view::own_line(world, career, i) {
-            if trust >= crate::pds::tuning::reveal::CHAT_PRIVATE_TRUST() as i8 {
-                s.push_str(&format!(" Lately: {}; you may mention it if it comes up.", st.chars().take(180).collect::<String>()));
-            } else if let Some(k) = crate::career::pds::view::known_line(world, career, i) {
-                s.push_str(&format!(" Lately (and they know it): {k}."));
-            }
-        }
-    }
-    let rel = relations::get(world, career, who, Who::User);
-    s.push_str(&format!(" You are talking to {}; {}.", super::user_title(world, career), feeling(rel)));
     let lang = super::shared_language_clarity(world, career, who);
     match lang.status {
         "limited" => {
@@ -332,6 +317,50 @@ pub fn persona_for_conv(world: &World, career: &Career, who: Who, earlier_lines:
             }
         }
         _ => {}
+    }
+    s
+}
+
+/// Turn-dynamic persona lines (live mood, trust, complaints, and catchphrase
+/// suppression once used) kept below the static prefix for KV-cache reuse.
+fn persona_dynamic(world: &World, career: &Career, who: Who, earlier_lines: &[&str]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let v = super::voice::of(world, career, who);
+    if super::voice::habit_already_used(v.habit, earlier_lines) {
+        parts.push("Voice note: do NOT reuse your verbal catchphrase again in this conversation.".into());
+    }
+    if let Who::Player(i) = who {
+        if club_of(world, career, who) == Some(career.club_id) {
+            parts.push(format!("Right now you are {}.", super::events::mood_word(career.talk.mood(i))));
+            if let Some(b) = crate::career::dynamics::briefing(world, career, i) {
+                parts.push(format!("In the squad you are {b}."));
+            }
+            if let Some(c) = crate::career::extra::tactics_plus::complaints::persona_line(world, career, i) {
+                parts.push(c);
+            }
+        }
+        let trust = relations::get(world, career, who, Who::User).trust;
+        if let Some(st) = crate::career::pds::view::own_line(world, career, i) {
+            if trust >= crate::pds::tuning::reveal::CHAT_PRIVATE_TRUST() as i8 {
+                parts.push(format!("Lately: {}; you may mention it if it comes up.", st.chars().take(180).collect::<String>()));
+            } else if let Some(k) = crate::career::pds::view::known_line(world, career, i) {
+                parts.push(format!("Lately (and they know it): {k}."));
+            }
+        }
+    }
+    let rel = relations::get(world, career, who, Who::User);
+    parts.push(format!("You are talking to {}; {}.", super::user_title(world, career), feeling(rel)));
+    parts.join(" ")
+}
+
+/// Like [`persona`], suppressing quoted verbal catchphrases once the speaker
+/// has already used them in earlier lines of the same conversation.
+pub fn persona_for_conv(world: &World, career: &Career, who: Who, earlier_lines: &[&str]) -> String {
+    let mut s = persona_static(world, career, who);
+    let dyn_part = persona_dynamic(world, career, who, earlier_lines);
+    if !dyn_part.is_empty() {
+        s.push(' ');
+        s.push_str(&dyn_part);
     }
     s
 }
@@ -874,10 +903,9 @@ fn base_rules(first_name: &str) -> String {
     )
 }
 
-fn rules(first_name: &str, intents: &str) -> String {
+fn format_rules_classic(intents: &str) -> String {
     format!(
-        "{}Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm|warm|annoyed|angry|evasive|excited\", \"pace\": \"slow|normal|fast\", \"intent\": null}} (use \"annoyed\" for blunt or sarcastic pushback; use \"evasive\" ONLY when dodging a question). {intents}",
-        base_rules(first_name)
+        "Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm|warm|annoyed|angry|evasive|excited\", \"pace\": \"slow|normal|fast\", \"intent\": null}} (use \"annoyed\" for blunt or sarcastic pushback; use \"evasive\" ONLY when dodging a question). {intents}"
     )
 }
 
@@ -907,12 +935,6 @@ fn personal_arc_line(career: &Career, who: Who) -> Option<String> {
             cut(&arc.note, 110)
         ),
     })
-}
-
-/// How a player at the club stands: his happiness factors, his promises,
-/// and how he sees the user. The model needs these to judge a talk.
-pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
-    situation_focused(world, career, who, super::role_brief::BriefFocus::full(), true)
 }
 
 pub(crate) fn situation_focused(world: &World, career: &Career, who: Who, focus: super::role_brief::BriefFocus, has_request: bool) -> String {
@@ -1261,6 +1283,22 @@ pub fn build_with_budget(
     led: bool,
     budget: Option<u32>,
 ) -> (Prompt, Vec<u32>) {
+    build_with_options(world, career, conv, user_text, extra, led, budget, None)
+}
+
+/// [`build_with_budget`] with an optional `history_turns` cap (honored even when
+/// `fresh::on()` folds chat history into a labelled transcript inside `system`).
+#[allow(clippy::too_many_arguments)]
+pub fn build_with_options(
+    world: &World,
+    career: &Career,
+    conv: &Conversation,
+    user_text: &str,
+    extra: &str,
+    led: bool,
+    budget: Option<u32>,
+    history_turns: Option<u32>,
+) -> (Prompt, Vec<u32>) {
     let limit = budget.unwrap_or_else(MAX_TOKENS).max(600);
     let compact_budget = limit < 2200;
     let who = conv.with;
@@ -1352,41 +1390,54 @@ pub fn build_with_budget(
         })
         .map(|t| t.text.as_str())
         .collect();
-    let mut persona = persona_for_conv(world, career, who, &earlier_npc_lines);
-    persona.push('\n');
-    persona.push_str(&brief.affiliation);
-    persona.push('\n');
-    persona.push_str(&brief.boundary_rule);
+
+    // Static prefix (invariant across turns of the same conversation for llama.cpp KV-cache reuse):
+    // 1. Static speaking & grounding rules
+    // 2. Immutable persona card + affiliation + boundary rules
+    let static_rules = base_rules(&first);
+    let mut static_persona = persona_static(world, career, who);
+    static_persona.push('\n');
+    static_persona.push_str(&brief.affiliation);
+    static_persona.push('\n');
+    static_persona.push_str(&brief.boundary_rule);
+
+    // Dynamic per-turn state (live mood/trust/catchphrase reminder, scene with clock, focused situation):
+    let mut dynamic_state = persona_dynamic(world, career, who, &earlier_npc_lines);
+    if !dynamic_state.is_empty() {
+        dynamic_state.push('\n');
+    }
+    dynamic_state.push_str(&scene);
     if led {
         let sit = situation_focused(world, career, who, brief_focus, has_request);
         if !sit.is_empty() {
-            persona.push('\n');
-            persona.push_str(&sit);
+            dynamic_state.push('\n');
+            dynamic_state.push_str(&sit);
         }
     } else if let Some(arc_line) = personal_arc_line(career, who) {
-        persona.push('\n');
-        persona.push_str(&arc_line);
+        dynamic_state.push('\n');
+        dynamic_state.push_str(&arc_line);
     }
+
     let mut summary = summary(career, who);
     let mut memories = memories(career, conv, &people);
     let mut said = said_before(conv, &conv.with_name);
     let has_film = extra.contains("[Match Moment Facts") || extra.contains("COACH'S TAPE") || extra.contains("MATCH FILM") || extra.contains("coaching_imprint");
-    let rules = if led {
-        format!(
-            "{}{}",
-            base_rules(&first),
-            super::verdict::instructions_for_context(world, career, conv, &shareable, user_text, has_film)
-        )
+    let format_rules = if led {
+        super::verdict::instructions_for_context(world, career, conv, &shareable, user_text, has_film)
     } else {
-        rules(&first, &intents_text(conv, &shareable))
+        format_rules_classic(&intents_text(conv, &shareable))
     };
     let user = cut(user_text, MAX_USER_CHARS());
-    let keep = if compact_budget {
+    let base_keep = if compact_budget {
         HISTORY_TURNS().min(4)
     } else if led {
         HISTORY_TURNS()
     } else {
         4
+    };
+    let keep = match history_turns {
+        Some(n) => base_keep.min(n as usize),
+        None => base_keep,
     };
     let joined_at = conv
         .room
@@ -1410,25 +1461,28 @@ pub fn build_with_budget(
     let fresh_on = super::fresh::on();
     let me = career.profile.name().unwrap_or_else(|| "Manager".to_string());
 
-    // Order static blocks first (persona, scene, memories, facts, summary, rules)
-    // and dynamic per-turn blocks last (said_before, extra, transcript) so local
-    // LLM KV-cache prefix reuse survives across turns.
+    // Place truly static blocks first (base_rules, static_persona, summary,
+    // memories) and per-turn dynamic blocks last (dynamic_state, facts,
+    // turn-specific format_rules, said_before, extra, transcript) so local LLM
+    // KV-cache prefix reuse survives across turns.
     let assemble = |facts: &[String], summary: &str, memories: &str, said_before: &str, hist: &[(bool, String)], spks: &[Option<String>]| {
-        let mut s = format!("{persona}\n{scene}\n");
+        let mut s = format!("{static_rules}\n{static_persona}\n");
+        if !summary.is_empty() {
+            s.push_str(summary);
+            s.push('\n');
+        }
         if !memories.is_empty() {
             s.push_str(memories);
             s.push('\n');
         }
+        s.push_str(&dynamic_state);
+        s.push('\n');
         if !facts.is_empty() {
             s.push_str("What you know:\n");
             s.push_str(&facts.join("\n"));
             s.push('\n');
         }
-        if !summary.is_empty() {
-            s.push_str(summary);
-            s.push('\n');
-        }
-        s.push_str(&rules);
+        s.push_str(&format_rules);
         if !said_before.is_empty() {
             s.push('\n');
             s.push_str(said_before);
@@ -1446,13 +1500,13 @@ pub fn build_with_budget(
                 .zip(spks.iter().skip(skip))
                 .map(|((u, t), sp)| (if *u { me.clone() } else { sp.clone().unwrap_or_else(|| first.clone()) }, t.clone()))
                 .collect();
-            s.push_str(&super::fresh::transcript("The conversation so far", &lines));
+            s.push_str(&super::fresh::transcript_with_limit("The conversation so far", &lines, history_turns.map(|n| n as usize)));
         }
         s
     };
     let total = |system: &str, hist: &[(bool, String)]| {
         let hist_toks: u32 = if fresh_on { 0 } else { hist.iter().map(|(_, t)| estimate(t) + 4).sum() };
-        estimate(system) + hist_toks + estimate(&user) + 12
+        estimate(system) + hist_toks + estimate(&user) + 24
     };
 
     let mut system = assemble(&fact_lines, &summary, &memories, &said, &history, &speakers);

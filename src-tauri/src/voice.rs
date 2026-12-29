@@ -16,7 +16,6 @@ use std::time::Duration;
 use base64::Engine as _;
 use fsw_ai::hardware::{self, Hardware};
 use fsw_ai::voice::{self, Speak, VoiceAdvice, VoiceCatalogue, VoiceConfig, VoiceEngine, VoiceStatus, Voices};
-use fsw_ai::Mode;
 use fsw_core::talk::speech::{self, Line, VoiceProfile};
 use fsw_core::talk::Who;
 use serde::Serialize;
@@ -168,13 +167,10 @@ pub struct VoiceSettings {
     cache_mb: u64,
 }
 
-/// Graphics memory the local text model takes (0 when it is online or off).
+/// Graphics memory the local text model(s) take, including KV-cache overhead
+/// (0 when AI is online, off, or running on CPU only).
 fn llm_gb(ai: &AiState) -> f64 {
-    let cfg = ai.config();
-    if cfg.mode != Mode::Local {
-        return 0.0;
-    }
-    cfg.local_model.as_deref().and_then(|m| ai.catalogue().model(m)).map(|m| m.size_gb + 1.0).unwrap_or(0.0)
+    ai.estimated_vram_gb()
 }
 
 async fn settings(v: &VoiceState, ai: &AiState) -> VoiceSettings {

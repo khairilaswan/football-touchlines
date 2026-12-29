@@ -151,7 +151,7 @@ pub async fn kickfeed_comment(
     let plan = if led(&ai) { with_career(&state, |w, c, _| led::comment_plan(w, c, id, &text, reply_to, say))? } else { None };
     let mut note = None;
     if let Some(plan) = plan {
-        let req = Request { system: plan.system.clone(), history: vec![], user: plan.user.clone(), big: false };
+        let req = Request { system: plan.system.clone(), history: vec![], user: plan.user.clone(), big: false, json_mode: true };
         match answer(&state, &ai, &req, &plan.earlier, false).await {
             Ok(ans) => {
                 return with_career(&state, |w, c, _| {
@@ -202,7 +202,7 @@ pub async fn kickfeed_publish(
     let mut note = None;
     if led(&ai) {
         let plan = with_career(&state, |w, c, _| led::post_plan(w, c, kind, &text, &tags, photo))?;
-        let req = Request { system: plan.system.clone(), history: vec![], user: plan.user.clone(), big: false };
+        let req = Request { system: plan.system.clone(), history: vec![], user: plan.user.clone(), big: false, json_mode: true };
         match answer(&state, &ai, &req, &plan.earlier, false).await {
             Ok(ans) => {
                 return with_career(&state, |w, c, _| {
@@ -346,7 +346,7 @@ pub async fn kickfeed_words(handle: tauri::AppHandle, state: State<'_, AppState>
     let mut done = 0;
     let mut note = None;
     // Every post is sent at once: the engine answers them as one batch.
-    let reqs: Vec<Request> = jobs.iter().map(|j| Request { system: j.system.clone(), history: vec![], user: j.user.clone(), big: false }).collect();
+    let reqs: Vec<Request> = jobs.iter().map(|j| Request { system: j.system.clone(), history: vec![], user: j.user.clone(), big: false, json_mode: j.led }).collect();
     let replies = futures_util::future::join_all(reqs.iter().map(|r| ai::ask_background(&ai, r))).await;
     // Applied in the order the jobs came, whatever order the replies did.
     for ((j, req), reply) in jobs.iter().zip(&reqs).zip(replies) {
@@ -388,7 +388,7 @@ pub async fn kickfeed_words(handle: tauri::AppHandle, state: State<'_, AppState>
     if left > 0 && note.is_none() {
         let threads = with_career(&state, |w, c, _| Ok(led::thread_jobs(w, c, level(&ai), left.min(2))))?;
         for t in threads {
-            let req = Request { system: t.system.clone(), history: vec![], user: t.user.clone(), big: false };
+            let req = Request { system: t.system.clone(), history: vec![], user: t.user.clone(), big: false, json_mode: true };
             match answer(&state, &ai, &req, &t.earlier, true).await {
                 Ok(ans) => {
                     with_career(&state, |w, c, _| {
