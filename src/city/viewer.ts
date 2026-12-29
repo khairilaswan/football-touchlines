@@ -10,9 +10,10 @@ import { greenery, plant } from "../facilities/estate/trees";
 import { broadcastLens } from "../screens/career/live/three/lens";
 import { pixelRatio, presets, ResolutionGovernor, type Quality } from "../screens/career/live/three/quality";
 import { motionReduced } from "../ui/prefs";
-import { buildCity, type Target } from "./build";
+import { buildCity } from "./build";
 import { model, type CityPlan } from "./layout";
 import { looks, mappedSurfaces } from "./looks";
+import { reachOf } from "./suburbs";
 import type { CityView, Venue } from "./types";
 
 export type CityViewer = ReturnType<typeof mountCity>;
@@ -44,7 +45,7 @@ export function mountCity(
   city: CityView,
   quality: Quality,
   sky: Sky,
-  select: (target: Target) => void,
+  select: (venue: Venue) => void,
   lost: () => void,
 ) {
   const scene = new T.Scene(),
@@ -62,7 +63,7 @@ export function mountCity(
   const controls = new OrbitControls(camera, canvas);
   controls.screenSpacePanning = false;
   controls.minDistance = 34;
-  controls.maxDistance = 760;
+  controls.maxDistance = 520;
   controls.minPolarAngle = 0.04;
   controls.maxPolarAngle = 1.36;
   controls.zoomSpeed = 1.18;
@@ -83,7 +84,7 @@ export function mountCity(
     if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
   }
   try {
-    const fields = Math.max(plan.reach.x, plan.reach.z) * model + 30;
+    const fields = reachOf(plan) + 30;
     const surfaces = palette(budget, renew, { kinds: mappedSurfaces, fields, sand: looks[plan.style].sand, scale: model }),
       green = greenery(budget, renew);
     events.signal.addEventListener("abort", surfaces.dispose);
@@ -100,20 +101,28 @@ export function mountCity(
 
     let width = 0,
       height = 0,
-      active: Target | undefined;
-    const pos = new T.Vector3();
+      active: Venue | undefined;
+    const pos = new T.Vector3(),
+      line = 30;
     function mark() {
+      const shown: { button: HTMLElement; x: number; y: number; half: number }[] = [];
       for (const button of markers.querySelectorAll<HTMLElement>("[data-pin]")) {
-        const pin = pins.get(button.dataset.pin as Target);
-        if (!pin) {
-          button.hidden = true;
-          continue;
-        }
-        pos.copy(pin).project(camera);
-        button.hidden = Math.abs(pos.x) > 0.97 || Math.abs(pos.y) > 0.95 || Math.abs(pos.z) > 1;
-        button.style.left = (pos.x + 1) * 50 + "%";
-        button.style.top = (1 - pos.y) * 50 + "%";
+        const pin = pins.get(button.dataset.pin as Venue);
+        if (pin) pos.copy(pin).project(camera);
+        button.hidden = !pin || Math.abs(pos.x) > 0.97 || Math.abs(pos.y) > 0.95 || Math.abs(pos.z) > 1;
+        if (!button.hidden) shown.push({ button, x: ((pos.x + 1) * width) / 2, y: ((1 - pos.y) * height) / 2, half: 0 });
       }
+      for (const label of shown) {
+        label.half = label.button.offsetWidth / 2 + 2;
+        label.x = Math.max(label.half, Math.min(width - label.half, label.x));
+      }
+      // The nearest place keeps its spot. Labels behind it move up until all can be read.
+      shown.sort((a, b) => b.y - a.y);
+      shown.forEach((a, i) => {
+        for (const b of shown.slice(0, i)) if (Math.abs(a.x - b.x) < a.half + b.half && a.y > b.y - line) a.y = b.y - line;
+        a.button.style.left = a.x + "px";
+        a.button.style.top = a.y + "px";
+      });
     }
     const settle = new Settle(budget.settle),
       governor = new ResolutionGovernor();
@@ -181,30 +190,30 @@ export function mountCity(
       redraw();
     }
     /** Fly to a place, or back to a view over the middle of the city. */
-    function focus(target?: Target, animate = true) {
+    function focus(target?: Venue, animate = true) {
       active = target;
       const pin = target && pins.get(target),
-        ground = target?.startsWith("club:"),
+        course = target === "golf_club",
         venues = Object.values(plan.venues);
       // The first view looks at the places to go to, not at the suburbs behind them.
-      const middle = new T.Vector3(venues.reduce((n, v) => n + v.x, 0), 0, venues.reduce((n, v) => n + v.z, 0)).multiplyScalar((model * 0.6) / venues.length);
+      const middle = new T.Vector3(venues.reduce((n, v) => n + v.x, 0), 0, venues.reduce((n, v) => n + v.z, 0)).multiplyScalar(model / venues.length);
       const centre = pin ? new T.Vector3(pin.x, Math.min(pin.y * 0.35, 8), pin.z) : middle,
-        span = pin ? (ground ? 130 : 74) : 235 + plan.reach.x * model * 0.36,
-        tilt = pin ? (ground ? 0.7 : 0.6) : 0.62,
-        plot = target === "home" ? plan.homes[city.home.kind ?? "club"] : target && !ground ? plan.venues[target as Venue] : undefined,
+        span = pin ? (course ? 125 : 82) : 170,
+        tilt = pin ? 0.6 : 0.62,
         // Places are seen from the street, a little from the side.
-        yaw = 0.42 + ((plot?.front ?? 0) * Math.PI) / 2;
+        yaw = 0.42 + ((target ? plan.venues[target].front : 0) * Math.PI) / 2;
       const back = new T.Vector3(Math.sin(yaw) * Math.cos(tilt), Math.sin(tilt), Math.cos(yaw) * Math.cos(tilt)),
         end = centre.clone().addScaledVector(back, (span * 1.35) / Math.min(1.35, Math.max(0.7, camera.aspect)));
       if (!pin) {
         // Step back until every place is in the picture.
         const eye = camera.clone();
-        for (let i = 0; i < 12; i++, end.addScaledVector(back, 28)) {
+        for (let i = 0; i < 16; i++, end.addScaledVector(back, 14)) {
           eye.position.copy(end);
           eye.lookAt(centre);
           eye.updateMatrixWorld();
-          const seen = (v: Venue) => pos.copy(pins.get(v)!).project(eye);
-          if ((Object.keys(plan.venues) as Venue[]).every((v) => Math.abs(seen(v).x) < 0.88 && Math.abs(pos.y) < 0.86)) break;
+          // The top of each place, and the ground in front of it.
+          const seen = (point: T.Vector3) => Math.abs(point.project(eye).x) < 0.88 && Math.abs(point.y) < 0.86;
+          if ((Object.keys(plan.venues) as Venue[]).every((v) => seen(pos.copy(pins.get(v)!)) && seen(pos.set(plan.venues[v].x, 0, plan.venues[v].z + plan.venues[v].depth * 0.4).multiplyScalar(model)))) break;
         }
       }
       const from = camera.position.clone(),

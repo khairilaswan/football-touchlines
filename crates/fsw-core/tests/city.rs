@@ -52,11 +52,10 @@ fn clubs_of_one_place_share_one_city() {
         }
     }
     let v = city::view(&world, &c).unwrap();
-    assert_eq!(v.venues.len(), 5);
-    assert_eq!(v.clubs.iter().filter(|x| x.mine).count(), 1);
+    assert_eq!(v.venues.len(), Venue::ALL.len());
     assert_eq!(v.seed, city::view(&world, &c).unwrap().seed);
     let names: BTreeSet<_> = v.venues.iter().map(|x| x.name).collect();
-    assert_eq!(names.len(), 5);
+    assert_eq!(names.len(), Venue::ALL.len());
 }
 
 #[test]
@@ -77,7 +76,7 @@ fn every_offer_that_is_not_blocked_works() {
             done += 1;
         }
     }
-    assert!(done >= 14, "only {done} offers were open");
+    assert!(done >= 17, "only {done} offers were open");
 }
 
 #[test]
@@ -195,6 +194,80 @@ fn a_round_does_not_win_over_angry_fans() {
     c.kickfeed.fan_mood = -60;
     city::run(&mut world, &mut c, Errand::Round).unwrap();
     assert_eq!(c.kickfeed.fan_mood, -60);
+}
+
+#[test]
+fn only_a_bad_injury_is_visited_in_hospital() {
+    let (mut world, mut c) = start();
+    let player = a_player(&world, &c);
+    let visit = Errand::Bedside { player };
+    let on_offer = |w: &World, c: &Career| {
+        let v = city::view(w, c).unwrap();
+        v.venues.iter().find(|v| v.venue == Venue::Hospital).unwrap().offers.iter().any(|o| o.choices.iter().any(|x| x.errand == visit))
+    };
+    for (days, bad) in [(0, false), (6, false), (60, true)] {
+        c.players.entry(player).or_default().injury_days = days;
+        assert_eq!(on_offer(&world, &c), bad, "{days} days");
+    }
+    let (mood, trust) = (c.talk.mood(player), relations::get(&world, &c, Who::Player(player), Who::User).trust);
+    let said = city::run(&mut world, &mut c, visit).unwrap();
+    assert!(said.contains("60 more days"), "{said}");
+    assert!(c.talk.mood(player) > mood && relations::get(&world, &c, Who::Player(player), Who::User).trust > trust);
+    assert_eq!(c.players[&player].injury_days, 60, "company heals nothing");
+    assert!(city::run(&mut world, &mut c, visit).is_err(), "once a day");
+}
+
+#[test]
+fn the_childrens_ward_pleases_the_fans_less_each_time() {
+    let (mut world, mut c) = start();
+    c.kickfeed.fan_mood = 0;
+    let mut gain = Vec::new();
+    for _ in 0..3 {
+        let mood = c.kickfeed.fan_mood;
+        city::run(&mut world, &mut c, Errand::ChildrensWard).unwrap();
+        gain.push(c.kickfeed.fan_mood - mood);
+        tomorrow(&world, &mut c, 1);
+    }
+    assert!(gain[0] > 0 && gain[2] < gain[0], "{gain:?}");
+    let stories = c.news.items.iter().filter(|i| i.category == Category::Press && i.body.contains("children")).count();
+    assert_eq!(stories, 1, "only the first visit is news");
+}
+
+#[test]
+fn golf_is_for_the_owner_and_the_staff() {
+    let (mut world, mut c) = start();
+    let owner = Who::Owner(world.club(c.club_id).unwrap().owner_id);
+    let trust = |w: &World, c: &Career| relations::get(w, c, owner, Who::User).trust;
+    // A day at the weekend without a match.
+    let free = (0..60).find(|_| {
+        tomorrow(&world, &mut c, 1);
+        c.date.weekday() >= 5 && city::run(&mut world.clone(), &mut c.clone(), Errand::Golf { who: owner }).is_ok()
+    });
+    assert!(free.is_some(), "the owner never plays");
+    let before = trust(&world, &c);
+    city::run(&mut world, &mut c, Errand::Golf { who: owner }).unwrap();
+    assert!(trust(&world, &c) > before);
+    c.date = c.date.add_days(7);
+    lunch(&world, &mut c);
+    assert!(city::run(&mut world, &mut c, Errand::Golf { who: owner }).unwrap_err().contains("two weeks"));
+    let player = a_player(&world, &c);
+    assert!(city::run(&mut world, &mut c, Errand::Golf { who: Who::Player(player) }).is_err());
+}
+
+#[test]
+fn the_clubhouse_knows_who_is_in_trouble() {
+    let (mut world, mut c) = start();
+    c.extra.jobs.openings.clear();
+    for s in c.clubs.values_mut() {
+        s.board_confidence = 60.0;
+    }
+    assert!(city::run(&mut world.clone(), &mut c.clone(), Errand::Clubhouse).unwrap().contains("No manager around here"));
+    let mine = world.club(c.club_id).unwrap().competition_id;
+    let shaky = world.clubs.iter().find(|x| x.competition_id == mine && x.id != c.club_id).unwrap();
+    let name = shaky.name.clone();
+    c.clubs.get_mut(&shaky.id).unwrap().board_confidence = 15.0;
+    let said = city::run(&mut world, &mut c, Errand::Clubhouse).unwrap();
+    assert!(said.contains(&format!("The board of {name} is losing patience")), "{said}");
 }
 
 #[test]
