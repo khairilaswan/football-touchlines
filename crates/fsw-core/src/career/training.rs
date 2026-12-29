@@ -4272,6 +4272,7 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
     let mut realign_meetings = false;
     let mut clash_dates: Vec<Date> = Vec::new();
     let mut clash_resolution: Option<(Id, Date, bool)> = None;
+    let mut mentored_player: Option<Id> = None;
     let mut email_prefs_update: Option<TrainingEmailPrefs> = None;
     {
         let t = match team {
@@ -4494,6 +4495,9 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
                 }
             }
                 t.players.get_mut(&id).ok_or("unknown player")?.mentor = mentor;
+                if mentor.is_some() {
+                    mentored_player = Some(id);
+                }
             }
             Change::ResolveClash { player: id, date, excuse } => {
                 player(id)?;
@@ -4509,6 +4513,9 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
     }
     if let Some((pid, date, excuse)) = clash_resolution {
         crate::talk::life::resolve_training_clash(world, career, pid, date, excuse);
+    }
+    if let Some(pid) = mentored_player {
+        crate::talk::life::resolve_arc(world, career, pid, crate::talk::life::ArcIntervention::Mentor);
     }
     if team.is_none() {
         if trigger_delegate {
