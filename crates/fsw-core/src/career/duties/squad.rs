@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::career::market::{self, Offer, Role};
+use crate::career::market::{self, Offer, Role, Stage};
 use crate::career::{extra, Career};
 use crate::date::Date;
 use crate::model::{Id, Player, Position, SquadRole, World};
@@ -215,6 +215,9 @@ pub(crate) fn daily(world: &mut World, career: &mut Career) {
     if window && today.weekday() == 1 && delegated(career, Duty::TransferBids) {
         bids(world, career);
     }
+    if delegated(career, Duty::TransferBids) {
+        talks(world, career);
+    }
     if window && today.weekday() == 3 && delegated(career, Duty::SellSurplus) {
         surplus(world, career);
     }
@@ -268,53 +271,280 @@ fn plan_warnings(world: &mut World, career: &mut Career) {
     }
 }
 
+/// How good a player looks to the club: what its scouts have seen of him,
+/// with a youngster's promise counting for half.
+fn rating(world: &World, career: &Career, p: &Player) -> i32 {
+    let mid = |(lo, hi): (u8, u8)| (i32::from(lo) + i32::from(hi)) / 2;
+    let (lo, hi, pot) = market::known_ability(world, career, p);
+    let now = mid((lo, hi));
+    match pot {
+        Some(pot) if world.age(&p.person) <= 21 => (now + mid(pot).max(now)) / 2,
+        _ => now,
+    }
+}
+
+/// Whether the squad has a place for a player: his part of it is short and
+/// he is good enough to count, or he would be in the better half of it.
+/// Players on their way in are counted. Returns whether it is short.
+fn place(world: &World, career: &Career, p: &Player) -> Option<bool> {
+    let club = career.club_id;
+    let group = group_of(p.position);
+    let need = usize::from(GROUPS[group].3);
+    let coming = career.market.deals.iter().filter(|d| d.open() && d.to == club && d.player_id != p.id).filter_map(|d| world.player(d.player_id));
+    let ours: Vec<i32> = world
+        .squad(club)
+        .filter(|q| q.squad == SquadRole::Senior && q.loan.is_none())
+        .chain(coming)
+        .filter(|q| group_of(q.position) == group)
+        .map(|q| rating(world, career, q))
+        .collect();
+    let his = rating(world, career, p);
+    let short = ours.len() < need && f64::from(his) >= market::first_eleven_level(world, club) - SQUAD_MARGIN();
+    let better = ours.iter().filter(|r| **r >= his).count() < need.div_ceil(2);
+    (short || better).then_some(short)
+}
+
+/// A shortlisted player staff would bid for now, or why not.
+fn target(world: &World, career: &Career, p: &Player) -> Result<(bool, market::Target), String> {
+    let short = place(world, career, p).ok_or("we have better players in his position, so there is no place for him.")?;
+    let t = market::size_up(world, career, p)?;
+    // Haggling brings a price down a little, not a lot.
+    if t.ceiling < t.price * 94 / 100 {
+        let from = p.club_id.and_then(|c| world.club(c)).map(|c| c.short_name.clone()).unwrap_or_default();
+        return Err(format!("{from} want about {}, and I would not go above {}.", market::money(t.price), market::money(t.ceiling)));
+    }
+    Ok((short, t))
+}
+
 fn bids(world: &mut World, career: &mut Career) {
     let club = career.club_id;
+    let year = career.season.year;
     let share = BID_SHARE()[profile::risk(career, Duty::TransferBids).index()];
-    let targets: Vec<Id> = career.market.shortlist.clone();
+    let mut picks = Vec::new();
+    let mut left = Vec::new();
+    for id in career.market.shortlist.clone() {
+        let Some(p) = world.player(id) else { continue };
+        if p.club_id == Some(club) || p.club_id.is_none() || career.market.deals.iter().any(|d| d.open() && d.player_id == id && d.to == club) {
+            continue;
+        }
+        if career.duties.done.contains(&format!("bid-{id}-{year}")) {
+            continue;
+        }
+        match target(world, career, p) {
+            Ok((short, _)) => {
+                let priority = career.market.shortlists.entries.get(&id).map(|e| e.priority).unwrap_or_default();
+                picks.push((priority as u8, !short, std::cmp::Reverse(rating(world, career, p)), id));
+            }
+            Err(why) => {
+                if career.duties.done.insert(format!("left-{id}-{year}")) {
+                    left.push(format!("{}: {why}", p.person.full_name()));
+                }
+            }
+        }
+    }
+    // Your priorities first, then where the squad is short, then the best.
+    picks.sort_unstable();
     let mut made = 0;
-    for id in targets {
+    for (.., id) in picks {
         if made >= BIDS_A_WEEK() {
             break;
         }
         let Some(p) = world.player(id).cloned() else { continue };
-        if p.club_id == Some(club) || p.club_id.is_none() || career.market.deals.iter().any(|d| d.open() && d.player_id == id && d.to == club) {
-            continue;
-        }
-        if career.duties.done.contains(&format!("bid-{id}-{}", career.season.year)) {
-            continue;
-        }
-        let asking = market::asking_price(world, career, &p);
-        let fee = market::round_fee(asking as f64 * share);
-        let over = market::round_fee(asking as f64 * share * OVERPAY());
+        // Looked at again: the bid before this one may have taken his place.
+        let Ok((_, t)) = target(world, career, &p) else { continue };
+        let opening = market::round_fee(t.price as f64 * share).min(t.ceiling);
+        let fee = t.clause.filter(|c| *c <= opening).unwrap_or(opening);
+        let most = profile::spend(world, career, Duty::TransferBids).unwrap_or(i64::MAX).min(market::available_transfer_budget(world, career, club) * 88 / 100);
+        let over = market::round_fee(t.price as f64 * share * OVERPAY()).min(most);
         let from = p.club_id.and_then(|c| world.club(c)).map(|c| c.short_name.clone()).unwrap_or_default();
-        career.duties.done.insert(format!("bid-{id}-{}", career.season.year));
-        let job = Job::new(
+        career.duties.done.insert(format!("bid-{id}-{year}"));
+        let mut job = Job::new(
             Duty::TransferBids,
             format!("Bid {} for {} ({from})", market::money(fee), p.person.full_name()),
             format!(
                 "{} is on your shortlist. {from} value him at about {}; we would open at {}.",
                 p.person.full_name(),
-                market::money(asking),
+                market::money(t.price),
                 market::money(fee)
             ),
             Action::Bid { player_id: id, fee },
         )
-        .cost(fee)
-        .slip(
-            Action::Bid { player_id: id, fee: over },
-            format!("bid {} for {}, well over what {from} would have taken.", market::money(over), p.person.full_name()),
-            over - fee,
-        );
+        .cost(fee);
+        if over > fee && t.clause.is_none() {
+            job = job.slip(
+                Action::Bid { player_id: id, fee: over },
+                format!("bid {} for {}, well over what {from} would have taken.", market::money(over), p.person.full_name()),
+                over - fee,
+            );
+        }
         super::act_job(world, career, job);
         made += 1;
+    }
+    if !left.is_empty() {
+        let h = holder(career, Duty::TransferBids);
+        let who = holder_name(world, career, h);
+        const SHOWN: usize = 8;
+        let more = left.len().saturating_sub(SHOWN);
+        log(career, Duty::TransferBids, &who, format!("Left {} shortlisted players alone for now.", left.len()));
+        if super::mode(career, Duty::TransferBids) != super::Mode::Quiet {
+            left.truncate(SHOWN);
+            let tail = if more > 0 { format!("\n\nAnd {more} more for much the same reasons.") } else { String::new() };
+            career.message(&who, "Shortlist: no bid for now", format!("I have looked at the shortlist and left these players alone:\n{}{tail}", left.join("\n")));
+        }
     }
 }
 
 pub(crate) fn bid(world: &mut World, career: &mut Career, player: Id, fee: i64) -> Result<String, String> {
-    let name = world.player(player).map(|p| p.person.full_name()).unwrap_or_default();
-    market::make_offer(world, career, player, false, Offer::fee(fee))?;
-    Ok(format!("A bid of {} for {name} is in; their answer will come to the Transfers screen.", market::money(fee)))
+    let id = market::make_offer(world, career, player, false, Offer::fee(fee))?;
+    career.duties.talks.insert(id, String::new());
+    Ok(format!("The bid is in. {}", word(world, career, id)))
+}
+
+/// Where a deal stands, for the staff member's report.
+fn word(world: &World, career: &Career, deal: u32) -> String {
+    let Some(d) = career.market.deals.iter().find(|d| d.id == deal) else { return String::new() };
+    match d.stage {
+        Stage::PersonalTerms => format!("{} accepted. His contract is next.", d.from.and_then(|c| world.club(c)).map(|c| c.short_name.as_str()).unwrap_or("They")),
+        Stage::Done => format!("{} has signed.", d.player_name),
+        _ => d.note.clone(),
+    }
+}
+
+/// The next step in talks staff opened.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Step {
+    /// A better offer to the selling club.
+    Raise { fee: i64 },
+    /// Pay what the selling club wants.
+    Accept,
+    /// The player's contract, up to the wage his side asks.
+    Contract { package: Box<crate::talk::negotiate::Package>, max_wage: i64 },
+    /// Walk away.
+    End,
+}
+
+impl Step {
+    /// Whether the talks are still where this step belongs.
+    pub(crate) fn fits(&self, d: &market::Deal) -> bool {
+        match self {
+            Step::Raise { fee } => d.stage == Stage::ClubTalks && *fee > d.offer.fee,
+            Step::Accept => d.stage == Stage::ClubTalks && d.counter.is_some(),
+            Step::Contract { .. } => d.stage == Stage::PersonalTerms,
+            Step::End => matches!(d.stage, Stage::ClubTalks | Stage::PersonalTerms),
+        }
+    }
+}
+
+pub(crate) fn answer(world: &mut World, career: &mut Career, deal: u32, step: &Step) -> Result<String, String> {
+    let player = career.market.deals.iter().find(|d| d.id == deal && step.fits(d)).map(|d| d.player_id).ok_or("the talks have moved on")?;
+    match step {
+        Step::Raise { fee } => market::revise_offer(world, career, deal, Offer::fee(*fee))?,
+        Step::Accept => market::accept_counter(world, career, deal)?,
+        Step::Contract { package, max_wage } => {
+            crate::talk::negotiate::staff_sign(world, career, player, (**package).clone(), *max_wage)?;
+        }
+        Step::End => {
+            market::withdraw(career, deal)?;
+            return Ok("We have pulled out.".into());
+        }
+    }
+    Ok(word(world, career, deal))
+}
+
+/// Sees the talks staff opened through: a step a day, or as many as it
+/// takes on the last day of the window.
+fn talks(world: &mut World, career: &mut Career) {
+    let club = career.club_id;
+    let deals = &career.market.deals;
+    career.duties.talks.retain(|id, _| deals.iter().any(|d| d.id == *id && d.to == club && d.open()));
+    let last = market::window_closes(career.date) == Some(career.date);
+    for id in career.duties.talks.keys().copied().collect::<Vec<_>>() {
+        for _ in 0..if last { 8 } else { 1 } {
+            if !next_step(world, career, id, last) {
+                break;
+            }
+        }
+    }
+}
+
+/// Takes the next step in one deal. False when there is nothing to do.
+fn next_step(world: &mut World, career: &mut Career, id: u32, last: bool) -> bool {
+    let Some(d) = career.market.deals.iter().find(|d| d.id == id).cloned() else { return false };
+    let point = |d: &market::Deal| format!("{:?}-{}", d.stage, d.rounds);
+    // Each point in the talks is answered once. If you turned the answer
+    // down, or hold the contract talks yourself, the deal is yours.
+    if !matches!(d.stage, Stage::ClubTalks | Stage::PersonalTerms)
+        || (d.updated >= career.date && !last)
+        || career.duties.talks.get(&id) == Some(&point(&d))
+        || career.talk.negotiations.iter().any(|n| n.player == d.player_id && n.live())
+    {
+        return false;
+    }
+    let Some(p) = world.player(d.player_id).cloned() else { return false };
+    let name = &d.player_name;
+    let from = d.from.and_then(|c| world.club(c)).map(|c| c.short_name.clone()).unwrap_or_default();
+    let end = |why: String| (format!("End the talks for {name}"), why, Step::End, 0);
+    let (title, detail, step, cost) = if p.club_id != d.from {
+        end(format!("{name} has moved elsewhere."))
+    } else if d.stage == Stage::ClubTalks {
+        let Some(counter) = d.counter.as_ref().map(|c| c.fee) else { return false };
+        let clause = market::binding_fee(world, career, &p, career.club_id).filter(|c| *c < counter);
+        let ask = clause.unwrap_or(counter);
+        let ceiling = market::staff_ceiling(world, career, &p, Some(id));
+        let real = d.offer.fee + market::raise_step(world, career, &p);
+        // Meet them half way while they still listen, then settle.
+        let half = market::round_fee((d.offer.fee + ask) as f64 / 2.0);
+        let raise = |fee: i64| {
+            (
+                format!("Raise the bid for {name} to {}", market::money(fee)),
+                format!("{from} turned down {} and want {}.", market::money(d.offer.fee), market::money(counter)),
+                Step::Raise { fee },
+                fee,
+            )
+        };
+        if d.rounds < 3 && half >= real && half <= ceiling && half < ask {
+            raise(half)
+        } else if ask <= ceiling {
+            match clause {
+                Some(c) => raise(c),
+                None => (
+                    format!("Pay {} for {name}", market::money(ask)),
+                    format!("{from} will not go lower, and he is worth it to us."),
+                    Step::Accept,
+                    ask,
+                ),
+            }
+        } else if d.rounds < 4 && ceiling >= real {
+            raise(ceiling)
+        } else {
+            end(format!("{from} want {}, and I would not go above {}.", market::money(ask), market::money(ceiling)))
+        }
+    } else {
+        // A good negotiator talks the wage down a little.
+        let skill = super::competence(world, career, Duty::TransferBids, holder(career, Duty::TransferBids)).unwrap_or(50);
+        match crate::talk::negotiate::signing_ask(world, career, id, 1.0 - (f64::from(skill) - 50.0) / 500.0) {
+            Ok((package, max_wage)) => (
+                format!("Agree a contract with {name}: {} year{} at {}/wk", package.years, if package.years == 1 { "" } else { "s" }, market::money(package.wage_weekly)),
+                format!("The fee is agreed. We would offer {}, and go up to {}/wk.", package.summary(), market::money(max_wage)),
+                Step::Contract { package: Box::new(package), max_wage },
+                0,
+            ),
+            Err(why) => end(why),
+        }
+    };
+    career.duties.talks.insert(id, point(&d));
+    super::act_job(world, career, Job::new(Duty::TransferBids, title, detail, Action::Talks { deal_id: id, step }).cost(cost));
+    // It did not go through (the wage budget, a full squad) and nobody is
+    // being asked: do not leave the other side waiting.
+    let stuck = career.market.deals.iter().any(|x| x.id == id && x.open() && point(x) == point(&d));
+    let asked = career.duties.proposals.iter().any(|x| matches!(&x.action, Action::Talks { deal_id, .. } if *deal_id == id));
+    if stuck && !asked {
+        let job = Job::new(Duty::TransferBids, format!("End the talks for {name}"), "We cannot get this one done.", Action::Talks { deal_id: id, step: Step::End });
+        super::act_job(world, career, job);
+        return false;
+    }
+    !asked
 }
 
 fn surplus(world: &mut World, career: &mut Career) {
