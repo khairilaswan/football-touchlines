@@ -31,6 +31,22 @@ export interface StadiumCamerasMeta {
   crowd_away?: { pos: [number, number, number]; aim: [number, number, number] };
 }
 
+/** A patch of seats or a plate on the building that spells one of the game's own names. */
+export interface StadiumLettering {
+  node: string;
+  text: "stadium" | "stadium_first_word" | "club" | "club_code" | "club_last_word";
+  colour?: string;
+  /** The plate behind the words. Left out, only the letters show. */
+  ground?: string;
+  /** Width over height of a plate. */
+  aspect?: number;
+  /** For letters made of whole seats: how many along a row, and how many rows. */
+  seats?: number;
+  rows?: number;
+  /** What follows each letter, in a block of its own. */
+  between?: "diamond";
+}
+
 export interface StadiumMeta {
   schema: "fsw.stadium.v1";
   slug: string;
@@ -74,6 +90,7 @@ export interface StadiumMeta {
     shadow_casters?: string[];
     no_shadow_cast?: string[];
     team_recolour?: { material: string; role: "primary" | "secondary" }[];
+    lettering?: StadiumLettering[];
   };
   lighting?: {
     floodlights?: [number, number, number][];
@@ -490,6 +507,96 @@ function sponsorRibbon(adverts: Mark[]) {
   return map;
 }
 
+/** The words for a stand or a sign, always from the game's own names, so a renamed club or ground reads right. */
+export function letteringWords(text: StadiumLettering["text"], home: { name: string; short_name: string }, stadium: string): string {
+  const ground = stadium.trim() || home.name;
+  const words = {
+    stadium: ground,
+    stadium_first_word: ground.split(/\s+/)[0],
+    club: home.name,
+    club_code: home.short_name,
+    club_last_word: home.name.trim().split(/\s+/).pop() ?? "",
+  }[text];
+  if (!words) return "";
+  return words.trim().toUpperCase();
+}
+
+const LETTER_FONT = "900 100px Arial, Helvetica, sans-serif";
+
+/** Draws words stretched to fill a box, whatever their length. */
+function fillWords(g: CanvasRenderingContext2D, words: string, x: number, y: number, w: number, h: number, widest = Infinity) {
+  g.save();
+  g.font = LETTER_FONT;
+  g.textAlign = "center";
+  g.textBaseline = "alphabetic";
+  const size = g.measureText(words);
+  const high = Math.max(1, size.actualBoundingBoxAscent + size.actualBoundingBoxDescent);
+  const up = h / high,
+    across = Math.min(w / Math.max(1, size.width), up * widest);
+  g.translate(x + w / 2, y + size.actualBoundingBoxAscent * up);
+  g.scale(across, up);
+  g.fillText(words, 0, 0);
+  g.restore();
+}
+
+/** Letters made of whole seats, as clubs spell them: a seat is either white or left alone. */
+function seatLetters(g: CanvasRenderingContext2D, words: string, seats: number, rows: number, cell: [number, number], between: boolean) {
+  const [cw, ch] = cell,
+    fine = 4;
+  const sketch = document.createElement("canvas");
+  sketch.width = seats * fine;
+  sketch.height = rows * fine;
+  const s = sketch.getContext("2d", { willReadFrequently: true });
+  if (!s) return;
+  const letters = [...words];
+  // With something between them, every other place along the stand is a letter.
+  const step = between ? 2 : 1;
+  const share = sketch.width / (letters.length * step);
+  s.fillStyle = "#fff";
+  letters.forEach((letter, i) => {
+    fillWords(s, letter, share * (i * step + 0.2), fine / 2, share * 0.6, sketch.height - fine, 1.5);
+    if (!between) return;
+    const x = share * (i * step + 1.5),
+      r = sketch.height * 0.17;
+    s.beginPath();
+    s.moveTo(x, sketch.height / 2 - r);
+    s.lineTo(x + r, sketch.height / 2);
+    s.lineTo(x, sketch.height / 2 + r);
+    s.lineTo(x - r, sketch.height / 2);
+    s.fill();
+  });
+  const ink = s.getImageData(0, 0, sketch.width, sketch.height).data;
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < seats; c++) {
+      let sum = 0;
+      for (let y = 0; y < fine; y++) for (let x = 0; x < fine; x++) sum += ink[((r * fine + y) * sketch.width + c * fine + x) * 4 + 3];
+      if (sum > 127 * fine * fine) g.fillRect(c * cw + 1, r * ch + 1, cw - 2, ch * 0.78);
+    }
+}
+
+/** Paints a stand's seat letters or a name plate. */
+function letteringTexture(entry: StadiumLettering, words: string) {
+  const { colour = "#f2f2ee", ground, seats = 0, rows = 0, aspect = 4 } = entry;
+  const map =
+    seats && rows
+      ? texture(seats * 10, rows * 16, (g) => {
+          g.fillStyle = colour;
+          seatLetters(g, words, seats, rows, [10, 16], entry.between === "diamond");
+        })
+      : texture(1024, ground ? Math.round(1024 / aspect) : 512, (g) => {
+          const { width, height } = g.canvas;
+          if (ground) {
+            g.fillStyle = ground;
+            g.fillRect(0, 0, width, height);
+          }
+          g.fillStyle = colour;
+          const edge = ground ? height * 0.2 : 4;
+          fillWords(g, words, edge, edge, width - edge * 2, height - edge * 2, ground ? 1.15 : Infinity);
+        });
+  map.flipY = false;
+  return map;
+}
+
 function meshMaxU(mesh: T.Mesh): number {
   const uv = mesh.geometry?.attributes?.uv;
   if (!uv) return 1;
@@ -615,6 +722,29 @@ export function mountStadiumModel(
         child.castShadow = false;
       });
     }
+  }
+
+  // Seat letters and name plates, in the game's own names.
+  for (const entry of meta.surfaces?.lettering ?? []) {
+    const node = root.getObjectByName(entry.node);
+    const words = letteringWords(entry.text, home, stadium);
+    if (!node) continue;
+    if (!words) {
+      node.visible = false;
+      continue;
+    }
+    const map = letteringTexture(entry, words);
+    const paint = new T.MeshStandardMaterial({ map, roughness: 0.55, side: T.DoubleSide, alphaTest: entry.ground ? 0 : 0.5 });
+    if (entry.ground && night) {
+      paint.emissive.set(0xffffff);
+      paint.emissiveMap = map;
+      paint.emissiveIntensity = 0.45;
+    }
+    node.traverse((child) => {
+      if (!(child instanceof T.Mesh)) return;
+      child.material = paint;
+      child.castShadow = false;
+    });
   }
 
   // Keep interactive bolstered +Z dugouts so Manager POV, Dugout Seat, and subs work on every venue.
