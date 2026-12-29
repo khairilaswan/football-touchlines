@@ -2,6 +2,7 @@ import { isBallImpact, moveFrame } from "../tracking";
 import * as T from "three";
 import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
+import type { ArmPose } from "./celebrations";
 import { contactReach, ease, legAngles } from "./motion";
 
 const { clamp } = T.MathUtils;
@@ -158,6 +159,7 @@ const guide = new T.Quaternion(), frontHinge = new T.Vector3(1, 0, 0);
 // shortest-arc rotation from straight down to straight up.
 export function palmReach(
   arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Vector3, side: number, blend: number, overhead = 0, braceYaw?: number,
+  compact = false,
 ) {
   if (blend <= 0) return;
   arm.parent!.worldToLocal(local.copy(point)).sub(arm.position);
@@ -168,7 +170,7 @@ export function palmReach(
   const b = (wrist.position.length() + 0.085 * wrist.scale.y) * arm.scale.y;
   const d = clamp(length, Math.abs(a - b) + 0.04, a + b - 0.002);
   const along = (a * a - b * b + d * d) / (2 * d);
-  pole.set(side * (0.48 + 0.42 * overhead), -1 + 0.82 * overhead, -0.34 + 1.34 * overhead);
+  pole.set(side * (compact ? 0.15 : 0.48 + 0.42 * overhead), -1 + 0.82 * overhead, -0.34 + 1.34 * overhead);
   if (braceYaw !== undefined) {
     // The lower elbow points back towards the boots as the palm plants.
     pole.set(-side * Math.cos(braceYaw), 0.08, side * Math.sin(braceYaw));
@@ -236,8 +238,53 @@ export function kneelHeight(p: { leg: number; scale: number }) {
   return p.scale * (0.435 * p.leg * Math.cos(THIGH) + 0.018) + 0.05;
 }
 
-/** Where a hand goes to cup the ear, thump the badge or clap. */
-export function holdPoint(a: { hold?: "ear" | "crest" | "clap"; beat: number }, bones: T.Bone[], side: number, out: T.Vector3) {
+const gestureAngle = new T.Euler();
+const gestureTurn = new T.Quaternion();
+const gesturePoint = new T.Vector3();
+
+/** Blend from the current stride or seated pose. A palm turning upwards
+ * rolls mostly at the forearm. Don't wind the wrist up at the same time. */
+export function gestureArm(bones: T.Bone[], side: number, a: ArmPose, free: number, grip?: T.Vector2) {
+  const j = side === 1 ? 12 : 6;
+  const w = a.weight * free;
+  if (w) {
+    const roll = side * (a.palmUp ?? 0);
+    const swivel = side * (a.swivel ?? 0);
+    const shoulder = bones[j].quaternion;
+    // Lift a bent arm in front of the chest en route to a high pose.
+    // A direct shortest-arc blend can flip behind the back near vertical.
+    const through = ease((a.out - 1.74) / 0.86) * 2 * w * (1 - w);
+    if (through) shoulder.slerp(gestureTurn.setFromEuler(gestureAngle.set(-0.82, 0, side * 1.15, "ZXY")), through);
+    shoulder.slerp(gestureTurn.setFromEuler(gestureAngle.set(a.pitch, swivel, side * a.out, "ZXY")), w);
+    bones[j + 1].quaternion.slerp(gestureTurn.setFromEuler(gestureAngle.set(a.bend, 0.96 * roll, 0, "XYZ")), w);
+    bones[j + 2].quaternion.slerp(gestureTurn.setFromEuler(gestureAngle.set(a.palm, 0.28 * roll, 0, "XYZ")), w);
+  }
+  if (grip) {
+    const k = side === 1 ? 1 : 0;
+    grip.setComponent(k, T.MathUtils.lerp(grip.getComponent(k), a.fingers ?? 0.06, free * Math.max(a.weight, a.grip, a.reach)));
+  }
+}
+
+/** Solve contact only after moving the collarbone. */
+export function gestureContact(bones: T.Bone[], side: number, a: ArmPose, free: number, compact = false) {
+  if (!a.hold || !a.grip) return;
+  const j = side === 1 ? 12 : 6;
+  const arm = bones[j], elbow = bones[j + 1], wrist = bones[j + 2];
+  const point = holdPoint(a, bones, side, gesturePoint);
+  const weight = a.grip * free;
+  // Use a hinged elbow for close contacts too. A free shortest-arc
+  // elbow can change sides as the forearm folds back towards the badge.
+  const high = a.hold === "crown" || a.hold === "brow" || a.hold === "highClap" || a.hold === "ear";
+  palmReach(arm, elbow, wrist, point, side, weight, high ? 1 : a.hold === "crest" ? 0.35 : 0, undefined, compact);
+  if (a.hold === "crest") wrist.rotateY(-0.27 * side * weight);
+}
+
+/** Hand targets follow the moving bone, including its individual build and scale. */
+export function holdPoint(a: Pick<ArmPose, "hold" | "beat">, bones: T.Bone[], side: number, out: T.Vector3) {
+  if (a.hold === "brow") return out.set(side * 0.095, 0.085, 0.133).applyMatrix4(bones[2].matrixWorld);
+  if (a.hold === "crown") return out.set(side * 0.079, 0.162, 0.04).applyMatrix4(bones[2].matrixWorld);
+  if (a.hold === "hip") return out.set(side * 0.162, 0.045, 0.075).applyMatrix4(bones[0].matrixWorld);
+  if (a.hold === "highClap") return out.set(side * (0.022 + 0.18 * a.beat), 0.66 - 0.04 * a.beat, 0.32).applyMatrix4(bones[16].matrixWorld);
   if (a.hold === "ear") return out.set(side * 0.125, 0.03, 0).applyMatrix4(bones[2].matrixWorld);
   if (a.hold === "crest") return out.set(0.08, 0.175, 0.185 + 0.13 * a.beat).applyMatrix4(bones[16].matrixWorld);
   return out.set(side * (0.03 + 0.13 * a.beat), 0.17, 0.36).applyMatrix4(bones[16].matrixWorld);

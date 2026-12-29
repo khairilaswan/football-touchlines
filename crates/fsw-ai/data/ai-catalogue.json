@@ -12,6 +12,10 @@
       "linux-x86_64": "bin-ubuntu-vulkan-x64.tar.gz",
       "linux-aarch64": "bin-ubuntu-arm64.tar.gz"
     },
+    "cpu_assets": {
+      "windows-x86_64": "bin-win-cpu-x64.zip",
+      "linux-x86_64": "bin-ubuntu-x64.tar.gz"
+    },
     "licence": "MIT"
   },
   "models": [

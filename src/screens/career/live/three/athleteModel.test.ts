@@ -133,6 +133,7 @@ test("seated players plant their boots and keep their wrists inside their own se
     for (const i of [3, 9]) {
       const boot = b[i + 2].localToWorld(new T.Vector3(0, -0.079, 0.06));
       const hand = b[i + 5].getWorldPosition(new T.Vector3());
+      assert.ok(b[i + 5].quaternion.angleTo(new T.Quaternion()) < 0.75, "seated wrist folded at the cuff");
       assert.ok(Math.abs(boot.y) < 0.015, "boot at " + boot.y);
       assert.ok(Math.abs(hand.x - 43) < 0.29 && (i === 3 ? hand.x > 43 : hand.x < 43));
       assert.ok(hand.y > 0.5 && hand.y < 0.99 && hand.z < 72.25);
@@ -146,6 +147,29 @@ test("seated players plant their boots and keep their wrists inside their own se
       const grip = board.localToWorld(new T.Vector3(i === 8 ? 0.29 : -0.29, -0.07, 0.054));
       assert.ok(b[i].getWorldPosition(new T.Vector3()).distanceTo(grip) < 0.045);
     }
+  }
+});
+
+test("stepping into the technical area keeps the manager's back boot planted", () => {
+  const { geometry } = parseAthlete(meta, bin);
+  const profile = identity(41, undefined, undefined, meta);
+  const rig = skeleton(meta.config);
+  const mesh = new T.SkinnedMesh(geometry(0, 1), new T.MeshBasicMaterial());
+  const b = rig.bones;
+  mesh.add(b[0]);
+  mesh.bind(rig);
+  fitRig(mesh, profile, false, true);
+  b[0].rotation.y = Math.PI;
+  const sole = (j: number) => b[j].localToWorld(new T.Vector3(0, -0.079, 0.06));
+  let anchor: T.Vector3 | undefined;
+  for (const step of [0, 0.25, 0.5, 0.75, 1, 0.5, 0]) {
+    const sway = Math.sin(step * 4) * 0.05;
+    b[0].position.set(43 + sway, (profile.hips - 0.004) * profile.scale - 0.025 * step, 70.47 - 0.17 * step);
+    benchPose(b, profile, 0, 2, step, sway);
+    anchor ??= sole(5);
+    assert.ok(sole(5).distanceTo(anchor) < 0.012);
+    if (step === 0.5) assert.ok(sole(11).y > 0.045);
+    if (step === 1) assert.ok(sole(11).z < anchor.z - 0.3 && Math.abs(sole(11).y) < 0.02);
   }
 });
 

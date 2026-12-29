@@ -74,6 +74,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const features = new T.Vector4(); // beard density, eye tilt, jaw length, hairline
   const skinMean = new T.Vector3();
   const expression = new T.Vector4(); // blink, horizontal gaze, vertical gaze, mouth opening
+  const mood = new T.Vector2(); // smile and brow tension
   const grip = new T.Vector2(); // right, left
   const iris = new T.Color(),
     hair = new T.Color(),
@@ -126,6 +127,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       look: { value: look },
       faceShape: { value: features },
       expression: { value: expression },
+      mood: { value: mood },
       hairColour: { value: hair },
       eyeColour: { value: iris },
       beardColour: { value: beard },
@@ -154,7 +156,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       varying float bindFacing;
       varying vec2 vSurfaceUv;
       uniform vec4 motionState, kitStyle, look, faceShape, expression, fit;
-      uniform vec2 over, palmGrip;
+      uniform vec2 over, palmGrip, mood;
       uniform float tracksuit, longSleeves, armband, physique;
       // Cover on the skin: 1 on the forearms in long sleeves or a tracksuit,
       // 2 on the legs in a tracksuit.
@@ -195,8 +197,12 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         float grip=position.x<0.?palmGrip.x:palmGrip.y;
         float fold=grip*smoothstep(.152,.234,-position.y)*(1.-smoothstep(.047,.076,position.z));
         vec2 digit=vec2(abs(position.x)-.183,position.y+.161);
-        float turn=fold*.94;
+        // A clenched fist closes at the second knuckle as well. Leave
+        // the lighter grip of running and carrying the ball unchanged.
+        float tight=mood.x*smoothstep(.62,.98,grip);
+        float turn=fold*(.94+.99*tight);
         vec2 curled=mat2(cos(turn),-sin(turn),sin(turn),cos(turn))*digit;
+        curled.x*=1.-.46*tight*fold;
         transformed.xy+=(curled-digit)*vec2(sign(position.x),1.);
         transformed.z-=fold*(position.z-.013)*.19;
       }
@@ -207,6 +213,11 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         float eye=1.-smoothstep(.009,.032,abs(position.y-.684));
         transformed.y+=faceShape.y*eye*cheek*clamp((abs(position.x)-.03)*65.,-1.,1.);
         transformed.y+=faceShape.z*cheek*(1.-smoothstep(.575,.658,position.y));
+        // Move the brow hair with the skin underneath it. Leave the
+        // eyeball and lid margins alone, including during blinks.
+        float inner=1.-smoothstep(.012,.048,abs(position.x));
+        float arch=smoothstep(.695,.707,position.y)*(1.-smoothstep(.718,.744,position.y));
+        if(part<.5 || part>5.5) transformed.y+=arch*cheek*mood.y*(.0015-.005*inner);
         if(part<.5){
           // Draw the upper lid down over the globe. A slight forward arc
           // keeps the iris behind the moving lids at the peak of a blink.
@@ -218,6 +229,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           transformed.z+=close*.002;
           float lip=(1.-smoothstep(.017,.041,abs(position.x)))*smoothstep(.12,.146,position.z);
           transformed.y-=expression.w*lip*(1.-smoothstep(.608,.614,position.y));
+          float corner=smoothstep(.006,.025,abs(position.x))*(1.-smoothstep(.029,.054,abs(position.x)))
+            *(1.-smoothstep(.006,.032,abs(position.y-${mouthY.toFixed(4)})))*cheek;
+          transformed.y+=corner*(.0045*mood.x-.002*mood.y);
+          transformed.x+=corner*sign(position.x)*.0025*mood.x;
         }
       }
       bindPoint=position;
@@ -854,18 +869,19 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     captain(on: boolean) {
       armband.value = Number(on);
     },
-    animate(time: number, offset: number, effort: number, fatigue: number, gasp: number, joy: boolean, _upset: boolean, contact: number) {
+    animate(time: number, offset: number, effort: number, fatigue: number, gasp: number, joy: boolean | number, upset: boolean | number, contact: number) {
       // Replay time and a per-player phase give independent blinks and
       // short glances without timers drifting when the match is paused.
       const cycle = 3.3 + 0.8 * Math.sin(3.7 * offset);
       const phase = (time + offset * 1.91) % cycle;
       const blink = T.MathUtils.smoothstep(phase, 0, 0.072) * (1 - T.MathUtils.smoothstep(phase, 0.085, 0.19));
       const glance = Math.tanh(5 * Math.sin(time * 1.16 + offset * 4));
+      mood.set(Number(joy), Number(upset));
       expression.set(
         blink,
         0.0015 * glance * Math.cos(offset + time * 0.61),
         0.00065 * Math.sin(time * 1.43 + offset),
-        Math.min(0.004, Math.max(0, gasp * 0.002 + (joy ? 0.002 : 0) + effort * 0.001)),
+        Math.min(0.004, Math.max(0, gasp * 0.002 + mood.x * 0.002 + mood.y * 0.001 + effort * 0.001)),
       );
       const wear = Math.min(1, time / 5300);
       state.set(

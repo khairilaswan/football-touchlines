@@ -41,7 +41,7 @@ pub async fn match_whistle(state: State<'_, AppState>, ai: State<'_, AiState>, a
         whistle::check(session, act)?;
         with_career(&state, |w, c, _| {
             let p = whistle::prompt(w, c, session, act, &text);
-            Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, whistle::speakers(w, c, session)))
+            Ok((Request { system: p.system, history: p.history, user: p.user, big: false, json_mode: true }, whistle::speakers(w, c, session)))
         })?
     };
     let mut note = None;

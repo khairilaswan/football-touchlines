@@ -223,7 +223,17 @@ pub async fn phone_send_kickchat(
     text: String,
     subject: Option<Subject>,
 ) -> Result<SendKickChatResult, String> {
-    let ai_enabled = ai.config().mode != Mode::Off;
+    let eff = ai.effective();
+    let ai_enabled = eff.mode != Mode::Off;
+    let budget = fsw_ai::gateway::prompt_budget(&eff, 4096);
+    let max_hist = eff.advanced.history_turns.map(|n| n as usize).unwrap_or(8).min(if budget < 2200 { 4 } else { 8 });
+    let max_group_facts = if budget < 1400 {
+        1
+    } else if budget < 2200 {
+        2
+    } else {
+        3
+    };
 
     // 1. Run deterministic core engine first (seen/ignored, tapping-up, escalation, effects).
     let (mut result, ai_plan) = with_career(&state, |w, c, _| {
@@ -242,7 +252,7 @@ pub async fn phone_send_kickchat(
             .iter()
             .rev()
             .skip(skip_tail)
-            .take(8)
+            .take(max_hist)
             .rev()
             .map(|m| {
                 let is_user = m.from == Who::User;
@@ -262,7 +272,10 @@ pub async fn phone_send_kickchat(
                 let reply = &res.replies[0];
                 let who = reply.from;
                 let focus = talk::role_brief::BriefFocus::for_conversation(w, c, who, subject, None, &recent_texts, &text);
-                let brief = talk::role_brief::build_focused(w, c, who, focus);
+                let mut brief = talk::role_brief::build_focused(w, c, who, focus);
+                if budget < 1800 && brief.facts.len() > 4 {
+                    brief.facts.truncate(4);
+                }
                 let rel = talk::relations::get(w, c, who, Who::User);
                 let avail = phone::availability(w, c, who);
                 let mood_bit = match who {
@@ -299,7 +312,7 @@ pub async fn phone_send_kickchat(
                 Some(KickChatAiPlan::Direct {
                     reply_id: reply.id,
                     speaker: reply.from_name.clone(),
-                    req: Request { system, history, user: text.clone(), big: false },
+                    req: Request { system, history, user: text.clone(), big: false, json_mode: false },
                 })
             }
             _ => {
@@ -325,7 +338,7 @@ pub async fn phone_send_kickchat(
                             Who::Player(pid) => format!(", mood {}", c.talk.mood(pid)),
                             _ => String::new(),
                         };
-                        let top_facts: Vec<String> = brief.facts.iter().take(3).cloned().collect();
+                        let top_facts: Vec<String> = brief.facts.iter().take(max_group_facts).cloned().collect();
                         let facts_block = if top_facts.is_empty() {
                             String::new()
                         } else {
@@ -365,7 +378,7 @@ pub async fn phone_send_kickchat(
 
                     Some(KickChatAiPlan::Group {
                         targets,
-                        req: Request { system, history, user: text.clone(), big: false },
+                        req: Request { system, history, user: text.clone(), big: false, json_mode: true },
                     })
                 }
             }
@@ -392,6 +405,7 @@ pub async fn phone_send_kickchat(
                             history: req.history.clone(),
                             user: req.user.clone(),
                             big: req.big,
+                            json_mode: req.json_mode,
                         };
                         if let Ok(retry_comp) = ai::ask(&ai, &retry_req).await {
                             if let Some(retry_clean) = clean_chat_line(&retry_comp.text, &speaker) {
@@ -437,6 +451,7 @@ pub async fn phone_send_kickchat(
                             history: req.history.clone(),
                             user: req.user.clone(),
                             big: req.big,
+                            json_mode: req.json_mode,
                         };
                         if let Ok(retry_comp) = ai::ask(&ai, &retry_req).await {
                             let retry_stripped = model_text::strip_thinking(&retry_comp.text);
@@ -615,6 +630,7 @@ pub async fn phone_create_group(
                     history: Vec::new(),
                     user: format!("Group \"{}\" created.", tv.title),
                     big: false,
+                    json_mode: false,
                 };
                 Some((tv.id.clone(), msg.id, msg.from_name.clone(), req))
             })
@@ -709,6 +725,7 @@ pub async fn phone_ask_contact(
                     history: Vec::new(),
                     user: format!("Manager asked you for contact details for {target_name}."),
                     big: false,
+                    json_mode: false,
                 };
                 Some((out.thread_id.clone(), reply_msg.id, reply_msg.from_name.clone(), req))
             })

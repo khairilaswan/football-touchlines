@@ -1843,6 +1843,7 @@ export interface AiAdvanced {
   system_prompt: string;
   history_turns: number | null;
   cache: boolean;
+  kv_quant?: boolean;
 }
 
 export interface LocalModel {
@@ -1916,6 +1917,7 @@ export interface AiSettings {
   keys: [string, string][];
   meter: Meter;
   season_cost: number | null;
+  resolved_profile?: AiProfile;
 }
 
 export interface AiProgress {
@@ -2873,6 +2875,8 @@ export interface LivePlayer {
   minutes: number;
   /** Performance Dynamics states active right now (keys into the catalogue). */
   states?: string[];
+  /** Player-specific match mood offset from talks/shouts (-1 to 1). */
+  mood?: number;
 }
 
 export interface LiveSnapshot {
@@ -2887,6 +2891,10 @@ export interface LiveSnapshot {
   formation: [string, string];
   instructions: [Instructions, Instructions];
   mood: [number, number];
+  /** Team aggression/fire from talks and shouts (-1 to 1). */
+  fire?: [number, number];
+  /** Team concentration/focus from talks and shouts (0 to 1). */
+  focus?: [number, number];
   /** Share of a shout's effect if a side shouted now (0.35 to 1). */
   shout_power: [number, number];
   /** Seconds until a side's next shout has full effect. */

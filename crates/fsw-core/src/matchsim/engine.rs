@@ -6680,6 +6680,9 @@ pub struct LivePlayer {
     /// Performance Dynamics states that started during the match.
     #[serde(default)]
     pub states: Vec<crate::pds::Kind>,
+    /// Player-specific match mood offset from talks/shouts (-1 to 1).
+    #[serde(default)]
+    pub mood: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -6695,6 +6698,12 @@ pub struct LiveSnapshot {
     pub formation: [String; 2],
     pub instructions: [Instructions; 2],
     pub mood: [f32; 2],
+    /// Team aggression/fire from talks and shouts (-1 to 1).
+    #[serde(default)]
+    pub fire: [f32; 2],
+    /// Team concentration/focus from talks and shouts (0 to 1).
+    #[serde(default)]
+    pub focus: [f32; 2],
     /// Share of a shout's effect if a side shouted now, 0.35 to 1.
     pub shout_power: [f32; 2],
     /// Seconds until a side's next shout has full effect (0 if it already does).
@@ -7019,6 +7028,7 @@ impl LiveMatch {
                 injured: a.stats.injury_days.is_some(),
                 minutes: ((a.minutes_to.unwrap_or(e.clock) - a.minutes_from) / 60.0).round().max(0.0) as u16,
                 states: if a.on_pitch { e.live_tags(k) } else { Vec::new() },
+                mood: a.mood,
             })
             .collect();
         LiveSnapshot {
@@ -7033,6 +7043,8 @@ impl LiveMatch {
             formation: [e.sheets[0].formation.clone(), e.sheets[1].formation.clone()],
             instructions: [e.sheets[0].instructions.clone(), e.sheets[1].instructions.clone()],
             mood: e.mood,
+            fire: e.fire,
+            focus: e.focus,
             shout_power: [e.shout_power(0), e.shout_power(1)],
             shout_ready_in: [0, 1].map(|t| (e.last_shout[t] + SHOUT_GAP() - e.clock).max(0.0)),
             holder: match e.ball {

@@ -1,5 +1,5 @@
 import * as T from "three";
-import type { DugoutStaff, MatchLook, MatchPlayer, MatchVisuals, TeamSheet } from "../../../../types";
+import type { DugoutStaff, MatchLook, MatchPlayer, MatchVisuals, Note, TeamSheet } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
 import { playerLevel, type Budget } from "./quality";
 import type { Pulse } from "./atmosphere";
@@ -10,7 +10,8 @@ import { athleteSurface, type Outfit } from "./athleteSurface";
 import type { ShirtFronts } from "./brand";
 import type { AthleteArt } from "./athleteModel";
 import { helperSpots } from "../deadBall";
-import { reachHand, shrug } from "./ik";
+import { gestureArm, gestureContact, palmReach, reachHand, shrug } from "./ik";
+import { technicalCue, touchlineResponse, type Cue, type Response } from "./technicalArea";
 import { ease } from "./motion";
 import { benchPose, holdBoard } from "./touchlinePose";
 import { followPath } from "./procession";
@@ -29,7 +30,7 @@ export interface ManagerTouchlineContext {
 
 const { PI, sin, cos } = Math;
 export function coachPosition(L: number, W: number, team: number, time: number) {
-  return { x: L / 2 + (team ? 1 : -1) * 9.5 + 0.59 * sin(0.65 * time + team), z: W + 2.47 };
+  return { x: L / 2 + (team ? 1 : -1) * 9.5 + 0.05 * sin(0.65 * time + team), z: W + 2.47 };
 }
 export function fourthOfficialPosition(L: number, W: number) {
   return { x: L * 0.5, z: W + 2.85 };
@@ -112,6 +113,7 @@ export function touchline(
   fronts?: ShirtFronts,
 ) {
   const updates: ((f: MatchFrame, pulse: Pulse, time: number, warming?: number[], mgr?: ManagerTouchlineContext) => void)[] = [];
+  let cue: Cue | undefined;
   const dark = "#162234",
     trim = "#e3ecf4";
   const models: T.SkinnedMesh[] = [];
@@ -211,41 +213,54 @@ export function touchline(
     scene.add(mesh);
     models.push(mesh);
     if (modelled) actors.push({ mesh, style, level: 3, scale: profile.scale });
-    function pose(x: number, z: number, yaw: number, t: number, seat: number, lift: number, look = 0, hold = 0, lookUp = 0) {
+    const fingers = "grip" in surface && surface.grip instanceof T.Vector2 ? surface.grip : undefined;
+    function pose(x: number, z: number, yaw: number, t: number, seat: number, lift: number, look = 0, hold = 0, lookUp = 0, response?: Response, sway = 0) {
+      const a = response?.body;
+      const step = response?.step ?? 0;
+      const across = (response?.appeal ?? 0) * (team ? 1 : -1);
       const y = T.MathUtils.lerp((profile.hips - 0.004) * profile.scale, 0.52 + 0.092 * profile.scale, seat);
-      root.position.set(x, y, z);
+      root.position.set(x, y - (a?.dip ?? 0) - 0.025 * step, z - 0.17 * step);
       mesh.boundingSphere!.center.copy(root.position);
       root.rotation.set(0, yaw, 0, "YXZ");
       const phase = profile.offset;
       const breath = sin(1.63 * t + phase);
       const lean = 0.035 + seat * (0.17 + 0.15 * sin(phase * 2.7) + 0.045 * sin(t * 0.52 + phase));
-      spine.rotation.set(lean + 0.012 * breath, 0.037 * sin(t + phase), 0.027 * sin(phase) * seat);
+      const rise = 4 * seat * (1 - seat);
+      spine.rotation.set(lean + 0.012 * breath + 0.2 * rise + 0.6 * (a?.lean ?? 0), 0.037 * sin(t + phase) + 0.23 * across, 0.027 * sin(phase) * seat);
+      b[16].rotation.set(0.4 * (a?.lean ?? 0), (a?.twist ?? 0) + 0.22 * across, a?.roll ?? 0);
+      b[17].rotation.set(0, 0, 0);
       // Counter the forward lean. Seated players glance up at a nearby
       // manager and periodically check play, instead of all staring at once.
       const attention = 0.22 * seat * sin(phase * 5.23 + 0.54 * t);
       const pitch = -lean + 0.026 * breath - seat * (0.05 + lookUp + 0.042 * sin(phase + t * 0.74));
-      head.rotation.set(pitch, T.MathUtils.clamp(look + attention, -0.89, 0.89), 0.03 * sin(t * 0.54 + phase), "XYZ");
+      const gaze = T.MathUtils.lerp(look + attention, Math.sign(across) * 0.84, Math.abs(across));
+      head.rotation.set(pitch + (a?.nod ?? 0) - 0.14 * rise, T.MathUtils.clamp(gaze + (a?.shake ?? 0), -0.95, 0.95), 0.03 * sin(t * 0.54 + phase), "XYZ");
+      fingers?.set(0.1, 0.1);
       for (const i of [3, 9]) {
         const side = i === 3 ? -1 : 1;
         const clavicle = b[i === 3 ? 18 : 19];
         clavicle.rotation.set(0, 0, 0);
-        const cheer = player ? lift * (1 + side * 0.18 * sin(phase + 3.1 * t)) : 0;
         b[i].rotation.set(-1.48 * seat, 0, 0.047 * side, "ZXY");
         b[i + 5].rotation.set(0, 0, 0);
         b[side === 1 ? 21 : 20].rotation.x = 0;
         b[i + 1].rotation.set(1.44 * seat, 0, 0);
         b[i + 2].rotation.set(0, 0, 0);
         b[i + 3].rotation.set(
-          -0.28 * seat - 0.93 * hold - 2.04 * cheer,
+          -0.28 * seat - 0.93 * hold,
           0.17 * side,
-          side * (0.12 + lift * (player ? 0.42 : 2.41 + 0.17 * sin(t * 6 + phase))),
+          side * (0.12 + lift * 2.41),
           "ZXY",
         );
-        b[i + 4].rotation.set(-0.25 - 0.65 * seat - 0.89 * hold - 0.82 * cheer, 0, -side * cheer * 0.36);
-        if (cheer > 0) shrug(clavicle, b[i + 3], side);
+        b[i + 4].rotation.set(-0.25 - 0.65 * seat - 0.89 * hold, 0, 0);
       }
-      if ((player || seat > 0.5) && seat > 0) benchPose(b, profile, seat, t);
-      animate(t, profile.offset, 0, 0, 0, lift > 0.5, false, 0);
+      if (team !== undefined || seat > 0.5) benchPose(b, profile, seat, t, step, sway);
+      if (team !== undefined) for (const side of [-1, 1]) {
+        const arm = a?.arms[side === 1 ? 1 : 0];
+        if (arm) gestureArm(b, side, arm, 1, fingers);
+        shrug(b[side === 1 ? 19 : 18], b[side === 1 ? 12 : 6], side);
+        if (arm) gestureContact(b, side, arm, 1, Boolean(player) || seat > 0 || !!response?.stand);
+      }
+      animate(t, profile.offset, 0, 0, 0, a?.joy ?? 0, a?.upset ?? 0, 0);
     }
     return { mesh, pose, profile, animate };
   }
@@ -357,12 +372,12 @@ export function touchline(
 
     const coach = person(dark, colours[i], undefined, true, i);
     coaches[i] = coach.mesh;
-    updates.push((f, p, t, _warming, mgr) => {
+    updates.push((f, _pulse, t, _warming, mgr) => {
       const { x, z } = coachPosition(L, W, i, t);
-      const reacts = p.reaction === i ? p.energy : 0.09 * p.energy;
+      const response = touchlineResponse(cue, i, "manager", -100 - i);
       const isRivalTrespass = Boolean(mgr && mgr.side !== i && mgr.zone === "rival_zone");
       const lookYaw = computeNpcLookYaw(x, z, f.bm, f.bym, mgr && mgr.side !== i ? mgr : null, 8.5, isRivalTrespass);
-      coach.pose(x, z, PI, t, 0, isRivalTrespass ? Math.max(reacts, 0.25) : reacts, lookYaw, 0.23 + 0.22 * sin(t * 0.64));
+      coach.pose(x, z, PI, t, 0, isRivalTrespass ? 0.25 : 0, lookYaw, 0.23 + 0.22 * sin(t * 0.64), 0, response, x - cx);
     });
 
     // Resolve real matchday backroom staff for this dugout (fallback to core trio for legacy replays)
@@ -395,12 +410,12 @@ export function touchline(
         seated: false,
       };
       npcs.staff!.push(staffEntry);
-      updates.push((f, p, t, _warming, mgr) => {
-        const ax = asstBase.x + 0.22 * sin(0.4 * t + i * 2);
+      updates.push((f, _pulse, t, _warming, mgr) => {
+        const ax = asstBase.x + 0.044 * sin(0.4 * t + i * 2);
         const az = asstBase.z;
-        const reacts = p.reaction === i ? p.energy * 0.6 : 0.06 * p.energy;
+        const response = touchlineResponse(cue, i, "assistant", assistantMember.id);
         const lookYaw = computeNpcLookYaw(ax, az, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 7.5);
-        asst.pose(ax, az, PI, t, 0, reacts, lookYaw, 0.52);
+        asst.pose(ax, az, PI, t, 0, 0, lookYaw, 0.52, 0, response, ax - asstBase.x);
         clipBoard.position.set(ax + (i ? -0.18 : 0.18), 1.14, az - 0.3);
         const hand = i ? 12 : 6;
         const bones = asst.mesh.skeleton.bones;
@@ -443,18 +458,18 @@ export function touchline(
         seated: false,
       };
       npcs.staff!.push(staffEntry);
-      updates.push((f, p, t, _warming, mgr) => {
-        const px = medBaseX + 0.1 * sin(0.32 * t + 1.1 + i);
+      updates.push((f, _pulse, t, _warming, mgr) => {
+        const px = medBaseX + 0.034 * sin(0.32 * t + 1.1 + i);
         const pz = medBaseZ;
-        const reacts = p.reaction === i ? p.energy * 0.35 : 0.03 * p.energy;
+        const response = touchlineResponse(cue, i, "physio", physioMember.id);
         const lookYaw = computeNpcLookYaw(px, pz, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 7.0);
-        physio.pose(px, pz, PI, t, 0, reacts, lookYaw, 0.18);
+        physio.pose(px, pz, PI, t, 0, 0, lookYaw, 0.18, 0, response, px - medBaseX);
         medPouch.position.set(px + (i ? 0.23 : -0.23), 0.92 + 0.012 * sin(1.63 * t), pz - 0.12);
         const hand = i ? 6 : 12;
         const bones = physio.mesh.skeleton.bones;
         medGrip.set(0, 0.09, 0);
         medPouch.localToWorld(medGrip);
-        reachHand(bones[hand], bones[hand + 1], bones[hand + 2], medGrip, i ? -1 : 1, 0.72, false);
+        palmReach(bones[hand], bones[hand + 1], bones[hand + 2], medGrip, i ? -1 : 1, 1);
         staffEntry.x = px;
         staffEntry.y = 1.54;
         staffEntry.z = pz;
@@ -489,18 +504,18 @@ export function touchline(
         seated: false,
       };
       npcs.staff!.push(staffEntry);
-      updates.push((f, p, t, _warming, mgr) => {
-        const ax = anBaseX + 0.08 * sin(0.28 * t + 2.4 + i);
+      updates.push((f, _pulse, t, _warming, mgr) => {
+        const ax = anBaseX + 0.034 * sin(0.28 * t + 2.4 + i);
         const az = anBaseZ;
-        const reacts = p.reaction === i ? p.energy * 0.35 : 0.02 * p.energy;
+        const response = touchlineResponse(cue, i, "analyst", analystMember.id);
         const lookYaw = computeNpcLookYaw(ax, az, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 7.0);
-        analyst.pose(ax, az, PI + inward * 0.18, t, 0, reacts, lookYaw, 0.48);
+        analyst.pose(ax, az, PI + inward * 0.18, t, 0, 0, lookYaw, 0.48, 0, response, ax - anBaseX);
         handheld.position.set(ax + (i ? 0.16 : -0.16), 1.15, az - 0.32);
         const hand = i ? 6 : 12;
         const bones = analyst.mesh.skeleton.bones;
         tabGrip.set(0, -0.05, 0.015);
         handheld.localToWorld(tabGrip);
-        reachHand(bones[hand], bones[hand + 1], bones[hand + 2], tabGrip, i ? -1 : 1, 0.9, true);
+        reachHand(bones[hand], bones[hand + 1], bones[hand + 2], tabGrip, i ? -1 : 1, 1, true);
         staffEntry.x = ax;
         staffEntry.y = 1.54;
         staffEntry.z = az;
@@ -530,9 +545,10 @@ export function touchline(
         seated: isSeated,
       };
       npcs.staff!.push(staffEntry);
-      updates.push((f, p, t, _warming, mgr) => {
+      updates.push((f, _pulse, t, _warming, mgr) => {
+        const response = touchlineResponse(cue, i, "coach", member.id);
         if (isSeated) {
-          const stand = p.reaction === i ? T.MathUtils.smoothstep(p.energy, 0.25, 0.85) : 0;
+          const stand = response?.stand ?? 0;
           const sz = baseZ - stand * 0.42;
           const watch = Math.atan2(baseX - f.bm, sz - f.bym);
           const glance = computeNpcLookYaw(baseX, sz, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 4.8);
@@ -540,15 +556,15 @@ export function touchline(
           const lookYaw = T.MathUtils.lerp(watch, glance, interest);
           const distance = mgr && mgr.side === i ? Math.hypot(baseX - mgr.x, sz - mgr.z) : Infinity;
           const lookUp = interest * (1 - T.MathUtils.smoothstep(distance, 2, 4.6)) * Math.atan2(0.4, Math.max(distance, 1));
-          staffNpc.pose(baseX, sz, PI, t, 1 - stand, stand * 0.48, lookYaw, 0, lookUp);
+          staffNpc.pose(baseX, sz, PI, t, 1 - stand, 0, lookYaw, 0, lookUp, response);
+          staffEntry.seated = stand < 0.5;
           staffEntry.x = baseX;
           staffEntry.y = 1.18 + stand * 0.34;
           staffEntry.z = sz;
         } else {
-          const sx = baseX + 0.08 * sin(0.35 * t + idx);
-          const reacts = p.reaction === i ? p.energy * 0.4 : 0.04 * p.energy;
+          const sx = baseX + 0.035 * sin(0.35 * t + idx);
           const lookYaw = computeNpcLookYaw(sx, baseZ, f.bm, f.bym, mgr && mgr.side === i ? mgr : null, 6.5);
-          staffNpc.pose(sx, baseZ, PI, t, 0, reacts, lookYaw, 0.14);
+          staffNpc.pose(sx, baseZ, PI, t, 0, 0, lookYaw, 0.14, 0, response, sx - baseX);
           staffEntry.x = sx;
           staffEntry.y = 1.54;
           staffEntry.z = baseZ;
@@ -601,8 +617,8 @@ export function touchline(
           rec.z = sz;
           rec.warming = true;
         } else {
-          const enthusiasm = 0.5 + 0.5 * sin(player.id * 3.81);
-          const stand = p.reaction === i ? T.MathUtils.smoothstep(p.energy, 0.1 + 0.38 * enthusiasm, 0.82 + 0.19 * enthusiasm) : 0;
+          const response = touchlineResponse(cue, i, "sub", player.id);
+          const stand = response?.stand ?? 0;
           const x = L / 2 + (i ? 1 : -1) * 9.5 + substituteSeat(i, index, subCount);
           const sz = W + 4.34 - stand * 0.44;
           const watch = Math.atan2(x - f.bm, sz - f.bym);
@@ -611,17 +627,7 @@ export function touchline(
           const lookYaw = T.MathUtils.lerp(watch, glance, interest);
           const distance = mgr && mgr.side === i ? Math.hypot(x - mgr.x, sz - mgr.z) : Infinity;
           const lookUp = interest * (1 - T.MathUtils.smoothstep(distance, 2, 4.3)) * Math.atan2(0.4, Math.max(distance, 1));
-          sub.pose(
-            x,
-            sz,
-            PI,
-            t,
-            1 - stand,
-            stand * (0.45 + 0.53 * enthusiasm),
-            lookYaw,
-            0,
-            lookUp,
-          );
+          sub.pose(x, sz, PI, t, 1 - stand, 0, lookYaw, 0, lookUp, response);
           rec.x = x;
           rec.y = 1.18 + stand * 0.35;
           rec.z = sz;
@@ -717,8 +723,9 @@ export function touchline(
     }
     gear.build(scene, true);
   }
-  const step = (f: MatchFrame, pulse: Pulse, warming?: number[], realDt = 0.016, mgr?: ManagerTouchlineContext, walkout?: number) => {
+  const step = (f: MatchFrame, pulse: Pulse, warming?: number[], realDt = 0.016, mgr?: ManagerTouchlineContext, walkout?: number, notes: readonly Note[] = []) => {
     arriving = walkout !== undefined;
+    cue = arriving ? undefined : technicalCue(f, pulse, notes);
     // The match clock stands still before kick-off, but people do not.
     const time = f.viewFrame / f.fps + (walkout ?? 0);
     for (const update of updates) update(f, pulse, time, warming, mgr);

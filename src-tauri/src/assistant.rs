@@ -60,11 +60,15 @@ pub(crate) async fn assistant_say(
             return Ok(AssistantReply { reply, voice: "classic", ai_note: None });
         }
     }
+    let eff = ai.effective();
+    let budget = fsw_ai::gateway::prompt_budget(&eff, 4096);
+    let history_turns = eff.advanced.history_turns;
     let mut history = history.unwrap_or_default();
     // The player's last lines help pick which how-tos go in (follow-ups).
     let recent: Vec<String> = history.iter().filter(|(mine, _)| *mine).map(|(_, t)| t.clone()).collect();
-    let (mut system, user) = with_career(&state, |w, c, _| Ok(assistant::chat_prompt_with(w, c, &text, &screens, &recent)))?;
-    let skip = history.len().saturating_sub(HISTORY);
+    let (mut system, user) = with_career(&state, |w, c, _| Ok(assistant::chat_prompt_with_budget(w, c, &text, &screens, &recent, Some(budget))))?;
+    let max_hist = history_turns.map(|n| (n as usize).min(HISTORY)).unwrap_or(HISTORY);
+    let skip = history.len().saturating_sub(max_hist);
     history.drain(..skip);
     let history: Vec<(bool, String)> = history.into_iter().map(|(mine, t)| (mine, t.chars().take(400).collect())).collect();
     // What the model may quote numbers from: its facts, the request and the chat so far.
@@ -73,8 +77,8 @@ pub(crate) async fn assistant_say(
     // it does not copy its earlier answers; what it said is checked after.
     let earlier: Vec<String> = history.iter().filter(|(mine, _)| !*mine).map(|(_, t)| t.clone()).collect();
     let lines: Vec<(String, String)> = history.iter().map(|(mine, t)| (if *mine { "Manager" } else { "You" }.to_string(), t.clone())).collect();
-    system.push_str(&fsw_core::talk::fresh::transcript("Earlier in this chat", &lines));
-    let req = Request { system, history: Vec::new(), user, big: false };
+    system.push_str(&fsw_core::talk::fresh::transcript_with_limit("Earlier in this chat", &lines, history_turns.map(|n| n as usize)));
+    let req = Request { system, history: Vec::new(), user, big: false, json_mode: true };
     let answer = match ask(&ai, &req).await {
         Ok(c) => match assistant::parse_chat(&c.text) {
             Some(a) => {
@@ -118,7 +122,7 @@ pub(crate) async fn assistant_briefing(state: State<'_, AppState>, ai: State<'_,
     }
     let (system, user) = with_career(&state, |w, c, _| Ok(doing::briefing_prompt(w, c, &facts)))?;
     let known = facts.join(" ");
-    let req = Request { system, history: Vec::new(), user, big: false };
+    let req = Request { system, history: Vec::new(), user, big: false, json_mode: true };
     if let Ok(c) = ask(&ai, &req).await {
         if let Some(a) = assistant::parse_chat(&c.text) {
             let ok = with_career(&state, |w, c, _| Ok(fsw_core::talk::grounding::verify(w, c, &known, &a.reply).is_ok()))?;

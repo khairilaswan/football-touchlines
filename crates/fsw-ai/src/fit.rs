@@ -10,17 +10,26 @@
 
 use crate::gateway::Request;
 
-/// A conservative token estimate (same rule as the prompt builders): the
-/// larger of about 3.6 characters a token and 1.33 tokens a word.
+/// A conservative token estimate (same rule as the prompt builders): accounts
+/// for structured JSON punctuation and non-ASCII characters (accented names,
+/// `£`, `—`) so tight 2K–4K local windows do not undercount.
 pub fn estimate(text: &str) -> u32 {
-    let chars = text.chars().count() as f64;
+    let mut chars = 0u32;
+    let mut dense = 0u32;
+    for c in text.chars() {
+        chars += 1;
+        if !c.is_ascii() || matches!(c, '{' | '}' | '[' | ']' | '"' | ':' | ',') {
+            dense += 1;
+        }
+    }
     let words = text.split_whitespace().count() as f64;
-    (chars / 3.6).max(words * 1.33).ceil() as u32
+    let eff_chars = f64::from(chars) + 0.5 * f64::from(dense);
+    (eff_chars / 3.5).max(words * 1.33).ceil() as u32
 }
 
 /// Estimated tokens for a whole request, with a little for the chat format.
 pub fn tokens(req: &Request) -> u32 {
-    estimate(&req.system) + req.history.iter().map(|(_, t)| estimate(t) + 4).sum::<u32>() + estimate(&req.user) + 16
+    estimate(&req.system) + req.history.iter().map(|(_, t)| estimate(t) + 4).sum::<u32>() + estimate(&req.user) + 24
 }
 
 /// The context size named in a server's "too long" refusal, if `error` is
@@ -62,22 +71,40 @@ pub fn fit(req: &Request, budget: u32) -> Request {
     out
 }
 
-/// Drops whole lines from the middle of `text` (then shortens the longest
-/// line left) until it is about `budget` tokens. The first and last lines
-/// are kept: the persona and the answer format.
+/// Drops whole lines from the middle of `text` (protecting the opening persona
+/// and the trailing answer/JSON format instructions first) until it fits inside
+/// `budget` estimated tokens.
 fn squeeze(text: &str, budget: u32) -> String {
     let mut lines: Vec<&str> = text.lines().collect();
     let joined = |l: &[&str]| l.join("\n");
+    let is_format_line = |l: &str| {
+        let low = l.to_ascii_lowercase();
+        low.contains("answer with json") || low.contains("return only valid json") || low.contains("json only") || low.contains("\"reply\"")
+    };
     while estimate(&joined(&lines)) > budget && lines.len() > 3 {
-        // Lose the line just past the middle, so the start keeps a little more.
-        let i = lines.len() / 2;
+        // Protect opening line(s) and any trailing JSON/format block near the end.
+        let tail_guard = lines
+            .iter()
+            .enumerate()
+            .rev()
+            .take(6)
+            .find(|(_, l)| is_format_line(l))
+            .map(|(idx, _)| idx)
+            .unwrap_or(lines.len().saturating_sub(1));
+        let start_guard = 1usize;
+        let i = if tail_guard > start_guard + 1 {
+            // Drop from the middle of the trimmable body before touching format instructions.
+            start_guard + (tail_guard - start_guard) / 2
+        } else {
+            lines.len() / 2
+        };
         lines.remove(i);
     }
     let mut s = joined(&lines);
     if estimate(&s) > budget {
         // A few huge lines: keep the start and the end of the text.
         let chars: Vec<char> = s.chars().collect();
-        let keep = ((budget as f64) * 3.4) as usize;
+        let keep = ((budget as f64) * 3.2) as usize;
         if keep < chars.len() {
             let head = keep * 2 / 3;
             let tail = keep - head;
@@ -98,6 +125,7 @@ mod tests {
             history: (0..history).map(|i| (i % 2 == 0, format!("Earlier line number {i} of the chat, said a while ago."))).collect(),
             user: "How is the knee?".into(),
             big: false,
+            json_mode: false,
         }
     }
 
@@ -126,6 +154,33 @@ mod tests {
     }
 
     #[test]
+    fn squeeze_preserves_multiline_json_schema_tail() {
+        let mut middle = String::new();
+        for i in 0..80 {
+            middle.push_str(&format!("- Fact {i}: player performed steadily in recent league games.\n"));
+        }
+        let r = Request {
+            system: format!(
+                "You are Alex, the coach.\nWhat you know:\n{middle}Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm\"}}\nKeep keys exact.\nEarlier note."
+            ),
+            history: vec![],
+            user: "Thoughts?".into(),
+            big: false,
+            json_mode: true,
+        };
+        let f = fit(&r, 350);
+        assert!(f.system.contains("Answer with JSON only"), "{}", f.system);
+        assert!(f.system.contains("Keep keys exact."), "{}", f.system);
+    }
+
+    #[test]
+    fn estimator_weights_structured_json_and_non_ascii_higher() {
+        let plain = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let structured = r#"{"reply":"José Müller—£50m","tone":"calm"}"#;
+        assert!(estimate(structured) > estimate(plain));
+    }
+
+    #[test]
     fn small_requests_are_untouched() {
         let r = req(5, 3);
         assert_eq!(fit(&r, 4000), r);
@@ -133,7 +188,7 @@ mod tests {
 
     #[test]
     fn one_huge_line_is_cut_in_the_middle() {
-        let r = Request { system: format!("Start. {} End.", "word ".repeat(20000)), history: vec![], user: "hi".into(), big: false };
+        let r = Request { system: format!("Start. {} End.", "word ".repeat(20000)), history: vec![], user: "hi".into(), big: false, json_mode: false };
         let f = fit(&r, 1000);
         assert!(tokens(&f) <= 1100, "{}", tokens(&f));
         assert!(f.system.starts_with("Start."));

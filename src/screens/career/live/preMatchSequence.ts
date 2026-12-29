@@ -201,35 +201,56 @@ export function buildSocialRoundup(
     });
   } else if (freshIn) {
     const h = deterministicHash(`${seedBase}-fresh`);
+    const freshPlayer = mine.starters.find((p) => p.name === freshIn);
+    const freshText =
+      freshPlayer?.natural_position === "GK"
+        ? `Big call bringing ${surname(freshIn)} straight back between the sticks for this one. ${tag} ${matchTag}`
+        : `Big opportunity for ${surname(freshIn)} coming straight into the ${mine.formation}. Let's see how he links up early. ${tag} ${matchTag}`;
     posts.push({
       id: "fresh-recall",
       initials: "MK",
       author: "Maya K.",
       handle: "@TouchlineWire",
       tone: "tactical",
-      text: `Big opportunity for ${surname(freshIn)} coming straight into the ${mine.formation}. Let's see how he links up early. ${tag} ${matchTag}`,
+      text: freshText,
       likes: 220 + (h % 880),
     });
   }
 
-  // 2. Reaction to our star / captain / flying player
-  const flying = pds?.players.find((p) => p.net > 0);
+  // 2. Reaction to our star / captain / flying player (position-aware so GKs never get outfield playmaker lines)
+  const starterIds = new Set(mine.starters.map((p) => p.id));
+  const flying = pds?.players.find((p) => p.net > 0 && starterIds.has(p.id));
+  const flyingStarter = flying ? mine.starters.find((p) => p.id === flying.id) : undefined;
   const captain = mine.captain_id ? mine.starters.find((p) => p.id === mine.captain_id) : undefined;
   const keyPlayer: MatchPlayer | undefined =
-    (flying ? mine.starters.find((p) => p.id === flying.id) : undefined) ??
+    flyingStarter ??
     captain ??
     [...mine.starters].sort((a, b) => (b.attributes.finishing ?? 0) + (b.attributes.passing ?? 0) - ((a.attributes.finishing ?? 0) + (a.attributes.passing ?? 0)))[0];
   if (keyPlayer) {
     const h = deterministicHash(`${seedBase}-star`);
+    const pos = keyPlayer.natural_position;
+    let keyText: string;
+    if (flyingStarter) {
+      keyText =
+        pos === "GK"
+          ? `${surname(keyPlayer.name)} has been in commanding form all week — huge boost having him between the sticks today. ${tag} ${matchTag}`
+          : `${surname(keyPlayer.name)} has been flying all week — no chance we leave him out for this one. ${tag} ${matchTag}`;
+    } else if (pos === "GK") {
+      keyText = `Big night ahead for ${surname(keyPlayer.name)} between the sticks — his command of the box will be huge today. ${tag} ${matchTag}`;
+    } else if (pos === "CB" || pos === "LB" || pos === "RB") {
+      keyText = `Massive having ${surname(keyPlayer.name)} anchoring the back line in that ${mine.formation}. He sets the tone defensively. ${tag} ${matchTag}`;
+    } else if (pos === "LW" || pos === "RW" || pos === "ST") {
+      keyText = `Of course ${surname(keyPlayer.name)} leads the attack in that ${mine.formation}. He's the one they'll have to stop today. ${tag} ${matchTag}`;
+    } else {
+      keyText = `Of course ${surname(keyPlayer.name)} starts in that ${mine.formation}. Everything runs through him today. ${tag} ${matchTag}`;
+    }
     posts.push({
       id: "key-starter",
       initials: "JA",
       author: "Júnior Adighibe",
       handle: "@TerracePulse",
       tone: "hype",
-      text: flying
-        ? `${surname(keyPlayer.name)} has been flying all week — no chance we leave him out for this one. ${tag} ${matchTag}`
-        : `Of course ${surname(keyPlayer.name)} starts in that ${mine.formation}. Everything runs through him today. ${tag} ${matchTag}`,
+      text: keyText,
       likes: 340 + (h % 1120),
     });
   }
@@ -329,26 +350,83 @@ export function buildBroadcastTicker(
 
 export interface SquadMoodSummary {
   inspired: number;
+  focused: number;
   motivated: number;
   composed: number;
   tense: number;
 }
 
-export function summarizeSquadMood(players: LivePlayer[]): SquadMoodSummary {
-  const out: SquadMoodSummary = { inspired: 0, motivated: 0, composed: 0, tense: 0 };
+export interface SquadMoodContext {
+  teamMood?: number;
+  teamFire?: number;
+  teamFocus?: number;
+  pds?: MatchdayOverview | null;
+}
+
+const INSPIRED_STATE = /fired|inspired|zone|adrenaline|legend|hat_trick|leaders_shout|crowd_surge|comeback|second_wind/;
+const MOTIVATED_STATE = /confidence|boost|determined|prove|motivated|buzzing|on_song|big_game_buzz|faith_restored|mentors_word/;
+const TENSE_STATE = /rattled|deflated|seeing_red|contagious_fear|angry|frustrated|nerv|anxious|pressure_cooker|burnout|unsettled|fear_of_injury|distracted/;
+
+export function summarizeSquadMood(players: LivePlayer[], ctx?: SquadMoodContext): SquadMoodSummary {
+  const out: SquadMoodSummary = { inspired: 0, focused: 0, motivated: 0, composed: 0, tense: 0 };
+  const teamMood = ctx?.teamMood ?? 0;
+  const teamFire = ctx?.teamFire ?? 0;
+  const teamFocus = ctx?.teamFocus ?? 0;
+  const preStatesByPlayer = new Map<number, string[]>();
+  for (const row of ctx?.pds?.players ?? []) {
+    const keys: string[] = [];
+    for (const s of row.states ?? []) {
+      if (s.kind) keys.push(s.kind.toLowerCase());
+      if (s.name) keys.push(s.name.toLowerCase());
+    }
+    if (keys.length > 0) preStatesByPlayer.set(row.id, keys);
+  }
+
   for (const p of players) {
-    const st = (p.states ?? []).map((s) => s.toLowerCase());
-    if (st.some((s) => s.includes("fired") || s.includes("inspired") || s.includes("zone"))) {
+    const liveSt = (p.states ?? []).map((s) => s.toLowerCase());
+    const preSt = preStatesByPlayer.get(p.id) ?? [];
+    const effMood = teamMood + (p.mood ?? 0);
+
+    if (liveSt.some((s) => TENSE_STATE.test(s)) || effMood <= -0.15) {
+      out.tense += 1;
+    } else if (
+      liveSt.some((s) => INSPIRED_STATE.test(s)) ||
+      preSt.some((s) => INSPIRED_STATE.test(s)) ||
+      effMood >= 0.4 ||
+      (effMood >= 0.2 && teamFire >= 0.25)
+    ) {
       out.inspired += 1;
-    } else if (st.some((s) => s.includes("confidence") || s.includes("boost") || s.includes("determined") || s.includes("prove"))) {
+    } else if (teamFocus >= 0.18 && effMood >= -0.05) {
+      out.focused += 1;
+    } else if (
+      liveSt.some((s) => MOTIVATED_STATE.test(s)) ||
+      preSt.some((s) => MOTIVATED_STATE.test(s)) ||
+      effMood >= 0.12 ||
+      teamFire >= 0.2
+    ) {
       out.motivated += 1;
-    } else if (st.some((s) => s.includes("rattled") || s.includes("angry") || s.includes("frustrated") || s.includes("nervous") || s.includes("anxious"))) {
+    } else if (preSt.some((s) => TENSE_STATE.test(s))) {
       out.tense += 1;
     } else {
       out.composed += 1;
     }
   }
   return out;
+}
+
+/**
+ * Perspective-checked subtitle for the manager's dressing room before Turn 1.
+ * Keeps `start.atmosphere_note` neutral for TV/KickFeed while adapting home-crowd
+ * notes to the away team's point of view when `start.side === 1`.
+ */
+export function dressingRoomSubtitle(start: LiveStart): string {
+  const fallback = "Deliver your pre-match team talk or speak to individuals before heading down the tunnel.";
+  const note = start.atmosphere_note?.trim();
+  if (!note) return fallback;
+  if (start.side === 1 && /home support|home crowd|lively .+ support|stands are rocking|supporters/i.test(note)) {
+    return `Packed ${start.stadium} — loud home crowd to silence`;
+  }
+  return note;
 }
 
 export interface Walkout2DActor {
