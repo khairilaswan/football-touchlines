@@ -48,7 +48,7 @@ MATERIALS = {
     "Paint_Yellow": {"rough": 0.75, "colour": "#c4a87c"},
     "Fascia_Ribbon": {"rough": 0.35, "colour": "#16233a", "glow": "#1d6fb8"},
     "Fascia_Sky": {"rough": 0.45, "colour": "#7cc4ee", "glow": "#2f86bd"},
-    "Glass_Band": {"map": "framed_panels", "rough": 0.3, "colour": "#eef3f6", "tile": (6.0, 5.0)},
+    "Glass_Band": {"map": "framed_panels", "rough": 0.35, "colour": "#c2cbd1", "tile": (6.0, 5.0)},
     "Glass_Curtain": {"map": "curtain_wall", "rough": 0.12, "metal": 0.2, "colour": "#c9d3da", "glow": "#ffffff", "glow_map": "curtain_wall_lit", "tile": (9.0, 7.0)},
     "Glass_Green": {"map": "curtain_wall", "rough": 0.12, "metal": 0.2, "colour": "#9fc4b4", "glow": "#ffffff", "glow_map": "curtain_wall_lit", "tile": (9.0, 9.0)},
     "Cladding_Silver": {"map": "ribbed", "rough": 0.42, "metal": 0.45, "colour": "#c3c8cc", "tile": 6.0},
@@ -727,8 +727,8 @@ META = {
     "clearance": {"clearance_x": 5.9, "clearance_z": 6.3},
     "capacity": 60450,
     "cameras": {
-        "stadium_pan": {"orbit_radius": 158.0, "height_y": 76.0, "target_y": 14.0, "start_angle_deg": 40.0, "sweep_deg": 32.0},
-        "crowd_home": {"pos": [0.0, 2.8, -26.0], "aim": [0.0, 7.5, -52.0]},
+        "stadium_pan": {"orbit_radius": 128.0, "height_y": 92.0, "target_y": 6.0, "start_angle_deg": 44.0, "sweep_deg": 32.0},
+        "crowd_home": {"pos": [0.0, 2.8, -22.0], "aim": [0.0, 4.4, -48.0]},
         "crowd_away": {"pos": [40.0, 2.8, -10.0], "aim": [64.0, 6.0, -22.0]},
     },
     "led_boards": [

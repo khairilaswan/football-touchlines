@@ -83,6 +83,8 @@ test("every part that a stadium's meta.json names is in both of its models", () 
 test("stands and signs spell the game's own names", () => {
   const club = { name: "Riverton City", short_name: "riv" };
   assert.equal(letteringWords("club_code", club, "The Meadow"), "RIV");
+  assert.equal(letteringWords("club_code", { name: "Riverton City", short_name: "Riverton C" }, ""), "RC");
+  assert.equal(letteringWords("club_code", { name: "Riverton City", short_name: "" }, ""), "RCI");
   assert.equal(letteringWords("club_last_word", club, "The Meadow"), "CITY");
   assert.equal(letteringWords("club", club, "The Meadow"), "RIVERTON CITY");
   assert.equal(letteringWords("stadium", club, "The Meadow"), "THE MEADOW");

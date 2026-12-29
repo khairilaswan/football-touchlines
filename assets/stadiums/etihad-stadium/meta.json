@@ -107,22 +107,22 @@
   },
   "cameras": {
     "stadium_pan": {
-      "orbit_radius": 158.0,
-      "height_y": 76.0,
-      "target_y": 14.0,
-      "start_angle_deg": 40.0,
+      "orbit_radius": 128.0,
+      "height_y": 92.0,
+      "target_y": 6.0,
+      "start_angle_deg": 44.0,
       "sweep_deg": 32.0
     },
     "crowd_home": {
       "pos": [
         0.0,
         2.8,
-        -26.0
+        -22.0
       ],
       "aim": [
         0.0,
-        7.5,
-        -52.0
+        4.4,
+        -48.0
       ]
     },
     "crowd_away": {
@@ -279,7 +279,7 @@
   },
   "seats": {
     "capacity": 60450,
-    "count": 29161,
+    "count": 29157,
     "sections": 34,
     "away_sections": [
       22,

@@ -240,7 +240,8 @@ class Mesh:
         self.beam(trunk, (x, y, z), (x, y + height * 0.5, z), height * 0.028, 4)
         for k, (r, h) in enumerate(((0.32, 0.55), (0.23, 0.82))):
             c = np.array([x + rng.uniform(-0.05, 0.05) * height, y + height * h, z + rng.uniform(-0.05, 0.05) * height])
-            phi = np.array([-1.0, -0.35, 0.4, 1.0]) * math.pi / 2
+            # The poles stop short of a point, where a triangle would have no normal.
+            phi = np.array([-0.97, -0.35, 0.4, 0.97]) * math.pi / 2
             t = np.arange(7) * 2 * math.pi / 6 + rng.uniform(0, 1)
             rows = []
             for a in phi:

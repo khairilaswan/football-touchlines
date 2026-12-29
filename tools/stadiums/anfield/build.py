@@ -305,7 +305,7 @@ def road(m: Mesh, crowd: Crowd, low: bool):
     edges = [lo, -29, -14.5, 0, 14.5, 29, hi]
     ways = [Way(s, 1.6, 4, 7) for s in edges[1:-1]]
     # Visiting fans sit on the Main Stand's side of this end. Bigger allocations take more of it.
-    away = {0: 0x10, 1: 0x10, 2: 0x10, 3: 0x20, 4: 0x20}
+    away = {0: 0x10, 1: 0x10, 2: 0x10, 3: 0x20, 4: 0x20, 5: 0x20}
     tier(m, ROAD, lower, split(edges, range(16, 22), away), crowd, seat="Seats_Red", ways=ways, ao=deep(1, 0.7), low=low)
     for w in ways:
         way_in(m, ROAD, lower, w, frame="Cladding_Grey")
@@ -725,8 +725,8 @@ META = {
     "clearance": {"clearance_x": 5.4, "clearance_z": 4.0},
     "capacity": 61276,
     "cameras": {
-        "stadium_pan": {"orbit_radius": 150.0, "height_y": 70.0, "target_y": 12.0, "start_angle_deg": 38.0, "sweep_deg": 32.0},
-        "crowd_home": {"pos": [30.0, 2.8, 0.0], "aim": [62.0, 7.5, 0.0]},
+        "stadium_pan": {"orbit_radius": 122.0, "height_y": 62.0, "target_y": 9.0, "start_angle_deg": -62.0, "sweep_deg": 36.0},
+        "crowd_home": {"pos": [34.0, 2.8, 7.0], "aim": [62.0, 5.6, 7.0]},
         "crowd_away": {"pos": [-36.0, 2.8, 14.0], "aim": [-62.0, 5.5, 27.0]},
     },
     "led_boards": [
@@ -759,4 +759,4 @@ def pictures():
 
 
 if __name__ == "__main__":
-    bundle.write(build, pictures(), slug="anfield", half=(52.5, 34.0), meta=META, out=Path(sys.argv[1]) if len(sys.argv) > 1 else None)
+    bundle.write(build, pictures(), slug="anfield", half=(52.5, 34.0), meta=META, played=[(109, 69), (105, 68)], out=Path(sys.argv[1]) if len(sys.argv) > 1 else None)

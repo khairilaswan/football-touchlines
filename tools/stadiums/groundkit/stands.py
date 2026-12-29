@@ -133,12 +133,19 @@ class Crowd:
     def seat(self, x, y, z, yaw, section, row, flags, ao):
         self.rows.append((x, y, z, yaw, section, row, flags, ao))
 
-    def write(self, path, half_l: float, half_w: float) -> dict:
+    def write(self, path, half_l: float, half_w: float, played=()) -> dict:
+        """Writes the seat table. `played` lists the pitches that matches use here, as length and width."""
+        cameras = [(-length / 2 - 13, -0.14 * width) for length, width in played or [(half_l * 2, half_w * 2)]]
         kept = []
         for x, y, z, yaw, section, row, flags, ao in self.rows:
             if abs(x) < half_l + 2.2 and abs(z) < half_w + 2.2:
                 continue
             if 4 <= abs(x) <= 15.2 and half_w + 3 <= z <= half_w + 5.9 and y < 2.45:
+                continue
+            # The "fan in the stands" camera sits here, so nobody else does, or stands right in front of it.
+            if y < 5 and any(
+                math.hypot(x - cx, z - cz) < 0.8 or (0 < x - cx < 2.4 and abs(z - cz) < 0.5 + 0.35 * (x - cx) and y + 1.75 > 4.5) for cx, cz in cameras
+            ):
                 continue
             kept.append(
                 struct.pack(

@@ -33,7 +33,7 @@ def rules() -> dict:
     return {**hidden, **{angle: [] for angle in whole.split()}}
 
 
-def write(build, textures: dict, *, slug: str, half: tuple[float, float], meta: dict, out: Path | None = None) -> Path:
+def write(build, textures: dict, *, slug: str, half: tuple[float, float], meta: dict, played=(), out: Path | None = None) -> Path:
     """`build(low)` returns a Mesh and a Crowd. Prints what the ground costs to load and draw."""
     out = out or ROOT / "assets" / "stadiums" / slug
     out.mkdir(parents=True, exist_ok=True)
@@ -42,7 +42,7 @@ def write(build, textures: dict, *, slug: str, half: tuple[float, float], meta: 
     size = glb.write(full, out / "model.glb", textures)
     small = {k: v.resize((max(4, v.width // 2), max(4, v.height // 2))) for k, v in textures.items()}
     size_low = glb.write(low, out / "lod_low.glb", small, 76)
-    seats = crowd.write(out / "seats.bin", *half)
+    seats = crowd.write(out / "seats.bin", *half, played)
     points = np.concatenate([p[0] for ps in full.parts.values() for p in ps])
     roofs = np.concatenate([p[0] for (n, _), ps in full.parts.items() if n.startswith("Cutaway") for p in ps])
     document = {

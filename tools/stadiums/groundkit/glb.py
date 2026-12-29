@@ -89,6 +89,7 @@ def write(mesh: Mesh, path, textures: dict[str, Image.Image], quality=82) -> int
             base = np.cumsum([0] + [len(p[0]) for p in parts[:-1]])
             points = np.concatenate([p[0] for p in parts]).astype("<f4")
             normals = np.clip(np.rint(np.concatenate([p[1] for p in parts]) * 127), -127, 127).astype("i1")
+            assert np.abs(normals).any(axis=1).all(), f"{node} {material}: a triangle without a normal"
             shades = np.clip(np.rint(np.concatenate([p[3] for p in parts]) * 255), 0, 255).astype("u1")
             faces = np.concatenate([p[4] + b for p, b in zip(parts, base)])
             attributes = {

@@ -507,6 +507,13 @@ function sponsorRibbon(adverts: Mark[]) {
   return map;
 }
 
+/** Three letters for a club, as on a scoreboard: Riverton City is RCI. */
+function clubCode(name: string): string {
+  const [first = "", ...rest] = name.trim().split(/[\s-]+/);
+  if (!rest.length) return first.slice(0, 3);
+  return first[0] + rest[0].slice(0, 2);
+}
+
 /** The words for a stand or a sign, always from the game's own names, so a renamed club or ground reads right. */
 export function letteringWords(text: StadiumLettering["text"], home: { name: string; short_name: string }, stadium: string): string {
   const ground = stadium.trim() || home.name;
@@ -514,7 +521,7 @@ export function letteringWords(text: StadiumLettering["text"], home: { name: str
     stadium: ground,
     stadium_first_word: ground.split(/\s+/)[0],
     club: home.name,
-    club_code: home.short_name,
+    club_code: clubCode(home.short_name || home.name),
     club_last_word: home.name.trim().split(/\s+/).pop() ?? "",
   }[text];
   if (!words) return "";
