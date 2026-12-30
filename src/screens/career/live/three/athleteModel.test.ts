@@ -49,6 +49,38 @@ test("the MakeHuman athlete parses into levels that share one vertex buffer", ()
   }
 });
 
+test("expressions move the face a little, close the eyes, and leave the rest of the body alone", () => {
+  const { attributes } = parseAthlete(meta, bin).geometry(0, 1);
+  const { names, count, table } = meta.faces;
+  const moves = new Int16Array(bin, table, names.length * count * 6); // 0.01 mm, then normals
+  const move = (name: string, vertex: number, axis: number) => {
+    const row = attributes.face.getX(vertex);
+    return row ? moves[(names.indexOf(name) * count + row - 1) * 6 + axis] * 1e-5 : 0;
+  };
+  // The game sets these by name.
+  assert.deepEqual([...names].sort(), ["anger", "blink", "focus", "joy", "pain", "roar", "sad", "shock", "smile", "tired"]);
+  const jaw = { upper: 0, lower: 0 };
+  let corners = 0,
+    lids = 0;
+  for (let i = 0; i < meta.count; i++) {
+    const [x, y, z] = [attributes.position.getX(i), attributes.position.getY(i), attributes.position.getZ(i)];
+    const part = attributes.part.getX(i);
+    assert.ok(attributes.face.getX(i) <= count);
+    if (y < 0.5 || part >= PART.hair) assert.equal(attributes.face.getX(i), 0, "only the head has a face");
+    for (const name of names) assert.ok(Math.hypot(move(name, i, 0), move(name, i, 1), move(name, i, 2)) < 0.035, `${name} at ${y}`);
+    if (part === PART.teeth) {
+      const row = y > 0.62 ? "upper" : y < 0.605 ? "lower" : undefined;
+      if (row) jaw[row] = Math.min(jaw[row], move("roar", i, 1));
+    }
+    if (part !== PART.skin) continue;
+    if (Math.abs(Math.abs(x) - 0.026) < 0.003 && Math.abs(y - 0.6155) < 0.003 && z > 0.13) corners = Math.max(corners, move("smile", i, 1));
+    if (Math.abs(y - 0.69) < 0.006 && z > 0.11) lids = Math.min(lids, move("blink", i, 1));
+  }
+  assert.ok(jaw.upper === 0 && jaw.lower < -0.008, "the lower jaw opens and the upper one stays");
+  assert.ok(corners > 0.003, `the corners of a smile go up, here ${corners} m`);
+  assert.ok(lids < -0.005, `the eyelids come down, here ${lids} m`);
+});
+
 test("skin weights sum to exactly one, so players far from the origin do not tear", () => {
   const weights = new Uint8Array(bin, meta.skinWeight, meta.count * 4);
   const bones = new Uint8Array(bin, meta.skinIndex, meta.count * 4);

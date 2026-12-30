@@ -635,7 +635,7 @@ export async function createStadium(
     if (scene.environment) resources.add(scene.environment);
     shared?.forEach((geometry) => resources.add(geometry));
     athlete?.geometries.forEach((geometry) => resources.add(geometry));
-    if (athlete) [athlete.features, athlete.kit, athlete.shadow, ...athlete.skins].forEach((map) => resources.add(map));
+    if (athlete) [athlete.features, athlete.kit, athlete.shadow, athlete.faces, ...athlete.skins].forEach((map) => resources.add(map));
     scene.traverse((object) => {
       if (object instanceof T.SkinnedMesh) resources.add(object.skeleton);
       if (object instanceof T.InstancedMesh) resources.add(object);

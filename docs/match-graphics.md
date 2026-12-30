@@ -263,6 +263,10 @@ setting a minimum GPU or system memory requirement.
   entering and leaving each level. The economical mesh is reserved for
   small figures and secondary actors. High and Ultra unlock the closest
   mesh. Face and kit shaders follow exertion, expressions, contact and rain.
+- The MakeHuman players have ten expressions, made by `tools/makehuman/faces.py`.
+  `feel` in `athleteSurface.ts` mixes them from joy, disappointment, effort and
+  tiredness. A player's own temper decides whether he laughs or roars after a goal,
+  and whether a miss makes him sad or angry.
 - The body is generated in code, proportioned against stock athlete models:
   about 7.6 heads tall, a thick neck, a shirt that tapers from the shoulders
   to a loose hem with a flat crew neck, and sleeves whose seam climbs the
