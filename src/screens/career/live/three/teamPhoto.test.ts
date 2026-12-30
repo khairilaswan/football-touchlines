@@ -4,9 +4,10 @@ import test from "node:test";
 import * as T from "three";
 import { WALKOUT_PROCESSION_END } from "../walkoutBeats";
 import { skeleton } from "./athlete";
-import { parseAthlete, type AthleteMeta } from "./athleteModel";
+import { parseAthlete, PART, type AthleteMeta } from "./athleteModel";
 import { parseMotion } from "./capture";
 import { fitRig, identity } from "./identity";
+import { armOf } from "./limbs";
 import { frontRow } from "./teamPhoto";
 import { beforeKickOff, photoRows } from "./walkout";
 
@@ -44,9 +45,10 @@ const TRUNK = surface([...LOWER_ARM, ...UPPER_ARM, ...LEGS]),
 /** Both teams on the real body, posed for the picture. */
 function picture(clubs: [number, number], set: number, seconds = 1.2) {
   const slots = Array.from({ length: 22 }, (_, i) => 101 + i * 7 + set * 1000);
-  const profiles = Array.from({ length: 25 }, (_, i) =>
-    identity(slots[i] ?? -i, i < 22 ? ({ id: slots[i], height_cm: 168 + ((i * 13 + set * 5) % 30), attributes: { strength: (i * 37 + set * 11) % 100 } } as never) : undefined, meta),
-  );
+  const profiles = Array.from({ length: 25 }, (_, i) => {
+    const player = { id: slots[i], height_cm: 168 + ((i * 13 + set * 5) % 30), attributes: { strength: (i * 37 + set * 11) % 100 } };
+    return identity(slots[i] ?? -i, i < 22 ? (player as never) : undefined, undefined, meta);
+  });
   const models = profiles.map((p, i) => {
     const mesh = new T.SkinnedMesh(body, new T.MeshBasicMaterial());
     const rig = skeleton(meta.config);
@@ -171,6 +173,35 @@ test("everybody in the photo bends their joints the way people do, with both boo
       // Everybody at the back can be seen over the front row.
       const heads = (row: number[]) => row.map((n) => at(models[team * 11 + n].skeleton.bones[2]).y);
       assert.ok(Math.max(...heads(front)) < Math.min(...heads(back)) - 0.08);
+    });
+  }
+});
+
+test("both ends of a bent row keep the elbow low and rest the palm on the near shoulder", () => {
+  const shirt = used.filter((v) => body.attributes.part.getX(v) === PART.shirt),
+    fullBody = Array.from(index);
+  const at = (bone: T.Bone) => new T.Vector3().setFromMatrixPosition(bone.matrixWorld);
+  for (const set of [0, 1, 2]) {
+    const { models, profiles, skins, rows } = picture([3, 6], set);
+    rows.forEach(({ front }, team) => {
+      for (const side of [1, -1]) {
+        const end = side === 1 ? 0 : front.length - 1,
+          i = team * 11 + front[end],
+          mate = team * 11 + front[end + side];
+        const [shoulder, elbow, wrist] = armOf(models[i].skeleton.bones, side),
+          [near] = armOf(models[mate].skeleton.bones, -side);
+        const arm = at(elbow).sub(at(shoulder)).divideScalar(profiles[i].scale);
+        assert.ok(arm.y < 0.05 && arm.z < -0.1, `slot ${i}: elbow too high or too far forward ${arm.toArray()}`);
+        const palm = new T.Vector3(0, -0.08, 0).applyMatrix4(wrist.matrixWorld);
+        assert.ok(palm.distanceTo(at(near)) < 0.14 * profiles[mate].scale, `slot ${i}: missed the near shoulder`);
+        let gap = Infinity;
+        for (const v of shirt) gap = Math.min(gap, palm.distanceTo(p.fromArray(skins[mate], v * 3)));
+        assert.ok(gap < 0.045, `slot ${i}: palm ${gap} m off the shirt`);
+        // Include the sleeve as well as the trunk so a finger cannot disappear into the shoulder.
+        const hand = models[i].skeleton.bones.indexOf(wrist);
+        const inside = deepest(skins[i], [hand], skins[mate], fullBody);
+        assert.ok(inside < 0.015, `slot ${i}: fingers ${inside} m inside the shoulder`);
+      }
     });
   }
 });
