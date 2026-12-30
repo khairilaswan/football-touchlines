@@ -18,12 +18,17 @@ export function apertureFor(mode: Angle, targetDistance?: number) {
   return 0;
 }
 
-/** One gentle grade per weather and time of day, applied after the
- * tone curve. `lift` tints the shadows, `gain` the highlights. */
+/** Match exposure is anchored to the lighting, never the screen average.
+ * A cut to a white shirt or a bright scoreboard cannot darken the pitch. */
 export function gradeFor(night: boolean, weather: string) {
   const wet = weather === "rain",
     cloudy = wet || weather === "overcast" || weather === "snow";
-  if (night) return { exposure: 1.04, saturation: 0.97, lift: [0.0, 0.004, 0.014], gain: [0.985, 1.0, 1.035] };
+  if (night) return {
+    exposure: weather === "snow" ? 0.92 : wet ? 0.97 : 1.01,
+    saturation: wet ? 0.91 : 0.96,
+    lift: [0.001, 0.002, 0.003],
+    gain: cloudy ? [1.012, 1, 0.994] : [1, 1, 1.012],
+  };
   if (wet) return { exposure: 1.06, saturation: 0.86, lift: [0.004, 0.007, 0.013], gain: [0.975, 0.995, 1.03] };
   if (cloudy) return { exposure: 1.05, saturation: 0.91, lift: [0.003, 0.006, 0.012], gain: [0.99, 1.0, 1.02] };
   return { exposure: 1.07, saturation: 0.97, lift: [0.002, 0.003, 0.005], gain: [1.015, 1.0, 0.985] };
@@ -31,6 +36,8 @@ export function gradeFor(night: boolean, weather: string) {
 
 /** Between two grades: 0 is all of the first, 1 all of the second. */
 export function mixGrades(a: ReturnType<typeof gradeFor>, b: ReturnType<typeof gradeFor>, share: number) {
+  if (share <= 0) return a;
+  if (share >= 1) return b;
   const mix = (x: number, y: number) => x + (y - x) * share;
   return {
     exposure: mix(a.exposure, b.exposure),
@@ -90,9 +97,10 @@ export function broadcastLens(
   quiet?: Quiet,
 ) {
   // Low skips the full-screen resolve and its second pair of render targets.
-  // The materials apply the same tone curve themselves on the way out.
+  // Low maps directly to the display using Three's built-in neutral curve.
   if (!q.taps) {
     renderer.toneMapping = T.NeutralToneMapping;
+    renderer.toneMappingExposure = gradeFor(look.night, look.weather).exposure;
     return {
       render(scene: T.Scene) {
         renderer.render(scene, camera);
@@ -105,13 +113,23 @@ export function broadcastLens(
   }
   const depth = new T.DepthTexture(1, 1, T.UnsignedIntType);
   const gl = renderer.getContext() as WebGL2RenderingContext;
-  const hdr = (q.detail >= 2 || quiet) && renderer.extensions.has("EXT_color_buffer_float");
-  const supported = gl.getInternalformatParameter(gl.RENDERBUFFER, hdr ? gl.RGBA16F : gl.SRGB8_ALPHA8, gl.SAMPLES) as Int32Array;
+  // Medium never reads scene alpha or uses MSAA. Packed RGB keeps the full
+  // range of lamp and fabric highlights in the same four bytes as RGBA8.
+  const floating = renderer.extensions.has("EXT_color_buffer_float");
+  const hdr = (q.detail >= 2 || quiet) && floating;
+  const packed = look.film && !hdr && floating && !q.msaa;
+  const supported = q.msaa
+    ? (gl.getInternalformatParameter(gl.RENDERBUFFER, hdr ? gl.RGBA16F : gl.SRGB8_ALPHA8, gl.SAMPLES) as Int32Array)
+    : [];
   const samples = Math.max(0, ...Array.from(supported).filter((n) => n <= q.msaa && n <= renderer.capabilities.maxSamples));
-  const target = new T.WebGLRenderTarget(1, 1, { depthTexture: depth, samples, type: hdr ? T.HalfFloatType : T.UnsignedByteType });
-  // Eight-bit buffers store linear light with sRGB precision, which keeps
-  // dark seats and shadowed turf free of banding.
-  if (!hdr) target.texture.colorSpace = T.SRGBColorSpace;
+  // The eight-bit fallback uses sRGB storage to keep dark seats and turf smooth.
+  const target = new T.WebGLRenderTarget(1, 1, {
+    depthTexture: depth,
+    samples,
+    format: packed ? T.RGBFormat : T.RGBAFormat,
+    type: packed ? T.UnsignedInt101111Type : hdr ? T.HalfFloatType : T.UnsignedByteType,
+    colorSpace: hdr || packed ? T.LinearSRGBColorSpace : T.SRGBColorSpace,
+  });
   const screen = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const pixel = new T.Vector2();
   // Alpha stores logarithmic view depth to reject disocclusions.
@@ -295,20 +313,24 @@ export function broadcastLens(
       return total>0.?sum/total:vec3(0.);
     }
     #ifdef FILM
-    // How film and television cameras draw light: a soft toe, a steep middle and
-    // a long shoulder (Uchimura's curve for the three parts). Half of it works on
-    // each colour alone, so highlights pale as they do in a photo, and half on the
-    // brightest, so kits keep their hue.
+    // The shoulder joins the midtones at the same value and slope. A long
+    // tail leaves room for folds in white shirts above diffuse white.
     vec3 filmPart(vec3 x){
-      const float m=.20,a=1.22,c=1.26;
-      const float l0=(1.-m)*.36/a,S0=m+l0,S1=m+a*l0,k=a/(1.-S1);
-      vec3 toe=m*pow(max(x,vec3(1e-5))/m,vec3(c)),line=m+a*(x-m),top=1.-(1.-S1)*exp(-k*(x-S0));
-      vec3 w0=1.-smoothstep(vec3(0.),vec3(m),x),w2=step(vec3(S0),x);
-      return toe*w0+line*(1.-w0-w2)+top*w2;
+      const float grey=.18, slope=1.18, start=.38, head=1.-grey-slope*(start-grey);
+      vec3 below=max(1.-x/grey,0.);
+      vec3 line=grey+slope*(x-grey);
+      vec3 toe=line+grey*below*below*(slope-1.-.15*x/grey);
+      vec3 u=max(x-start,0.)*(slope/head);
+      vec3 shoulder=1.-head/(1.+u+.32*u*u);
+      return mix(toe,shoulder,step(vec3(start),x));
     }
     vec3 filmCurve(vec3 c){
       float peak=max(max(c.r,max(c.g,c.b)),1e-4);
-      return mix(c/peak*filmPart(vec3(peak)).x,filmPart(c),.55);
+      // Preserve team dyes in the midtones. Let specular reflections and
+      // emitters converge on the display white even under tinted lamps.
+      float top=filmPart(vec3(peak)).x;
+      vec3 mapped=mix(filmPart(c),c*(top/peak),.46);
+      return mix(mapped,vec3(top),smoothstep(1.25,7.,peak)*.84);
     }
     #endif
     // Khronos PBR Neutral: linear below 0.76, then a smooth shoulder that
@@ -389,8 +411,11 @@ export function broadcastLens(
       #ifdef FILM
       // Bring back the fine detail that smoothing takes out, and let the corners fall off a little.
       vec3 around=.25*(lightAt(coord+vec2(pixel.x,0.))+lightAt(coord-vec2(pixel.x,0.))+lightAt(coord+vec2(0.,pixel.y))+lightAt(coord-vec2(0.,pixel.y)));
-      light=max(light+clamp((centre-around)*.42,-.22*light,.22*light),vec3(0.));
-      light*=exposure*(1.04-.11*dot(radial,radial));
+      // Limit sharpening at bright/dark boundaries such as LED boards.
+      vec3 detail=centre-around;
+      float edge=max(max(abs(detail.r),abs(detail.g)),abs(detail.b));
+      light=max(light+clamp(detail*(.38/(1.+5.*edge)),-.18*light,.18*light),vec3(0.));
+      light*=gain*exposure*(1.02-.065*dot(radial,radial));
       light=filmCurve(light);
       #else
       light*=exposure*(1.03-.05*dot(radial,radial));
@@ -398,7 +423,11 @@ export function broadcastLens(
       #endif
       float lum=dot(light,vec3(.2126,.7152,.0722));
       light=mix(vec3(lum),light,saturation);
+      #ifdef FILM
+      light=clamp(light+lift*(1.-smoothstep(.0,.22,lum)),0.,1.);
+      #else
       light=clamp(light*gain+lift*(1.-light),0.,1.);
+      #endif
       #ifdef TEMPORAL
       // Limit history by local contrast to avoid trails from moving limbs.
       vec3 extent=vec3(.018);

@@ -4,6 +4,7 @@ import type { Budget } from "./quality";
 import { daySky, eveningOf, eveningSky } from "./sky";
 import { softSun } from "./sunShadow";
 import { randomStream } from "./surfaces";
+import { lightBowl } from "./bowlLight";
 
 // Tileable value noise for the high cloud layer. The sky texture is
 // generated once, so there are no extra sky passes or animated seams.
@@ -23,7 +24,7 @@ function cloudField() {
 // and four banks of lamps give wet turf, painted steel and the ball a common
 // horizon. Generate once per venue, without reading back a live cube camera.
 // `dark` is 0 by day, 1 at night and between them at dusk.
-export function skyMap(dark: number, cloudy: boolean, sun: T.Vector3) {
+export function skyMap(dark: number, cloudy: boolean, sun: T.Vector3, banks?: T.Vector3[]) {
   const w = 512,
     h = 256;
   const noise = cloudField();
@@ -59,7 +60,17 @@ export function skyMap(dark: number, cloudy: boolean, sun: T.Vector3) {
         color.multiplyScalar(1 + (1 - dark) * cover * (0.27 * silver - 0.33 * field));
       }
       if (ray.y > 0) color.lerp(bowl, 0.86 * rim(ray));
-      const lamps = dark && dark * Math.exp(-Math.pow((phi - 0.38) * 36, 2)) * Math.pow(Math.abs(Math.sin(2 * theta)), 48) * 16;
+      // Keep glints on wet grass and the ball aligned with the stadium.
+      // The angular size of a bank stays finite even in a small ground.
+      let lamps = 0;
+      if (dark && ray.y > 0) {
+        if (banks) {
+          for (const bank of banks) {
+            const delta = 1 - ray.dot(bank);
+            if (delta < 0.025) lamps += dark * 19 * Math.exp(-350 * delta - 860 * (ray.y - bank.y) ** 2);
+          }
+        } else lamps = dark * Math.exp(-Math.pow((phi - 0.38) * 36, 2)) * Math.pow(Math.abs(Math.sin(2 * theta)), 48) * 16;
+      }
       const disc = (1 - dark) * Math.pow(Math.max(0, ray.dot(sun)), cloudy ? 12 : 310) * (cloudy ? 0.42 : 8);
       const k = (row * w + col) * 4;
       pixels[k] = T.DataUtils.toHalfFloat(color.r + lamps * 0.85 + disc);
@@ -81,12 +92,19 @@ export function skyMap(dark: number, cloudy: boolean, sun: T.Vector3) {
 export const shadowReach = (half: number) => [16, 28, 44, 68].find((r) => r >= half * 0.95) ?? 68;
 
 /** One corner's bank of lamps, with a shadow for everybody on the pitch. */
-function floodlight([x, y, z]: Point, centre: T.Vector3, power: number, size: number) {
-  // Real lamps are aimed so that the far side of a pitch gets as much light
-  // as the near one. So this light does not fade with distance.
-  const lamp = new T.SpotLight(0xe6f1ff, power, 0, Math.PI * 0.47, 0.6, 0);
+function floodlight([x, y, z]: Point, centre: T.Vector3, size: number) {
+  // A bank represents a fan of individually aimed fixtures. Aim down into
+  // its own quadrant so the goal line is lit even under a low roof. The
+  // camera side provides a neutral key, the other side a cooler rim.
+  const front = z > centre.z;
+  const lamp = new T.SpotLight(front ? 0xfffdf9 : 0xdcecff, 1, 0, 1.53, 0.46, 0);
   lamp.position.set(x, y, z);
-  lamp.target.position.copy(centre);
+  lamp.target.position.copy(centre).lerp(lamp.position, 0.7).setY(0);
+  // Compensate for projected area on horizontal turf. Bound the gain
+  // so low masts cannot blow out a player's vertical shirt front.
+  const cosine = y / lamp.position.distanceTo(centre);
+  const weight = (front ? 1.18 : 0.82) * (x < centre.x ? 1.09 : 0.91);
+  const power = weight * T.MathUtils.clamp(0.59 / cosine, 0.98, 1.91);
   const { shadow } = lamp,
     view = shadow.camera,
     target = new T.Object3D();
@@ -100,6 +118,7 @@ function floodlight([x, y, z]: Point, centre: T.Vector3, power: number, size: nu
   shadow.updateMatrices = () => update.call(shadow, { matrixWorld: lamp.matrixWorld, target });
   return {
     lamp,
+    power,
     aim(x: number, z: number, reach: number) {
       const step = reach / 8;
       target.position.set(Math.round(x / step) * step, 0.9, Math.round(z / step) * step);
@@ -128,8 +147,6 @@ export interface Sunlight {
   sunWay: T.IUniform<T.Vector4>;
 }
 type Point = [x: number, y: number, z: number];
-/** Strength of the four banks. The main camera's side gets more, as television asks for. */
-const banks = [0.9, 2.3, 1.05, 2.4];
 
 export function lights(
   scene: T.Scene,
@@ -154,7 +171,7 @@ export function lights(
   const { lerp } = T.MathUtils;
   scene.background = new T.Color(cloudy ? 0xb5c7d4 : 0x90c5ed);
   const fog = new T.Fog(0, cloudy ? 34 : 48, cloudy ? 228 : 330);
-  const fogged = blend(0x27304a, cloudy ? 0xa5b2bf : 0x8da5bf);
+  const fogged = blend(cloudy ? 0x45535e : 0x334452, cloudy ? 0xa5b2bf : 0x8da5bf);
   scene.fog = fog;
   const centre = new T.Vector3(L / 2, 0, W / 2);
   const limit = Math.min(q.shadow, renderer.capabilities.maxTextureSize);
@@ -204,8 +221,8 @@ export function lights(
     sharpen(NEAR_SHADOWS);
     scene.add(local, local.target);
   }
-  const side = floodlit && !corners ? parallel(0xe6f3ff, 2.05) : null;
-  side?.position.set(-0.82, 0.85, -0.68).setLength(112).add(centre);
+  const side = floodlit && !corners ? parallel(0xfffdf9, 2.05) : null;
+  side?.position.set(-0.82, 0.85, 0.68).setLength(112).add(centre);
   const spots: Point[] = [
     [-7, 32, -7],
     [-7, 32, W + 7],
@@ -213,18 +230,20 @@ export function lights(
     [L + 7, 32, W + 7],
   ];
   // An uploaded ground says where its lamps hang. Take the closest to each corner, if they stand all around.
+  const fixtures = (floodlights ?? masts)?.filter((at) => at.every(Number.isFinite) && at[1] > 0);
   const hung = spots.map(([x, , z]) => {
     const away = (at: Point) => Math.hypot(at[0] - x, at[2] - z);
-    return floodlights?.reduce((best, at) => (away(at) < away(best) ? at : best));
+    return fixtures?.length ? fixtures.reduce((best, at) => (away(at) < away(best) ? at : best)) : undefined;
   });
-  const places = hung.every((at, i): at is Point => !!at && hung.indexOf(at) === i) ? hung : spots;
-  const lamps = corners ? places.map((at, i) => floodlight(at, centre, banks[i], Math.min(2048, limit * 0.75))) : [];
+  const places = hung.every((at, i): at is Point => !!at && at[1] >= 18 && hung.indexOf(at) === i) ? hung : spots;
+  const lamps = corners ? places.map((at) => floodlight(at, centre, Math.min(2048, limit * 0.75))) : [];
   lamps.forEach(({ lamp }) => scene.add(lamp, lamp.target));
   const mist = { value: 0 };
+  const dark = { value: 0 };
+  let setBanks: ReturnType<typeof lightBowl> | undefined;
   if (corners)
     for (const from of masts ?? places) {
-      // The visible beam starts at the lamps of the stand or tower. The light
-      // itself keeps one place, so the pitch is as bright on every ground.
+      // The visible beam always starts at the physical fixture.
       const source = new T.Vector3(...from);
       const axis = centre.clone().sub(source);
       const beam = new T.Mesh(
@@ -235,16 +254,27 @@ export function lights(
           side: T.BackSide,
           blending: T.AdditiveBlending,
           uniforms: { density: mist },
-          // It thins out above the grass, so that no edge of the cone shows on it.
-          vertexShader: `varying float fade,height;
+          // Evaluate the view angle per pixel. Interpolating brightness
+          // across long triangles makes a fan of bright stripes in wide shots.
+          vertexShader: `varying vec3 ray,wall;
+          varying float along;
           void main(){
             vec4 v=modelViewMatrix*vec4(position,1.);
-            height=(modelMatrix*vec4(position,1.)).y;
-            fade=pow(uv.y,2.)*pow(abs(dot(normalize(normalMatrix*normal),normalize(v.xyz))),.65);
+            ray=v.xyz;
+            wall=normalMatrix*normal;
+            along=uv.y;
             gl_Position=projectionMatrix*v;
           }`,
-          fragmentShader: `varying float fade,height;uniform float density;
-          void main(){gl_FragColor=vec4(.68,.82,1.,fade*density*smoothstep(1.,14.,height));}`,
+          fragmentShader: `varying vec3 ray,wall;
+          varying float along;
+          uniform float density;
+          void main(){
+            float facing=max(0.,dot(normalize(wall),normalize(ray)));
+            float scatter=facing*facing*along*along*along;
+            // Feather the ends near both the housing and the grass.
+            scatter*=smoothstep(.1,.48,along)*(1.-smoothstep(.94,1.,along));
+            gl_FragColor=vec4(.61,.81,1.,scatter*density);
+          }`,
         }),
       );
       beam.position.lerpVectors(source, centre, 0.5);
@@ -256,16 +286,16 @@ export function lights(
   // shape from bodies and stands and reads as a lit model. The ground colour
   // is bounce light off the turf, cooler sky against a warmer sun.
   const hemisphere = new T.HemisphereLight();
-  const skies = blend(0xd8e6ff, 0xdce9ff),
-    turf = blend(0x818985, cloudy || plain ? 0xa19d83 : 0x7a7a5e);
+  const skies = blend(0xd2e1ee, 0xdce9ff),
+    turf = blend(0xa2ae81, cloudy || plain ? 0xa19d83 : 0x7a7a5e);
   // Broad, low-angle light reflected from the open side of the dugout.
   // Grazes the grass and reaches the eyes even under a canopy.
   const bounce = new T.DirectionalLight();
-  const bounced = blend(0xe8efff, 0xffebd5);
-  bounce.position.set(0.36, 0.12, -1);
+  const bounced = blend(0xfff3e3, 0xffebd5);
+  bounce.position.set(0.36, 0.12, floodlit ? 1 : -1);
   // Keep the back light on all settings.
   const fill = new T.DirectionalLight(0xc7dbf9);
-  fill.position.set(25, 25, 48);
+  fill.position.set(25, 25, floodlit ? -48 : 48);
   scene.add(hemisphere, bounce, fill);
   const dome = floodlit ? eveningSky(cloudy, q.detail) : null;
   if (dome) scene.add(dome);
@@ -308,20 +338,22 @@ export function lights(
     }
     // The camera opens up as the day fades, so the lamps seem to grow.
     const { air } = light,
-      lit = floodlit ? 1 - 0.42 * air : 0;
-    lamps.forEach(({ lamp, aim }, i) => {
-      lamp.intensity = banks[i] * lit;
+      lit = floodlit ? 1 - 0.59 * air - 0.29 * light.sun : 0;
+    lamps.forEach(({ lamp, aim, power }) => {
+      lamp.intensity = power * lit;
       aim(view.x, view.z, shadowReach(view.half));
     });
-    if (side) side.intensity = 2.05 * (1 - 0.3 * air);
-    mist.value = (cloudy ? 0.145 : 0.068) * lit * lit;
+    if (side) side.intensity = 2.25 * lit;
+    mist.value = (cloudy ? 0.16 : 0.082) * lit * lit;
+    dark.value = 1 - air;
+    setBanks?.(lit);
     fogged(fog.color, air);
     skies(hemisphere.color, air);
     turf(hemisphere.groundColor, air);
-    hemisphere.intensity = lerp(corners ? 0.72 : 1.38, cloudy ? 2 : plain ? 1.22 : 0.78, air) - (env ? 0.34 : 0);
+    hemisphere.intensity = lerp(corners ? 0.83 : 1.38, cloudy ? 2 : plain ? 1.22 : 0.78, air) - (env ? 0.34 : 0);
     bounced(bounce.color, air);
-    bounce.intensity = lerp(corners ? 0.25 : 0.4, cloudy ? 0.49 : plain ? 0.51 : 0.3, air);
-    fill.intensity = lerp(corners ? 0.2 : 1.32, cloudy || plain ? 0.4 : 0.22, air);
+    bounce.intensity = lerp(corners ? 0.23 : 0.36, cloudy ? 0.49 : plain ? 0.51 : 0.3, air);
+    fill.intensity = lerp(corners ? 0.29 : 1.28, cloudy || plain ? 0.4 : 0.22, air);
     scene.environmentIntensity = lerp(0.64, cloudy ? 0.85 : 1.5, air);
     dome?.show(clock, above);
     daylight?.show(clock, sun);
@@ -336,9 +368,15 @@ export function lights(
   if (env) {
     // The four HDR lobes in the night map are reflection sources only.
     // Visible floodlights belong on the stadium structure, never in the sky.
-    const sky = skyMap(1 - lightAt(kickoff + 55).air, cloudy, sun);
+    const directions = places.map((at) => new T.Vector3(...at).sub(centre).normalize());
+    const sky = skyMap(1 - lightAt(kickoff + 55).air, cloudy, sun, directions);
     scene.environment = sky;
   }
   if (dome || daylight) scene.background = null;
-  return Object.assign(position, { state });
+  function stands(roots: T.Object3D[]) {
+    if (!floodlit) return;
+    setBanks = lightBowl(roots, L, W, dark);
+    setBanks(state.lamps);
+  }
+  return Object.assign(position, { state, stands });
 }
