@@ -1,5 +1,6 @@
 import * as T from "three";
 import { roundJoints } from "./skinning";
+import { turfOcclusion } from "./contactShadows";
 import type { MatchPlayer } from "../../../../types";
 import type { KitPattern } from "../../../../components/Kit";
 import { FACE_ROW, hairCut, type AthleteArt } from "./athleteModel";
@@ -854,6 +855,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       material.clearcoat*=1.-shut;
     `,
         );
+    turfOcclusion(shader);
   };
   const textures = art.meta.hairStyles;
   return {

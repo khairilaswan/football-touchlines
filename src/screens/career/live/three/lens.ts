@@ -146,8 +146,10 @@ export function broadcastLens(
     phase = 0,
     previous: Angle | undefined;
   const taps = occlusionSamples(q);
-  // Half-resolution occlusion, then a depth-aware 4x4 blur that removes the
-  // per-pixel rotation pattern exactly. Both keep packed depth in G and B.
+  // The match uses the existing half-size targets. R holds visibility,
+  // GB logarithmic depth, and A a compact normal for the bilateral filter.
+  // The estate and other still viewers keep their original sampling pattern.
+  const matchAO = look.film && !quiet;
   const half = { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false };
   const occlusion = taps ? [0, 1].map(() => new T.WebGLRenderTarget(1, 1, half)) : [];
   const shared = {
@@ -161,13 +163,13 @@ export function broadcastLens(
     inverseProjection: { value: new T.Matrix4() },
     projScale: { value: 1 },
     spin: { value: 0 },
-    reach: { value: new T.Vector4(...(quiet?.reach ?? [0.14, 1.3, 0.009, 40])) },
+    reach: { value: new T.Vector4(...(quiet?.reach ?? (matchAO ? [0.36, 1.6, 0.016, 56] : [0.14, 1.3, 0.009, 40]))) },
   };
   const vertexShader = `varying vec2 coord;
     void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}`;
   const sampleOcclusion = new T.ShaderMaterial({
     uniforms: ambient,
-    defines: { SAMPLES: taps || 1 },
+    defines: { SAMPLES: taps || 1, MATCH_AO: matchAO ? 1 : 0 },
     depthTest: false,
     depthWrite: false,
     vertexShader,
@@ -183,6 +185,18 @@ export function broadcastLens(
     // pixels sit on full-resolution texel edges, and on steep turf half a
     // texel of disagreement reads as a step.
     vec3 viewPos(vec2 p){p=(floor(p/pixel)+.5)*pixel;return viewAt(p,texture2D(depthMap,p).r);}
+    #if MATCH_AO
+    // How much of this direction is blocked above the tangent plane.
+    // A sample across a depth discontinuity must be within the world radius.
+    float horizon(vec2 p,vec3 P,vec3 n,float radius){
+      if(any(lessThan(p,vec2(0.)))||any(greaterThanEqual(p,vec2(1.))))return 0.;
+      vec3 delta=viewPos(p)-P;
+      float d2=dot(delta,delta);
+      float elevation=max(0.,dot(delta,n)*inversesqrt(d2+.000001)-.09);
+      float range=max(0.,1.-d2/(radius*radius));
+      return elevation*range*range;
+    }
+    #endif
     void main(){
       vec2 at=(floor(coord/pixel)+.5)*pixel;
       float d=texture2D(depthMap,at).r;
@@ -202,9 +216,30 @@ export function broadcastLens(
       radius=rpx*z/projScale;
       vec2 cell=mod(floor(gl_FragCoord.xy),4.);
       float slot=cell.x+4.*cell.y;
-      float turn=6.2831853*fract(slot*.3125+spin);
       float jitter=fract(slot*.4375+.03);
       float sum=0.;
+      #if MATCH_AO
+      // Pair a short contact probe with a longer one along the same ray.
+      // The larger horizon wins, so a single wall cannot occlude twice.
+      const int rays=SAMPLES/2;
+      // Rotate within a single sector. A full quarter-turn would give
+      // four or eight rays exactly the same directions every frame.
+      float turn=6.2831853*fract(slot*.3125+spin)/float(rays);
+      for(int i=0;i<rays;i++){
+        float angle=turn+6.2831853*float(i)/float(rays);
+        vec2 stepUV=vec2(cos(angle),sin(angle))*pixel;
+        float phase=fract(jitter+float(i)*.618034);
+        float inner=max(1.25,rpx*(.08+.21*phase));
+        float outer=rpx*(.37+.53*phase);
+        float contact=horizon(at+stepUV*inner,P,n,radius*.53);
+        float broad=horizon(at+stepUV*outer,P,n,radius);
+        sum+=max(contact,broad*.81);
+      }
+      float ao=clamp(1.-1.76*sum/float(rays),.34,1.);
+      vec2 normalBits=floor(clamp(n.xy*.5+.5,0.,1.)*15.+.5);
+      float surface=(normalBits.x+16.*normalBits.y)/255.;
+      #else
+      float turn=6.2831853*fract(slot*.3125+spin);
       for(int i=0;i<SAMPLES;i++){
         float t=(float(i)+jitter)/float(SAMPLES);
         float a=turn+t*19.;
@@ -216,11 +251,14 @@ export function broadcastLens(
         sum+=max(0.,1.-vv/(radius*radius))*max(0.,cosine-.14)*near;
       }
       float ao=clamp(1.-2.45*sum/float(SAMPLES),.32,1.);
+      float surface=1.;
+      #endif
       float e=encodeLog(z);
-      gl_FragColor=vec4(ao,floor(e*255.)/255.,fract(e*255.),1.);
+      gl_FragColor=vec4(ao,floor(e*255.)/255.,fract(e*255.),surface);
     }`,
   });
   const blurOcclusion = new T.ShaderMaterial({
+    defines: { MATCH_AO: matchAO ? 1 : 0 },
     uniforms: { ...shared, aoMap: { value: occlusion[0]?.texture }, aoPixel: { value: aoPixel } },
     depthTest: false,
     depthWrite: false,
@@ -230,12 +268,27 @@ export function broadcastLens(
     uniform sampler2D aoMap;
     uniform vec2 aoPixel;
     varying vec2 coord;
+    vec2 facing(float a){
+      float bits=floor(a*255.+.5);
+      return vec2(mod(bits,16.),floor(bits/16.))*(2./15.)-1.;
+    }
     void main(){
       vec4 c=texture2D(aoMap,coord);
       float e=unpackLog(c),sum=0.,total=0.;
+      #if MATCH_AO
+      // Symmetric kernel, with less bleeding across a boot edge or a step.
+      vec2 normal=facing(c.a);
+      for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
+        vec2 offset=vec2(float(x),float(y));
+        vec4 s=texture2D(aoMap,coord+offset*aoPixel);
+        vec2 delta=facing(s.a)-normal;
+        float w=(1.-smoothstep(.002,.012,abs(unpackLog(s)-e)))
+                *(1.-smoothstep(.04,.52,dot(delta,delta)))/(1.+.55*dot(offset,offset));
+      #else
       for(int x=-2;x<2;x++)for(int y=-2;y<2;y++){
         vec4 s=texture2D(aoMap,coord+vec2(float(x),float(y))*aoPixel);
         float w=1.-smoothstep(.004,.02,abs(unpackLog(s)-e));
+      #endif
         sum+=s.r*w;
         total+=w;
       }
@@ -267,6 +320,7 @@ export function broadcastLens(
   if (taps) defines.OCCLUSION = 1;
   if (quiet) defines.QUIET = 1;
   if (look.film) defines.FILM = 1;
+  if (matchAO) defines.MATCH_AO = 1;
   const bloom = (quiet ? quiet.bloom : look.glow) && hdr ? glowChain(renderer, screen) : undefined;
   if (bloom) defines.GLOW = 1;
   const mat = new T.ShaderMaterial({
@@ -378,14 +432,22 @@ export function broadcastLens(
           vec2 o=vec2(float(i-2*(i/2)),float(i/2));
           vec4 s=texture2D(aoMap,base+o*aoPixel);
           vec2 bw=mix(1.-f,f,o);
-          float w=bw.x*bw.y*(1.-smoothstep(.003,.016,abs(unpackLog(s)-e)))+1e-4;
+          float w=bw.x*bw.y*(1.-smoothstep(.003,.016,abs(unpackLog(s)-e)));
+          #ifndef MATCH_AO
+          w+=1e-4;
+          #endif
           sum+=s.r*w;
           total+=w;
         }
-        float ao=sum/total;
         // Lit faces keep more of their light than surfaces in shade.
         float lum=dot(light,vec3(.2126,.7152,.0722));
-        light*=mix(ao,1.,.35*smoothstep(.25,1.4,lum));
+        #ifdef MATCH_AO
+        // If every tap missed a thin foreground object, keep it unshaded.
+        float ao=total>.001?sum/total:1.;
+        light*=mix(ao,1.,.52*smoothstep(.16,1.1,lum)+.48*smoothstep(1.1,2.,lum));
+        #else
+        light*=mix(sum/total,1.,.35*smoothstep(.25,1.4,lum));
+        #endif
       }
       #endif
       #ifdef TEMPORAL
