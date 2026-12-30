@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  DAY_START_TIME_OPTIONS,
   DEFAULT_DAILY_BLOCKS,
+  DEFAULT_DAY_START_MINUTE,
   DEFAULT_TRAINING_RULES,
   HOURLY_PRESETS,
   SESSION_LOAD_MAP,
@@ -13,15 +15,18 @@ import {
   computeHourlyDayLoad,
   computeMicrocycleDays,
   computePresenceSummary,
+  effectiveDayStart,
   exceptionVenueTag,
   formatBlockRange,
   formatDateRangeLabel,
+  formatDayStartSummary,
   groupRoutineCards,
   mondayOfIso,
   patchRoutineCard,
   pickVacantMeetingMinute,
   planAssistantWeek,
   repeatWeight,
+  resolvePreviewDayStart,
   validateDailyBlocks,
 } from "./routineHelpers";
 import type { Session } from "../types";
@@ -484,3 +489,50 @@ test("computeMicrocycleDays sets rest_day=true on any planned non-match day with
   const monday = days.find((d) => d.date === "2026-07-06")!;
   assert.equal(monday.rest_day, false);
 });
+
+test("day-start helpers default to FirstEvent, start home matchdays at 09:00 Stadium, stay in morning on rest days, and format Custom overrides", () => {
+  assert.equal(DEFAULT_DAY_START_MINUTE, 9 * 60);
+  assert.equal(DAY_START_TIME_OPTIONS[0], 8 * 60);
+  assert.equal(DAY_START_TIME_OPTIONS[DAY_START_TIME_OPTIONS.length - 1], 12 * 60);
+
+  assert.deepEqual(
+    effectiveDayStart({ day_start: undefined, start_place: null, start_default: "training_ground" }),
+    { mode: "first_event" },
+  );
+  assert.deepEqual(
+    effectiveDayStart({ day_start: undefined, start_place: "office", start_default: "training_ground" }),
+    { mode: "custom", minute: 9 * 60, place: "office" },
+  );
+
+  const normalDay = resolvePreviewDayStart({ mode: "first_event" }, "training_ground", { matchday: false, rest_day: false });
+  assert.equal(normalDay.clock, "09:00");
+  assert.equal(normalDay.place, "training_ground");
+  assert.equal(formatDayStartSummary({ mode: "first_event" }, normalDay), "First event (09:00 · Training ground)");
+
+  const homeMatch = resolvePreviewDayStart(
+    { mode: "first_event" },
+    "training_ground",
+    { matchday: true, match_label: "v Liverpool", rest_day: false },
+  );
+  assert.equal(homeMatch.clock, "09:00");
+  assert.equal(homeMatch.place, "stadium");
+  assert.equal(formatDayStartSummary({ mode: "first_event" }, homeMatch), "First event (09:00 · Stadium)");
+
+  const awayMatch = resolvePreviewDayStart(
+    { mode: "first_event" },
+    "training_ground",
+    { matchday: true, match_label: "@ Arsenal", rest_day: false },
+  );
+  assert.equal(awayMatch.clock, "09:00");
+  assert.equal(awayMatch.place, "training_ground");
+
+  const restDay = resolvePreviewDayStart({ mode: "first_event" }, "training_ground", { matchday: false, rest_day: true });
+  assert.equal(restDay.clock, "09:00");
+  assert.equal(restDay.place, "training_ground");
+
+  const custom = resolvePreviewDayStart({ mode: "custom", minute: 8 * 60 + 30, place: "home" }, "training_ground");
+  assert.equal(custom.clock, "08:30");
+  assert.equal(custom.place, "home");
+  assert.equal(formatDayStartSummary({ mode: "custom", minute: 8 * 60 + 30, place: "home" }, custom), "Custom (08:30 · Home)");
+});
+

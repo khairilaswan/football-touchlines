@@ -64,6 +64,17 @@ export interface Now {
   away: Spot | null;
 }
 
+export type DayStart =
+  | { mode: "first_event" }
+  | { mode: "custom"; minute: number; place: Place };
+
+export interface DayStartPreview {
+  minute: number;
+  clock: string;
+  place: Place;
+  reason: string;
+}
+
 export interface Spot {
   town: string;
   region: string;
@@ -391,10 +402,14 @@ export interface AgendaView {
   ongoing: Ongoing | null;
   routine_cards: RoutineCard[];
   presets: [Preset, string, string][];
-  /** Where the day starts at eight: the player's choice (null = the job's usual place). */
+  /** Where the day starts (legacy location field synced with day_start). */
   start_place: Place | null;
   start_default: Place;
   start_places: Place[];
+  /** Structured day-start mode: first meaningful event (default) or custom time & location. */
+  day_start?: DayStart;
+  /** Resolved time and location for tomorrow morning under the active day-start setting. */
+  next_day_start?: DayStartPreview;
   /** Live match at the away stadium the player is currently visiting. */
   scout_match_here: ScoutMatch | null;
   scouted_today: boolean;

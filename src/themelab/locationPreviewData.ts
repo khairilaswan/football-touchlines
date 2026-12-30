@@ -386,7 +386,7 @@ function buildVipArrivals(
 export function createInitialLocationPreviewState(options?: { restDay?: boolean }): LocationPreviewState {
   const restDay = Boolean(options?.restDay);
   const baseRoster = INITIAL_ROSTER.map((r) => ({ ...r, person: { ...r.person } }));
-  const minute = 8 * 60;
+  const minute = 9 * 60;
   const roster = buildDynamicRoster(baseRoster, minute, restDay);
   const today: EntryView[] = [
     {
@@ -486,9 +486,11 @@ export function createInitialLocationPreviewState(options?: { restDay?: boolean 
     ongoing: null,
     routine_cards: [],
     presets: [],
-    start_place: "training_ground",
+    start_place: null,
     start_default: "training_ground",
-    start_places: ["training_ground", "office", "home"],
+    start_places: ["training_ground", "office", "academy", "home"],
+    day_start: { mode: "first_event" },
+    next_day_start: { minute: 9 * 60, clock: "09:00", place: "training_ground", reason: "First training session" },
     scout_match_here: null,
     scouted_today: false,
     match_today: null,
@@ -800,11 +802,11 @@ export function applyPreviewContinue(
     );
     return {
       ...prev,
-      notice: `${prefix}Good morning — ${nextIso} at 08:00.`,
+      notice: `${prefix}Good morning — ${nextIso} at 09:00.`,
       view: {
         ...view,
-        now: { ...n, date: nextIso, minute: 8 * 60, slot: "morning", day_over: false },
-        clock: "08:00",
+        now: { ...n, date: nextIso, minute: 9 * 60, slot: "morning", day_over: false },
+        clock: "09:00",
         places: buildPlaces(n.place, prev.roster, nextToday),
         today: nextToday,
         upcoming: [],

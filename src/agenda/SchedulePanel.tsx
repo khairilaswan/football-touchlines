@@ -154,6 +154,7 @@ export default function SchedulePanel({
           view={view}
           onBook={(opts) => setBooking(opts)}
           onOpen={(e) => (e.date === n.date && e.topics.length > 0 ? hold(e) : setTab("meetings"))}
+          onOpenDayStartSettings={() => setTab("routines")}
           onFastForward={async (target, delegateIntervening) => {
             setError(null);
             try {
@@ -210,6 +211,7 @@ export default function SchedulePanel({
           view={view}
           onSet={(r) => run(() => agendaApi.setRoutine(r))}
           onPreset={(p) => run(() => agendaApi.preset(p))}
+          onDayStart={(ds) => run(() => agendaApi.setDayStart(ds))}
           onStartPlace={(p) => run(() => agendaApi.setStartPlace(p))}
           dailyBlocks={dailyBlocks}
           onDailyBlocks={(blocks) => {

@@ -1,7 +1,7 @@
 //! Commands for where the player is, the day planner and meetings.
 
 use fsw_core::career::agenda::{
-    self, AgendaView, Booking, Candidate, Destination, Held, Kind, Place, Preset, Report, Routine, Slot, Step, TimeOption, Topic, Word,
+    self, AgendaView, Booking, Candidate, DayStart, Destination, Held, Kind, Place, Preset, Report, Routine, Slot, Step, TimeOption, Topic, Word,
 };
 use fsw_core::career::view::{self, CareerHeader};
 use fsw_core::career::Stop;
@@ -177,6 +177,14 @@ pub(crate) fn agenda_set_auto(state: State<AppState>, id: u32, auto: bool) -> Re
 pub(crate) fn agenda_start_place(state: State<AppState>, place: Option<Place>) -> Result<AgendaView, String> {
     with_career(&state, |w, c, _| {
         agenda::set_start_place(c, place)?;
+        Ok(agenda::view(w, c))
+    })
+}
+
+#[tauri::command(async)]
+pub(crate) fn agenda_set_day_start(state: State<AppState>, day_start: DayStart) -> Result<AgendaView, String> {
+    with_career(&state, |w, c, _| {
+        agenda::set_day_start(c, day_start)?;
         Ok(agenda::view(w, c))
     })
 }

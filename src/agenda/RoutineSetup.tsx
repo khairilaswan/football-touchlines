@@ -1,13 +1,17 @@
 import { useMemo, useState } from "react";
 import type { DailyBlocks } from "../types";
-import type { AgendaView, Attendance, Cadence, Place, Preset, Routine, RoutineCard, Slot, Topic } from "./types";
+import type { AgendaView, Attendance, Cadence, DayStart, Place, Preset, Routine, RoutineCard, Slot, Topic } from "./types";
 import { PLACE_TITLE, SLOTS, SLOT_TITLE, clockOf } from "./types";
 import {
   ATTENDANCE_OPTIONS,
   CADENCE_OPTIONS,
+  DAY_START_TIME_OPTIONS,
   DEFAULT_DAILY_BLOCKS,
+  DEFAULT_DAY_START_MINUTE,
+  effectiveDayStart,
   formatBlockRange,
   groupRoutineCards,
+  resolvePreviewDayStart,
 } from "./routineHelpers";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -16,6 +20,7 @@ interface RoutineSetupProps {
   view: AgendaView;
   onSet: (r: Routine) => void;
   onPreset: (p: Preset) => void;
+  onDayStart?: (dayStart: DayStart) => void;
   onStartPlace?: (place: Place | null) => void;
   dailyBlocks?: DailyBlocks;
   onDailyBlocks?: (blocks: DailyBlocks) => void;
@@ -42,10 +47,23 @@ function inferPreset(cards: RoutineCard[], presets: [Preset, string, string][]):
  * Manager routine setup: compact preset selector, inline daily club blocks +
  * morning start location, and a clean grouped horizontal row matrix.
  */
-export default function RoutineSetup({ view, onSet, onPreset, onStartPlace, dailyBlocks }: RoutineSetupProps) {
+export default function RoutineSetup({ view, onSet, onPreset, onDayStart, onStartPlace, dailyBlocks }: RoutineSetupProps) {
   const groups = useMemo(() => groupRoutineCards(view.routine_cards), [view.routine_cards]);
   const blocks = dailyBlocks ?? DEFAULT_DAILY_BLOCKS;
   const [selectedPreset, setSelectedPreset] = useState<Preset | null>(null);
+  const currentDayStart = effectiveDayStart(view);
+  const defaultPlace: Place = view.start_default ?? "training_ground";
+  const startPlaces: Place[] =
+    view.start_places && view.start_places.length > 0
+      ? view.start_places
+      : ["training_ground", "office", "academy", "home"];
+  const tomorrowPreview =
+    view.next_day_start ?? resolvePreviewDayStart(currentDayStart, defaultPlace, view.week?.[1], blocks);
+  const [lastCustom, setLastCustom] = useState<{ minute: number; place: Place }>(() =>
+    currentDayStart.mode === "custom"
+      ? { minute: currentDayStart.minute, place: currentDayStart.place }
+      : { minute: DEFAULT_DAY_START_MINUTE, place: defaultPlace },
+  );
 
   const activePreset = selectedPreset ?? inferPreset(view.routine_cards, view.presets);
   const totalActive = view.routine_cards.filter((c) => c.routine.on).length;
@@ -58,6 +76,17 @@ export default function RoutineSetup({ view, onSet, onPreset, onStartPlace, dail
   const handleSet = (r: Routine) => {
     setSelectedPreset(null);
     onSet(r);
+  };
+
+  const applyDayStart = (next: DayStart) => {
+    if (next.mode === "custom") {
+      setLastCustom({ minute: next.minute, place: next.place });
+    }
+    if (onDayStart) {
+      onDayStart(next);
+    } else if (onStartPlace) {
+      onStartPlace(next.mode === "custom" ? next.place : null);
+    }
   };
 
   return (
@@ -116,27 +145,81 @@ export default function RoutineSetup({ view, onSet, onPreset, onStartPlace, dail
           </span>
         </div>
 
-        {view.start_places && onStartPlace && (
-          <label
-            className="rmx-start-place"
-            data-tip="Where you are at eight each morning, unless you stayed overnight in another town. Takes effect from tomorrow."
+        {(onDayStart || onStartPlace) && (
+          <div
+            className="rmx-day-start"
+            data-tip="By default each morning starts at your first meaningful event (09:00 at the training ground, 09:00 at the stadium on home matchdays, or earlier for booked morning meetings). Stays in the morning on rest days. Takes effect from tomorrow."
           >
-            <span>Start my day at</span>
-            <select
-              value={view.start_place ?? ""}
-              onChange={(e) => {
-                const v = e.target.value as Place | "";
-                onStartPlace(v === "" ? null : v);
-              }}
-            >
-              <option value="">Usual ({PLACE_TITLE[view.start_default].toLowerCase()})</option>
-              {view.start_places.map((p) => (
-                <option key={p} value={p}>
-                  {PLACE_TITLE[p]}
-                </option>
-              ))}
-            </select>
-          </label>
+            <span className="rmx-strip-kicker">Day start</span>
+            <div className="rmx-start-toggle" role="group" aria-label="Day start mode">
+              <button
+                type="button"
+                className={`rmx-start-btn ${currentDayStart.mode === "first_event" ? "is-active" : ""}`}
+                aria-pressed={currentDayStart.mode === "first_event"}
+                onClick={() => applyDayStart({ mode: "first_event" })}
+              >
+                First event (auto)
+              </button>
+              <button
+                type="button"
+                className={`rmx-start-btn ${currentDayStart.mode === "custom" ? "is-active" : ""}`}
+                aria-pressed={currentDayStart.mode === "custom"}
+                onClick={() =>
+                  applyDayStart({
+                    mode: "custom",
+                    minute: currentDayStart.mode === "custom" ? currentDayStart.minute : lastCustom.minute,
+                    place: currentDayStart.mode === "custom" ? currentDayStart.place : lastCustom.place,
+                  })
+                }
+              >
+                Custom
+              </button>
+            </div>
+
+            {currentDayStart.mode === "first_event" ? (
+              <span className="rmx-start-preview" title={tomorrowPreview.reason}>
+                Tomorrow: <strong>{tomorrowPreview.clock}</strong> · {PLACE_TITLE[tomorrowPreview.place]}
+              </span>
+            ) : (
+              <div className="rmx-start-custom">
+                <select
+                  aria-label="Custom day start time"
+                  value={currentDayStart.minute}
+                  onChange={(e) =>
+                    applyDayStart({
+                      mode: "custom",
+                      minute: Number(e.target.value),
+                      place: currentDayStart.place,
+                    })
+                  }
+                >
+                  {DAY_START_TIME_OPTIONS.map((m) => (
+                    <option key={m} value={m}>
+                      {clockOf(m)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Custom day start location"
+                  value={currentDayStart.place}
+                  onChange={(e) =>
+                    applyDayStart({
+                      mode: "custom",
+                      minute: currentDayStart.minute,
+                      place: e.target.value as Place,
+                    })
+                  }
+                >
+                  {startPlaces.map((p) => (
+                    <option key={p} value={p}>
+                      {PLACE_TITLE[p]}
+                    </option>
+                  ))}
+                </select>
+                <span className="rmx-start-hint">From tomorrow</span>
+              </div>
+            )}
+          </div>
         )}
       </div>
 

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CareerHeader, Id } from "../types";
-import type { AgendaResult, AgendaView, Booking, Candidate, Destination, Kind, Place, Preset, Report, Routine, ScoutMatch, Slot, Step, TimeOption, Topic, Who, Word } from "./types";
+import type { AgendaResult, AgendaView, Booking, Candidate, DayStart, Destination, Kind, Place, Preset, Report, Routine, ScoutMatch, Slot, Step, TimeOption, Topic, Who, Word } from "./types";
 
 export const agendaApi = {
   view: () => invoke<AgendaView>("agenda_view"),
@@ -27,8 +27,10 @@ export const agendaApi = {
   tripHome: (choice: "now" | "later" | "stay") => invoke<AgendaResult>("agenda_trip_home", { choice }),
   cancel: (id: number) => invoke<AgendaResult>("agenda_cancel", { id }),
   setAuto: (id: number, auto: boolean) => invoke<AgendaView>("agenda_set_auto", { id, auto }),
-  /** Where the day starts at eight; null = the job's usual place. */
+  /** Legacy helper: sets only the start-of-day location (null restores first meaningful event). */
   setStartPlace: (place: Place | null) => invoke<AgendaView>("agenda_start_place", { place }),
+  /** Sets how each morning starts: first meaningful event (default) or custom time & location. */
+  setDayStart: (dayStart: DayStart) => invoke<AgendaView>("agenda_set_day_start", { dayStart }),
   /** Toggles routine diary/meeting reminders in Inbox Deadlines. */
   setInboxReminders: (on: boolean) => invoke<AgendaView>("agenda_set_inbox_reminders", { on }),
   hold: (id: number, topic: Topic) => invoke<{ text: string; open_press: boolean; view: AgendaView }>("agenda_hold", { id, topic }),

@@ -1,6 +1,6 @@
 import type { DailyBlocks, DayEvent, DayPlan, HourConflict, PresenceSummary, Session, TeamIntensity, TrainingRules } from "../types";
-import type { Attendance, Cadence, Preset, Routine, RoutineCard, RoutineCategory } from "./types";
-import { clockOf } from "./types";
+import type { AgendaView, Attendance, Cadence, DayStart, DayStartPreview, Place, Preset, Routine, RoutineCard, RoutineCategory } from "./types";
+import { PLACE_TITLE, clockOf } from "./types";
 
 export const HOUR_STARTS: number[] = [
   9 * 60,
@@ -1397,3 +1397,79 @@ export function patchRoutineCard(cards: RoutineCard[], updated: Routine, windowO
     return rebuildCardSummary({ ...c, routine: { ...c.routine, ...updated } }, windowOpen);
   });
 }
+
+export const DEFAULT_DAY_START_MINUTE = 9 * 60;
+
+/** Half-hour custom day-start options (08:00–12:00). */
+export const DAY_START_TIME_OPTIONS: number[] = [
+  8 * 60,
+  8 * 60 + 30,
+  9 * 60,
+  9 * 60 + 30,
+  10 * 60,
+  10 * 60 + 30,
+  11 * 60,
+  11 * 60 + 30,
+  12 * 60,
+];
+
+/** Active day-start preference from an AgendaView, defaulting to FirstEvent. */
+export function effectiveDayStart(
+  view: Pick<AgendaView, "day_start" | "start_place" | "start_default">,
+): DayStart {
+  if (view.day_start) return view.day_start;
+  if (view.start_place) {
+    return { mode: "custom", minute: DEFAULT_DAY_START_MINUTE, place: view.start_place };
+  }
+  return { mode: "first_event" };
+}
+
+/**
+ * Pure client-side preview of tomorrow's start point (mirrors Rust `resolve_day_start`
+ * when `view.next_day_start` is absent, e.g. in browser previews).
+ */
+export function resolvePreviewDayStart(
+  dayStart: DayStart,
+  defaultPlace: Place,
+  nextDay?: { matchday?: boolean; match_label?: string | null; rest_day?: boolean },
+  dailyBlocks?: DailyBlocks,
+): DayStartPreview {
+  const morningBase = Math.min(11 * 60, Math.max(8 * 60, dailyBlocks?.morning_start ?? DEFAULT_DAY_START_MINUTE));
+  if (dayStart.mode === "custom") {
+    const minute = Math.min(12 * 60, Math.max(8 * 60, dayStart.minute));
+    return {
+      minute,
+      clock: clockOf(minute),
+      place: dayStart.place,
+      reason: "Custom day start",
+    };
+  }
+  const isHomeMatchday = Boolean(nextDay?.matchday && !nextDay?.match_label?.trim().startsWith("@"));
+  if (isHomeMatchday) {
+    return {
+      minute: DEFAULT_DAY_START_MINUTE,
+      clock: clockOf(DEFAULT_DAY_START_MINUTE),
+      place: "stadium",
+      reason: "Matchday at the stadium",
+    };
+  }
+  return {
+    minute: morningBase,
+    clock: clockOf(morningBase),
+    place: defaultPlace,
+    reason: nextDay?.rest_day
+      ? "Morning at the training ground"
+      : defaultPlace === "training_ground"
+        ? "First training session"
+        : "Morning at the club office",
+  };
+}
+
+/** Compact one-line summary for the Diary & Schedule toolbar & Routine strip. */
+export function formatDayStartSummary(dayStart: DayStart, preview: DayStartPreview): string {
+  if (dayStart.mode === "custom") {
+    return `Custom (${clockOf(dayStart.minute)} · ${PLACE_TITLE[dayStart.place]})`;
+  }
+  return `First event (${preview.clock} · ${PLACE_TITLE[preview.place]})`;
+}
+

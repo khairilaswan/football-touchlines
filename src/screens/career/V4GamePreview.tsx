@@ -19,7 +19,7 @@ import type {
   TrainingRules,
   TrainingView,
 } from "../../types";
-import type { AgendaView, DayCell, EntryView, Kind, PersonHere, Place, Preset, Routine, Slot, VipArrival } from "../../agenda/types";
+import type { AgendaView, DayCell, DayStart, EntryView, Kind, PersonHere, Place, Preset, Routine, Slot, VipArrival } from "../../agenda/types";
 import type { ClubPage } from "../../recruitment/types";
 import type { EmailInlineAction, InboxChange, InboxItem, InboxView } from "../../inbox/types";
 import InboxPanel from "../../inbox/InboxPanel";
@@ -109,6 +109,7 @@ import {
   patchRoutineCard,
   pickVacantMeetingMinute,
   planAssistantWeek,
+  resolvePreviewDayStart,
   syncSummaryDay,
 } from "../../agenda/routineHelpers";
 import PlayerDayScheduleCard from "../../agenda/PlayerDayScheduleCard";
@@ -878,7 +879,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [managerOverrides, setManagerOverrides] = useState<[number, number][]>([]);
   const [dateOverrides, setDateOverrides] = useState<Record<string, Session[]>>({});
   const [earlyPlannedWeeks, setEarlyPlannedWeeks] = useState<string[]>([]);
-  const [startPlace, setStartPlace] = useState<Place>("training_ground");
+  const [dayStart, setDayStart] = useState<DayStart>({ mode: "first_event" });
   const [npcCommitments, setNpcCommitments] = useState<NpcPersonalCommitment[]>(() => [
     {
       playerId: 102,
@@ -1220,19 +1221,25 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       entry_ids: [null, null, null],
     }));
     const todayDate = previewTrainingView.days[0]?.date ?? PREVIEW_START_DATE;
+    const todayStart = resolvePreviewDayStart(dayStart, "training_ground", week[0], dailyBlocks);
+    const tomorrowStart = resolvePreviewDayStart(dayStart, "training_ground", week[1], dailyBlocks);
     return {
       active: true,
       now: {
         date: todayDate,
         slot: "morning",
-        minute: 8 * 60,
+        minute: todayStart.minute,
         day_over: false,
-        place: startPlace,
-        place_name: PLACE_SHORT_LABEL[startPlace] ?? "Training Ground",
+        place: todayStart.place,
+        place_name: PLACE_SHORT_LABEL[todayStart.place] ?? "Training Ground",
         town: "London",
         away: false,
       },
-      start_place: startPlace,
+      start_place: dayStart.mode === "custom" ? dayStart.place : null,
+      start_default: "training_ground",
+      start_places: ["training_ground", "office", "academy", "home"],
+      day_start: dayStart,
+      next_day_start: tomorrowStart,
       week,
       today: diaryEntries.filter((e) => e.date === todayDate),
       upcoming: diaryEntries.filter((e) => e.date !== todayDate),
@@ -1244,7 +1251,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
         ["off", "All off", "Clear all recurring routines from your diary."],
       ] as [Preset, string, string][],
     } as unknown as AgendaView;
-  }, [previewTrainingView.days, diaryEntries, routineCards, startPlace]);
+  }, [previewTrainingView.days, diaryEntries, routineCards, dayStart, dailyBlocks]);
 
   const runAssistantPreviewPlan = () => {
     const res = planAssistantWeek({
@@ -1924,6 +1931,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
               ) : previewMode === "diary" ? (
                 <HybridPlanner
                   view={previewAgendaView}
+                  onOpenDayStartSettings={() => setPreviewMode("routines")}
                   onBook={({ date, slot, minute, kind }) => {
                     const nextId = Math.max(2000, ...diaryEntries.map((x) => x.id)) + 1;
                     const chosenKind = kind ?? "office";
@@ -1997,7 +2005,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   onPreset={(p: Preset) => setRoutineCards((prev) => applyPresetToCards(prev, p, true))}
                   dailyBlocks={dailyBlocks}
                   onDailyBlocks={setDailyBlocks}
-                  onStartPlace={(p) => setStartPlace(p ?? "training_ground")}
+                  onDayStart={setDayStart}
                 />
               ) : previewMode === "training" ? (
                 <>

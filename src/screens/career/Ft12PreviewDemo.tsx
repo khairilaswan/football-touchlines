@@ -3,9 +3,9 @@ import DynamicsPanel from "../../dynamics/DynamicsPanel";
 import RoutineSetup from "../../agenda/RoutineSetup";
 import MeetingsBoard from "../../agenda/MeetingsBoard";
 import LocationPanel, { type LocationPreviewAction } from "../../agenda/LocationPanel";
-import type { AgendaView, EntryView, Place, Preset, Routine } from "../../agenda/types";
-import { PLACE_TITLE, travelDetail } from "../../agenda/types";
-import { buildManagerRoutineCards } from "../../agenda/routineHelpers";
+import type { AgendaView, DayStart, EntryView, Place, Preset, Routine } from "../../agenda/types";
+import { PLACE_TITLE, clockOf, travelDetail } from "../../agenda/types";
+import { buildManagerRoutineCards, resolvePreviewDayStart } from "../../agenda/routineHelpers";
 import {
   applyLocationPreviewAction,
   createInitialLocationPreviewState,
@@ -305,7 +305,7 @@ export default function Ft12PreviewDemo({
 
   // 1. Live RoutineSetup state backed by production AgendaView shape
   const [routineCards, setRoutineCards] = useState(() => buildManagerRoutineCards(true, false));
-  const [startPlace, setStartPlace] = useState<Place | null>(null);
+  const [dayStart, setDayStart] = useState<DayStart>({ mode: "first_event" });
 
   // 2. Live MeetingsBoard state
   const [upcomingMeetings, setUpcomingMeetings] = useState<EntryView[]>(PREVIEW_UPCOMING_MEETINGS);
@@ -330,11 +330,13 @@ export default function Ft12PreviewDemo({
         ["light", "Light touch", "Big-game press and monthly board/recruitment check-ins; routine ones covered."],
         ["off", "Nothing regular", "No recurring routines booked automatically. Schedule manually as needed."],
       ],
-      start_place: startPlace,
+      start_place: dayStart.mode === "custom" ? dayStart.place : null,
       start_default: "training_ground",
       start_places: ["training_ground", "office", "academy", "home"],
+      day_start: dayStart,
+      next_day_start: resolvePreviewDayStart(dayStart, "training_ground"),
     };
-  }, [routineCards, startPlace]);
+  }, [routineCards, dayStart]);
 
   const handleSetRoutine = (updated: Routine) => {
     setRoutineCards((prev) =>
@@ -499,9 +501,13 @@ export default function Ft12PreviewDemo({
           view={routineAgendaView}
           onSet={handleSetRoutine}
           onPreset={handleRoutinePreset}
-          onStartPlace={(p) => {
-            setStartPlace(p);
-            showToast(p ? `Day start set to ${PLACE_TITLE[p]}.` : "Day start reset to job default.");
+          onDayStart={(ds) => {
+            setDayStart(ds);
+            showToast(
+              ds.mode === "first_event"
+                ? "Day start set to first meaningful event (auto)."
+                : `Day start set to ${clockOf(ds.minute)} at ${PLACE_TITLE[ds.place]}.`,
+            );
           }}
         />
       )}

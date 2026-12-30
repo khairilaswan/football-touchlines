@@ -10,7 +10,13 @@ import {
   slotForMinute,
   venueIconFor,
 } from "./plannerHelpers";
-import { formatDateRangeLabel, formatShortDayDate } from "./routineHelpers";
+import {
+  effectiveDayStart,
+  formatDateRangeLabel,
+  formatDayStartSummary,
+  formatShortDayDate,
+  resolvePreviewDayStart,
+} from "./routineHelpers";
 import { computeManagerTravelConflicts, formatClockMin } from "./npcScheduleHelpers";
 import {
   type FastForwardTarget,
@@ -38,6 +44,8 @@ export interface HybridPlannerProps {
   onShiftEntry?: (entry: EntryView, nextMinute: number) => void;
   /** Optional fast-forward handler to jump directly to a chosen future slot. */
   onFastForward?: (target: FastForwardTarget, delegateIntervening: boolean) => Promise<void> | void;
+  /** Opens Routine settings to adjust start-of-day time and location. */
+  onOpenDayStartSettings?: () => void;
 }
 
 interface SlotContextMenu {
@@ -61,8 +69,19 @@ interface PendingFastForward {
  * - Option B slot fast-forward: right-click context menu or hover `»` quick-jump with intervening-meeting delegation prompt
  * - Mirrors First Team Squad Schedule across the rolling 2-week horizon; Week 3+ shows confirmed matches, meetings & events only
  */
-export default function HybridPlanner({ view, onBook, onOpen, onShiftEntry, onFastForward }: HybridPlannerProps) {
+export default function HybridPlanner({
+  view,
+  onBook,
+  onOpen,
+  onShiftEntry,
+  onFastForward,
+  onOpenDayStartSettings,
+}: HybridPlannerProps) {
   const n = view.now;
+  const currentDayStart = effectiveDayStart(view);
+  const tomorrowPreview =
+    view.next_day_start ?? resolvePreviewDayStart(currentDayStart, view.start_default ?? "training_ground", view.week?.[1]);
+  const dayStartSummary = formatDayStartSummary(currentDayStart, tomorrowPreview);
   const allDays = view.week;
   const firstDate = allDays[0]?.date ?? n.date;
   const lastDate = allDays[allDays.length - 1]?.date ?? firstDate;
@@ -207,6 +226,18 @@ export default function HybridPlanner({ view, onBook, onOpen, onShiftEntry, onFa
             })}
           </div>
         </div>
+        {onOpenDayStartSettings && (
+          <button
+            type="button"
+            className="planner-day-start-btn"
+            onClick={onOpenDayStartSettings}
+            title="Change when and where your day starts in Routine settings"
+          >
+            <span className="planner-day-start-kicker">Day start</span>
+            <strong>{dayStartSummary}</strong>
+            <span className="planner-day-start-action">Change</span>
+          </button>
+        )}
       </div>
 
       <div className="cal-nav-bar" aria-label="Personal diary date navigation">

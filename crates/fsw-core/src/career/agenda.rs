@@ -586,8 +586,13 @@ pub struct Routine {
     pub window_boost: bool,
 }
 
-/// The day starts at eight and the diary closes at eleven at night.
+/// Earliest valid diary clock (08:00) and diary close (23:00).
 pub const DAY_START: u16 = 8 * 60;
+/// Default morning start time (09:00, aligned with training arrival and open club offices).
+pub const DEFAULT_START_MINUTE: u16 = 9 * 60;
+/// Valid half-hour bounds for custom day-start times (08:00–12:00).
+pub const CUSTOM_START_MIN: u16 = DAY_START;
+pub const CUSTOM_START_MAX: u16 = 12 * 60;
 pub const DAY_END: u16 = 23 * 60;
 /// Journeys longer than this go the day before (or come back the day after).
 const OVERNIGHT: u16 = 3 * 60 + 30;
@@ -633,7 +638,29 @@ pub struct Now {
 }
 
 fn day_start() -> u16 {
-    DAY_START
+    DEFAULT_START_MINUTE
+}
+
+/// How each morning's starting time and location are chosen.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum DayStart {
+    /// Start at the first meaningful event of the day (default: 09:00 at the
+    /// training ground, 09:00 at the stadium on home matchdays, or an earlier
+    /// non-delegated morning booking). Stays in the morning on rest days.
+    #[default]
+    FirstEvent,
+    /// Always start at a fixed time and location chosen in Diary & Schedule.
+    Custom { minute: u16, place: Place },
+}
+
+/// Resolved starting point for a given date (also surfaced as tomorrow's preview in Diary & Schedule).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct DayStartPreview {
+    pub minute: u16,
+    pub clock: String,
+    pub place: Place,
+    pub reason: String,
 }
 
 /// "08:00".
@@ -677,10 +704,12 @@ pub struct Agenda {
     /// Today's trip home from another town.
     #[serde(default)]
     pub trip_home: TripHome,
-    /// Where the day starts at eight, chosen by the player; `None` uses the
-    /// job's usual place (see [`start_default`]).
+    /// Legacy start-of-day location (synced with `day_start` for save compatibility).
     #[serde(default)]
     pub start_place: Option<Place>,
+    /// How the player starts each morning (`FirstEvent` by default, or `Custom { minute, place }`).
+    #[serde(default)]
+    pub day_start: Option<DayStart>,
     /// Matchdays the manager arrived late to or missed altogether.
     #[serde(default)]
     pub absences: Vec<AbsenceRecord>,
@@ -763,12 +792,11 @@ pub fn active(career: &Career) -> bool {
 
 // ------------------------------------------------------------ location
 
-fn default_place(career: &Career) -> Place {
-    career.agenda.start_place.unwrap_or_else(|| start_default(career))
-}
+/// The places a custom day start can choose.
+pub const START_PLACES: [Place; 4] = [Place::Office, Place::TrainingGround, Place::Academy, Place::Home];
 
-/// Where a job starts the day when the player has not chosen: a manager at
-/// the training ground, an owner or director at the office.
+/// Where a job starts the day when no specific event directs it elsewhere:
+/// a manager at the training ground, an owner or director at the office.
 pub fn start_default(career: &Career) -> Place {
     if career.seat.manager {
         Place::TrainingGround
@@ -777,18 +805,158 @@ pub fn start_default(career: &Career) -> Place {
     }
 }
 
-/// The places a day can start at.
-pub const START_PLACES: [Place; 4] = [Place::Office, Place::TrainingGround, Place::Academy, Place::Home];
+/// Active day-start preference, honouring legacy `start_place` overrides from older saves.
+pub fn day_start_setting(career: &Career) -> DayStart {
+    if let Some(ds) = career.agenda.day_start {
+        return ds;
+    }
+    if let Some(place) = career.agenda.start_place {
+        return DayStart::Custom { minute: DEFAULT_START_MINUTE, place };
+    }
+    DayStart::FirstEvent
+}
 
-/// Sets where the day starts from tomorrow (`None` = the job's usual place).
-pub fn set_start_place(career: &mut Career, place: Option<Place>) -> Result<(), String> {
-    if let Some(p) = place {
-        if !START_PLACES.contains(&p) {
+/// Sets how each morning starts from tomorrow (`FirstEvent` or `Custom { minute, place }`).
+pub fn set_day_start(career: &mut Career, setting: DayStart) -> Result<(), String> {
+    if let DayStart::Custom { minute, place } = setting {
+        if !START_PLACES.contains(&place) {
             return Err("The day can start at the office, the training ground, the academy or at home.".into());
         }
+        if !(CUSTOM_START_MIN..=CUSTOM_START_MAX).contains(&minute) || !minute.is_multiple_of(30) {
+            return Err("Day start time must be on the hour or half hour between 08:00 and 12:00.".into());
+        }
     }
-    career.agenda.start_place = place;
+    career.agenda.day_start = Some(setting);
+    career.agenda.start_place = match setting {
+        DayStart::FirstEvent => None,
+        DayStart::Custom { place, .. } => Some(place),
+    };
     Ok(())
+}
+
+/// Legacy helper setting only the start-of-day location (`None` restores `FirstEvent`).
+pub fn set_start_place(career: &mut Career, place: Option<Place>) -> Result<(), String> {
+    match place {
+        None => set_day_start(career, DayStart::FirstEvent),
+        Some(p) => {
+            let minute = match day_start_setting(career) {
+                DayStart::Custom { minute, .. } => minute,
+                DayStart::FirstEvent => DEFAULT_START_MINUTE,
+            };
+            set_day_start(career, DayStart::Custom { minute, place: p })
+        }
+    }
+}
+
+/// True when `date` has an active first-team training session scheduled in the morning window.
+fn has_active_morning_training(career: &Career, date: Date) -> bool {
+    let t = &career.training;
+    let wd = usize::from(date.weekday());
+    let hourly: &[super::training::Session] = match t.date_overrides.get(&date) {
+        Some(custom) if custom.len() == super::training::HOURLY_SLOTS => custom.as_slice(),
+        _ => &t.hourly[wd],
+    };
+    hourly.iter().enumerate().any(|(idx, s)| {
+        super::training::HOUR_STARTS
+            .get(idx)
+            .is_some_and(|&st| st < 12 * 60 && s.is_active_player())
+    })
+}
+
+/// Resolves the starting time and location for `date`, given whether the player woke up away.
+pub fn resolve_day_start(career: &Career, date: Date, away: bool) -> DayStartPreview {
+    let morning_base = if career.seat.manager {
+        career.training.daily_blocks.morning_start.clamp(DAY_START, 11 * 60)
+    } else {
+        DEFAULT_START_MINUTE
+    };
+
+    let make = |minute: u16, place: Place, reason: String| DayStartPreview {
+        minute,
+        clock: clock(minute),
+        place,
+        reason,
+    };
+
+    match day_start_setting(career) {
+        DayStart::Custom { minute, place } => {
+            let m = minute.clamp(CUSTOM_START_MIN, CUSTOM_START_MAX);
+            if away {
+                make(m, Place::Hotel, "Overnight stay".into())
+            } else {
+                make(m, place, "Custom day start".into())
+            }
+        }
+        DayStart::FirstEvent => {
+            // Find the earliest planned, non-delegated diary entry in the morning up to `morning_base`.
+            let earliest_morning_entry = career
+                .agenda
+                .entries
+                .iter()
+                .filter(|e| {
+                    e.date == date
+                        && e.status == Status::Planned
+                        && e.kind != Kind::DayOff
+                        && !is_auto_flow_entry(e)
+                        && !(e.kind.meeting() && e.auto)
+                })
+                .min_by_key(|e| e.start());
+
+            if away {
+                if let Some(e) = earliest_morning_entry.filter(|e| e.start() < morning_base) {
+                    let m = e.start().clamp(DAY_START, morning_base);
+                    return make(m, Place::Hotel, format!("Before {}", e.title().to_lowercase()));
+                }
+                return make(morning_base, Place::Hotel, "Overnight stay".into());
+            }
+
+            // 1) A non-delegated booking strictly earlier than the normal morning start (e.g. 08:00/08:30).
+            if let Some(e) = earliest_morning_entry.filter(|e| e.start() < morning_base) {
+                let m = e.start().clamp(DAY_START, morning_base);
+                let place = if e.kind == Kind::Travel { start_default(career) } else { e.place() };
+                return make(m, place, e.title());
+            }
+
+            // 2) Home matchday: start at 09:00 at the stadium so the squad & staff are right there.
+            if let Some(f) = match_today(career, date) {
+                if f.home == career.club_id && !f.neutral {
+                    let m = DEFAULT_START_MINUTE.min(f.ko().saturating_sub(90).max(DAY_START));
+                    return make(m, Place::Stadium, "Matchday at the stadium".into());
+                }
+            }
+
+            // 3) Explicit personal day off.
+            if career
+                .agenda
+                .entries
+                .iter()
+                .any(|e| e.date == date && e.status == Status::Planned && e.kind == Kind::DayOff)
+            {
+                return make(morning_base, Place::Home, "Day off".into());
+            }
+
+            // 4) Non-delegated booking right at `morning_base` (e.g. 09:00 presser or board meeting).
+            if let Some(e) = earliest_morning_entry.filter(|e| e.start() == morning_base) {
+                let place = if e.kind == Kind::Travel { start_default(career) } else { e.place() };
+                return make(morning_base, place, e.title());
+            }
+
+            // 5) Default morning arrival: stay in the morning even on rest days or afternoon-only days.
+            let base_place = start_default(career);
+            let reason = if career.seat.manager {
+                if match_today(career, date).is_some() {
+                    "Matchday morning".into()
+                } else if has_active_morning_training(career, date) {
+                    "First training session".into()
+                } else {
+                    "Morning at the training ground".into()
+                }
+            } else {
+                "Morning at the club office".into()
+            };
+            make(morning_base, base_place, reason)
+        }
+    }
 }
 
 /// Toggles whether routine diary/meeting reminders appear as Deadline items in the Inbox.
@@ -800,8 +968,8 @@ fn match_today(career: &Career, date: Date) -> Option<&super::Fixture> {
     career.season.fixtures.iter().find(|f| f.date == date && (f.home == career.club_id || f.away == career.club_id))
 }
 
-/// Brings `now` up to today: a new day starts at the office at eight,
-/// unless the player stayed overnight somewhere else.
+/// Brings `now` up to today: starts at the first meaningful morning event by default
+/// (or the player's custom time and place), unless staying overnight in another town.
 fn refresh(career: &mut Career) {
     let today = career.date;
     if career.agenda.now.as_ref().is_some_and(|n| n.date == today) {
@@ -814,21 +982,32 @@ fn refresh(career: &mut Career) {
     career.agenda.last_busy = None;
     career.agenda.trip_home = TripHome::default();
     let away = career.agenda.overnight.take();
-    let place = if away.is_some() { Place::Hotel } else { default_place(career) };
-    career.agenda.now = Some(Now { date: today, slot: Slot::Morning, place, day_over: false, minute: DAY_START, away });
+    let start = resolve_day_start(career, today, away.is_some());
+    career.agenda.now = Some(Now {
+        date: today,
+        slot: Slot::at(start.minute),
+        place: start.place,
+        day_over: false,
+        minute: start.minute,
+        away,
+    });
 }
 
 fn now(career: &Career) -> Now {
     match &career.agenda.now {
         Some(n) if n.date == career.date => n.clone(),
-        _ => Now {
-            date: career.date,
-            slot: Slot::Morning,
-            place: default_place(career),
-            day_over: false,
-            minute: DAY_START,
-            away: career.agenda.overnight.clone(),
-        },
+        _ => {
+            let away = career.agenda.overnight.clone();
+            let start = resolve_day_start(career, career.date, away.is_some());
+            Now {
+                date: career.date,
+                slot: Slot::at(start.minute),
+                place: start.place,
+                day_over: false,
+                minute: start.minute,
+                away,
+            }
+        }
     }
 }
 
@@ -5685,10 +5864,12 @@ pub struct AgendaView {
     /// Every routine with what the routine screen needs to explain it.
     pub routine_cards: Vec<RoutineCard>,
     pub presets: Vec<(Preset, &'static str, &'static str)>,
-    /// Where the day starts: the player's choice, if any, and the job's usual place.
+    /// Where the day starts: legacy place field plus the structured day-start mode & tomorrow preview.
     pub start_place: Option<Place>,
     pub start_default: Place,
     pub start_places: Vec<Place>,
+    pub day_start: DayStart,
+    pub next_day_start: DayStartPreview,
     /// If the player is currently at another club's ground on a matchday, the live match they can scout.
     pub scout_match_here: Option<ScoutMatch>,
     /// True if the player already watched `scout_match_here` today.
@@ -6272,9 +6453,10 @@ fn place_status(world: &World, career: &Career, p: Place, people: usize, away: O
         }
         Place::TrainingGround => {
             let active_ev = next_entry_at(&[Kind::TeamMeeting, Kind::Training]);
+            let tg_start = career.training.daily_blocks.morning_start;
             let hint = if people == 0 {
-                if minute < crate::talk::life_tune::clock::TRAINING_IN() {
-                    Some(format!("Training starts at {}", clock(crate::talk::life_tune::clock::TRAINING_IN())))
+                if minute < tg_start {
+                    Some(format!("Training starts at {}", clock(tg_start)))
                 } else {
                     Some("Finished for the day".into())
                 }
@@ -6902,6 +7084,8 @@ fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaV
         start_place: career.agenda.start_place,
         start_default: start_default(career),
         start_places: START_PLACES.to_vec(),
+        day_start: day_start_setting(career),
+        next_day_start: resolve_day_start(career, today.add_days(1), career.agenda.overnight.is_some() || career.agenda.trip_home.stay),
         scout_match_here,
         scouted_today,
         match_today: match_today_info,
@@ -7254,7 +7438,7 @@ mod tests {
         }
         let v = view(&world, &mut career);
         assert_eq!(v.now.place, Place::Office);
-        assert_eq!(v.now.minute, DAY_START);
+        assert_eq!(v.now.minute, DEFAULT_START_MINUTE);
         book(
             &world,
             &mut career,
@@ -7277,14 +7461,14 @@ mod tests {
         }
         assert_eq!(place(&career), Place::TrainingGround);
         assert_eq!(now(&career).minute, 10 * 60 + Kind::Training.minutes());
-        // Then nothing more: on to tomorrow, at the office at eight.
+        // Then nothing more: on to tomorrow, at the office at nine.
         match next(&mut world, &mut career, &pack) {
             Step::Day { .. } => {}
             s => panic!("expected the next day, got {s:?}"),
         }
         assert_eq!(career.date, day.add_days(1));
         let n = now(&career);
-        assert_eq!((n.place, n.minute, n.away.is_none()), (Place::Office, DAY_START, true));
+        assert_eq!((n.place, n.minute, n.away.is_none()), (Place::Office, DEFAULT_START_MINUTE, true));
     }
 
     #[test]
@@ -7292,10 +7476,11 @@ mod tests {
         let (pack, mut world, mut career) = setup(Seat::club(true, false), 27);
         // No pre-season friendlies: a match day would hold the diary up.
         career.extra.preseason.auto = false;
+        let base_min = now(&career).minute;
         go(&world, &mut career, Place::TrainingGround).unwrap();
-        assert_eq!(now(&career).minute, DAY_START + 20);
+        assert_eq!(now(&career).minute, base_min + 20);
         go(&world, &mut career, Place::Academy).unwrap();
-        assert_eq!(now(&career).minute, DAY_START + 25);
+        assert_eq!(now(&career).minute, base_min + 25);
         // The furthest club in the country, visited in the morning.
         let far = destinations(&world, &career).into_iter().filter(|d| d.nation == home(&world, &career).nation).next_back().unwrap();
         assert!(far.minutes > 120, "{far:?}");
@@ -7758,6 +7943,130 @@ mod tests {
             serde_json::to_value(&hud_read).unwrap(),
             "view_hud_read must match view_hud when hud_ready is true"
         );
+    }
+
+    #[test]
+    fn day_starts_at_first_meaningful_event_with_people_present() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 91);
+        let day = free_day(&career, 1);
+        career.date = day;
+        career.agenda.now = None;
+        let v = view(&world, &mut career);
+        assert_eq!(v.day_start, DayStart::FirstEvent);
+        assert_eq!(v.now.minute, 9 * 60);
+        assert_eq!(v.now.place, Place::TrainingGround);
+        assert!(!v.here.is_empty(), "manager starting at 09:00 training ground should immediately see people present");
+    }
+
+    #[test]
+    fn home_matchday_starts_at_0900_at_stadium_with_squad_present() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 92);
+        let day = free_day(&career, 2);
+        let opp = world.clubs.iter().find(|c| c.id != career.club_id).unwrap().id;
+        let fid = career.season.fixtures.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+        career.season.fixtures.push(super::super::Fixture {
+            id: fid,
+            competition_id: 0,
+            kind: super::super::FixtureKind::League,
+            round: 1,
+            round_name: "Matchday 1".into(),
+            date: day,
+            home: career.club_id,
+            away: opp,
+            neutral: false,
+            knockout: false,
+            result: None,
+            leg: 0,
+            venue: None,
+            kickoff: 15 * 60,
+            televised: false,
+        });
+        career.date = day;
+        career.agenda.now = None;
+        let v = view(&world, &mut career);
+        assert_eq!(v.now.minute, 9 * 60);
+        assert_eq!(v.now.place, Place::Stadium);
+        assert!(!v.here.is_empty(), "home matchday at 09:00 stadium should have squad & staff present");
+    }
+
+    #[test]
+    fn rest_day_and_afternoon_only_training_stay_in_the_morning() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 93);
+        let day = free_day(&career, 3);
+        // Schedule afternoon-only training (all morning slots Rest).
+        let mut custom = vec![super::super::training::Session::Rest; super::super::training::HOURLY_SLOTS];
+        custom[5] = super::super::training::Session::Tactics; // 14:00
+        career.training.date_overrides.insert(day, custom);
+        career.date = day;
+        career.agenda.now = None;
+        let v = view(&world, &mut career);
+        assert_eq!(v.now.minute, 9 * 60, "afternoon-only training day must stay in the morning");
+        assert_eq!(v.now.place, Place::TrainingGround);
+
+        // Full rest day also stays in the morning.
+        let rest_day = free_day(&career, 4);
+        career.training.date_overrides.insert(rest_day, vec![super::super::training::Session::Rest; super::super::training::HOURLY_SLOTS]);
+        career.date = rest_day;
+        career.agenda.now = None;
+        let v2 = view(&world, &mut career);
+        assert_eq!(v2.now.minute, 9 * 60, "rest day must stay in the morning");
+        assert_eq!(v2.now.place, Place::TrainingGround);
+    }
+
+    #[test]
+    fn early_non_delegated_meeting_pulls_day_start_earlier_and_custom_overrides() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 94);
+        let day = free_day(&career, 2);
+        // Book an 08:30 non-delegated club meeting at the office.
+        book(
+            &world,
+            &mut career,
+            Booking {
+                kind: Kind::ClubMeeting,
+                date: day,
+                slot: Slot::Morning,
+                invitees: None,
+                urgent: true,
+                auto: false,
+                club: None,
+                minute: Some(8 * 60 + 30),
+                now: false,
+            },
+        )
+        .unwrap();
+        let resolved = resolve_day_start(&career, day, false);
+        assert_eq!(resolved.minute, 8 * 60 + 30);
+        assert_eq!(resolved.place, Place::Office);
+
+        // Switching to Custom overrides FirstEvent and validates bounds.
+        assert!(set_day_start(&mut career, DayStart::Custom { minute: 7 * 60, place: Place::Home }).is_err());
+        assert!(set_day_start(&mut career, DayStart::Custom { minute: 8 * 60 + 15, place: Place::Home }).is_err());
+        assert!(set_day_start(&mut career, DayStart::Custom { minute: 8 * 60, place: Place::Stadium }).is_err());
+        set_day_start(&mut career, DayStart::Custom { minute: 8 * 60, place: Place::Home }).unwrap();
+
+        let custom = resolve_day_start(&career, day, false);
+        assert_eq!(custom.minute, 8 * 60);
+        assert_eq!(custom.place, Place::Home);
+
+        // TrainingGround empty hint at 08:00 accurately reports training start at 09:00.
+        career.date = day;
+        career.agenda.now = None;
+        let v = view(&world, &mut career);
+        assert_eq!(v.now.minute, 8 * 60);
+        assert_eq!(v.now.place, Place::Home);
+        let tg = v.places.iter().find(|p| p.place == Place::TrainingGround).unwrap();
+        if tg.people == 0 {
+            assert_eq!(tg.status_hint.as_deref(), Some("Training starts at 09:00"));
+        }
+
+        // Switching back to FirstEvent restores automatic early-meeting resolution.
+        set_day_start(&mut career, DayStart::FirstEvent).unwrap();
+        assert_eq!(resolve_day_start(&career, day, false).minute, 8 * 60 + 30);
+
+        // Legacy save migration: start_place = Some(Office) with day_start = None.
+        career.agenda.day_start = None;
+        career.agenda.start_place = Some(Place::Office);
+        assert_eq!(day_start_setting(&career), DayStart::Custom { minute: DEFAULT_START_MINUTE, place: Place::Office });
     }
 }
 

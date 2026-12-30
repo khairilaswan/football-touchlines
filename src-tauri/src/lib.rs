@@ -1381,6 +1381,7 @@ pub fn run() {
             agenda::agenda_cancel,
             agenda::agenda_set_auto,
             agenda::agenda_start_place,
+            agenda::agenda_set_day_start,
             agenda::agenda_set_inbox_reminders,
             agenda::agenda_hold,
             agenda::agenda_routine,
