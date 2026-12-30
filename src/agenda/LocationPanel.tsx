@@ -36,6 +36,7 @@ import {
   groupHerePeople,
   partitionPlaces,
   subscribeLocationNotice,
+  type LocationNoticePayload,
 } from "./locationHelpers";
 import {
   dismissVipArrival,
@@ -64,7 +65,7 @@ import "./location-panel.css";
 const CityPage = lazy(() => import("../city/CityPage"));
 const HomePage = lazy(() => import("../home/HomePage"));
 
-const SUMMON_PLACES: Place[] = ["office", "training_ground", "academy", "boardroom", "town"];
+const SUMMON_PLACES: Place[] = ["office", "training_ground", "academy", "boardroom"];
 
 export type LocationPreviewAction =
   | { kind: "go"; place: Place }
@@ -153,7 +154,7 @@ export default function LocationPanel({
   const [meetingPress, setMeetingPress] = useState(false);
   const [visiting, setVisiting] = useState(false);
   const [inviting, setInviting] = useState(false);
-  const [mapping, setMapping] = useState(false);
+  const [mapping, setMapping] = useState<"map" | "invite" | null>(null);
   const [atHome, setAtHome] = useState(false);
   const [hereGroup, setHereGroup] = useState<string>("all");
   const [hereQuery, setHereQuery] = useState("");
@@ -183,8 +184,9 @@ export default function LocationPanel({
 
   useEffect(() => {
     if (isPreview) return;
-    const applyPayload = (payload: { message: string; view?: AgendaView; seq: number }) => {
+    const applyPayload = (payload: LocationNoticePayload) => {
       if (payload.view) setLiveView(payload.view);
+      if (payload.city) setMapping("map");
       noteSeqRef.current = Math.max(noteSeqRef.current + 1, payload.seq);
       setNoteState({ text: payload.message, seq: noteSeqRef.current });
     };
@@ -499,7 +501,7 @@ export default function LocationPanel({
               );
             })}
             {!isPreview && (
-              <button type="button" className="loc-rail-btn" onClick={() => setMapping(true)} data-tip={`See ${view.town}, who is out there, and other towns to visit`}>
+              <button type="button" className="loc-rail-btn" onClick={() => setMapping("map")} data-tip={`Places to go in ${view.town}, your plans there, and other towns to visit`}>
                 <PinIcon />
                 <span>City map</span>
               </button>
@@ -861,14 +863,20 @@ export default function LocationPanel({
                 type="button"
                 className="secondary small"
                 onClick={() => setInviting(true)}
-                data-tip={
-                  n.place === "town"
-                    ? "Invite someone to meet you for coffee or dinner in town"
-                    : `Ask a player, staff member, agent or reporter to come to the ${PLACE_TITLE[n.place].toLowerCase()}`
-                }
+                data-tip={`Ask a player, staff member, agent or reporter to come to the ${PLACE_TITLE[n.place].toLowerCase()}`}
               >
-                {n.place === "town" ? "Meet someone in town…" : "Invite here…"}
+                Invite here…
               </button>
+            )}
+            {n.place === "town" && !isPreview && (
+              <>
+                <button type="button" className="secondary small" onClick={() => setMapping("invite")}>
+                  Invite someone
+                </button>
+                <button type="button" className="small" onClick={() => setMapping("map")}>
+                  Open the city map
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -964,7 +972,7 @@ export default function LocationPanel({
         {view.here.length === 0 && (
           <p className="muted small">
             {n.place === "town"
-              ? "Nobody you know is spotted in town right now. Try around lunch or in the evening, or invite someone to meet you here."
+              ? "You cannot tell from the street who is out. Open the city map to go in somewhere, or invite someone."
               : n.place === "boardroom"
                 ? "The boardroom is empty outside board meetings and home matchdays. Executives work from the club office."
                 : n.place === "press_room"
@@ -1153,11 +1161,18 @@ export default function LocationPanel({
               const kind = talkKindFor(who);
               return kind && (() => setChat(kind));
             }}
+            inviteFirst={mapping === "invite"}
+            callOff={(entry) => run(() => agendaApi.cancel(entry))}
+            answer={(id, yes) => run(() => cityApi.answer(id, yes))}
+            onView={(v) => {
+              setLiveView(v);
+              onChange();
+            }}
             run={(label, minutes, errand) =>
               guardActivity(`${label} (${duration(minutes)})`, minutes, "Do it anyway", () => run(() => cityApi.run(errand)))
             }
             seeHome={() => setAtHome(true)}
-            onClose={() => setMapping(false)}
+            onClose={() => setMapping(null)}
           />
         </Suspense>
       )}
@@ -1333,7 +1348,7 @@ function InviteHereDialog({
 
   return (
     <Modal
-      title={place === "town" ? "Meet someone in town" : `Invite to the ${PLACE_TITLE[place].toLowerCase()}`}
+      title={`Invite to the ${PLACE_TITLE[place].toLowerCase()}`}
       onClose={onClose}
       footer={
         <button type="button" className="secondary" onClick={onClose}>
@@ -1342,9 +1357,7 @@ function InviteHereDialog({
       }
     >
       <p className="small muted">
-        {place === "town"
-          ? "Invite a player, staff member, agent or reporter to join you for coffee or dinner in town (takes 10 min; they stay for ~2.5 hours)."
-          : `Call a club staff member, player, agent or reporter over to the ${PLACE_TITLE[place].toLowerCase()} for a face-to-face chat (takes 10 min).`}
+        {`Call a club staff member, player, agent or reporter over to the ${PLACE_TITLE[place].toLowerCase()} for a face-to-face chat (takes 10 min).`}
       </p>
       <input placeholder="Search by name or role…" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <div className="travel-list">

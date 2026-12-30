@@ -55,7 +55,7 @@ export function buildCity(site: T.Object3D, plan: CityPlan, city: CityView, pale
     pins = new Map<Venue, T.Vector3>();
   for (const [venue, plot] of Object.entries(plan.venues) as [Venue, Plot][]) {
     const s = new Structure(palette, 0.05),
-      name = city.venues.find((v) => v.venue === venue)?.name ?? "",
+      name = city.venues.find((v) => v.venue === venue)?.title ?? "",
       top = places[venue](s, plot, look, name, fine);
     s.root.position.set(plot.x, 0, plot.z);
     s.root.rotation.y = quarter(plot.front);

@@ -1546,6 +1546,7 @@ fn agenda_kind_key(k: super::agenda::Kind) -> &'static str {
         Kind::Travel => "travel",
         Kind::ClubEvent => "club_event",
         Kind::MediaSpot => "media_spot",
+        Kind::Appointment => "appointment",
     }
 }
 

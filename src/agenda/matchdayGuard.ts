@@ -32,6 +32,7 @@ export const KIND_DURATION_MINUTES: Record<Kind, number> = {
   travel: 0,
   club_event: 90,
   media_spot: 60,
+  appointment: 90,
   press_conference: 45,
   club_meeting: 60,
   board_meeting: 60,

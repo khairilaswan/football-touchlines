@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::date::Date;
 use crate::model::{City, Climate, Club, Id, World};
 use crate::rng::hash_str;
 
@@ -98,25 +99,62 @@ impl Town {
         tidy(usual as f64 * (f64::from(self.cost) / USUAL_COST).powf(2.2))
     }
 
-    /// An invented name for the city's restaurant, hotel and so on.
-    pub fn venue_name(&self, venue: Venue) -> &'static str {
+    /// How many places of this kind football people go to. The map shows one sign for all of them.
+    pub fn houses(&self, venue: Venue) -> u8 {
+        match venue {
+            Venue::Restaurant | Venue::Hotel | Venue::Pub => 1 + self.size / 25,
+            Venue::GolfClub => 1 + self.size / 34,
+            _ => 1,
+        }
+    }
+
+    /// An invented name for one of the restaurants, hotels and so on. Another evening out is at another one.
+    pub fn venue_name(&self, venue: Venue, date: Date, house: u8) -> &'static str {
         let south = matches!(self.style, Style::Mediterranean | Style::Latin);
+        // The length of a list is never a multiple of three, so that no name comes back on the next day.
         let names: &[&'static str] = match venue {
-            Venue::Restaurant if south => &["La Mesa Larga", "Casa Ondina", "The Olive Yard", "Il Cortile Verde", "Bodega Nueve"],
-            Venue::Restaurant => &["The Copper Table", "Mallow & Thyme", "The Long Pantry", "Salt Lane Kitchen", "The Quiet Fork", "Ember & Oat"],
-            Venue::Hotel if south => &["Hotel Belsano", "Hotel Miradorra", "Palazzo Corvelle", "Hotel Las Almenas"],
-            Venue::Hotel => &["Hotel Alderwick", "The Larkspur", "The Merivane", "Carrow House Hotel", "Hotel Osterlane"],
+            Venue::Restaurant if south => &[
+                "La Mesa Larga",
+                "Casa Ondina",
+                "The Olive Yard",
+                "Il Cortile Verde",
+                "Bodega Nueve",
+                "Taverna Lumera",
+                "La Pergola Azul",
+                "Casa Brisel",
+                "El Horno Viejo",
+                "Osteria Calvena",
+            ],
+            Venue::Restaurant => &[
+                "The Copper Table",
+                "Mallow & Thyme",
+                "The Long Pantry",
+                "Salt Lane Kitchen",
+                "The Quiet Fork",
+                "Ember & Oat",
+                "The Blue Larder",
+                "Fennel Row",
+                "The Tin Lantern",
+                "Harbour & Hearth",
+            ],
+            Venue::Hotel if south => &["Hotel Belsano", "Hotel Miradorra", "Palazzo Corvelle", "Hotel Las Almenas", "Hotel Rivamonte"],
+            Venue::Hotel => &["Hotel Alderwick", "The Larkspur", "The Merivane", "Carrow House Hotel", "Hotel Osterlane", "The Fenwright", "Hotel Beaumere"],
             Venue::EstateAgent => &["Latch & Lane", "Doorstep Homes", "Chimney & Key", "Threshold Property", "Bay Window Homes"],
             Venue::CarDealer => &["Third Gear Motors", "Kerbside Cars", "Halfshaft Motor Co.", "Ringway Autos", "Long Bonnet Cars"],
-            Venue::Pub if self.dry => &["The Touchline Café", "The Full-Time Café", "Café Corner Flag", "The Turnstile Café"],
-            Venue::Pub if self.style == Style::British => &["The Offside Arms", "The Old Turnstile", "The Corner Flag", "The Crossbar Inn", "The Lucky Scarf"],
-            Venue::Pub => &["The Corner Flag Bar", "Bar Turnstile", "The Crossbar", "Bar Last Minute", "The Twelfth Seat"],
+            Venue::Pub if self.dry => &["The Touchline Café", "The Full-Time Café", "Café Corner Flag", "The Turnstile Café", "Café Extra Time"],
+            Venue::Pub if self.style == Style::British => {
+                &["The Offside Arms", "The Old Turnstile", "The Corner Flag", "The Crossbar Inn", "The Lucky Scarf", "The Late Winner", "The Twelfth Man"]
+            }
+            Venue::Pub => &["The Corner Flag Bar", "Bar Turnstile", "The Crossbar", "Bar Last Minute", "The Twelfth Seat", "Bar Golden Goal", "The Away End"],
             Venue::Hospital if south => &["Hospital Belsano", "Hospital Rio Alveda", "Hospital Vista Morena", "Hospital Monteluz"],
             Venue::Hospital => &["Larkmoor Hospital", "Wrenfield General", "The Hollin Hospital", "Amberlea Hospital", "Tarnbrook General"],
             Venue::GolfClub if south => &["Golf Las Almenas", "Golf Valdorena", "Club de Golf Miradorra", "Golf Pinar Alto"],
             Venue::GolfClub => &["Heathmoor Golf Club", "Larch Hollow Golf Club", "Fernbank Golf Club", "Old Quarry Golf Club", "Saltmere Links"],
         };
-        names[(hash_str(&format!("{}/{venue:?}", self.key)) >> 8) as usize % names.len()]
+        let first = (hash_str(&format!("{}/{venue:?}", self.key)) >> 8) as usize % names.len();
+        // People go back to the same hospital.
+        let day = if venue == Venue::Hospital { 0 } else { date.to_days().rem_euclid(1_000_000) as usize };
+        names[(first + day * 3 + usize::from(house)) % names.len()]
     }
 }
 
@@ -175,8 +213,7 @@ fn town_in(club: &str) -> String {
 }
 
 fn city_of<'a>(world: &'a World, club: &Club) -> Option<&'a City> {
-    let id = club.record.city_id?;
-    world.cities.iter().find(|c| c.id == id)
+    world.city(club.record.city_id?)
 }
 
 /// Nation and name of a club's city.
@@ -255,6 +292,26 @@ mod tests {
         }
         assert_eq!(town_in("Buriram United"), "Buriram");
         assert_eq!(town_in("FC United"), "FC United");
+    }
+
+    #[test]
+    fn another_evening_is_at_another_place() {
+        let world = crate::generate(&crate::Pack::england(), 7);
+        let mut town = of_club(&world, world.clubs[0].id).unwrap();
+        town.size = 100;
+        let today = Date::new(2026, 9, 1);
+        for style in [Style::British, Style::Nordic, Style::Latin] {
+            town.style = style;
+            for venue in [Venue::Restaurant, Venue::Hotel, Venue::Pub] {
+                let names = |d: i64| (0..town.houses(venue)).map(|h| town.venue_name(venue, today.add_days(d), h)).collect::<Vec<_>>();
+                for d in 0..30 {
+                    let (one, next) = (names(d), names(d + 1));
+                    assert!(one[0] != one[1] && one[1] != one[2] && one[0] != one[2], "{one:?}");
+                    assert_ne!(one[0], next[0], "{venue:?}");
+                }
+            }
+        }
+        assert_eq!(town.venue_name(Venue::Hospital, today, 0), town.venue_name(Venue::Hospital, today.add_days(9), 0));
     }
 
     #[test]

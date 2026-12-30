@@ -22,7 +22,7 @@ function cityOf(i: number) {
     size: (i * 37) % 101,
     economy: 60,
     style: styles[i % styles.length],
-    venues: venues.map((venue) => ({ venue, name: "The " + venue })),
+    venues: venues.map((venue) => ({ venue, title: "The " + venue })),
   } as unknown as CityView;
 }
 

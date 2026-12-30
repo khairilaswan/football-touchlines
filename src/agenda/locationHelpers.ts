@@ -141,6 +141,8 @@ export function resolveAwayMatchdaySquadPlace(params: {
 export interface LocationNoticePayload {
   message: string;
   view?: AgendaView;
+  /** Show the city map as well. */
+  city?: boolean;
   seq: number;
 }
 
@@ -153,8 +155,8 @@ const locationNoticeListeners = new Set<(payload: LocationNoticePayload) => void
  * displays it immediately—whether it is already mounted or mounts right after
  * switching to the Location screen.
  */
-export function publishLocationNotice(message: string, view?: AgendaView): LocationNoticePayload {
-  const payload: LocationNoticePayload = { message, view, seq: ++locationNoticeSeq };
+export function publishLocationNotice(message: string, view?: AgendaView, city?: boolean): LocationNoticePayload {
+  const payload: LocationNoticePayload = { message, view, city, seq: ++locationNoticeSeq };
   if (locationNoticeListeners.size > 0) {
     pendingLocationNotice = null;
     locationNoticeListeners.forEach((fn) => fn(payload));

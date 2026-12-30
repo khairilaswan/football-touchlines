@@ -9,8 +9,6 @@ export type Errand = { kind: string } & Record<string, unknown>;
 export interface Choice {
   label: string;
   note: string;
-  /** Already in town. */
-  here: boolean;
   errand: Errand;
 }
 
@@ -35,19 +33,73 @@ export interface Face {
   other: boolean;
   /** From another club, and they trust the player. */
   friend: boolean;
+  /** The first few words with somebody from another club. */
+  hello: Errand | null;
 }
 
 export interface VenueView {
   venue: Venue;
   title: string;
-  name: string;
+  /** The name of the place the player is in, if it is one of this kind. */
+  name: string | null;
   blurb: string;
   hours: string;
   open: boolean;
   /** The home the player lives in, or the car they drive. */
   yours: string | null;
+  /** Walk in, or go on to another one. */
+  enter: Errand | null;
+  /** A place to meet somebody. */
+  meet: boolean;
+  /** Who is here with the player. Nobody can tell from outside. */
   people: Face[];
   offers: Offer[];
+}
+
+/** An appointment in the diary. */
+export interface Planned {
+  entry: number;
+  who: Who;
+  name: string;
+  role: string;
+  venue: Venue;
+  title: string;
+  place: string;
+  /** "Tomorrow, 19:00". */
+  when: string;
+  today: boolean;
+  /** They are here with the player. */
+  together: boolean;
+  /** Go there now, when the hour and the town are right. */
+  go: Errand | null;
+}
+
+/** Somebody waits for a yes or a no. */
+export interface Asked {
+  id: number;
+  who: Who;
+  name: string;
+  role: string;
+  venue: Venue;
+  title: string;
+  place: string;
+  when: string;
+  /** Another evening, named after the player asked. */
+  answer: boolean;
+}
+
+/** What the player has heard today. */
+export interface Tip {
+  who: Who;
+  name: string;
+  role: string;
+  venue: Venue;
+  place: string;
+  /** "around 19:30". */
+  when: string;
+  by: string;
+  /** They said it about themselves. */
+  friend: boolean;
 }
 
 export interface CityView {
@@ -65,6 +117,9 @@ export interface CityView {
   style: Style;
   climate: string | null;
   venues: VenueView[];
+  plans: Planned[];
+  invitations: Asked[];
+  tips: Tip[];
   money: number;
   clock: string;
   minute: number;
@@ -96,4 +151,45 @@ export interface TownRow {
   mode: Mode;
   home: boolean;
   here: boolean;
+}
+
+/** Somebody the player can invite. */
+export interface Contact {
+  who: Who;
+  name: string;
+  role: string;
+  group: string;
+}
+
+/** Where and when one person can be invited. */
+export interface InviteForm {
+  who: Who;
+  name: string;
+  role: string;
+  venue: Venue;
+  venues: { venue: Venue; title: string; note: string }[];
+  club: number | null;
+  towns: { club: number | null; name: string; note: string }[];
+  days: { date: string; label: string; why: string | null; times: { minute: number | null; label: string; why: string | null }[] }[];
+  /** 0 (very unlikely) to 3 (very likely). */
+  chance: number;
+  chance_text: string;
+  reasons: string[];
+  blocked: string | null;
+}
+
+export interface Ask {
+  who: Who;
+  venue: Venue;
+  club: number | null;
+  date: string;
+  /** `null`: now. */
+  minute: number | null;
+}
+
+export interface Answer {
+  reply: "yes" | "other" | "no";
+  text: string;
+  /** The other evening to accept. */
+  invitation: number | null;
 }

@@ -1688,6 +1688,12 @@ impl World {
         }
     }
 
+    /// A city by id. Most worlds number them from 1, in order.
+    pub fn city(&self, id: Id) -> Option<&City> {
+        let at = (id as usize).wrapping_sub(1);
+        self.cities.get(at).filter(|c| c.id == id).or_else(|| self.cities.iter().find(|c| c.id == id))
+    }
+
     pub fn stadium(&self, id: Id) -> Option<&Stadium> {
         self.stadiums.iter().find(|s| s.id == id)
     }

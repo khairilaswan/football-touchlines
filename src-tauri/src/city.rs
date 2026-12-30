@@ -2,8 +2,11 @@
 
 use fsw_core::career::agenda;
 use fsw_core::career::city::home::{self, HomeLook, HomeView};
-use fsw_core::career::city::{self, CityView, Errand, TownRow};
+use fsw_core::career::city::plans::{self, Answer, Ask, Contact, Form};
+use fsw_core::career::city::{self, CityView, Errand, TownRow, Venue};
 use fsw_core::model::Id;
+use fsw_core::talk::Who;
+use serde::Serialize;
 use tauri::State;
 
 use crate::agenda::AgendaResult;
@@ -32,6 +35,42 @@ pub(crate) fn city_travel(state: State<AppState>, club: Id) -> Result<AgendaResu
 pub(crate) fn city_run(state: State<AppState>, errand: Errand) -> Result<AgendaResult, String> {
     with_career(&state, |w, c, _| {
         let message = city::run(w, c, errand)?;
+        Ok(AgendaResult { message, view: agenda::view(w, c) })
+    })
+}
+
+/// People to invite: those the player knows, and anybody in football whose name or club has `text` in it.
+#[tauri::command(async)]
+pub(crate) fn city_contacts(state: State<AppState>, text: String) -> Result<Vec<Contact>, String> {
+    with_career_read(&state, "city_contacts", |w, c, _| Ok(plans::contacts(w, c, &text)))
+}
+
+/// Where and when one person can be invited, and how likely they are to come.
+#[tauri::command(async)]
+pub(crate) fn city_form(state: State<AppState>, who: Who, venue: Option<Venue>, club: Option<Id>, own_town: bool) -> Result<Form, String> {
+    with_career_read(&state, "city_form", |w, c, _| plans::form(w, c, who, venue, club, own_town))
+}
+
+#[derive(Serialize)]
+pub(crate) struct AskResult {
+    answer: Answer,
+    view: agenda::AgendaView,
+}
+
+/// Invites somebody and brings back their answer.
+#[tauri::command(async)]
+pub(crate) fn city_ask(state: State<AppState>, ask: Ask) -> Result<AskResult, String> {
+    with_career(&state, |w, c, _| {
+        let answer = plans::ask(w, c, ask)?;
+        Ok(AskResult { answer, view: agenda::view(w, c) })
+    })
+}
+
+/// Says yes or no to somebody who has invited the player, or who named another evening.
+#[tauri::command(async)]
+pub(crate) fn city_answer(state: State<AppState>, id: u32, yes: bool) -> Result<AgendaResult, String> {
+    with_career(&state, |w, c, _| {
+        let message = plans::answer(w, c, id, yes)?;
         Ok(AgendaResult { message, view: agenda::view(w, c) })
     })
 }

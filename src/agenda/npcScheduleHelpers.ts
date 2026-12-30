@@ -78,6 +78,7 @@ export function placeKeyForEntryKind(kind: Kind, placeLabel?: string | null): Pl
     case "media_spot":
       return "press_room";
     case "club_event":
+    case "appointment":
     case "trip":
       return "town";
     case "day_off":
