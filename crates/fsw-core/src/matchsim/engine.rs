@@ -3441,12 +3441,14 @@ impl Engine {
                     self.dribble_target = Some(flag);
                     self.decision_timer = 1.0 + 0.8 * (1.0 - tempo);
                 } else {
-                    // A step on while he looks. On the byline there is no
-                    // more pitch ahead: the step goes along the line towards
-                    // the goal instead of into it.
+                    // He works it on while he looks, as far as he reckoned
+                    // when he weighed keeping it (`drift`), or a step where
+                    // there is no room. On the byline there is no more pitch
+                    // ahead: the step goes along the line towards the goal
+                    // instead of into it.
                     let (l, w) = (self.length(), self.width());
                     let dir = if team == 0 { 1.0 } else { -1.0 };
-                    let x = (p.0 + dir * 1.5).clamp(1.5, l - 1.5);
+                    let x = (p.0 + dir * drift.max(1.5)).clamp(1.5, l - 1.5);
                     let along = if (x - p.0).abs() < 0.75 && (p.1 - w / 2.0).abs() > GOAL_WIDTH / 2.0 + 1.0 { (w / 2.0 - p.1).signum() * 1.5 } else { 0.0 };
                     self.dribble_target = Some((x, (p.1 + along).clamp(1.5, w - 1.5)));
                     self.decision_timer = 0.6 + 0.8 * (1.0 - tempo);
@@ -8898,6 +8900,41 @@ mod tests {
             }
         }
         assert!(carries > back_passes, "expected open-grass carries ({carries}) to beat short back-passes ({back_passes})");
+    }
+
+    #[test]
+    fn a_man_looking_up_works_the_ball_on_as_far_as_he_reckons() {
+        let mut e = Engine::new(with_bench(1), with_bench(2), conditions(17), false);
+        e.dead_ball = false;
+        e.throw = false;
+        e.restart = None;
+        e.guard = None;
+        e.possession_team = 0;
+        e.clock = 60.0;
+        e.held_at = 59.5;
+        // Nobody to pass to, and a man in front of him, too far off to press.
+        for a in &mut e.agents {
+            (a.x, a.y, a.vx, a.vy) = (100.0, 64.0, 0.0, 0.0);
+        }
+        (e.agents[7].x, e.agents[7].y) = (50.0, 34.0);
+        (e.agents[15].x, e.agents[15].y) = (59.0, 34.0);
+        let mut steps = Vec::new();
+        for seed in 1..=40u64 {
+            e.cond.seed = seed;
+            e.rng = Rng::new(seed);
+            e.ball = Ball::Held(7);
+            (e.bx, e.by) = (50.0, 34.0);
+            e.dribble_target = None;
+            e.decide(7);
+            // A run he chose goes much further than this.
+            if let (Ball::Held(7), Some((x, _))) = (e.ball, e.dribble_target) {
+                if x < 55.0 {
+                    steps.push(x - 50.0);
+                }
+            }
+        }
+        assert!(!steps.is_empty(), "he never took another look");
+        assert!(steps.iter().all(|s| (s - HOLD_DRIFT()).abs() < 0.01), "{steps:?}");
     }
 
     #[test]
