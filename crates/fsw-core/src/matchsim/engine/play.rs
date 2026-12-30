@@ -4149,6 +4149,21 @@ impl Engine {
         (HOLD_TIME() * turn * search * skill - LOOK_SCAN() * ant * flight.min(2.5)).max(0.0)
     }
 
+    /// Where a run with the ball towards `to` heads for. `to` is how far on
+    /// he judged it, not where he stops: he looks up again after `look`
+    /// seconds, still running. So he makes for a spot further along the same
+    /// line, past all the ground he can cover by then and need to pull up in,
+    /// or for the edge of the pitch if that comes first.
+    pub(super) fn run_on(&self, c: usize, to: (f32, f32), look: f32) -> (f32, f32) {
+        let (p, v) = (self.pos(c), self.max_speed(c));
+        let (dx, dy) = (to.0 - p.0, to.1 - p.1);
+        let d = dx.hypot(dy).max(0.1);
+        let room = |at: f32, by: f32, end: f32| if by > 0.0 { (end - 1.5 - at) / by } else if by < 0.0 { (at - 1.5) / -by } else { f32::MAX };
+        let left = room(p.0, dx, self.length()).min(room(p.1, dy, self.width()));
+        let on = ((v * look + v * v / (2.0 * BRAKING)) / d).min(left).max(1.0);
+        (p.0 + dx * on, p.1 + dy * on)
+    }
+
     /// Where a player who has just got the ball takes his first touch
     /// while he makes his first choice, `look` seconds from now: into the
     /// space, as he sees it. Each way he could take it is worth what the
@@ -7629,6 +7644,28 @@ mod contact_tests {
         }
         assert!((e.agents[14].x - 68.).abs() < 0.3, "{}", e.agents[14].x);
         assert!(furthest < 68.4, "he ran past it to {furthest}");
+    }
+
+    #[test]
+    fn a_run_with_the_ball_does_not_slow_down_before_he_looks_again() {
+        let mut e = setup();
+        for a in &mut e.agents {
+            (a.x, a.y, a.vx, a.vy) = (5., 60., 0., 0.);
+        }
+        e.ball = Ball::Held(9);
+        e.guard = None;
+        let v = e.max_speed(9) * 0.8;
+        (e.agents[9].x, e.agents[9].y, e.agents[9].vx, e.agents[9].busy) = (50., 20., v, 0.);
+        let to = e.run_on(9, (57., 20.), 1.2);
+        (e.agents[9].tx, e.agents[9].ty, e.agents[9].tspeed) = (to.0, to.1, v);
+        for _ in 0..12 {
+            e.integrate();
+        }
+        assert!(e.agents[9].vx > 0.95 * v, "{} of {v}", e.agents[9].vx);
+        // He does not plan to run off the pitch.
+        (e.agents[9].x, e.agents[9].y) = (e.length() - 4., 20.);
+        let to = e.run_on(9, (e.length() - 1.5, 20.), 1.2);
+        assert!((to.0 - (e.length() - 1.5)).abs() < 0.01 && to.1 == 20., "{to:?}");
     }
 
     #[test]

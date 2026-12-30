@@ -170,6 +170,7 @@ bug back.
 | One tackle commit per duel (`engage`, `COMMIT_BAR` and modifiers). Cover and "getting past me" are judged against the goal the carrier attacks, `goal_centre(team)` | `challenges()` | Hovering defenders, foul spam (PR #41); then defenders counting men upfield of the ball as cover and going in on men running away from goal |
 | Short of a full tackle he can poke at the ball or put his shoulder in, on his feet (`LIGHT_*`, `POKE_*`, `SHOULDER_*`). He picks whichever of the three has its chance furthest above what he wants to see for it, or none, and wants to see less the more the man could do from there (`threat`) | `challenges()` | Two men within 4 m of a carrier in the box for a second or more, and no challenge in 67% of those spells: he could only wait or commit |
 | Players off the ball start pulling up in time for how hard they can really change speed. The man on the ball still plans with `BRAKING` | `integrate_step` | Everyone overrunning his spot: pressers 1.7 s a match off the pitch behind the goal line |
+| A run with the ball he chose in `decide()` heads past the spot he judged it to, by the ground he covers before he looks again (`run_on`). The step he takes while he holds, and the shield step, still end at their spot | `decide()`, `run_on` | Carriers slowing down in the middle of a run. Giving the hold step the same treatment brings back the undecided walk at goal of PR #41: shots 27.7, fouls 30, tackles 61 |
 | Shield sideways, not back; reads fade; support after 2.5 s; pinned carrier is a press trigger | `decide()`, `plan_support` | Walking the ball 50 m back to their own corner, 30 s byline freezes (PR #31) |
 | Hold priced with time and recovering defenders; clean-through runs at goal | `decide()` | Strikers stopping when clean through (PR #32) |
 | Misread on log-odds, kept per spell | `decide()` | Noise-pick back passes, "pass to nobody" (PR #30, #43) |
@@ -359,6 +360,12 @@ same 100). Goals 2.08 (was 2.74 on these 100, 2.45 over 576), shots 18.7
 1.7 to 0.4 s a match. Two men within 4 m in the box for a second or more with
 no challenge: 67% to 39%. The shots went because defenders no longer run past
 the man they are closing down. Don't buy them back by weakening that.
+
+After runs with the ball no longer slowed down before the next look (31 Dec,
+the same 100 matches): 22 of 32 gates (was 23: crosses, 23.8, and headed
+goals, 8.9%, tipped out, goals from set pieces came back in). Shots 18.7 to 19.6, goals 2.08 to 1.91 (noise), fouls
+24.6, tackles 43.6. A first trial read 22.7 shots, but it let a man who had
+chosen to hold run on at goal, and men ran past their spot and turned back.
 
 Open problems, and the direction agreed for each:
 
