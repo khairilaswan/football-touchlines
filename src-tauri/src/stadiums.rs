@@ -740,9 +740,11 @@ mod tests {
         assert_eq!(find("Allianz Stadium", Some("Sydney")), None);
         // Older replays don't say where they were played.
         assert_eq!(find("Allianz Stadium", None).as_deref(), Some("allianz-stadium"));
-        for other in ["Allianz Arena", "Allianz Riviera", "Allianz Field", "Allianz Stadion (Vienna)"] {
+        for other in ["Allianz Riviera", "Allianz Field", "Allianz Stadion (Vienna)"] {
             assert_eq!(find(other, None), None, "{other}");
         }
+        assert_eq!(find("Allianz Arena", Some("Munich")).as_deref(), Some("allianz-arena"));
+        assert_eq!(find("Signal Iduna Park", Some("Dortmund")).as_deref(), Some("signal-iduna-park"));
         // Both clubs of Milan play here, each with a ground of its own in the database.
         assert_eq!(find("Stadio Giuseppe Meazza", Some("Milan")).as_deref(), Some("san-siro"));
         // A bundle that lists no towns fits anywhere.

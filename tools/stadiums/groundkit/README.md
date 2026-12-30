@@ -1,8 +1,8 @@
 # groundkit
 
 Builds stadium bundles with plain Python. No Blender: `numpy` and `Pillow` are all it needs.
-Anfield, the Etihad Stadium, the Nou Camp, the Santiago Bernabéu, the Allianz Stadium and San Siro
-are made with it. Stamford Bridge, Old Trafford and the Emirates are Blender scenes, exported by
+Anfield, the Etihad Stadium, the Nou Camp, the Santiago Bernabéu, the Allianz Stadium, San Siro,
+the Allianz Arena and Signal Iduna Park are made with it. Stamford Bridge, Old Trafford and the Emirates are Blender scenes, exported by
 `../export_game_bundle.py`. Both roads end in the same `fsw.stadium.v1` folder, and the game can't
 tell them apart.
 
@@ -46,3 +46,5 @@ Rules that keep a ground working in matches:
   `under_roof` in `META`, by side, so that they are cut away with it.
 - Big outer shells go in `no_shadow_cast`, with a plain lining inside that casts instead. A sheet
   that is seen from both sides and casts shadows stripes itself.
+- Faces given to `Mesh.add()` by hand wind the way their normals point. The game turns a normal round
+  on the back of a face, so one that winds the other way is lit from the wrong side.

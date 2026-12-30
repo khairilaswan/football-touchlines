@@ -16,7 +16,7 @@ import { plotFor, ways, type GroundModel } from "./spread";
 import { reshapes, type Bowl } from "./stadium";
 import { forecourt, lanesOf, roadsOf } from "./streets";
 
-const names = ["Stamford Bridge", "Old Trafford", "Anfield", "Etihad Stadium", "Emirates Stadium", "Nou Camp", "Santiago Bernabéu", "Allianz Stadium", "San Siro"];
+const names = ["Stamford Bridge", "Old Trafford", "Anfield", "Etihad Stadium", "Emirates Stadium", "Nou Camp", "Santiago Bernabéu", "Allianz Stadium", "San Siro", "Allianz Arena", "Signal Iduna Park"];
 const { document, fetch } = globalThis;
 const asked: string[] = [],
   painted: string[] = [];
@@ -146,6 +146,8 @@ test("a bigger plot takes the whole building at its real size, and other buildin
     true,
     true,
     true,
+    true,
+    true,
   ]);
 });
 
@@ -168,7 +170,7 @@ test.each(names)("no road, house, tree or visitor is inside %s", (name) => {
 });
 
 test("the ground is open above a sunk pitch, and closed everywhere else", () => {
-  for (const name of ["Etihad Stadium", "Anfield", "Nou Camp", "Santiago Bernabéu", "Allianz Stadium", "San Siro"]) {
+  for (const name of ["Etihad Stadium", "Anfield", "Nou Camp", "Santiago Bernabéu", "Allianz Stadium", "San Siro", "Allianz Arena", "Signal Iduna Park"]) {
     const model = models.get(name)!,
       scene = new T.Scene(),
       plan = estatePlan(viewOf(name), { id: 3 } as Identity, "home", undefined, model);
