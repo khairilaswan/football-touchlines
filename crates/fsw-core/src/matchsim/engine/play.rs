@@ -40,6 +40,17 @@ crate::knobs! {
 }
 use crate::model::PlayerTrait;
 
+/// How a defender in a duel goes for the ball.
+#[derive(Clone, Copy, PartialEq)]
+enum Challenge {
+    /// He commits: he takes it, fouls, or can be left behind.
+    Tackle,
+    /// A toe at the ball from his feet.
+    Poke,
+    /// Shoulder to shoulder.
+    Shoulder,
+}
+
 crate::knobs! {
     TACKLING in "engine.tackle", group "match", section "Tackling";
     /// Metres a jockeying defender holds off the man on the ball, until he
@@ -77,6 +88,42 @@ crate::knobs! {
     /// How much less often a tackle wins the ball for each metre further
     /// than arm's length (1 m) the tackler has to stretch.
     COMMIT_REACH: f32 = 0.2;
+    /// How much of what makes him readier or warier of a full tackle (cover,
+    /// his own box, the last man, a man getting past) counts for a light
+    /// challenge, a toe poke or a shoulder: he stays on his feet, so he gives
+    /// up less if it fails.
+    LIGHT_STAKE: f32 = 0.4;
+    /// How much less he wants to see before a light challenge for what the
+    /// man could do from there (`threat`): it costs little, and letting him
+    /// play near goal costs a lot.
+    LIGHT_DANGER: f32 = 2.0;
+    /// How many times more a foul by a light challenge weighs with him in his
+    /// own box, where it is a penalty.
+    LIGHT_PENALTY: f32 = 3.0;
+    /// Metres from him to the ball he can get a toe to.
+    POKE_REACH: f32 = 1.5;
+    /// The chance a toe poke gets the ball away from an equal, with it no
+    /// nearer to him than the man is.
+    POKE_WIN: f32 = 0.3;
+    /// How much more for each metre the ball is on his side of the man (and
+    /// less for each metre it is behind the man's body).
+    POKE_SHOWN: f32 = 0.3;
+    /// The chance he wants to see before he pokes at it.
+    POKE_BAR: f32 = 0.56;
+    /// How often a poke is a foul, against a full tackle.
+    POKE_FOUL: f32 = 0.25;
+    /// Seconds before he can go again after he misses one.
+    POKE_AGAIN: f32 = 0.7;
+    /// Metres between two men in a shoulder challenge.
+    SHOULDER_REACH: f32 = 1.0;
+    /// The chance of knocking an equal off the ball.
+    SHOULDER_WIN: f32 = 0.3;
+    /// The chance he wants to see before he puts his shoulder in.
+    SHOULDER_BAR: f32 = 0.45;
+    /// How often a shoulder challenge is a foul, against a full tackle.
+    SHOULDER_FOUL: f32 = 0.4;
+    /// Seconds before he can go again after a shoulder challenge.
+    SHOULDER_AGAIN: f32 = 1.0;
     /// How much likelier a challenge from behind is a foul than one
     /// front-on; one from the side is in between.
     FOUL_BEHIND: f32 = 2.4;
@@ -148,7 +195,9 @@ const PRESS_BEHIND: f32 = 0.7;
 
 /// Ways round him a player looks at for his first touch.
 const SETTLE_WAYS: usize = 16;
-/// Metres a second squared a player slows down at as he gets to his spot.
+/// Metres a second squared the man on the ball slows down at as he gets to
+/// his spot, which is seldom where he means to stop. Everyone else pulls up
+/// as hard as he can change his speed (`legs`).
 const BRAKING: f32 = 7.0;
 
 /// The angle (radians) a ball of `d` metres is clipped up at.
@@ -4327,6 +4376,23 @@ impl Engine {
         (0.12 + control + run + self.carry_exposure(c)).clamp(0.05, 1.0)
     }
 
+    /// The chance `o` gets a toe to the ball at `c`'s feet and knocks it
+    /// away: his timing against how well the man keeps it, how loose it is
+    /// on him, whether it is on `o`'s side of the man or behind his body,
+    /// and how far `o` has to stretch.
+    fn poke_odds(&self, o: usize, c: usize, expo: f32, ball_gap: f32) -> f32 {
+        let timing = 0.6 * self.attr(o, |a| a.tackling) + 0.4 * self.anticipation(o);
+        let keep = 0.6 * self.attr(c, |a| a.dribbling) + 0.4 * self.phys_attr(c, |a| a.balance);
+        let shown = (dist(self.pos(o), self.pos(c)) - ball_gap).clamp(-0.6, 0.6);
+        POKE_WIN() + 0.5 * (timing - keep) + 0.4 * (expo - 0.3) + POKE_SHOWN() * shown - COMMIT_REACH() * (ball_gap - 1.0).max(0.0)
+    }
+
+    /// The chance `o` knocks `c` off the ball, shoulder to shoulder.
+    fn shoulder_odds(&self, o: usize, c: usize) -> f32 {
+        let body = |i: usize| 0.6 * self.phys_attr(i, |a| a.strength) + 0.4 * self.phys_attr(i, |a| a.balance);
+        SHOULDER_WIN() + 0.8 * (body(o) - body(c))
+    }
+
     /// Whether `o` is the last defender between the carrier and the goal.
     fn last_man(&self, o: usize, c: usize) -> bool {
         let own = self.goal_centre(self.agents[c].team);
@@ -4370,7 +4436,10 @@ impl Engine {
         // stretch to reach it), sooner with cover behind him or when the man
         // is getting past him, later as the last man or in his own box. He
         // reads the duel once, as it starts, and a poor reader misjudges it.
-        // Until he goes in he can change his mind every moment.
+        // Until he goes in he can change his mind every moment. Short of
+        // going in he can stay on his feet and poke at the ball or put his
+        // shoulder in: of the three he picks the one whose chance is
+        // furthest above what he wants to see for it, or none.
         let cpos = p;
         let (cvx, cvy) = (self.agents[c].vx, self.agents[c].vy);
         // The goal the carrier attacks and the challengers defend.
@@ -4501,7 +4570,24 @@ impl Engine {
             // He does not jockey for ever.
             bar -= COMMIT_PATIENCE() * (self.clock - self.agents[o].engage_at);
             bar -= COMMIT_LEAN() * eager.max(0.05).ln();
-            if seen_win < bar {
+            let stake = LIGHT_STAKE() * (bar - COMMIT_BAR() - read * seen_foul) - LIGHT_DANGER() * self.threat(team, p);
+            let light_foul = read * seen_foul * if self.in_box(1 - team, p) { LIGHT_PENALTY() } else { 1.0 };
+            let body = dist(op, p);
+            let err = self.agents[o].engage_err;
+            let (mut act, mut over) = (Challenge::Tackle, seen_win - bar);
+            if ball_gap < POKE_REACH() {
+                let o_over = self.poke_odds(o, c, expo, ball_gap) + err - (POKE_BAR() + light_foul * POKE_FOUL() + stake);
+                if o_over > over {
+                    (act, over) = (Challenge::Poke, o_over);
+                }
+            }
+            if body < SHOULDER_REACH() && side < 2 {
+                let o_over = self.shoulder_odds(o, c) + err - (SHOULDER_BAR() + light_foul * SHOULDER_FOUL() + stake);
+                if o_over > over {
+                    (act, over) = (Challenge::Shoulder, o_over);
+                }
+            }
+            if over < 0.0 {
                 continue;
             }
             self.agents[o].engage_at = self.clock;
@@ -4512,9 +4598,12 @@ impl Engine {
                 eprintln!("  {:.1} TACKLE", self.clock);
             }
             self.agents[o].tackle_cd = 2.5;
-            self.mark_move(o, MoveKind::Tackle, Some(c));
-            self.spend_action_energy(o, 1.0);
-            self.spend_action_energy(c, 0.7);
+            if act != Challenge::Shoulder {
+                self.mark_move(o, MoveKind::Tackle, Some(c));
+            }
+            let work = if act == Challenge::Tackle { 1.0 } else { 0.35 };
+            self.spend_action_energy(o, work);
+            self.spend_action_energy(c, 0.7 * work);
             // Counter-risk of DrawFouls: diving in front of a strict referee can earn a booking!
             if self.beh(c).draw_fouls && self.to_frac(team, p.0) > 0.58 {
                 let strict = f32::from(self.cond.referee_strictness) / 100.0;
@@ -4553,7 +4642,12 @@ impl Engine {
             let foul = (0.12 + 0.12 * aggression - 0.1 * tackle).max(0.03)
                 * angle
                 * (1.25 - 0.6 * expo)
-                * if standing { STAND_FOUL() } else { 1.0 }
+                * match act {
+                    Challenge::Tackle => 1.0f32,
+                    Challenge::Poke => POKE_FOUL(),
+                    Challenge::Shoulder => SHOULDER_FOUL(),
+                }
+                .min(if standing { STAND_FOUL() } else { 1.0 })
                 * f_mult
                 * FOUL_RATE()
                 * self.whistle(1 - team);
@@ -4564,7 +4658,31 @@ impl Engine {
                 self.foul(o, c);
                 return;
             }
-            let win = clamp01(0.55 + 0.6 * (tackle - evade) + 0.4 * (expo - 0.3) + [0.05, 0.0, -0.1][side] - reach - if standing { STAND_WIN() } else { 0.0 });
+            let careful = if standing { STAND_WIN() } else { 0.0 };
+            if act == Challenge::Shoulder {
+                // Both lose some of their stride. If he is the stronger the
+                // man is knocked off the ball and it runs on free; if not,
+                // he comes off it second best himself.
+                let won = self.rng.chance(f64::from(clamp01(self.shoulder_odds(o, c) - careful)));
+                for i in [o, c] {
+                    self.agents[i].vx *= 0.8;
+                    self.agents[i].vy *= 0.8;
+                }
+                self.agents[o].tackle_cd = SHOULDER_AGAIN();
+                if won {
+                    self.agents[c].busy = 0.35;
+                    self.agents[c].tackle_cd = 0.8;
+                    self.loose_ball(None, (self.bvx, self.bvy, self.bvz));
+                } else {
+                    self.agents[o].busy = 0.2;
+                }
+                return;
+            }
+            let win = if act == Challenge::Poke {
+                clamp01(self.poke_odds(o, c, expo, ball_gap) - careful)
+            } else {
+                clamp01(0.55 + 0.6 * (tackle - evade) + 0.4 * (expo - 0.3) + [0.05, 0.0, -0.1][side] - reach - careful)
+            };
             if self.rng.chance(f64::from(win)) {
                 let (oid, oteam) = (self.agents[o].player.id, self.agents[o].team as u8);
                 self.an.player(oid, oteam).tackles_attempted += 1;
@@ -4602,6 +4720,16 @@ impl Engine {
                     self.agents[c].burst = (self.agents[c].burst - if reckless { 0.08 } else { 0.04 }).max(0.0).min(cap);
                     self.agents[c].stats.rating -= 0.04;
                 }
+                if act == Challenge::Poke {
+                    // Toed away, more or less the way his foot went through it.
+                    self.agents[c].tackle_cd = 0.8;
+                    self.agents[c].busy = 0.25;
+                    self.agents[o].tackle_cd = 0.5;
+                    let ang = (self.by - op.1).atan2(self.bx - op.0) + self.rng.normal(0.0, 0.6) as f32;
+                    let sp = self.rng.uniform(3.0, 7.0) as f32;
+                    self.loose_ball(Some(o), (sp * ang.cos(), sp * ang.sin(), 0.0));
+                    return;
+                }
                 self.agents[c].beaten_timer = 1.0;
                 self.agents[c].tackle_cd = 1.5;
                 self.agents[c].busy = 0.5;
@@ -4615,6 +4743,15 @@ impl Engine {
                     self.loose_ball(Some(o), (sp * ang.cos(), sp * ang.sin(), 0.0));
                 }
                 self.maybe_injure(c, if reckless { 0.014 } else if rough { 0.006 } else { 0.002 });
+                return;
+            }
+            if act == Challenge::Poke {
+                // He missed it, but he is still on his feet, a step behind.
+                self.agents[o].beaten_timer = 0.3;
+                self.agents[o].tackle_cd = POKE_AGAIN();
+                self.agents[o].busy = 0.2;
+                let (oid, oteam) = (self.agents[o].player.id, self.agents[o].team as u8);
+                self.an.player(oid, oteam).tackles_attempted += 1;
                 return;
             }
             if !self.rng.chance(f64::from(clamp01(BEATEN() + 0.6 * (evade - tackle)))) {
@@ -6917,7 +7054,11 @@ impl Engine {
                 let (dx, dy) = (a.tx - a.x, a.ty - a.y);
                 let d = (dx * dx + dy * dy).sqrt();
                 let cap_spd = if a.burst > 0.08 && a.tspeed > max { max * 1.08 } else { max };
-                let want = a.tspeed.min(cap_spd).min((2.0 * BRAKING * d).sqrt());
+                // How fast he can change his speed. He starts pulling up in
+                // time to stop at his spot, no later than his legs allow.
+                let rate = 2.6 + 3.2 * quick + agile;
+                let brake = if self.ball == Ball::Held(i) { BRAKING } else { rate };
+                let want = a.tspeed.min(cap_spd).min((2.0 * brake * d).sqrt());
                 let (wx, wy) = if d > 0.05 { (dx / d * want, dy / d * want) } else { (0.0, 0.0) };
                 let (ax, ay) = (wx - a.vx, wy - a.vy);
                 let da = (ax * ax + ay * ay).sqrt();
@@ -6934,7 +7075,7 @@ impl Engine {
                 } else {
                     1.0
                 };
-                let lim = (2.6 + 3.2 * quick + 1.0 * agile) * turn_factor * dt;
+                let lim = rate * turn_factor * dt;
                 if da > lim {
                     a.vx += ax / da * lim;
                     a.vy += ay / da * lim;
@@ -7470,6 +7611,63 @@ mod contact_tests {
                 .unwrap()
         };
         assert!(needs((41., 21.)) < needs((31., 19.)));
+    }
+
+    #[test]
+    fn a_defender_pulls_up_at_his_spot() {
+        let mut e = setup();
+        for a in &mut e.agents {
+            (a.x, a.y, a.vx, a.vy) = (5., 60., 0., 0.);
+        }
+        let a = &mut e.agents[14];
+        (a.x, a.y, a.vx, a.vy, a.busy) = (60., 20., 7., 0., 0.);
+        (a.tx, a.ty, a.tspeed) = (68., 20., 7.);
+        let mut furthest = 0.0f32;
+        for _ in 0..30 {
+            e.integrate();
+            furthest = furthest.max(e.agents[14].x);
+        }
+        assert!((e.agents[14].x - 68.).abs() < 0.3, "{}", e.agents[14].x);
+        assert!(furthest < 68.4, "he ran past it to {furthest}");
+    }
+
+    #[test]
+    fn a_ball_shown_to_a_defender_is_easier_to_poke_than_one_behind_the_body() {
+        let mut e = setup();
+        (e.agents[20].x, e.agents[20].y) = (36.3, 20.);
+        let shown = e.poke_odds(20, 9, 0.2, 0.8);
+        let hidden = e.poke_odds(20, 9, 0.2, 1.45);
+        assert!(shown > hidden + 0.2, "{shown} {hidden}");
+    }
+
+    #[test]
+    fn a_defender_goes_in_sooner_in_front_of_his_goal_than_at_halfway() {
+        // How well he has to read the duel before he does anything, with the
+        // ball at the man's feet and on his side.
+        let needs = |x: f32| {
+            (0..120)
+                .map(|k| k as f32 * 0.02 - 1.2)
+                .find(|&err| {
+                    let mut e = setup();
+                    for a in &mut e.agents[11..22] {
+                        (a.x, a.y) = (10., 60.);
+                    }
+                    (e.agents[9].x, e.agents[9].y) = (x, 34.);
+                    (e.agents[9].tx, e.agents[9].ty) = (x + 5., 34.);
+                    (e.bx, e.by) = (x + 0.4, 34.);
+                    e.ball = Ball::Held(9);
+                    e.guard = None;
+                    e.possession_team = 0;
+                    (e.agents[20].x, e.agents[20].y) = (x + 1.3, 34.);
+                    e.agents[20].engage = Some(9);
+                    e.agents[20].engage_err = err;
+                    e.agents[20].engage_at = e.clock;
+                    e.challenges(9);
+                    e.agents[20].tackle_cd > 0.
+                })
+                .unwrap()
+        };
+        assert!(needs(95.) < needs(52.) - 0.1);
     }
 
     #[test]
