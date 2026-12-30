@@ -3360,6 +3360,7 @@ impl Engine {
             }
             4 => {
                 self.decision_timer = 0.8 + 0.8 * (1.0 - tempo);
+                self.dribble_target = self.dribble_target.map(|to| self.run_on(c, to, self.decision_timer));
             }
             5 => self.clear(c),
             _ if dead => {
