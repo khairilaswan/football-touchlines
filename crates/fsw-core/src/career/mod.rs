@@ -702,7 +702,7 @@ pub struct MatchPlace {
 }
 
 impl MatchPlace {
-    /// `None` where the game knows no coordinates, as for a town abroad.
+    /// `None` where the game knows no coordinates.
     fn of(world: &World, career: &Career, fixture: &Fixture) -> Option<Self> {
         let spot = agenda::venue(world, career, fixture);
         let ground = spot.club.and_then(|id| world.club(id)).and_then(|c| world.stadium(c.stadium_id)).map(|s| &s.record.venue);
