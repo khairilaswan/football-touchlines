@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from groundkit import bundle, textures  # noqa: E402
 from groundkit.materials import COMMON, SEATED  # noqa: E402
 from groundkit.mesh import Mesh  # noqa: E402
-from groundkit.oval import Oval, apron, flats, shell  # noqa: E402
+from groundkit.oval import Oval, apron, flats, ringed, shell  # noqa: E402
 from groundkit.stands import Block, Crowd, Straight, Way, back, band, lattice, pitch_boards, rake, screen, tier, way_in  # noqa: E402
 
 MATERIALS = {
@@ -74,19 +74,6 @@ def deep(front, under):
 def point(front, s, d, y):
     x, z = front.at(s, d)
     return np.array([x, y, z])
-
-
-def ringed(front, edges, half, sections, away=lambda s: 0):
-    """Seats between aisles all the way round, and one empty piece that closes the ring."""
-    turn = front.length
-    out = []
-    for i, a in enumerate(edges):
-        b = edges[i + 1] if i + 1 < len(edges) else edges[0] + turn
-        lo = lambda d, a=a: a + half / front.stretch(a, d)
-        hi = lambda d, b=b: b - half / front.stretch(b, d)
-        out.append(Block(lo, hi, int(i * sections / len(edges)), away((a + b) / 2)))
-    end = lambda d: edges[0] + turn + half / front.stretch(edges[0], d)
-    return [*out, Block(end, end, 0)]
 
 
 def low_aisles():

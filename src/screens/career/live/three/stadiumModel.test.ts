@@ -9,13 +9,15 @@ import {
   applyShadowFlags,
   decodeSeatsBin,
   letteringWords,
+  lookUp,
+  rightTown,
   slugifyStadiumName,
   validateStadiumMeta,
   type StadiumMeta,
 } from "./stadiumModel";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../../..");
-const STADIUMS = ["stamford-bridge", "old-trafford", "emirates-stadium", "anfield", "etihad-stadium", "nou-camp", "santiago-bernabeu"] as const;
+const STADIUMS = ["stamford-bridge", "old-trafford", "emirates-stadium", "anfield", "etihad-stadium", "nou-camp", "santiago-bernabeu", "allianz-stadium", "san-siro"] as const;
 
 function readBundle(slug: string) {
   const dir = path.join(REPO_ROOT, "assets", "stadiums", slug);
@@ -53,6 +55,18 @@ test("all bundled stadium meta.json files validate against fsw.stadium.v1", () =
   assert.equal(validateStadiumMeta({ schema: "wrong.v1", slug: "foo", name: "Foo" }), null);
   assert.equal(validateStadiumMeta({ schema: "fsw.stadium.v1", slug: "../evil", name: "Evil", assets: { model: "m.glb" }, pitch: { length: 105, width: 68 } }), null);
   assert.equal(validateStadiumMeta({ schema: "fsw.stadium.v1", slug: "bad-pitch", name: "Bad", assets: { model: "m.glb" }, pitch: { length: 10, width: 10 } }), null);
+});
+
+test("a name that two grounds share goes to the one in the right town", () => {
+  const turin = validateStadiumMeta(readBundle("allianz-stadium").rawMeta)!;
+  const at = (town?: string, asset?: string) => lookUp({ name: "Allianz Stadium", town, asset });
+  assert.equal(rightTown(turin, at("Turin")), true);
+  assert.equal(rightTown(turin, at("Sydney")), false);
+  // Older replays don't say where they were played.
+  assert.equal(rightTown(turin, at()), true);
+  // A ground picked by hand stays picked.
+  assert.equal(rightTown(turin, at("Sydney", "allianz-stadium")), true);
+  assert.equal(rightTown(validateStadiumMeta(readBundle("anfield").rawMeta)!, at("Sydney")), true);
 });
 
 /** The parts a bundle's model file names, read without a graphics card. */

@@ -32,6 +32,8 @@ pub struct StadiumLookup {
     #[serde(default)]
     pub stadium_source_ids: BTreeMap<String, String>,
     #[serde(default)]
+    pub stadium_town: Option<String>,
+    #[serde(default)]
     pub world_seed: Option<u64>,
 }
 
@@ -73,8 +75,19 @@ struct BundleMetaHead {
     name: String,
     #[serde(default)]
     aliases: Vec<String>,
+    /// Where the ground stands, for a name that several grounds share. Empty: anywhere.
+    #[serde(default)]
+    towns: Vec<String>,
     #[serde(default)]
     source_ids: BTreeMap<String, String>,
+}
+
+impl BundleMetaHead {
+    /// False only if both towns are known and differ.
+    fn stands_in(&self, town: Option<&str>) -> bool {
+        let town = normalize_name(town.unwrap_or_default());
+        town.is_empty() || self.towns.is_empty() || self.towns.iter().any(|t| normalize_name(t) == town)
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -256,7 +269,8 @@ fn scan_bundles_in_dir(dir: &Path) -> Vec<(String, BundleMetaHead, u64)> {
 }
 
 /// Match a venue lookup against bundles in a single directory (+ optional pack.json mappings).
-/// Lookup order: (1) explicit `stadium_asset`, (2) `stadium_source_ids`, (3) normalized name / aliases / slug.
+/// Lookup order: (1) explicit `stadium_asset`, (2) `stadium_source_ids`, (3) normalized name / aliases / slug,
+/// for a bundle that lists its towns only in one of those.
 fn match_in_directory(
     dir: &Path,
     query: &StadiumLookup,
@@ -319,10 +333,8 @@ fn match_in_directory(
 
     if !norm_query.is_empty() {
         for (slug, head, mtime) in &bundles {
-            if *slug == name_slug
-                || normalize_name(&head.name) == norm_query
-                || head.aliases.iter().any(|a| normalize_name(a) == norm_query)
-            {
+            let named = *slug == name_slug || normalize_name(&head.name) == norm_query || head.aliases.iter().any(|a| normalize_name(a) == norm_query);
+            if named && head.stands_in(query.stadium_town.as_deref()) {
                 return Some((slug.clone(), head.clone(), *mtime));
             }
         }
@@ -648,6 +660,7 @@ mod tests {
             stadium_name: "Theatre of Dreams".to_string(),
             stadium_asset: None,
             stadium_source_ids: BTreeMap::new(),
+            stadium_town: None,
             world_seed: Some(777),
         };
 
@@ -704,10 +717,44 @@ mod tests {
             stadium_name: "New Chelsea Arena".to_string(),
             stadium_asset: None,
             stadium_source_ids: sids,
+            stadium_town: None,
             world_seed: None,
         };
         let r = resolve_in_roots(&roots, &query, "studio://localhost").expect("source_id match");
         assert_eq!(r.slug, "stamford-bridge");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_shared_name_goes_to_the_ground_in_the_right_town() {
+        let builtin = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/stadiums");
+        let root = tmp_dir("towns");
+        let roots = StadiumRoots { app_data_dir: root.join("app_data"), builtin_dir: Some(builtin) };
+        let find = |name: &str, town: Option<&str>| {
+            let query = StadiumLookup { stadium_name: name.to_string(), stadium_town: town.map(str::to_string), ..Default::default() };
+            resolve_in_roots(&roots, &query, "studio://localhost").map(|r| r.slug)
+        };
+
+        assert_eq!(find("Allianz Stadium", Some("Turin")).as_deref(), Some("allianz-stadium"));
+        assert_eq!(find("Allianz Stadium", Some("Sydney")), None);
+        // Older replays don't say where they were played.
+        assert_eq!(find("Allianz Stadium", None).as_deref(), Some("allianz-stadium"));
+        for other in ["Allianz Arena", "Allianz Riviera", "Allianz Field", "Allianz Stadion (Vienna)"] {
+            assert_eq!(find(other, None), None, "{other}");
+        }
+        // Both clubs of Milan play here, each with a ground of its own in the database.
+        assert_eq!(find("Stadio Giuseppe Meazza", Some("Milan")).as_deref(), Some("san-siro"));
+        // A bundle that lists no towns fits anywhere.
+        assert_eq!(find("Anfield", Some("Liverpool")).as_deref(), Some("anfield"));
+
+        // A bundle for the other town is still found by the same name.
+        let theirs = root.join("app_data/stadiums/sydney-football-stadium");
+        write_bundle(&theirs, "sydney-football-stadium", "Allianz Stadium", &[], None);
+        let meta = fs::read_to_string(theirs.join("meta.json")).unwrap().replace(r#""aliases""#, r#""towns": ["Sydney"], "aliases""#);
+        fs::write(theirs.join("meta.json"), meta).unwrap();
+        assert_eq!(find("Allianz Stadium", Some("Sydney")).as_deref(), Some("sydney-football-stadium"));
+        assert_eq!(find("Allianz Stadium", Some("Turin")).as_deref(), Some("allianz-stadium"));
 
         let _ = fs::remove_dir_all(&root);
     }

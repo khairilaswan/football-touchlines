@@ -1,9 +1,10 @@
 # groundkit
 
 Builds stadium bundles with plain Python. No Blender: `numpy` and `Pillow` are all it needs.
-Anfield, the Etihad Stadium, the Nou Camp and the Santiago Bernabéu are made with it. Stamford Bridge, Old Trafford and the Emirates
-are Blender scenes, exported by `../export_game_bundle.py`. Both roads end in the same
-`fsw.stadium.v1` folder, and the game can't tell them apart.
+Anfield, the Etihad Stadium, the Nou Camp, the Santiago Bernabéu, the Allianz Stadium and San Siro
+are made with it. Stamford Bridge, Old Trafford and the Emirates are Blender scenes, exported by
+`../export_game_bundle.py`. Both roads end in the same `fsw.stadium.v1` folder, and the game can't
+tell them apart.
 
 | File | What it does |
 | :--- | :--- |
@@ -23,11 +24,13 @@ Rules that keep a ground working in matches:
 
 - Keep the near wall at z = 40 or further out, or the dugouts stand inside it. The game cuts its
   own tunnel through the middle of that wall.
+- The game's turf ends 8 m past the lines. `verge()` lays green carpet from there to the wall, so no
+  sky shows at its foot. `underlay()` does the same between the rows of the light model.
 - Roofs go in the four `Cutaway_*_Roof` nodes, so cameras can look past them, and everything
   outside the walls goes in `Site_Exterior_Context`.
 - The Club Estate shows the ground too, at its real size and on streets of its own. It leaves
   `Site_Exterior_Context` out, so masts, ramps and other parts of the building that stand outside
-  the walls go in `Exterior_Outworks` (`bundle.OUTWORKS`). Matches hide both.
+  the walls go in `Exterior_Outworks` (`bundle.OUTWORKS`). Matches show both.
 - `estate` in `META` says how the ground meets the street there, if it isn't level with the pitch:
   `street` is the height of the street above the pitch, `well` half the length and width of the
   opening that the stands cover, and `hide` the nodes and materials to leave out. The game measures
@@ -37,6 +40,8 @@ Rules that keep a ground working in matches:
 - `"nameless": True` in `META` keeps club names and crests off everything round the pitch: boards,
   big screens, tunnel, dugouts and flags, in matches and in the Club Estate. Sponsors, colours and
   the score stay.
+- `towns` in `META` is for a name that another real ground has too. The bundle then answers to its
+  names only for a ground in one of those towns.
 - Parts that hang under a roof and have a node of their own, like a ring of screens, go in
   `under_roof` in `META`, by side, so that they are cut away with it.
 - Big outer shells go in `no_shadow_cast`, with a plain lining inside that casts instead. A sheet

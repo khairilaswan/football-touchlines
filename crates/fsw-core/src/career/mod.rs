@@ -671,6 +671,9 @@ pub struct MatchVisuals {
     pub stadium_asset: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stadium_source_ids: BTreeMap<String, String>,
+    /// Tells grounds with the same name apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stadium_town: Option<String>,
     /// Matchday dugout staff for `[home, away]` (absent in older recordings).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bench_staff: Option<[Vec<DugoutStaff>; 2]>,
@@ -752,6 +755,7 @@ impl Prepared {
             stadium_id: venue.map(|v| v.id),
             stadium_asset: venue.and_then(|v| v.record.asset.clone()),
             stadium_source_ids: venue.map(|v| v.record.source_ids.clone()).unwrap_or_default(),
+            stadium_town: venue.map(|v| v.town.clone()),
             bench_staff: Some([collect_staff(fixture.home), collect_staff(fixture.away)]),
             brands: MatchBrand::of(world, career, fixture.home, fixture.date).zip(MatchBrand::of(world, career, fixture.away, fixture.date)).map(|(home, away)| [home, away]),
             derby: pds::context::derby(world, fixture),
@@ -846,6 +850,7 @@ pub fn lab_visuals(
         stadium_id: venue.map(|v| v.id),
         stadium_asset: venue.and_then(|v| v.record.asset.clone()),
         stadium_source_ids: venue.map(|v| v.record.source_ids.clone()).unwrap_or_default(),
+        stadium_town: venue.map(|v| v.town.clone()),
         bench_staff,
         brands,
         derby,
