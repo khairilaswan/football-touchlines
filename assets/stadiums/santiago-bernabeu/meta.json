@@ -1,0 +1,306 @@
+{
+  "schema": "fsw.stadium.v1",
+  "slug": "santiago-bernabeu",
+  "version": "1.0.0",
+  "name": "Santiago Bernab\u00e9u",
+  "aliases": [
+    "Bernab\u00e9u",
+    "Estadio Santiago Bernab\u00e9u",
+    "Santiago Bernab\u00e9u Stadium",
+    "Bernab\u00e9u Stadium"
+  ],
+  "source_ids": {
+    "main_db": "stadium:santiago-bernabeu"
+  },
+  "author": "Football Touchlines",
+  "license": "CC-BY-4.0",
+  "assets": {
+    "model": "model.glb",
+    "lod_low": "lod_low.glb",
+    "seats": "seats.bin",
+    "preview": "preview.webp"
+  },
+  "pitch": {
+    "length": 105.0,
+    "width": 68.0,
+    "clearance_x": 6.3,
+    "clearance_z": 6.4
+  },
+  "bounds": {
+    "radius": 327.0,
+    "roof_max_y": 64.9
+  },
+  "touchline": {
+    "side": "+z",
+    "dugout_x": [
+      -9.5,
+      9.5
+    ],
+    "dugout_z": 38.4,
+    "hide_procedural_dugouts": false
+  },
+  "cutaways": {
+    "groups": {
+      "near_roof": [
+        "Cutaway_Near_Roof",
+        "Hook_LED_Halo_Near"
+      ],
+      "far_roof": [
+        "Cutaway_Far_Roof",
+        "Hook_LED_Halo_Far"
+      ],
+      "left_roof": [
+        "Cutaway_Left_Roof",
+        "Hook_LED_Halo_Left_A",
+        "Hook_LED_Halo_Left_B",
+        "Hook_Scoreboard_NW"
+      ],
+      "right_roof": [
+        "Cutaway_Right_Roof",
+        "Hook_LED_Halo_Right_A",
+        "Hook_LED_Halo_Right_B",
+        "Hook_Scoreboard_SE"
+      ],
+      "exterior_site": [
+        "Site_Exterior_Context"
+      ]
+    },
+    "rules": {
+      "broadcast": [
+        "near_roof"
+      ],
+      "coOp": [
+        "near_roof"
+      ],
+      "reverseBroadcast": [
+        "far_roof"
+      ],
+      "aerial": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "blimp": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "end": [
+        "left_roof"
+      ],
+      "behindKeeper": [],
+      "touchline": [],
+      "goalLine": [],
+      "follow": [],
+      "managerPov": [],
+      "dugoutSeat": [],
+      "playerPov": [],
+      "ballCam": [],
+      "refCam": [],
+      "fanPov": [],
+      "spidercam": [],
+      "helicopter": [],
+      "cornerJib": [],
+      "goalNet": [],
+      "freeDrone": [],
+      "stadium_pan": [],
+      "procession": [],
+      "photo": [],
+      "huddle": [],
+      "dugout": [],
+      "crowd": [],
+      "portrait": []
+    }
+  },
+  "cameras": {
+    "stadium_pan": {
+      "orbit_radius": 46.0,
+      "height_y": 23.0,
+      "target_y": 22.0,
+      "start_angle_deg": 58.0,
+      "sweep_deg": 34.0
+    },
+    "crowd_home": {
+      "pos": [
+        0.0,
+        2.8,
+        -22.0
+      ],
+      "aim": [
+        0.0,
+        4.6,
+        -50.0
+      ]
+    },
+    "crowd_away": {
+      "pos": [
+        -22.0,
+        4.0,
+        2.0
+      ],
+      "aim": [
+        -86.0,
+        33.0,
+        -26.0
+      ]
+    }
+  },
+  "surfaces": {
+    "scoreboards": [
+      {
+        "node": "Hook_Scoreboard_NW",
+        "aspect": 2.0
+      },
+      {
+        "node": "Hook_Scoreboard_SE",
+        "aspect": 2.0
+      }
+    ],
+    "led_boards": [
+      {
+        "node": "Hook_LED_Far",
+        "repeat_x": 3.0
+      },
+      {
+        "node": "Hook_LED_Right",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Left",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Near",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Near_Left",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Ribbon",
+        "repeat_x": 16.0
+      },
+      {
+        "node": "Hook_LED_Halo_Near",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Halo_Far",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Halo_Left_A",
+        "repeat_x": 0.5
+      },
+      {
+        "node": "Hook_LED_Halo_Left_B",
+        "repeat_x": 0.5
+      },
+      {
+        "node": "Hook_LED_Halo_Right_A",
+        "repeat_x": 0.5
+      },
+      {
+        "node": "Hook_LED_Halo_Right_B",
+        "repeat_x": 0.5
+      }
+    ],
+    "emissive_night": [
+      {
+        "material": "Floodlight_Emissive",
+        "day": 0.35,
+        "night": 4.5
+      },
+      {
+        "material": "Glass_Exec_Box",
+        "day": 0.12,
+        "night": 0.9
+      },
+      {
+        "material": "Glass_Bar",
+        "day": 0.08,
+        "night": 0.9
+      },
+      {
+        "material": "Glass_Street",
+        "day": 0.0,
+        "night": 0.9
+      },
+      {
+        "material": "Tower_Dark",
+        "day": 0.0,
+        "night": 0.6
+      }
+    ],
+    "shadow_casters": [
+      "Bowl_Structure",
+      "Cutaway_Near_Roof",
+      "Cutaway_Far_Roof",
+      "Cutaway_Left_Roof",
+      "Cutaway_Right_Roof"
+    ],
+    "no_shadow_cast": [
+      "Skin_Fine",
+      "Skin_Wide",
+      "Skin_Soffit",
+      "Roof_Louvre",
+      "Glass_Exec_Box",
+      "Glass_Bar",
+      "Floodlight_Emissive",
+      "Site_Exterior_Context"
+    ],
+    "team_recolour": [],
+    "nameless": true
+  },
+  "lighting": {
+    "floodlights": [
+      [
+        -40.0,
+        52.0,
+        -47.0
+      ],
+      [
+        40.0,
+        52.0,
+        -47.0
+      ],
+      [
+        -40.0,
+        52.0,
+        47.0
+      ],
+      [
+        40.0,
+        52.0,
+        47.0
+      ]
+    ],
+    "roof_cast_shadow": true
+  },
+  "seats": {
+    "capacity": 81044,
+    "count": 36072,
+    "sections": 40,
+    "away_sections": [
+      8,
+      9,
+      10,
+      11,
+      12,
+      13
+    ]
+  },
+  "estate": {
+    "street": 8.5,
+    "well": [
+      83.5,
+      67.0
+    ],
+    "hide": [
+      "Site_Exterior_Context"
+    ]
+  }
+}

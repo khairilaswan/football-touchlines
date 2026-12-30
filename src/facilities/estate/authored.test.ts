@@ -16,9 +16,10 @@ import { plotFor, ways, type GroundModel } from "./spread";
 import { reshapes, type Bowl } from "./stadium";
 import { forecourt, lanesOf, roadsOf } from "./streets";
 
-const names = ["Stamford Bridge", "Old Trafford", "Anfield", "Etihad Stadium", "Emirates Stadium"];
+const names = ["Stamford Bridge", "Old Trafford", "Anfield", "Etihad Stadium", "Emirates Stadium", "Nou Camp", "Santiago Bernabéu"];
 const { document, fetch } = globalThis;
-const asked: string[] = [];
+const asked: string[] = [],
+  painted: string[] = [];
 
 /** A model file without its pictures, which only a browser can read. */
 function plain(file: Buffer) {
@@ -39,7 +40,8 @@ function plain(file: Buffer) {
 
 const models = new Map<string, GroundModel>();
 beforeAll(async () => {
-  const pen: object = new Proxy({}, { get: () => () => pen, set: () => true });
+  const write = (text: string) => void painted.push(text.toUpperCase());
+  const pen: object = new Proxy({}, { get: (_, key) => (key === "fillText" ? write : () => pen), set: () => true });
   globalThis.document = { createElement: () => ({ getContext: () => pen }) } as unknown as Document;
   globalThis.fetch = (async (url: string) => {
     asked.push(url);
@@ -140,6 +142,8 @@ test("a bigger plot takes the whole building at its real size, and other buildin
     true,
     true,
     true,
+    true,
+    true,
   ]);
 });
 
@@ -162,7 +166,7 @@ test.each(names)("no road, house, tree or visitor is inside %s", (name) => {
 });
 
 test("the ground is open above a sunk pitch, and closed everywhere else", () => {
-  for (const name of ["Etihad Stadium", "Anfield"]) {
+  for (const name of ["Etihad Stadium", "Anfield", "Nou Camp", "Santiago Bernabéu"]) {
     const model = models.get(name)!,
       scene = new T.Scene(),
       plan = estatePlan(viewOf(name), { id: 3 } as Identity, "home", undefined, model);
@@ -260,6 +264,22 @@ test("the estate stands the model on its plot, without the surroundings it came 
   // A model that is no longer in memory is not another club's ground.
   const other = estatePlan(viewOf("Anfield"), { id: 3 } as Identity, "home", undefined, models.get("Anfield"));
   expect(authored(new Structure(palette(budgets.low, () => {})), lot(other, "stadium"), clubOf(other), budgets.low)).toBe(false);
+});
+
+test("no club or stadium is named on a ground that leaves names out", async () => {
+  for (const [name, named] of [
+    ["Anfield", true],
+    ["Nou Camp", false],
+    ["Santiago Bernabéu", false],
+  ] as const) {
+    const model = (await measure(ground(name), "low", new AbortController().signal))!,
+      plan = estatePlan(viewOf(name), { id: 3 } as Identity, "home", undefined, model);
+    painted.length = 0;
+    expect(authored(new Structure(palette(budgets.low, () => {})), lot(plan, "stadium"), clubOf(plan), budgets.low)).toBe(true);
+    expect(painted.length).toBeGreaterThan(3);
+    const seen = (word: string) => painted.some((text) => text.includes(word));
+    expect([name, seen("UNITED"), seen(name.toUpperCase())]).toEqual([name, named, named]);
+  }
 });
 
 test("paving goes around a hole without gaps", () => {

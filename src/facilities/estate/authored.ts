@@ -9,6 +9,7 @@ import {
   letter,
   loadGround,
   lookUp,
+  plainWords,
   recolour,
   showOn,
   type StadiumMeta,
@@ -109,7 +110,11 @@ export function authored(s: Structure, p: Plot, plan: Club, budget: Budget) {
   const { meta } = last,
     root = last.root.clone(true),
     home = { name: plan.club, short_name: plan.club, kit_primary: plan.primary, kit_secondary: plan.secondary, club_id: plan.seed },
-    ground = plan.ground?.name || plan.club;
+    ground = plan.ground?.name || plan.club,
+    // A nameless ground wears the colours of its club, and no name.
+    nameless = !!meta.surfaces?.nameless,
+    words = nameless ? plainWords : ([plan.club, ground] as [string, string]),
+    sign = nameless ? { ...home, name: "", short_name: "" } : home;
   // Each view changes the shaders of its materials and throws them away at the end.
   const copies = new Map<T.Material, T.Material>(),
     copy = (m: T.Material) => copies.get(m) ?? copies.set(m, m.clone()).get(m)!;
@@ -120,9 +125,9 @@ export function authored(s: Structure, p: Plot, plan: Club, budget: Budget) {
     for (const m of copies.values()) if (m.name === material) m.userData.glow = [day, night];
   applyShadowFlags(root, meta, false, true);
   recolour(root, meta, home);
-  showOn(root, meta, idle(plan.club, ground, plan.primary));
-  hangBoards(root, meta, createLedRibbonTexture(home, ground));
-  letter(root, meta, home, ground, false);
+  showOn(root, meta, idle(...words, plan.primary));
+  hangBoards(root, meta, createLedRibbonTexture(home, words));
+  letter(root, meta, sign, nameless ? "" : ground, false);
 
   // Seen from the middle of the plot.
   const x = pitch.x - p.x,
@@ -133,7 +138,7 @@ export function authored(s: Structure, p: Plot, plan: Club, budget: Budget) {
   if (!meta.touchline?.hide_procedural_dugouts) {
     const benches = new T.Scene(),
       group = new T.Group();
-    dugouts(benches, l, w, [home, home], budget.detail, true);
+    dugouts(benches, l, w, [sign, sign], budget.detail, true);
     group.add(...benches.children.slice());
     group.position.set(x - l / 2, y, z - w / 2);
     s.root.add(group);

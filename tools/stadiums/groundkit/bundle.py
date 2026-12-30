@@ -61,7 +61,10 @@ def write(build, textures: dict, *, slug: str, half: tuple[float, float], meta: 
         "bounds": {"radius": round(float(np.linalg.norm(points[:, [0, 2]], axis=1).max()), 1), "roof_max_y": round(float(roofs[:, 1].max()), 1)},
         "touchline": {"side": "+z", "dugout_x": [-9.5, 9.5], "dugout_z": 38.4, "hide_procedural_dugouts": False},
         "cutaways": {
-            "groups": {**{f"{r.lower()}_roof": [f"Cutaway_{r}_Roof"] for r in ROOFS}, "exterior_site": [SITE, *([OUTWORKS] if any(n == OUTWORKS for n, _ in full.parts) else [])]},
+            "groups": {
+                **{f"{r.lower()}_roof": [f"Cutaway_{r}_Roof", *meta.get("under_roof", {}).get(r, [])] for r in ROOFS},
+                "exterior_site": [SITE, *([OUTWORKS] if any(n == OUTWORKS for n, _ in full.parts) else [])],
+            },
             "rules": rules(),
         },
         "cameras": meta["cameras"],
@@ -73,6 +76,7 @@ def write(build, textures: dict, *, slug: str, half: tuple[float, float], meta: 
             "no_shadow_cast": meta["no_shadow_cast"],
             "team_recolour": [],
             **({"lettering": meta["lettering"]} if meta.get("lettering") else {}),
+            **({"nameless": True} if meta.get("nameless") else {}),
         },
         "lighting": {"floodlights": meta["floodlights"], "roof_cast_shadow": True},
         "seats": {"capacity": meta["capacity"], **seats},

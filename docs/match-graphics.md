@@ -203,6 +203,10 @@ setting a minimum GPU or system memory requirement.
   of the game's own names to spell: the club, its three-letter code, the last word
   of its name, or the stadium. `stadiumModel.ts` paints them when the ground loads,
   so a renamed club or stadium still reads right and no real wordmark is in a file.
+- A stadium with `surfaces.nameless` in its `meta.json` shows no club's name or crest round the
+  pitch. Its boards carry only the sponsors, its big screens read HOME and AWAY, and its tunnel,
+  dugouts and flags wear the club's colours. The Club Estate goes by it too. The Nou Camp and
+  the Santiago Bernabéu use it.
 - An uploaded stadium shows the ground as it was. Once a club finishes work that
   changes its stands (`Bowl::reshapes` in `ground.rs`: capacity, tiers, roof,
   hospitality, corners or style), the venue is `rebuilt` for good. Matches and the

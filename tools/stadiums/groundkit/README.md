@@ -1,7 +1,7 @@
 # groundkit
 
 Builds stadium bundles with plain Python. No Blender: `numpy` and `Pillow` are all it needs.
-Anfield and the Etihad Stadium are made with it. Stamford Bridge, Old Trafford and the Emirates
+Anfield, the Etihad Stadium, the Nou Camp and the Santiago Bernabéu are made with it. Stamford Bridge, Old Trafford and the Emirates
 are Blender scenes, exported by `../export_game_bundle.py`. Both roads end in the same
 `fsw.stadium.v1` folder, and the game can't tell them apart.
 
@@ -9,6 +9,7 @@ are Blender scenes, exported by `../export_game_bundle.py`. Both roads end in th
 | :--- | :--- |
 | `mesh.py` | Collects triangles by node and material: sheets, walls, boxes, beams, tubes, trees |
 | `stands.py` | Rows, seats, aisles, ways in, side walls, trusses, boards and screens, on straight or curved fronts |
+| `oval.py` | A closed front line that bends all the way round, smooth outer shells, and the streets and flats outside |
 | `textures.py` | Draws every picture from numbers. No photo goes in |
 | `materials.py` | Colours and finishes that all grounds share |
 | `glb.py` | Writes the binary glTF, with WebP pictures and one draw per material in a node |
@@ -33,3 +34,10 @@ Rules that keep a ground working in matches:
   the walls itself and gives the club a bigger plot when they need one.
 - Letters and names are never drawn into a file. Leave a patch with `lettering()` or a plate, and
   list it under `lettering` in `META`. The game paints its own club and stadium names there.
+- `"nameless": True` in `META` keeps club names and crests off everything round the pitch: boards,
+  big screens, tunnel, dugouts and flags, in matches and in the Club Estate. Sponsors, colours and
+  the score stay.
+- Parts that hang under a roof and have a node of their own, like a ring of screens, go in
+  `under_roof` in `META`, by side, so that they are cut away with it.
+- Big outer shells go in `no_shadow_cast`, with a plain lining inside that casts instead. A sheet
+  that is seen from both sides and casts shadows stripes itself.
