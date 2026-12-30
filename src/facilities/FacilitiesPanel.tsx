@@ -9,6 +9,7 @@ import type { ActionOption, FacilitiesChange, FacilitiesView, FacilityKind, Faci
 import { NationLink } from "../intl/NationLink";
 import "./facilities.css";
 import EstateView from "./estate/EstateView";
+import { FarewellIfCustom } from "./estate/Farewell";
 
 type Section = "estate" | "all" | "legacy" | "situations" | "board" | "log";
 
@@ -685,6 +686,9 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
               : "This is big works. It goes on the agenda of the next board meeting (one is booked if there is none), and the board decides there."}
           </p>
           <p className="small muted">{confirm.f.description}</p>
+          {confirm.f.kind === "stadium" && confirm.a.action !== "repair" && v.stadium && !v.estate?.bowl?.rebuilt && (
+            <FarewellIfCustom stadium={v.stadium} />
+          )}
         </Modal>
       )}
     </div>

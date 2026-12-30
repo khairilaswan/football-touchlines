@@ -1,5 +1,6 @@
 import { at, featureNames, type Feature, type Pose, type Rect } from "./layout";
 import type { Plan, Plot } from "./plan";
+import { ways } from "./spread";
 import type { FacilityKind } from "../types";
 
 const palette: Record<Feature, string> = {
@@ -27,7 +28,9 @@ interface Props {
   leave?: () => void;
 }
 export function Blueprint({ plan, selected, choose, edit, ghost, leave }: Props) {
-  const { x, width } = plan.frame;
+  const { x, width, z, depth } = plan.frame,
+    top = z - depth / 2;
+  const { X, Z } = ways(plan.spread);
   function point(e: React.PointerEvent<SVGSVGElement> | React.MouseEvent<SVGSVGElement>, apply: boolean) {
     if (!edit) return;
     const matrix = e.currentTarget.getScreenCTM();
@@ -39,7 +42,7 @@ export function Blueprint({ plan, selected, choose, edit, ghost, leave }: Props)
   return (
     <svg
       className="estate-plan"
-      viewBox={`${x - width / 2} -130 ${width} 260`}
+      viewBox={`${x - width / 2} ${top} ${width} ${depth}`}
       aria-label={edit ? "Masterplan drawing" : "Club estate site plan"}
       onPointerMove={(e) => point(e, false)}
       onClick={(e) => point(e, true)}
@@ -50,11 +53,19 @@ export function Blueprint({ plan, selected, choose, edit, ghost, leave }: Props)
           <path d="M0 5V0H5" fill="none" stroke="#c8e2d6" strokeWidth=".24" opacity=".35" />
         </pattern>
       </defs>
-      <rect x={x - width / 2} y="-130" width={width} height="260" fill={`url(#${grid})`} />
+      <rect x={x - width / 2} y={top} width={width} height={depth} fill={`url(#${grid})`} />
       {plan.parcels.map((a) => (
         <rect key={a.x} {...rect(a)} stroke="#91d5ba" strokeWidth=".65" fill="#8fcfa3" fillOpacity=".09" strokeDasharray="4 2" />
       ))}
-      {plan.site === "home" && <path d="M-210 -111H210V115H-210ZM0 -111V115" fill="none" stroke="#93ada7" opacity=".45" strokeWidth="5" />}
+      {plan.site === "home" && (
+        <path
+          d={`M${X(-210)} ${Z(-111)}H${X(210)}V115H${X(-210)}ZM0 ${Z(-111)}V115`}
+          fill="none"
+          stroke="#93ada7"
+          opacity=".45"
+          strokeWidth="5"
+        />
+      )}
       {plan.reserved.slice(1).map((a, i) => (
         <rect {...rect(a)} key={i} fill="#7b929c" fillOpacity=".55" />
       ))}
@@ -100,7 +111,7 @@ export function Blueprint({ plan, selected, choose, edit, ghost, leave }: Props)
                   stroke="none"
                   textAnchor="middle"
                   x={p.x}
-                  y={p.z + (stadium ? -60 : 1.4)}
+                  y={stadium ? p.z - p.depth / 2 + 17 : p.z + 1.4}
                   fontWeight={650}
                   fill="white"
                   fontSize={Math.min(5.5, (a.width - 3) / (p.row.name.length * 0.56))}

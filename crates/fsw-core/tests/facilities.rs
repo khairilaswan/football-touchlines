@@ -109,8 +109,10 @@ fn stadium_expansion_goes_through_a_board_meeting() {
     assert!(c.facilities.proposals.is_empty());
     let work = c.facilities.projects.iter().find(|w| w.kind == Kind::Stadium).unwrap().clone();
     until(&mut world, &mut c, &pack, work.done.add_days(1));
-    let now = world.stadium(world.club(c.club_id).unwrap().stadium_id).unwrap().capacity;
+    let ground = world.stadium(world.club(c.club_id).unwrap().stadium_id).unwrap();
+    let now = ground.capacity;
     assert!(now > capacity, "{capacity} -> {now}");
+    assert!(ground.bowl_view().rebuilt);
     assert_eq!(c.facilities.items[&Kind::Stadium].level, facilities::tier_level(Kind::Stadium, 2) + 1);
 }
 
@@ -368,13 +370,47 @@ fn stand_closures_follow_the_venue_and_the_replay_keeps_the_kickoff_bowl() {
     assert_eq!(visual.capacity, s.available());
     assert!(live.attendance <= visual.capacity);
     assert_eq!(visual.bowl.as_ref().unwrap(), &s.bowl_view());
+    assert!(!s.bowl_view().rebuilt, "the old stands stay up until the handover");
     c.date = end;
     facilities::daily(&mut w, &mut c);
     let s = w.stadium(stadium.id).unwrap();
     assert_eq!(s.bowl(), design);
     assert_eq!(s.available(), s.capacity);
-    assert_eq!(visual.bowl.unwrap().design, original);
+    assert!(s.bowl_view().rebuilt);
+    let shown = visual.bowl.unwrap();
+    assert_eq!(shown.design, original);
+    assert!(!shown.rebuilt);
     assert!(facilities::apply(&mut w, &mut c, change).is_err());
+}
+
+#[test]
+fn only_a_new_shape_counts_as_a_rebuilt_ground() {
+    let (_, w, c) = setup(934, 1, Seat::club(true, false));
+    let old = w.stadium(w.club(c.club_id).unwrap().stadium_id).unwrap();
+    let rebuilt = |change: fn(&mut fsw_core::model::Bowl)| {
+        let (mut s, mut b) = (old.clone(), old.bowl());
+        change(&mut b);
+        s.rebuild(b);
+        s
+    };
+    let painted = rebuilt(|b| {
+        b.sides[0].name = "The Shed".into();
+        b.sides[2].colour = "#123456".into();
+        b.screens = (b.screens + 1) % 3;
+        b.towers = !b.towers;
+        b.dugouts = !b.dugouts;
+        b.digital = !b.digital;
+    });
+    assert!(!painted.bowl_view().rebuilt);
+    assert!(!serde_json::to_string(&painted).unwrap().contains("rebuilt"));
+    assert!(rebuilt(|b| b.corners[1] = !b.corners[1]).bowl_view().rebuilt);
+    assert!(rebuilt(|b| b.sides[3].capacity += 10).bowl_view().rebuilt);
+    // A later coat of paint does not bring the old ground back.
+    let mut s = rebuilt(|b| b.sides[1].hospitality = !b.sides[1].hospitality);
+    let mut b = s.bowl();
+    b.sides[0].colour = "#654321".into();
+    s.rebuild(b);
+    assert!(s.bowl_view().rebuilt);
 }
 
 #[test]
@@ -412,7 +448,9 @@ fn world_editor_layouts_and_history_survive_season_and_job_changes() {
     update(&mut w, &pack, Table::Clubs, id, &[("estate_layout".into(), "campus".into())]).unwrap();
     update(&mut w, &pack, Table::Stadiums, sid, &[("ground_style".into(), "arena".into())]).unwrap();
     let view = facilities::view(&w, &c);
-    assert_eq!(view.estate.bowl.unwrap().design.style, fsw_core::model::GroundStyle::Arena);
+    let bowl = view.estate.bowl.unwrap();
+    assert_eq!(bowl.design.style, fsw_core::model::GroundStyle::Arena);
+    assert!(!bowl.rebuilt, "the editor describes a ground, it does not build one");
     assert_eq!(view.estate.state.layout.placements[&Kind::Gym].site, Site::Training);
     assert_eq!(view.estate.state.layout.placements[&Kind::Canteen].site, Site::Academy);
     let before = c.facilities.estate_history[&id][0].clone();

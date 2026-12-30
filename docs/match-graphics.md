@@ -203,6 +203,12 @@ setting a minimum GPU or system memory requirement.
   of the game's own names to spell: the club, its three-letter code, the last word
   of its name, or the stadium. `stadiumModel.ts` paints them when the ground loads,
   so a renamed club or stadium still reads right and no real wordmark is in a file.
+- An uploaded stadium shows the ground as it was. Once a club finishes work that
+  changes its stands (`Bowl::reshapes` in `ground.rs`: capacity, tiers, roof,
+  hospitality, corners or style), the venue is `rebuilt` for good. Matches and the
+  Club Estate then draw the ground from its stand plan. New names, seat colours and
+  screens don't count, and neither do edits in the World editor. The estate's own
+  notes on these models are in `estate/authored.ts` and `estate/spread.ts`.
 - `supporters.ts` groups distant spectators by location so the camera can
   skip entire blocks. The closest visible lower sections get rounded bodies,
   hands and scarves up to the preset limit. Distant sleeves and legs use

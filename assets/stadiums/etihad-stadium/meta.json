@@ -53,7 +53,8 @@
         "Cutaway_Right_Roof"
       ],
       "exterior_site": [
-        "Site_Exterior_Context"
+        "Site_Exterior_Context",
+        "Exterior_Outworks"
       ]
     },
     "rules": {
@@ -222,7 +223,8 @@
       "Glass_Exec_Box",
       "Floodlight_Emissive",
       "Cable",
-      "Site_Exterior_Context"
+      "Site_Exterior_Context",
+      "Exterior_Outworks"
     ],
     "team_recolour": [],
     "lettering": [
@@ -285,6 +287,16 @@
       22,
       23,
       24
+    ]
+  },
+  "estate": {
+    "street": 6.0,
+    "well": [
+      76.5,
+      58.0
+    ],
+    "hide": [
+      "Site_Exterior_Context"
     ]
   }
 }

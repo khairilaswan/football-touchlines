@@ -504,7 +504,7 @@ def outside(m: Mesh, low: bool):
     sign(m, "Hook_Sign_Near", [(x_, y, z + 1.0) for x_, y in ((-11, 20.0), (11, 20.0), (11, 23.0), (-11, 23.0))])
 
     # Eight ramps wind up to the top tiers.
-    m.at(bundle.SITE)
+    m.at(bundle.OUTWORKS)
     for sx in (-1, 1):
         for sz in (-1, 1):
             for x, z in ((25, 105.8), (65.5, 90.5)):
@@ -517,7 +517,7 @@ def outside(m: Mesh, low: bool):
                 mid = (SIDE // 2) if sz > 0 else (FAR_I[0] + SIDE // 2)
                 i = int(round(mid + side))
                 fan(m, head, [e_at(i + k) for k in ((-2, 0, 2) if low else (-3, -1, 0, 1, 3))])
-                m.beam("Cable", head, (sx * x * 1.12, STREET, sz * (z + 26)), 0.09, 3)
+                stay(m, head, (sx * x * 1.12, STREET, sz * (z + 26)))
     # South: two frames of three struts each, on the forecourt.
     for sz in (-1, 1):
         top, foot, node, ground = (np.array(v, float) for v in ((120, 58, sz * 38), (121, 20, sz * 38), (134, 36, sz * 25), (142, STREET, sz * 16)))
@@ -526,7 +526,7 @@ def outside(m: Mesh, low: bool):
         m.beam("Mast", foot, (117, 22, sz * 40), 0.4, 4)
         i = SOUTH_I[0] + END // 2 + sz * 2
         fan(m, top, [e_at(i + k) for k in (-2, -1, 0, 1, 2)])
-        m.beam("Cable", top, (150, STREET, sz * 52), 0.09, 3)
+        stay(m, top, (150, STREET, sz * 52))
     # North: three-legged masts on concrete towers.
     for sz in (-1, 1):
         cx, cz = -118.5, sz * 45
@@ -536,7 +536,14 @@ def outside(m: Mesh, low: bool):
             m.beam("Mast", (cx + lx, 42.5, cz + lz * sz), head, 0.42, 6)
         i = NORTH_I[0] + END // 2 - sz * 2
         fan(m, head, [e_at(i + k, MIDDLE, Y_MIDDLE) for k in (-2, -1, 0, 1, 2)])
-        m.beam("Cable", head, (cx - 40, 34, cz + sz * 8), 0.09, 3)
+        stay(m, head, (cx - 40, 34, cz + sz * 8))
+
+
+def stay(m: Mesh, head, foot):
+    """A cable that holds a mast from far outside, where the Club Estate has a street."""
+    m.at(bundle.SITE)
+    m.beam("Cable", head, foot, 0.09, 3)
+    m.at(bundle.OUTWORKS)
 
 
 def e_at(i, plan=BRIGHT, y=Y_BRIGHT):
@@ -747,7 +754,9 @@ META = {
         {"material": "Fascia_Sky", "day": 0.1, "night": 0.8},
         {"material": "Ramp_Light", "day": 0.15, "night": 1.8},
     ],
-    "no_shadow_cast": ["Roof_Polycarb", "Roof_Polycarb_Dark", "Glass_Band", "Glass_Exec_Box", "Floodlight_Emissive", "Cable", bundle.SITE],
+    "no_shadow_cast": ["Roof_Polycarb", "Roof_Polycarb_Dark", "Glass_Band", "Glass_Exec_Box", "Floodlight_Emissive", "Cable", bundle.SITE, bundle.OUTWORKS],
+    # The street, and half the size of the opening in it that the stands cover.
+    "estate": {"street": STREET, "well": [76.5, 58.0], "hide": [bundle.SITE]},
     "lettering": [
         {"node": "Hook_Letters_North", "text": "stadium_first_word", "colour": "#eef2f5"},
         {"node": "Hook_Letters_Far", "text": "club_last_word", "colour": "#eef2f5"},

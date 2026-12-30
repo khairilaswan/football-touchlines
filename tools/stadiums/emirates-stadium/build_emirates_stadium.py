@@ -1645,6 +1645,8 @@ def run_game_export(out_dir: str):
             {"node": "Hook_Scoreboard_NW", "aspect": 2.0},
             {"node": "Hook_Scoreboard_SE", "aspect": 2.0},
         ],
+        # The Club Estate has a street of its own, level with the podium. The stands cover the opening in it.
+        "estate": {"street": 2.0, "well": [74.5, 56.0], "hide": ["Site_Exterior_Context", "Podium_Paving", "Concrete_Light"]},
         "led_boards_meta": [
             {"node": "Hook_LED_Ring", "repeat_x": 12.0},
         ],

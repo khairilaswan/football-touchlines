@@ -61,11 +61,19 @@ pub struct StandWorks {
 pub struct BowlView {
     pub design: Bowl,
     pub closed: [bool; 4],
+    /// The club has rebuilt its stands, so an authored 3D model of the old ground no longer fits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rebuilt: bool,
 }
 
 impl Bowl {
     pub fn total(&self) -> u32 {
         self.sides.iter().fold(0u32, |a, s| a.saturating_add(s.capacity))
+    }
+    /// Whether the building itself differs, and not just names, seat colours or fittings. `reshapes` in stadium.ts is its twin.
+    pub fn reshapes(&self, before: &Bowl) -> bool {
+        let shape = |b: &Bowl| (b.style, b.corners, b.sides.each_ref().map(|s| (s.capacity, s.tiers, s.cover, s.hospitality)));
+        shape(self) != shape(before)
     }
     pub fn validate(&self, limit: u32) -> Result<(), String> {
         if self.style == GroundStyle::Automatic || self.screens > 2 || !(500..=limit).contains(&self.total()) {
@@ -100,7 +108,8 @@ impl Stadium {
         open.min(self.capacity.saturating_sub(lost))
     }
     pub fn bowl_view(&self) -> BowlView {
-        BowlView { design: self.bowl(), closed: self.record.venue.stand_works.as_ref().map_or([false; 4], |w| w.closed) }
+        let v = &self.record.venue;
+        BowlView { design: self.bowl(), closed: v.stand_works.as_ref().map_or([false; 4], |w| w.closed), rebuilt: v.rebuilt }
     }
     pub fn limit(&self) -> u32 {
         if self.record.expansion_capacity == 0 {
@@ -167,6 +176,11 @@ impl Stadium {
             digital: v.digital_boards,
         }
     }
+    /// Finished building works. `install` alone also serves the World editor, which describes a ground and does not build one.
+    pub fn rebuild(&mut self, b: Bowl) {
+        self.record.venue.rebuilt |= b.reshapes(&self.bowl());
+        self.install(b)
+    }
     pub fn install(&mut self, b: Bowl) {
         self.capacity = b.total();
         self.covered_pct = (b.sides.iter().map(|s| s.capacity * u32::from(s.cover)).sum::<u32>() / self.capacity.max(1)) as u8;
@@ -201,6 +215,6 @@ impl Stadium {
                 break;
             }
         }
-        self.install(b)
+        self.rebuild(b)
     }
 }
