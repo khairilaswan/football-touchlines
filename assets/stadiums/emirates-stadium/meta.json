@@ -233,5 +233,17 @@
       14,
       15
     ]
+  },
+  "estate": {
+    "street": 2.0,
+    "well": [
+      74.5,
+      56.0
+    ],
+    "hide": [
+      "Site_Exterior_Context",
+      "Podium_Paving",
+      "Concrete_Light"
+    ]
   }
 }

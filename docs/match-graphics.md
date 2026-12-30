@@ -205,7 +205,14 @@ setting a minimum GPU or system memory requirement.
   so a renamed club or stadium still reads right and no real wordmark is in a file.
 - A stadium with `surfaces.nameless` in its `meta.json` shows no club's name or crest round the
   pitch. Its boards carry only the sponsors, its big screens read HOME and AWAY, and its tunnel,
-  dugouts and flags wear the club's colours. The Nou Camp and the Santiago Bernabéu use it.
+  dugouts and flags wear the club's colours. The Club Estate goes by it too. The Nou Camp and
+  the Santiago Bernabéu use it.
+- An uploaded stadium shows the ground as it was. Once a club finishes work that
+  changes its stands (`Bowl::reshapes` in `ground.rs`: capacity, tiers, roof,
+  hospitality, corners or style), the venue is `rebuilt` for good. Matches and the
+  Club Estate then draw the ground from its stand plan. New names, seat colours and
+  screens don't count, and neither do edits in the World editor. The estate's own
+  notes on these models are in `estate/authored.ts` and `estate/spread.ts`.
 - `supporters.ts` groups distant spectators by location so the camera can
   skip entire blocks. The closest visible lower sections get rounded bodies,
   hands and scarves up to the preset limit. Distant sleeves and legs use

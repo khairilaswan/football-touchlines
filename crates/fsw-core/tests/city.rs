@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsw_core::career::agenda::{self, Place};
+use fsw_core::career::city::home::{self, HomeLook, Piece, RoomLook};
 use fsw_core::career::city::{self, around, Errand, HomeKind, Model, Table, Venue};
 use fsw_core::career::news::{Category, NewsItem, Rumour, RumourStatus};
-use fsw_core::career::{self, wallet, Career, Seat};
+use fsw_core::career::{self, wallet, Career, Seat, SeasonRecord};
 use fsw_core::model::{Id, SquadRole, World};
 use fsw_core::talk::chat::{self, Kind, Opening};
 use fsw_core::talk::comms::{Method, Subject};
@@ -568,4 +569,75 @@ fn a_friend_says_when_they_are_in_town() {
     assert!(told);
     let guest = around::arriving(&world, &c, &town).into_iter().find(|w| friends.contains(w)).unwrap();
     assert!(around::on(&world, &c, &town, c.date).iter().all(|o| o.who != guest || club_of(&world, &c, o.who) != own));
+}
+
+fn a_look(kind: &str) -> HomeLook {
+    HomeLook {
+        rooms: vec![RoomLook { room: "living".into(), paint: 3, floor: 1, feature: 2, curtain: 4 }],
+        kitchen: [2, 1],
+        pieces: vec![Piece { id: 1, kind: kind.into(), x: -1.25, z: 2.5, turn: 3, tint: 5, tone: 2 }],
+    }
+}
+
+#[test]
+fn a_home_keeps_its_look_until_the_player_moves_out() {
+    let (mut world, mut c) = start();
+    let first = home::view(&world, &c).unwrap();
+    assert_eq!((first.kind, first.look), (None, None), "the club's flat, as it was on the first day");
+
+    let untouched = (c.wallet.clone(), c.kickfeed.fan_mood, agenda::minute(&c));
+    assert_eq!(home::decorate(&world, &mut c, Some(a_look("sofa"))).unwrap().look, Some(a_look("sofa")));
+    assert_eq!((c.wallet.clone(), c.kickfeed.fan_mood, agenda::minute(&c)), untouched, "free, and without an effect");
+
+    // A home of their own has another look. The flat is as they left it when they come back.
+    city::run(&mut world, &mut c, Errand::Rent { home: HomeKind::Terrace }).unwrap();
+    let rented = home::view(&world, &c).unwrap();
+    assert_eq!((rented.kind, rented.look), (Some(HomeKind::Terrace), None));
+    assert!(rented.held.starts_with("Rented until"), "{}", rented.held);
+    home::decorate(&world, &mut c, Some(a_look("bed"))).unwrap();
+    tomorrow(&world, &mut c, 1);
+    c.city.homes[0].lease_ends = Some(c.date.add_days(10));
+    city::run(&mut world, &mut c, Errand::Rent { home: HomeKind::Terrace }).unwrap();
+    assert_eq!(home::view(&world, &c).unwrap().look, Some(a_look("bed")), "a renewal moves no furniture");
+
+    let saved: Career = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+    assert_eq!(saved.city, c.city);
+    c.city.homes.clear();
+    assert_eq!(home::view(&world, &c).unwrap().look, Some(a_look("sofa")));
+    assert_eq!(home::decorate(&world, &mut c, None).unwrap().look, None);
+}
+
+#[test]
+fn a_home_takes_only_what_fits() {
+    let (world, mut c) = start();
+    let mut far = a_look("sofa");
+    far.pieces[0].x = 300.0;
+    let mut lost = a_look("sofa");
+    lost.pieces[0].z = f32::NAN;
+    let mut full = a_look("sofa");
+    full.pieces = vec![full.pieces[0].clone(); 500];
+    for look in [far, lost, full, a_look("<b>"), a_look("")] {
+        assert!(home::decorate(&world, &mut c, Some(look)).is_err());
+    }
+    assert_eq!(c.city.flat, None);
+}
+
+#[test]
+fn a_home_shows_what_the_player_has_won() {
+    let (world, mut c) = start();
+    assert!(home::view(&world, &c).unwrap().cups.is_empty());
+    let (comp, rival) = (world.competitions[0].id, world.clubs[1].id);
+    let season = |year, user_club, winner| SeasonRecord { user_club, champions: vec![(comp, winner)], ..a_season(year) };
+    // At another club, when somebody else won, and in a save that does not say which club it was.
+    c.history = vec![season(2026, rival, rival), season(2027, c.club_id, rival), season(2028, 0, c.club_id)];
+    let cups = home::view(&world, &c).unwrap().cups;
+    assert_eq!(cups.iter().map(|x| x.year).collect::<Vec<_>>(), [2026, 2028]);
+    assert_eq!(cups[0].name, world.competition(comp).unwrap().name);
+}
+
+fn a_season(year: i32) -> SeasonRecord {
+    let record = serde_json::json!({
+        "year": year, "champions": [], "cup_winners": [], "promoted": [], "relegated": [], "user_competition": 0, "user_position": 1
+    });
+    serde_json::from_value(record).unwrap()
 }

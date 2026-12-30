@@ -1048,6 +1048,7 @@ def export_game_bundle(config: dict, seats: SeatCollector, out_dir: str) -> dict
             "sections": seat_stats["sections"],
             "away_sections": seat_stats["away_sections"],
         },
+        **({"estate": config["estate"]} if config.get("estate") else {}),
     }
 
     # 14. Validate exported GLBs against `meta.json`

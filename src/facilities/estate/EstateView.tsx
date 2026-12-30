@@ -3,7 +3,8 @@ import { savedQuality } from "../../screens/career/live/three/quality";
 import Icon from "../../ui/icons";
 import { facilitiesApi } from "../api";
 import type { FacilityKind, FacilitiesView, FacilityRow } from "../types";
-import { estatePlan, type Identity, type Plot } from "./plan";
+import { estatePlan, redesigned, type Identity, type Plot } from "./plan";
+import { useGround } from "./useGround";
 import type { Viewer } from "./viewer";
 import "./estate.css";
 import { Designer, Tour } from "./Studio";
@@ -75,11 +76,12 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
       live = false;
     };
   }, [view.club]);
+  const model = useGround(view.stadium, quality);
   const plan = useMemo(() => {
-    const p = estatePlan(view, identity ?? null, site, layout);
     const future = designWorks?.design ?? request?.design;
-    return (designWorks ? showStadium : preview) && future ? { ...p, bowl: { design: future, closed: [false, false, false, false] } } : p;
-  }, [view, identity, site, layout, designWorks, request, preview, showStadium]);
+    const shown = (designWorks ? showStadium : preview) && future ? redesigned(view, future) : view;
+    return estatePlan(shown, identity ?? null, site, layout, model ?? undefined);
+  }, [view, identity, site, layout, designWorks, request, preview, showStadium, model]);
   const selected = plan.lots.find((p) => p.row.kind === key);
   const latest = useRef({ plan, selected });
   latest.current = { plan, selected };
@@ -87,7 +89,7 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
   useEffect(() => viewer.current?.update(plan), [plan]);
   useEffect(() => viewer.current?.focus(selected), [selected]);
 
-  const known = identity !== undefined;
+  const known = identity !== undefined && model !== undefined;
   useEffect(() => {
     if (planning || studio || map || !known) {
       setViewerReady(false);
@@ -156,7 +158,7 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
   const index = selected ? list.indexOf(selected) : -1;
   const move = (zoom: number, yaw = 0) => viewer.current?.move(zoom, yaw);
   const row = selected?.row;
-  const props = { view, identity: identity ?? null, initialSite: site, close: () => open(undefined), busy, error, submit };
+  const props = { view, identity: identity ?? null, model: model ?? undefined, initialSite: site, close: () => open(undefined), busy, error, submit };
   return (
     <section className={"estate" + (wide ? " estate-wide" : "")} aria-label="Club Estate">
       <div className="estate-bar">
@@ -244,6 +246,7 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
           view={view}
           estate={estate}
           identity={identity ?? null}
+          model={model ?? undefined}
           initialSite={site}
           close={() => setPlanning(false)}
           submit={submit}
@@ -289,7 +292,14 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
         <div className="estate-stage">
           <div
             className={map ? "estate-paper" : "estate-orbit"}
-            style={map ? { aspectRatio: plan.frame.width + "/260", width: "min(100cqw," + plan.frame.width / 2.6 + "cqh)" } : undefined}
+            style={
+              map
+                ? {
+                    aspectRatio: plan.frame.width + "/" + plan.frame.depth,
+                    width: "min(100cqw," + (100 * plan.frame.width) / plan.frame.depth + "cqh)",
+                  }
+                : undefined
+            }
           >
             {map ? <Blueprint plan={plan} selected={selected} choose={choose} /> : <div className="estate-surface" ref={surface} />}
             <div
@@ -306,7 +316,10 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
                     map
                       ? {
                           left: ((p.x - plan.frame.x + plan.frame.width / 2) / plan.frame.width) * 100 + "%",
-                          top: ((p.z + (p.row.kind === "stadium" ? plan.width / 2 + 14 : 0) + 130) / 260) * 100 + "%",
+                          top:
+                            (((p.row.kind === "stadium" ? plan.pitch.z + plan.width / 2 + 14 : p.z) - plan.frame.z) / plan.frame.depth + 0.5) *
+                              100 +
+                            "%",
                         }
                       : undefined
                   }
@@ -320,7 +333,7 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
               ))}
             </div>
           </div>
-          {!map && !viewerReady && (
+          {(map ? !known : !viewerReady) && (
             <div className="estate-loading" role="status" aria-live="polite">
               <span className="estate-spinner" aria-hidden="true" />
               <strong>Loading Club Estate…</strong>

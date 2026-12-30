@@ -314,7 +314,8 @@ export function peopleOf(plan: Plan, detail: number, forecourt: number): { visit
   const count = plan.matchday ? 36 + detail * 26 : 4 + detail * 2;
   const visitors = Array.from({ length: ground ? count : 0 }, (_, i): Person => {
     const x = ground!.x + (random() - 0.5) * 120,
-      z = ground!.z + 72 + random() * 5,
+      // Between the stands and the road through the grounds.
+      z = 49 + random() * 5,
       walking = luck() < (plan.matchday ? 0.65 : 0.55),
       fan = plan.matchday ? luck() < 0.6 : i % 4 === 0,
       build = Math.floor(luck() * 3);

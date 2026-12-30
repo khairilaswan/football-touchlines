@@ -292,5 +292,15 @@
       12,
       13
     ]
+  },
+  "estate": {
+    "street": 8.5,
+    "well": [
+      83.5,
+      67.0
+    ],
+    "hide": [
+      "Site_Exterior_Context"
+    ]
   }
 }

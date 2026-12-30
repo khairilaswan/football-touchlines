@@ -590,6 +590,9 @@ pub struct VenueDetail {
     pub bowl: Option<Box<super::Bowl>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stand_works: Option<Box<super::StandWorks>>,
+    /// The stands changed during a career, see `BowlView::rebuilt`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rebuilt: bool,
     /// Capacity in use (part may be closed); 0 means all of it.
     #[serde(default)]
     pub used_capacity: u32,

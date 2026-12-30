@@ -104,3 +104,4 @@
   .fac-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fac-heading > .fac-status { margin-left: 0; }
 }
+.studio-farewell { border-left: 3px solid #ffbd70; padding: 6px 10px; border-radius: 4px; background: var(--surface-2); font-size: 13px; }

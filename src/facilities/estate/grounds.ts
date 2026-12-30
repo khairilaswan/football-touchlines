@@ -1,6 +1,7 @@
 import * as T from "three";
 import { grass } from "../../screens/career/live/three/pitch";
 import { Structure, pale, trim, steel, glass } from "./architecture";
+import { authored } from "./authored";
 import type { Lawns } from "./grass";
 import { gold, scaffold } from "./works";
 import { group, shade } from "./people";
@@ -110,7 +111,10 @@ function outerWall(walls: T.Matrix4[], middle: T.Vector3, out: T.Vector3, width:
 export function stadium(s: Structure, p: Plot, plan: Club, budget: Budget) {
   const { length: l, width: w, ground: g } = plan,
     { box: b, use } = s;
-  if (plan.bowl) {
+  if (authored(s, p, plan, budget)) {
+    const top = new T.Box3().setFromObject(s.root).max.y;
+    s.pool({ x: plan.pitch.x - p.x, z: plan.pitch.z - p.z, height: top * 0.86, spread: [l / 2, w / 2], reach: 40, colour: flood, power: 0.6 });
+  } else if (plan.bowl) {
     const stands = new T.Scene();
     const home = {
       name: plan.club,
@@ -271,7 +275,7 @@ export function stadium(s: Structure, p: Plot, plan: Club, budget: Budget) {
   // Bronze tributes in the forecourt, one per honouree (six maximum).
   const figures = plan.statues.map((statue, i) => {
     const x = (i - (plan.statues.length - 1) / 2) * 6,
-      z = 80,
+      z = 57 - p.z,
       bronze = 0x785537;
     // A stepped plinth of stone with the name on a plate.
     use("concrete");

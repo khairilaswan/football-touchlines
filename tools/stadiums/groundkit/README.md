@@ -25,10 +25,18 @@ Rules that keep a ground working in matches:
   own tunnel through the middle of that wall.
 - Roofs go in the four `Cutaway_*_Roof` nodes, so cameras can look past them, and everything
   outside the walls goes in `Site_Exterior_Context`.
+- The Club Estate shows the ground too, at its real size and on streets of its own. It leaves
+  `Site_Exterior_Context` out, so masts, ramps and other parts of the building that stand outside
+  the walls go in `Exterior_Outworks` (`bundle.OUTWORKS`). Matches hide both.
+- `estate` in `META` says how the ground meets the street there, if it isn't level with the pitch:
+  `street` is the height of the street above the pitch, `well` half the length and width of the
+  opening that the stands cover, and `hide` the nodes and materials to leave out. The game measures
+  the walls itself and gives the club a bigger plot when they need one.
 - Letters and names are never drawn into a file. Leave a patch with `lettering()` or a plate, and
   list it under `lettering` in `META`. The game paints its own club and stadium names there.
 - `"nameless": True` in `META` keeps club names and crests off everything round the pitch: boards,
-  big screens, tunnel, dugouts and flags. Sponsors, colours and the score stay.
+  big screens, tunnel, dugouts and flags, in matches and in the Club Estate. Sponsors, colours and
+  the score stay.
 - Parts that hang under a roof and have a node of their own, like a ring of screens, go in
   `under_roof` in `META`, by side, so that they are cut away with it.
 - Big outer shells go in `no_shadow_cast`, with a plain lining inside that casts instead. A sheet

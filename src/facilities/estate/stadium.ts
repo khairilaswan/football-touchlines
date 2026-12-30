@@ -12,7 +12,8 @@ export type Bowl = {
   dugouts: boolean;
   digital: boolean;
 };
-export type BowlView = { design: Bowl; closed: boolean[] };
+/** `rebuilt`: the club has changed its stands, so an authored 3D model of the old ground no longer fits. */
+export type BowlView = { design: Bowl; closed: boolean[]; rebuilt?: boolean };
 export type StandPlan = { venue: number; original: Bowl; design: Bowl };
 export type StandWorks = Timed & BowlView & { club: number; cost: number };
 export type Snapshot = {
@@ -33,6 +34,11 @@ export type Snapshot = {
 };
 export const ends = ["South", "East", "North", "West"];
 export const total = (b: Bowl) => b.sides.reduce((n, s) => n + s.capacity, 0);
+/** Whether the building itself differs, and not just names, seat colours or fittings. `Bowl::reshapes` in ground.rs is its twin. */
+export function reshapes(before: Bowl, after: Bowl) {
+  const shape = (b: Bowl) => JSON.stringify([b.style, b.corners, b.sides.map((s) => [s.capacity, s.tiers, s.cover, s.hospitality])]);
+  return shape(before) !== shape(after);
+}
 export function stadiumQuote(before: Bowl, after: Bowl, unit: number, limit: number) {
   const diff = (a: number, b: number) => Math.abs(a - b);
   let cost = 0,

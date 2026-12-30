@@ -88,9 +88,9 @@ const vertexBody = `
 
 /** Beyond the estate lie fields, each with its crop, with hedges between them and a few woods. `field.ts` has the same map for the trees. */
 const farmland = `
-uniform vec2 coatFields; // metres from the middle to the first of them, and the share of bare sand
+uniform vec4 coatFields; // metres from the middle to the first of them, the share of bare sand, and the middle
 void farmland(inout vec3 colour, vec2 p, float grain){
-  float away = smoothstep(coatFields.x,coatFields.x+70.,length(p)+(haze(p*.03)-.5)*50.);
+  float away = smoothstep(coatFields.x,coatFields.x+70.,length(p-coatFields.zw)+(haze(p*.03)-.5)*50.);
   if(away<=0.) return;
   vec2 q = p/${farm.size}., cell = floor(q), mine = vec2(0.), next = vec2(0.), id = vec2(0.);
   float a = 9., b = 9.;
@@ -693,7 +693,7 @@ export function palette(
     coatPieces: { value: pieces },
     /** Strength of the lamps and of the daylight in the rooms behind windows, and of the lamps outside. */
     coatRooms: { value: new T.Vector3(0.15, 0.13, 0) },
-    coatFields: { value: new T.Vector2(fields, sand) },
+    coatFields: { value: new T.Vector4(fields, sand, 0, 0) },
   };
   type Own = NonNullable<T.ShaderMaterialParameters["uniforms"]>;
   /** `head` and `body` place the vertices of the blades of grass, and `own` are their uniforms. */
@@ -804,6 +804,7 @@ export function palette(
       return { box, solid, print };
     },
     rooms: uniforms.coatRooms.value,
+    fields: uniforms.coatFields.value,
     dispose() {
       disposed = true;
       box.dispose();

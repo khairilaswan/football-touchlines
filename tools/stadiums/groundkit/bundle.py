@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[3]
 
 ROOFS = ("Near", "Far", "Left", "Right")
 SITE = "Site_Exterior_Context"
+# Parts of the building that stand outside its walls: they hide with the site in matches, but come along to the Club Estate.
+OUTWORKS = "Exterior_Outworks"
 EVERY = ["near_roof", "far_roof", "left_roof", "right_roof"]
 
 
@@ -59,7 +61,10 @@ def write(build, textures: dict, *, slug: str, half: tuple[float, float], meta: 
         "bounds": {"radius": round(float(np.linalg.norm(points[:, [0, 2]], axis=1).max()), 1), "roof_max_y": round(float(roofs[:, 1].max()), 1)},
         "touchline": {"side": "+z", "dugout_x": [-9.5, 9.5], "dugout_z": 38.4, "hide_procedural_dugouts": False},
         "cutaways": {
-            "groups": {**{f"{r.lower()}_roof": [f"Cutaway_{r}_Roof", *meta.get("under_roof", {}).get(r, [])] for r in ROOFS}, "exterior_site": [SITE]},
+            "groups": {
+                **{f"{r.lower()}_roof": [f"Cutaway_{r}_Roof", *meta.get("under_roof", {}).get(r, [])] for r in ROOFS},
+                "exterior_site": [SITE, *([OUTWORKS] if any(n == OUTWORKS for n, _ in full.parts) else [])],
+            },
             "rules": rules(),
         },
         "cameras": meta["cameras"],
@@ -75,6 +80,7 @@ def write(build, textures: dict, *, slug: str, half: tuple[float, float], meta: 
         },
         "lighting": {"floodlights": meta["floodlights"], "roof_cast_shadow": True},
         "seats": {"capacity": meta["capacity"], **seats},
+        **({"estate": meta["estate"]} if meta.get("estate") else {}),
     }
     (out / "meta.json").write_text(json.dumps(document, indent=2) + "\n")
     print(f"{slug}: {full.triangles():,} triangles in {len(full.parts)} draws, {size / 1e6:.2f} MB; low {low.triangles():,}, {size_low / 1e6:.2f} MB; {seats['count']:,} seats in {seats['sections']} sections")

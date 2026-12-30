@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import "../facilities/estate/estate.css";
+import { savedQuality } from "../screens/career/live/three/quality";
+import { homeApi } from "./api";
+import DecoratePanel from "./DecoratePanel";
+import { pushed, turned, withPiece, without } from "./edits";
+import "./home.css";
+import { firstLook, kindOf, place, tidy, type KindId } from "./looks";
+import { planOf } from "./plans";
+import type { HomeLook, HomeView } from "./types";
+import type { HomeViewer, Mode } from "./viewer";
+
+const steps: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+/** The player's own home, straight from the inside: to walk through, to look into from above, and to decorate. */
+export default function HomePage({ onClose }: { onClose: () => void }) {
+  const [home, setHome] = useState<HomeView>(),
+    [failed, setFailed] = useState<string>(),
+    [look, setLook] = useState<HomeLook>(),
+    [past, setPast] = useState<HomeLook[]>([]);
+  const [mode, setMode] = useState<Mode>("inside"),
+    [evening, setEvening] = useState(false),
+    [decorating, setDecorating] = useState(false),
+    [room, setRoom] = useState("living"),
+    [chosen, setChosen] = useState<number | null>(null);
+  const [ready, setReady] = useState(false),
+    [flat, setFlat] = useState(false),
+    [note, setNote] = useState<string | null>(null),
+    [saving, setSaving] = useState<"" | "busy" | "done">("");
+  const surface = useRef<HTMLDivElement>(null),
+    page = useRef<HTMLElement>(null),
+    viewer = useRef<HomeViewer>();
+  const [quality] = useState(() => savedQuality(localStorage.getItem("fsw.match.quality"), navigator.hardwareConcurrency));
+  const plan = useMemo(() => home && planOf(home.kind), [home]);
+
+  useEffect(() => {
+    let live = true;
+    homeApi
+      .view()
+      .then((v) => {
+        if (!live) return;
+        setLook(tidy(planOf(v.kind), v.look));
+        setEvening(v.minute < 7 * 60 || v.minute >= 18 * 60);
+        setHome(v);
+      })
+      .catch((e) => live && setFailed(String(e)));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // ---------------------------------------------------------- saving
+  // Shortly after the last change, and at once when the page closes.
+  const waiting = useRef<{ look: HomeLook | null; timer: number } | null>(null);
+  const store = useCallback(() => {
+    const next = waiting.current;
+    if (!next) return;
+    clearTimeout(next.timer);
+    waiting.current = null;
+    homeApi
+      .decorate(next.look)
+      .then(() => {
+        setFailed(undefined);
+        setSaving((s) => (s && !waiting.current ? "done" : s));
+      })
+      .catch((e) => {
+        setSaving("");
+        setFailed("Your changes were not saved. " + String(e));
+      });
+  }, []);
+  const keep = useCallback(
+    (next: HomeLook | null) => {
+      if (waiting.current) clearTimeout(waiting.current.timer);
+      waiting.current = { look: next, timer: window.setTimeout(store, 700) };
+      setSaving("busy");
+    },
+    [store],
+  );
+  useEffect(() => store, [store]);
+
+  const latest = useRef({ look, mode, evening, chosen, decorating, past });
+  latest.current = { look, mode, evening, chosen, decorating, past };
+  const change = useCallback(
+    (next: HomeLook | undefined) => {
+      const { look } = latest.current;
+      if (!look) return;
+      if (!next) return setNote("There is no free place for that.");
+      setNote(null);
+      setPast((p) => [...p.slice(-60), look]);
+      setLook(next);
+      viewer.current?.look(next);
+      keep(next);
+    },
+    [keep],
+  );
+  const undo = useCallback(() => {
+    const { past } = latest.current,
+      before = past[past.length - 1];
+    if (!before) return;
+    setNote(null);
+    setPast(past.slice(0, -1));
+    setLook(before);
+    viewer.current?.look(before);
+    keep(before);
+  }, [keep]);
+
+  // ---------------------------------------------------------- the picture
+  const ends = useRef(onClose);
+  ends.current = onClose;
+  useEffect(() => {
+    if (!home || !plan) return;
+    let live = true,
+      frame = 0;
+    const lost = () => {
+      if (!live) return;
+      viewer.current = undefined;
+      setFlat(true);
+    };
+    import("./viewer")
+      .then(({ mountHome }) => {
+        // The page draws its loading note before the home takes the thread.
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => {
+            if (!live || !surface.current) return;
+            try {
+              const canvas = document.createElement("canvas"),
+                { look, mode, evening } = latest.current;
+              canvas.setAttribute("aria-label", "3D view of your home. Drag to look around, and walk with W, A, S and D or the arrow keys.");
+              surface.current.replaceChildren(canvas);
+              viewer.current = mountHome(canvas, home, plan, look!, quality, { evening, mode }, {
+                select: setChosen,
+                moved: (piece) => change(withPiece(latest.current.look!, piece)),
+                entered: setRoom,
+                lost,
+              });
+              canvas.focus({ preventScroll: true });
+              frame = requestAnimationFrame(() => live && setReady(true));
+            } catch (e) {
+              console.warn("The home can't be drawn", e);
+              lost();
+            }
+          });
+        });
+      })
+      .catch(lost);
+    return () => {
+      live = false;
+      cancelAnimationFrame(frame);
+      viewer.current?.dispose();
+      viewer.current = undefined;
+    };
+  }, [home, plan, quality, change]);
+  useEffect(() => viewer.current?.evening(evening), [evening]);
+  useEffect(() => viewer.current?.edit(decorating, chosen), [decorating, chosen, ready]);
+
+  const go = (next: Mode, id?: string) => {
+    setMode(next);
+    if (id) setRoom(id);
+    viewer.current?.enter(next, id);
+  };
+  const decorate = (on: boolean) => {
+    setDecorating(on);
+    setChosen(null);
+    setNote(null);
+  };
+  const add = (kind: KindId) => {
+    const { look } = latest.current,
+      at = viewer.current?.aim();
+    if (!plan || !look || !at) return;
+    const piece = place(plan, look.pieces, kind, at.x, at.z);
+    if (!piece) return setNote(`There is no free place for this: ${kindOf(kind)!.name}. Move or remove something first.`);
+    change({ ...look, pieces: [...look.pieces, piece] });
+    setChosen(piece.id);
+  };
+
+  useEffect(() => {
+    page.current?.focus();
+    const keys = (e: KeyboardEvent) => {
+      const { look, chosen, decorating } = latest.current,
+        piece = look?.pieces.find((p) => p.id === chosen);
+      if (e.key === "Escape") {
+        // Out of one thing at a time: the piece, the panel, the page
+        e.stopImmediatePropagation();
+        if (piece) setChosen(null);
+        else if (decorating) setDecorating(false);
+        else ends.current();
+        return;
+      }
+      if (!decorating || !plan || !look || e.altKey) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        undo();
+        return;
+      }
+      if (!piece || e.ctrlKey || e.metaKey) return;
+      if (e.key.toLowerCase() === "r") change(turned(plan, look, piece, e.shiftKey ? -1 : 1));
+      else if (e.key === "Delete" || e.key === "Backspace") {
+        change(without(look, piece.id));
+        setChosen(null);
+      } else if (steps[e.key]) {
+        // The piece moves, and nobody walks.
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const [dx, dz] = viewer.current?.across(...steps[e.key]) ?? steps[e.key];
+        change(pushed(plan, look, piece, dx * 0.15, dz * 0.15));
+      }
+    };
+    window.addEventListener("keydown", keys, { capture: true });
+    return () => window.removeEventListener("keydown", keys, { capture: true });
+  }, [plan, change, undo]);
+
+  const piece = look?.pieces.find((p) => p.id === chosen);
+  return createPortal(
+    <section className="estate estate-wide own-home" aria-label="Your home" ref={page} tabIndex={-1}>
+      <div className="estate-bar">
+        <div className="estate-title">
+          <span className="fac-eyebrow">{home ? `${home.city} · ${home.held.replace(/\.$/, "")}` : "Your home"}</span>
+          <h2>{home?.title ?? "Your home"}</h2>
+        </div>
+        {!flat && (
+          <>
+            <div className="estate-switch" role="group" aria-label="View">
+              <button type="button" aria-pressed={mode === "inside"} onClick={() => go("inside", mode === "inside" ? undefined : room)}>
+                Walk through
+              </button>
+              <button type="button" aria-pressed={mode === "above"} onClick={() => go("above")}>
+                From above
+              </button>
+            </div>
+            <div className="estate-switch" role="group" aria-label="Light">
+              <button type="button" aria-pressed={!evening} onClick={() => setEvening(false)}>
+                Day
+              </button>
+              <button type="button" aria-pressed={evening} onClick={() => setEvening(true)}>
+                Evening
+              </button>
+            </div>
+            <button type="button" className={decorating ? "secondary" : ""} disabled={!ready} aria-expanded={decorating} onClick={() => decorate(!decorating)}>
+              {decorating ? "Finish decorating" : "Decorate"}
+            </button>
+          </>
+        )}
+        <button type="button" className="estate-expand" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <div className="own-home-notes" role="status">
+        {failed && <p className="error">{failed}</p>}
+        {flat && <p className="fac-note">3D is unavailable here, so your home can't be shown.</p>}
+      </div>
+      {!flat && (
+        <div className={"estate-body" + (decorating ? "" : " own-home-full")}>
+          <div className="estate-stage">
+            <div className="estate-orbit">
+              <div className="estate-surface" ref={surface} />
+            </div>
+            {!ready && !failed && (
+              <div className="estate-loading" role="status" aria-live="polite">
+                <span className="estate-spinner" aria-hidden="true" />
+                <strong>Opening your home…</strong>
+              </div>
+            )}
+            {ready && plan && (
+              <>
+                <p className="own-home-hint">
+                  {decorating
+                    ? piece
+                      ? "Drag the marked piece to move it"
+                      : "Click a piece to change it"
+                    : mode === "inside"
+                      ? "Drag to look around. Walk with W A S D or the arrow keys"
+                      : "Drag to turn. Scroll to zoom"}
+                </p>
+                <div className="estate-tools own-home-rooms" role="group" aria-label="Rooms">
+                  {plan.rooms.map((r) => (
+                    <button type="button" key={r.id} aria-pressed={mode === "inside" && r.id === room} onClick={() => go(mode, r.id)}>
+                      {r.name}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+          {decorating && home && plan && look && (
+            <DecoratePanel
+              home={home}
+              plan={plan}
+              look={look}
+              room={room}
+              onRoom={(id) => go(mode, id)}
+              piece={piece}
+              onPiece={setChosen}
+              change={change}
+              add={add}
+              undo={past.length ? undo : null}
+              reset={() => {
+                setChosen(null);
+                change(firstLook(plan));
+              }}
+              saved={saving === "busy" ? "Saving…" : saving === "done" ? "Saved." : ""}
+              note={note}
+            />
+          )}
+        </div>
+      )}
+    </section>,
+    document.body,
+  );
+}

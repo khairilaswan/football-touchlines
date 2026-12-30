@@ -577,6 +577,8 @@ META = {
         {"material": "Tower_Dark", "day": 0.0, "night": 0.6},
     ],
     "no_shadow_cast": ["Skin_Fine", "Skin_Wide", "Skin_Soffit", "Roof_Louvre", "Glass_Exec_Box", "Glass_Bar", "Floodlight_Emissive", bundle.SITE],
+    # The street, and half the size of the opening in it that the stands cover, for the Club Estate.
+    "estate": {"street": STREET, "well": [83.5, 67.0], "hide": [bundle.SITE]},
     "floodlights": [[-40.0, 52.0, -47.0], [40.0, 52.0, -47.0], [-40.0, 52.0, 47.0], [40.0, 52.0, 47.0]],
 }
 
