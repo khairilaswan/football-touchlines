@@ -608,6 +608,8 @@ export async function createStadium(
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(36, 1, 0.15, 420);
   const renderer = new T.WebGLRenderer({ antialias: false, powerPreference: quality === "low" ? "low-power" : "high-performance" });
+  // Scene shading stays linear. Only the final pass writes display sRGB.
+  renderer.outputColorSpace = T.SRGBColorSpace;
   const canvas = renderer.domElement;
   canvas.dataset.quality = quality;
   const governor = new ResolutionGovernor();
@@ -695,9 +697,11 @@ export async function createStadium(
     const sun = lights(scene, L, W, day, weather, budget, renderer, floodlightsWorld, stadiumAsset ? undefined : lampTops);
     const finish = stadiumAsset ? undefined : standFinish(quality, { night, wet: weather === "rain" });
     if (finish) resources.add(finish);
+    const startOfStands = scene.children.length;
     const crowd = stadiumAsset
       ? mountStadiumModel(scene, stadiumAsset, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans, brands)
       : buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget, art.fans, finish, brands);
+    sun.stands(scene.children.slice(startOfStands));
     const fronts = shirtFronts(brands, budget.detail);
     resources.add(fronts);
     const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain", athlete, fronts, visuals, match.conditions);
@@ -954,7 +958,7 @@ export async function createStadium(
           crispZ = camera.position.z + aim.z * NEAR_SHADOWS * 0.72;
         }
         sun(day.clock(f.periods, f.fps, f.viewFrame), crispX, crispZ, shown);
-        if (night) lens.grade(mixGrades(grades[0], grades[1], sun.state.air), 0.07 * sun.state.lamps);
+        if (night) lens.grade(mixGrades(grades[0], grades[1], sun.state.air), 0.03 + 0.18 * sun.state.lamps ** 2);
         pitchFx(f, close, players.boots, foreground);
         shadow(f, actors, intro);
         heat(special ? null : opts.heat, f.flip);

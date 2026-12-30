@@ -60,8 +60,8 @@ export function eveningSky(cloudy: boolean, detail: number) {
         vec2 flat_=way.xz/max(length(way.xz),1e-4);
         float toward=.5+.5*dot(flat_,sun.xz/max(length(sun.xz),1e-4));
         // From the horizon up: blue air, thinner overhead.
-        vec3 low=mix(vec3(.018,.028,.066),mix(vec3(.62,.76,.95),vec3(.70,.76,.84),cover),air);
-        vec3 high=mix(vec3(.0025,.0052,.018),mix(vec3(.055,.21,.56),vec3(.30,.36,.44),cover),air*air);
+        vec3 low=mix(vec3(.008,.019,.035),mix(vec3(.62,.76,.95),vec3(.70,.76,.84),cover),air);
+        vec3 high=mix(vec3(.0016,.0038,.008),mix(vec3(.055,.21,.56),vec3(.30,.36,.44),cover),air*air);
         // Overhead, the last blue outlives the red by the horizon.
         high+=vec3(.006,.021,.085)*dusk*(1.-air);
         vec3 light=mix(low,high,pow(up,.45));
@@ -72,7 +72,7 @@ export function eveningSky(cloudy: boolean, detail: number) {
         // A town never gets fully dark. Its haze hides the lowest stars.
         float town=(1.-air)*(.65+.35*noise(flat_*2.3+7.));
         vec3 lamps=vec3(1.,.60,.31);
-        light+=lamps*town*(.034+.05*cover)*exp(-up*6.);
+        light+=lamps*town*(.019+.043*cover)*exp(-up*6.);
         float pixel=length(fwidth(way));
         if(way.y>0.){
           #if OCTAVES > 2
@@ -84,7 +84,7 @@ export function eveningSky(cloudy: boolean, detail: number) {
             vec3 at=normalize(cell+.3+.4*vec3(hash(seed+3.1),hash(seed+5.7),hash(seed+9.2)));
             float size=max(pixel*.6,.0008),bright=pow(hash(seed+1.3),6.);
             float star=smoothstep(size,.25*size,length(way-at))*(.035+.9*bright)*min(1.,.0011/size);
-            light+=mix(vec3(1.,.82,.62),vec3(.70,.83,1.),hash(seed+7.9))*star*mood.z*(1.-cover)*smoothstep(.05,.4,up);
+            light+=mix(vec3(1.,.82,.62),vec3(.70,.83,1.),hash(seed+7.9))*star*mood.z*(1.-cover)*smoothstep(.26,.88,up);
           }
           #endif
           float off=length(way-moon);
@@ -111,8 +111,8 @@ export function eveningSky(cloudy: boolean, detail: number) {
             share*=.55;
           }
           float thick=smoothstep(mix(.07,-.34,cover),mix(.34,.12,cover),field);
-          vec3 cloud=mix(vec3(.013,.018,.036),vec3(.72,.78,.86)*(1.-.3*cover),air);
-          cloud+=lamps*town*mix(.035,.11,cover)*exp(-up*2.4);
+          vec3 cloud=mix(vec3(.009,.015,.022),vec3(.72,.78,.86)*(1.-.3*cover),air);
+          cloud+=lamps*town*mix(.018,.09,cover)*exp(-up*2.4);
           cloud+=vec3(1.,.42,.20)*belt*exp(-up*2.6)*(.12+.6*air);
           cloud+=vec3(.55,.62,.75)*shine*.10*exp(-off*5.);
           cloud*=1.-.55*field*(.4+cover);

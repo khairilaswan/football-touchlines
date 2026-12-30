@@ -210,16 +210,30 @@ export function buildStands(
     texture(Math.round((metres / 0.9) * 96), 96, (g) =>
       paintAdvert(g, Math.round((metres / 0.9) * 96), 96, adverts.length ? adverts[i % adverts.length] : badge, !design || design.digital, 1),
     );
-  const lamp = texture(512, 64, (g) => {
-    g.fillStyle = "#475567";
-    g.fillRect(0, 0, 512, 64);
-    for (let x = 0; x < 512; x += 16)
-      for (let y = 0; y < 64; y += 16) {
-        g.fillStyle = night ? "#fcffff" : "#c2cdda";
-        g.fillRect(x + 1, y + 1, 14, 14);
+  const lamp = texture(320, 64, (g) => {
+    g.fillStyle = "#18212c";
+    g.fillRect(0, 0, 320, 64);
+    for (let x = 16; x < 320; x += 32)
+      for (let y = 16; y < 64; y += 32) {
+        const lens = g.createRadialGradient(x, y, 3, x, y, 15);
+        lens.addColorStop(0, night ? "#ffffff" : "#e4edf2");
+        lens.addColorStop(0.58, night ? "#e5f2ff" : "#98a6b1");
+        lens.addColorStop(0.86, night ? "#7c8892" : "#647384");
+        lens.addColorStop(1, "#283442");
+        g.fillStyle = lens;
+        g.fillRect(x - 15, y - 15, 30, 30);
       }
   });
   lamp.name = "floodlights";
+  // Distinct housings and gaps under the roof, still a single instanced draw.
+  function lampRow(length: number, height: number, x: number, y: number, z: number, yaw: number) {
+    const count = Math.max(1, Math.round(length / 7.5));
+    const spacing = length / count;
+    for (let i = 0; i < count; i++) {
+      const u = (i + 0.5 - count / 2) * spacing;
+      boards.add(lamp, Math.min(5, spacing * 0.68), height, x + u * Math.cos(yaw), y, z - u * Math.sin(yaw), yaw);
+    }
+  }
   const capacity = venue.visuals?.capacity;
   const size = capacity ?? attendance ?? 32000;
   const [lower, upper] = automatic(size);
@@ -585,10 +599,10 @@ export function buildStands(
             steel.add(...pos(fraction * span(lip), roofY - 1.73, lip - 0.08), 0.04, 1.04, 0.04, 0xb2bdcb, yaw);
         }
       }
-      if (!design || !design.towers) boards.add(lamp, span(lip) * 0.78, 0.8, ...pos(0, roofY - 0.55, lip - 0.21), yaw + Math.PI);
+      if (!design || !design.towers) lampRow(span(lip) * 0.78, 0.8, ...pos(0, roofY - 0.55, lip - 0.21), yaw + Math.PI);
     } else if (design && !design.towers) {
       block(0, roofY + 1.6, back + 0.3, 0.3, 4.4, 0.3, "#637486");
-      boards.add(lamp, span(back) * 0.75, 0.9, ...pos(0, roofY + 3.4, back), yaw + Math.PI);
+      lampRow(span(back) * 0.75, 0.9, ...pos(0, roofY + 3.4, back), yaw + Math.PI);
     }
     if (!curve || span(-3.55) > 2) {
       const board = -3.55;

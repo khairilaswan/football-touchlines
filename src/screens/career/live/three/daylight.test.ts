@@ -3,7 +3,7 @@ import test from "node:test";
 import * as T from "three";
 import { daylight, heavens } from "./daylight";
 import { lights, shadowReach } from "./lighting";
-import { mixGrades, gradeFor } from "./lens";
+import { broadcastLens, mixGrades, gradeFor } from "./lens";
 import { presets, type Quality } from "./quality";
 import { eveningOf } from "./sky";
 
@@ -180,4 +180,72 @@ test("an evening fades evenly between the grades of day and night", () => {
   const [night, day] = [gradeFor(true, "clear"), gradeFor(false, "clear")];
   assert.deepEqual(mixGrades(night, day, 0), night);
   assert.ok(Math.abs(mixGrades(night, day, 0.5).exposure - (night.exposure + day.exposure) / 2) < 1e-9);
+});
+
+test("match colour targets keep HDR where supported and Low renders straight to the screen", () => {
+  function resolve(quality: Quality, floating: boolean) {
+    const targets: (T.WebGLRenderTarget | null)[] = [];
+    const output = {
+      ...renderer,
+      capabilities: { maxSamples: 4 },
+      extensions: { has: () => floating },
+      domElement: { width: 1024, height: 576 },
+      getContext: () => ({ getInternalformatParameter: () => [8, 4, 2] }),
+      setRenderTarget: (t: T.WebGLRenderTarget | null) => targets.push(t),
+      render() {},
+    } as unknown as T.WebGLRenderer;
+    const lens = broadcastLens(output, new T.PerspectiveCamera(), presets[quality], { film: true, night: true, weather: "rain" });
+    lens.render(new T.Scene(), "broadcast", 35, -1);
+    lens.dispose();
+    if (quality === "low") {
+      assert.equal(output.toneMappingExposure, gradeFor(true, "rain").exposure);
+      assert.deepEqual(targets, []);
+    } else assert.equal(targets.at(-1), null);
+    return targets[0];
+  }
+  resolve("low", true);
+  const medium = resolve("medium", true)!;
+  assert.equal(medium.texture.format, T.RGBFormat);
+  assert.equal(medium.texture.type, T.UnsignedInt101111Type);
+  assert.equal(medium.samples, 0);
+  for (const q of ["medium", "high", "ultra"] as const) {
+    const hdr = resolve(q, true)!;
+    assert.equal(hdr.texture.colorSpace, T.LinearSRGBColorSpace);
+    if (q !== "medium") {
+      assert.equal(hdr.texture.type, T.HalfFloatType);
+      assert.equal(hdr.samples, 4);
+    }
+    const fallback = resolve(q, false)!;
+    assert.equal(fallback.texture.colorSpace, T.SRGBColorSpace);
+    assert.equal(fallback.texture.type, T.UnsignedByteType);
+  }
+});
+
+test("the seating rake follows the sun on replay seeks and leaves luminous panels alone", () => {
+  const day = at("2026-05-02", hour(19, 45));
+  const { light } = lit("medium", day);
+  const fan = new T.MeshBasicMaterial();
+  const screen = new T.MeshBasicMaterial({ fog: false });
+  const bulb = new T.MeshStandardMaterial({ name: "Floodlight_Emissive", emissive: 0xffffff });
+  const shared = new T.Mesh(new T.BoxGeometry(), [fan, fan, screen, bulb]);
+  const original = screen.onBeforeCompile;
+  let calls = 0;
+  fan.onBeforeCompile = () => { calls++; };
+  const key = fan.customProgramCacheKey();
+  light.stands([shared]);
+  const shader = { ...T.ShaderLib.basic, uniforms: {} } as Parameters<T.Material["onBeforeCompile"]>[0];
+  fan.onBeforeCompile(shader, renderer);
+  assert.equal(calls, 1);
+  assert.notEqual(fan.customProgramCacheKey(), key);
+  assert.equal(screen.onBeforeCompile, original);
+  const night = shader.uniforms.bowlNight;
+  const start = night.value;
+  const power = bulb.emissiveIntensity;
+  light(day.kickoff + 110);
+  assert.ok(night.value > start);
+  assert.ok(bulb.emissiveIntensity > power);
+  light(day.kickoff);
+  assert.equal(night.value, start);
+  assert.equal(bulb.emissiveIntensity, power);
+  shared.geometry.dispose();
 });

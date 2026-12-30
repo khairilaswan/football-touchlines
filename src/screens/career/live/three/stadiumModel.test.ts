@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import * as T from "three";
+import { daylight } from "./daylight";
+import { lights } from "./lighting";
+import { presets } from "./quality";
 import {
   applyCutaways,
   applyEmissiveProfile,
@@ -32,6 +35,38 @@ test("slugifyStadiumName folds accents, spaces, and punctuation", () => {
   assert.equal(slugifyStadiumName("  Stamford Bridge  "), "stamford-bridge");
   assert.equal(slugifyStadiumName("Emirates Stadium"), "emirates-stadium");
   assert.equal(slugifyStadiumName("Estádio da Luz"), "estadio-da-luz");
+});
+
+test("every bundled ground has overlapping floodlights across both goals, touchlines and midfield", () => {
+  const day = daylight({ visuals: { kickoff: 1200 } }, "clear");
+  const renderer = { capabilities: { maxTextureSize: 4096 }, extensions: { has: () => false } } as unknown as T.WebGLRenderer;
+  for (const slug of STADIUMS) {
+    const meta = validateStadiumMeta(readBundle(slug).rawMeta)!;
+    const { length: L, width: W } = meta.pitch;
+    const points = meta.lighting!.floodlights!.map(([x, y, z]): [number, number, number] => [x + L / 2, y, z + W / 2]);
+    const scene = new T.Scene();
+    const rig = lights(scene, L, W, day, "clear", presets.high, renderer, points);
+    const banks = scene.children.filter((o): o is T.SpotLight => o instanceof T.SpotLight);
+    assert.equal(banks.length, 4);
+    assert.ok(rig.state.places.every((p) => points.includes(p)), slug);
+    const samples: number[] = [];
+    for (let i = 0; i <= 10; i++) for (let j = 0; j <= 8; j++) {
+      const ground = new T.Vector3(i * L / 10, 0, j * W / 8);
+      // Three's cone attenuation times the projected area of level grass.
+      const values = banks.map((lamp) => {
+        const ray = lamp.position.clone().sub(ground).normalize();
+        const axis = lamp.position.clone().sub(lamp.target.position).normalize();
+        const cone = T.MathUtils.smoothstep(ray.dot(axis), Math.cos(lamp.angle), Math.cos(lamp.angle * (1 - lamp.penumbra)));
+        return lamp.intensity * cone * ray.y;
+      });
+      assert.ok(values.filter((v) => v > 0.1).length >= 2, slug);
+      samples.push(values.reduce((a, b) => a + b));
+    }
+    const mean = samples.reduce((a, b) => a + b) / samples.length;
+    assert.ok(mean > 2 && mean < 2.65, `${slug} mean ${mean}`);
+    assert.ok(Math.min(...samples) / mean > 0.7, `${slug} minimum ${Math.min(...samples) / mean}`);
+    assert.ok(Math.max(...samples) / mean < 1.4, `${slug} maximum ${Math.max(...samples) / mean}`);
+  }
 });
 
 test("all bundled stadium meta.json files validate against fsw.stadium.v1", () => {
