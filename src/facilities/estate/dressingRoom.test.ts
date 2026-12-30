@@ -7,6 +7,7 @@ import { surfaces } from "./layers";
 import { places } from "./locker";
 import { palette } from "./materials";
 import { estatePlan, type Identity } from "./plan";
+import { roomLight } from "./roomLight";
 
 const { document } = globalThis;
 beforeAll(() => {
@@ -113,4 +114,20 @@ test("the room frees what it made for its light", async () => {
   expect(open.size).toBe(1);
   room.dispose();
   expect(open.size).toBe(0);
+});
+
+test("the light of a room and the material that it falls on have no macro in common", () => {
+  // A second definition with another value stops the shader, and the room stays black.
+  const { lit } = roomLight({} as T.WebGLRenderer, budgets.high, new T.Vector3(8, 3, 6)),
+    { solid, box } = palette(budgets.high, () => {});
+  for (const material of [solid, box]) {
+    const m = lit(material);
+    const { uniforms, vertexShader, fragmentShader } = T.ShaderLib.standard;
+    const shader = { uniforms: { ...uniforms }, vertexShader, fragmentShader } as unknown as T.WebGLProgramParametersWithUniforms;
+    m.onBeforeCompile(shader, {} as T.WebGLRenderer);
+    const names = (code: string) => [...code.matchAll(/^\s*#define (\w+)/gm)].map((found) => found[1]),
+      own = names(shader.fragmentShader).filter((name) => !names(fragmentShader).includes(name));
+    expect(own.length).toBeGreaterThan(0);
+    expect(own.filter((name, i) => own.indexOf(name) !== i || name in m.defines!)).toEqual([]);
+  }
 });

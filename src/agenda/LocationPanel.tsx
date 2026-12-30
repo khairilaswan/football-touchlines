@@ -62,6 +62,7 @@ import "./agenda.css";
 import "./location-panel.css";
 
 const CityPage = lazy(() => import("../city/CityPage"));
+const HomePage = lazy(() => import("../home/HomePage"));
 
 const SUMMON_PLACES: Place[] = ["office", "training_ground", "academy", "boardroom", "town"];
 
@@ -81,6 +82,14 @@ function PinIcon() {
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" />
       <circle cx="12" cy="9" r="2.5" />
+    </svg>
+  );
+}
+
+function HomeIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" />
     </svg>
   );
 }
@@ -145,6 +154,7 @@ export default function LocationPanel({
   const [visiting, setVisiting] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [mapping, setMapping] = useState(false);
+  const [atHome, setAtHome] = useState(false);
   const [hereGroup, setHereGroup] = useState<string>("all");
   const [hereQuery, setHereQuery] = useState("");
   const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
@@ -494,6 +504,12 @@ export default function LocationPanel({
                 <span>City map</span>
               </button>
             )}
+            {!isPreview && (
+              <button type="button" className="loc-rail-btn" onClick={() => setAtHome(true)} data-tip="Walk through your own home and decorate it">
+                <HomeIcon />
+                <span>Your home</span>
+              </button>
+            )}
           </nav>
         </div>
       </section>
@@ -774,6 +790,14 @@ export default function LocationPanel({
               </div>
             )}
 
+            {canUnwindHome && !isPreview && (
+              <div className="loc-action-block">
+                <button type="button" className="secondary" onClick={() => setAtHome(true)}>
+                  Look around your home
+                </button>
+                <p className="small muted loc-next-copy">Walk through the rooms and decorate them. It is free and takes no time.</p>
+              </div>
+            )}
             {canUnwindHome && (
               <div className="loc-action-block">
                 <button
@@ -1132,8 +1156,14 @@ export default function LocationPanel({
             run={(label, minutes, errand) =>
               guardActivity(`${label} (${duration(minutes)})`, minutes, "Do it anyway", () => run(() => cityApi.run(errand)))
             }
+            seeHome={() => setAtHome(true)}
             onClose={() => setMapping(false)}
           />
+        </Suspense>
+      )}
+      {atHome && (
+        <Suspense fallback={null}>
+          <HomePage onClose={() => setAtHome(false)} />
         </Suspense>
       )}
 

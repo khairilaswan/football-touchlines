@@ -16,6 +16,8 @@ export interface Glow {
   area: number;
   /** Its brightness. White paper in good light is 1. For a wall, its colour. */
   tone: T.Color;
+  /** In a home with walls between the rooms, faces only throw back light that starts in their own room. */
+  room?: string;
 }
 
 /** Whatever stands in the way of the light has to be on this layer. */
@@ -44,7 +46,7 @@ function thrownBack(lamps: Glow[], faces: Glow[]) {
     sources = faces.map((face, i) => {
       const tone = new T.Color(0),
         part = new T.Color();
-      for (const source of sources) tone.add(part.copy(source.tone).multiplyScalar(shine(source, face.at, face.way)));
+      for (const source of sources) if (source.room === face.room) tone.add(part.copy(source.tone).multiplyScalar(shine(source, face.at, face.way)));
       total[i].add(tone.multiply(face.tone));
       return { ...face, tone };
     });
@@ -60,13 +62,15 @@ uniform highp sampler2D glows; // a column for each: place and area, way, tone
 uniform vec3 size, grid;
 uniform float clear;
 uniform vec2 pages;
+uniform int lamps, tiles;
+uniform float slack; // follows the size of one texel of a shadow map
 void main(){
   vec2 at = floor(gl_FragCoord.xy), page = floor(at/grid.xz);
   vec3 cell = vec3(at.x-page.x*grid.x,page.x+page.y*pages.x,at.y-page.y*grid.z);
   if(cell.y>=grid.y) discard;
   vec3 p = ((cell+.5)/grid-vec3(.5,0.,.5))*size, sum = vec3(0.), turn = vec3(0.);
   float total = 0.;
-  for(int i=0;i<LAMPS;i++){
+  for(int i=0;i<lamps;i++){
     vec4 spot = texelFetch(glows,ivec2(i,0),0);
     vec3 d = p-spot.xyz, way = texelFetch(glows,ivec2(i,1),0).xyz;
     float ahead = dot(d,way);
@@ -76,8 +80,8 @@ void main(){
     // The map does not reach light that leaves a lamp flat under the ceiling. The steepest ray in it
     // that goes the same way tells whether something stands there. Above 'clear' nothing does.
     float beyond = max(1.,max(abs(uv.x),abs(uv.y))/.97), depth = ahead*beyond;
-    float z = max(${near}, depth-.015-depth*SLACK), row = float(i/TILES);
-    vec2 tile = (vec2(float(i)-row*float(TILES),row)+uv/beyond*.5+.5)/float(TILES);
+    float z = max(${near}, depth-.015-depth*slack), row = float(i/tiles);
+    vec2 tile = (vec2(float(i)-row*float(tiles),row)+uv/beyond*.5+.5)/float(tiles);
     float lit = textureLod(depths,vec3(tile,${(far / (far - near)).toFixed(6)}*(1.-${near}/z)),0.);
     if(way.y<-.9) lit = mix(lit,1.,smoothstep(clear-.4,clear,p.y)*step(1.01,beyond));
     float square = dot(d,d), away = sqrt(square);
@@ -91,12 +95,12 @@ void main(){
   // A point inside a solid gets no light. It must not darken its neighbours, so it does not count.
   float air = step(1e-4,total);
   float grit = fract(52.9829*fract(dot(at,vec2(.06711056,.00583715))))-.5;
-  mean = vec4(sqrt(sum*.25/SCALE)+grit/255.,1.)*air;
+  mean = vec4(sqrt(sum*.25/UNIT)+grit/255.,1.)*air;
   lean = vec4(turn/max(total,1e-4)*.5+.5,1.)*air;
 }`;
 
 const lookUp = `
-#define SCALE ${scale}
+#define UNIT ${scale}
 uniform sampler2D roomMean, roomLean;
 uniform vec3 roomSize, roomGrid;
 uniform vec2 roomPages;
@@ -112,7 +116,7 @@ void feelAir(vec3 p, vec3 facing){
   vec4 m = mix(texture2D(roomMean,a),texture2D(roomMean,b),up), l = mix(texture2D(roomLean,a),texture2D(roomLean,b),up);
   float open = max(m.a,.004);
   m.rgb /= open;
-  airMean = m.rgb*m.rgb*SCALE+.004;
+  airMean = m.rgb*m.rgb*UNIT+.004;
   airLean = l.rgb/open*2.-1.;
 }
 // How bright white paper is that faces this way: the curve of Geomerics for light that comes mostly from one side.
@@ -122,25 +126,37 @@ vec3 airLight(vec3 facing){
   return airMean*(low+(1.-low)*(power+1.)*pow(max(q,0.),power));
 }
 #if defined(USE_ENVMAP) && defined(ENVMAP_TYPE_CUBE_UV)
-uniform vec3 roomEye;
+uniform vec3 roomEye, mirrorLow, mirrorHigh;
 // The picture was taken from one point. Follow the ray to the wall that it hits, and look at that place from there.
 vec3 roomMirror(vec3 p, vec3 way, float rough){
-  vec3 most = roomSize*.5-vec3(.5,0.,.5), low = vec3(-most.x,0.,-most.z), high = vec3(most.x,roomSize.y,most.z);
-  p = clamp(p,low+.01,high-.01);
+  vec3 off = max(mirrorLow-p,p-mirrorHigh);
+  p = clamp(p,mirrorLow+.01,mirrorHigh-.01);
   way += vec3(equal(way,vec3(0.)))*1e-4;
-  vec3 reach = max((high-p)/way,(low-p)/way);
-  return textureCubeUV(envMap,p+way*min(reach.x,min(reach.y,reach.z))-roomEye,rough).rgb;
+  vec3 reach = max((mirrorHigh-p)/way,(mirrorLow-p)/way);
+  // Other rooms of a home do not show in it. They mirror the light in their own air.
+  return mix(textureCubeUV(envMap,p+way*min(reach.x,min(reach.y,reach.z))-roomEye,rough).rgb,airLight(way)*.8,smoothstep(.55,.9,max(off.x,off.z)));
 }
 #endif
 `;
 
-/** Light and reflections of a room of `size` metres around the middle of its floor. */
-export function roomLight(renderer: T.WebGLRenderer, budget: EstateBudget, size: T.Vector3) {
+/**
+ * Light and reflections of a room of `size` metres around the middle of its floor. `mirrored` is the part that shows in
+ * reflections, half a metre smaller on each side, and the place that they are seen from.
+ */
+export function roomLight(
+  renderer: T.WebGLRenderer,
+  budget: EstateBudget,
+  size: T.Vector3,
+  mirrored = {
+    box: new T.Box3(new T.Vector3(0.5 - size.x / 2, 0, 0.5 - size.z / 2), new T.Vector3(size.x / 2 - 0.5, size.y, size.z / 2 - 0.5)),
+    eye: new T.Vector3(0, 1.5, 0.4),
+  },
+) {
   const grid = size.clone().multiplyScalar(budget.air).round();
   const pages = new T.Vector2(Math.max(1, Math.floor(2048 / grid.x)), 0);
   pages.y = Math.ceil(grid.y / pages.x);
   const air = new T.WebGLRenderTarget(grid.x * pages.x, grid.z * pages.y, { count: 2, depthBuffer: false });
-  const eye = new T.Vector3(0, 1.5, 0.4);
+  const { box, eye } = mirrored;
   const uniforms = {
     roomMean: { value: air.textures[0] },
     roomLean: { value: air.textures[1] },
@@ -148,8 +164,31 @@ export function roomLight(renderer: T.WebGLRenderer, budget: EstateBudget, size:
     roomGrid: { value: grid },
     roomPages: { value: pages },
     roomEye: { value: eye },
+    mirrorLow: { value: box.min },
+    mirrorHigh: { value: box.max },
   };
   let around: T.WebGLRenderTarget | undefined;
+  // It stays, so that a second look at the light needs no new shader.
+  const gathers = {
+    depths: { value: null as T.Texture | null },
+    glows: { value: null as T.Texture | null },
+    size: { value: size },
+    clear: { value: 0 },
+    grid: { value: grid },
+    pages: { value: pages },
+    lamps: { value: 0 },
+    tiles: { value: 1 },
+    slack: { value: 0 },
+  };
+  const sum = new T.ShaderMaterial({
+    glslVersion: T.GLSL3,
+    defines: { UNIT: scale },
+    uniforms: gathers,
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: "void main(){gl_Position=vec4(position.xy,0.,1.);}",
+    fragmentShader: gather,
+  });
 
   /**
    * Work out all light and shadows in `scene`. `lamps` shine, and `faces` throw their light back.
@@ -193,23 +232,12 @@ export function roomLight(renderer: T.WebGLRenderer, budget: EstateBudget, size:
       T.FloatType,
     );
     glows.needsUpdate = true;
-    const sum = new T.ShaderMaterial({
-      glslVersion: T.GLSL3,
-      // The slack follows the size of one texel of a shadow map.
-      defines: { LAMPS: all.length, TILES: tiles, SCALE: scale, SLACK: ((spread * 1.4) / side).toFixed(5) },
-      uniforms: {
-        depths: { value: depth },
-        glows: { value: glows },
-        size: { value: size },
-        clear: { value: clear },
-        grid: { value: grid },
-        pages: { value: pages },
-      },
-      depthTest: false,
-      depthWrite: false,
-      vertexShader: "void main(){gl_Position=vec4(position.xy,0.,1.);}",
-      fragmentShader: gather,
-    });
+    gathers.depths.value = depth;
+    gathers.glows.value = glows;
+    gathers.clear.value = clear;
+    gathers.lamps.value = all.length;
+    gathers.tiles.value = tiles;
+    gathers.slack.value = (spread * 1.4) / side;
     const quad = new T.Mesh(new T.PlaneGeometry(2, 2), sum);
     quad.frustumCulled = false;
     quad.layers.set(casts);
@@ -223,7 +251,7 @@ export function roomLight(renderer: T.WebGLRenderer, budget: EstateBudget, size:
     air.scissorTest = false;
     renderer.setRenderTarget(before);
     renderer.autoClear = clears;
-    for (const thing of [maps, depth, glows, solid, sum, quad.geometry]) thing.dispose();
+    for (const thing of [maps, depth, glows, solid, quad.geometry]) thing.dispose();
   }
 
   /** Wait for the shaders of `scene`. The graphics card can compile them while the page goes on. */
@@ -245,6 +273,7 @@ export function roomLight(renderer: T.WebGLRenderer, budget: EstateBudget, size:
     mirror(scene: T.Scene) {
       if (!budget.reflections) return;
       const filter = new T.PMREMGenerator(renderer);
+      around?.dispose();
       around = filter.fromScene(scene, 0, 0.05, 30, { size: 256, position: eye });
       filter.dispose();
       scene.environment = around.texture;
@@ -285,6 +314,7 @@ export function roomLight(renderer: T.WebGLRenderer, budget: EstateBudget, size:
     },
     dispose() {
       air.dispose();
+      sum.dispose();
       around?.dispose();
     },
   };

@@ -1399,6 +1399,8 @@ pub fn run() {
             city::city_towns,
             city::city_travel,
             city::city_run,
+            city::home_view,
+            city::home_decorate,
             ai::ai_settings,
             ai::ai_match_stage,
             ai::ai_resources,
