@@ -13,7 +13,7 @@ import rigData from "./maps/athlete/athlete.json";
 // indexes only the hair style they wear, so the other styles cost nothing.
 
 /** What `part` holds for each vertex. Hair styles are HAIR + style index. */
-export const PART = { skin: 0, shirt: 1, shorts: 2, socks: 3, boots: 4, eyes: 5, brows: 6, hair: 10 } as const;
+export const PART = { skin: 0, shirt: 1, shorts: 2, socks: 3, boots: 4, eyes: 5, brows: 6, teeth: 7, tongue: 8, lashes: 9, hair: 10 } as const;
 
 interface Triangles {
   offset: number;
@@ -45,6 +45,8 @@ export interface AthleteMeta {
   part: number;
   detail: number;
   morphs: { name: string; offset: number }[];
+  /** Expressions of the face. Only `count` vertices move: `rows` holds the place of each vertex in `table`, from 1. */
+  faces: { names: string[]; count: number; rows: number; table: number };
   /** What everybody wears, then what each kind of socks and boots adds: also
    * the knees and calves that some socks leave bare. */
   levels: (Triangles & { worn: { socks: Triangles[]; boots: Triangles[] } })[];
@@ -55,6 +57,8 @@ export interface AthleteArt {
   /** One geometry per detail level, hair style (-1 for none), socks and boots, shared by every player. */
   geometry(level: number, hair: number, choice?: Pick<KitChoice, "socks" | "boots">): T.BufferGeometry;
   geometries: Map<number, T.BufferGeometry>;
+  /** How far each expression moves and turns the vertices of the face. All players read the same table. */
+  faces: T.DataTexture;
   /** The scalp alone, in this many layers, for short hair seen from close by. */
   scalp(layers: number): T.BufferGeometry;
   /** What draws the players into the shadow maps. */
@@ -158,6 +162,27 @@ export function tuckNeck(meta: Pick<AthleteMeta, "count">, attributes: Record<st
   }
 }
 
+/** Vertices in one row of the table of expressions. Each takes two texels: where it goes, and how its normal turns. */
+export const FACE_ROW = 512;
+
+function faceTable({ faces }: AthleteMeta, bin: ArrayBuffer) {
+  const lines = Math.ceil(faces.count / FACE_ROW),
+    poses = faces.names.length;
+  const raw = new Int16Array(bin, faces.table, poses * faces.count * 6),
+    data = new Uint16Array(FACE_ROW * 2 * lines * poses * 4);
+  for (let k = 0; k < poses; k++)
+    for (let i = 0; i < faces.count; i++) {
+      const from = (k * faces.count + i) * 6,
+        to = ((k * lines + Math.floor(i / FACE_ROW)) * FACE_ROW + (i % FACE_ROW)) * 8;
+      // Millimetres, because half floats are coarse near zero.
+      for (let c = 0; c < 3; c++) data[to + c] = T.DataUtils.toHalfFloat(raw[from + c] / 100);
+      for (let c = 0; c < 3; c++) data[to + 4 + c] = T.DataUtils.toHalfFloat(raw[from + 3 + c] / 10000);
+    }
+  const table = new T.DataTexture(data, FACE_ROW * 2, lines * poses, T.RGBAFormat, T.HalfFloatType);
+  table.needsUpdate = true;
+  return table;
+}
+
 /** Build the shared attributes and the per-level index lists from the asset. */
 export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
   const n = meta.count;
@@ -169,6 +194,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     skinWeight: new T.BufferAttribute(new Uint8Array(bin, meta.skinWeight, n * 4), 4, true),
     part: new T.BufferAttribute(new Uint8Array(bin, meta.part, n), 1),
     detail: new T.BufferAttribute(new Uint8Array(bin, meta.detail, n * 4), 4, true),
+    face: new T.BufferAttribute(new Uint16Array(bin, meta.faces.rows, n), 1),
   };
   const morphs = meta.morphs.map(({ name, offset }) => {
     const raw = new Int16Array(bin, offset, n * 3);
@@ -237,7 +263,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     if (!geometries.has(key)) geometries.set(key, scalpGeometry(attributes, morphs, levels[0].body, layers));
     return geometries.get(key)!;
   }
-  return { geometry, geometries, scalp, shadow: shadowMaterial() };
+  return { geometry, geometries, scalp, shadow: shadowMaterial(), faces: faceTable(meta, bin) };
 }
 
 async function image(url: URL, signal: AbortSignal, colour = true) {

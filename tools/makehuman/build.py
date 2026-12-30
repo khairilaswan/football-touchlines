@@ -91,7 +91,8 @@ bpy.ops.pose.armature_apply(selected=False)
 bpy.ops.object.mode_set(mode="OBJECT")
 RigService.ensure_armature_modifier(human, rig)
 
-KIND = {"hair": "Hair", "eyebrows": "Eyebrows", "eyes": "Eyes", "clothes": "Clothes"}
+KIND = {"hair": "Hair", "eyebrows": "Eyebrows", "eyes": "Eyes", "clothes": "Clothes", "teeth": "Teeth", "tongue": "Tongue",
+        "eyelashes": "Eyelashes"}
 assets = []
 for kind, name in args.get("assets", []):
     folder = os.path.join(USER, kind, name)

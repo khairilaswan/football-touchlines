@@ -71,6 +71,21 @@ python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/th
   - `worn` in `athlete.json` lists the triangles of each, per detail level.
     A player's geometry holds only what they wear.
 
+- `faces.py` (numpy, scipy and Pillow; one short Blender build that it keeps) runs
+  last and gives the athlete a face that moves. To redo just this step, pass
+  the output of `kit.py` with `--from <dir>`:
+  - `FACES` mixes MakeHuman's small movements of the face ("expression units")
+    into the ten expressions of the game, such as a laugh or a roar. Each moves
+    the cheeks, lids, brows, nose, lips and jaw together. `--units` writes the
+    single movements instead, to look at them one by one;
+  - every vertex of the head finds its own point on the MakeHuman body. Only
+    about 2,500 vertices move, so `faces` in `athlete.json` has a small table
+    (place and normal, int16) and a row number for each vertex. All players
+    share one picture made from it;
+  - it adds teeth, a tongue and upper lashes. The teeth are two bent strips
+    with a drawn picture, because MakeHuman's 7,000 triangles get ragged when
+    simplified. The walls of the mouth are dark (`detail.x` of the skin is 0).
+
 - `limbs.py` is called by `kit.py` before it cuts the kit. It shapes what the
   kit leaves bare: arms, hands, thighs, knees and neck.
   - Each limb is laid flat, by angle round it and height up it. Muscles,
