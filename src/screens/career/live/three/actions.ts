@@ -8,6 +8,7 @@ import { contactPoint } from "./ik";
 import { crossing, keeperTouch, precedingDive } from "./keeper";
 import { controlTravel } from "./kicks";
 import { ease } from "./motion";
+import { tackleStep, tackleStyle, type TackleStep } from "./tackles";
 
 // Whole-body actions: what a player does with a header, a challenge or a
 // fall. The match records the instant and the place of each contact. A plan
@@ -41,6 +42,7 @@ export interface Act {
   guide?: Guide;
   /** Pelvis height in clip space and extension through an aerial challenge. */
   flight?: { height: number; reach: number };
+  tackle?: TackleStep;
   /** Bottom arm, flight and weight on the palm during a diving save. */
   dive?: { side: number; stretch: number; brace: number; tuck: number };
 }
@@ -477,23 +479,37 @@ function challenge(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, r
   const x = place.x + residue.x,
     z = place.z + residue.z;
   const far = Math.hypot(ball.x - x, ball.z - z);
-  const luck = (Math.imul(body.seed ^ (move.frame * 7919), 0x9e3779b1) >>> 0) / 2 ** 32;
-  // Go to ground at a run, when nothing asks for the feet again at once.
-  const slide = before.speed > 3.4 && next > 2.1 && (foul || after < 2.9) && far > 0.55 && luck < (foul ? 0.8 : 0.72);
-  const clip = slide ? motion.slide : far > 0.95 || before.speed > 4.6 ? motion.poke : motion.block;
-  const { hit } = clip.marks;
   const travel = before.speed > 1 ? Math.atan2(before.vx, before.vy) : PI / 2 - before.angle;
-  // Face the ball from a stride back along the run.
-  const bx = ball.x - (x - before.vx * 0.3),
-    bz = ball.z - (z - before.vy * 0.3);
-  const yaw = travel + clamp(wrap(Math.atan2(bx, bz) - travel), -1.25, 1.25);
-  const mirror = luck * 4 - Math.floor(luck * 4) < 0.75 ? body.preferred > 0 : body.preferred < 0;
+  const across = (ball.x - x) * cos(travel) - (ball.z - z) * sin(travel);
+  const ahead = (ball.x - x) * sin(travel) + (ball.z - z) * cos(travel);
+  // Do not slide into a ball already behind the hips, or leave a player
+  // on the grass while the track is sprinting away or playing the ball.
+  const slide = before.speed > 3.8 && next > 2.1 && after < 2.9 && far > 0.79 && ahead > 0.42 && ball.y < 0.22;
+  const kind = tackleStyle(across, far, before.speed, next, slide);
+  const clip = slide ? motion.slide : kind === "poke" || kind === "lunge" ? motion.poke : motion.block;
+  const { hit } = clip.marks;
+  const side = move.left !== undefined ? (move.left ? 1 : -1) : Math.abs(across) > 0.09 ? Math.sign(across) : body.preferred;
+  const mirror = side > 0;
+  const step = tackleStep(kind, 0);
   const reach = body.scale * (0.35 + 0.65 * body.leg);
-  const rx = (mirror ? -1 : 1) * clip.marks.x * reach,
-    rz = clip.marks.z * reach;
+  const rx = side * step.x * reach, rz = step.z * reach;
+  const bearing = Math.atan2(ball.x - x, ball.z - z) - Math.atan2(rx, rz);
+  const yaw = travel + clamp(wrap(bearing - travel), -1.25, 1.25) * ease(far / 0.35);
   let dx = ball.x - (cos(yaw) * rx + sin(yaw) * rz) - x,
     dz = ball.z - (cos(yaw) * rz - sin(yaw) * rx) - z;
-  const most = slide ? 0.95 : 0.75;
+  // An attempt can miss. Limit the adjustment on a stretch, especially
+  // across the runner, instead of dragging the hips through the opponent.
+  if (move.opponent !== undefined && f.placeAt(move.opponent, time * f.fps, other)) {
+    const ox = x - other.x, oz = z - other.z;
+    const gap = Math.hypot(ox, oz);
+    if (gap > 0.01) {
+      // Keep the approach on its original side of the runner's hips.
+      const room = Math.max(0, 0.54 - gap - (ox * dx + oz * dz) / gap);
+      dx += room * ox / gap;
+      dz += room * oz / gap;
+    }
+  }
+  const most = slide ? 0.48 : 0.33;
   const short = Math.min(1, most / Math.max(0.01, Math.hypot(dx, dz)));
   dx *= short;
   dz *= short;
@@ -510,12 +526,12 @@ function challenge(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, r
         aside?.(age, o);
       },
       face: (age) => ease((age + 0.7) / 0.4) * (1 - ease((age - up) / 0.6)),
-      act: (age) => ({ clip, mirror, at: hit + age, yaw, lift: 0, weight: ease((age + hit) / 0.18) * (1 - ease((age - up + 0.05) / 0.36)) }),
+      act: (age) => ({ clip, mirror, at: hit + age, yaw, tackle: tackleStep(kind, age), lift: 0, weight: ease((age + hit) / 0.18) * (1 - ease((age - up + 0.05) / 0.36)) }),
     };
   }
   // A tackler who comes away with the ball gets straight back into stride.
   const quick = next < 0.6;
-  const until = quick ? 0.12 : 0.24;
+  const until = quick ? Math.min(0.08, next * 0.25) : 0.24;
   const back = clamp(next, 0.45, 1.3);
   return {
     ...base,
@@ -526,7 +542,10 @@ function challenge(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, r
       out.z = dz * s;
       aside?.(age, out);
     },
-    act: (age) => ({ clip, mirror, at: hit + age, yaw, lift: 0, weight: ease((age + hit) / 0.16) * (1 - ease((age - until) / (quick ? 0.24 : 0.34))) }),
+    act: (age) => ({
+      clip, mirror, at: hit + age, yaw, lift: 0, tackle: tackleStep(kind, age),
+      weight: ease((age + hit) / 0.2) * (1 - ease((age - until) / (quick ? clamp(next - until, 0.13, 0.24) : 0.34))),
+    }),
   };
 }
 
