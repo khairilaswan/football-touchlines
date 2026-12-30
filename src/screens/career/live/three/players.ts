@@ -1,4 +1,5 @@
 import { attention } from "./awareness";
+import { pressure } from "./tackles";
 import { collect, guardArm, throwBall, throwIn } from "./handling";
 import { playerSurface } from "./playerSurface";
 import { duelLeg, duelPose, saveLimb } from "./duels";
@@ -198,6 +199,10 @@ export function buildPlayers(
       pivot = 0,
       lastX = 0,
       lastZ = 0,
+      roomX = 0,
+      roomZ = 0,
+      shoulderLoad = 0,
+      jockey = 0,
       strayX = 0,
       strayZ = 0,
       arms = 0,
@@ -256,13 +261,24 @@ export function buildPlayers(
       modelSurface?.captain(leader);
       // An action can take the body a stride off the recorded track.
       const action = f.tracked ? actions?.update(f, i) : undefined;
-      const x = (pos?.xm ?? (i === 22 ? officials.refX : i === 23 ? officials.ar1X : officials.ar2X)) + (action?.x ?? 0);
-      const z = (pos?.ym ?? (i === 22 ? officials.refY : i === 23 ? -1.55 : f.W + 1.55)) + (action?.z ?? 0);
-      const extraX = action && dt > 0 ? (action.x - strayX) / dt : 0,
-        extraZ = action && dt > 0 ? (action.z - strayZ) / dt : 0;
-      strayX = action?.x ?? 0;
-      strayZ = action?.z ?? 0;
       const acting = action?.acts.reduce((most, a) => Math.max(most, a.weight), 0) ?? 0;
+      const press = official || keeper || act || !pos ? undefined : pressure(f, i);
+      const available = 1 - acting;
+      // A crossing of the two tracks must not kick the marker backwards
+      // at sprint speed as the nearest shoulder changes.
+      const adjustX = damp(roomX, press?.x ?? 0, 17) - roomX;
+      const adjustZ = damp(roomZ, press?.z ?? 0, 17) - roomZ;
+      const share = reset ? 1 : Math.min(1, 1.8 * dt / Math.max(1e-6, Math.hypot(adjustX, adjustZ)));
+      roomX += adjustX * share;
+      roomZ += adjustZ * share;
+      const shiftX = (action?.x ?? 0) + roomX * available;
+      const shiftZ = (action?.z ?? 0) + roomZ * available;
+      const x = (pos?.xm ?? (i === 22 ? officials.refX : i === 23 ? officials.ar1X : officials.ar2X)) + shiftX;
+      const z = (pos?.ym ?? (i === 22 ? officials.refY : i === 23 ? -1.55 : f.W + 1.55)) + shiftZ;
+      const extraX = dt > 0 ? (shiftX - strayX) / dt : 0,
+        extraZ = dt > 0 ? (shiftZ - strayZ) / dt : 0;
+      strayX = shiftX;
+      strayZ = shiftZ;
       const { preferred, movement } = profile;
       const recorded = f.tracked ? release(f, i) : legacyStrike?.index === i ? legacyStrike : undefined;
       const strike = action?.covers(recorded?.move) ? undefined : recorded;
@@ -322,7 +338,11 @@ export function buildPlayers(
       const proximity = dribble?.weight ?? (touch ? contactWeight(f, touch, touchAge, touch === strike?.move ? contactWindow : 0.17) : 0);
       // A control with the other foot may overlap the pass wind-up.
       const kickingSide = strike?.left !== undefined ? (strike.left ? 1 : -1) : touchSide;
-      const duel = official || keeper || action ? undefined : duelPose(f, i, preferred, profile.seed);
+      const duelMove = official || keeper ? undefined : duelPose(f, i, preferred, profile.seed);
+      // The recorded plan owns the tackler and any actual fall. The other
+      // player still has to ride the challenge, even with motion loaded.
+      const runner = duelMove && !duelMove.fall && !duelMove.form ? duelMove : undefined;
+      const duel = action ? undefined : duelMove;
       const challenge = duel?.form ? duel.weight : 0;
       const tumble = duel?.fall ? duel : undefined;
       const accel = pos ? clamp((pos.ax * pos.vx + pos.ay * pos.vy) / Math.max(1, pos.speed), -6, 6) : 0;
@@ -376,6 +396,9 @@ export function buildPlayers(
       const compress = ready * (0.6 * (1 - ease(Math.abs(setAge + 0.16) / 0.12)) + 1 - ease(Math.abs(setAge - 0.108) / 0.135));
       const toBall = Math.atan2(bm - x, bym - z);
       let target = plan?.yaw ?? PI / 2 - (pos?.angle ?? (i === 22 ? officials.refAngle : i === 23 ? PI / 2 : -PI / 2));
+      const containWeight = press && !press.shielding ? press.weight * (1 - ease((speed - 1.7) / 2.8)) : 0;
+      jockey = damp(jockey, containWeight, 12);
+      if (press && !press.shielding) target += clamp(wrap(toBall - target), -1.12, 1.12) * jockey * ease(distance / 0.38);
       if (keeper) {
         const field = x < f.L / 2 ? PI / 2 : -PI / 2;
         const track = ease((distance - 0.45) / 1.25) * (1 - ease(dive / 0.45));
@@ -453,8 +476,8 @@ export function buildPlayers(
       forward = damp(forward, pos ? (pos.vx * sin(yaw) + pos.vy * cos(yaw)) / travelSpeed : 1, 18);
       across = damp(across, pos ? (pos.vx * cos(yaw) - pos.vy * sin(yaw)) / travelSpeed : 0, 18);
       const reverse = Math.max(0, -forward);
-      const pressured = onBall && coords.some((other) => other && other.team !== pos?.team && Math.hypot(other.xm - x, other.ym - z) < 1.6);
-      shielding = damp(shielding, Number(pressured), 12);
+      shielding = damp(shielding, press?.shielding ? press.weight : 0, 12);
+      shoulderLoad = damp(shoulderLoad, press?.shielding ? press.weight * Math.sin(press.bearing - yaw) : 0, 14);
       const closing =
         pos && !keeper && f.possession.team !== null && f.possession.team !== pos.team
           ? ease((6 - Math.hypot(bm - x, bym - z)) / 4.2) * (1 - ease((speed - 2.15) / 2.6))
@@ -709,6 +732,7 @@ export function buildPlayers(
           reaches: action?.reaches,
           // Stay balanced over the ball even between steps, when drive falls to zero.
           carry: control,
+          contest: action ? { shoulder: shoulderLoad, jockey, runner } : undefined,
           ball: action && f.bz < 0.25 && distance < 1.6 ? rolling.set(bm, f.bz + 0.119, bym) : undefined,
           ax: pos?.ax ?? 0, az: pos?.ay ?? 0,
           ready: Math.max(ready, 0.6 * contain, 0.45 * shielding),

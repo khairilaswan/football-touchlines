@@ -2,6 +2,8 @@ import * as T from "three";
 import type { Act, Guide, Reach } from "./actions";
 import { ARM, extendHeader, footOf, hipHeight, LEG, newFoot, plantLeg, Pose, SOLE, TOE, TRUNK, wear, type Motion } from "./capture";
 import { ease } from "./motion";
+import { shapeTackle } from "./tackles";
+import type { Duel } from "./duels";
 
 // Carries one player across the pitch on recorded strides. The match track
 // says where and how fast; the recordings say what a body does at that pace
@@ -70,6 +72,8 @@ export interface Stride {
   reaches?: Reach[];
   /** Possession, including a pause with the ball underfoot. */
   carry?: number;
+  /** Signed shoulder pressure, short defensive steps and a recorded evasion. */
+  contest?: { shoulder: number; jockey: number; runner?: Duel };
   /** The middle of the ball, for the boots to keep out of it between touches. */
   ball?: T.Vector3;
   time: number;
@@ -255,7 +259,32 @@ export class Mover {
     pose.bend(TRUNK[2], -0.5 * stoop - 0.4 * lifted, 0.38 * s.gaze);
     pose.bend(TRUNK[3], -0.4 * stoop - 0.6 * lifted, 0.55 * s.gaze);
 
+    // Stay on the balls of the feet when containing a stationary runner.
+    // Under pressure the carrier turns the near shoulder, never both arms.
+    const { shoulder = 0, jockey = 0, runner } = s.contest ?? {};
+    const beat = 2 * PI * (s.time * 1.38 + this.set * 0.33 + Number(this.flip) * 0.2);
+    const shuffle = still * jockey;
+    const ride = runner && !runner.fall ? runner.weight : 0;
+    const brace = shoulder + (runner?.side ?? 0) * ride * 0.68;
+    if (brace || jockey) {
+      this.crouch += 0.058 * jockey + 0.032 * Math.abs(shoulder);
+      pose.hips[0] += 0.046 * shuffle * sin(beat);
+      pose.bend(TRUNK[0], 0.09 * jockey, -0.22 * brace, 0.095 * brace);
+      pose.bend(TRUNK[2], 0, 0.14 * brace);
+      for (const side of [-1, 1]) {
+        const arm = side > 0 ? ARM.left : ARM.right;
+        const near = Math.max(0, side * brace);
+        pose.bend(arm[1], -0.19 * near, 0, side * (0.25 * near + 0.1 * jockey + 0.14 * ride));
+        pose.bend(arm[2], -0.32 * near);
+      }
+    }
+    if (runner && !runner.fall) {
+      pose.hips[1] -= runner.sink;
+      pose.bend(TRUNK[1], 0, runner.twist, runner.roll * 0.55);
+    }
+
     // A whole-body action takes over from the stride and hands back to it.
+    let tackle: Act | undefined, tackleWeight = 0;
     let free = 1,
       lift = (set?.spring ?? 0) * 0.035 * this.scale,
       guide: Guide | undefined,
@@ -297,6 +326,16 @@ export class Mover {
         family.bend(TRUNK[0], 0.13 * tuck, 0.21 * tuck);
         family.bend(TRUNK[2], 0.24 * tuck);
       }
+      if (act.tackle) {
+        tackle = act;
+        tackleWeight = w;
+        if (act.tackle.kind === "poke") {
+          const age = act.at - act.clip.marks.hit;
+          family.mix(other.read(motion.block, motion.block.marks.hit + age), 0.56);
+        }
+        if (act.tackle.kind === "jab") family.mix(other.read(motion.ready, 0), 0.45);
+        shapeTackle(family, act.tackle);
+      } else tackleWeight *= 1 - w;
       if (act.placed) family.hips[0] = family.hips[2] = 0;
       if (act.mirror) family.mirror();
       pose.mix(family, w);
@@ -393,9 +432,63 @@ export class Mover {
         boot.want.add(foot.toe);
         boot.ball.copy(KNUCKLE).multiplyScalar(this.scale).applyQuaternion(boot.turn).add(boot.want);
       }
-      if (s.ball && touch < 1) boot.avoid(s.ball, side, h, this.scale, 1 - touch);
-      const standing = pose.feet[side === 1 ? 0 : 1] > 0.5 && touch < 0.25 && step < 0.12 && (!set || set.spring * free < 0.1);
-      boot.settle(standing, h, this.scale, dt, reset, still * free * Number(this.boot(-side).planted), carry * free);
+      const dodge = runner?.side === side ? ride : 0;
+      const shift = Math.max(0, -side * sin(beat)) ** 2 * shuffle;
+      const change = (1 - touch) * free;
+      if (shift || dodge) {
+        const check = runner?.kind === "check";
+        const lift = runner?.kind === "skip" ? 0.19 : check ? 0.05 : 0.1;
+        const across = side * (0.063 * shift + 0.055 * dodge) * change;
+        const forward = (check ? -0.14 : 0.09) * dodge * change;
+        for (const p of [boot.want, boot.ball]) {
+          p.x += cos(h) * across + sin(h) * forward;
+          p.z += cos(h) * forward - sin(h) * across;
+          p.y += (0.048 * shift + lift * dodge) * change;
+        }
+      }
+      const lead = side === (tackle?.mirror ? 1 : -1);
+      const strike = tackle?.tackle && lead ? tackleWeight * tackle.tackle.weight : 0;
+      const stepIn = tackle?.tackle;
+      let planted = 0;
+      if (tackle && stepIn && (stepIn.kind === "lunge" || stepIn.kind === "poke")) {
+        const lunge = stepIn.kind === "lunge";
+        const load = (lead ? stepIn.land : stepIn.plant) * tackleWeight;
+        planted = load;
+        if (load) {
+          // The long reach take has a flight phase. Shorten the rear
+          // stride and roll off its toes before the front boot lands.
+          const pitch = lead ? 0 : lunge ? 0.58 : 0.32;
+          const ahead = lead ? 0.25 : lunge ? -0.39 : -0.23;
+          const age = tackle.at - tackle.clip.marks.hit;
+          const plantTime = lead ? 0 : clamp(age, -0.115, 0.035);
+          const across = side * 0.17;
+          const y = SOLE * cos(pitch) + 0.176 * sin(pitch);
+          joint.set(s.x - s.vx * plantTime + (cos(h) * across + sin(h) * ahead) * this.scale, y * this.scale,
+            s.z - s.vz * plantTime + (cos(h) * ahead - sin(h) * across) * this.scale);
+          boot.want.lerp(joint, load);
+          q.setFromAxisAngle(UP, h).multiply(joined.setFromAxisAngle(axis.set(1, 0, 0), pitch));
+          boot.turn.slerp(q, load);
+          boot.ball.copy(KNUCKLE).multiplyScalar(this.scale).applyQuaternion(boot.turn).add(boot.want);
+        }
+      }
+      if (strike && tackle?.tackle) {
+        // The take supplies the knee plane. Swing the ankle low enough for
+        // a rolling ball, presenting the instep for a block or hook.
+        const step = tackle.tackle;
+        const span = this.scale * (0.35 + 0.65 * this.leg);
+        const open = step.open;
+        const x = side * (step.x * span - 0.15 * this.scale * sin(open));
+        const z = step.z * span - (0.27 - 0.07 * open) * this.scale;
+        joint.set(s.x + cos(h) * x + sin(h) * z, (SOLE + (step.down ? 0.036 : 0.016) + step.rise) * this.scale,
+          s.z + cos(h) * z - sin(h) * x);
+        boot.want.lerp(joint, strike);
+        boot.turn.slerp(q.setFromAxisAngle(UP, h + side * open), strike);
+        boot.ball.copy(KNUCKLE).multiplyScalar(this.scale).applyQuaternion(boot.turn).add(boot.want);
+      }
+      if (s.ball && touch < 1) boot.avoid(s.ball, side, h, this.scale, (1 - touch) * (1 - strike));
+      const standing = pose.feet[side === 1 ? 0 : 1] > 0.5 && touch < 0.25 && step < 0.12 &&
+        strike < 0.05 && Math.max(shift, dodge) * change < 0.12 && (!set || set.spring * free < 0.1);
+      boot.settle(standing, h, this.scale, dt, reset, still * free * Number(this.boot(-side).planted), carry * free, Math.max(planted, strike));
     }
     // Sink a little when a planted boot would otherwise be out of reach.
     let drop = 0;
@@ -515,7 +608,7 @@ class Boot {
   }
 
   /** `rest`: the player has come to a stop, so tidy up a boot left behind. */
-  settle(standing: boolean, heading: number, scale: number, dt: number, reset: boolean, rest: number, carry: number) {
+  settle(standing: boolean, heading: number, scale: number, dt: number, reset: boolean, rest: number, carry: number, guided: number) {
     if (reset) {
       this.down = false;
       this.dx = this.dz = this.dyaw = this.lift = 0;
@@ -559,7 +652,8 @@ class Boot {
     }
     want.x += this.dx;
     want.z += this.dz;
-    want.y += 0.06 * sin(PI * this.lift);
+    // A guided plant already contains the lift and roll off the toe.
+    want.y += 0.06 * sin(PI * this.lift) * (1 - guided);
     // Neither the toes nor the heel go through the turf, and a boot that
     // bears weight stands on it, whatever the length of leg above.
     let low = this.lowest(scale) + want.y;

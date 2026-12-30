@@ -5,6 +5,7 @@ import * as T from "three";
 import type { MatchMove, TeamSheet } from "../../../../types";
 import { broughtDown, sampleMatch, stageMatch } from "../matchFrame";
 import { createOfficialsState } from "../pitchDraw";
+import { Actions } from "./actions";
 import { skeleton } from "./athlete";
 import { parseAthlete, type AthleteMeta } from "./athleteModel";
 import { JOINTS, parseMotion, Pose, SOLE, TOE } from "./capture";
@@ -69,7 +70,11 @@ test("a mirrored pose swaps sides, and swaps back", () => {
 const pitch = { frame_len: 47, fps: 10, pitch_length: 105, pitch_width: 68, slot_players: Array.from({ length: 22 }, (_, i) => 101 + i) };
 
 /** One player on a path of their own, with the ball on another, and the moves the engine would record. */
-function play(slot: number, path: (t: number) => [number, number], ball: (t: number) => [number, number, number], moves: Partial<MatchMove>[], secs = 6, held: boolean | number = false) {
+function play(
+  slot: number, path: (t: number) => [number, number], ball: (t: number) => [number, number, number],
+  moves: Partial<MatchMove>[], secs = 6, held: boolean | number = false,
+  marker?: { slot: number; path: (t: number) => [number, number] },
+) {
   const n = secs * 10;
   const data = new Int16Array(47 * n).fill(-1),
     fine = new Int16Array(141 * n).fill(-1),
@@ -81,6 +86,17 @@ function play(slot: number, path: (t: number) => [number, number], ball: (t: num
       b = ball(t);
     fine.set([...b, ...[]].map((v) => Math.round(v * 100)), i * 47);
     fine.set([Math.round(x * 100), Math.round(z * 100)], i * 47 + k);
+    if (marker) {
+      const [mx, mz] = marker.path(t);
+      const j = 3 + 2 * marker.slot;
+      fine.set([Math.round(mx * 100), Math.round(mz * 100)], i * 47 + j);
+      if (i % 3 === 2) {
+        const tick = (i - 2) / 3;
+        data.set([Math.round(mx * 10), Math.round(mz * 10)], tick * 47 + j);
+        const [px, pz] = marker.path(t - 0.1);
+        speeds.set([128, Math.round((mx - px) * 100), Math.round((mz - pz) * 100)], tick * 66 + marker.slot * 3);
+      }
+    }
     if (i % 3 !== 2) continue;
     const tick = (i - 2) / 3;
     data.set(b.map((v) => Math.round(v * 10)), tick * 47);
@@ -589,6 +605,91 @@ test("a pass is struck with the right boot, after a backswing", () => {
     });
     assert.ok(hit < 0.27, `${hit.toFixed(2)} m from the toes to the ball`);
     assert.ok(behind > 0.3, `${behind.toFixed(2)} m of backswing`);
+  });
+});
+
+test("seven challenges reach a rolling ball on either side and release without snapping", () => {
+  // Forward and lateral ball offsets, approach and exit speeds in m/s.
+  const cases = [
+    ["jab", 0.43, 0.11, 1.5, 0.75], ["block", 0.61, 0.17, 2, 0.4],
+    ["hook", 0.49, 0.56, 2.8, 1.4], ["poke", 0.8, 0.15, 3, 2],
+    ["lunge", 0.94, 0.21, 5, 4], ["slide", 1.1, 0.12, 5.5, 0.1],
+    ["sweep", 0.88, 0.6, 5.2, 0.1],
+  ] as const;
+  onPitch((players) => {
+    for (const [kind, forward, width, pace, exit] of cases) for (const direction of [-1, 1]) {
+      const path = (t: number): [number, number] => {
+        const u = t - 3;
+        return [35 + (u < 0 ? pace * u : exit * u + (pace - exit) * (1 - Math.exp(-6 * u)) / 6), 30];
+      };
+      const target = new T.Vector3(35 + forward, 0.119, 30 + direction * width);
+      const at = play(5, path, t => [target.x + (t < 3 ? -1.7 : 3) * (t - 3), target.z, 0], [{ kind: "tackle", frame: 30 }]);
+      const previous = Array.from({ length: 22 }, () => new T.Quaternion());
+      follow(players, at, 5, 2, 4.6, (t, bone, turn) => {
+        for (let i = 1; i < previous.length; i++) {
+          if (t > 2) assert.ok(previous[i].angleTo(turn(i)) < 0.75, `${kind} snapped at ${t}, bone ${i}`);
+          previous[i].copy(turn(i));
+        }
+        if (t !== 3) return;
+        const impact = new Actions(motion, players.profiles[5]).update(at(30), 5).acts.at(-1)!;
+        assert.equal(impact.tackle?.kind, kind);
+        assert.equal(impact.mirror, direction < 0);
+        const toe = bone(direction < 0 ? 21 : 20);
+        assert.ok(toe.distanceTo(target) < 0.2 && toe.y < 0.055 && toe.y >= -0.015, `${kind}: toe ${toe.toArray()}`);
+        if (kind === "poke" || kind === "lunge") assert.ok(bone(direction < 0 ? 20 : 21).y < 0.05);
+      });
+    }
+  });
+});
+
+test("a quick follow-up stays upright and frees the boot for the next touch", () => {
+  const at = play(5, t => [Math.min(35, 20 + 5 * t), 30], () => [36, 30.22, 0], [
+    { kind: "tackle", frame: 30, early_ms: 50, left: true },
+    { kind: "carry", frame: 32, contact: [3550, 3000, 0], left: true, surface: "inside" },
+  ]);
+  const actions = new Actions(motion, { scale: 1, leg: 1, preferred: -1, seed: 3 });
+  const impact = actions.update(at(29.5), 5).acts[0];
+  assert.equal(impact.mirror, true);
+  assert.equal(impact.tackle?.down, false);
+  assert.equal(impact.tackle?.weight, 1);
+  assert.equal(actions.update(at(32), 5).acts[0].weight, 0);
+});
+
+test("the tracked carrier rides a challenge without a fall or a change to the ball path", () => {
+  const path = (t: number): [number, number] => [20 + 4 * t, 30];
+  const ball = (t: number): [number, number, number] => [20.48 + 4 * t, 30, 0];
+  const marker = { slot: 15, path: (t: number): [number, number] => [32.5 - 2 * (t - 3), 30.62] };
+  const normal = play(5, path, ball, [], 6, true, marker);
+  const challenged = play(5, path, ball, [{ kind: "tackle", slot: 15, opponent: 5, frame: 30 }], 6, true, marker);
+  onPitch(players => {
+    const heights = [normal, challenged].map(at => {
+      const samples: number[] = [];
+      follow(players, at, 5, 2.4, 3.6, (t, bone) => {
+        const f = at(t * 10);
+        assert.equal(f.carrierIdx, 5);
+        assert.equal(f.bm, normal(t * 10).bm);
+        assert.ok(bone(0).y > 0.7);
+        samples.push(Math.max(bone(11).y, bone(5).y));
+      });
+      return samples;
+    });
+    assert.ok(heights[1].some((y, i) => y > heights[0][i] + 0.09));
+  });
+});
+
+test("a close marker makes room and jockeys without moving the carrier or manufacturing a tackle", () => {
+  const marker = { slot: 15, path: (): [number, number] => [34.36, 30] };
+  const at = play(5, () => [34, 30], () => [34, 30.38, 0], [], 6, true, marker);
+  onPitch(players => {
+    const lift: number[] = [];
+    follow(players, at, 15, 2, 3.5, (t, bone) => {
+      const carrier = players.models[5].skeleton.bones[0].position;
+      assert.ok(bone(0).distanceTo(carrier) > 0.45);
+      assert.ok(Math.abs(carrier.x - 34) < 0.11);
+      lift.push(bone(5).y - bone(11).y);
+      assert.equal(at(10 * t).moves.length, 0);
+    });
+    assert.ok(Math.max(...lift) - Math.min(...lift) > 0.045);
   });
 });
 
