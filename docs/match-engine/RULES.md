@@ -168,6 +168,8 @@ bug back.
 | Carry risk is a race against each defender who can reach the run | `decide()` carry option | Carries into the final third at 3.4× real (PR #28) |
 | `arrival()` hurry: look time depends on when the nearest man arrives | `play.rs` | Hard pressure clamp, holds (PR #41) |
 | One tackle commit per duel (`engage`, `COMMIT_BAR` and modifiers). Cover and "getting past me" are judged against the goal the carrier attacks, `goal_centre(team)` | `challenges()` | Hovering defenders, foul spam (PR #41); then defenders counting men upfield of the ball as cover and going in on men running away from goal |
+| Short of a full tackle he can poke at the ball or put his shoulder in, on his feet (`LIGHT_*`, `POKE_*`, `SHOULDER_*`). He picks whichever of the three has its chance furthest above what he wants to see for it, or none, and wants to see less the more the man could do from there (`threat`) | `challenges()` | Two men within 4 m of a carrier in the box for a second or more, and no challenge in 67% of those spells: he could only wait or commit |
+| Players off the ball start pulling up in time for how hard they can really change speed. The man on the ball still plans with `BRAKING` | `integrate_step` | Everyone overrunning his spot: pressers 1.7 s a match off the pitch behind the goal line |
 | Shield sideways, not back; reads fade; support after 2.5 s; pinned carrier is a press trigger | `decide()`, `plan_support` | Walking the ball 50 m back to their own corner, 30 s byline freezes (PR #31) |
 | Hold priced with time and recovering defenders; clean-through runs at goal | `decide()` | Strikers stopping when clean through (PR #32) |
 | Misread on log-odds, kept per spell | `decide()` | Noise-pick back passes, "pass to nobody" (PR #30, #43) |
@@ -349,6 +351,14 @@ gates (main 8a18b88: 23). Goals 2.45 and shots 22.3 did not move. Crosses
 25.7 and high turnovers 19.1 came into band. Pass completion is 86.7% (top
 86), and running above 14.4 km/h sits on its limit at 3.10 km. Overlaps and
 underlaps 1.7 to 7.4 a match. Spells of 4+ alternating passes 7.9 to 8.7.
+
+After the braking fix, toe pokes and shoulder challenges (31 Dec, 100 matches
+only, so goals are good to about ±0.3): 23 of 32 gates (main 4161de6: 24 on the
+same 100). Goals 2.08 (was 2.74 on these 100, 2.45 over 576), shots 18.7
+(23.0), fouls 23.8, tackles 42.9, pressers off the pitch behind the goal line
+1.7 to 0.4 s a match. Two men within 4 m in the box for a second or more with
+no challenge: 67% to 39%. The shots went because defenders no longer run past
+the man they are closing down. Don't buy them back by weakening that.
 
 Open problems, and the direction agreed for each:
 
