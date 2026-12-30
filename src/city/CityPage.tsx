@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { money } from "../api";
-import { MODE_WORD, duration, type Who } from "../agenda/types";
+import { MODE_WORD, duration, type AgendaView, type Who } from "../agenda/types";
 import type { Sky } from "../facilities/estate/cameras";
 import "../facilities/estate/estate.css";
 import { savedQuality } from "../screens/career/live/three/quality";
@@ -9,7 +9,9 @@ import ChatFace from "../ui/ChatFace";
 import Modal from "../ui/Modal";
 import { cityApi } from "./api";
 import "./city.css";
+import InviteDialog from "./InviteDialog";
 import { planCity } from "./layout";
+import { Sign, signs } from "./signs";
 import type { CityView, Errand, Offer, TownRow, Venue, VenueView } from "./types";
 import type { CityViewer } from "./viewer";
 
@@ -28,29 +30,20 @@ interface Props {
   talk: (who: Who) => (() => void) | null;
   /** Do something here that takes `minutes`, with the usual questions. */
   run: (label: string, minutes: number, errand: Errand) => void;
+  /** Call off an appointment in the diary. */
+  callOff: (entry: number) => void;
+  /** Say yes or no to somebody who wants to meet. */
+  answer: (id: number, yes: boolean) => void;
+  /** The diary changed after an invitation. */
+  onView: (view: AgendaView) => void;
+  /** Start with the question whom to invite. */
+  inviteFirst?: boolean;
   /** Open the player's own home. */
   seeHome: () => void;
   onClose: () => void;
 }
 
-const signs: Record<Venue, string> = {
-  restaurant: "M7 3v8M4.5 3v5a2.5 2.5 0 0 0 5 0V3M7 11v10M17 21v-7M17 3c-3 2-3.5 7-1 11h1z",
-  hotel: "M3 19V6M3 15h18v4M21 15v-2a3 3 0 0 0-3-3h-7v5M7 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
-  estate_agent: "M14 10a4 4 0 1 0-4 4l8 8h3v-3l-7-7zM9 9.500h.01",
-  car_dealer: "M3 16v-4l2-5h12l3 5v4zM5 16v2.500M18 16v2.500M3.500 12h16M7 14h.01M16 14h.01",
-  pub: "M6 7h10v13H6zM16 10h3v7h-3M9 11v5M13 11v5M6 7a3 3 0 0 1 3-4 4 4 0 0 1 7 4",
-  hospital: "M4 21V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16M2 21h20M9 7v7M15 7v7M9 10.500h6M10 21v-3h4v3",
-  golf_club: "M9 18V3l9 4-9 4M5 19c0-1 2-2 4-2s4 1 4 2-2 2-4 2-4-1-4-2zM18 19h.01",
-};
 const sheet = "M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14";
-
-function Sign({ path, size = 14 }: { path: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={path} />
-    </svg>
-  );
-}
 
 /** On the button of an offer without a pick. */
 const agree = (v: number) => (v < 0 ? "Take " + money(-v) : v ? "Pay " + money(v) : "Go ahead");
@@ -97,10 +90,7 @@ function OfferRow({ offer, venue, city, run }: { offer: Offer; venue: VenueView;
               <li key={JSON.stringify(c.errand)}>
                 <button type="button" onClick={() => start(c.errand)}>
                   <span>{c.label}</span>
-                  <small>
-                    {c.here && <em>In town now</em>}
-                    {c.note}
-                  </small>
+                  <small>{c.note}</small>
                 </button>
               </li>
             ))}
@@ -112,40 +102,47 @@ function OfferRow({ offer, venue, city, run }: { offer: Offer; venue: VenueView;
   );
 }
 
-function VenueCard({ venue, city, run, talk, seeHome }: { venue: VenueView; city: CityView } & Pick<Props, "run" | "talk" | "seeHome">) {
+/** What the page can do, for the parts of it. */
+type Acts = Pick<Props, "run" | "talk" | "seeHome" | "callOff" | "answer"> & { invite: (venue?: Venue) => void };
+
+function VenueCard({ venue, city, acts }: { venue: VenueView; city: CityView; acts: Acts }) {
+  const { run, talk } = acts;
+  const inside = venue.name !== null,
+    guest = city.plans.some((p) => p.together);
   return (
     <article className="city-card">
       <header>
-        <span className="fac-eyebrow">{venue.title}</span>
-        <h3>{venue.name}</h3>
+        {inside && <span className="fac-eyebrow">You are in this {venue.title.toLowerCase()}</span>}
+        <h3>{venue.name ?? venue.title}</h3>
         <span className={venue.open ? "city-hours" : "city-hours city-shut"}>
           {venue.open ? "Open now" : "Closed now"} · {venue.hours}
         </span>
       </header>
-      <p>{venue.blurb}</p>
+      {!inside && <p>{venue.blurb}</p>}
       {venue.yours && <p className="city-yours">{venue.yours}</p>}
-      {venue.yours && venue.venue === "estate_agent" && (
-        <button type="button" className="secondary small city-home" onClick={seeHome}>
-          See your home
-        </button>
-      )}
+      {inside && !venue.people.length && <p className="city-quiet">Nobody you know is in {city.minute >= 17 * 60 ? "tonight" : "at the moment"}.</p>}
       {venue.people.length > 0 && (
         <ul className="city-faces" aria-label="People here now">
           {venue.people.map((p) => {
-            const start = city.here ? talk(p.who) : null;
+            const start = talk(p.who);
             return (
               <li key={p.who.kind + p.name}>
                 <ChatFace who={p.who} name={p.name} size={30} reaction={null} link={false} />
                 <span>
                   <strong>
                     {p.name}
-                    {p.friend ? <em>Friend</em> : p.other && <em className="city-other">Other club</em>}
+                    {p.friend && <em>Friend</em>}
                   </strong>
                   <small>
                     {p.role} · {p.doing}
                   </small>
                 </span>
-                {start && (
+                {p.hello && (
+                  <button type="button" className="small" onClick={() => run("Saying hello", 20, p.hello!)} aria-label={`Say hello to ${p.name}, 20 minutes`}>
+                    Say hello
+                  </button>
+                )}
+                {start && !p.hello && (
                   <button type="button" className="small" onClick={start} aria-label={`Talk to ${p.name}`}>
                     Talk
                   </button>
@@ -155,13 +152,116 @@ function VenueCard({ venue, city, run, talk, seeHome }: { venue: VenueView; city
           })}
         </ul>
       )}
-      {!venue.offers.length && <p>{city.here ? "Nothing to do here for a visitor today." : "Nothing here for a visitor."}</p>}
+      {(venue.enter || (venue.meet && !guest) || (venue.yours && venue.venue === "estate_agent")) && (
+        <div className="city-acts">
+          {venue.enter && (
+            <button type="button" className={inside ? "secondary small" : "small"} onClick={() => run(inside ? "Trying another place" : "Going in", 10, venue.enter!)}>
+              {inside ? "Try another place" : "Go in and look round"} · 10 min
+            </button>
+          )}
+          {venue.meet && !guest && (
+            <button type="button" className="secondary small" onClick={() => acts.invite(venue.venue)}>
+              Invite someone here
+            </button>
+          )}
+          {venue.yours && venue.venue === "estate_agent" && (
+            <button type="button" className="secondary small" onClick={acts.seeHome}>
+              See your home
+            </button>
+          )}
+        </div>
+      )}
+      {!venue.offers.length && <p>Nothing to do here for a visitor.</p>}
       <ul className="city-offers">
         {venue.offers.map((o) => (
           <OfferRow key={o.title} offer={o} venue={venue} city={city} run={run} />
         ))}
       </ul>
     </article>
+  );
+}
+
+/** What is planned, who waits for an answer and what the player has heard today. Empty parts are left out. */
+function Agenda({ city, acts, choose }: { city: CityView; acts: Acts; choose: (venue: Venue) => void }) {
+  return (
+    <div className="city-agenda">
+      {city.invitations.length > 0 && (
+        <section aria-label="Invitations">
+          <h4>They would like to meet you</h4>
+          {city.invitations.map((i) => (
+            <div className="city-note" key={i.id}>
+              <Sign path={signs[i.venue]} size={18} />
+              <div>
+                <strong>{i.title}</strong>
+                <span>{i.when}</span>
+                <small>
+                  {i.place} · {i.role}
+                </small>
+                <div className="city-acts">
+                  <button type="button" className="small" onClick={() => acts.answer(i.id, true)}>
+                    Accept
+                  </button>
+                  <button type="button" className="secondary small" onClick={() => acts.answer(i.id, false)}>
+                    Decline
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+      {city.plans.length > 0 && (
+        <section aria-label="Your plans">
+          <h4>Your plans</h4>
+          {city.plans.map((p) => (
+            <div className="city-note" key={p.entry}>
+              <Sign path={signs[p.venue]} size={18} />
+              <div>
+                <strong>{p.title}</strong>
+                <span>{p.together ? "They are here with you now" : p.when}</span>
+                <small>{p.place}</small>
+                <div className="city-acts">
+                  {p.together && (
+                    <button type="button" className="small" onClick={() => choose(p.venue)}>
+                      What would you like to do?
+                    </button>
+                  )}
+                  {p.go && (
+                    <button type="button" className="small" onClick={() => acts.run("Going to meet them", 10, p.go!)}>
+                      Go there
+                    </button>
+                  )}
+                  {!p.together && (
+                    <button type="button" className="secondary small" onClick={() => acts.callOff(p.entry)}>
+                      Call it off
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+      {city.tips.length > 0 && (
+        <section aria-label="Heard today">
+          <h4>Heard today</h4>
+          {city.tips.map((t) => (
+            <button type="button" className="city-note" key={t.name + t.venue} onClick={() => choose(t.venue)}>
+              <Sign path={signs[t.venue]} size={18} />
+              <div>
+                <strong>{t.name}</strong>
+                <span>
+                  {t.place}, {t.when}
+                </span>
+                <small>
+                  {t.role} · {t.friend ? "a friend, told you so" : "heard from " + t.by}
+                </small>
+              </div>
+            </button>
+          ))}
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -205,7 +305,8 @@ function TownPicker({ onPick, onClose }: { onPick: (town: TownRow) => void; onCl
 }
 
 /** The city as somewhere to go: a model to look at, or a list with the same places. */
-export default function CityPage({ stamp, town, notice, error, travel, goHome, talk, run, seeHome, onClose }: Props) {
+export default function CityPage({ stamp, town, notice, error, travel, goHome, talk, run, callOff, answer, onView, inviteFirst, seeHome, onClose }: Props) {
+  const [inviting, setInviting] = useState<{ venue?: Venue } | null>(inviteFirst ? {} : null);
   const [look, setLook] = useState<number>(),
     [browsing, setBrowsing] = useState(false);
   const [city, setCity] = useState<CityView>(),
@@ -234,6 +335,12 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
     };
   }, [stamp, look]);
   useEffect(() => setLook(undefined), [town]);
+
+  // Somebody is here for the player, or the player has walked in somewhere: show that place.
+  const place = city?.plans.find((p) => p.together)?.venue ?? city?.venues.find((v) => v.name !== null)?.venue;
+  useEffect(() => {
+    if (place) setTarget(place);
+  }, [place]);
 
   // Only another city changes the model. The clock and the people do not.
   const shape = city && city.key + city.seed;
@@ -299,7 +406,15 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
     viewer.current?.focus();
   };
   const venue = city?.venues.find((v) => v.venue === target);
-  const people = city?.venues.reduce((n, v) => n + v.people.length, 0) ?? 0;
+  const acts: Acts = { run, talk, seeHome, callOff, answer, invite: (venue) => setInviting({ venue }) };
+  /** Why a place matters today: somebody waits there, or the player has heard something. */
+  const mark = (v: Venue) =>
+    city?.plans.some((p) => p.venue === v && (p.go || p.together)) ? "Your appointment" : city?.tips.some((t) => t.venue === v) ? "Heard today" : null;
+  const invite = (
+    <button type="button" className="city-invite" onClick={() => setInviting({})}>
+      Invite someone
+    </button>
+  );
 
   return createPortal(
     <section className="estate estate-wide city" aria-label="City map" ref={page} tabIndex={-1}>
@@ -363,9 +478,20 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
           }}
         />
       )}
+      {inviting && <InviteDialog venue={inviting.venue} onView={onView} onClose={() => setInviting(null)} />}
       {listed ? (
         <div className="city-list">
-          {city?.venues.map((v) => <VenueCard key={v.venue} venue={v} city={city} run={run} talk={talk} seeHome={seeHome} />)}
+          {city && (
+            <div className="city-card">
+              {invite}
+              <Agenda city={city} acts={acts} choose={(v) => document.getElementById("city-" + v)?.scrollIntoView({ block: "nearest" })} />
+            </div>
+          )}
+          {city?.venues.map((v) => (
+            <div key={v.venue} id={"city-" + v.venue}>
+              <VenueCard venue={v} city={city} acts={acts} />
+            </div>
+          ))}
         </div>
       ) : (
         <div className="estate-body">
@@ -379,12 +505,12 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
                     key={v.venue}
                     data-pin={v.venue}
                     className={"city-pin" + (v.venue === target ? " chosen" : "") + (v.open ? "" : " city-shut")}
-                    aria-label={`${v.name}, ${v.title}`}
+                    aria-label={[v.title, mark(v.venue)].filter(Boolean).join(", ")}
                     onClick={() => choose(v.venue)}
                   >
                     <Sign path={signs[v.venue]} />
-                    <span>{v.name}</span>
-                    {v.people.length > 0 && <b>{v.people.length}</b>}
+                    <span>{v.title}</span>
+                    {mark(v.venue) && <b title={mark(v.venue)!} />}
                   </button>
                 ))}
               </div>
@@ -421,33 +547,30 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
                     ‹ All places
                   </button>
                 </div>
-                <VenueCard key={venue.venue} venue={venue} city={city} run={run} talk={talk} seeHome={seeHome} />
+                <VenueCard key={venue.venue} venue={venue} city={city} acts={acts} />
               </>
             ) : (
               city && (
                 <>
-                  <p className="city-about">
-                    {city.name} is a {city.word} of {(city.population_k * 1000).toLocaleString("en-GB")} people.{" "}
-                    {people > 0 && (people === 1 ? "One person from football is out in town." : `${people} people from football are out in town.`)}
-                  </p>
-                  {city.clubs.length > (city.home ? 1 : 0) && (
-                    <p className="city-about">
-                      {city.home ? "Clubs here: " : city.clubs.length > 1 ? "Their clubs: " : "Their club: "}
-                      {city.clubs.slice(0, 6).join(", ")}
-                      {city.clubs.length > 6 && ` and ${city.clubs.length - 6} more`}.
-                    </p>
-                  )}
-                  {city.friends.length > 0 && <p className="city-about city-here">Friends who live here: {city.friends.join(", ")}.</p>}
+                  {invite}
+                  <Agenda city={city} acts={acts} choose={choose} />
+                  <h4 className="city-head">Places</h4>
                   {city.venues.map((v) => (
                     <button type="button" className="estate-row" key={v.venue} onClick={() => choose(v.venue)}>
                       <Sign path={signs[v.venue]} size={18} />
                       <span>
-                        {v.name}
-                        <small>{v.title}</small>
+                        {v.title}
+                        {mark(v.venue) && <small className="city-here">{mark(v.venue)}</small>}
                       </span>
-                      <small>{v.open ? (v.people.length ? `${v.people.length} here` : "Open") : "Closed"}</small>
+                      <small>{v.open ? "Open" : "Closed"}</small>
                     </button>
                   ))}
+                  <h4 className="city-head">About {city.name}</h4>
+                  <p className="city-about">
+                    A {city.word} of {(city.population_k * 1000).toLocaleString("en-GB")} people.
+                    {city.clubs.length > (city.home ? 1 : 0) && ` Clubs here: ${city.clubs.slice(0, 6).join(", ")}${city.clubs.length > 6 ? ` and ${city.clubs.length - 6} more` : ""}.`}
+                    {city.friends.length > 0 && ` Friends who live here: ${city.friends.join(", ")}.`}
+                  </p>
                 </>
               )
             )}

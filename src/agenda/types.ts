@@ -14,7 +14,8 @@ export type Kind =
   | "trip"
   | "travel"
   | "club_event"
-  | "media_spot";
+  | "media_spot"
+  | "appointment";
 export type Topic =
   | "rally"
   | "praise_effort"

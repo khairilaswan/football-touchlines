@@ -590,6 +590,10 @@ export default function CareerScreen({
               // Nobody there, or a statement already made: show note tied to entry lifecycle.
               setStepNote(s.text, { entryId: s.entry, date: res.header.date, isEventNotice: true });
             }
+          } else if (res.agenda?.today.some((e) => e.id === s.entry && e.kind === "appointment" && e.reached && e.status === "planned")) {
+            // Somebody waits in town: show the place and what the two can do there.
+            setTab("location");
+            publishLocationNotice(s.text, res.agenda, true);
           } else {
             setStepNote(s.text, { entryId: s.entry, date: res.header.date, isEventNotice: true });
           }

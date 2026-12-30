@@ -643,10 +643,9 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
             }
         }
         Who::Agent(id) => {
-            if relevant_agents(world, career).contains(&id)
-                && (12 * 60..20 * 60).contains(&minute)
-                && coin(career, who, d, "agent_town") < 0.18
-            {
+            // One of them is in town on about one day in three, however many there are.
+            let agents = relevant_agents(world, career);
+            if agents.contains(&id) && (12 * 60..20 * 60).contains(&minute) && coin(career, who, d, "agent_town") < (0.35 / agents.len() as f64).min(0.18) {
                 return w(Some(Place::Town), "At a café in town", Some(20 * 60));
             }
             w(None, "Working the phones", None)

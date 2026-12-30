@@ -231,6 +231,8 @@ pub enum Kind {
     ClubEvent,
     /// Optional TV, radio or podcast interview.
     MediaSpot,
+    /// Meeting one person in town (see `city::plans`). Booked by an invitation.
+    Appointment,
 }
 
 impl Kind {
@@ -260,6 +262,7 @@ impl Kind {
             Kind::Travel => 0,
             Kind::ClubEvent => 90,
             Kind::MediaSpot => 60,
+            Kind::Appointment => 90,
             Kind::PressConference => 45,
             _ => 60,
         }
@@ -283,6 +286,7 @@ impl Kind {
             Kind::Travel => "Travel",
             Kind::ClubEvent => "Sponsor / charity event",
             Kind::MediaSpot => "TV / radio interview",
+            Kind::Appointment => "Appointment in town",
         }
     }
 
@@ -296,7 +300,7 @@ impl Kind {
             Kind::PressConference | Kind::MediaSpot => Place::PressRoom,
             Kind::Trip => Place::Stadium,
             Kind::Travel => Place::Hotel,
-            Kind::ClubEvent => Place::Town,
+            Kind::ClubEvent | Kind::Appointment => Place::Town,
         }
     }
 
@@ -482,6 +486,9 @@ pub struct Entry {
     /// Optional custom label shown in the diary and reminders.
     #[serde(default)]
     pub label: Option<String>,
+    /// Which place in town, for an appointment.
+    #[serde(default)]
+    pub meet: Option<super::city::plans::Meet>,
 }
 
 impl Entry {
@@ -1217,6 +1224,9 @@ fn move_to(world: &World, career: &mut Career, away: Option<Spot>, place: Place,
     let n = now(career);
     let moving = n.place != place || n.away.as_ref().map(|a| &a.town) != away.as_ref().map(|a| &a.town);
     let left = if moving { talk::chat::leave_in_person(world, career) } else { vec![] };
+    if moving {
+        career.city.inside = None;
+    }
     set_minute(career, minute);
     let n = career.agenda.now.as_mut().expect("refreshed");
     n.place = place;
@@ -1637,8 +1647,19 @@ pub(crate) fn came_to_town(world: &World, career: &Career, who: Who) -> bool {
     s.is_some_and(|s| s.date == career.date && s.place == Place::Town && minute(career) < s.until && came_here(world, career, s))
 }
 
-/// The people at a place, for the career's club.
+/// The people at a place, for the career's club. In town, only those in the same restaurant,
+/// pub and so on as the player: who else is out is not known until the player walks in.
 pub fn people_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
+    let all = everyone_at(world, career, at);
+    if at == Place::Town {
+        super::city::in_company(world, career, all)
+    } else {
+        all
+    }
+}
+
+/// Everyone at a place, also those in town whom the player cannot see.
+pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
     let club = career.club_id;
     let n = now(career);
     let minute = n.minute;
@@ -2245,6 +2266,31 @@ pub fn book(world: &World, career: &mut Career, b: Booking) -> Result<u32, Strin
     Ok(id)
 }
 
+/// An appointment in town that the other person has agreed to, on the half hour or right now.
+pub(crate) fn book_appointment(
+    career: &mut Career,
+    who: Who,
+    meet: super::city::plans::Meet,
+    club: Option<Id>,
+    date: Date,
+    minute: Option<u16>,
+    label: String,
+) -> Result<u32, String> {
+    refresh(career);
+    let start = match minute {
+        Some(m) => {
+            check_time(career, date, m, Kind::Appointment, false)?;
+            m
+        }
+        None => now(career).minute,
+    };
+    let id = push(career, date, Slot::at(start), Kind::Appointment, vec![who], false, false, false);
+    if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
+        (e.minute, e.club, e.label, e.meet) = (Some(start), club, Some(label), Some(meet));
+    }
+    Ok(id)
+}
+
 /// True if a planned entry runs into a booking at this time.
 fn clash_with_one(e: &Entry, date: Date, slot: Slot, minute: Option<u16>, kind: Kind) -> bool {
     if e.date != date || e.status != Status::Planned {
@@ -2332,6 +2378,7 @@ fn push(career: &mut Career, date: Date, slot: Slot, kind: Kind, invitees: Vec<W
         report: None,
         routine_key: None,
         label: None,
+        meet: None,
     });
     let n = career.agenda.entries.len();
     if n > KEEP_ENTRIES {
@@ -2361,6 +2408,10 @@ pub fn cancel(world: &World, career: &mut Career, id: u32) -> Result<String, Str
         }
         let _ = world;
         return Ok(format!("{} called off. Late notice does not go down well.", kind.title()));
+    }
+    if kind == Kind::Appointment {
+        arrange_travel(world, career);
+        return Ok(super::city::plans::called_off(world, career, &invitees, date));
     }
     Ok(format!("{} called off.", kind.title()))
 }
@@ -3019,14 +3070,14 @@ fn entry_town(world: &World, career: &Career, e: &Entry) -> Option<Spot> {
         }
     }
     match e.kind {
-        Kind::Trip | Kind::Travel => e.club.map(|c| travel::club_spot(world, c)),
+        Kind::Trip | Kind::Travel | Kind::Appointment => e.club.map(|c| travel::club_spot(world, c)),
         _ => None,
     }
 }
 
 /// Books the night-before journeys: to away games and visits too far to
 /// reach on the day. Cancels journeys whose reason has gone.
-fn arrange_travel(world: &World, career: &mut Career) {
+pub(crate) fn arrange_travel(world: &World, career: &mut Career) {
     let today = career.date;
     let base = home(world, career);
     let mut wanted: Vec<(Date, Option<Id>, Option<u32>, String)> = Vec::new();
@@ -3041,7 +3092,7 @@ fn arrange_travel(world: &World, career: &mut Career) {
             wanted.push((f.date.add_days(-1), v.club, Some(f.id), v.town.clone()));
         }
     }
-    for e in career.agenda.entries.iter().filter(|e| e.kind == Kind::Trip && e.status == Status::Planned && e.date > today) {
+    for e in career.agenda.entries.iter().filter(|e| matches!(e.kind, Kind::Trip | Kind::Appointment) && e.status == Status::Planned && e.date > today) {
         let Some(c) = e.club else { continue };
         let v = travel::club_spot(world, c);
         let j = travel::journey(&base, &v);
@@ -3347,6 +3398,9 @@ pub(crate) fn end_of_day(world: &mut World, career: &mut Career) {
                 }
                 finish(career, id, Status::Done, text);
             }
+            Kind::Appointment => {
+                super::city::plans::stood_up(world, career, &e);
+            }
             _ if e.auto => {
                 let _ = delegated(world, career, &e);
             }
@@ -3385,7 +3439,7 @@ fn overnight(world: &World, career: &Career) -> Option<Spot> {
     }
     let trip_tomorrow = career.agenda.entries.iter().any(|e| {
         e.date == today.add_days(1)
-            && e.kind == Kind::Trip
+            && matches!(e.kind, Kind::Trip | Kind::Appointment)
             && e.status == Status::Planned
             && e.club.map(|c| travel::club_spot(world, c).town) == Some(here.town.clone())
     });
@@ -3397,7 +3451,7 @@ fn overnight(world: &World, career: &Career) -> Option<Spot> {
     (back + j.minutes > DAY_END || j.minutes > OVERNIGHT).then_some(here)
 }
 
-fn finish(career: &mut Career, id: u32, status: Status, text: String) {
+pub(crate) fn finish(career: &mut Career, id: u32, status: Status, text: String) {
     if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
         e.status = status;
         e.outcome = Some(text);
@@ -3657,6 +3711,7 @@ pub(crate) fn ensure_post_match_press(world: &World, career: &mut Career, fixtur
         report: None,
         routine_key: None,
         label: Some("Post-match press conference".into()),
+        meet: None,
     });
 }
 
@@ -3780,6 +3835,12 @@ fn run_auto_flow_entry(world: &mut World, career: &mut Career, e: &Entry, start:
         let rep = delegated(world, career, e);
         return Some(format!("{} handled {}", rep.chair, e.title().to_lowercase()));
     }
+    if e.kind == Kind::Appointment {
+        return Some(match go_to_appointment(world, career, e) {
+            Ok(_) => super::city::plans::sit_down(world, career, e.id),
+            Err(why) => why,
+        });
+    }
     let dest = entry_town(world, career, e);
     let place = e.place();
     let (minutes, _) = match e.kind {
@@ -3841,6 +3902,21 @@ fn run_auto_flow_entry(world: &mut World, career: &mut Career, e: &Entry, start:
         }
         _ => None,
     }
+}
+
+/// Takes the player to an appointment in town, where the other person waits.
+pub(crate) fn go_to_appointment(world: &World, career: &mut Career, e: &Entry) -> Result<String, String> {
+    if e.reached {
+        return Ok(String::new());
+    }
+    let dest = entry_town(world, career, e);
+    let (minutes, _) = route(world, career, dest.as_ref(), Place::Town);
+    let arrive = (now(career).minute + minutes).max(e.start());
+    if arrive > (e.start() + super::city::plans::PATIENCE).min(DAY_END) {
+        return Err(super::city::plans::stood_up(world, career, e));
+    }
+    let left = left_behind(&move_to(world, career, dest, Place::Town, arrive));
+    Ok(format!("{left}{}", super::city::plans::meet(world, career, e)))
 }
 
 fn format_auto_prefix(notes: &[String]) -> String {
@@ -4110,6 +4186,15 @@ fn next_single_day(
                     }
                     return Step::Upcoming(upcoming_for(world, career, &e));
                 }
+                if e.kind == Kind::Appointment {
+                    let prefix = format_auto_prefix(&auto_notes);
+                    let text = if e.reached {
+                        super::city::plans::sit_down(world, career, e.id)
+                    } else {
+                        go_to_appointment(world, career, &e).unwrap_or_else(|why| why)
+                    };
+                    return Step::Event { text: format!("{prefix}{text}"), entry: Some(e.id), hold: false, knock: None };
+                }
                 let dest = entry_town(world, career, &e);
                 let place = e.place();
                 let (minutes, journey) = match e.kind {
@@ -4286,6 +4371,7 @@ pub fn coming_up(world: &World, career: &Career) -> Option<(String, String)> {
                     Some(d) => format!("{} ({})", e.kind.title(), d.town),
                     None => e.kind.title().to_string(),
                 },
+                Kind::Appointment => e.title(),
                 _ => e.kind.title().to_string(),
             };
             Some((clock(t), title))
@@ -4961,6 +5047,7 @@ pub fn raise(world: &mut World, career: &mut Career, conv_id: u32, topic: Topic)
             report: None,
             routine_key: None,
             label: None,
+            meet: None,
         }
     } else {
         career.agenda.entries.iter().find(|e| e.id == room.entry).cloned().ok_or("No such meeting.")?
@@ -6385,7 +6472,7 @@ fn place_status(world: &World, career: &Career, p: Place, people: usize, away: O
             return (None, Some("Away club ground".into()));
         }
         if p == Place::Town && people == 0 {
-            return (None, Some("Nobody you know is out right now".into()));
+            return (None, Some("Open the city map to go somewhere".into()));
         }
         if p == Place::Hotel {
             if people == 0 && away_squad_place(world, career, a, minute) == Some(Place::Stadium) {
@@ -6471,13 +6558,9 @@ fn place_status(world: &World, career: &Career, p: Place, people: usize, away: O
             (active_ev, hint)
         }
         Place::Town => {
-            let active_ev = next_entry_at(&[Kind::ClubEvent]);
+            let active_ev = next_entry_at(&[Kind::ClubEvent, Kind::Appointment]);
             let hint = if people == 0 {
-                if minute < 12 * 60 {
-                    Some("Quiet until lunch & evening".into())
-                } else {
-                    Some("Quiet right now — busier in the evening".into())
-                }
+                Some("Open the city map to go somewhere".into())
             } else {
                 None
             };
@@ -7995,7 +8078,7 @@ mod tests {
         let day = free_day(&career, 3);
         // Schedule afternoon-only training (all morning slots Rest).
         let mut custom = vec![super::super::training::Session::Rest; super::super::training::HOURLY_SLOTS];
-        custom[5] = super::super::training::Session::Tactics; // 14:00
+        custom[5] = super::super::training::Session::Shape; // 14:00
         career.training.date_overrides.insert(day, custom);
         career.date = day;
         career.agenda.now = None;

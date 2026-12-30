@@ -24,6 +24,7 @@ export const ACTIVITY_META: Record<Kind | "match" | "recovery", ActivityMeta> = 
   trip: { icon: "🔭", color: "#2dd4bf", bg: "rgba(45, 212, 191, 0.15)", shortLabel: "Scout / Visit" },
   office: { icon: "💼", color: "#64748b", bg: "rgba(100, 116, 139, 0.16)", shortLabel: "Office" },
   club_event: { icon: "🎉", color: "#f43f5e", bg: "rgba(244, 63, 94, 0.15)", shortLabel: "Event" },
+  appointment: { icon: "🍽️", color: "#f59e0b", bg: "rgba(245, 158, 11, 0.15)", shortLabel: "In town" },
   day_off: { icon: "💤", color: "#94a3b8", bg: "rgba(148, 163, 184, 0.14)", shortLabel: "Day off" },
   recovery: { icon: "🩺", color: "#fb7185", bg: "rgba(251, 113, 133, 0.14)", shortLabel: "Recovery" },
 };
@@ -41,6 +42,7 @@ export const DURATION_MINUTES: Record<Kind, number> = {
   travel: 60,
   club_event: 90,
   media_spot: 60,
+  appointment: 90,
 };
 
 export const SESSION_LABELS: Record<Session, string> = {
