@@ -318,7 +318,7 @@ export function restArms(bones: T.Bone[], p: Identity, seat: Seat, mates: Partia
     if (seat.rest === "mate" && side === -seat.lead && mate) {
       if (seat.posture === "bend") drape(bones, mate, side);
       else embrace(bones, mate.bones, mate.build, side, "over");
-      bend(side, 0.2);
+      bend(side, seat.posture === "bend" ? 0.05 : 0.2);
       stand(p, x, z, yaw);
       continue;
     }
@@ -353,13 +353,13 @@ function drape(bones: T.Bone[], mate: Mate, side: number) {
     chest = mate.bones[16].getWorldQuaternion(q);
   // The wrist sits just behind the shoulder cap. Follow the slope of the
   // shirt as the other player breathes, but keep the elbow back and low.
-  const target = local.set(side * 0.015, 0.073, -0.1)
+  const target = local.set(side * 0.015, 0.077, -0.09)
     .multiplyScalar(mate.build.scale * thickness(mate.build))
     .applyQuaternion(chest)
     .add(point.setFromMatrixPosition(shoulder.matrixWorld));
   reach(bones, side, target, pole.set(-side * 0.15, -0.3, -1), 0.08);
-  const fingers = local.set(side * 0.4, 0.25, 1).applyQuaternion(chest),
-    palm = point.set(0, -1, 0.25).applyQuaternion(chest);
+  const fingers = local.set(side * 0.1, 0.36, 1).applyQuaternion(chest),
+    palm = point.set(side * 0.54, -1, 0.3).applyQuaternion(chest);
   turnHand(bones, side, 1, 0, fingers.toArray(), palm.toArray());
   easeWrist(bones, side);
 }

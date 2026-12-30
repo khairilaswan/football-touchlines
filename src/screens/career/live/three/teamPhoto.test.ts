@@ -178,7 +178,8 @@ test("everybody in the photo bends their joints the way people do, with both boo
 });
 
 test("both ends of a bent row keep the elbow low and rest the palm on the near shoulder", () => {
-  const shirt = used.filter((v) => body.attributes.part.getX(v) === PART.shirt);
+  const shirt = used.filter((v) => body.attributes.part.getX(v) === PART.shirt),
+    fullBody = Array.from(index);
   const at = (bone: T.Bone) => new T.Vector3().setFromMatrixPosition(bone.matrixWorld);
   for (const set of [0, 1, 2]) {
     const { models, profiles, skins, rows } = picture([3, 6], set);
@@ -196,6 +197,10 @@ test("both ends of a bent row keep the elbow low and rest the palm on the near s
         let gap = Infinity;
         for (const v of shirt) gap = Math.min(gap, palm.distanceTo(p.fromArray(skins[mate], v * 3)));
         assert.ok(gap < 0.045, `slot ${i}: palm ${gap} m off the shirt`);
+        // Include the sleeve as well as the trunk so a finger cannot disappear into the shoulder.
+        const hand = models[i].skeleton.bones.indexOf(wrist);
+        const inside = deepest(skins[i], [hand], skins[mate], fullBody);
+        assert.ok(inside < 0.015, `slot ${i}: fingers ${inside} m inside the shoulder`);
       }
     });
   }
