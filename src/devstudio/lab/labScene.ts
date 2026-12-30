@@ -18,6 +18,7 @@ export interface LabClubVenue {
   stadiumAsset?: string;
   stadiumId?: number;
   stadiumSourceIds?: Record<string, string>;
+  stadiumTown?: string;
   surface?: PitchSurface;
   place?: { nation: string; latitude: number; longitude: number };
 }
@@ -262,6 +263,7 @@ export function clubVenueFromVisuals(stadium?: string | null, visuals?: MatchVis
     stadiumAsset: visuals?.stadium_asset,
     stadiumId: visuals?.stadium_id,
     stadiumSourceIds: visuals?.stadium_source_ids,
+    stadiumTown: visuals?.stadium_town,
     surface: visuals?.surface,
     place: visuals?.place,
   };
@@ -278,6 +280,7 @@ export function resolveStadiumSpec(
   asset?: string;
   stadiumId?: number;
   stadiumSourceIds?: Record<string, string>;
+  stadiumTown?: string;
 } {
   if (scene.stadiumKind === "club" && clubVenue) {
     return {
@@ -291,6 +294,7 @@ export function resolveStadiumSpec(
       asset: clubVenue.stadiumAsset,
       stadiumId: clubVenue.stadiumId,
       stadiumSourceIds: clubVenue.stadiumSourceIds,
+      stadiumTown: clubVenue.stadiumTown,
     };
   }
   if (scene.stadiumKind === "preset" || scene.stadiumKind === "club") {
@@ -570,6 +574,7 @@ export function buildLabLiveMatch(input: BuildLabLiveMatchInput): LiveStart {
       stadium_id: venue.stadiumId,
       stadium_asset: venue.asset,
       stadium_source_ids: venue.stadiumSourceIds,
+      stadium_town: venue.stadiumTown,
       brands: baseVisuals?.brands,
       bench_staff: baseVisuals?.bench_staff,
       derby: scene.derby || Boolean(baseVisuals?.derby),

@@ -9,7 +9,7 @@ export function useGround(stadium: Stadium | null | undefined, quality: Quality)
   // The view brings a new object after each change of the club, mostly about the same ground.
   const key =
     stadium &&
-    JSON.stringify([stadium.id, stadium.name, stadium.asset, stadium.source_ids, stadium.pitch_length_m, stadium.pitch_width_m, quality]);
+    JSON.stringify([stadium.id, stadium.name, stadium.town, stadium.asset, stadium.source_ids, stadium.pitch_length_m, stadium.pitch_width_m, quality]);
   useEffect(() => {
     if (!stadium) {
       setGround(null);

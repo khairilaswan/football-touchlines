@@ -53,6 +53,7 @@ def write(build, textures: dict, *, slug: str, half: tuple[float, float], meta: 
         "version": "1.0.0",
         "name": meta["name"],
         "aliases": meta.get("aliases", []),
+        **({"towns": meta["towns"]} if meta.get("towns") else {}),
         "source_ids": {"main_db": f"stadium:{slug}"},
         "author": "Football Touchlines",
         "license": meta.get("license", "CC-BY-4.0"),

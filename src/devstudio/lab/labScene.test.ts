@@ -269,6 +269,7 @@ test("home club venue and real MatchVisuals merge cleanly into buildLabLiveMatch
     bowl: clubBowl,
     stadium_id: 77,
     stadium_asset: "stamford-bridge",
+    stadium_town: "London",
     supporter_nations: ["ENG", "ENG"] as [string, string],
     looks: {
       1: { skin_tone: 3, hair_style: "short", hair_colour: "#221100", build: "athletic", height_cm: 188 },
@@ -318,6 +319,7 @@ test("home club venue and real MatchVisuals merge cleanly into buildLabLiveMatch
   assert.equal(live.stadium, "Stamford Bridge");
   assert.equal(live.attendance, 40341);
   assert.equal(live.visuals?.stadium_asset, "stamford-bridge");
+  assert.equal(live.visuals?.stadium_town, "London");
   assert.equal(live.visuals?.looks[1]?.hair_style, "short");
   assert.equal(live.visuals?.brands?.[0].code, "CHE");
   assert.equal(live.home.starters[0].height_cm, 188);

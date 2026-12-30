@@ -56,6 +56,16 @@ def seat_card() -> Image.Image:
     return big.convert("RGB")
 
 
+def seat_mix(share: float, seed: int, other=(0.16, 0.16, 0.18), seats=32) -> Image.Image:
+    """A longer run of seats where `share` of them have another colour. The material needs `"seats": 32`."""
+    card = np.asarray(seat_card().resize((256, 48), Image.LANCZOS), float)
+    card = np.tile(card, (1, seats // 8, 1))
+    swap = np.zeros(seats, bool)
+    swap[np.random.default_rng(seed).permutation(seats)[: round(share * seats)]] = True
+    tint = np.where(swap[:, None], np.asarray(other), 1.0).repeat(256 // 8, 0)
+    return Image.fromarray(np.clip(card * tint[None], 0, 255).astype("u1"))
+
+
 def aisle_steps() -> Image.Image:
     """Two steps with a painted nosing each, seen from above and in front."""
     n = noise((128, 128), 8, 5)

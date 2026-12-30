@@ -105,6 +105,7 @@ export interface Club {
 
 export interface Stadium {
   id?: number;
+  town?: string;
   stand_works?: import("./facilities/estate/stadium").StandWorks | null;
   name: string;
   capacity: number;
@@ -1448,6 +1449,8 @@ export interface MatchVisuals {
   stadium_id?: Id;
   stadium_asset?: string;
   stadium_source_ids?: Record<string, string>;
+  /** Absent from older replays. */
+  stadium_town?: string;
   bench_staff?: [DugoutStaff[], DugoutStaff[]];
   /** Kit makers and sponsors, home then away. Absent from older replays. */
   brands?: [MatchBrand, MatchBrand];
@@ -1468,6 +1471,8 @@ export interface StadiumLookup {
   stadium_name: string;
   stadium_asset?: string | null;
   stadium_source_ids?: Record<string, string>;
+  /** Tells grounds with the same name apart. */
+  stadium_town?: string | null;
   world_seed?: number | null;
 }
 

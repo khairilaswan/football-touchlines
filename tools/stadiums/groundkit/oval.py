@@ -7,7 +7,7 @@ import math
 import numpy as np
 
 from .mesh import Mesh
-from .stands import Ring
+from .stands import Block, Ring
 
 
 class Oval(Ring):
@@ -49,6 +49,19 @@ class Oval(Ring):
         return [(k + 0.5) * self.length / count for k in range(count)]
 
 
+def ringed(front: Ring, edges, half, sections, away=lambda s: 0) -> list[Block]:
+    """Seats between aisles all the way round, and one empty piece that closes the ring."""
+    turn = front.length
+    out = []
+    for i, a in enumerate(edges):
+        b = edges[i + 1] if i + 1 < len(edges) else edges[0] + turn
+        lo = lambda d, a=a: a + half / front.stretch(a, d)
+        hi = lambda d, b=b: b - half / front.stretch(b - 1e-3, d)
+        out.append(Block(lo, hi, int(i * sections / len(edges)), away((a + b) / 2)))
+    end = lambda d: edges[0] + turn + half / front.stretch(edges[0], d)
+    return [*out, Block(end, end, 0)]
+
+
 def apron(m: Mesh, material: str, rings, y, shade=1.0):
     """Flat ground between closed plan lines with as many points each, from the inside out."""
     p = np.asarray(rings, float)
@@ -64,6 +77,11 @@ def outline(front: Ring, d, step=1):
     return knots[0] + knots[1] * np.asarray(d, float)[:, None]
 
 
+def verge(m: Mesh, front: Ring, y=-0.06):
+    """Green carpet between the wall in front of the first row and the game's own turf, which reaches 8 m past the lines."""
+    apron(m, "Verge", [outline(front, -3.5), outline(front, 0.1)], y)
+
+
 def flats(m: Mesh, front: str, roof: str, x, z, w, d, y, high, turn=0.0, shade=1.0):
     """A block of flats with a low parapet, turned about its middle."""
     c, s = math.cos(turn), math.sin(turn)
@@ -72,10 +90,11 @@ def flats(m: Mesh, front: str, roof: str, x, z, w, d, y, high, turn=0.0, shade=1
     m.slab(roof, plan, y + high - 0.5, shade)
 
 
-def shell(m: Mesh, material: str, rings, i0=0, i1=None, shade=1.0):
+def shell(m: Mesh, material: str, rings, i0=0, i1=None, shade=1.0, along=None):
     """A smooth sheet through closed rings of points, or the stretch of it from place `i0` to `i1`.
 
     Shading and pattern come from the whole rings, so stretches in different nodes meet without a seam.
+    `along` gives how often the picture has repeated at each place, where it has to follow ribs.
     """
     p = np.asarray(rings, float)[:, :-1]
     count = p.shape[1]
@@ -86,6 +105,8 @@ def shell(m: Mesh, material: str, rings, i0=0, i1=None, shade=1.0):
     step = np.linalg.norm(np.roll(p[0], -1, 0) - p[0], axis=1)
     whole = max(1, round(step.sum() / tu))
     u = (np.concatenate([[0], np.cumsum(step)])[i % count] / step.sum() + i // count) * whole
+    if along is not None:
+        u = np.asarray(along, float)[i % count] + i // count * along[-1]
     v = -np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p[:, 0], axis=0), axis=1))]) / tv
     rows, cols = len(p), len(i)
     k = np.arange(rows * cols).reshape(rows, cols)

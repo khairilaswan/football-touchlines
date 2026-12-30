@@ -38,6 +38,12 @@ def back(rows: list[Row]) -> tuple[float, float]:
     return r.d + r.go, r.y
 
 
+def underlay(m: Mesh, front, a: float, b: float, rows: list[Row]):
+    """A dark slope just below the rows. The light model has no treads, and from above the sky would show between them."""
+    d, y = back(rows)
+    band(m, front, a, b, rows[0].d, rows[0].y - rows[0].rise - 0.3, d, y - 0.3, "Concrete_Dark", shade=0.6)
+
+
 class Straight:
     """A front line from `start`, running along a level direction. Depth is to its outside."""
 
@@ -197,8 +203,12 @@ def tier(
     pitch=SEAT,
     row0=0,
     skip_every=0,
+    slide: Callable[[int, int], int] | None = None,
 ):
-    """Lays the rows of one tier. `rise(s)` lifts whole rows by the place along the front."""
+    """Lays the rows of one tier. `rise(s)` lifts whole rows by the place along the front.
+
+    A picture of seats in several colours looks scattered when `slide(block, row)` moves it along by some seats.
+    """
     lift = rise or (lambda s: 0.0)
     for i, r in enumerate(rows):
         k = i / max(1, len(rows) - 1)
@@ -230,7 +240,7 @@ def tier(
                 mid = (p1 + p2) / 2
                 walk = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(mid, axis=0), axis=1))])
                 n = max(1, int(walk[-1] / pitch + 0.15))
-                u = walk / walk[-1] * n / 8
+                u = (walk / walk[-1] * n + (slide(j, i) if slide else 0)) / m.materials[name].get("seats", 8)
                 foot = r.y + up + (0.0 if not low else 0.1)
                 q, t, c = [], [], []
                 for g in range(len(s) - 1):

@@ -53,6 +53,8 @@ export interface StadiumMeta {
   version: string;
   name: string;
   aliases?: string[];
+  /** Where the ground stands. Listed, it only answers to its names for a ground in one of these towns. */
+  towns?: string[];
   source_ids?: Record<string, string>;
   author?: string;
   license?: string;
@@ -403,12 +405,20 @@ async function resolveStadiumBundle(query: StadiumLookup): Promise<ResolvedStadi
 }
 
 /** What to look for when the ground itself is at hand, and not a match in it. */
-export const lookUp = ({ id, name, asset, source_ids }: Pick<Stadium, "id" | "name" | "asset" | "source_ids">): StadiumLookup => ({
+export const lookUp = ({ id, name, asset, source_ids, town }: Pick<Stadium, "id" | "name" | "asset" | "source_ids" | "town">): StadiumLookup => ({
   stadium_id: id ?? null,
   stadium_name: name,
   stadium_asset: asset ?? null,
   stadium_source_ids: source_ids ?? {},
+  stadium_town: town ?? null,
 });
+
+/** False if the name led to a ground of the same name in another town. The app's own finder goes by the same rule. */
+export function rightTown({ towns }: Pick<StadiumMeta, "towns">, query: StadiumLookup): boolean {
+  if (query.stadium_asset || !towns?.length || !query.stadium_town) return true;
+  const town = slugifyStadiumName(query.stadium_town);
+  return towns.some((t) => slugifyStadiumName(t) === town);
+}
 
 /** Finds the authored bundle of a ground and reads its `meta.json`. Undefined if there is none that fits a pitch of `L` by `W` metres. */
 export async function findStadium(query: StadiumLookup, L: number, W: number, signal: AbortSignal) {
@@ -420,7 +430,7 @@ export async function findStadium(query: StadiumLookup, L: number, W: number, si
   const metaResp = await fetchWithTimeout(`${resolved.base_url}/meta.json${qs}`, signal, LOAD_TIMEOUT_MS);
   if (!metaResp.ok) return undefined;
   const meta = validateStadiumMeta(await metaResp.json());
-  if (!meta) return undefined;
+  if (!meta || !rightTown(meta, query)) return undefined;
 
   // Never distort structural architecture if a fixture uses radically incompatible dimensions.
   if (Math.abs(L - meta.pitch.length) > 8 || Math.abs(W - meta.pitch.width) > 8) {
@@ -474,6 +484,7 @@ export async function loadStadiumModel(
       stadium_name: match.stadium ?? "",
       stadium_asset: visuals?.stadium_asset ?? null,
       stadium_source_ids: visuals?.stadium_source_ids ?? {},
+      stadium_town: visuals?.stadium_town ?? null,
     },
     L,
     W,
