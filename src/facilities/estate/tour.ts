@@ -16,11 +16,16 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
   let yaw = 0,
     tilt = 0,
     last = 0,
-    drag: number | null = null;
+    drag: number | null = null,
+    pitchSide: Plot | undefined,
+    // Whether the eye keeps to the training until somebody turns his head,
+    // and how close he wants to look: 1 as it fits, less for closer.
+    watching = false,
+    lens = 1;
   let mode: CameraMode = "Orbit";
   let centre = new T.Vector3(),
     radius = 60;
-  const manual = () => mode === "Drone" || mode === "Walk" || mode === "Manager" || mode === "Inside";
+  const manual = () => mode === "Drone" || mode === "Walk" || mode === "Manager" || mode === "Inside" || mode === "Training";
   canvas.tabIndex = 0;
   canvas.addEventListener(
     "keydown",
@@ -34,6 +39,7 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
       )
         return;
       e.preventDefault();
+      if (e.code.startsWith("Arrow")) watching = false;
       keys.add(e.code);
       request();
     },
@@ -63,12 +69,33 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
     "pointermove",
     (e) => {
       if (!manual() || drag !== e.pointerId) return;
+      watching = false;
       yaw -= e.movementX * 0.004;
       tilt = T.MathUtils.clamp(tilt - e.movementY * 0.004, -1.48, 1.36);
       request();
     },
     opts,
   );
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      if (mode !== "Training") return;
+      e.preventDefault();
+      zoom(Math.exp(e.deltaY * 0.001));
+    },
+    { signal, passive: false },
+  );
+  /** Look closer from the touchline, below 1, or less close. */
+  function zoom(by: number) {
+    const before = lens;
+    lens = T.MathUtils.clamp(lens * by, 0.3, 3);
+    fit(camera.fov * (lens / before));
+    request();
+  }
+  function fit(fov: number) {
+    camera.fov = T.MathUtils.clamp(fov, 6, 68);
+    camera.updateProjectionMatrix();
+  }
   function enter(next: CameraMode, plan: Plan, plot?: Plot) {
     mode = next;
     keys.clear();
@@ -94,6 +121,13 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
       camera.position.set(at.x + Math.sin(a) * d, at.y + 2.02, at.z + Math.cos(a) * d);
       yaw = a;
       tilt = -0.04;
+    } else if (mode === "Training" && plot) {
+      pitchSide = plot;
+      camera.position.set(x + Math.sin(turn) * 34, 1.96, z + Math.cos(turn) * 34);
+      yaw = turn;
+      tilt = -0.07;
+      watching = true;
+      lens = 1;
     } else if (mode === "Walk") {
       // On the lawn, clear of the trees that line the road.
       camera.position.set(0, 1.72, plan.site === "home" ? 72 : 96);
@@ -132,7 +166,7 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
       camera.position.set(x + Math.sin(a) * distance, mode === "Works" ? 9 : radius * 0.52, z + Math.cos(a) * distance);
       camera.lookAt(centre);
     }
-    camera.fov = manual() ? 68 : mode === "Orbit" ? 40 : 54;
+    camera.fov = mode === "Training" || mode === "Orbit" ? 40 : manual() ? 68 : 54;
     camera.updateProjectionMatrix();
     if (manual()) canvas.focus({ preventScroll: true });
     request();
@@ -169,21 +203,54 @@ export function tourControls(canvas: HTMLCanvasElement, camera: T.PerspectiveCam
       const { X, Z } = ways(plan.spread);
       p.x = T.MathUtils.clamp(p.x, X(-400), X(400));
       p.z = T.MathUtils.clamp(p.z, Z(-250), 250);
+    } else if (mode === "Training" && pitchSide) {
+      // Inside the fence.
+      const { x, z, turn } = pitchSide;
+      const a = (turn * Math.PI) / 2,
+        up = aim.set(0, 1, 0);
+      p.add(axis).sub(axis.set(x, 0, z)).applyAxisAngle(up, -a);
+      p.x = T.MathUtils.clamp(p.x, -57, 57);
+      p.z = T.MathUtils.clamp(p.z, -38.6, 38.6);
+      p.applyAxisAngle(up, a).add(axis);
     } else {
       if (walkingSpace(plan, p.x + axis.x, p.z)) p.x += axis.x;
       if (walkingSpace(plan, p.x, p.z + axis.z)) p.z += axis.z;
     }
     return keys.size > 0;
   }
-  return { enter, tick, active: () => mode !== "Orbit" };
+  /** Watch the training again, after somebody looked elsewhere. */
+  function watch() {
+    watching = true;
+    request();
+  }
+  /** Turn towards the place to watch, with so many metres around it in the picture. False once the eye rests on it. */
+  function follow(at: T.Vector3, size: number, dt: number) {
+    if (mode !== "Training" || !watching) return false;
+    aim.subVectors(at, camera.position);
+    const over = T.MathUtils.euclideanModulo(Math.atan2(-aim.x, -aim.z) - yaw + Math.PI, 2 * Math.PI) - Math.PI,
+      up = Math.atan2(aim.y, Math.hypot(aim.x, aim.z)) - tilt,
+      wide = Math.min(48, 2 * T.MathUtils.RAD2DEG * Math.atan(size / 2 / aim.length())) * lens - camera.fov,
+      share = motionReduced() ? 1 : 1 - Math.exp(-2.6 * T.MathUtils.clamp(dt, 0, 0.1));
+    yaw += over * share;
+    tilt += up * share;
+    fit(camera.fov + wide * share);
+    return Math.abs(over) + Math.abs(up) > 0.002;
+  }
+  return { enter, tick, watch, follow, zoom, active: () => mode !== "Orbit" };
 }
+
+/** The still figures on the training ground, which make way for the real squad. */
+export const figures = "Training figures";
 
 // Small groups at the turnstiles and warm-up drills. They have no
 // connection to a match simulation.
 export function activity(scene: T.Object3D, plan: Plan, detail: number, palette: Palette) {
   const { visitors, players } = peopleOf(plan, detail, forecourt);
   crowd(scene, palette, visitors);
-  crowd(scene, palette, players);
+  const squad = new T.Group();
+  squad.name = figures;
+  crowd(squad, palette, players);
+  scene.add(squad);
   if (plan.matchday && plan.lots.some((p) => p.row.kind === "stadium")) {
     // The team comes by coach.
     const s = new Structure(palette);

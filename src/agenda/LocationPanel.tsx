@@ -64,6 +64,7 @@ import "./location-panel.css";
 
 const CityPage = lazy(() => import("../city/CityPage"));
 const HomePage = lazy(() => import("../home/HomePage"));
+const TrainingGround = lazy(() => import("../facilities/estate/TrainingGround"));
 
 const SUMMON_PLACES: Place[] = ["office", "training_ground", "academy", "boardroom"];
 
@@ -156,6 +157,7 @@ export default function LocationPanel({
   const [inviting, setInviting] = useState(false);
   const [mapping, setMapping] = useState<"map" | "invite" | null>(null);
   const [atHome, setAtHome] = useState(false);
+  const [atTraining, setAtTraining] = useState(false);
   const [hereGroup, setHereGroup] = useState<string>("all");
   const [hereQuery, setHereQuery] = useState("");
   const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
@@ -765,6 +767,15 @@ export default function LocationPanel({
               </div>
             )}
 
+            {n.place === "training_ground" && !n.away && !isPreview && (
+              <div className="loc-action-block">
+                <button type="button" className="secondary" onClick={() => setAtTraining(true)}>
+                  Watch in 3D
+                </button>
+                <p className="small muted loc-next-copy">See the squad train from the touchline. Takes no time.</p>
+              </div>
+            )}
+
             {canScoutHere && view.scout_match_here && (
               <div className="loc-action-block">
                 <div className="scout-banner">
@@ -1179,6 +1190,11 @@ export default function LocationPanel({
       {atHome && (
         <Suspense fallback={null}>
           <HomePage onClose={() => setAtHome(false)} />
+        </Suspense>
+      )}
+      {atTraining && (
+        <Suspense fallback={null}>
+          <TrainingGround refresh={refresh} onClose={() => setAtTraining(false)} />
         </Suspense>
       )}
 

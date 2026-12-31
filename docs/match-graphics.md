@@ -318,6 +318,13 @@ The viewer draws only when something changes. After a change it draws some more
 frames to smooth the picture, then it stops. Wind in leaves and grass runs only
 while you walk or look around, and the reduced motion setting turns it off.
 
+"Watch training" puts the real squad on the training pitch, and then the viewer
+draws all the time until you press Pause. Rust says who does what in each hour of
+the plan (`career/training_ground.rs`). `estate/drills.ts` turns that into a
+recording like that of a match, `estate/squad.ts` plays it with the bodies of the
+match view, and `estate/stretches.ts` bends them for the stretches. The practice
+match is a real recording of the match engine. It has no effect on the career.
+
 | Part of the picture | Low | Medium | High | Ultra |
 | --- | ---: | ---: | ---: | ---: |
 | Surface maps, 16 in one array | Plain colours | 512² | 1,024² | 1,024² |

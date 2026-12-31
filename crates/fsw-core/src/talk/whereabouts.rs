@@ -229,6 +229,17 @@ pub fn relevant_agents(world: &World, career: &Career) -> Vec<Id> {
 /// Where `who` is at `minute` today. None means the usual rules apply (the
 /// agenda decides: match days, people from other clubs, external visitors).
 pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Option<Whereabouts> {
+    whereabouts_on(world, career, who, minute, None)
+}
+
+/// As [`whereabouts`]. Who asks about the whole squad gives today's `plan`, which takes long to work out.
+pub(crate) fn whereabouts_on(
+    world: &World,
+    career: &Career,
+    who: Who,
+    minute: u16,
+    plan: Option<&crate::career::training::DayPlan>,
+) -> Option<Whereabouts> {
     let d = career.date;
     if !career.seat.at_club() {
         return None;
@@ -297,8 +308,15 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
             }
             let injured = career.players.get(&id).is_some_and(|s| s.injury_days > 0);
             let b = career.training.daily_blocks;
-            let dp = crate::career::training::day_plan(world, career, d);
-            let rest_day = is_squad_rest_day(&dp);
+            let own;
+            let dp = match plan {
+                Some(plan) => plan,
+                None => {
+                    own = crate::career::training::day_plan(world, career, d);
+                    &own
+                }
+            };
+            let rest_day = is_squad_rest_day(dp);
             let plan = life::plan_for_on(career, who, d);
 
             // If the player has an active personal plan covering this minute (e.g. rest day, midday errand, or excused clash), show it with transit/lateness.
@@ -359,7 +377,7 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     }
                 }
                 if minute < b.morning_end {
-                    let doing = match planned_hourly_session(&dp, minute) {
+                    let doing = match planned_hourly_session(dp, minute) {
                         Some(crate::career::training::Session::Rest) => "Rest period at the training ground".to_string(),
                         Some(crate::career::training::Session::FreeEasy) => "Free & easy (lunch & recovery)".to_string(),
                         Some(crate::career::training::Session::StaffBriefing) => "Free between sessions".to_string(),
@@ -369,13 +387,13 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     return w(Some(Place::TrainingGround), &doing, Some(b.morning_end));
                 }
                 if minute < b.afternoon_start {
-                    let doing = match planned_hourly_session(&dp, minute) {
+                    let doing = match planned_hourly_session(dp, minute) {
                         Some(s) if s.is_active_player() => format!("{} session", s.name()),
                         _ => "Free & easy (lunch & recovery)".to_string(),
                     };
                     return w(Some(Place::TrainingGround), &doing, Some(b.afternoon_start));
                 }
-                let doing = match planned_hourly_session(&dp, minute) {
+                let doing = match planned_hourly_session(dp, minute) {
                     Some(crate::career::training::Session::Rest) => "Rest period at the training ground".to_string(),
                     Some(crate::career::training::Session::FreeEasy) => "Free & easy (recovery)".to_string(),
                     Some(crate::career::training::Session::StaffBriefing) => "Free between sessions".to_string(),
@@ -388,9 +406,9 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                 && !rest_day
                 && !day_after_match(career, d)
                 && (b.extra_start..b.extra_end).contains(&minute)
-                && planned_hourly_session(&dp, minute).is_some_and(|s| s.is_active_player())
+                && planned_hourly_session(dp, minute).is_some_and(|s| s.is_active_player())
             {
-                let doing = planned_hourly_session(&dp, minute)
+                let doing = planned_hourly_session(dp, minute)
                     .map(|s| format!("Extra {} session", s.name().to_lowercase()))
                     .unwrap_or_else(|| "Extra training session".to_string());
                 return w(Some(Place::TrainingGround), &doing, Some(b.extra_end));

@@ -602,6 +602,20 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
       uniforms.mirrorAt.value.setX(position.x).setY(position.y).setZ(position.z);
       fresh = true;
     },
+    /** Light something that comes and goes, and is not part of the site. */
+    receive(root: T.Object3D) {
+      root.traverse((o) => {
+        if (o instanceof T.Mesh) ([o.material].flat() as T.Material[]).forEach(receive);
+      });
+    },
+    /** Which way the sun is. */
+    sunWay,
+    /** Draw the shadows around the eye again, because somebody has moved. */
+    moved() {
+      moving.forEach((_, i) => {
+        if (patches[i]) sun[i].shadow.needsUpdate = renderer.shadowMap.needsUpdate = true;
+      });
+    },
     /** Take that picture when no other change follows for a moment, then draw. */
     soon(draw: () => void) {
       if (!filter) return;

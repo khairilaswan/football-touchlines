@@ -2048,6 +2048,15 @@ fn day_plan_inner(world: &World, career: &Career, date: Date, index: Option<&Day
     }
 }
 
+/// Whether a player does recovery work alone today: on a rest load, too tired, or after yesterday's match.
+pub(crate) fn only_recovers(career: &Career, id: Id, plan: &DayPlan, played_yesterday: bool) -> bool {
+    let t = &career.training;
+    let condition = career.players.get(&id).map_or(1.0, |s| s.condition);
+    t.players.get(&id).is_some_and(|pt| pt.load == PlayerLoad::Rest)
+        || (t.rules.rest_below > 0 && condition * 100.0 < f32::from(t.rules.rest_below))
+        || (plan.after_match && played_yesterday)
+}
+
 /// What one player does today: his sessions and load.
 fn player_day(career: &Career, p: &Player, plan: &DayPlan, played_yesterday: bool) -> (Vec<Session>, f32, bool) {
     let t = &career.training;
@@ -2057,10 +2066,7 @@ fn player_day(career: &Career, p: &Player, plan: &DayPlan, played_yesterday: boo
     if injured || crate::talk::comms::on_leave(career, p.id) {
         return (Vec::new(), 0.0, false);
     }
-    let condition = state.map(|s| s.condition).unwrap_or(1.0);
-    let resting =
-        pt.load == PlayerLoad::Rest || (t.rules.rest_below > 0 && condition * 100.0 < f32::from(t.rules.rest_below)) || (plan.after_match && played_yesterday);
-    if resting {
+    if only_recovers(career, p.id, plan, played_yesterday) {
         return (vec![Session::Recovery], Session::Recovery.load(), false);
     }
     let use_hourly = !plan.hourly.is_empty();

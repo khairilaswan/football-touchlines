@@ -95,6 +95,8 @@ export interface Act {
   knee?: number;
   /** Look towards an official without turning the running stride. */
   look?: number;
+  /** How firmly he looks there. Without it, as much as he is upset. */
+  watch?: number;
   /** Right, then left. */
   arms: [ArmPose, ArmPose];
 }

@@ -1353,6 +1353,8 @@ pub fn run() {
             facilities::club_info,
             facilities::facilities_request_statue,
             facilities::facilities_request_satellite,
+            facilities::training_ground,
+            facilities::training_practice,
             pages::page_list,
             pages::page_view,
             pages::match_forecast,
