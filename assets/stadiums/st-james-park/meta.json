@@ -1,0 +1,298 @@
+{
+  "schema": "fsw.stadium.v1",
+  "slug": "st-james-park",
+  "version": "1.0.0",
+  "name": "St James' Park",
+  "aliases": [
+    "St. James' Park",
+    "St James\u2019 Park",
+    "Saint James' Park"
+  ],
+  "towns": [
+    "Newcastle upon Tyne",
+    "Newcastle"
+  ],
+  "source_ids": {
+    "main_db": "stadium:st-james-park"
+  },
+  "author": "Football Touchlines",
+  "license": "CC-BY-4.0",
+  "assets": {
+    "model": "model.glb",
+    "lod_low": "lod_low.glb",
+    "seats": "seats.bin",
+    "preview": "preview.webp"
+  },
+  "pitch": {
+    "length": 105.0,
+    "width": 68.0,
+    "clearance_x": 21.0,
+    "clearance_z": 13.5
+  },
+  "bounds": {
+    "radius": 1046.9,
+    "roof_max_y": 53.1
+  },
+  "touchline": {
+    "side": "+z",
+    "dugout_x": [
+      -9.5,
+      9.5
+    ],
+    "dugout_z": 38.4,
+    "hide_procedural_dugouts": false
+  },
+  "cutaways": {
+    "groups": {
+      "near_roof": [
+        "Cutaway_Near_Roof",
+        "Hook_Scoreboard_SE"
+      ],
+      "far_roof": [
+        "Cutaway_Far_Roof"
+      ],
+      "left_roof": [
+        "Cutaway_Left_Roof",
+        "Hook_Scoreboard_NW"
+      ],
+      "right_roof": [
+        "Cutaway_Right_Roof"
+      ],
+      "exterior_site": [
+        "Site_Exterior_Context",
+        "Exterior_Outworks"
+      ]
+    },
+    "rules": {
+      "broadcast": [
+        "near_roof"
+      ],
+      "coOp": [
+        "near_roof"
+      ],
+      "reverseBroadcast": [
+        "far_roof"
+      ],
+      "aerial": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "blimp": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "end": [
+        "left_roof"
+      ],
+      "behindKeeper": [],
+      "touchline": [],
+      "goalLine": [],
+      "follow": [],
+      "managerPov": [],
+      "dugoutSeat": [],
+      "playerPov": [],
+      "ballCam": [],
+      "refCam": [],
+      "fanPov": [],
+      "spidercam": [],
+      "helicopter": [],
+      "cornerJib": [],
+      "goalNet": [],
+      "freeDrone": [],
+      "stadium_pan": [],
+      "procession": [],
+      "photo": [],
+      "huddle": [],
+      "dugout": [],
+      "crowd": [],
+      "portrait": []
+    }
+  },
+  "cameras": {
+    "stadium_pan": {
+      "orbit_radius": 39.0,
+      "height_y": 16.0,
+      "target_y": 18.0,
+      "start_angle_deg": 312.0,
+      "sweep_deg": 30.0
+    },
+    "crowd_home": {
+      "pos": [
+        54.0,
+        4.0,
+        6.0
+      ],
+      "aim": [
+        84.0,
+        9.0,
+        0.0
+      ]
+    },
+    "crowd_away": {
+      "pos": [
+        -84.0,
+        24.0,
+        -12.0
+      ],
+      "aim": [
+        -118.0,
+        32.0,
+        -28.0
+      ]
+    }
+  },
+  "surfaces": {
+    "scoreboards": [
+      {
+        "node": "Hook_Scoreboard_NW",
+        "aspect": 2.0
+      },
+      {
+        "node": "Hook_Scoreboard_SE",
+        "aspect": 2.0
+      }
+    ],
+    "led_boards": [
+      {
+        "node": "Hook_LED_Far",
+        "repeat_x": 3.0
+      },
+      {
+        "node": "Hook_LED_Right",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Left",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Near",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Near_Left",
+        "repeat_x": 1.0
+      }
+    ],
+    "emissive_night": [
+      {
+        "material": "LED_Perimeter",
+        "day": 0.75,
+        "night": 1.0
+      },
+      {
+        "material": "Scoreboard_Screen",
+        "day": 0.85,
+        "night": 1.0
+      },
+      {
+        "material": "Floodlight_Emissive",
+        "day": 0.12,
+        "night": 1.35
+      },
+      {
+        "material": "Glass_Exec_Box",
+        "day": 0.2,
+        "night": 1.0
+      },
+      {
+        "material": "Roof_Under",
+        "day": 0.75,
+        "night": 0.2
+      },
+      {
+        "material": "Ring_Windows",
+        "day": 0.0,
+        "night": 0.7
+      },
+      {
+        "material": "Strip_Windows",
+        "day": 0.0,
+        "night": 0.6
+      },
+      {
+        "material": "Glass_Blue",
+        "day": 0.0,
+        "night": 0.5
+      },
+      {
+        "material": "Shop_Front",
+        "day": 0.05,
+        "night": 0.9
+      }
+    ],
+    "shadow_casters": [
+      "Bowl_Structure",
+      "Cutaway_Near_Roof",
+      "Cutaway_Far_Roof",
+      "Cutaway_Left_Roof",
+      "Cutaway_Right_Roof"
+    ],
+    "no_shadow_cast": [
+      "Roof_Under",
+      "Roof_Clear",
+      "Gable_Glass",
+      "Tube_Fine",
+      "Floodlight_Emissive",
+      "Lamp_Case",
+      "Rail",
+      "Glass_Exec_Box",
+      "Ring_Windows",
+      "Strip_Windows",
+      "Glass_Blue",
+      "Site_Exterior_Context"
+    ],
+    "team_recolour": [],
+    "nameless": true
+  },
+  "lighting": {
+    "floodlights": [
+      [
+        -44.0,
+        40.0,
+        40.0
+      ],
+      [
+        44.0,
+        40.0,
+        40.0
+      ],
+      [
+        -58.0,
+        40.0,
+        -20.0
+      ],
+      [
+        58.0,
+        25.0,
+        -24.0
+      ]
+    ],
+    "roof_cast_shadow": true
+  },
+  "seats": {
+    "capacity": 52305,
+    "count": 38809,
+    "sections": 107,
+    "away_sections": [
+      103,
+      104,
+      105,
+      106
+    ]
+  },
+  "estate": {
+    "street": -8.6,
+    "well": [
+      76.0,
+      55.0
+    ],
+    "hide": [
+      "Site_Exterior_Context"
+    ]
+  }
+}

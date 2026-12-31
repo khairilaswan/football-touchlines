@@ -2,7 +2,8 @@
 
 Builds stadium bundles with plain Python. No Blender: `numpy` and `Pillow` are all it needs.
 Anfield, the Etihad Stadium, the Nou Camp, the Santiago Bernabéu, the Allianz Stadium, San Siro,
-the Allianz Arena, Signal Iduna Park, the Parc des Princes and the Metropolitano are made with it.
+the Allianz Arena, Signal Iduna Park, the Parc des Princes, the Metropolitano, the Tottenham Hotspur
+Stadium and St James' Park are made with it.
 Stamford Bridge, Old Trafford and the Emirates are Blender scenes, exported by `../export_game_bundle.py`. Both roads end in the same `fsw.stadium.v1` folder, and the game can't
 tell them apart.
 
@@ -32,7 +33,7 @@ Rules that keep a ground working in matches:
   `Site_Exterior_Context` out, so masts, ramps and other parts of the building that stand outside
   the walls go in `Exterior_Outworks` (`bundle.OUTWORKS`). Matches show both.
 - `estate` in `META` says how the ground meets the street there, if it isn't level with the pitch:
-  `street` is the height of the street above the pitch, `well` half the length and width of the
+  `street` is the height of the street above the pitch (below zero if the pitch lies higher), `well` half the length and width of the
   opening that the stands cover, and `hide` the nodes and materials to leave out. The game measures
   the walls itself and gives the club a bigger plot when they need one.
 - Letters and names are never drawn into a file. Leave a patch with `lettering()` or a plate, and
