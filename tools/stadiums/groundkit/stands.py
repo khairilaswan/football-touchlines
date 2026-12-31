@@ -111,6 +111,7 @@ class Block:
     section: int = 0
     away: int = 0  # 0x10 first choice for visiting fans, 0x20 for bigger allocations
     seat: str | None = None
+    steps: Callable[[float], bool] | None = None  # says at which depths the aisle on its far side is there
 
     def side(self, which: str, d: float) -> float:
         v = getattr(self, which)
@@ -262,6 +263,8 @@ def tier(
             if j + 1 < len(blocks):
                 a1 = blocks[j + 1].side("a", r.d + r.go / 2)
                 taken = any(w.first <= i <= w.last and b < w.s < a1 for w in ways)
+                if block.steps and not block.steps(r.d + r.go / 2):
+                    continue
                 if 0.15 < a1 - b < 6 and (not low or i % 2 == 0) and not taken:
                     deep = r.go * (2 if low else 1)
                     high = r.rise * (2 if low else 1)
@@ -296,6 +299,58 @@ def way_in(m: Mesh, front, rows: list[Row], w: Way, *, frame: str, dark="Void", 
     if top - (y0 + door) > 0.05:
         m.quad(frame, p(a, d1 - 0.03, y0 + door), p(b, d1 - 0.03, y0 + door), p(b, d1 - 0.03, top), p(a, d1 - 0.03, top), shade=shade)
     m.quad(frame, p(a, d1 - 0.03, top), p(b, d1 - 0.03, top), p(b, d1 + 0.2, top), p(a, d1 + 0.2, top), shade=shade)
+
+
+WAY_OUT = 2.85  # half the width of the players' way out, walls included
+
+
+def way_out(front, rows: list[Row]) -> list[Way]:
+    """The gap in the rows over the players' way out, for `tier`. The front line starts over there, in the middle of the main stand."""
+    last = next(i for i, r in enumerate(rows) if r.y >= 3.3) - 1
+    return [Way(0.0, WAY_OUT, 0, last), Way(front.length, WAY_OUT, 0, last)]
+
+
+def players_way_out(m: Mesh, front, rows: list[Row], door: float, material: str, *, low=False, shade=1.0):
+    """The way out itself: a cutting through the first rows, and a room under a flat deck where the players come from.
+
+    The game puts its covered tunnel in here. That ends at most 17.2 m behind the touchline, so `door`, the depth
+    behind the front line where the deck begins, has to be a little less than that. Otherwise its end stands among the fans.
+    """
+    z0 = float(front.at(0, 0)[1])
+    top = next(r for r in rows if r.y >= 3.3)
+    a, b, roof, high = WAY_OUT - 0.3, WAY_OUT, 3.0, top.y + 0.35
+    z1, z2, end = z0 + door, z0 + top.d, z0 + door + 2.6
+    row = lambda z: float(np.interp(z - z0, [r.d for r in rows], [r.y for r in rows]))
+    cutting = [z0, *(z0 + r.d for r in rows if 0 < r.d < door - 0.2), z1]
+    deck = [z1, *(z0 + r.d for r in rows if door + 0.2 < r.d < top.d - 0.2), z2]
+    line = lambda x, zs, y: [(x, y(z) if callable(y) else y, z) for z in zs]
+    wall = lambda z: row(z) + 0.6
+    m.quad("Concrete_Dark", (-a, -0.04, end), (a, -0.04, end), (a, -0.04, z0 - 0.1), (-a, -0.04, z0 - 0.1), shade=0.75)
+    for s in (-1, 1):
+        m.grid(material, [line(s * a, cutting, -0.1), line(s * a, cutting, wall)], shade=0.75 * shade)
+        m.grid(material, [line(s * a, cutting, wall), line(s * b, cutting, wall)], shade=shade)
+        m.grid(material, [line(s * b, cutting, lambda z: row(z) - 0.5), line(s * b, cutting, wall)], shade=0.8 * shade)
+        m.quad(material, (s * a, -0.1, z0), (s * b, -0.1, z0), (s * b, wall(z0), z0), (s * a, wall(z0), z0), shade=0.9 * shade)
+        m.quad(material, (s * a, wall(z1), z1), (s * b, wall(z1), z1), (s * b, roof, z1), (s * a, roof, z1), shade=0.9 * shade)
+        # The sides of the deck, with a low edge all round.
+        m.grid(material, [line(s * b, deck, lambda z: row(z) - 0.5), line(s * b, deck, high)], shade=0.8 * shade)
+        m.grid(material, [line(s * b, deck, high), line(s * (b - 0.2), deck, high)], shade=shade)
+        m.grid(material, [line(s * (b - 0.2), deck, high), line(s * (b - 0.2), deck, top.y)], shade=0.7 * shade)
+        m.quad("Concrete_Dark", (s * a, -0.1, z1), (s * a, -0.1, end), (s * a, roof, end), (s * a, roof, z1), shade=0.5)
+        if not low:
+            edge = [(s * (b - 0.1), y, z) for y in (high, top.y + 1.05) for z in (z1 + 0.1, z2)]
+            m.beam("Rail", edge[2], edge[3], 0.045, 4)
+            for k in range(5):
+                z = z1 + 0.1 + (z2 - z1 - 0.1) * k / 4
+                m.beam("Rail", (s * (b - 0.1), high, z), (s * (b - 0.1), top.y + 1.05, z), 0.035, 4)
+    m.quad(material, (-b, roof, z1), (b, roof, z1), (b, high, z1), (-b, high, z1), shade=0.95 * shade)
+    m.quad(material, (-b, high, z1), (b, high, z1), (b, high, z1 + 0.2), (-b, high, z1 + 0.2), shade=shade)
+    m.quad(material, (-b, top.y, z1 + 0.2), (b, top.y, z1 + 0.2), (b, high, z1 + 0.2), (-b, high, z1 + 0.2), shade=0.7 * shade)
+    m.quad("Concrete_Light", (-b, top.y, z1), (b, top.y, z1), (b, top.y, z2 + 0.02), (-b, top.y, z2 + 0.02), shade=0.8 * shade)
+    m.quad("Concrete_Dark", (-a, roof, z1), (a, roof, z1), (a, roof, end), (-a, roof, end), shade=0.45)
+    m.quad("Void", (-a, -0.1, end), (a, -0.1, end), (a, roof, end), (-a, roof, end))
+    if not low:
+        m.beam("Rail", (0.1 - b, top.y + 1.05, z1 + 0.1), (b - 0.1, top.y + 1.05, z1 + 0.1), 0.045, 4)
 
 
 def flank(m: Mesh, front, rows: list[Row], side: Callable[[float], float] | float, material: str, *, y0=0.0, parapet=1.0, shade=1.0, lift=0.0, every=1):
