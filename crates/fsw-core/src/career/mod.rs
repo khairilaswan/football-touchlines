@@ -58,6 +58,7 @@ pub mod supporters;
 pub mod tactics_lab;
 pub mod teamtalk;
 pub mod training;
+pub mod training_ground;
 pub mod travel;
 pub mod tv;
 pub mod view;

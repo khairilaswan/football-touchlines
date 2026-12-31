@@ -1,8 +1,15 @@
 import { studioApi } from "../../../../studio/api";
 import { crestSvg } from "../../../../studio/art";
 import type { Target } from "../../../../studio/types";
-import type { LiveStart, MatchBrand, MatchLogo, PlayedMatch, TeamSheet } from "../../../../types";
+import type { MatchBrand, MatchLogo, MatchVisuals, TeamSheet } from "../../../../types";
 import type { Mark, Picture, TeamBrand } from "./brand";
+
+type Sheet = Pick<TeamSheet, "club_id" | "kit">;
+interface Branded {
+  home: Sheet;
+  away: Sheet;
+  visuals?: Pick<MatchVisuals, "brands"> | null;
+}
 
 /** A match never waits longer than this for a crest or a logo. */
 const PATIENCE = 4000;
@@ -26,7 +33,7 @@ async function studioPicture(target: Target, slot: string) {
  * A club without a studio crest gets its drawn one, and a company without a
  * logo its name. Undefined for matches recorded before brands were kept.
  */
-export async function loadBrands(match: LiveStart | PlayedMatch, signal: AbortSignal): Promise<[TeamBrand, TeamBrand] | undefined> {
+export async function loadBrands(match: Branded, signal: AbortSignal): Promise<[TeamBrand, TeamBrand] | undefined> {
   const brands = match.visuals?.brands;
   if (!brands) return undefined;
   const pictures = new Map<string, Promise<Picture | undefined>>();
@@ -48,7 +55,7 @@ export async function loadBrands(match: LiveStart | PlayedMatch, signal: AbortSi
       colours: company.colours,
       picture: await picture("sponsor-" + company.id, () => studioPicture({ kind: "sponsor", id: company.id }, "logo")),
     };
-  async function club(sheet: TeamSheet, brand: MatchBrand): Promise<TeamBrand> {
+  async function club(sheet: Sheet, brand: MatchBrand): Promise<TeamBrand> {
     const crest = picture("club-" + sheet.club_id, async () => {
       const own = await studioPicture({ kind: "club", id: sheet.club_id }, "crest").catch(() => undefined);
       return own ?? (sheet.kit && decode(crestSvg({ crest: sheet.kit.crest, code: brand.code, home: brand })));

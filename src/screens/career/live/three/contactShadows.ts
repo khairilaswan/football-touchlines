@@ -20,7 +20,7 @@ export function turfOcclusion(shader: { fragmentShader: string }) {
 // One quad per projected segment. The two ends have independent radii and
 // opacity, so a planted toe can stay dark as the heel rolls off the pitch.
 // All actors, both balls and the fallback light projections share one draw.
-function groundLayer(scene: T.Scene, capacity: number) {
+function groundLayer(scene: T.Object3D, capacity: number) {
   const geometry = new T.InstancedBufferGeometry();
   const plane = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   geometry.setIndex(plane.index);
@@ -85,7 +85,7 @@ function groundLayer(scene: T.Scene, capacity: number) {
 }
 
 export function contactShadows(
-  scene: T.Scene,
+  scene: T.Object3D,
   players: T.SkinnedMesh[],
   sideline: T.SkinnedMesh[],
   balls: T.Object3D[],

@@ -1,10 +1,11 @@
 //! Commands for the club info and facilities screens.
 
 use fsw_core::career::facilities::{self, Change, ClubInfo, FacilitiesView};
+use fsw_core::career::training_ground::{self, Practice, TrainingGround};
 use serde::Serialize;
 use tauri::State;
 
-use crate::{with_career, AppState};
+use crate::{with_career, with_career_read, AppState};
 
 #[derive(Serialize)]
 pub(crate) struct FacilitiesResult {
@@ -52,4 +53,16 @@ pub(crate) fn facilities_request_satellite(state: State<AppState>, nation: Strin
         let message = facilities::request_satellite_academy(w, c, &nation, &city)?;
         Ok(FacilitiesResult { message, view: facilities::view(w, c) })
     })
+}
+
+/// The training ground today, for the 3D view.
+#[tauri::command(async)]
+pub(crate) fn training_ground(state: State<AppState>) -> Result<TrainingGround, String> {
+    with_career_read(&state, "training_ground", |w, c, _| training_ground::view(w, c))
+}
+
+/// The practice match of the session that begins at `start`. The career is free again while it is played.
+#[tauri::command(async)]
+pub(crate) fn training_practice(state: State<AppState>, start: u16) -> Result<Practice, String> {
+    with_career_read(&state, "training_practice", |w, c, _| training_ground::sides(w, c, start))?.play()
 }

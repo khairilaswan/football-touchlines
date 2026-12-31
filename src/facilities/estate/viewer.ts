@@ -1,11 +1,11 @@
 import * as T from "three";
-import { activity, tourControls } from "./tour";
+import { activity, figures, tourControls } from "./tour";
 import { Breeze } from "./breeze";
 import type { CameraMode, Sky } from "./cameras";
 import { broadcastLens } from "../../screens/career/live/three/lens";
 import { motionReduced } from "../../ui/prefs";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { presets, pixelRatio, ResolutionGovernor, type Quality } from "../../screens/career/live/three/quality";
+import { presets, pixelRatio, ResolutionGovernor, type Budget, type Quality } from "../../screens/career/live/three/quality";
 import { budgets } from "./budget";
 import { lawns, type Lawns } from "./grass";
 import { exterior } from "./lighting";
@@ -26,6 +26,28 @@ import { clubOf, type Plan, type Plot } from "./plan";
 import type { FacilityKind } from "../types";
 
 export type Viewer = ReturnType<typeof mountEstate>;
+
+/** Where people who move are put, and what they need from the view. */
+export interface Stage {
+  scene: T.Scene;
+  budget: Budget;
+  /** Whether the sun throws real shadows. */
+  shadows: boolean;
+  sunWay: T.Vector3;
+  /** Light new things like the rest of the estate. */
+  receive: (root: T.Object3D) => void;
+}
+export interface Live {
+  /** Move on by `dt` seconds. False if nothing moves. */
+  step(dt: number): boolean;
+  /** Before each picture. */
+  prepare(camera: T.PerspectiveCamera, height: number): void;
+  /** Who stands where the ray goes. */
+  pick(ray: T.Ray): number | undefined;
+  /** What to watch at this moment, how many metres around it, and whether the free camera goes along with it. */
+  focus(): { at: T.Vector3; size: number; along: boolean };
+  dispose(): void;
+}
 
 function build(parts: Parts, plan: Plan, quality: Quality, surfaces: Palette, green: Greenery, turf: Lawns) {
   const budget = presets[quality],
@@ -102,7 +124,8 @@ function release(scene: T.Object3D, spent?: Set<T.Material>) {
 
 // One renderer per open tab. Only render on camera changes or resize, plus
 // the few frames that smooth the picture once it stands still.
-// No idle animation loop, match state, live clock or extra WebGL canvas.
+// No idle animation loop, match state, live clock or extra WebGL canvas,
+// unless `people` puts somebody who moves on the site.
 export function mountEstate(
   canvas: HTMLCanvasElement,
   markers: HTMLElement,
@@ -148,12 +171,15 @@ export function mountEstate(
     }
     room = undefined;
   }
+  /** Take the people who move away. */
+  let leave = () => {};
   let frame = 0,
     disposed = false,
     observer: ResizeObserver | undefined;
   function dispose() {
     if (disposed) return;
     disposed = true;
+    leave();
     leaveRoom();
     spent.forEach((material) => material.dispose());
     cancelAnimationFrame(frame);
@@ -225,7 +251,14 @@ export function mountEstate(
     const offset = new T.Vector3();
     const breeze = new Breeze();
     let view: CameraMode = "Orbit";
-    const windy = () => budget.wind && !motionReduced() && (view === "Walk" || view === "Manager" || view === "Drone");
+    let live: Live | undefined,
+      picked: ((id: number) => void) | undefined,
+      /** Where the one was whom the free camera goes along with. */
+      anchor = new T.Vector3(),
+      // Whether the real squad is known, so that nobody else trains here.
+      real = false;
+    const onFoot = () => view === "Walk" || view === "Manager" || view === "Training";
+    const windy = () => budget.wind && !motionReduced() && (onFoot() || view === "Drone");
     const walk = tourControls(canvas, camera, events.signal, () => {
       breeze.stir();
       request();
@@ -264,7 +297,13 @@ export function mountEstate(
       view = mode;
       controls.enabled = mode === "Orbit";
       walk.enter(mode, plan, plot);
-      if (controls.enabled) focus(plot, false);
+      if (!controls.enabled) return;
+      focus(plot, false);
+      if (!live) return;
+      // Begin close to the people and lower, not over the whole plot.
+      flight?.(Infinity);
+      camera.position.y *= 0.45;
+      look();
     };
     function sky(mode: Sky) {
       if (!light.sky(mode)) return;
@@ -298,7 +337,8 @@ export function mountEstate(
         green.sway.set(breeze.time, breeze.strength * 0.16);
         trees.follow(camera.position);
         close.follow(camera.position);
-        turf.follow(camera, view === "Walk" || view === "Manager", green.sway);
+        turf.follow(camera, onFoot(), green.sway);
+        live?.prepare(camera, canvas.height);
       }
       // Shadows and occlusion turn their sample pattern in every frame that adds up.
       if (!room) light.prepare(camera, still ? (still * 0.618) % 1 : (count++ % 4) / 4);
@@ -328,10 +368,18 @@ export function mountEstate(
       if (disposed) return;
       try {
         if (flight && !flight(now)) flight = null;
+        const alive = !!live?.step((now - last) / 1000);
+        if (alive) light.moved();
+        const watch = live?.focus();
+        const turns = !!watch && walk.follow(watch.at, watch.size, (now - last) / 1000);
+        if (watch?.along && controls.enabled && !flight) {
+          offset.subVectors(watch.at, anchor).multiplyScalar(1 - Math.exp(-3 * Math.min(0.1, (now - last) / 1000)));
+          for (const point of [anchor, controls.target, camera.position]) point.add(offset);
+        }
         const steps = walk.tick(plan, now);
         if (steps) breeze.stir();
         if (!windy()) breeze.stop();
-        const moving = breeze.next((now - last) / 1000) || steps || !!flight;
+        const moving = breeze.next((now - last) / 1000) || steps || alive || turns || !!flight;
         let still = settle.next(moving);
         governor.observe(now, !still);
         if (!moving && still >= Math.min(3, settle.limit) && !sharp && governor.scale < 1) {
@@ -357,6 +405,7 @@ export function mountEstate(
     /** The site looks different from now on, so the reflections need a new picture too. */
     function renew() {
       cut = true;
+      rest();
       close = nearby(site);
       const { middle, more } = ways(plan.spread);
       surfaces.fields.set(farm.start + more, 0, middle.x, middle.z);
@@ -465,7 +514,7 @@ export function mountEstate(
     canvas.addEventListener(
       "pointerup",
       (e) => {
-        if (walk.active()) return;
+        if (walk.active() && !live) return;
         if (down?.pointerId !== e.pointerId || Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 5) return;
         if (editor) {
           place(e, true);
@@ -473,6 +522,11 @@ export function mountEstate(
         }
         const bounds = canvas.getBoundingClientRect();
         ray.setFromCamera(new T.Vector2(((e.clientX - bounds.left) * 2) / width - 1, 1 - ((e.clientY - bounds.top) * 2) / height), camera);
+        if (live) {
+          const id = live.pick(ray.ray);
+          if (id !== undefined) picked?.(id);
+          return;
+        }
         const hit = ray.intersectObjects(selectable, false)[0];
         if (hit) select(targets.get(hit.object)!.row.kind);
       },
@@ -492,6 +546,7 @@ export function mountEstate(
     observer.observe(canvas);
     resize();
     function move(zoom: number, turn: number) {
+      if (view === "Training") return walk.zoom(zoom);
       stop();
       offset
         .subVectors(camera.position, controls.target)
@@ -520,8 +575,53 @@ export function mountEstate(
         lost();
       }
     }
+    /** The still figures make way for the real squad. */
+    function rest() {
+      const still = site.getObjectByName(figures);
+      if (still) still.visible = !real;
+    }
+    leave = () => {
+      live?.dispose();
+      live = undefined;
+    };
+    /** Put people on the site who move, in place of those who did before, or nobody. `choose` gets the one somebody clicks. */
+    function people(make?: (stage: Stage) => Live, choose?: (id: number) => void) {
+      leave();
+      if (disposed) return;
+      light.moved();
+      real = true;
+      rest();
+      live = make?.({ scene, budget: q, shadows: budget.cascades > 0, sunWay: light.sunWay, receive: light.receive });
+      picked = choose;
+      controls.minDistance = 4;
+      redraw();
+    }
+    /** Turn to what there is to watch, or go closer to it from the air. */
+    function look() {
+      if (!live) return;
+      if (walk.active()) return walk.watch();
+      const { at, size } = live.focus();
+      anchor.copy(at);
+      const from = camera.position.clone(),
+        target = controls.target.clone(),
+        away = from.clone().sub(target),
+        end = at.clone().add(away.setLength(Math.min(2.4 * size, away.length()))),
+        start = performance.now();
+      flight = (now) => {
+        const t = motionReduced() ? 1 : T.MathUtils.smoothstep(now - start, 0, 580);
+        controls.target.lerpVectors(target, at, t);
+        camera.position.lerpVectors(from, end, t);
+        controls.update();
+        return t < 1;
+      };
+      request();
+    }
     return {
       dispose,
+      people,
+      look,
+      /** Draw on, after the people were stopped for a while. */
+      wake: request,
       focus,
       move,
       update,

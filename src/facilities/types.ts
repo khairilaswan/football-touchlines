@@ -1,6 +1,6 @@
 // Mirrors fsw-core career/facilities.rs.
 import type { Estate, Layout } from "./estate/layout";
-import type { Fact, Id, KitView, Stadium } from "../types";
+import type { DugoutStaff, Fact, Id, KitView, MatchBrand, MatchLook, MatchPlayer, Replay, SheetKit, Stadium, TeamSheet } from "../types";
 
 export type FacilityKind =
   | "stadium"
@@ -181,4 +181,59 @@ export interface ClubInfo {
   kit: KitView;
   away_kit: KitView;
   details?: Fact[];
+}
+
+// Mirrors fsw-core career/training_ground.rs.
+
+/** What happens on the training pitch in one hour. */
+export type GroundScene = "ball" | "match" | "endurance" | "speed" | "recovery" | "indoors" | "break";
+export type GroundTask = "train" | "recover" | "physio" | "away";
+
+export interface GroundSession {
+  /** Minutes after midnight. */
+  start: number;
+  session: string;
+  name: string;
+  scene: GroundScene;
+  /** Why nobody is on the pitch, if so. */
+  empty: string | null;
+  /** What each player does, in the order of `players`, and a note about it. */
+  tasks: [GroundTask, string][];
+}
+
+export interface GroundPlayer {
+  player: MatchPlayer;
+  look: MatchLook;
+  sharpness: number;
+  freshness: "fresh" | "tiring" | "jaded";
+  /** -100 to 100. */
+  mood: number;
+  mood_word: string;
+  injury_days: number;
+}
+
+export interface TrainingGroundView {
+  club_id: Id;
+  name: string;
+  date: string;
+  /** The time now, in minutes after midnight. */
+  minute: number;
+  /** Why there is no training all day, if so. */
+  closed: string | null;
+  sessions: GroundSession[];
+  players: GroundPlayer[];
+  /** The manager is among them when the user is not. */
+  staff: (Omit<DugoutStaff, "station"> & { station: DugoutStaff["station"] | "manager" })[];
+  kit_primary: string;
+  kit_secondary: string;
+  kit: SheetKit;
+  brand: MatchBrand | null;
+}
+
+export interface Practice {
+  home: TeamSheet;
+  away: TeamSheet;
+  /** Players of the reserves and the academy who make up the numbers. */
+  guests: GroundPlayer[];
+  replay: Replay;
 }

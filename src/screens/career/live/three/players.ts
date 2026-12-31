@@ -51,10 +51,14 @@ import { kitChoice, PLAIN, wearFit } from "./kitChoices";
 const { sin, cos, PI } = Math;
 const { clamp, lerp } = T.MathUtils;
 const wrap = (a: number) => Math.atan2(sin(a), cos(a));
+/** What the figures of one team need to know about it. */
+export type Side = Pick<TeamSheet, "starters" | "bench" | "kit_primary" | "kit_secondary" | "kit" | "captain_id">;
+
+/** `dress` gives each place its own outfit, for a scene that is no match. There only a goalkeeper in goal moves like one. */
 export function buildPlayers(
-  scene: T.Scene,
-  home: TeamSheet,
-  away: TeamSheet,
+  scene: T.Object3D,
+  home: Side,
+  away: Side,
   portraits: HTMLImageElement,
   looks?: MatchVisuals["looks"],
   budget: Budget = presets.high,
@@ -63,6 +67,7 @@ export function buildPlayers(
   fronts?: ShirtFronts,
   occasion?: Pick<MatchVisuals, "derby" | "returning">,
   conditions?: MatchConditions | null,
+  dress?: (slot: number) => Outfit,
 ) {
   const people = new Map([...home.starters, ...away.starters, ...home.bench, ...away.bench].map((p) => [p.id, p]));
   const outfits = teamOutfits(home, away);
@@ -107,9 +112,10 @@ export function buildPlayers(
     centres: T.Vector3[] = [];
   const rigs = Array.from({ length: 25 }, (_, i) => {
     const official = i >= 22,
-      keeper = !official && i % 11 === 0,
+      goal = !official && i % 11 === 0,
       team = i < 11 ? 0 : 1;
-    const outfit: Outfit = official ? OFFICIAL : keeper ? outfits[team].keeper : outfits[team].outfield;
+    const outfit: Outfit = dress?.(i) ?? (official ? OFFICIAL : goal ? outfits[team].keeper : outfits[team].outfield);
+    const keeper = goal && outfit.keeper;
     const { shirt, trim } = outfit;
     const modelSurface = modelled ? athleteSurface(modelled, budget, rain) : undefined;
     const painter = modelled ? undefined : uniform(budget.atlas);
@@ -249,11 +255,11 @@ export function buildPlayers(
         profiles[i] = profile;
         if (modelSurface) {
           choices[i] = official ? PLAIN : kitChoice(pid, player);
-          styles[i] = modelSurface.dress(player, profile, outfit, coldWear(pid, keeper, official, conditions), choices[i]);
+          styles[i] = modelSurface.dress(player, profile, outfit, coldWear(pid, outfit.keeper, official, conditions), choices[i]);
           if (hair) pelts[i].grown = hair.dress(profile);
           wear(i);
         } else painter!.dress(player, portraits, profile, shirt, trim, outfit.shorts, keeper);
-        fitRig(mesh, profile, keeper, !!modelled);
+        fitRig(mesh, profile, outfit.keeper, !!modelled);
         wearFit(mesh, choices[i]);
         mover = modelled?.motion && new Mover(modelled.motion, profile.scale, profile.leg, profile.seed, keeper);
         actions = official || !modelled?.motion ? undefined : new Actions(modelled.motion, profile);
@@ -412,7 +418,7 @@ export function buildPlayers(
         target += clamp(wrap(bearing - target), -1.45, 1.45) * (1 - ease(Math.abs(touchAge) / 0.35));
       }
       if (act) target += wrap(act.yaw - target) * act.turn;
-      const protesting = act?.look === undefined ? 0 : (act.upset ?? 0) * (1 - Math.max(acting, kick, fall, challenge, throwing));
+      const protesting = act?.look === undefined ? 0 : (act.watch ?? act.upset ?? 0) * (1 - Math.max(acting, kick, fall, challenge, throwing));
       if (act?.look !== undefined) target += wrap(act.look - target) * protesting * (1 - ease((speed - 0.45) / 1.8));
       if (action?.face) target += wrap(action.yaw - target) * action.face;
       const turn = wrap(target - yaw);
@@ -1172,15 +1178,15 @@ export function buildPlayers(
   });
   const guests = { people, ...occasion };
   let celebrating: Party | undefined;
-  const step = (f: MatchFrame, actors: MatchActors, events: MatchEvent[], dt: number) => {
+  const step = (f: MatchFrame, actors: MatchActors, events: MatchEvent[], dt: number, acts?: Map<number, Act>) => {
     if (dt !== 0) handBall = undefined;
     const strike = f.tracked ? undefined : release(f);
     celebrating = party(f, events, guests);
-    const leaders = captains(f, [home.captain_id, away.captain_id], people);
+    const leaders = dress ? [] : captains(f, [home.captain_id, away.captain_id], people);
     const responses = reactions(f, actors, events, people);
-    rigs.forEach((update, i) => update(f, actors, events, dt, strike, celebrating?.acts.get(i) ?? responses.get(i), leaders.includes(i)));
+    rigs.forEach((update, i) => update(f, actors, events, dt, strike, acts?.get(i) ?? celebrating?.acts.get(i) ?? responses.get(i), leaders.includes(i)));
   };
-  function detail(camera: T.PerspectiveCamera, height: number) {
+  function detail(camera: Pick<T.PerspectiveCamera, "position" | "projectionMatrix">, height: number) {
     const projected = height * 0.91 * camera.projectionMatrix.elements[5];
     for (let i = 0; i < models.length; i++) {
       const model = models[i];
@@ -1214,7 +1220,7 @@ const OFFICIAL: Outfit = {
 };
 
 /** What each side's outfield players and goalkeeper wear, from the team sheets. */
-export function teamOutfits(home: TeamSheet, away: TeamSheet): Record<"outfield" | "keeper", Outfit>[] {
+export function teamOutfits(home: Side, away: Side): Record<"outfield" | "keeper", Outfit>[] {
   const worn = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
   return [home, away].map((sheet, team) => {
     const [shirt, trim] = team === 0 ? [home.kit_primary, home.kit_secondary] : [worn.primary, worn.secondary];

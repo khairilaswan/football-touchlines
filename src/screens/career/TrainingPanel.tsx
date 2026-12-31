@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, label } from "../../api";
 import type {
   Catalogue,
@@ -43,6 +43,7 @@ import { clockOf } from "../../agenda/types";
 
 type View = "plan" | "squad" | "coaches" | "report";
 
+const TrainingGround = lazy(() => import("../../facilities/estate/TrainingGround"));
 const POSITIONS: Position[] = ["GK", "LB", "CB", "RB", "DM", "CM", "LW", "AM", "RW", "ST"];
 const UNIT_NAMES: Record<TrainingUnit, string> = { keepers: "Keepers", back_line: "Back line", front_line: "Front line" };
 const CATEGORY_NAMES: Record<TrainingCategory, string> = { fitness: "Fitness", technical: "Ball work", tactical: "Tactical", goalkeeping: "Goalkeeping" };
@@ -143,6 +144,7 @@ export default function TrainingPanel({
   const [tab, setTab] = useState<View>("plan");
   const [picked, setPicked] = useState<Id | null>(null);
   const [pending, setPending] = useState(false);
+  const [watching, setWatching] = useState(false);
 
   const view = previewView ?? fetchedView;
 
@@ -211,8 +213,18 @@ export default function TrainingPanel({
         ? `Asst. covered ${presence.excused_hours}h (excused)`
         : "Pitch-side · 100%";
 
+  const watch = !isSubTeam && !previewView && (
+    <button type="button" className="secondary small" onClick={() => setWatching(true)} data-tip="See the squad train in 3D. It takes no time.">
+      Watch training
+    </button>
+  );
   return (
     <div className={`training ${isV4 ? "v4-training-screen" : ""}`}>
+      {watching && (
+        <Suspense fallback={null}>
+          <TrainingGround refresh={refresh} onClose={() => setWatching(false)} />
+        </Suspense>
+      )}
       {isV4 && (
         <section className="v4-screen-hero v4-training-hero" style={{ padding: "14px 20px" }} aria-label="Squad Schedule header">
           <div className="v4-hero-top" style={{ marginBottom: 0 }}>
@@ -226,6 +238,7 @@ export default function TrainingPanel({
               </p>
             </div>
             <div className="row tight">
+              {watch}
               {!isSubTeam && (
                 <button
                   type="button"
@@ -314,6 +327,7 @@ export default function TrainingPanel({
             </div>
             <span className="spacer" />
             {error && <span className="error small">{error}</span>}
+            {watch}
           </div>
           <div className="cards training-summary">
             <div

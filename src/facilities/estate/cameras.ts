@@ -1,7 +1,8 @@
 import type { Plan } from "./plan";
 import { ways } from "./spread";
 export const cameras = ["Orbit", "Drone", "Walk", "Manager", "Cinema", "Guided", "Works", "Inside"] as const;
-export type CameraMode = (typeof cameras)[number];
+/** The tour offers all of `cameras`. "Training" is the touchline of the training ground, for its own view. */
+export type CameraMode = (typeof cameras)[number] | "Training";
 export type Sky = "Day" | "Dusk" | "Overcast";
 
 export function stops(plan: Plan) {

@@ -18,4 +18,23 @@
 .studio .mp-hint {min-height:38px}
 .estate .estate-bar {flex-wrap:wrap}
 .estate .estate-bar>button {font-size:12px;padding:7px 11px}
+.ground { display:grid; gap:12px }
+.studio .ground .mp-sidebar { padding:0 4px 0 0; background:none }
+.ground-empty { position:absolute; top:14px; left:50%; transform:translateX(-50%); margin:0; padding:7px 14px; border-radius:999px; background:#101b29e6; color:#fafafa; font-size:13px; white-space:nowrap }
+.studio .ground-group { display:grid; gap:3px }
+.studio .ground-group h4 { display:flex; justify-content:space-between; padding:0 8px 2px; font-size:12px; color:var(--muted) }
+.studio .ground-group p { padding:3px 8px; display:flex; justify-content:space-between; gap:8px; color:var(--text) }
+.studio .ground-group small { color:var(--muted); font-size:11px; text-align:right }
+.studio .mp-sidebar .ground-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto 34px; align-items:center; gap:8px; min-height:0; padding:4px 8px; border:1px solid transparent; background:var(--surface-2); box-shadow:none; color:var(--text); text-align:left; text-transform:none; font-weight:500 }
+.studio .mp-sidebar .ground-row:hover,.studio .mp-sidebar .ground-row[aria-pressed="true"] { border-color:var(--accent) }
+.ground-row span:nth-child(2) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.ground-mood { width:9px; height:9px; border-radius:50%; background:var(--warn,#d99a26) }
+.ground-mood.good { background:var(--positive,#2f9e63) }
+.ground-mood.bad { background:var(--negative,#d0483e) }
+.ground-row small { grid-column:4; font-variant-numeric:tabular-nums }
+.ground-card { display:grid; gap:10px; padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2) }
+.ground-card header { display:flex; justify-content:space-between; align-items:center }
+.ground-card dl { display:grid; grid-template-columns:1fr auto; gap:6px 10px; margin:0; font-size:13px }
+.ground-card dt { color:var(--muted) }
+.ground-card dd { margin:0; text-align:right; font-variant-numeric:tabular-nums }
 @media(max-width:840px) { .studio .mp-grid {grid-template-columns:1fr} .studio .mp-sidebar {min-height:230px} }
