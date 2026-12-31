@@ -3,12 +3,13 @@ import { netStretch, type NetHit } from "../impacts";
 import { moveFrame } from "../tracking";
 import * as T from "three";
 import { grassBlades } from "./blades";
+import { turfBed, type TurfBed } from "./turfBed";
 import { turfOcclusion } from "./contactShadows";
 import type { Budget } from "./quality";
 import { Blocks, randomStream, texture } from "./surfaces";
 import type { MatchFrame } from "../matchFrame";
 
-export function grass(L: number, W: number, weather: string, condition: number, bakeShade: boolean, width: number, surface?: string) {
+export function grass(L: number, W: number, weather: string, condition: number, bakeShade: boolean, width: number, surface?: string, bed?: TurfBed) {
   const random = randomStream(203);
   const scale = width / (L + 16),
     height = Math.round((W + 16) * scale);
@@ -25,37 +26,41 @@ export function grass(L: number, W: number, weather: string, condition: number, 
             : surface === "hybrid"
               ? "#466a31"
               : "#4c6c31";
-    g.fillStyle = ground;
+    g.fillStyle = bed?.colour ?? ground;
     g.fillRect(0, 0, width, height);
     g.save();
     g.scale(scale, scale);
     g.translate(8, 8);
-    // Alternate the cut along both axes. Most of the difference depends on
-    // where you look from, and is added when the turf is lit.
-    for (let i = 0; i < 18; i++) {
-      const x = (i * L) / 18;
-      g.fillStyle = i % 2 ? "#aac6710c" : "#082d240a";
-      g.fillRect(x, -0.5, L / 18, W + 1);
-      g.fillStyle = "#e7f4ad12";
-      g.fillRect(x, -0.5, 0.07, W + 1);
-    }
-    for (let i = 0; i < 12; i += 2) {
-      g.fillStyle = "#0722140d";
-      g.fillRect(-0.5, (i * W) / 12, L + 1, W / 12);
-    }
-    // High traffic areas around the penalty spots, the six-yard boxes
-    // and the centre circle wear away first.
-    const worn = surface === "artificial" ? 0 : (1.1 - condition / 105) * (surface === "hybrid" ? 0.55 : 1);
-    for (const side of [0, L, L / 2]) {
-      for (let i = 0; i < 3200; i++) {
-        const x = side + (random() - random()) * (side === L / 2 ? 10 : 5);
-        const z = W / 2 + (random() - random()) * 9;
-        g.fillStyle = random() < 0.7 ? "#aa8b4e" : "#574631";
-        g.globalAlpha = worn * (0.05 + random() * 0.24);
-        g.fillRect(x, z, 0.05 + random() * 0.45, 0.05 + random() * 0.24);
+    // Training pitches bake their cut and wear. The match reads them from the ground map.
+    if (bed) bed.divots(g);
+    else {
+      // Alternate the cut along both axes. Most of the difference depends on
+      // where you look from, and is added when the turf is lit.
+      for (let i = 0; i < 18; i++) {
+        const x = (i * L) / 18;
+        g.fillStyle = i % 2 ? "#aac6710c" : "#082d240a";
+        g.fillRect(x, -0.5, L / 18, W + 1);
+        g.fillStyle = "#e7f4ad12";
+        g.fillRect(x, -0.5, 0.07, W + 1);
       }
+      for (let i = 0; i < 12; i += 2) {
+        g.fillStyle = "#0722140d";
+        g.fillRect(-0.5, (i * W) / 12, L + 1, W / 12);
+      }
+      // High traffic areas around the penalty spots, the six-yard boxes
+      // and the centre circle wear away first.
+      const worn = surface === "artificial" ? 0 : (1.1 - condition / 105) * (surface === "hybrid" ? 0.55 : 1);
+      for (const side of [0, L, L / 2]) {
+        for (let i = 0; i < 3200; i++) {
+          const x = side + (random() - random()) * (side === L / 2 ? 10 : 5);
+          const z = W / 2 + (random() - random()) * 9;
+          g.fillStyle = random() < 0.7 ? "#aa8b4e" : "#574631";
+          g.globalAlpha = worn * (0.05 + random() * 0.24);
+          g.fillRect(x, z, 0.05 + random() * 0.45, 0.05 + random() * 0.24);
+        }
+      }
+      g.globalAlpha = 1;
     }
-    g.globalAlpha = 1;
     g.strokeStyle = g.fillStyle = snow ? "#e57226" : "#e0e7da";
     g.lineWidth = 0.125;
     const arc = (x: number, y: number, r: number, a = 0, b = Math.PI * 2, fill = false) => {
@@ -214,7 +219,7 @@ const BLADE_MEAN = "vec3(.098,.232,.021)";
 function lawnShader(fragmentShader: string, march: number, mown: boolean) {
   return (
     `#define MARCH ${march}
-    uniform sampler2D blades,trafficMap; uniform float scuff; uniform vec2 turfSize; uniform float pitchWet;
+    uniform sampler2D blades,trafficMap; uniform float scuff,bladeScale; uniform vec2 turfSize; uniform float pitchWet;
     // The blades at a place on the ground, in metres. Two sizes of the same
     // picture at two angles take turns, so that no tile repeats.
     vec3 lawn(vec2 at,vec2 dx,vec2 dy,float turns){
@@ -234,6 +239,10 @@ function lawnShader(fragmentShader: string, march: number, mown: boolean) {
       vec3 look=(vec4(vViewPosition/away,0.)*viewMatrix).xyz;
       vec2 toEye=vec2(look.x,-look.z);
       vec2 spanX=dFdx(ground),spanY=dFdy(ground);
+      vec4 bed=texture2D(trafficMap,vMapUv);
+      float lean=(bed.a*255.-128.)/127.;
+      float crushed=clamp(bed.g+.65*bed.r*scuff,0.,1.);
+      float water=bed.b*pitchWet;
       vec3 worn=texture2D(blades,mat2(.06,.034,-.034,.06)*ground).rgb;
       float turns=texture2D(blades,mat2(.021,-.05,.05,.021)*ground).g*1.6-.24;
       #ifdef BLADE
@@ -246,8 +255,9 @@ function lawnShader(fragmentShader: string, march: number, mown: boolean) {
       #if MARCH > 0
       float march=1.-smoothstep(13.,24.,away);
       if(march>0.){
-        // 3 cm of grass below the plane that the boots stand on.
-        vec2 slant=-toEye*(.030*march/max(look.y,.13));
+        // The relief follows the same blade height and compression as the tufts.
+        float pile=bladeScale*(1.-.87*crushed)*(1.-.55*water);
+        vec2 slant=-toEye*(.027*pile*march/max(look.y,.13));
         float jitter=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
         float above=1.,before=0.;
         for(int i=0;i<MARCH;i++){
@@ -265,31 +275,36 @@ function lawnShader(fragmentShader: string, march: number, mown: boolean) {
       float fibre=1.-smoothstep(.15,.46,diffuseColor.r);
       vec3 blade=mix(vec3(shade),vec3(tuft.rg,shade),.34*fibre);
       // Less light gets down between the blades, where the eye now looks.
-      blade*=1.-.42*deep;
+      blade*=1.-.42*deep*bladeScale;
       // Paint sits on the upper half of the blades.
       blade=mix(mix(vec3(1.),blade,.50),blade,fibre);
       diffuseColor.rgb*=clamp(blade,vec3(.12),vec3(2.7));
       #endif
       diffuseColor.rgb*=1.+(worn.g-.46)*vec3(.62,.44,.30)*fibre;
-      float cut=sign(sin(56.54867*(ground.x-8.)/(turfSize.x-16.)));
       ${
         mown
-          ? `float inside=step(8.,ground.x)*step(ground.x,turfSize.x-8.);
-      diffuseColor.rgb*=1.+.19*cut*inside*toEye.y/max(length(toEye),.2)*(1.-.45*look.y);`
+          ? `// Opposite passes of the roller expose different sides of the leaf.
+      float nap=lean*fibre*(1.-crushed)*(1.-.6*water);
+      float backlit=toEye.y/max(length(toEye),.2);
+      diffuseColor.rgb*=1.+nap*(.025+.266*backlit*(1.-.36*look.y))*vec3(1.09,1.,.86);`
           : ""
       }
       // From straight above more of the gaps show than from the side.
       diffuseColor.rgb*=mix(1.06,.90,look.y*look.y);
-      float tracks=texture2D(trafficMap,vMapUv).r*scuff*clamp(1.+(micro.r-.28)*4.,.1,1.5);
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.118,.069,.032),tracks*fibre);
+      // Break up worn ground with the same fibres used for the surface.
+      // The paint stays readable over the goalmouth and the penalty spots.
+      float bare=smoothstep(.09,.94,bed.g*(.44+1.24*worn.g)+bed.r*scuff+(.46-micro.g)*.35);
+      vec3 earth=mix(vec3(.15,.102,.044),vec3(.058,.038,.019),pitchWet);
+      diffuseColor.rgb=mix(diffuseColor.rgb,earth*(.52+1.02*micro.g),bare*fibre);
+      diffuseColor.rgb*=1.-water*.22*fibre;
       diffuseColor.rgb=max(diffuseColor.rgb,vec3(.004));`,
       )
       .replace(
         "#include <roughnessmap_fragment>",
         `
       #include <roughnessmap_fragment>
-      float pool=smoothstep(.49,.58,worn.g)*pitchWet;
-      roughnessFactor=clamp(roughnessFactor+fibre*(.48-micro.g)*.42-pool*.14,.32,1.);`,
+      float pool=smoothstep(.10,.91,water+pitchWet*(micro.g-.46)*.24);
+      roughnessFactor=clamp(roughnessFactor+fibre*(.48-micro.g)*.42-pool*.24,.26,1.);`,
       )
       .replace(
         "#include <normal_fragment_maps>",
@@ -301,15 +316,16 @@ function lawnShader(fragmentShader: string, march: number, mown: boolean) {
       if(close>0.){
         float here=bladeHeight(micro);
         vec2 slope=vec2(bladeHeight(lawn(at+vec2(.006,0.),spanX,spanY,turns)),bladeHeight(lawn(at+vec2(0.,.006),spanX,spanY,turns)))-here;
-        normal=normalize(normal+mat3(viewMatrix)*vec3(-slope.x,0.,slope.y)*.8*close*(1.-pool*.77));
+        normal=normalize(normal+mat3(viewMatrix)*vec3(-slope.x,0.,slope.y)*.8*close*(1.-pool*.77)*bladeScale);
       }
+      normal=normalize(normal+mat3(viewMatrix)*vec3(0.,0.,.025*lean*fibre*(1.-crushed)*(1.-pool)));
       #endif`,
       )
       .replace(
         "#include <lights_physical_fragment>",
         `#include <lights_physical_fragment>
       // A wet lawn breaks up highlights even under a floodlight.
-      material.specularColor*=mix(.5,.20,pitchWet)+pool*.12;`,
+      material.specularColor*=mix(.5,.22,pitchWet)+pool*.38;`,
       )
       .replace(
         "#include <lights_fragment_end>",
@@ -342,6 +358,7 @@ export function turfMaterial(
   weather: string,
   surface?: string,
   march?: number,
+  bladeScale = 1,
 ) {
   const wet = weather === "rain";
   const snow = weather === "snow";
@@ -358,6 +375,7 @@ export function turfMaterial(
     s.uniforms.turfSize = { value: new T.Vector2(L + 16, W + 16) };
     s.uniforms.pitchWet = { value: wet ? 1 : 0 };
     if (march !== undefined) {
+      s.uniforms.bladeScale = { value: bladeScale };
       s.fragmentShader = lawnShader(s.fragmentShader, march, !snow && surface !== "artificial");
       return;
     }
@@ -431,11 +449,12 @@ export function buildPitch(
 ) {
   const wet = weather === "rain";
   const snow = weather === "snow";
-  const paint = grass(L, W, weather, condition, !night && budget.detail < 2, width, surface);
+  const bed = turfBed(L, W, weather, condition, surface);
+  const paint = grass(L, W, weather, condition, !night && budget.detail < 2, width, surface, bed);
   blades.wrapS = blades.wrapT = T.MirroredRepeatWrapping;
   blades.anisotropy = [2, 4, 8, 16][budget.detail];
-  const traffic = trafficMap(L, W);
-  const material = turfMaterial(paint, { value: blades }, traffic.map, L, W, weather, surface, [0, 0, 10, 16][budget.detail]);
+  const traffic = trafficMap(L, W, bed);
+  const material = turfMaterial(paint, { value: blades }, traffic.map, L, W, weather, surface, [0, 0, 10, 16][budget.detail], bed.height);
   // Low has no film curve, which turns a deep green towards yellow.
   if (budget.detail === 0 && !snow) material.color.setRGB(0.92, 1.14, 1.5);
   const turf = new T.Mesh(new T.PlaneGeometry(L + 16, W + 16), material);

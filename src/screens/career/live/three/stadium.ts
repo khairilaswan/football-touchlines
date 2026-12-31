@@ -26,6 +26,7 @@ import { evaluateManagerZone, type ManagerZoneStatus } from "./touchlinePresence
 import { ballResponse } from "../impacts";
 import * as T from "three";
 import { daylight } from "./daylight";
+import { matchAir } from "./matchAir";
 import { broadcastLens, gradeFor, mixGrades } from "./lens";
 import type { LiveStart, MatchEvent, PlayedMatch } from "../../../../types";
 import type { MatchActors, MatchFrame, Pitch } from "../matchFrame";
@@ -510,7 +511,8 @@ export async function createStadium(
   renderer.shadowMap.enabled = !!budget.shadow;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   canvas.addEventListener("webglcontextlost", onError);
-  const lens = broadcastLens(renderer, camera, budget, { night, weather, glow: night || budget.detail >= 2, film: true });
+  const air = matchAir(L, W, weather, night, budget, camera);
+  const lens = broadcastLens(renderer, camera, budget, { night, weather, glow: night || budget.detail >= 2, film: true, air });
   const grades = [gradeFor(true, weather), gradeFor(false, weather)];
   // A white shirt in the sun spreads a little light in the lens, too.
   if (!night) lens.grade(grades[1], 0.03);
@@ -580,9 +582,9 @@ export async function createStadium(
     const weatherFx = precipitation(scene, L, W, weather, budget.detail);
     const floodlightsWorld = stadiumAsset?.meta.lighting?.floodlights?.map(
       ([fx, fy, fz]): [number, number, number] => [fx + L * 0.5, fy, fz + W * 0.5],
-    );
+    ) ?? (stadiumAsset ? [] : undefined);
     const lampTops = masts(visuals?.bowl?.design, visuals?.capacity ?? attendance?.attendance ?? 32000, L, W);
-    const sun = lights(scene, L, W, day, weather, budget, renderer, floodlightsWorld, stadiumAsset ? undefined : lampTops);
+    const sun = lights(scene, L, W, day, weather, budget, renderer, floodlightsWorld, stadiumAsset ? undefined : lampTops, air);
     const finish = stadiumAsset ? undefined : standFinish(quality, { night, wet: weather === "rain" });
     if (finish) resources.add(finish);
     const startOfStands = scene.children.length;

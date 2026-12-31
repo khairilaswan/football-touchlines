@@ -41,6 +41,7 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
     s.uniforms.boots = { value: feet };
     Object.assign(s.uniforms, { patchCentre: { value: focus }, elapsed: clock, pitchSpan: { value: new T.Vector2(L + 16, W + 16) } });
     s.vertexShader =
+      (fine ? "uniform sampler2D trafficMap; uniform float bladeScale;\n" : "") +
       "uniform vec2 boots[6]; attribute vec4 rootData; uniform vec2 patchCentre, pitchSpan; uniform float elapsed; varying float bladeShade;\n" +
       s.vertexShader.replace(
         "#include <begin_vertex>",
@@ -54,7 +55,15 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
       if(bench.x<5.01 && bench.y<.80)weight=0.;
       float bend=sin(base.x*1.23+base.y*.85+elapsed)*position.y;
       vec2 offset=mat2(cos(t),sin(t),-sin(t),cos(t))*position.xz;
-      offset.x+=bend*.012;
+      vMapUv=(vec2(base.x,pitchSpan.y-base.y)+vec2(8.,-8.))/pitchSpan;
+      ${fine ? `
+      // Pin roots to the surface. Worn patches expose more earth and the
+      // mower bends tips in the direction used by the distant pitch.
+      vec4 bed=texture2D(trafficMap,vMapUv);
+      float lean=(bed.a*255.-128.)/127.;
+      weight*=bladeScale*(1.-.87*min(1.,bed.g+bed.r*.30))*(1.-.55*bed.b);
+      offset.y+=lean*.009*position.y*position.y*weight;
+      offset.x+=bend*weight*${wind ? ".013" : ".0035"}*(.7+.3*rootData.w);` : "offset.x+=bend*.012;"}
       for(int i=0;i<6;i++){
         vec2 diff=base-boots[i];
         float tread=1.-smoothstep(.07,.205,length(diff));
@@ -63,7 +72,6 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
       }
       vec3 transformed=vec3(base.x+offset.x,position.y*${fine ? "(.012+rootData.w*.016)" : "(.016+rootData.w*.017)"}*weight,base.y+offset.y);
       if(weight<=0.)transformed.y=-.04;
-      vMapUv=(vec2(base.x,pitchSpan.y-base.y)+vec2(8.,-8.))/pitchSpan;
       bladeShade=${fine ? ".50+position.y*.80+(fract(rootData.w*7.3)-.5)*.36" : ".63+position.y*.59+rootData.w*.12"};
     `,
       );
