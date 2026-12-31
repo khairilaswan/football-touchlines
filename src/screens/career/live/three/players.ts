@@ -1,5 +1,6 @@
 import { attention } from "./awareness";
 import { pressure } from "./tackles";
+import { ContactPose, PlayerContacts } from "./playerContact";
 import { collect, guardArm, throwBall, throwIn } from "./handling";
 import { playerSurface } from "./playerSurface";
 import { duelLeg, duelPose, saveLimb } from "./duels";
@@ -109,6 +110,7 @@ export function buildPlayers(
     raised = new T.Quaternion();
   const boots: T.Bone[] = [],
     centres: T.Vector3[] = [];
+  const contacts = new PlayerContacts();
   const rigs = Array.from({ length: 25 }, (_, i) => {
     const official = i >= 22,
       goal = !official && i % 11 === 0,
@@ -177,6 +179,7 @@ export function buildPlayers(
       return turn;
     }
     const layers = new Layers();
+    const contactPose = !official && !keeper && !dress ? new ContactPose() : undefined;
     const balance = new Float32Array(layers.values.length);
     const chest = bones[16],
       neck = bones[17];
@@ -272,8 +275,9 @@ export function buildPlayers(
       const available = 1 - acting;
       // A crossing of the two tracks must not kick the marker backwards
       // at sprint speed as the nearest shoulder changes.
-      const adjustX = damp(roomX, press?.x ?? 0, 17) - roomX;
-      const adjustZ = damp(roomZ, press?.z ?? 0, 17) - roomZ;
+      const collision = contactPose && contacts.bodies[i];
+      const adjustX = damp(roomX, collision?.x ?? 0, 17) - roomX;
+      const adjustZ = damp(roomZ, collision?.z ?? 0, 17) - roomZ;
       const share = reset ? 1 : Math.min(1, 1.8 * dt / Math.max(1e-6, Math.hypot(adjustX, adjustZ)));
       roomX += adjustX * share;
       roomZ += adjustZ * share;
@@ -734,6 +738,11 @@ export function buildPlayers(
         ? acting + (1 - acting) * (1 - kick) * (1 - throwing) * (1 - plantThrow) * (1 - challenge) * (1 - fall) * (1 - dive) * (1 - scoop) * (1 - block) * (1 - aerial) * (1 - kneel) * (1 - (act?.turn ?? 0))
         : 0;
       if (mover) {
+        // The shared shoulder load absorbs acceleration along the line
+        // between the two bodies. Banking on it again pushes them apart.
+        const ax = pos?.ax ?? 0, az = pos?.ay ?? 0;
+        const nx = collision?.nx ?? 0, nz = collision?.nz ?? 0;
+        const normal = (ax * nx + az * nz) * available;
         mover.stride({
           x: strideX, z: strideZ, yaw, speed, phase, length, pivot, time, dt, reset,
           vx: pos ? vx : sin(yaw) * speed, vz: pos ? vz : cos(yaw) * speed,
@@ -743,7 +752,7 @@ export function buildPlayers(
           carry: control,
           contest: action ? { shoulder: shoulderLoad, jockey, runner } : undefined,
           ball: action && f.bz < 0.25 && distance < 1.6 ? rolling.set(bm, f.bz + 0.119, bym) : undefined,
-          ax: pos?.ax ?? 0, az: pos?.ay ?? 0,
+          ax: ax - nx * normal, az: az - nz * normal,
           ready: Math.max(ready, 0.6 * contain, 0.45 * shielding),
           keeper: keeper ? { spring, load: compress, step: stepAcross } : undefined,
           watch, gaze,
@@ -762,6 +771,11 @@ export function buildPlayers(
         neck.rotateX(0.4 * act.nod * free);
         skull.rotateX(0.6 * act.nod * free);
         skull.rotateY((act.shake ?? 0) * free);
+      }
+      if (contactPose && collision) {
+        const response = act || delivery || taking ? 0 : 1 - Math.max(acting, challenge, fall, kick, aerial, runner?.weight ?? 0);
+        contactPose.update(collision, yaw, response, dt, reset);
+        contactPose.body(bones, profile.scale, control);
       }
       root.updateMatrixWorld(true);
       if (header || (glove && !diving && !spreading)) aerialReach(root, skull, bones[12], bones[6], impact, touchAge, header ? "header" : caught ? "catch" : "parry");
@@ -1093,6 +1107,7 @@ export function buildPlayers(
           shoulder.quaternion.slerp(raised, taking.wave);
           elbow.quaternion.slerp(raised.setFromAxisAngle(ELBOW, -0.25 - 0.85 * beat), taking.wave);
         }
+        contactPose?.arm(bones, side, control);
         shrug(bones[side === 1 ? 19 : 18], shoulder, side);
         if (act && free > 0) {
           const a = act.arms[side === 1 ? 1 : 0];
@@ -1197,7 +1212,9 @@ export function buildPlayers(
     celebrating = party(f, events, guests);
     const leaders = dress ? [] : captains(f, [home.captain_id, away.captain_id], people);
     const responses = reactions(f, actors, events, people);
-    rigs.forEach((update, i) => update(f, actors, events, dt, strike, acts?.get(i) ?? celebrating?.acts.get(i) ?? responses.get(i), leaders.includes(i)));
+    const gesture = (i: number) => acts?.get(i) ?? celebrating?.acts.get(i) ?? responses.get(i);
+    if (!dress) contacts.solve(f, i => !!gesture(i), i => looks?.[f.slots[i]]);
+    rigs.forEach((update, i) => update(f, actors, events, dt, strike, gesture(i), leaders.includes(i)));
   };
   function detail(camera: Pick<T.PerspectiveCamera, "position" | "projectionMatrix">, height: number, intro?: number) {
     const projected = height * 0.91 * camera.projectionMatrix.elements[5];
