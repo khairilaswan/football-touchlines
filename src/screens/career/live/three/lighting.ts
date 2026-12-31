@@ -1,4 +1,5 @@
 import * as T from "three";
+import { airProfile, type MatchAir } from "./matchAir";
 import type { Daylight } from "./daylight";
 import type { Budget } from "./quality";
 import { daySky, eveningOf, eveningSky } from "./sky";
@@ -158,6 +159,7 @@ export function lights(
   renderer: T.WebGLRenderer,
   floodlights?: Point[],
   masts?: Point[],
+  atmosphere?: MatchAir,
 ) {
   const { floodlit, kickoff } = day;
   const cloudy = ["overcast", "rain", "snow"].includes(weather);
@@ -170,7 +172,8 @@ export function lights(
   };
   const { lerp } = T.MathUtils;
   scene.background = new T.Color(cloudy ? 0xb5c7d4 : 0x90c5ed);
-  const fog = new T.Fog(0, cloudy ? 34 : 48, cloudy ? 228 : 330);
+  // Low has no depth resolve. Match the optical depth at the far touchline.
+  const fog = atmosphere ? null : new T.FogExp2(0, Math.sqrt(airProfile(weather).extinction / W));
   const fogged = blend(cloudy ? 0x45535e : 0x334452, cloudy ? 0xa5b2bf : 0x8da5bf);
   scene.fog = fog;
   const centre = new T.Vector3(L / 2, 0, W / 2);
@@ -238,49 +241,11 @@ export function lights(
   const places = hung.every((at, i): at is Point => !!at && at[1] >= 18 && hung.indexOf(at) === i) ? hung : spots;
   const lamps = corners ? places.map((at) => floodlight(at, centre, Math.min(2048, limit * 0.75))) : [];
   lamps.forEach(({ lamp }) => scene.add(lamp, lamp.target));
-  const mist = { value: 0 };
+  // Imported grounds may have fewer than four fixtures. Keep the real
+  // origins for scattering even when the shadow rig needs fallback lights.
+  atmosphere?.fixtures(masts ?? (places === spots && floodlights ? fixtures ?? [] : places));
   const dark = { value: 0 };
   let setBanks: ReturnType<typeof lightBowl> | undefined;
-  if (corners)
-    for (const from of masts ?? places) {
-      // The visible beam always starts at the physical fixture.
-      const source = new T.Vector3(...from);
-      const axis = centre.clone().sub(source);
-      const beam = new T.Mesh(
-        new T.CylinderGeometry(1.4, 18, axis.length(), 28, 1, true),
-        new T.ShaderMaterial({
-          transparent: true,
-          depthWrite: false,
-          side: T.BackSide,
-          blending: T.AdditiveBlending,
-          uniforms: { density: mist },
-          // Evaluate the view angle per pixel. Interpolating brightness
-          // across long triangles makes a fan of bright stripes in wide shots.
-          vertexShader: `varying vec3 ray,wall;
-          varying float along;
-          void main(){
-            vec4 v=modelViewMatrix*vec4(position,1.);
-            ray=v.xyz;
-            wall=normalMatrix*normal;
-            along=uv.y;
-            gl_Position=projectionMatrix*v;
-          }`,
-          fragmentShader: `varying vec3 ray,wall;
-          varying float along;
-          uniform float density;
-          void main(){
-            float facing=max(0.,dot(normalize(wall),normalize(ray)));
-            float scatter=facing*facing*along*along*along;
-            // Feather the ends near both the housing and the grass.
-            scatter*=smoothstep(.1,.48,along)*(1.-smoothstep(.94,1.,along));
-            gl_FragColor=vec4(.61,.81,1.,scatter*density);
-          }`,
-        }),
-      );
-      beam.position.lerpVectors(source, centre, 0.5);
-      beam.quaternion.setFromUnitVectors(new T.Vector3(0, -1, 0), axis.normalize());
-      scene.add(beam);
-    }
   const env = q.detail > 0 && (renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float"));
   // Keep the sky fill well below the sun. An even, bright fill removes the
   // shape from bodies and stands and reads as a lit model. The ground colour
@@ -344,10 +309,10 @@ export function lights(
       aim(view.x, view.z, shadowReach(view.half));
     });
     if (side) side.intensity = 2.25 * lit;
-    mist.value = (cloudy ? 0.16 : 0.082) * lit * lit;
+    atmosphere?.update(sun, light.sun, air, lit);
     dark.value = 1 - air;
     setBanks?.(lit);
-    fogged(fog.color, air);
+    if (fog) fogged(fog.color, air);
     skies(hemisphere.color, air);
     turf(hemisphere.groundColor, air);
     hemisphere.intensity = lerp(corners ? 0.83 : 1.38, cloudy ? 2 : plain ? 1.22 : 0.78, air) - (env ? 0.34 : 0);

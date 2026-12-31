@@ -1,6 +1,7 @@
 import * as T from "three";
 import type { Budget } from "./quality";
 import type { Angle } from "./director";
+import type { MatchAir } from "./matchAir";
 
 /** Depth of field per camera, in pixels of blur at 720 lines. Broadcast
  * cameras use deep focus like a real outside broadcast: a sharp crowd reads
@@ -93,7 +94,7 @@ export function broadcastLens(
   renderer: T.WebGLRenderer,
   camera: T.PerspectiveCamera,
   q: Budget,
-  look: { night: boolean; weather: string; glow?: boolean; film?: boolean } = { night: false, weather: "clear" },
+  look: { night: boolean; weather: string; glow?: boolean; film?: boolean; air?: MatchAir } = { night: false, weather: "clear" },
   quiet?: Quiet,
 ) {
   // Low skips the full-screen resolve and its second pair of render targets.
@@ -298,6 +299,7 @@ export function broadcastLens(
   const grade = gradeFor(look.night, look.weather);
   const uniforms = {
     ...shared,
+    ...look.air?.uniforms,
     lastFrame: { value: history[0]?.texture },
     blend: { value: 0 },
     inverseVP: { value: new T.Matrix4() },
@@ -321,6 +323,7 @@ export function broadcastLens(
   if (quiet) defines.QUIET = 1;
   if (look.film) defines.FILM = 1;
   if (matchAO) defines.MATCH_AO = 1;
+  if (look.air) defines.MATCH_AIR = 1;
   const bloom = (quiet ? quiet.bloom : look.glow) && hdr ? glowChain(renderer, screen) : undefined;
   if (bloom) defines.GLOW = 1;
   const mat = new T.ShaderMaterial({
@@ -336,8 +339,10 @@ export function broadcastLens(
     #ifdef TEMPORAL
     uniform sampler2D lastFrame;
     uniform float blend;
-    uniform mat4 previousView,inverseVP;
+    uniform mat4 previousView;
     #endif
+    uniform mat4 inverseVP;
+    ${look.air?.shader ?? ""}
     #ifdef OCCLUSION
     uniform sampler2D aoMap;
     uniform vec2 aoPixel;
@@ -402,7 +407,8 @@ export function broadcastLens(
     }
     void main(){
       vec3 centre=lightAt(coord);
-      float z=distanceAt(coord);
+      float rawDepth=texture2D(depthMap,coord).r;
+      float z=viewDistance(rawDepth);
       vec3 light=centre;
       if(aperture>0.){
         float delta=abs(z-focus)/max(z,focus*.78);
@@ -450,8 +456,11 @@ export function broadcastLens(
         #endif
       }
       #endif
+      #if defined(TEMPORAL) || defined(MATCH_AIR)
+      vec4 hit=inverseVP*vec4(coord*2.-1.,rawDepth*2.-1.,1.);
+      #endif
       #ifdef TEMPORAL
-      vec4 old=previousView*inverseVP*vec4(coord*2.-1.,texture2D(depthMap,coord).r*2.-1.,1.);
+      vec4 old=previousView*hit;
       vec2 prior=old.xy/max(old.w,.00001)*.5+.5;
       vec2 motion=prior-coord;
       float speed=length(motion/pixel);
@@ -464,6 +473,9 @@ export function broadcastLens(
         float same=1.-smoothstep(.15,.65,abs(distanceAt(tap)-z));
         light=mix(light,lightAt(tap),.18*same*smoothstep(2.,12.,speed));
       }
+      #endif
+      #ifdef MATCH_AIR
+      light=throughAir(light,hit.xyz/max(hit.w,.00001)-observer,rawDepth>=1.);
       #endif
       #ifdef GLOW
       light+=texture2D(glowMap,coord).rgb*glow;
@@ -553,7 +565,9 @@ export function broadcastLens(
         camera.projectionMatrix.elements[9] += (2 * dy) / height;
         camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       } else phase = 0;
-      vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      // Rasterize at the offset sample, but reconstruct air and reproject
+      // its history at the pixel centre. Jitter is not camera motion.
+      vp.multiplyMatrices(look.air ? projection : camera.projectionMatrix, camera.matrixWorldInverse);
       uniforms.inverseVP.value.copy(vp).invert();
       uniforms.blend.value = valid ? 1 : 0;
       // The first still frame blends as in motion, then all weigh the same.
