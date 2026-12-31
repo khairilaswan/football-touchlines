@@ -1,21 +1,29 @@
 import * as T from "three";
 import type { MatchFrame } from "../matchFrame";
 import { periodIndexAt } from "../../../../talk/filmHelpers";
+import type { TurfBed } from "./turfBed";
 
 // Traffic depends on the match clock. Seeking backwards rebuilds the
 // visible prefix and respects the original orientation of each half.
-export function trafficMap(L: number, W: number) {
-  const w = 192,
-    h = 128,
-    pixels = new Uint8Array(w * h);
-  const map = new T.DataTexture(pixels, w, h, T.RedFormat);
+export function trafficMap(L: number, W: number, bed?: TurfBed) {
+  const scale = bed ? 2 : 1, channels = bed ? 4 : 1;
+  const w = 192 * scale, h = 128 * scale;
+  const pixels = new Uint8Array(w * h * channels);
+  bed?.paint(pixels, w, h);
+  const map = new T.DataTexture(pixels, w, h, bed ? T.RGBAFormat : T.RedFormat);
   map.minFilter = map.magFilter = T.LinearFilter;
   map.needsUpdate = true;
+  const stamp: [number, number][] = [];
+  for (let j = -scale; j <= scale; j++)
+    for (let i = -scale; i <= scale; i++) {
+      const falloff = (i * i + j * j) / (scale * scale);
+      stamp.push([(i + j * w) * channels, Math.round(11 * Math.exp(-0.85 * falloff))]);
+    }
   let next = 0;
   function advance(f: Pick<MatchFrame, "at" | "periods" | "fps" | "f0">) {
     const step = Math.max(1, Math.round(f.fps * 3));
     if (f.f0 < next - step) {
-      pixels.fill(0);
+      for (let i = 0; i < pixels.length; i += channels) pixels[i] = 0;
       next = 0;
     }
     if (next > f.f0) return;
@@ -27,11 +35,10 @@ export function trafficMap(L: number, W: number) {
         if (x < 0 || x > L || z < 0 || z > W) continue;
         const u = Math.floor((((swap ? L - x : x) + 8) * w) / (L + 16));
         const v = Math.floor((((swap ? z : W - z) + 8) * h) / (W + 16));
-        for (let j = -1; j <= 1; j++)
-          for (let i = -1; i <= 1; i++) {
-            const idx = u + i + (v + j) * w;
-            pixels[idx] = Math.min(255, pixels[idx] + (i === 0 && j === 0 ? 11 : i * j === 0 ? 5 : 2));
-          }
+        for (const [offset, intensity] of stamp) {
+          const idx = (u + v * w) * channels + offset;
+          pixels[idx] = Math.min(255, pixels[idx] + intensity);
+        }
       }
     }
     map.needsUpdate = true;
