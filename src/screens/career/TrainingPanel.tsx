@@ -39,7 +39,10 @@ import {
   repeatWeight,
   venueIconFor,
 } from "../../agenda/routineHelpers";
-import { clockOf } from "../../agenda/types";
+import { agendaApi } from "../../agenda/api";
+import BookDialog from "../../agenda/BookDialog";
+import { type AgendaView, clockOf } from "../../agenda/types";
+import { academyTeams } from "../../facilities/types";
 
 type View = "plan" | "squad" | "coaches" | "report";
 
@@ -127,6 +130,7 @@ export default function TrainingPanel({
   team,
   previewView,
   onPreviewChange,
+  onChange,
   embedded = false,
 }: {
   refresh: number;
@@ -134,6 +138,8 @@ export default function TrainingPanel({
   team?: "senior" | "reserve" | "youth";
   previewView?: TrainingView;
   onPreviewChange?: (c: TrainingChange) => void;
+  /** After a visit went in the diary. */
+  onChange?: () => void;
   embedded?: boolean;
 }) {
   const [prefs] = usePrefs();
@@ -145,6 +151,9 @@ export default function TrainingPanel({
   const [picked, setPicked] = useState<Id | null>(null);
   const [pending, setPending] = useState(false);
   const [watching, setWatching] = useState(false);
+  /** The diary, while a visit to an academy team is being planned. */
+  const [diary, setDiary] = useState<AgendaView | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   const view = previewView ?? fetchedView;
 
@@ -188,6 +197,18 @@ export default function TrainingPanel({
   const player = view.players.find((p) => p.id === picked) ?? null;
 
   const isSubTeam = !!team && team !== "senior";
+
+  async function planVisit() {
+    setError(null);
+    setNote(null);
+    try {
+      const d = await agendaApi.hud();
+      if (d.active) setDiary(d);
+      else setError("Only the owner, director and manager keep a club diary.");
+    } catch (e) {
+      setError(String(e));
+    }
+  }
   const readiness = computeTrainingReadiness(view);
   const presence =
     view.presence ??
@@ -213,17 +234,41 @@ export default function TrainingPanel({
         ? `Asst. covered ${presence.excused_hours}h (excused)`
         : "Pitch-side · 100%";
 
-  const watch = !isSubTeam && !previewView && (
-    <button type="button" className="secondary small" onClick={() => setWatching(true)} data-tip="See the squad train in 3D. It takes no time.">
-      Watch training
-    </button>
+  const watch = !previewView && (
+    <>
+      <button type="button" className="secondary small" onClick={() => setWatching(true)} data-tip="See the squad train in 3D. It takes no time.">
+        Watch training
+      </button>
+      {isSubTeam && (
+        <button type="button" className="secondary small" onClick={planVisit} data-tip={`Plan a visit to ${academyTeams[team]} training in your diary.`}>
+          Add to schedule
+        </button>
+      )}
+    </>
   );
   return (
     <div className={`training ${isV4 ? "v4-training-screen" : ""}`}>
       {watching && (
         <Suspense fallback={null}>
-          <TrainingGround refresh={refresh} onClose={() => setWatching(false)} />
+          <TrainingGround team={team} refresh={refresh} onClose={() => setWatching(false)} />
         </Suspense>
+      )}
+      {isSubTeam && diary && (
+        <BookDialog
+          view={diary}
+          initial={{ kind: "academy", team }}
+          onClose={() => setDiary(null)}
+          onBooked={(_, message) => {
+            setDiary(null);
+            setNote(message);
+            onChange?.();
+          }}
+        />
+      )}
+      {note && (
+        <p className="ok-text" role="status">
+          {note}
+        </p>
       )}
       {isV4 && (
         <section className="v4-screen-hero v4-training-hero" style={{ padding: "14px 20px" }} aria-label="Squad Schedule header">

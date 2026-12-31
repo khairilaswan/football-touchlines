@@ -17,8 +17,8 @@ function tiredness({ player, freshness }: GroundPlayer) {
   return Math.min(1, legs + (freshness === "jaded" ? 0.4 : freshness === "tiring" ? 0.15 : 0));
 }
 
-/** The session to open with: the one that is on now, else the next one on the pitch, else the first one of the day. */
-export function onNow({ sessions, minute }: TrainingGroundView) {
+/** The session to open with: the one that is on at `minute`, else the next one on the pitch, else the first one of the day. */
+export function onNow({ sessions, minute: now }: TrainingGroundView, minute = now) {
   const outdoors = sessions.filter((s) => programmes[s.scene]);
   return outdoors.find((s) => minute < s.start + 60) ?? outdoors[0] ?? sessions[0];
 }

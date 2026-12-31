@@ -308,11 +308,17 @@ pub(crate) fn whereabouts_on(
             }
             let injured = career.players.get(&id).is_some_and(|s| s.injury_days > 0);
             let b = career.training.daily_blocks;
+            // The U21s follow the first team's plan until the manager gives them their own.
+            let own_week = p.squad == crate::model::SquadRole::Reserve && career.extra.develop.u21_training.is_some();
             let own;
             let dp = match plan {
                 Some(plan) => plan,
                 None => {
-                    own = crate::career::training::day_plan(world, career, d);
+                    own = if own_week {
+                        crate::career::training::team_day_plan(world, career, p.squad, d)
+                    } else {
+                        crate::career::training::day_plan(world, career, d)
+                    };
                     &own
                 }
             };
@@ -350,7 +356,7 @@ pub(crate) fn whereabouts_on(
                 if injured {
                     return w(Some(Place::TrainingGround), "Treatment with the physio", Some(b.afternoon_end));
                 }
-                if day_after_match(career, d) {
+                if day_after_match(career, d) && !own_week {
                     return if minute < b.morning_end {
                         w(Some(Place::TrainingGround), "Recovery session", Some(b.morning_end))
                     } else if coin(career, who, d, "recovery_town") < 0.25 {
@@ -404,7 +410,7 @@ pub(crate) fn whereabouts_on(
             }
             if !injured
                 && !rest_day
-                && !day_after_match(career, d)
+                && (own_week || !day_after_match(career, d))
                 && (b.extra_start..b.extra_end).contains(&minute)
                 && planned_hourly_session(dp, minute).is_some_and(|s| s.is_active_player())
             {

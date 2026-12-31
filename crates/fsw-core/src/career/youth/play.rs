@@ -72,7 +72,7 @@ fn walkover(career: &mut Career, i: usize, sides: &[(usize, Vec<Id>, Vec<Id>)]) 
 
 /// A club's youth side: the academy's tactic for the career club, the
 /// club's own style for everyone else.
-fn sheet(world: &World, career: &Career, club: Id, age: &str, ids: &[Id]) -> TeamSheet {
+pub(crate) fn sheet(world: &World, career: &Career, club: Id, age: &str, ids: &[Id]) -> TeamSheet {
     let user = club == career.club_id && career.seat.at_club();
     let reserve = age != "u18" && age != "u19" && age != "u17";
     let tactic = if user {

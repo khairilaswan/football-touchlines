@@ -22,6 +22,7 @@
 //!   match days (ease off the day before, recover the day after) that the
 //!   manager can switch off.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -1507,13 +1508,11 @@ pub fn season_end_date(career: &Career) -> Date {
 /// Rolling 2-week training horizon: Weeks 1–2 (`0..14` days ahead) are planned automatically;
 /// Week 3+ stays unplanned until the manager explicitly clicks "Plan week early" or edits a date.
 pub fn is_training_planned(career: &Career, date: Date) -> bool {
-    let offset = career.date.days_until(date);
-    if offset < 14 {
-        return true;
-    }
-    let mon = monday_of(date);
-    career.training.early_planned_weeks.contains(&mon)
-        || career.training.date_overrides.contains_key(&date)
+    planned_by(&career.training, career.date, date)
+}
+
+fn planned_by(t: &Training, today: Date, date: Date) -> bool {
+    today.days_until(date) < 14 || t.early_planned_weeks.contains(&monday_of(date)) || t.date_overrides.contains_key(&date)
 }
 
 fn place_key_of(p: super::agenda::Place) -> &'static str {
@@ -2048,6 +2047,94 @@ fn day_plan_inner(world: &World, career: &Career, date: Date, index: Option<&Day
     }
 }
 
+/// The training of one of the academy teams: its own, or the academy's week for the U18s.
+/// None: the U21s follow the first team's plan.
+fn team_training(career: &Career, team: SquadRole) -> Option<Cow<'_, Training>> {
+    let own = match team {
+        SquadRole::Senior => return None,
+        SquadRole::Reserve => &career.extra.develop.u21_training,
+        SquadRole::Youth => &career.extra.develop.u18_training,
+    };
+    match own {
+        Some(t) => Some(Cow::Borrowed(t)),
+        None => (team == SquadRole::Youth).then(|| Cow::Owned(default_team_training(career, team))),
+    }
+}
+
+/// A day of an academy team by its own week. The rules around the first team's matches do not count for it.
+fn team_day(t: &Training, today: Date, date: Date) -> DayPlan {
+    let planned = planned_by(t, today, date);
+    let wd = usize::from(date.weekday());
+    let changed = t.date_overrides.get(&date).and_then(|v| <[Session; HOURLY_SLOTS]>::try_from(v.as_slice()).ok());
+    let (sessions, hourly) = match changed {
+        _ if !planned => ([Session::Rest; SLOTS], [Session::Rest; HOURLY_SLOTS]),
+        Some(hours) => (sync_summary_day(&hours), hours),
+        None => (t.schedule[wd], t.hourly[wd]),
+    };
+    DayPlan {
+        date,
+        sessions,
+        changed: Vec::new(),
+        match_today: None,
+        after_match: false,
+        load: sessions.iter().map(|s| s.load()).sum(),
+        md_tag: None,
+        non_starter_topup: false,
+        rest_day: false,
+        congested: false,
+        hourly: hourly.to_vec(),
+        hourly_changed: Vec::new(),
+        conflicts: Vec::new(),
+        planned,
+        venue: String::new(),
+        venue_key: String::new(),
+        match_away: false,
+        match_kickoff: None,
+        events: Vec::new(),
+    }
+}
+
+/// The day of the first team, or of an academy team with the matches of that team.
+pub fn team_day_plan(world: &World, career: &Career, team: SquadRole, date: Date) -> DayPlan {
+    team_days(world, career, team, date..=date).remove(0)
+}
+
+pub(crate) fn team_days(world: &World, career: &Career, team: SquadRole, dates: std::ops::RangeInclusive<Date>) -> Vec<DayPlan> {
+    let index = DayPlanIndex::new(career);
+    let own = team_training(career, team);
+    let matches = if team == SquadRole::Senior { BTreeMap::new() } else { super::extra::develop::match_days(world, career, team == SquadRole::Reserve) };
+    (0..=dates.start().days_until(*dates.end()))
+        .map(|d| {
+            let date = dates.start().add_days(d);
+            let mut plan = match &own {
+                Some(t) => team_day(t, career.date, date),
+                None => day_plan_indexed(world, career, date, &index),
+            };
+            if team == SquadRole::Senior {
+                return plan;
+            }
+            // The first team's match, and the manager's diary, are not theirs.
+            let game = matches.get(&date);
+            plan.match_today = game.map(|(name, _)| name.clone());
+            plan.match_away = game.is_some_and(|(_, away)| *away);
+            plan.match_kickoff = None;
+            plan.md_tag = game.map(|_| "MD".to_string());
+            plan.conflicts.clear();
+            plan.events.clear();
+            plan.rest_day = plan.planned && game.is_none() && !plan.hourly.iter().any(|s| s.is_active_player());
+            let (venue, key) = match game {
+                Some((_, true)) => ("Away match", "away_stadium"),
+                Some(_) => ("Home match", "stadium"),
+                None if plan.rest_day => ("Rest Day", "home"),
+                None if team == SquadRole::Youth => ("Youth Academy", "academy"),
+                None => ("Training Ground", "training_ground"),
+            };
+            (plan.venue, plan.venue_key) = (venue.to_string(), key.to_string());
+            plan
+        })
+        .collect()
+}
+
 /// Whether a player does recovery work alone today: on a rest load, too tired, or after yesterday's match.
 pub(crate) fn only_recovers(career: &Career, id: Id, plan: &DayPlan, played_yesterday: bool) -> bool {
     let t = &career.training;
@@ -2165,80 +2252,11 @@ pub fn daily(world: &mut World, career: &mut Career) {
         plan.sessions.iter().copied().filter(|s| !matches!(s, Session::Rest | Session::FreeEasy)).collect()
     };
     let mut injuries = Vec::new();
-    // Academy & Reserve team plans (fall back to academy/first-team schedule when unset).
-    let wd = usize::from(today.weekday());
-    let u21_plan = career.extra.develop.u21_training.as_ref().map(|tr| {
-        let sess = tr.schedule[wd];
-        DayPlan {
-            date: today,
-            sessions: sess,
-            changed: Vec::new(),
-            match_today: None,
-            after_match: false,
-            load: sess.iter().map(|s| s.load()).sum(),
-            md_tag: None,
-            non_starter_topup: false,
-            rest_day: false,
-            congested: false,
-            hourly: Vec::new(),
-            hourly_changed: Vec::new(),
-            conflicts: Vec::new(),
-            planned: true,
-            venue: "Training Ground".into(),
-            venue_key: "training_ground".into(),
-            match_away: false,
-            match_kickoff: None,
-            events: Vec::new(),
-        }
-    });
-    let u18_plan = career.extra.develop.u18_training.as_ref().map(|tr| {
-        let sess = tr.schedule[wd];
-        DayPlan {
-            date: today,
-            sessions: sess,
-            changed: Vec::new(),
-            match_today: None,
-            after_match: false,
-            load: sess.iter().map(|s| s.load()).sum(),
-            md_tag: None,
-            non_starter_topup: false,
-            rest_day: false,
-            congested: false,
-            hourly: Vec::new(),
-            hourly_changed: Vec::new(),
-            conflicts: Vec::new(),
-            planned: true,
-            venue: "Youth Academy".into(),
-            venue_key: "academy".into(),
-            match_away: false,
-            match_kickoff: None,
-            events: Vec::new(),
-        }
-    });
+    // The academy teams train by the three sessions of their day, not by the hour.
+    let by_sessions = |team| team_training(career, team).map(|t| DayPlan { hourly: Vec::new(), ..team_day(&t, today, today) });
+    let (u21_plan, u18_plan) = (by_sessions(SquadRole::Reserve), by_sessions(SquadRole::Youth));
     let u21_intensity = career.extra.develop.u21_training.as_ref().map(|tr| tr.intensity);
     let u18_intensity = career.extra.develop.u18_training.as_ref().map(|tr| tr.intensity);
-    let academy_sessions = super::academy::sessions_on(career, today);
-    let academy_plan = DayPlan {
-        date: today,
-        sessions: academy_sessions,
-        changed: Vec::new(),
-        match_today: None,
-        after_match: false,
-        load: academy_sessions.iter().map(|s| s.load()).sum(),
-        md_tag: None,
-        non_starter_topup: false,
-        rest_day: false,
-        congested: false,
-        hourly: Vec::new(),
-        hourly_changed: Vec::new(),
-        conflicts: Vec::new(),
-        planned: true,
-        venue: "Youth Academy".into(),
-        venue_key: "academy".into(),
-        match_away: false,
-        match_kickoff: None,
-        events: Vec::new(),
-    };
     let late_heavy_hours = plan
         .hourly
         .iter()
@@ -2253,16 +2271,8 @@ pub fn daily(world: &mut World, career: &mut Career) {
         let is_senior = p.squad == crate::model::SquadRole::Senior;
         let day = match p.squad {
             crate::model::SquadRole::Reserve => u21_plan.as_ref().unwrap_or(&plan),
-            crate::model::SquadRole::Youth => {
-                if let Some(ref p18) = u18_plan {
-                    p18
-                } else if super::academy::trains_in_academy(career, p) {
-                    &academy_plan
-                } else {
-                    &plan
-                }
-            }
-            crate::model::SquadRole::Senior => &plan,
+            crate::model::SquadRole::Youth if super::academy::trains_in_academy(career, p) => u18_plan.as_ref().unwrap_or(&plan),
+            _ => &plan,
         };
         let (sessions, load, trained) = player_day(career, p, day, played);
         let eff_scale = if is_senior { presence_eff } else { 1.0 };
@@ -4246,11 +4256,27 @@ pub enum Change {
     EmailPrefs { prefs: TrainingEmailPrefs },
 }
 
-fn default_team_training(club: Id) -> Training {
-    let mut t = Training::default();
-    t.club_id = Some(club);
-    t.delegate = true;
+/// What an academy team trains until the manager changes something: the U21s the first team's week, the U18s the academy's.
+fn default_team_training(career: &Career, team: SquadRole) -> Training {
+    let mut t = Training { club_id: Some(career.club_id), delegate: true, ..Training::default() };
+    if team == SquadRole::Youth {
+        let key = super::academy::plan_key(career);
+        if let (Some(schedule), Some(hourly)) = (preset(key), hourly_preset(key)) {
+            (t.schedule, t.hourly, t.plan) = (schedule, hourly, Some(key.to_string()));
+        }
+    } else {
+        (t.schedule, t.hourly, t.plan) = (career.training.schedule, career.training.hourly, career.training.plan.clone());
+    }
     t
+}
+
+/// The team that a page of the game names: "reserve", "youth", or else the first team.
+fn role_of_team(team: Option<&str>) -> SquadRole {
+    match team {
+        Some("reserve") => SquadRole::Reserve,
+        Some("youth") => SquadRole::Youth,
+        _ => SquadRole::Senior,
+    }
 }
 
 pub fn apply(world: &World, career: &mut Career, change: Change) -> Result<(), String> {
@@ -4282,11 +4308,13 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
     let mut clash_resolution: Option<(Id, Date, bool)> = None;
     let mut mentored_player: Option<Id> = None;
     let mut email_prefs_update: Option<TrainingEmailPrefs> = None;
+    let role = role_of_team(team);
+    let fresh = (role != SquadRole::Senior).then(|| default_team_training(career, role));
     {
-        let t = match team {
-            Some("reserve") => career.extra.develop.u21_training.get_or_insert_with(|| default_team_training(club)),
-            Some("youth") => career.extra.develop.u18_training.get_or_insert_with(|| default_team_training(club)),
-            _ => &mut career.training,
+        let t = match role {
+            SquadRole::Reserve => career.extra.develop.u21_training.get_or_insert_with(|| fresh.unwrap_or_default()),
+            SquadRole::Youth => career.extra.develop.u18_training.get_or_insert_with(|| fresh.unwrap_or_default()),
+            SquadRole::Senior => &mut career.training,
         };
         match change {
             Change::Session { day, slot, session } => {
@@ -4421,6 +4449,10 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
             }
             Change::ReplanWeek => {
                 t.delegate = true;
+                if role != SquadRole::Senior {
+                    t.date_overrides.retain(|d, _| *d < career_date);
+                    t.manager_overrides.clear();
+                }
                 trigger_delegate = true;
                 realign_meetings = true;
             }
@@ -4654,32 +4686,18 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
     let club = career.club_id;
     let base = baseline();
     let fallback;
-    let role_filter = match team {
-        Some("reserve") => Some(crate::model::SquadRole::Reserve),
-        Some("youth") => Some(crate::model::SquadRole::Youth),
-        _ => None,
-    };
-    let t = match team {
-        Some("reserve") => match career.extra.develop.u21_training.as_ref() {
-            Some(tr) => tr,
-            None => {
-                fallback = default_team_training(club);
-                &fallback
-            }
-        },
-        Some("youth") => match career.extra.develop.u18_training.as_ref() {
-            Some(tr) => tr,
-            None => {
-                fallback = default_team_training(club);
-                &fallback
-            }
-        },
-        _ => {
+    let role = role_of_team(team);
+    let t = match role {
+        SquadRole::Reserve | SquadRole::Youth => {
+            fallback = team_training(career, role).unwrap_or_else(|| Cow::Owned(default_team_training(career, role)));
+            &*fallback
+        }
+        SquadRole::Senior => {
             if career.training.club_id == Some(club) {
                 &career.training
             } else {
-                fallback = Training::default();
-                &fallback
+                fallback = Cow::Owned(Training::default());
+                &*fallback
             }
         }
     };
@@ -4705,10 +4723,7 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
         .collect();
     let mut players: Vec<TrainingPlayer> = world
         .squad(club)
-        .filter(|p| match role_filter {
-            Some(role) => p.squad == role,
-            None => p.squad == crate::model::SquadRole::Senior || p.squad == crate::model::SquadRole::Youth,
-        })
+        .filter(|p| p.squad == role || (role == SquadRole::Senior && p.squad == SquadRole::Youth))
         .map(|p| {
             let live_pt = career.training.players.get(&p.id).unwrap_or(&fresh);
             let team_pt = t.players.get(&p.id);
@@ -4796,8 +4811,7 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
         days: {
             let end = season_end_date(career);
             let span = career.date.days_until(end).clamp(13, 370);
-            let idx = DayPlanIndex::new(career);
-            (0..=span).map(|d| day_plan_indexed(world, career, career.date.add_days(d), &idx)).collect()
+            team_days(world, career, role, career.date..=career.date.add_days(span))
         },
         quality: quality(world, t, club).into_iter().collect(),
         assignments: Category::ALL.iter().map(|c| (*c, assigned.get(c).cloned().unwrap_or_default(), t.coaches.contains_key(c))).collect(),

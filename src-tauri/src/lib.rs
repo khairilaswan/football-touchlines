@@ -1355,6 +1355,7 @@ pub fn run() {
             facilities::facilities_request_satellite,
             facilities::training_ground,
             facilities::training_practice,
+            facilities::training_visit_hours,
             pages::page_list,
             pages::page_view,
             pages::match_forecast,

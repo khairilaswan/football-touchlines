@@ -49,6 +49,7 @@ const KickfeedAuthorDialog = lazy(() => import("../../kickfeed/KickfeedAuthorDia
 const CompetitionDetailDialog = lazy(() => import("../../ui/CompetitionDetailDialog"));
 const PlayerCompareDialog = lazy(() => import("../../ui/PlayerCompareDialog"));
 const DeadlineDayDialog = lazy(() => import("./DeadlineDayDialog"));
+const TrainingGround = lazy(() => import("../../facilities/estate/TrainingGround"));
 import { talkKindFor } from "../../npc/talkKind";
 import { commsApi } from "../../comms/api";
 import { backdropForTab } from "./v4BroadcastHelpers";
@@ -111,6 +112,7 @@ import InProgressDialog from "../../agenda/InProgressDialog";
 import { ReportDialog } from "../../agenda/MeetingReport";
 import { useMoveGuard } from "../../agenda/MoveGuard";
 import type { AgendaView, Ongoing, Report, Upcoming, VipArrival } from "../../agenda/types";
+import type { AcademyTeam } from "../../facilities/types";
 
 export type Tab = "home" | "location" | "team_overview" | "academy_overview" | "competitions_overview" | "data_overview" | "transfers_overview" | "club_overview" | "social_overview" | "world_overview" | "inbox" | "schedule" | "profile" | "holiday" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}` | `custom:${string}`;
 
@@ -307,6 +309,8 @@ export default function CareerScreen({
   const [scoutReportPlayer, setScoutReportPlayer] = useState<number | null>(null);
   const [stepNote, setStepNoteState] = useState<string | null>(null);
   const [stepNoteSeq, setStepNoteSeq] = useState(0);
+  /** The academy team that the player came to watch, and when. */
+  const [visit, setVisit] = useState<{ team: AcademyTeam; at?: number }>();
   const [stepNoteHovered, setStepNoteHovered] = useState(false);
   const stepNoteMetaRef = useRef<StepNoteMeta | null>(null);
   const setStepNote = useCallback((msg: string | null, meta?: Partial<StepNoteMeta>) => {
@@ -596,6 +600,8 @@ export default function CareerScreen({
             publishLocationNotice(s.text, res.agenda, true);
           } else {
             setStepNote(s.text, { entryId: s.entry, date: res.header.date, isEventNotice: true });
+            const came = res.agenda?.today.find((e) => e.id === s.entry && e.status === "done");
+            if (came?.team) setVisit({ team: came.team, at: came.minute ?? undefined });
           }
         } else {
           setStepNote(null);
@@ -1876,6 +1882,11 @@ export default function CareerScreen({
             if (changed) reload();
           }}
         />
+      )}
+      {visit && (
+        <Suspense fallback={null}>
+          <TrainingGround {...visit} refresh={refresh} onClose={() => setVisit(undefined)} />
+        </Suspense>
       )}
       {upcoming && (
         <UpcomingDialog

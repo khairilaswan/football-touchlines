@@ -6,7 +6,7 @@ use fsw_core::career::agenda::{
 use fsw_core::career::view::{self, CareerHeader};
 use fsw_core::career::Stop;
 use fsw_core::date::Date;
-use fsw_core::model::Id;
+use fsw_core::model::{Id, SquadRole};
 use fsw_core::talk::Who;
 use serde::Serialize;
 use tauri::State;
@@ -103,17 +103,19 @@ pub(crate) struct Booked {
 }
 
 #[tauri::command(async)]
-pub(crate) fn agenda_book(state: State<AppState>, booking: Booking) -> Result<Booked, String> {
+pub(crate) fn agenda_book(state: State<AppState>, booking: Booking, team: Option<SquadRole>) -> Result<Booked, String> {
     with_career(&state, |w, c, _| {
-        let kind = booking.kind;
-        let id = agenda::book(w, c, booking)?;
+        let id = match team {
+            Some(team) => agenda::book_team_visit(w, c, booking, team)?,
+            None => agenda::book(w, c, booking)?,
+        };
         let e = c.agenda.entries.iter().find(|e| e.id == id).cloned().ok_or("not booked")?;
         const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
         const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
         let date = e.date;
         let day = format!("{} {} {}", DAYS[usize::from(date.weekday())], date.day, MONTHS[usize::from(date.month - 1)]);
         let time = if e.minute.is_some() { agenda::clock(e.start()) } else { e.slot.title().to_lowercase() };
-        let message = format!("{} booked: {day}, {time}.", kind.title());
+        let message = format!("{} booked: {day}, {time}.", e.title());
         Ok(Booked { message, view: agenda::view(w, c), id })
     })
 }

@@ -1,3 +1,4 @@
+import type { AcademyTeam } from "../facilities/types";
 import type { Id, Stop } from "../types";
 
 export type Place = "office" | "training_ground" | "academy" | "boardroom" | "press_room" | "stadium" | "town" | "home" | "hotel";
@@ -263,6 +264,8 @@ export interface EntryView {
   report: Report | null;
   routine_key?: string | null;
   label?: string | null;
+  /** The academy team to watch, for a visit to the academy. */
+  team?: AcademyTeam | null;
   title: string;
   place: Place;
   invitee_names: string[];

@@ -189,6 +189,12 @@ export interface ClubInfo {
 export type GroundScene = "ball" | "match" | "endurance" | "speed" | "recovery" | "indoors" | "break";
 export type GroundTask = "train" | "recover" | "physio" | "away";
 
+/** The first team, the U21s or the U18s. */
+export type GroundTeam = "senior" | "reserve" | "youth";
+/** The academy teams, as people call them. */
+export const academyTeams = { reserve: "U21", youth: "U18" } as const;
+export type AcademyTeam = keyof typeof academyTeams;
+
 export interface GroundSession {
   /** Minutes after midnight. */
   start: number;
@@ -230,10 +236,19 @@ export interface TrainingGroundView {
   brand: MatchBrand | null;
 }
 
+/** An hour in which an academy team is on the pitch and the user is free to watch. */
+export interface VisitHour {
+  date: string;
+  /** Minutes after midnight. */
+  minute: number;
+  name: string;
+  scene: GroundScene;
+}
+
 export interface Practice {
   home: TeamSheet;
   away: TeamSheet;
-  /** Players of the reserves and the academy who make up the numbers. */
+  /** Players of the other academy teams who make up the numbers. */
   guests: GroundPlayer[];
   replay: Replay;
 }

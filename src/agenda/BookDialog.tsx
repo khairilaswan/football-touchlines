@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { niceDate } from "../api";
+import { facilitiesApi } from "../facilities/api";
+import { academyTeams, type AcademyTeam, type VisitHour } from "../facilities/types";
 import Modal from "../ui/Modal";
 import { agendaApi } from "./api";
 import { DestinationList, useDestinations } from "./VisitDialog";
 import type { AgendaView, Candidate, Kind, Slot, TimeOption, Who } from "./types";
 import { MODE_WORD, PLACE_TITLE, SLOT_START, SLOT_TITLE, clockOf, duration, whoKey } from "./types";
+
+/** The best hour of each day to watch a team: with the ball if there is one, else the first one. */
+export function bestHours(hours: VisitHour[]): VisitHour[] {
+  const days = [...new Set(hours.map((h) => h.date))];
+  return days.map((d) => {
+    const day = hours.filter((h) => h.date === d);
+    return day.find((h) => h.scene === "match") ?? day.find((h) => h.scene === "ball") ?? day[0];
+  });
+}
 
 /** Not open yet. */
 const COMING_SOON: Kind[] = [];
@@ -17,7 +28,8 @@ export default function BookDialog({
   onBooked,
 }: {
   view: AgendaView;
-  initial: { kind?: Kind; date?: string; slot?: Slot; minute?: number; urgent?: boolean; club?: number };
+  /** `team`: a visit to the training of this academy team. */
+  initial: { kind?: Kind; date?: string; slot?: Slot; minute?: number; urgent?: boolean; club?: number; team?: AcademyTeam };
   onClose: () => void;
   /** `start`: a meeting called now, to open straight away. */
   onBooked: (v: AgendaView, message: string, start?: number) => void;
@@ -37,6 +49,9 @@ export default function BookDialog({
   const [auto, setAuto] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [club, setClub] = useState<number | null>(initial.club ?? null);
+  const { team } = initial;
+  /** When the team is on the pitch. */
+  const [hours, setHours] = useState<VisitHour[]>();
   const destinations = useDestinations();
   const trip = kind === "trip";
   const dest = destinations.find((d) => d.club_id === club);
@@ -44,6 +59,19 @@ export default function BookDialog({
 
   // Suggested slots, and the invite list, for this kind.
   useEffect(() => {
+    if (team) {
+      facilitiesApi
+        .visitHours(team)
+        .then((all) => {
+          setHours(all);
+          const first = bestHours(all)[0];
+          if (!first) return;
+          setDate(first.date);
+          setMinute(first.minute);
+        })
+        .catch((e) => setError(String(e)));
+      return;
+    }
     agendaApi.suggest(kind, urgent).then((s) => {
       setSuggested(s);
       if (!initial.date && s.length > 0) {
@@ -99,13 +127,15 @@ export default function BookDialog({
     try {
       const invitees = info.meeting ? people.filter((p) => picked.has(whoKey(p.who))).map((p) => p.who) : null;
       const slot: Slot = minute < 750 ? "morning" : minute < 1050 ? "afternoon" : "evening";
-      const r = await agendaApi.book({ kind, date: now ? view.now.date : date, slot, invitees, urgent: urgent || now, auto, club: trip ? club : null, minute: now ? null : minute, now });
+      const r = await agendaApi.book({ kind, date: now ? view.now.date : date, slot, invitees, urgent: urgent || now, auto, club: trip ? club : null, minute: now ? null : minute, now }, team);
       onBooked(r.view, r.message, now ? r.id : undefined);
     } catch (e) {
       setError(String(e));
     }
   }
 
+  const lastDay = hours?.[hours.length - 1]?.date ?? "";
+  const session = hours?.find((h) => h.date === date && h.minute <= minute && minute < h.minute + 60);
   const groups: [string, (c: Candidate) => boolean][] = [
     ["Players", (c) => c.who.kind === "player"],
     ["Staff", (c) => c.who.kind === "staff"],
@@ -115,9 +145,9 @@ export default function BookDialog({
 
   return (
     <Modal
-      title={urgent ? "Call an urgent meeting" : info.meeting ? "Schedule a meeting" : "Plan an activity"}
+      title={team ? `Watch ${academyTeams[team]} training` : urgent ? "Call an urgent meeting" : info.meeting ? "Schedule a meeting" : "Plan an activity"}
       onClose={onClose}
-      size="wide"
+      size={team ? undefined : "wide"}
       footer={
         <>
           <button className="secondary" onClick={onClose}>
@@ -131,31 +161,34 @@ export default function BookDialog({
     >
       <div className="book-grid">
         <div>
-          <label className="field">
-            <span>What</span>
-            <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
-              <optgroup label="Meetings">
-                {view.kinds
-                  .filter((k) => k.meeting)
-                  .map((k) => (
-                    <option key={k.kind} value={k.kind} disabled={COMING_SOON.includes(k.kind)}>
-                      {k.title}
-                      {COMING_SOON.includes(k.kind) ? " (coming soon)" : ""}
-                    </option>
-                  ))}
-              </optgroup>
-              <optgroup label="Activities">
-                {view.kinds
-                  .filter((k) => !k.meeting)
-                  .map((k) => (
-                    <option key={k.kind} value={k.kind}>
-                      {k.title}
-                    </option>
-                  ))}
-              </optgroup>
-            </select>
-          </label>
+          {!team && (
+            <label className="field">
+              <span>What</span>
+              <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+                <optgroup label="Meetings">
+                  {view.kinds
+                    .filter((k) => k.meeting)
+                    .map((k) => (
+                      <option key={k.kind} value={k.kind} disabled={COMING_SOON.includes(k.kind)}>
+                        {k.title}
+                        {COMING_SOON.includes(k.kind) ? " (coming soon)" : ""}
+                      </option>
+                    ))}
+                </optgroup>
+                <optgroup label="Activities">
+                  {view.kinds
+                    .filter((k) => !k.meeting)
+                    .map((k) => (
+                      <option key={k.kind} value={k.kind}>
+                        {k.title}
+                      </option>
+                    ))}
+                </optgroup>
+              </select>
+            </label>
+          )}
           <p className="small muted">
+            {team && "The visit takes 90 minutes and lifts the mood of the young players. "}
             {trip
               ? dest
                 ? `At ${dest.name}, ${dest.town}: ${duration(dest.minutes)} ${MODE_WORD[dest.mode]}. If it is far, you travel the night before.`
@@ -198,7 +231,17 @@ export default function BookDialog({
                   {niceDate(d, false)}, {SLOT_TITLE[s].toLowerCase()} ({clockOf(SLOT_START[s])})
                 </button>
               ))}
-              {suggested.length === 0 && <span className="small muted">No free slot in the next two months.</span>}
+              {hours &&
+                bestHours(hours)
+                  .slice(0, 5)
+                  .map((h) => (
+                    <button key={h.date} className={`chip ${h.date === date && h.minute === minute ? "active" : ""}`} onClick={() => (setDate(h.date), setMinute(h.minute))}>
+                      {niceDate(h.date, false)}, {clockOf(h.minute)} · {h.name}
+                    </button>
+                  ))}
+              {team
+                ? hours?.length === 0 && <span className="small muted">The {academyTeams[team]}s are not on the pitch in the next two weeks at a time when you are free.</span>
+                : suggested.length === 0 && <span className="small muted">No free slot in the next two months.</span>}
             </div>
             <div className="row tight">
               <input type="date" value={date} min={view.now.date} onChange={(e) => setDate(e.target.value)} />
@@ -212,6 +255,7 @@ export default function BookDialog({
               </select>
             </div>
             {date && <p className={`small ${problem ? "error" : "ok-text"}`}>{problem ?? `${niceDate(date)} at ${clockOf(minute)} is free.`}</p>}
+            {team && !problem && !session && date <= lastDay && <p className="small warn-text">The {academyTeams[team]}s are not on the pitch then.</p>}
           </div>
           )}
           {now && (

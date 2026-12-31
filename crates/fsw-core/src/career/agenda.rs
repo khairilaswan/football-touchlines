@@ -489,6 +489,9 @@ pub struct Entry {
     /// Which place in town, for an appointment.
     #[serde(default)]
     pub meet: Option<super::city::plans::Meet>,
+    /// The academy team to watch, for a visit to the academy.
+    #[serde(default)]
+    pub team: Option<SquadRole>,
 }
 
 impl Entry {
@@ -2266,6 +2269,20 @@ pub fn book(world: &World, career: &mut Career, b: Booking) -> Result<u32, Strin
     Ok(id)
 }
 
+/// Books a visit to the training of one of the academy teams. Returns its id.
+pub fn book_team_visit(world: &World, career: &mut Career, b: Booking, team: SquadRole) -> Result<u32, String> {
+    let label = match team {
+        SquadRole::Reserve => "Watch U21 training",
+        SquadRole::Youth => "Watch U18 training",
+        SquadRole::Senior => return Err("Choose an academy team to watch.".into()),
+    };
+    let id = book(world, career, Booking { kind: Kind::Academy, now: false, ..b })?;
+    if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
+        (e.team, e.label) = (Some(team), Some(label.to_string()));
+    }
+    Ok(id)
+}
+
 /// An appointment in town that the other person has agreed to, on the half hour or right now.
 pub(crate) fn book_appointment(
     career: &mut Career,
@@ -2379,6 +2396,7 @@ fn push(career: &mut Career, date: Date, slot: Slot, kind: Kind, invitees: Vec<W
         routine_key: None,
         label: None,
         meet: None,
+        team: None,
     });
     let n = career.agenda.entries.len();
     if n > KEEP_ENTRIES {
@@ -3712,6 +3730,7 @@ pub(crate) fn ensure_post_match_press(world: &World, career: &mut Career, fixtur
         routine_key: None,
         label: Some("Post-match press conference".into()),
         meet: None,
+        team: None,
     });
 }
 
@@ -5048,6 +5067,7 @@ pub fn raise(world: &mut World, career: &mut Career, conv_id: u32, topic: Topic)
             routine_key: None,
             label: None,
             meet: None,
+            team: None,
         }
     } else {
         career.agenda.entries.iter().find(|e| e.id == room.entry).cloned().ok_or("No such meeting.")?
