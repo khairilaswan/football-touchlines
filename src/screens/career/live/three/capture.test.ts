@@ -418,6 +418,33 @@ test("a header meets the ball with the forehead, off the ground, and lands again
   });
 });
 
+test("a marker under a cross leaves the recorded header intact, including a paused redraw", () => {
+  const path = (t: number): [number, number] => [35.7 + 3 * Math.min(0, t - 3), 30];
+  const ball = (t: number): [number, number, number] => [36 - 9 * Math.abs(t - 3), 30.2, Math.max(0, 2.4 - 1.3 * (t - 3) - 4.9 * (t - 3) ** 2)];
+  const marker = { slot: 16, path: (t: number): [number, number] => [path(t)[0], 30.42] };
+  const moves: Partial<MatchMove>[] = [{ kind: "header", frame: 30, contact: [3600, 3020, 240], jump: 40 }];
+  const at = play(4, path, ball, moves, 6, false, marker);
+  onPitch(players => {
+    const officials = createOfficialsState(105, 68);
+    const step = (time: number, dt: number) => {
+      const f = at(time * 10);
+      players.step(f, stageMatch(f, [], [], officials), [], dt);
+      players.models[4].updateMatrixWorld(true);
+      return players.models[4].skeleton.bones[2].getWorldPosition(new T.Vector3());
+    };
+    for (const fps of [30, 60, 120]) {
+      for (let k = 0; k < fps; k++) step(2 + k / fps, k ? 1 / fps : -1);
+      const head = step(3, 1 / fps);
+      const f = at(30);
+      const target = new T.Vector3(f.bm, f.bz + 0.119, f.bym);
+      assert.ok(head.distanceTo(target) < 0.36, `${fps} fps head ${head.toArray()} ball ${target.toArray()}`);
+      const before = players.models[16].skeleton.bones.map(b => b.quaternion.toArray());
+      assert.deepEqual(step(3, 0), head);
+      players.models[16].skeleton.bones.forEach((b, i) => assert.deepEqual(b.quaternion.toArray(), before[i]));
+    }
+  });
+});
+
 test("a running header carries momentum across the contact tick and lands on the other foot", () => {
   onPitch((players) => {
     // The recorded runner stops at the cross. The body can only brake on landing.
@@ -690,6 +717,40 @@ test("a close marker makes room and jockeys without moving the carrier or manufa
       assert.equal(at(10 * t).moves.length, 0);
     });
     assert.ok(Math.max(...lift) - Math.min(...lift) > 0.045);
+  });
+});
+
+test("two off-ball runners brace through repeated shoulder contact and release without a pop", () => {
+  const path = (t: number): [number, number] => [50 - 3.25 * t, 30];
+  const marker = { slot: 15, path: (t: number): [number, number] => [50 - 3.25 * t, 30.78 + 0.44 * Math.cos(4 * t)] };
+  const at = play(5, path, t => [46 - 3.25 * t, 30, 0], [], 6, false, marker);
+  onPitch(players => {
+    let close = 0;
+    const previous = new Map<T.Bone, T.Quaternion>();
+    follow(players, at, 5, 1, 5, (t, bone) => {
+      const rival = players.models[15];
+      rival.updateMatrixWorld(true);
+      const other = (id: number) => new T.Vector3().setFromMatrixPosition(rival.skeleton.bones[id].matrixWorld);
+      const a = bone(16), b = other(16);
+      const gap = (p: T.Vector3, q: T.Vector3) => Math.hypot(p.x - q.x, p.z - q.z);
+      assert.ok(gap(a, b) > 0.43, `chests overlap at ${t}`);
+      if (marker.path(t)[1] - 30 < 0.41) {
+        close++;
+        assert.ok(gap(a, b) < 0.79, `runners bounced apart at ${t}`);
+        for (const j of [7, 8, 13, 14]) {
+          assert.ok(gap(bone(j), b) > 0.16 && gap(other(j), a) > 0.16, `arm ${j} in the other shirt at ${t}`);
+        }
+      }
+      for (const slot of [5, 15]) {
+        for (const j of [1, 16, 6, 7, 8, 12, 13, 14]) {
+          const joint = players.models[slot].skeleton.bones[j];
+          const last = previous.get(joint);
+          if (last) assert.ok(last.angleTo(joint.quaternion) < 0.42, `slot ${slot} joint ${j} at ${t}`);
+          previous.set(joint, joint.quaternion.clone());
+        }
+      }
+    });
+    assert.ok(close > 10);
   });
 });
 

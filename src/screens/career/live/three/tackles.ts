@@ -82,9 +82,6 @@ export function pressure(f: MatchFrame, slot: number) {
   }
   if (nearest >= 1.95) return;
   const weight = ease((1.95 - nearest) / 1.23) * (1 - ease((f.bz - 0.25) / 0.3));
-  // Only the marker yields space. The carrier's recorded boot must remain
-  // in reach of the ball. Use the near shoulder for coincident tracks.
-  const room = shielding ? 0 : Math.min(0.33, Math.max(0, 0.61 - nearest)) * weight;
   const bearing = nearest > 0.04 ? Math.atan2(dx, dz) : -p.angle;
-  return { shielding, weight, bearing, x: -Math.sin(bearing) * room, z: -Math.cos(bearing) * room };
+  return { shielding, weight, bearing };
 }
