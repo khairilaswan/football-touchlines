@@ -156,8 +156,10 @@ test("a match looks down between the blades of grass, and the training ground st
   assert.ok(near.includes("#define MARCH 16"));
   // Each part of three's shader that the grass builds on is still there.
   for (const part of ["vec3 micro=lawn(", "float pool=", "vec2 slope=", "A wet lawn", "light comes through the blades"]) assert.equal(near.split(part).length, 2, part);
-  assert.ok(near.includes("float inside="));
-  assert.ok(!turf(16, "snow").includes("float inside=") && !turf(16, "clear", "artificial").includes("float inside="));
+  // Only natural grass has a directional response to mowing.
+  const mowing = "float nap=lean*fibre";
+  assert.ok(near.includes(mowing));
+  assert.ok(!turf(16, "snow").includes(mowing) && !turf(16, "clear", "artificial").includes(mowing));
   assert.ok(!turf().includes("MARCH") && turf().includes("vec2 bladeUV"));
 });
 

@@ -1,5 +1,6 @@
 import * as T from "three";
-import { roundJoints } from "./skinning";
+import { roundJoints, shadowMaterial } from "./skinning";
+import { anatomy, bodyLight, deformAthlete } from "./anatomy";
 import { turfOcclusion } from "./contactShadows";
 import type { MatchPlayer } from "../../../../types";
 import type { KitPattern } from "../../../../components/Kit";
@@ -75,9 +76,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const features = new T.Vector4(); // beard density, eye tilt, jaw length, hairline
   const skinMean = new T.Vector3();
   const gaze = new T.Vector2();
-  const fist = { value: 0 }; // a hand that is closed closes all the way
+  const body = anatomy();
   const faceMix = new Float32Array(meta.faces.names.length); // how much of each expression
-  const grip = new T.Vector2(); // right, left
+  const { grip } = body;
   const iris = new T.Color(),
     hair = new T.Color(),
     beard = new T.Color(),
@@ -141,7 +142,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       motionState: { value: state },
-      palmGrip: { value: grip },
+      ...body.uniforms,
+      bodyCentres: { value: body.centres },
       kitColours: { value: colours },
       kitStyle: { value: style },
       tracksuit: suit,
@@ -158,7 +160,6 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       look: { value: look },
       faceShape: { value: features },
       gaze: { value: gaze },
-      fist,
       ajar,
       faceMix: { value: faceMix },
       faceTable: { value: art.faces },
@@ -185,13 +186,14 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       #define HAND_CHART ${chart(meta.charts.hand)}
       #define RELIEF_SCALE ${(1536 / meta.kit).toFixed(1)}
       varying float vPart;
+      varying float vShelter;
       varying vec4 vDetail;
       varying vec3 bindPoint;
       varying float bindFacing;
       varying vec2 vSurfaceUv;
       uniform vec4 motionState, kitStyle, look, faceShape, fit;
-      uniform vec2 over, palmGrip, gaze;
-      uniform float tracksuit, longSleeves, armband, physique, fist;
+      uniform vec2 over, gaze;
+      uniform float tracksuit, longSleeves, armband, physique;
       // Cover on the skin: 1 on the forearms in long sleeves or a tracksuit,
       // 2 on the legs in a tracksuit.
       float suitOn(vec3 b, float part, float hand){
@@ -208,6 +210,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       varyings +
       `attribute float part, face;
       attribute vec4 detail;
+      ${bodyLight}
       uniform sampler2D faceTable;
       uniform float faceMix[${faceMix.length}];
       vec3 faceMove=vec3(0.), faceTurn=vec3(0.);
@@ -224,6 +227,11 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       }
       ` +
       shader.vertexShader
+        .replace(
+          "#include <project_vertex>",
+          `#include <project_vertex>
+          vShelter=bodyShade(mvPosition.xyz,normalize(transformedNormal));`,
+        )
         .replace(
           "#include <beginnormal_vertex>",
           `
@@ -243,21 +251,6 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       #include <morphtarget_vertex>
       vPart=part;
       vDetail=detail;
-      // The rig ends at the wrist. Curl the four fingers towards the
-      // palm in bind space, leaving the thumb and glove cuff free.
-      if(part<.5 && detail.y>.5 && position.y<-.152){
-        float grip=position.x<0.?palmGrip.x:palmGrip.y;
-        float fold=grip*smoothstep(.152,.234,-position.y)*(1.-smoothstep(.047,.076,position.z));
-        vec2 digit=vec2(abs(position.x)-.183,position.y+.161);
-        // A clenched fist closes at the second knuckle as well. Leave
-        // the lighter grip of running and carrying the ball unchanged.
-        float tight=fist*smoothstep(.62,.98,grip);
-        float turn=fold*(.94+.99*tight);
-        vec2 curled=mat2(cos(turn),-sin(turn),sin(turn),cos(turn))*digit;
-        curled.x*=1.-.46*tight*fold;
-        transformed.xy+=(curled-digit)*vec2(sign(position.x),1.);
-        transformed.z-=fold*(position.z-.013)*.19;
-      }
       transformed+=faceMove;
       // Tilt the lids, brows and eyes together, and make the jaw longer or
       // shorter. bindPoint stays, so the iris and beard keep their place.
@@ -297,7 +290,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         float room=mix(.007*max(0.,-fit.x)*detail.y*(1.-smoothstep(.29,.35,position.y))-.013*max(0.,fit.x)*hem,.007*max(0.,-fit.y)*(1.-smoothstep(-.20,-.12,position.y)),shorts);
         transformed.xz+=normalize(position.xz-middle)*room;
         // The waistband stays inside the shirt when a player lunges or bends.
-        transformed.xz-=(transformed.xz-vec2(0.,.02))*.13*shorts*(1.-tracksuit)*smoothstep(.034,.070,position.y);
+        transformed.xz-=(transformed.xz-vec2(0.,.02))*.19*shorts*(1.-tracksuit)*smoothstep(.024,.068,position.y);
       }
       // Whatever lies underneath is drawn in, or it would come through the
       // coarser cloth of a distant player.
@@ -329,7 +322,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       }
     `,
         );
-    shader.vertexShader = "#define KIT_PARTS\n" + roundJoints(shader.vertexShader);
+    shader.vertexShader = "#define KIT_PARTS\n" + roundJoints(deformAthlete(shader.vertexShader));
     shader.fragmentShader =
       varyings +
       `
@@ -533,8 +526,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         vec2 cheek=vec2((ax-.043)/.028,(b.y-.655)/.018);
         col*=vec3(1.)+vec3(.07,-.042,-.032)*exp(-dot(cheek,cheek))*step(.108,b.z);
         col*=1.-.24*smoothstep(.518,.563,b.y)*(1.-smoothstep(.564,.594,b.y))*smoothstep(.018,.105,b.z);
-        // Inside the mouth.
-        shut=1.-vDetail.x;
+        // The mouth mask shares its channel with uncovered low-sock calves.
+        shut=b.y>.5?1.-vDetail.x:0.;
         col*=mix(vec3(1.),vec3(.10,.045,.04),shut);
         float glove=kitStyle.y*smoothstep(.45,.55,vDetail.y);
         col=mix(col,kitColours[7],glove);
@@ -759,6 +752,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         outgoingLight+=reflectedLight.indirectDiffuse*vec3(.27,.05,.015)*smoothstep(.02,.20,lit)*(1.-smoothstep(.22,.58,lit));
       }
       #endif
+      // Broad, moving contact shadows survive even when the broadcast
+      // camera can no longer resolve the folds or the skin normal map.
+      outgoingLight*=1.-vShelter;
       outgoingLight+=vec3(glint*.53);
       #include <opaque_fragment>`,
         )
@@ -860,9 +856,18 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const textures = art.meta.hairStyles;
   return {
     material,
+    bindBody(mesh: T.SkinnedMesh) {
+      const depth = shadowMaterial(body.uniforms);
+      material.addEventListener("dispose", () => depth.dispose());
+      mesh.customDepthMaterial = depth;
+      // Sample the final skeleton, including IK, walkouts and photo poses.
+      mesh.onBeforeShadow = () => body.pose(mesh.skeleton.bones);
+      mesh.onBeforeRender = (_renderer, _scene, camera) => body.pose(mesh.skeleton.bones, camera.matrixWorldInverse);
+    },
     grip,
     /** The hair style this player wears, for the geometry. */
     dress(person: MatchPlayer | undefined, profile: Identity, outfit: Outfit, wear?: Wear, choice: KitChoice = PLAIN) {
+      body.fit(profile);
       const cut = hairCut(textures, profile);
       const { shirt, trim, pattern, shorts, socks, keeper, official } = outfit;
       // Staff wear plain dark trainers; players their own boots.
@@ -934,7 +939,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       const phase = (time + offset * 1.91) % cycle;
       const blink = T.MathUtils.smoothstep(phase, 0, 0.072) * (1 - T.MathUtils.smoothstep(phase, 0.085, 0.19));
       const glance = Math.tanh(5 * Math.sin(time * 1.16 + offset * 4));
-      fist.value = Number(joy);
+      body.breathe(time, offset, effort, fatigue);
       gaze.set(0.0015 * glance * Math.cos(offset + time * 0.61), 0.00065 * Math.sin(time * 1.43 + offset));
       feel(time, offset, blink, effort, fatigue, gasp, Number(joy), Number(upset));
       const wear = Math.min(1, time / 5300);
