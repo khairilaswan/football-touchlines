@@ -4,7 +4,8 @@ import type { Identity } from "./identity";
 import { BOOTS, SOCKS, type KitChoice } from "./kitChoices";
 import { loadMotion, type Motion } from "./capture";
 import { scalpGeometry } from "./hairFur";
-import { shadowMaterial, turningCentres } from "./skinning";
+import { turningCentres } from "./skinning";
+import { anatomyAttributes } from "./anatomy";
 import rigData from "./maps/athlete/athlete.json";
 
 // The match athlete built from MakeHuman by tools/makehuman (see its README).
@@ -61,8 +62,6 @@ export interface AthleteArt {
   faces: T.DataTexture;
   /** The scalp alone, in this many layers, for short hair seen from close by. */
   scalp(layers: number): T.BufferGeometry;
-  /** What draws the players into the shadow maps. */
-  shadow: T.Material;
   features: T.Texture;
   /** Creases, seams and padding of the kit: slopes in red and green, depth in blue. */
   kit: T.Texture;
@@ -206,6 +205,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
   });
   capShoulders(meta, attributes);
   tuckNeck(meta, attributes);
+  anatomyAttributes(attributes);
   attributes.centre = turningCentres(meta.config, attributes.position.array, attributes.skinIndex.array, attributes.skinWeight.array, n);
   const part = attributes.part.array as Uint8Array;
   // Per level: the indices of everything but hair, and of each hair style.
@@ -263,7 +263,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     if (!geometries.has(key)) geometries.set(key, scalpGeometry(attributes, morphs, levels[0].body, layers));
     return geometries.get(key)!;
   }
-  return { geometry, geometries, scalp, shadow: shadowMaterial(), faces: faceTable(meta, bin) };
+  return { geometry, geometries, scalp, faces: faceTable(meta, bin) };
 }
 
 async function image(url: URL, signal: AbortSignal, colour = true) {

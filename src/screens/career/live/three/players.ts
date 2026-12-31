@@ -132,7 +132,7 @@ export function buildPlayers(
     mesh.boundingSphere = new T.Sphere(new T.Vector3(), 2.25);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    if (modelled) mesh.customDepthMaterial = modelled.shadow;
+    modelSurface?.bindBody(mesh);
     scene.add(mesh);
     const hair = modelled && budget.detail >= 2 ? hairFur(budget) : undefined;
     if (modelled && hair) {
@@ -968,7 +968,7 @@ export function buildPlayers(
         const cycle = armCycle(armAngle, shape, side, dynamics.bias * preferred, dynamics);
         if (modelSurface) {
           const squeeze = touch?.save === "punch" && gloveSide === side ? 1 - ease(Math.abs(touchAge) / 0.25) : 0;
-          const relaxed = 0.13 + (0.28 + 0.10 * cycle.pitch) * running + 0.06 * drive;
+          const relaxed = 0.16 + (0.17 + 0.075 * cycle.pitch) * running + 0.04 * drive;
           const curl = keeper ? lerp(0.03, 0.38, cradle) + 0.91 * squeeze : lerp(relaxed, 0.19, throwing);
           modelSurface.grip.setComponent(side === 1 ? 1 : 0, clamp(curl, 0, 1));
         }
@@ -1062,6 +1062,16 @@ export function buildPlayers(
           reachHand(shoulder, elbow, wrist, targetHand, side, ease(fall / 0.82));
         }
         mover?.wearArm(bones, side, Math.max(acting, natural * (1 - liftArm) * (1 - (keeper ? Math.max(ready, cradle) : 0))));
+        // The locomotion recordings leave the wrist locked to the forearm.
+        // Roll the thumb up as the elbow folds, releasing on the backswing.
+        // Deliberate hand targets and gestures still get the final say.
+        if (modelSurface && !keeper && !official && !taking && !delivery && !act && natural > 0) {
+          const q = elbow.quaternion;
+          const flex = ease(1.7 * (q.x * q.x + q.z * q.z));
+          const move = natural * drive * (1 - liftArm);
+          wrist.rotateY(side * move * (0.14 + 0.51 * flex));
+          wrist.rotateZ(side * move * (0.05 - 0.14 * flex));
+        }
         if (act && free > 0) {
           const index = side === 1 ? 1 : 0;
           const a = act.arms[index];

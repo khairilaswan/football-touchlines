@@ -176,12 +176,13 @@ export function touchline(
     if (modelled) {
       const surface = athleteSurface(modelled, budget, wet, false);
       const style = surface.dress(player, profile, outfit);
-      return { surface, geometry: modelled.geometry(3, style), rig: skeleton(modelled.meta.config), style };
+      return { surface, bindBody: surface.bindBody, geometry: modelled.geometry(3, style), rig: skeleton(modelled.meta.config), style };
     }
     const atlas = uniform(coach ? budget.atlas : 192);
     atlas.dress(player, faces, profile, outfit.shirt, outfit.trim, dark, false);
     return {
       surface: playerSurface(atlas.map, budget, false, wet, !player),
+      bindBody: undefined,
       geometry: coach ? tracksuit! : player ? geometry(3) : crew!,
       rig: skeleton(),
       style: -1,
@@ -199,10 +200,10 @@ export function touchline(
     const resolvedId = player?.id ?? explicitId ?? seed--;
     const resolvedLook = player ? looks?.[player.id] : (explicitLook ?? undefined);
     const profile = identity(resolvedId, player, resolvedLook, modelled?.meta);
-    const { surface, geometry: shape, rig, style } = body(profile, player, coach, clothes(shirt, edge, player, team));
+    const { surface, bindBody, geometry: shape, rig, style } = body(profile, player, coach, clothes(shirt, edge, player, team));
     const { material, animate } = surface;
     const mesh = new T.SkinnedMesh(shape, material);
-    if (modelled) mesh.customDepthMaterial = modelled.shadow;
+    bindBody?.(mesh);
     const b = rig.bones;
     const [root, spine, head] = b;
     mesh.add(root);
