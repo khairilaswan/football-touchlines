@@ -196,12 +196,12 @@ export function anatomy() {
     uniforms: { muscleLoad: { value: weights }, palmGrip: { value: grip } },
     fit(profile: Identity) {
       const { mass, muscle, shoulders } = profile.morphs;
-      const { a, offset } = profile;
+      const { a, head } = profile;
       // Older saves have no measurements. Keep the same small range of
       // variation on every replay without changing height, reach or stride.
       const fallback = !a.build && !a.weight_kg && !a.muscularity && !a.shoulder_width;
-      const build = fallback ? 0.43 * Math.sin(offset * 3) : mass;
-      const power = fallback ? 0.4 * Math.cos(offset * 2) : muscle;
+      const build = fallback ? head.build : mass;
+      const power = fallback ? head.power : muscle;
       weights[frame] = clamp(0.7 * shoulders + 0.38 * build + 0.39 * power, -1, 1);
       weights[waist] = clamp(1.21 * build - 0.31 * power, -1, 1);
       weights[arm] = clamp(0.66 * build + 0.68 * power + 0.16 * shoulders - 2 * (profile.arm - 1), -1, 1);

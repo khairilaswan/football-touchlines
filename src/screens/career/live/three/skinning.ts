@@ -1,6 +1,8 @@
 import * as T from "three";
 import { deformAthlete, type anatomy } from "./anatomy";
 import { dressVertex, kitParameters } from "./kitFabric";
+import { portraitUniforms, sculpt } from "./portrait";
+import { beardLift, beardMask } from "./facialHair";
 
 // Skinning that keeps the flesh round a joint. The usual way mixes where
 // each bone would carry a point, and a mix of two places on a circle lies
@@ -137,8 +139,10 @@ export function shadowMaterial(uniforms: ReturnType<typeof anatomy>["uniforms"],
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, garment);
     const source = deformAthlete(shader.vertexShader);
+    const dressed = garment ? dressVertex(source).replace("#include <morphtarget_vertex>",
+      "#include <morphtarget_vertex>\ntransformed+=sculptHead(position,part);" + beardLift) : source;
     shader.vertexShader = "#define KIT_PARTS\nattribute float part;\nattribute vec4 detail;\n" +
-      (garment ? kitParameters : "") + roundJoints(garment ? dressVertex(source) : source);
+      (garment ? kitParameters + portraitUniforms + beardMask + sculpt : "") + roundJoints(dressed);
   };
   material.customProgramCacheKey = () => garment ? "round-joints-kit" : "round-joints";
   return material;

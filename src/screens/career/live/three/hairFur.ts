@@ -59,6 +59,20 @@ export function scalpGeometry(attributes: Record<string, T.BufferAttribute>, mor
       triangles.push(place.get(i)!);
     }
   }
+  // A pair of tapered segments per lock breaks up the silhouette. Instance
+  // the same roots as the scalp layers, only for the closest camera.
+  const shellCount = order.length;
+  const corners: number[] = [];
+  if (layers >= 18) {
+    for (let k = 0; k < shellCount; k += 2) {
+      const root = order[k];
+      if (detail.getW(root) < .18) continue;
+      const i = order.length;
+      order.push(root, root, root, root, root);
+      corners.push(-1, 0, 1, 0, -.67, .54, .67, .54, 0, 1);
+      triangles.push(i, i + 1, i + 2, i + 2, i + 1, i + 3, i + 2, i + 3, i + 4);
+    }
+  }
   const take = (from: T.BufferAttribute) => {
     const { itemSize, array, normalized } = from;
     const Kind = array.constructor as new (n: number) => Float32Array;
@@ -75,6 +89,9 @@ export function scalpGeometry(attributes: Record<string, T.BufferAttribute>, mor
   geometry.morphAttributes.position = morphs.map(take);
   geometry.morphTargetsRelative = true;
   geometry.setIndex(triangles);
+  const tuft = new Float32Array(order.length * 2).fill(-2);
+  tuft.set(corners, shellCount * 2);
+  geometry.setAttribute("tuft", new T.BufferAttribute(tuft, 2));
   // The outer layers go last, over the ones they hide.
   geometry.setAttribute("layer", new T.InstancedBufferAttribute(Float32Array.from({ length: layers }, (_, k) => (k + 1) / layers), 1));
   geometry.instanceCount = layers;
@@ -89,14 +106,14 @@ export function hairFur(budget: Budget) {
   const colour = new T.Color(),
     lengths = new T.Vector3(),
     form = new T.Vector4(),
-    line = new T.Vector2();
+    line = new T.Vector3();
   const material = new T.MeshStandardMaterial({ roughness: 0.55, metalness: 0, side: T.DoubleSide });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { hairColour: { value: colour }, cutLength: { value: lengths }, cutForm: { value: form }, hairLine: { value: line } });
-    const shared = "varying vec4 vRoot; varying vec3 vStrand; varying vec3 vGrow;\n";
+    const shared = "varying vec4 vRoot; varying vec3 vStrand; varying vec3 vGrow; varying vec3 vBlade; uniform vec3 hairLine;\n";
     shader.vertexShader =
       shared +
-      "attribute float layer; attribute vec4 detail; uniform vec3 cutLength; uniform vec4 cutForm; uniform vec2 hairLine;\n" +
+      "attribute float layer; attribute vec2 tuft; attribute vec4 detail; uniform vec3 cutLength; uniform vec4 cutForm;\n" +
       roundJoints(shader.vertexShader).replace(
         "#include <morphtarget_vertex>",
         /* glsl */ `
@@ -106,19 +123,40 @@ export function hairFur(budget: Budget) {
         float top=smoothstep(.712,.752,position.y+.012*front);
         float nape=smoothstep(.70,.655,position.y)*smoothstep(.02,-.03,position.z);
         float grow=mix(mix(cutLength.y,cutLength.z,nape),cutLength.x,top);
+        float partAt=position.x-.038*sign(hairLine.y);
+        float parting=smoothstep(.028,.101,position.z)*top*abs(hairLine.y);
+        grow*=1.-.52*parting*(1.-smoothstep(.001,.008,abs(partAt)));
+        float lock=sin(position.x*331.+sin(position.z*270.+hairLine.z)*1.7+position.y*147.);
+        grow*=.94+.085*lock+.09*sin(88.*position.x+113.*position.z+hairLine.z);
         // The hairline runs over the forehead, in at the temples and round the ears.
         float temples=smoothstep(.022,.064,side);
-        float edge=.737+hairLine.x+.012*temples-.074*(1.-smoothstep(.015,.14,position.z));
+        float edge=.737+hairLine.x+.012*temples-.074*(1.-smoothstep(.015,.14,position.z))+.002*lock;
         vec2 ear=vec2((position.z-.045)/.027,(position.y-.668)/.040);
         float dense=smoothstep(.1,.7,detail.w)*mix(1.,smoothstep(edge-.004,edge+.018,position.y),front);
         dense*=mix(1.,smoothstep(.85,1.25,length(ear)),smoothstep(.068,.0735,side));
-        grow*=sqrt(dense);
+        grow*=smoothstep(.08,.93,dense);
         // Combed over the top, and down at the sides.
         vec3 comb=mix(vec3(position.x*3.,-1.,-.25),vec3(position.x*2.,.15*(1.-cutForm.z),cutForm.z),top);
+        comb.x+=top*(-.73*hairLine.y+.19*lock)+parting*.34*sign(partAt);
         vec3 lay=comb-normal*dot(comb,normal);
         lay/=max(.25,length(lay));
         float lie=min(1.,cutForm.y*mix(.9,1.,top));
-        transformed+=grow*layer*(normal*(1.-.5*lie)+lay*lie*mix(.6,1.,layer));
+        vec3 across=normalize(cross(normal,lay)+vec3(.0001));
+        vBlade=vec3(tuft,0.);
+        if(tuft.y>=0.){
+          float seed=dot(position,vec3(824.3,458.9,687.1))+float(gl_InstanceID)*13.31;
+          vec3 variation=fract(sin(seed*vec3(1.,1.52,3.23))*4375.);
+          float h=tuft.y;
+          float lengthScale=.78+.46*variation.z;
+          vec3 root=(variation.x-.5)*across+(variation.y-.5)*lay;
+          vec3 direction=normal*(1.-.49*lie)+lay*lie*(.54+.54*h);
+          float bow=(variation.x-.5)*.35+cutForm.x*.23*sin(6.*h+variation.y*6.);
+          transformed+=root*.006+grow*(direction+across*bow)*h*lengthScale;
+          transformed+=across*tuft.x*min(.00089,.093*grow);
+          vBlade.z=variation.z;
+        }else{
+          transformed+=grow*layer*(normal*(1.-.5*lie)+lay*lie*mix(.6,1.,layer));
+        }
         vRoot=vec4(position,top);
         vGrow=vec3(layer,grow,dense);
         vStrand=(viewMatrix*modelMatrix*vec4(swing*(normal*(1.02-lie)+lay*lie*1.3),0.)).xyz;
@@ -160,8 +198,16 @@ export function hairFur(budget: Budget) {
       {
         float h=vGrow.x;
         if(vGrow.y<.0008)discard;
+        if(vBlade.y>=0.){
+          float along=vBlade.y;
+          float fibre=sin(14.*vBlade.x+along*4.+7.*vBlade.z);
+          float visible=1.-smoothstep(.12,.82,abs(vBlade.x)+along*.41);
+          if(visible+.14*fibre<.39||vGrow.z<.31)discard;
+          hairLit=.52+.44*along;
+          diffuseColor.rgb=(hairColour+.002)*(.46+.72*vBlade.z+.12*fibre)*mix(.78,1.16,along);
+        }else{
         // Where the strand grows: across the hair and along it, as it is combed.
-        float over=step(.5,vRoot.w+(fract(sin(dot(floor(vRoot.xz*900.),vec2(12.9,78.2)))*43758.5)-.5)*.5);
+        float over=step(.51,vRoot.w);
         vec2 place=over>.5?vRoot.xz:vec2(atan(vRoot.x,.05-vRoot.z)*.086,vRoot.y);
         place.x+=.0016*sin(place.y*190.+7.*sin(place.x*70.))+.003*sin(place.y*43.+place.x*31.);
         // Three quarters of a millimetre wide, and longer the straighter it lies.
@@ -179,11 +225,12 @@ export function hairFur(budget: Budget) {
         float soft=min(px,.5)*.7,seen=1.-smoothstep(thick-soft,thick+soft,length(off));
         // Too small to see one by one: as much as the strands cover together.
         seen=mix(seen,1.-h*h*.72,smoothstep(.6,1.8,px))*step(h,tall+.1);
-        float grit=fract(52.9829189*fract(dot(gl_FragCoord.xy+h*17.,vec2(.06711056,.00583715))));
-        if(seen<mix(.45,.12+.76*grit,smoothstep(.25,1.,px)))discard;
+        // The threshold belongs to a strand, never to a screen pixel.
+        if(seen<mix(.30,.53,chance.x)||h>.86+.12*scatter(lock).y)discard;
         hairLit=mix(.34,1.,smoothstep(0.,.8,h));
         float tone=mix(.50+1.0*chance.x*chance.y+.35*scatter(lock+9.).x,.92,smoothstep(.8,2.5,px));
-        diffuseColor.rgb=(hairColour+.004)*tone*mix(.8,1.45,h);
+        diffuseColor.rgb=(hairColour+.002)*tone*mix(.61,1.12,h);
+        }
       }`,
         )
         .replace(
@@ -202,9 +249,15 @@ export function hairFur(budget: Budget) {
       const cut = furCut(profile);
       if (!cut) return false;
       colour.set(profile.hair);
-      lengths.set(cut.top, cut.side, cut.nape);
+      // Six crown lengths, six taper profiles and three directions of lay.
+      const id = profile.head.hair;
+      const crown = .78 + .071 * (id % 6);
+      const taper = .64 + .116 * (Math.floor(id / 6) % 6);
+      const part = profile.a.parting;
+      const sweep = part === "left" ? -1 : part === "right" ? 1 : part ? 0 : .56 * (Math.floor(id / 36) - 1);
+      lengths.set(cut.top * crown, cut.side * taper, cut.nape * taper);
       form.set(cut.curl, cut.lie, cut.forward, cut.clump);
-      line.set(0.011 * profile.morphs.recess, 0);
+      line.set(.011 * profile.morphs.recess, sweep, id * .71);
       return true;
     },
   };
