@@ -93,6 +93,7 @@ export function buildPlayers(
   }
   const choices = Array.from({ length: 25 }, () => PLAIN);
   const models: T.SkinnedMesh[] = [];
+  const kits: (((pixels: number, intro?: number) => void) | undefined)[] = [];
   /** How far each player's fingers curl, right then left. The code-built hands do not. */
   const grips: (T.Vector2 | undefined)[] = [];
   const profiles: ReturnType<typeof identity>[] = [];
@@ -132,7 +133,7 @@ export function buildPlayers(
     mesh.boundingSphere = new T.Sphere(new T.Vector3(), 2.25);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    modelSurface?.bindBody(mesh);
+    kits.push(modelSurface?.bindBody(mesh));
     scene.add(mesh);
     const hair = modelled && budget.detail >= 2 ? hairFur(budget) : undefined;
     if (modelled && hair) {
@@ -242,6 +243,7 @@ export function buildPlayers(
         return;
       }
       const reset = elapsed < 0 || id !== pid;
+      if (reset) modelSurface?.resetMotion();
       // A paused redraw can change the camera, but must not advance the
       // skeleton or reacquire a foot plant at the same timestamp.
       if (!reset && elapsed === 0) return;
@@ -1196,13 +1198,15 @@ export function buildPlayers(
     const responses = reactions(f, actors, events, people);
     rigs.forEach((update, i) => update(f, actors, events, dt, strike, acts?.get(i) ?? celebrating?.acts.get(i) ?? responses.get(i), leaders.includes(i)));
   };
-  function detail(camera: Pick<T.PerspectiveCamera, "position" | "projectionMatrix">, height: number) {
+  function detail(camera: Pick<T.PerspectiveCamera, "position" | "projectionMatrix">, height: number, intro?: number) {
     const projected = height * 0.91 * camera.projectionMatrix.elements[5];
     for (let i = 0; i < models.length; i++) {
       const model = models[i];
       if (!model.visible) continue;
       const distance = camera.position.distanceTo(centres[i]);
-      const level = playerLevel(projected / Math.max(1, distance), budget.detail, levels[i]);
+      const pixels = projected / Math.max(1, distance);
+      kits[i]?.(pixels, intro);
+      const level = playerLevel(pixels, budget.detail, levels[i]);
       if (level !== levels[i]) {
         levels[i] = level;
         if (modelled) wear(i);

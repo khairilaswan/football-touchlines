@@ -118,7 +118,7 @@ export function touchline(
     trim = "#e3ecf4";
   const models: T.SkinnedMesh[] = [];
   const coaches: T.SkinnedMesh[] = [];
-  const actors: { mesh: T.SkinnedMesh; style: number; level: number; scale: number }[] = [];
+  const actors: { mesh: T.SkinnedMesh; style: number; level: number; scale: number; kit?: (pixels: number) => void }[] = [];
   const view = new T.Matrix4();
   const sight = new T.Frustum();
   function detail(camera: T.PerspectiveCamera, height: number) {
@@ -132,6 +132,7 @@ export function touchline(
       const visible = mesh.visible && sight.intersectsSphere(bounds);
       // A head may fill the view even if play is at the opposite end.
       const size = (focal * scale) / Math.max(1, distance);
+      actor.kit?.(visible ? size : 0);
       const distant = size < (actor.level === 3 ? 28 : 23);
       const level = visible && !distant ? Math.max(0, playerLevel(size, budget.detail, actor.level)) : 3;
       if (actor.level !== level) {
@@ -203,7 +204,7 @@ export function touchline(
     const { surface, bindBody, geometry: shape, rig, style } = body(profile, player, coach, clothes(shirt, edge, player, team));
     const { material, animate } = surface;
     const mesh = new T.SkinnedMesh(shape, material);
-    bindBody?.(mesh);
+    const kit = bindBody?.(mesh);
     const b = rig.bones;
     const [root, spine, head] = b;
     mesh.add(root);
@@ -213,7 +214,7 @@ export function touchline(
     mesh.receiveShadow = budget.detail > 0;
     scene.add(mesh);
     models.push(mesh);
-    if (modelled) actors.push({ mesh, style, level: 3, scale: profile.scale });
+    if (modelled) actors.push({ mesh, style, level: 3, scale: profile.scale, kit });
     const fingers = "grip" in surface && surface.grip instanceof T.Vector2 ? surface.grip : undefined;
     function pose(x: number, z: number, yaw: number, t: number, seat: number, lift: number, look = 0, hold = 0, lookUp = 0, response?: Response, sway = 0) {
       const a = response?.body;

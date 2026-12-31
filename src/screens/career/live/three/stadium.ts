@@ -764,7 +764,7 @@ export async function createStadium(
         }
         const focusDistance = special ?? op!.distance;
         ball.visible = !intro;
-        players.detail(camera, canvas.height);
+        players.detail(camera, canvas.height, before);
         const { omega, age: spinAge, squash, axis } = ballResponse(f.moves, f.viewFrame, f.fps);
         if (omega && f.bz > 0.015) {
           const sign = f.flip ? 1 : -1;
