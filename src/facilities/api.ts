@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { decodeTrack, type WireTrack } from "../replayCodec";
 import type { Replay } from "../types";
-import type { ClubInfo, FacilitiesChange, FacilitiesResult, FacilitiesView, Practice, TrainingGroundView } from "./types";
+import type { AcademyTeam, ClubInfo, FacilitiesChange, FacilitiesResult, FacilitiesView, GroundTeam, Practice, TrainingGroundView, VisitHour } from "./types";
 
 export const facilitiesApi = {
   view: () => invoke<FacilitiesView>("facilities_view"),
@@ -9,10 +9,12 @@ export const facilitiesApi = {
   info: () => invoke<ClubInfo>("club_info"),
   requestStatue: (honouree: string, role: string) => invoke<FacilitiesResult>("facilities_request_statue", { honouree, role }),
   requestSatellite: (nation: string, city: string) => invoke<FacilitiesResult>("facilities_request_satellite", { nation, city }),
-  trainingGround: () => invoke<TrainingGroundView>("training_ground"),
+  trainingGround: (team: GroundTeam) => invoke<TrainingGroundView>("training_ground", { team }),
+  /** When the user can watch an academy team in the next two weeks. */
+  visitHours: (team: AcademyTeam) => invoke<VisitHour[]>("training_visit_hours", { team }),
   /** The practice match of the session that begins at `start`. */
-  practice: (start: number) =>
-    invoke<Omit<Practice, "replay"> & { replay: WireTrack<Replay> }>("training_practice", { start }).then(
+  practice: (team: GroundTeam, start: number) =>
+    invoke<Omit<Practice, "replay"> & { replay: WireTrack<Replay> }>("training_practice", { team, start }).then(
       (p): Practice => ({ ...p, replay: decodeTrack<Replay>(p.replay) }),
     ),
 };

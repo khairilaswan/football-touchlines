@@ -115,6 +115,9 @@ test("in a practice match the others look on and a coach referees", () => {
 test("the view opens with the session that is on, or the next one on the pitch", () => {
   const day = [session("ball", 540), session("indoors", 600), session("recovery", 660)];
   expect([500, 560, 610, 700, 900].map((minute) => onNow(ground(day, minute))?.start)).toEqual([540, 540, 660, 660, 540]);
+  // A visit opens with the session that he came for, whatever the time is afterwards.
+  expect(onNow(ground(day, 750), 660)?.start).toBe(660);
+  expect(onNow(ground(day, 750), 540)?.start).toBe(540);
 });
 
 test("mood and tiredness show in how somebody carries himself", () => {

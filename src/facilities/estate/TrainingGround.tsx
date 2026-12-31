@@ -6,7 +6,7 @@ import { useGameNav } from "../../ui/GameNav";
 import Modal from "../../ui/Modal";
 import { motionReduced } from "../../ui/prefs";
 import { facilitiesApi } from "../api";
-import type { FacilitiesView, GroundPlayer, GroundTask, Practice, TrainingGroundView } from "../types";
+import { academyTeams, type FacilitiesView, type GroundPlayer, type GroundTask, type GroundTeam, type Practice, type TrainingGroundView } from "../types";
 import { estatePlan, type Identity } from "./plan";
 import { onNow, showOf } from "./roster";
 import type { Squad, SquadArt } from "./squad";
@@ -23,8 +23,16 @@ const groups: [GroundTask, string][] = [
   ["away", "Not here"],
 ];
 
-/** Watch the first team train, from the touchline or from the air. It changes nothing in the career. */
-export default function TrainingGround({ refresh, onClose }: { refresh?: unknown; onClose: () => void }) {
+interface Props {
+  team?: GroundTeam;
+  /** The time to begin with, in minutes after midnight. Without it, now. */
+  at?: number;
+  refresh?: unknown;
+  onClose: () => void;
+}
+
+/** Watch a team train, from the touchline or from the air. It changes nothing in the career. */
+export default function TrainingGround({ team = "senior", at, refresh, onClose }: Props) {
   const [estate, setEstate] = useState<{ view: FacilitiesView; info: Identity | null }>(),
     [ground, setGround] = useState<TrainingGroundView>(),
     [error, setError] = useState<string>();
@@ -41,17 +49,17 @@ export default function TrainingGround({ refresh, onClose }: { refresh?: unknown
   useEffect(() => {
     let live = true;
     facilitiesApi
-      .trainingGround()
+      .trainingGround(team)
       .then((g) => live && setGround(g))
       .catch((e) => live && setError(String(e)));
     return () => {
       live = false;
     };
-  }, [refresh]);
+  }, [team, refresh]);
   return (
-    <Modal title={ground?.name || "Training ground"} size="huge" className="mp-window studio" onClose={onClose}>
+    <Modal title={team === "senior" ? ground?.name || "Training ground" : `${academyTeams[team]} training`} size="huge" className="mp-window studio" onClose={onClose}>
       {estate && ground ? (
-        <Sessions view={estate.view} info={estate.info} ground={ground} />
+        <Sessions view={estate.view} info={estate.info} team={team} at={at} ground={ground} />
       ) : error ? (
         <p className="error">{error}</p>
       ) : (
@@ -61,9 +69,16 @@ export default function TrainingGround({ refresh, onClose }: { refresh?: unknown
   );
 }
 
-function Sessions({ view, info, ground }: { view: FacilitiesView; info: Identity | null; ground: TrainingGroundView }) {
+interface Day extends Pick<Props, "at"> {
+  view: FacilitiesView;
+  info: Identity | null;
+  team: GroundTeam;
+  ground: TrainingGroundView;
+}
+
+function Sessions({ view, info, team, at, ground }: Day) {
   const nav = useGameNav();
-  const [start, setStart] = useState(() => onNow(ground)?.start),
+  const [start, setStart] = useState(() => onNow(ground, at)?.start),
     [wish, setWish] = useState<boolean>(),
     [games, setGames] = useState<Record<number, Practice | string>>({});
   const [chosen, setChosen] = useState<number>(),
@@ -80,13 +95,13 @@ function Sessions({ view, info, ground }: { view: FacilitiesView; info: Identity
     if (!match || start === undefined || games[start]) return;
     let live = true;
     facilitiesApi
-      .practice(start)
+      .practice(team, start)
       .catch(String)
       .then((g) => live && setGames((all) => ({ ...all, [start]: g })));
     return () => {
       live = false;
     };
-  }, [match, start, games]);
+  }, [match, team, start, games]);
   // Undefined while the practice match is on its way, and null when the pitch is empty.
   const show = useMemo(
     () => (!session ? null : match && !game ? undefined : showOf(ground, session, practice)),

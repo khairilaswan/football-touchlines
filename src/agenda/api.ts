@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { AcademyTeam } from "../facilities/types";
 import type { CareerHeader, Id } from "../types";
 import type { AgendaResult, AgendaView, Booking, Candidate, DayStart, Destination, Kind, Place, Preset, Report, Routine, ScoutMatch, Slot, Step, TimeOption, Topic, Who, Word } from "./types";
 
@@ -18,7 +19,8 @@ export const agendaApi = {
   candidates: (kind: Kind) => invoke<Candidate[]>("agenda_candidates", { kind }),
   suggest: (kind: Kind, urgent: boolean) => invoke<[string, Slot][]>("agenda_suggest", { kind, urgent }),
   check: (kind: Kind, date: string, slot: Slot, urgent: boolean) => invoke<string | null>("agenda_check", { kind, date, slot, urgent }),
-  book: (booking: Booking) => invoke<AgendaResult & { id: number }>("agenda_book", { booking }),
+  /** `team`: the academy team to watch, for a visit to the academy. */
+  book: (booking: Booking, team?: AcademyTeam) => invoke<AgendaResult & { id: number }>("agenda_book", { booking, team: team ?? null }),
   times: (kind: Kind, date: string, urgent: boolean) => invoke<TimeOption[]>("agenda_times", { kind, date, urgent }),
   candidatesHere: (kind: Kind) => invoke<Candidate[]>("agenda_candidates_here", { kind }),
   /** Opens a meeting as a conversation; returns the conversation id. */

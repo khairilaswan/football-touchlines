@@ -1494,6 +1494,39 @@ pub(crate) fn real_match(world: &World, career: &mut Career, u21: bool, opponent
     }
 }
 
+/// The rounds of the academy's own league from today on: the day, the opponent, and whether it is at home.
+fn rounds_ahead<'a>(world: &World, career: &'a Career, weekday: u8, first_round: usize) -> impl Iterator<Item = (Date, Id, bool)> + 'a {
+    let club = career.club_id;
+    let comp = world.club(club).map(|c| c.competition_id).unwrap_or(0);
+    let clubs: &[Id] = career.season.leagues.get(&comp).map_or(&[], Vec::as_slice);
+    (0..366)
+        .map(|d| career.date.add_days(d))
+        .filter(move |d| d.weekday() == weekday && (d.month >= 9 || d.month <= 4))
+        .enumerate()
+        .filter_map(move |(i, d)| {
+            let (h, a) = pair_round(clubs, first_round + i).into_iter().find(|&(h, a)| h == club || a == club)?;
+            Some((d, if h == club { a } else { h }, h == club))
+        })
+}
+
+/// Who the club's U21s or U18s play from today on, by day, and whether it is away.
+pub(crate) fn match_days(world: &World, career: &Career, u21: bool) -> BTreeMap<Date, (String, bool)> {
+    let club = career.club_id;
+    let side = |id: Id, age: &str| world.club(id).map(|c| format!("{} {age}", c.short_name)).unwrap_or_default();
+    let d = &career.extra.develop;
+    let (tier, age, weekday, round) = if u21 { ("reserve", "U21", 0, d.u21_matches.len() + 3) } else { ("youth", "U18", 5, d.youth_matches.len()) };
+    if !crate::career::youth::runs_for(world, career, tier) {
+        return rounds_ahead(world, career, weekday, round).map(|(date, opponent, home)| (date, (side(opponent, age), !home))).collect();
+    }
+    let ages: BTreeMap<Id, String> = career.youth.comps_of(club, tier).iter().map(|c| (c.id, c.age.to_ascii_uppercase())).collect();
+    let ours = career.youth.fixtures.iter().filter(|f| f.date >= career.date && (f.home == club || f.away == club));
+    ours.filter_map(|f| {
+        let away = f.away == club;
+        Some((f.date, (side(if away { f.home } else { f.away }, ages.get(&f.comp)?), away)))
+    })
+    .collect()
+}
+
 fn upcoming_fixtures(
     world: &World,
     career: &Career,
@@ -1503,45 +1536,19 @@ fn upcoming_fixtures(
     suffix: &str,
     comp_label: &str,
 ) -> (Vec<crate::career::pages::Row>, Option<String>) {
-    let club = career.club_id;
-    let comp = world.club(club).map(|c| c.competition_id).unwrap_or(0);
-    let div_clubs: Vec<Id> = career.season.leagues.get(&comp).cloned().unwrap_or_default();
-    if div_clubs.len() < 2 {
-        return (Vec::new(), None);
-    }
     let mut rows = Vec::new();
     let mut next_summary = None;
-    let mut d = career.date.add_days(1);
-    let mut r_idx = played_count;
-    for _ in 0..365 {
-        if rows.len() >= 6 {
-            break;
+    for (d, opp, home) in rounds_ahead(world, career, weekday_target, played_count + round_offset).take(6) {
+        let opp_name = world.club(opp).map(|c| format!("{} {suffix}", c.short_name)).unwrap_or_default();
+        if next_summary.is_none() {
+            next_summary = Some(format!("{} {} ({d})", if home { "vs" } else { "@" }, opp_name));
         }
-        if d.weekday() == weekday_target && (d.month >= 9 || d.month <= 4) {
-            let pairs = pair_round(&div_clubs, r_idx + round_offset);
-            if let Some((opp, home)) = pairs.iter().find_map(|&(h, a)| {
-                if h == club {
-                    Some((a, true))
-                } else if a == club {
-                    Some((h, false))
-                } else {
-                    None
-                }
-            }) {
-                let opp_name = world.club(opp).map(|c| format!("{} {suffix}", c.short_name)).unwrap_or_default();
-                if next_summary.is_none() {
-                    next_summary = Some(format!("{} {} ({d})", if home { "vs" } else { "@" }, opp_name));
-                }
-                rows.push(row(vec![
-                    cell(d.to_string()),
-                    cell(if home { "H" } else { "A" }),
-                    club_cell(opp_name, opp),
-                    cell(comp_label),
-                ]));
-            }
-            r_idx += 1;
-        }
-        d = d.add_days(1);
+        rows.push(row(vec![
+            cell(d.to_string()),
+            cell(if home { "H" } else { "A" }),
+            club_cell(opp_name, opp),
+            cell(comp_label),
+        ]));
     }
     (rows, next_summary)
 }

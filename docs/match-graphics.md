@@ -324,6 +324,8 @@ the plan (`career/training_ground.rs`). `estate/drills.ts` turns that into a
 recording like that of a match, `estate/squad.ts` plays it with the bodies of the
 match view, and `estate/stretches.ts` bends them for the stretches. The practice
 match is a real recording of the match engine. It has no effect on the career.
+The U21s and the U18s have the same view, with their own plan and players. A
+visit to one of them can go in the diary, and the view opens on arrival.
 
 | Part of the picture | Low | Medium | High | Ultra |
 | --- | ---: | ---: | ---: | ---: |

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { niceDate } from "../api";
 import { cityApi } from "../city/api";
+import { academyTeams, type GroundTeam } from "../facilities/types";
 import Modal from "../ui/Modal";
 import ChatDialog from "../screens/career/ChatDialog";
 import { NpcCardDialog } from "../npc/NpcCard";
@@ -157,7 +158,8 @@ export default function LocationPanel({
   const [inviting, setInviting] = useState(false);
   const [mapping, setMapping] = useState<"map" | "invite" | null>(null);
   const [atHome, setAtHome] = useState(false);
-  const [atTraining, setAtTraining] = useState(false);
+  /** The team that trains in the 3D window. */
+  const [training, setTraining] = useState<GroundTeam>();
   const [hereGroup, setHereGroup] = useState<string>("all");
   const [hereQuery, setHereQuery] = useState("");
   const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
@@ -767,11 +769,21 @@ export default function LocationPanel({
               </div>
             )}
 
-            {n.place === "training_ground" && !n.away && !isPreview && (
+            {(n.place === "training_ground" || n.place === "academy") && !n.away && !isPreview && (
               <div className="loc-action-block">
-                <button type="button" className="secondary" onClick={() => setAtTraining(true)}>
-                  Watch in 3D
-                </button>
+                <div className="row tight">
+                  {n.place === "training_ground" ? (
+                    <button type="button" className="secondary" onClick={() => setTraining("senior")}>
+                      Watch in 3D
+                    </button>
+                  ) : (
+                    (["reserve", "youth"] as const).map((team) => (
+                      <button key={team} type="button" className="secondary" onClick={() => setTraining(team)}>
+                        {academyTeams[team]}s in 3D
+                      </button>
+                    ))
+                  )}
+                </div>
                 <p className="small muted loc-next-copy">See the squad train from the touchline. Takes no time.</p>
               </div>
             )}
@@ -1192,9 +1204,9 @@ export default function LocationPanel({
           <HomePage onClose={() => setAtHome(false)} />
         </Suspense>
       )}
-      {atTraining && (
+      {training && (
         <Suspense fallback={null}>
-          <TrainingGround refresh={refresh} onClose={() => setAtTraining(false)} />
+          <TrainingGround team={training} refresh={refresh} onClose={() => setTraining(undefined)} />
         </Suspense>
       )}
 

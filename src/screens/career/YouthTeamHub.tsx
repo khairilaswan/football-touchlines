@@ -184,6 +184,7 @@ export default function YouthTeamHub({
               team={team}
               refresh={effectiveRefresh}
               onPlayer={onPlayer}
+              onChange={onChange}
               embedded
             />
           )}
