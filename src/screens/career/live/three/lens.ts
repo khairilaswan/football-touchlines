@@ -119,10 +119,14 @@ export function broadcastLens(
   const floating = renderer.extensions.has("EXT_color_buffer_float");
   const hdr = (q.detail >= 2 || quiet) && floating;
   const packed = look.film && !hdr && floating && !q.msaa;
-  const supported = q.msaa
+  // Thin edges fill a quiet view, also on Medium.
+  const msaa = quiet ? 4 : q.msaa;
+  const supported = msaa
     ? (gl.getInternalformatParameter(gl.RENDERBUFFER, hdr ? gl.RGBA16F : gl.SRGB8_ALPHA8, gl.SAMPLES) as Int32Array)
     : [];
-  const samples = Math.max(0, ...Array.from(supported).filter((n) => n <= q.msaa && n <= renderer.capabilities.maxSamples));
+  const samples = Math.max(0, ...Array.from(supported).filter((n) => n <= msaa && n <= renderer.capabilities.maxSamples));
+  // With several samples in each pixel, a quiet view in motion needs no jitter. It would only shake.
+  const steady = !!quiet && samples > 0;
   // The eight-bit fallback uses sRGB storage to keep dark seats and turf smooth.
   const target = new T.WebGLRenderTarget(1, 1, {
     depthTexture: depth,
@@ -559,7 +563,7 @@ export function broadcastLens(
       const valid = temporal && previous === mode && dt > 0 && (still > 0 || dt <= 0.14);
       projection.copy(camera.projectionMatrix);
       if (valid) {
-        const [dx, dy] = still ? offsets[still - 1] : jitter[phase % 4];
+        const [dx, dy] = still ? offsets[still - 1] : steady ? [0, 0] : jitter[phase % 4];
         phase++;
         camera.projectionMatrix.elements[8] += (2 * dx) / width;
         camera.projectionMatrix.elements[9] += (2 * dy) / height;
@@ -567,7 +571,7 @@ export function broadcastLens(
       } else phase = 0;
       // Rasterize at the offset sample, but reconstruct air and reproject
       // its history at the pixel centre. Jitter is not camera motion.
-      vp.multiplyMatrices(look.air ? projection : camera.projectionMatrix, camera.matrixWorldInverse);
+      vp.multiplyMatrices(look.air || quiet ? projection : camera.projectionMatrix, camera.matrixWorldInverse);
       uniforms.inverseVP.value.copy(vp).invert();
       uniforms.blend.value = valid ? 1 : 0;
       // The first still frame blends as in motion, then all weigh the same.
