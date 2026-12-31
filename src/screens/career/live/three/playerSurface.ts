@@ -1,5 +1,6 @@
 import * as T from "three";
 import type { Budget } from "./quality";
+import { turfOcclusion } from "./contactShadows";
 
 // Capture local coordinates before skinning to keep kit and facial effects attached.
 export function playerSurface(map: T.Texture, budget: Budget, keeper: boolean, rain: boolean, staff = false) {
@@ -117,6 +118,7 @@ export function playerSurface(map: T.Texture, budget: Budget, keeper: boolean, r
       roughnessFactor=mix(mix(roughnessFactor,.44,leather),.62,skin);
       roughnessFactor=clamp(roughnessFactor-wetness*(.13+.19*skin+.12*leather)+filth*.18,.24,.97);`,
         );
+    turfOcclusion(shader);
   };
   return {
     material: mat,

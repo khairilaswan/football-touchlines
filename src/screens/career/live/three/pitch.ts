@@ -3,6 +3,7 @@ import { netStretch, type NetHit } from "../impacts";
 import { moveFrame } from "../tracking";
 import * as T from "three";
 import { grassBlades } from "./blades";
+import { turfOcclusion } from "./contactShadows";
 import type { Budget } from "./quality";
 import { Blocks, randomStream, texture } from "./surfaces";
 import type { MatchFrame } from "../matchFrame";
@@ -566,9 +567,10 @@ export function ballMesh(snow: boolean, design: string | number = 0, wet = false
           `#include <roughnessmap_fragment>
       roughnessFactor=min(1.,roughnessFactor+.35*seam+.45*dirt);`,
         );
+    turfOcclusion(shader);
   };
   const ball = new T.Mesh(new T.SphereGeometry(0.119, 40, 24), material);
   ball.userData.design = uniforms;
-  ball.castShadow = true;
+  ball.castShadow = ball.receiveShadow = true;
   return ball;
 }
