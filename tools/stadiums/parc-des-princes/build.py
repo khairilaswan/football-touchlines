@@ -23,7 +23,7 @@ from groundkit import bundle, textures  # noqa: E402
 from groundkit.materials import COMMON, SEATED  # noqa: E402
 from groundkit.mesh import Mesh  # noqa: E402
 from groundkit.oval import apron, flats  # noqa: E402
-from groundkit.stands import Block, Crowd, Ring, Way, back, band, pitch_boards, rake, screen, tier, underlay, way_in  # noqa: E402
+from groundkit.stands import WAY_OUT, Block, Crowd, Ring, Way, back, band, pitch_boards, players_way_out, rake, screen, tier, underlay, way_in, way_out  # noqa: E402
 
 MATERIALS = {
     **COMMON,
@@ -336,16 +336,21 @@ VIP = 9.0  # half the width of the glass front over the tunnel
 def bowl(m: Mesh, crowd: Crowd, low: bool):
     m.at("Bowl_Structure")
     floor(m)
-    band(m, FRONT, *WHOLE, 0, -0.1, 0, 1.15, "Wall_Blue")
-    band(m, FRONT, *WHOLE, 0, 1.15, 0.2, 1.15, "Concrete_Light")
-    band(m, FRONT, *WHOLE, 0.2, 1.15, 0.2, 0.6, "Concrete_Light", shade=0.7)
-    band(m, FRONT, *WHOLE, 0.2, LOWER[0].y, LOWER[0].d, LOWER[0].y, "Concrete_Light", shade=0.8)
+    # The front wall leaves a gap for the players' way out.
+    gap = (WAY_OUT, L - WAY_OUT)
+    band(m, FRONT, *gap, 0, -0.1, 0, 1.15, "Wall_Blue")
+    band(m, FRONT, *gap, 0, 1.15, 0.2, 1.15, "Concrete_Light")
+    band(m, FRONT, *gap, 0.2, 1.15, 0.2, 0.6, "Concrete_Light", shade=0.7)
+    band(m, FRONT, *gap, 0.2, LOWER[0].y, LOWER[0].d, LOWER[0].y, "Concrete_Light", shade=0.8)
+    out = way_out(FRONT, LOWER)
     gates = ways_at(spokes([GATE], [GATE]), LOWER, 3.0, 0, 9)
     half = [q for q in np.arange(1.5, 13) if q != GATE]
     blocks = spoked(spokes([0.5, *half], [0.5, *half]), 0.55, SECTIONS)
-    tier(m, FRONT, LOWER, blocks, crowd, seat=lower_seats(blocks), aisle="Aisle_Grey", ways=gates, ao=lambda k: 1.0 - 0.1 * k, low=low, pitch=0.7)
+    tier(m, FRONT, LOWER, blocks, crowd, seat=lower_seats(blocks), aisle="Aisle_Grey", ways=gates + out, ao=lambda k: 1.0 - 0.1 * k, low=low, pitch=0.7)
     if low:
-        underlay(m, FRONT, *WHOLE, LOWER)
+        underlay(m, FRONT, *gap, LOWER[: out[0].last + 1])
+        underlay(m, FRONT, *WHOLE, LOWER[out[0].last + 1 :])
+    players_way_out(m, FRONT, LOWER, 2.6, "Concrete_Light", low=low)
     for w in gates:
         gate(m, w)
     # The walk across the lower tier, and eight more rows that end in the shade of the upper one.

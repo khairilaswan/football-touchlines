@@ -22,8 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from groundkit import bundle, textures  # noqa: E402
 from groundkit.materials import COMMON, SEATED  # noqa: E402
 from groundkit.mesh import Mesh  # noqa: E402
-from groundkit.oval import Oval, apron, flats, ringed, verge  # noqa: E402
-from groundkit.stands import Block, Crowd, Ring, Row, Way, back, band, pitch_boards, rake, screen, tier, underlay, way_in  # noqa: E402
+from groundkit.oval import Oval, apron, flats, outline, ringed  # noqa: E402
+from groundkit.stands import WAY_OUT, Block, Crowd, Ring, Row, Way, back, band, pitch_boards, players_way_out, rake, screen, tier, underlay, way_in, way_out  # noqa: E402
 
 MATERIALS = {
     **COMMON,
@@ -276,16 +276,23 @@ VIP = 17.0
 
 def bowl(m: Mesh, crowd: Crowd, low: bool):
     m.at("Bowl_Structure")
-    verge(m, FRONT)
-    band(m, FRONT, *WHOLE, 0, -0.1, 0, 1.25, "Parapet", shade=0.92)
-    band(m, FRONT, *WHOLE, 0, 1.25, 0.25, 1.25, "Parapet")
-    band(m, FRONT, *WHOLE, 0.25, 1.25, 0.25, 0.8, "Parapet", shade=0.7)
-    band(m, FRONT, *WHOLE, 0.25, 0.9, LOWER[0].d, 0.9, "Concrete_Light", shade=0.8)
+    # Green carpet up to the wall. Matches here use a pitch of 102 by 65 metres, so it starts further in than elsewhere.
+    edge = outline(FRONT, 0.1)
+    apron(m, "Verge", [edge * 0.87, edge], -0.06)
+    # The front wall leaves a gap for the players' way out.
+    gap = (WAY_OUT, L - WAY_OUT)
+    band(m, FRONT, *gap, 0, -0.1, 0, 1.25, "Parapet", shade=0.92)
+    band(m, FRONT, *gap, 0, 1.25, 0.25, 1.25, "Parapet")
+    band(m, FRONT, *gap, 0.25, 1.25, 0.25, 0.8, "Parapet", shade=0.7)
+    band(m, FRONT, *gap, 0.25, 0.9, LOWER[0].d, 0.9, "Concrete_Light", shade=0.8)
+    out = way_out(FRONT, LOWER)
     gates = [Way(s, 2.6, 0, 12) for s in (corner(47), L - corner(47))]
     blocks = ringed(FRONT, LOW_AISLES, 0.6, SECTIONS)
-    tier(m, FRONT, LOWER, blocks, crowd, seat="Seats_Red", aisle="Aisle_Grey", ways=gates, ao=lambda k: 1.0 - 0.3 * max(0, k - 0.6), low=low, pitch=0.76)
+    tier(m, FRONT, LOWER, blocks, crowd, seat="Seats_Red", aisle="Aisle_Grey", ways=gates + out, ao=lambda k: 1.0 - 0.3 * max(0, k - 0.6), low=low, pitch=0.76)
     if low:
-        underlay(m, FRONT, *WHOLE, LOWER)
+        underlay(m, FRONT, *gap, LOWER[: out[0].last + 1])
+        underlay(m, FRONT, *WHOLE, LOWER[out[0].last + 1 :])
+    players_way_out(m, FRONT, LOWER, 4.8, "Parapet", low=low)
     for w in gates:
         way_in(m, FRONT, LOWER, w, frame="Parapet", high=4.0, parapet=1.0, shade=0.9)
     # The dark walk behind it, and the ribbon on the front of the middle tier.

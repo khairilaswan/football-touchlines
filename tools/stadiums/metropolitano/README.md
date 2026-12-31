@@ -16,6 +16,7 @@ The main stand with the dugouts is the old athletics stand, on the near side.
 - Three tiers in red, with boxes on a balcony under the top one. The top tier follows the roof, and
   ends beside the old stand in a leaning stair, a pillar and a big corner screen.
 - The old stand under its great concrete arch, with the ribs that lean out behind it.
+- A gap in the first rows under a flat deck, where the game puts its covered tunnel for the players.
 - Pale walls with rows of narrow slots, the platform with its red-banded round huts, car parks, the
   park and the motorway.
 

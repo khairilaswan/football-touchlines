@@ -14,6 +14,7 @@ measured in photos, which were only looked at. The main stand with the dugouts i
   pillar. The tallest are at the sides and ends, the lowest in the corners.
 - Pale rounded shells between them, and dark galleries, windows and doors underneath.
 - Two tiers all the way round in red, white, blue and navy, with a walk across each of them.
+- A gap in the first rows under a flat deck, where the game puts its covered tunnel for the players.
 - The lamps sit in the edge of the roof, under a blue band. A blue floor runs behind the goals.
 - The white pavilion behind the main stand, the ring road that dives under the square, blocks of
   flats and the rugby ground next door.
