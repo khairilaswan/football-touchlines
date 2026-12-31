@@ -1,4 +1,4 @@
-import { KeyboardEvent, useEffect, useRef, useState } from "react";
+import { KeyboardEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../api";
 import type {
   GuestOption,
@@ -6,6 +6,7 @@ import type {
   Listening,
   LivePlayer,
   LiveSnapshot,
+  LiveStart,
   Shout,
   TalkPhase,
   TeamTalkLine,
@@ -16,6 +17,12 @@ import { EntityLink } from "../../../ui/EntityCard";
 import ShoutMeter from "./ShoutMeter";
 import { teamPhrases, type Phrase } from "./phrases";
 import { answers, sayLines, shoutTone } from "../../../voice/say";
+import type { TalkRoomHandle } from "./dressing/TalkRoom";
+import { openingTalkView, savedTalkView, saveTalkView, type TalkView } from "./dressing/talkView";
+import { isSoftwareRenderer } from "./softwareGl";
+import type { Quality } from "./three/quality";
+
+const TalkRoom = lazy(() => import("./dressing/TalkRoom"));
 
 /** Tones the manager can force; "auto" reads it from the words. */
 const TONES: [Shout | "auto", string][] = [
@@ -145,6 +152,15 @@ export interface Talks {
   guest?: string | null;
 }
 
+/** What the 3D dressing room of a talk needs. */
+export interface TalkRoomScene {
+  start: LiveStart;
+  /** How well this PC can draw it, beside the match and the AI. */
+  quality: Quality;
+  /** Too little memory for both, so the talk opens as text. */
+  short: boolean;
+}
+
 export const NO_TALKS: Talks = { team: null, players: {}, log: {}, patience: {}, guest: null };
 
 /** How the room is listening, as a meter. */
@@ -203,6 +219,7 @@ export default function TeamTalk({
   talks,
   onTalk,
   onSnapshot,
+  scene,
 }: {
   phase: TalkPhase;
   side: number;
@@ -214,6 +231,8 @@ export default function TeamTalk({
   talks: Talks;
   onTalk: (t: Talks) => void;
   onSnapshot: (s: LiveSnapshot) => void;
+  /** Shows the talk in the dressing room. Without it there are only the words. */
+  scene?: TalkRoomScene;
 }) {
   const [who, setWho] = useState<Id | null>(null);
   const [text, setText] = useState("");
@@ -224,9 +243,30 @@ export default function TeamTalk({
   const log = talks.log[key] ?? [];
   const given = who === null ? talks.team : (talks.players[who] ?? null);
   const end = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<TalkView>(() => (scene ? openingTalkView(savedTalkView(), isSoftwareRenderer, scene.short) : "text"));
+  /** Why the room is gone, or that it is slow. */
+  const [trouble, setTrouble] = useState<"lost" | "slow" | null>(null);
+  const inRoom = !!scene && view === "room";
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [log.length, key]);
+  }, [log.length, key, inRoom]);
+  function show(next: TalkView) {
+    setTrouble(null);
+    setView(next);
+    saveTalkView(next);
+  }
+  const stage = useRef<TalkRoomHandle>(null);
+  // The room keeps whatever matters above the words.
+  const words = useRef<HTMLDivElement>(null);
+  const [covered, setCovered] = useState(0);
+  useEffect(() => {
+    const el = words.current;
+    if (!inRoom || !el) return;
+    const measure = new ResizeObserver(() => setCovered(el.offsetHeight / Math.max(1, el.parentElement!.clientHeight)));
+    measure.observe(el);
+    return () => measure.disconnect();
+  }, [inRoom]);
+  const open = useMemo(() => new Set(players.map((p) => p.id)), [players]);
   const patience = talks.patience?.[key] ?? 100;
   const diff = snapshot.score[side] - snapshot.score[1 - side];
   const phrases = teamPhrases(phase, diff, who !== null);
@@ -319,6 +359,7 @@ export default function TeamTalk({
     try {
       const r = await api.matchTalkGuest(phase, g.who);
       onSnapshot(r.snapshot);
+      stage.current?.answer(r.feelings, r.said);
       const intro: TeamTalkLine = { from: "you", text: `${g.name}, say a few words to the lads.`, landed: r.line };
       const lines: TeamTalkLine[] = r.said.map((s, idx) => ({
         from: "players",
@@ -354,6 +395,12 @@ export default function TeamTalk({
     const before = { ...talks, log: { ...talks.log, [key]: [...log, mine] } };
     onTalk(before);
     setText("");
+    if (stage.current) {
+      const named = picked.map((m) => m.id);
+      // They react to how it is said at once. What it does to them comes with the answer.
+      const sounds = forced ? Promise.resolve(forced) : api.talkTone(words);
+      sounds.then((t) => stage.current?.hear(t, who, named)).catch(() => {});
+    }
     try {
       const history: [boolean, string][] = log.map((l) => [
         l.from !== "you",
@@ -363,6 +410,7 @@ export default function TeamTalk({
       ]);
       const r = await api.matchTalk(phase, who, words, forced, given === null, history);
       onSnapshot(r.snapshot);
+      stage.current?.answer(r.feelings, r.said);
       // A room that has stopped listening shows it in their faces.
       const felt = r.listening === "tuned_out" ? -2 : r.listening === "restless" ? -1 : undefined;
       const replies: TeamTalkLine[] = r.said.map((s, idx) => ({
@@ -398,6 +446,7 @@ export default function TeamTalk({
         "dressing_room",
       );
     } catch (e) {
+      stage.current?.silence();
       setError(String(e));
       onTalk({ ...talks, log: { ...talks.log, [key]: log } });
       setText(typed);
@@ -412,6 +461,40 @@ export default function TeamTalk({
       : phase === "half_time"
         ? "Half-time team talk"
         : "Post-match team talk";
+  const lines = (
+    <div className="tt-log" aria-live="polite" ref={words}>
+      {log.length === 0 && (
+        <p className="muted small">
+          {who === null
+            ? `Talk to the whole squad${inRoom ? ", or click a player to have a word with him" : ""}. Type @ to single out a player by name; he answers and takes it personally.`
+            : `A word with ${name(who)}.`}{" "}
+          Say it in your own words or start from a ready-made line. The
+          first thing you say sets the tone and takes effect; after that you
+          can keep talking, but every line uses up some of their patience.
+        </p>
+      )}
+      {log.map((l, i) =>
+        l.from === "you" ? (
+          <div key={i} className="tt-line you face-line mine">
+            <ChatFace who={{ kind: "user" }} name="You" size={30} reaction={null} />
+            <div className="face-body">
+              <div className="tt-bubble">{l.text}</div>
+              {l.tone && (
+                <div className="tt-landed muted small">
+                  {TONE_NAME[l.tone]}
+                  {l.landed ? ` · ${l.landed}` : ""}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <TeamLine key={i} line={l} who={speakerWho(l)} />
+        ),
+      )}
+      {busy && <div className="tt-line them muted small">…</div>}
+      <div ref={end} />
+    </div>
+  );
   return (
     <div className="teamtalk">
       <aside className="tt-audience">
@@ -474,39 +557,54 @@ export default function TeamTalk({
           ))}
         </div>
       </aside>
-      <section className="tt-chat">
-        <div className="tt-log" aria-live="polite">
-          {log.length === 0 && (
-            <p className="muted small">
-              {who === null
-                ? "Talk to the whole squad. Type @ to single out a player by name; he answers and takes it personally."
-                : `A word with ${name(who)}.`}{" "}
-              Say it in your own words or start from a ready-made line. The
-              first thing you say sets the tone and takes effect; after that you
-              can keep talking, but every line uses up some of their patience.
-            </p>
-          )}
-          {log.map((l, i) =>
-            l.from === "you" ? (
-              <div key={i} className="tt-line you face-line mine">
-                <ChatFace who={{ kind: "user" }} name="You" size={30} reaction={null} />
-                <div className="face-body">
-                  <div className="tt-bubble">{l.text}</div>
-                  {l.tone && (
-                    <div className="tt-landed muted small">
-                      {TONE_NAME[l.tone]}
-                      {l.landed ? ` · ${l.landed}` : ""}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <TeamLine key={i} line={l} who={speakerWho(l)} />
-            ),
-          )}
-          {busy && <div className="tt-line them muted small">…</div>}
-          <div ref={end} />
-        </div>
+      <section className={`tt-chat${scene && !inRoom ? " has-switch" : ""}`}>
+        {scene && (
+          <div className="seg tt-view" role="group" aria-label="How to show the talk">
+            <button className={inRoom ? "on" : ""} aria-pressed={inRoom} onClick={() => show("room")}>
+              3D room
+            </button>
+            <button className={inRoom ? "" : "on"} aria-pressed={!inRoom} onClick={() => show("text")} data-tip="Only the words. Easier on a slower PC.">
+              Text
+            </button>
+          </div>
+        )}
+        {inRoom ? (
+          <div className="tt-room">
+            <Suspense fallback={null}>
+              <TalkRoom
+                handle={stage}
+                start={scene.start}
+                side={side}
+                phase={phase}
+                snapshot={snapshot}
+                quality={scene.quality}
+                who={who}
+                onWho={setWho}
+                open={open}
+                name={name}
+                covered={covered}
+                onLost={() => {
+                  setTrouble("lost");
+                  setView("text");
+                }}
+                onSlow={() => setTrouble("slow")}
+              />
+            </Suspense>
+            {lines}
+          </div>
+        ) : (
+          lines
+        )}
+        {trouble && (
+          <p className="muted small tt-slow">
+            {trouble === "lost" ? "The 3D room can't be shown on this PC right now, so this is the text screen." : "The 3D room runs slowly on this PC."}
+            {trouble === "slow" && (
+              <button className="secondary small" onClick={() => show("text")}>
+                Use the text screen
+              </button>
+            )}
+          </p>
+        )}
         {error && <p className="muted small">{error}</p>}
         <div className="tt-phrases" aria-label="Ready-made lines">
           {phrases.map((p) => (

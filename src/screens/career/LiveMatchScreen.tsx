@@ -832,7 +832,7 @@ export default function LiveMatchScreen({
       toggleDelegate: (on) => commandRef.current({ type: "delegate", on }),
     };
   }, [start.controls, interactionDisabled, nowMinute, touch, delegatedNow, latest, side, home.short_name, away.short_name, known]);
-  const { layer, selector, stadium } = useMatchView(
+  const { layer, selector, stadium, quality, short: tight } = useMatchView(
     start,
     !showPreMatchCard ? start : null,
     drawRef,
@@ -842,6 +842,7 @@ export default function LiveMatchScreen({
     betweenHighlights,
   );
   const activeStadium = betweenHighlights ? null : stadium;
+  const talkScene = useMemo(() => ({ start, quality, short: tight }), [start, quality, tight]);
   // Single synthetic centre-spot frame so 3D stadium pan/walkout/huddle can render
   // before `matchStep` buffers frame 1.
   const preMatchTrack = useMemo<MatchTrack>(() => {
@@ -2879,6 +2880,7 @@ export default function LiveMatchScreen({
                 onSkipToKickOff={kickOffNow}
                 crowdMuted={audioMuted}
                 onToggleCrowdMute={toggleAudioMute}
+                talkScene={talkScene}
               />
             ) : (
               <>
@@ -3498,6 +3500,7 @@ export default function LiveMatchScreen({
           onTalk={setTalks}
           onClose={closeDialog}
           onCommand={command}
+          talkScene={talkScene}
         />
       )}
 
@@ -3533,6 +3536,7 @@ export default function LiveMatchScreen({
           onContinue={finish}
           finishing={finishing}
           onClose={() => setFullTime(false)}
+          talkScene={talkScene}
         />
       )}
     </div>

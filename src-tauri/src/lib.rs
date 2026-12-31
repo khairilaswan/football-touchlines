@@ -1432,6 +1432,8 @@ pub fn run() {
             confront::match_confront_view,
             confront::match_confront,
             ai::talk_guests,
+            ai::talk_feelings,
+            ai::talk_tone,
             ai::bench_view,
             ai::bench_talk,
             ai::match_colour,

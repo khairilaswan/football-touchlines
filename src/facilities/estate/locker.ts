@@ -56,6 +56,9 @@ export const places = (halfWidth: number, halfDepth: number) =>
     return { number: i + 1, x: e * halfWidth, z: (((i - 8) % 5) - 2) * pitch, yaw: (-e * Math.PI) / 2, last: i === (e < 0 ? 8 : 17) };
   });
 
+/** Height of the bench, on top of its cushion. */
+export const seatHeight = (level: number) => (level >= 3 ? 0.535 : level === 2 ? 0.505 : 0.452);
+
 /** A number between 0 and 1 for each place and purpose. */
 const luck = (i: number, k: number) => {
   const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
@@ -159,8 +162,17 @@ function bench(s: Structure, { level, wood, dark, primary, secondary, shapes }: 
   });
 }
 
-/** Clothes, boots and small things of one player. `foot` marks a place where something stands on the floor. */
-export function belongings(s: Structure, style: Style, i: number, foot: (x: number, z: number, width: number, depth: number) => void) {
+/**
+ * Clothes, boots and small things of one player. `foot` marks a place where something stands on the floor.
+ * Where somebody has `taken` the seat, nothing lies on it.
+ */
+export function belongings(
+  s: Structure,
+  style: Style,
+  i: number,
+  foot: (x: number, z: number, width: number, depth: number) => void,
+  taken = false,
+) {
   const { box: b, pipe, use } = s,
     { level, primary, secondary, shapes } = style,
     fine = s.palette.near > 0,
@@ -209,10 +221,10 @@ export function belongings(s: Structure, style: Style, i: number, foot: (x: numb
       );
     if (!rich || pick(16) > 0.35) bottle(s, -side * (0.09 + pick(17) * 0.02), shelf, 0.2, primary);
     // Folded shorts and rolled socks on the seat
-    const seat = level >= 3 ? 0.535 : level === 2 ? 0.505 : 0.452,
+    const seat = seatHeight(level),
       x = (pick(18) > 0.5 ? 1 : -1) * (0.2 + pick(19) * 0.12),
       yaw = (pick(20) - 0.5) * 0.35;
-    if (pick(21) > 0.2) {
+    if (pick(21) > 0.2 && !taken) {
       for (const k of [0, 1])
         s.shape(
           shapes.shorts
@@ -296,13 +308,20 @@ function bottle(s: Structure, x: number, y: number, z: number, colour: T.ColorRe
 
 /**
  * All shirts and number plates in one draw, with the numbers in the cloth, and a plain copy of the shirts for the shadow maps.
- * `number` 1 is the first cell of the letters.
+ * `number` 1 is the first cell of the letters. Whoever has `taken` his place wears his shirt.
  */
-export function shirts(palette: Palette, material: T.Material, stands: ReturnType<typeof places>, plan: Plan, style: Style) {
+export function shirts(
+  palette: Palette,
+  material: T.Material,
+  stands: ReturnType<typeof places>,
+  { primary, secondary }: Pick<Plan, "primary" | "secondary">,
+  style: Style,
+  taken?: ReadonlySet<number>,
+) {
   const fine = palette.near > 0,
     parts: T.BufferGeometry[] = [],
     plain: T.BufferGeometry[] = [];
-  const dark = new T.Color(style.primary).multiplyScalar(0.2);
+  const dark = new T.Color(primary).multiplyScalar(0.2);
   // Three ways to hang are enough. Each also gets a tilt of its own.
   const models = [0.13, 0.47, 0.81].map((k) => [shirt(k, fine), shirt(k, false)]);
   // The weave of a shirt is finer than that of a towel.
@@ -327,12 +346,14 @@ export function shirts(palette: Palette, material: T.Material, stands: ReturnTyp
       own.setAttribute("print", new T.BufferAttribute(cell, 3));
       parts.push(own.applyMatrix4(place));
     };
-    model.cloth.forEach((geometry, i) => add(geometry, plan.primary, !i));
-    model.trim.forEach((geometry) => add(geometry, plan.secondary));
-    add(model.inside, dark);
-    plain.push(...shade.cloth.map((geometry) => geometry.clone().applyMatrix4(place)));
+    if (!taken?.has(number)) {
+      model.cloth.forEach((geometry, i) => add(geometry, primary, !i));
+      model.trim.forEach((geometry) => add(geometry, secondary));
+      add(model.inside, dark);
+      plain.push(...shade.cloth.map((geometry) => geometry.clone().applyMatrix4(place)));
+    }
     if (style.level >= 3) {
-      const plate = coat(new T.PlaneGeometry(0.17, 0.085), "paint", plan.primary),
+      const plate = coat(new T.PlaneGeometry(0.17, 0.085), "paint", primary),
         cell = new Float32Array(12);
       for (let i = 0; i < 4; i++) {
         const { position } = plate.attributes;
@@ -342,8 +363,10 @@ export function shirts(palette: Palette, material: T.Material, stands: ReturnTyp
       parts.push(plate.translate(0, 2.52, deep + 0.0015).applyMatrix4(new T.Matrix4().makeRotationY(yaw).setPosition(x, 0, z)));
     }
   }
-  const all = new T.Mesh(mergeGeometries(parts), material),
-    shade = new T.Mesh(mergeGeometries(plain));
+  // Below level 3 there are no plates, so a full room can leave nothing to draw.
+  const merged = (list: T.BufferGeometry[]) => (list.length ? mergeGeometries(list) : new T.BufferGeometry());
+  const all = new T.Mesh(merged(parts), material),
+    shade = new T.Mesh(merged(plain));
   for (const geometry of [...parts, ...plain, ...models.flat().flatMap((m) => [...m.cloth, ...m.trim, m.inside])]) geometry.dispose();
   return { all, shade };
 }

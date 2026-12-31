@@ -13,17 +13,38 @@ import { texture } from "../../screens/career/live/three/surfaces";
 
 /** From the middle to the walls, and height of the ceiling. */
 const [W, D, H] = [5.93, 4.43, 3.47];
+/** Where each of the 18 places of the room stands. */
+export const stands = places(W, D);
 
 const tone = (colour: T.ColorRepresentation, power = 1) => new T.Color(colour).multiplyScalar(power);
 
+/** Whose room it is, and in what state. Without a name for the `club` the wall has no sign. */
+export type Rooms = Pick<Plan, "club" | "primary" | "secondary"> & {
+  lots: { row: Pick<Plan["lots"][number]["row"], "kind" | "level" | "condition"> }[];
+};
+
+/** A team that is in the room. */
+export interface Team {
+  /** Colours of the shirts at the free places, and of the number plates. */
+  primary: string;
+  secondary: string;
+  /** What shirt and plate of each place say, from place 1 on. */
+  numbers: string[];
+  /** The places where somebody sits. */
+  taken: ReadonlySet<number>;
+  /** Those who sit there. The room lights them, but they throw no shadow in it. */
+  people: T.Object3D;
+}
+
 /** Everything in the room, without its light. */
-export function furnish(plan: Plan, palette: Palette) {
+export function furnish(plan: Rooms, palette: Palette, team?: Team) {
   const plot = plan.lots.find((p) => p.row.kind === "locker_room")!,
     { level } = plot.row,
-    wear = wearOf(plot);
+    wear = wearOf(plot),
+    kit = team ?? plan;
   const coatRooms = { value: new T.Vector3(0, 0, 1) },
-    printMap = { value: numbers(palette.near ? 256 : 128) },
-    printTone = { value: tone(new T.Color(plan.primary).getHSL({ h: 0, s: 0, l: 0 }).l > 0.6 ? 0x101622 : 0xffffff) };
+    printMap = { value: numbers(palette.near ? 256 : 128, team?.numbers) },
+    printTone = { value: tone(new T.Color(kit.primary).getHSL({ h: 0, s: 0, l: 0 }).l > 0.6 ? 0x101622 : 0xffffff) };
   const surfaces = { ...palette, ...palette.indoors({ coatRooms, printMap, printTone }) },
     s = new Structure(surfaces, wear);
   const style: Style = {
@@ -40,14 +61,17 @@ export function furnish(plan: Plan, palette: Palette) {
   const foot = (x: number, z: number, width: number, depth: number) => void feet.push([x, z, width, depth]);
 
   shell(s, style, lamps);
-  const stands = places(W, D);
   for (const { number, x, z, yaw, last } of stands)
     s.turned(x, z, yaw, () => {
       const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
       s.wear = wear;
       carcass(s, style, number, last);
-      belongings(s, style, number, (u, v, w, d) =>
-        foot(x + u * cos + v * sin, z - u * sin + v * cos, ...((yaw ? [d, w] : [w, d]) as [number, number])),
+      belongings(
+        s,
+        style,
+        number,
+        (u, v, w, d) => foot(x + u * cos + v * sin, z - u * sin + v * cos, ...((yaw ? [d, w] : [w, d]) as [number, number])),
+        team?.taken.has(number),
       );
       if (level < 3) return;
       for (const u of [-0.29, 0.29])
@@ -64,13 +88,15 @@ export function furnish(plan: Plan, palette: Palette) {
   washPlace(s, style, foot);
   corners(s, style, foot);
 
-  const { all, shade } = shirts(palette, surfaces.print, stands, plan, style);
+  const { all, shade } = shirts(palette, surfaces.print, stands, kit, style, team?.taken);
   s.root.add(all);
-  s.sign(plan.club, 0, 3.05, -D + 0.075, 4.2, 0.525, plan.primary);
-  s.noShadow(() => {
-    s.use("steel");
-    s.box(0, 3.05, -D + 0.035, 4.26, 0.585, 0.07, 0x2a2d30);
-  });
+  if (plan.club) {
+    s.sign(plan.club, 0, 3.05, -D + 0.075, 4.2, 0.525, plan.primary);
+    s.noShadow(() => {
+      s.use("steel");
+      s.box(0, 3.05, -D + 0.035, 4.26, 0.585, 0.07, 0x2a2d30);
+    });
+  }
   const scene = new T.Scene();
   s.finish(scene);
   s.root.traverse((o) => o.castShadow && o.layers.enable(casts));
@@ -78,8 +104,8 @@ export function furnish(plan: Plan, palette: Palette) {
   return { scene, lamps, shade, style, power: coatRooms.value, printMap: printMap.value };
 }
 
-/** The numbers 1 to 18, each in a cell of `size` pixels. The map has one channel. */
-function numbers(size: number) {
+/** The numbers 1 to 18, or what else the places say, each in a cell of `size` pixels. The map has one channel. */
+function numbers(size: number, says = Array.from({ length: 18 }, (_, i) => String(i + 1))) {
   const map = texture(size * 8, size * 4, (g) => {
     g.fillStyle = "#000";
     g.fillRect(0, 0, size * 8, size * 4);
@@ -87,7 +113,7 @@ function numbers(size: number) {
     g.textBaseline = "middle";
     g.font = `bold ${size * 0.77}px sans-serif`;
     g.fillStyle = "#fff";
-    for (let i = 0; i < 18; i++) g.fillText(String(i + 1), size * (0.5 + (i % 8)), size * (0.53 + Math.floor(i / 8)), size * 0.86);
+    says.forEach((text, i) => g.fillText(text, size * (0.5 + (i % 8)), size * (0.53 + Math.floor(i / 8)), size * 0.86));
   });
   map.format = T.RedFormat;
   map.colorSpace = T.NoColorSpace;
@@ -95,7 +121,7 @@ function numbers(size: number) {
 }
 
 /** Soft dark spots under small things. The light of the room is too coarse for them, and Low has no other shading there. */
-function contact(feet: [number, number, number, number][]) {
+export function contact(feet: [x: number, z: number, width: number, depth: number][], y = 0.0025) {
   const n = 32,
     data = new Uint8Array(n * n * 4);
   for (let i = 0; i < n * n; i++) {
@@ -110,7 +136,7 @@ function contact(feet: [number, number, number, number][]) {
     new T.MeshBasicMaterial({ map, transparent: true, opacity: 0.72, depthWrite: false }),
     feet.length,
   );
-  feet.forEach(([x, z, width, depth], i) => mesh.setMatrixAt(i, new T.Matrix4().makeScale(width, 1, depth).setPosition(x, 0.0025, z)));
+  feet.forEach(([x, z, width, depth], i) => mesh.setMatrixAt(i, new T.Matrix4().makeScale(width, 1, depth).setPosition(x, y, z)));
   return mesh;
 }
 
@@ -563,9 +589,17 @@ const indoors = { exposure: 1.85, saturation: 1, lift: [0.001, 0.002, 0.004], ga
 
 /** The furnished room with its light. The caller releases the scene, and `dispose` frees the rest.
  * It waits for the graphics card twice, and does no more work once the room is not `wanted`. */
-export async function dressingRoom(renderer: T.WebGLRenderer, plan: Plan, palette: Palette, budget: EstateBudget, wanted: () => boolean) {
-  const { scene, lamps, shade, style, power, printMap } = furnish(plan, palette),
+export async function dressingRoom(
+  renderer: T.WebGLRenderer,
+  plan: Rooms,
+  palette: Palette,
+  budget: EstateBudget,
+  wanted: () => boolean,
+  team?: Team,
+) {
+  const { scene, lamps, shade, style, power, printMap } = furnish(plan, palette, team),
     light = roomLight(renderer, budget, new T.Vector3(2 * W, H, 2 * D));
+  if (team) scene.add(team.people);
   const materials = new Set<T.Material>();
   scene.traverse((o) => o instanceof T.Mesh && materials.add(o.material));
   for (const material of materials) if (material instanceof T.MeshStandardMaterial) light.lit(material);
@@ -597,7 +631,9 @@ export async function dressingRoom(renderer: T.WebGLRenderer, plan: Plan, palett
     shade.removeFromParent();
     // In the reflections the lamps are as strong as they are. To the eye they are only white.
     power.z = 26;
+    if (team) team.people.visible = false;
     light.mirror(scene);
+    if (team) team.people.visible = true;
     power.z = 1.35;
     await light.compiled(scene);
   }

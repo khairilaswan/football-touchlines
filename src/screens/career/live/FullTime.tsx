@@ -5,7 +5,7 @@ import Modal from "../../../ui/Modal";
 import Tabs from "../../../ui/Tabs";
 import ChatDialog from "../ChatDialog";
 import { eventMinute } from "../MatchScreen";
-import TeamTalk, { type Talks } from "./TeamTalk";
+import TeamTalk, { type TalkRoomScene, type Talks } from "./TeamTalk";
 import Whistle, { type WhistleLog } from "./Whistle";
 
 type Tab = "summary" | "players" | "whistle" | "talk";
@@ -40,6 +40,7 @@ export default function FullTime({
   whistle,
   onWhistle,
   onSnapshot,
+  talkScene,
   onContinue,
   finishing,
   onClose,
@@ -61,6 +62,8 @@ export default function FullTime({
   whistle: WhistleLog;
   onWhistle: (l: WhistleLog) => void;
   onSnapshot: (s: LiveSnapshot) => void;
+  /** For the team talk in the 3D dressing room. */
+  talkScene?: TalkRoomScene;
   onContinue: () => void;
   finishing: boolean;
   onClose: () => void;
@@ -400,6 +403,7 @@ export default function FullTime({
           talks={talks}
           onTalk={onTalk}
           onSnapshot={onSnapshot}
+          scene={talkScene}
         />
       )}
     </Modal>

@@ -2,7 +2,7 @@ import * as T from "three";
 import type { MatchLook, MatchPlayer } from "../../types";
 import { sampleMatch, stageMatch, type Pitch } from "../../screens/career/live/matchFrame";
 import { createOfficialsState } from "../../screens/career/live/pitchDraw";
-import { loadAthlete } from "../../screens/career/live/three/athleteModel";
+import { freeAthlete, loadAthlete } from "../../screens/career/live/three/athleteModel";
 import type { Outfit } from "../../screens/career/live/three/athleteSurface";
 import { shirtFronts } from "../../screens/career/live/three/brand";
 import { loadBrands } from "../../screens/career/live/three/brandArt";
@@ -52,10 +52,7 @@ export async function loadSquadArt(ground: TrainingGroundView, signal: AbortSign
   return {
     athlete,
     brands,
-    dispose() {
-      athlete.geometries.forEach((g) => g.dispose());
-      [athlete.features, athlete.kit, athlete.faces, ...athlete.skins].forEach((map) => map.dispose());
-    },
+    dispose: () => freeAthlete(athlete),
   };
 }
 

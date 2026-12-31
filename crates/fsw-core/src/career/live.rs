@@ -33,6 +33,9 @@ pub struct LiveSession {
     /// Other mood changes after the final whistle (someone else's speech,
     /// talking on too long), applied with the talks.
     post_moods: Vec<(Option<Id>, i32)>,
+    /// What words have done to men who are not on the pitch. They take it
+    /// with them if they come on.
+    lifts: std::collections::HashMap<Id, f32>,
     /// How far AI-led talks have moved each thing at each break, by
     /// "period:what"; the per-break caps are measured against it.
     led: std::collections::HashMap<String, f32>,
@@ -283,6 +286,7 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
             guests: Vec::new(),
             singled: Vec::new(),
             post_moods: Vec::new(),
+            lifts: std::collections::HashMap::new(),
             led: Default::default(),
             occasion: fixture.occasion(world),
             colour_said: Vec::new(),
@@ -350,10 +354,63 @@ impl LiveSession {
                 return Err(why);
             }
         }
+        // As the match engine takes them.
+        let words: Vec<(Id, f32)> = match &cmd {
+            MatchCommand::Brief { player, lift, .. } => vec![(*player, lift.clamp(-0.5, 0.6))],
+            MatchCommand::Grate { player: Some(player) } => vec![(*player, -0.1)],
+            MatchCommand::Verdict { players, .. } => {
+                let power = self.live.sheets()[self.side].pds.talk_power.clamp(0.5, 1.5);
+                players.iter().map(|&(id, d)| (id, d.clamp(-1.0, 1.0) * power)).collect()
+            }
+            _ => Vec::new(),
+        };
         let line = self.live.command(self.side, cmd)?;
         // A delayed conversational order cannot supersede a newer change.
         self.conversations.changed();
-        Ok((line, self.live.snapshot()))
+        let snap = self.live.snapshot();
+        for (id, d) in words {
+            if d.is_finite() && !snap.players.iter().any(|p| p.id == id && p.on_pitch) {
+                let lift = self.lifts.entry(id).or_default();
+                *lift = (*lift + d).clamp(-0.6, 0.7);
+            }
+        }
+        Ok((line, snap))
+    }
+
+    /// How everybody in the manager's matchday squad feels after what has
+    /// been said today, -1 to 1: the mood of the team, his own, and what was
+    /// said after the final whistle. For the view of the dressing room; the
+    /// match itself never reads it.
+    pub fn feelings(&self) -> Vec<(Id, f32)> {
+        let snap = self.live.snapshot();
+        let sheet = &self.live.sheets()[self.side];
+        let mine = |id: Id| snap.players.iter().find(|p| p.id == id && usize::from(p.team) == self.side);
+        let mut ids: Vec<Id> = snap.players.iter().filter(|p| usize::from(p.team) == self.side).map(|p| p.id).collect();
+        for p in sheet.starters.iter().chain(&sheet.bench) {
+            if !ids.contains(&p.id) {
+                ids.push(p.id);
+            }
+        }
+        ids.into_iter()
+            .map(|id| {
+                let me = mine(id);
+                let own = match me {
+                    Some(p) if p.on_pitch => p.mood,
+                    Some(p) => p.mood + self.lifts.get(&id).copied().unwrap_or(0.0),
+                    None => self.lifts.get(&id).copied().unwrap_or(0.0),
+                };
+                // Words to the team after the match only count for those who played: see `finish`.
+                let played = me.is_some_and(|p| p.minutes > 0);
+                let after: i32 = self
+                    .post_talks
+                    .iter()
+                    .chain(&self.post_moods)
+                    .filter(|(who, _)| if who.is_none() { played } else { *who == Some(id) })
+                    .map(|(_, d)| d)
+                    .sum();
+                (id, (snap.mood[self.side] + own + after as f32 / 10.0).clamp(-1.0, 1.0))
+            })
+            .collect()
     }
 
     /// The manager's touchline record in this match.

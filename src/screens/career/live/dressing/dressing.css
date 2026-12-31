@@ -1,0 +1,88 @@
+/* The dressing room in 3D behind a team talk. The words lie over its floor. */
+.tt-room {
+  position: relative;
+  /* As tall as the window allows: the talk also lives in dialogs that don't stretch it. */
+  min-height: clamp(300px, 52vh, 640px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #14181d;
+  isolation: isolate;
+}
+.talk-canvas,
+.talk-tags {
+  position: absolute;
+  inset: 0;
+}
+.talk-canvas canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  animation: talk-lights 0.7s ease-out;
+}
+@keyframes talk-lights {
+  from { opacity: 0; }
+}
+.talk-tags {
+  pointer-events: none;
+  overflow: hidden;
+}
+.talk-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: #c6cfda;
+  font-size: 13px;
+}
+.talk-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  padding: 3px 9px 4px;
+  border-radius: 7px;
+  border-left: 3px solid var(--kit, var(--accent));
+  background: rgba(9, 13, 20, 0.82);
+  color: #f3f6fb;
+  white-space: nowrap;
+  line-height: 1.2;
+  will-change: transform;
+}
+.talk-tag b { font-size: 12.5px; }
+.talk-tag small { font-size: 11px; color: #aeb9c8; }
+.talk-tag.is-chosen { border-left-color: var(--accent); }
+.talk-tag.is-speaking { box-shadow: 0 0 0 1px var(--accent); }
+
+.tt-room .tt-log {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  max-height: 44%;
+  box-sizing: border-box;
+  padding: 26px 12px 10px;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(to bottom, transparent, rgba(8, 11, 17, 0.62) 26px, rgba(8, 11, 17, 0.84));
+  /* The mouse reaches the room beside the lines. */
+  pointer-events: none;
+}
+.tt-room .tt-log > .tt-line { pointer-events: auto; }
+.tt-room .tt-log .muted { color: #c3ccd8; }
+.tt-room .tt-line.them .tt-bubble { background: rgba(22, 29, 41, 0.94); color: #f3f6fb; border-color: rgba(255, 255, 255, 0.14); }
+.tt-room .tt-speaker,
+.tt-room .tt-speaker a { color: #dbe2ec; }
+
+.tt-view { position: absolute; top: 8px; right: 8px; z-index: 2; }
+.tt-chat { position: relative; }
+.tt-chat.has-switch { grid-template-rows: auto 1fr; }
+.has-switch > .tt-view { position: static; justify-self: end; }
+.tt-slow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}

@@ -159,6 +159,10 @@ export const api = {
   matchConfrontView: () => invoke<ConfrontView>("match_confront_view"),
   /** Turn to an official, the other bench, the fans or the ball boys, with an approach and optional words. */
   matchConfront: (target: ConfrontTarget, approach: string, text: string) => invoke<ConfrontReply>("match_confront", { target, approach, text }),
+  /** How each player of the manager's matchday squad feels now, -1 to 1. */
+  talkFeelings: () => invoke<[Id, number][]>("talk_feelings"),
+  /** How words sound by the rules of the game, at once and without the AI. */
+  talkTone: (text: string) => invoke<Shout>("talk_tone", { text }),
   /** Who could speak to the team in a team talk. */
   talkGuests: () => invoke<GuestOption[]>("talk_guests"),
   /** Staff and substitutes on the bench right now. */

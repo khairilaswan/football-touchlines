@@ -1348,6 +1348,23 @@ pub struct TeamTalkReply {
     singled: Vec<(Id, String)>,
     /// What talking on did once they had stopped listening.
     effect: Option<String>,
+    /// How each man of the matchday squad feels now, -1 to 1.
+    feelings: Vec<(Id, f32)>,
+}
+
+/// How each man of the matchday squad feels, -1 to 1, for the 3D dressing
+/// room. A talk returns the same list, so the difference is his reaction.
+#[tauri::command(async)]
+pub fn talk_feelings(state: State<AppState>) -> Result<Vec<(Id, f32)>, String> {
+    let live = state.live.lock().map_err(|e| e.to_string())?;
+    Ok(live.as_ref().ok_or("no match is being played")?.feelings())
+}
+
+/// The tone that the rules hear in the manager's words, at once. The players
+/// in the 3D dressing room look up at it while the AI still thinks.
+#[tauri::command(async)]
+pub fn talk_tone(text: String) -> fsw_core::matchsim::engine::Shout {
+    fsw_core::career::teamtalk::read_tone(&talk::mentions::plain(&text))
 }
 
 /// The manager talks to the team or one player: in the dressing room or
@@ -1528,6 +1545,7 @@ pub async fn match_talk(
                         listening,
                         singled,
                         effect: None,
+                        feelings: session.feelings(),
                     });
                 }
                 None => note = Some("The AI's answer could not be read, so the classic rules decided.".to_string()),
@@ -1536,7 +1554,7 @@ pub async fn match_talk(
         }
     }
     let tone = rules_tone;
-    let (line, snapshot, req, names, classic, singled, effect) = {
+    let (line, snapshot, feelings, req, names, classic, singled, effect) = {
         let mut live = state.live.lock().map_err(|e| e.to_string())?;
         let session = live.as_mut().ok_or("no match is being played")?;
         let mut effect = None;
@@ -1633,7 +1651,7 @@ pub async fn match_talk(
             let classic = tt::classic_reply(w, c, session, phase, player, tone, !line.is_empty() || !apply, &plain, &extra);
             Ok((Request { system: p.system, history: p.history, user: p.user, big: false, json_mode: false }, tt::speaker_names(w, c, session, player), classic))
         })?;
-        (line, session.snapshot(), req, names, classic, singled, effect)
+        (line, session.snapshot(), session.feelings(), req, names, classic, singled, effect)
     };
     let mut said = Vec::new();
     // The model was already asked (and failed) in AI-led mode; with AI on but
@@ -1659,7 +1677,7 @@ pub async fn match_talk(
         said.push(tt::Said { speaker: None, text: fallback });
     }
     let used_voice = if used_ai { voice(&cfg) } else { "classic".to_string() };
-    Ok(TeamTalkReply { tone, line, said, snapshot, voice: used_voice, ai_note: note, patience, listening, singled, effect })
+    Ok(TeamTalkReply { tone, line, said, snapshot, voice: used_voice, ai_note: note, patience, listening, singled, effect, feelings })
 }
 
 /// Who the manager could ask to speak to the team in a team talk.
@@ -1680,6 +1698,8 @@ pub struct GuestReply {
     snapshot: fsw_core::matchsim::engine::LiveSnapshot,
     voice: String,
     ai_note: Option<String>,
+    /// How each man of the matchday squad feels now, -1 to 1.
+    feelings: Vec<(Id, f32)>,
 }
 
 /// Asks the captain, a senior player or a coach to speak to the team. Once
@@ -1750,14 +1770,14 @@ pub async fn match_talk_guest(
                         said = with_career(&state, |w, c, _| Ok(tt::guest_reply(w, c, session, phase, &g)))?;
                     }
                     let used_voice = if used_ai { voice(&cfg) } else { "classic".to_string() };
-                    return Ok(GuestReply { tone, power: g.power, line, said, snapshot: session.snapshot(), voice: used_voice, ai_note: note });
+                    return Ok(GuestReply { tone, power: g.power, line, said, snapshot: session.snapshot(), voice: used_voice, ai_note: note, feelings: session.feelings() });
                 }
                 _ => note = Some("The AI's answer could not be read, so the classic rules decided.".to_string()),
             },
             Err(e) => note = Some(format!("Classic rules used: {e}.")),
         }
     }
-    let (line, snapshot, req, names, classic) = {
+    let (line, snapshot, feelings, req, names, classic) = {
         let mut live = state.live.lock().map_err(|e| e.to_string())?;
         let session = live.as_mut().ok_or("no match is being played")?;
         if session.guest_spoke(phase) {
@@ -1786,7 +1806,7 @@ pub async fn match_talk_guest(
                 tt::guest_reply(w, c, session, phase, &g),
             ))
         })?;
-        (line, session.snapshot(), req, names, classic)
+        (line, session.snapshot(), session.feelings(), req, names, classic)
     };
     let mut said = Vec::new();
     if cfg.mode != Mode::Off && !led {
@@ -1801,7 +1821,7 @@ pub async fn match_talk_guest(
         said = classic;
     }
     let used_voice = if used_ai { voice(&cfg) } else { "classic".to_string() };
-    Ok(GuestReply { tone: g.tone, power: g.power, line, said, snapshot, voice: used_voice, ai_note: note })
+    Ok(GuestReply { tone: g.tone, power: g.power, line, said, snapshot, voice: used_voice, ai_note: note, feelings })
 }
 
 /// Everyone on the bench: staff and the substitutes still free.

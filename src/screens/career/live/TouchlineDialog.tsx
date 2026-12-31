@@ -1,4 +1,4 @@
-import TeamTalk, { Spoken, type Talks } from "./TeamTalk";
+import TeamTalk, { Spoken, type TalkRoomScene, type Talks } from "./TeamTalk";
 import { BRIEF_PHRASES } from "./phrases";
 import { useEffect, useMemo, useState } from "react";
 import type { AnalysisView, Catalogue, Id, Instructions, KitView, LivePlayer, LiveSnapshot, MatchCommand, MatchPlayer, PlayerInstructions, Position, Shout, Slot, SlotPlan, TalkPhase } from "../../../types";
@@ -132,6 +132,7 @@ export default function TouchlineDialog({
   subsMade = [],
   talkPhase = null,
   onSnapshot,
+  talkScene,
   atBreak,
   talks,
   onTalk,
@@ -157,6 +158,8 @@ export default function TouchlineDialog({
   talkPhase?: TalkPhase | null;
   /** A talk changed the match picture. */
   onSnapshot: (s: LiveSnapshot) => void;
+  /** For the team talk in the 3D dressing room. */
+  talkScene?: TalkRoomScene;
   atBreak: boolean;
   talks: Talks;
   onTalk: (t: Talks) => void;
@@ -309,6 +312,7 @@ export default function TouchlineDialog({
           talks={talks}
           onTalk={onTalk}
           onSnapshot={onSnapshot}
+          scene={talkScene}
         />
       )}
 

@@ -2983,6 +2983,8 @@ export interface GuestReply {
   snapshot: LiveSnapshot;
   voice?: string;
   ai_note: string | null;
+  /** How each player of the squad feels now, -1 to 1. */
+  feelings?: [Id, number][];
 }
 
 /** When a dressing-room team talk is given. */
@@ -3028,6 +3030,8 @@ export interface TeamTalkReply {
   singled: [Id, string][];
   /** What talking on did once they had stopped listening. */
   effect: string | null;
+  /** How each player of the squad feels now, -1 to 1. */
+  feelings?: [Id, number][];
 }
 
 /** A shout or talk given during a live match, for the pitch view. */

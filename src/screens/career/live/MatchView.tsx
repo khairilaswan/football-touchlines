@@ -12,6 +12,7 @@ import {
 } from "./three/cameras";
 import { presets, savedQuality, type Quality } from "./three/quality";
 import { openingView, savedView, shortOfMemory, type ViewMode as Mode } from "./openingView";
+import { isSoftwareRenderer } from "./softwareGl";
 import type { FocusedInteractable, WorldInteractable } from "./three/managerInteract";
 import {
   createTrespassTracker,
@@ -41,26 +42,6 @@ function isTypingTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
-}
-
-let cachedSoftwareGl: boolean | null = null;
-function isSoftwareRenderer(): boolean {
-  if (cachedSoftwareGl !== null) return cachedSoftwareGl;
-  try {
-    const probe = document.createElement("canvas").getContext("webgl2");
-    if (!probe) {
-      cachedSoftwareGl = true;
-      return true;
-    }
-    const ext = probe.getExtension("WEBGL_debug_renderer_info");
-    const gpu = String(probe.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER));
-    probe.getExtension("WEBGL_lose_context")?.loseContext();
-    cachedSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    return cachedSoftwareGl;
-  } catch {
-    cachedSoftwareGl = false;
-    return false;
-  }
 }
 
 /** The existing canvas stays mounted as a transparent HUD, or takes back
@@ -983,5 +964,5 @@ export function useMatchView(
     </>
   ) : null;
 
-  return { stadium, selector, layer, mode, metrics: engine?.metrics ?? null, stadiumCanvas: engine?.canvas ?? null };
+  return { stadium, selector, layer, mode, quality, short: shortOfMemory(plan), metrics: engine?.metrics ?? null, stadiumCanvas: engine?.canvas ?? null };
 }
