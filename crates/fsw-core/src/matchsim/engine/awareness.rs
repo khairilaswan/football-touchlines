@@ -202,14 +202,14 @@ impl Engine {
         if free < turn || self.to_frac(team, now.0) > self.offside_line(team).max(self.to_frac(team, at.0)) {
             return direct;
         }
-        let gain = self.threat(team, now) + KEEP_VALUE;
+        let gain = self.worth(team, now);
         if gain <= direct {
             return direct;
         }
         // The next kick risks a turnover too. No bonus for chaining
         // passes, and no commitment by the actual receiver.
         let success = self.pass_success_from(m, at, r, now).0;
-        let cost = self.threat(1 - team, now) + POSS_WORTH() * (self.threat(team, at) + KEEP_VALUE);
+        let cost = self.worth(1 - team, now) + self.pass_stake(self.to_frac(team, at.0)) * self.worth(team, at);
         let onward = success * gain - (1. - success) * cost;
         direct + confidence * (onward - direct).max(0.)
     }

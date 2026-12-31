@@ -4182,7 +4182,7 @@ impl Engine {
         // His pace over the look, and the ground he needs to pull up in:
         // he is not braking for the spot while he is still looking.
         let stride = speed * look * SETTLE_STRIDE() + speed * speed / (2.0 * BRAKING);
-        let own_worth = self.threat(team, p) + KEEP_VALUE;
+        let own_worth = self.worth(team, p);
         let opps: Vec<(usize, f32)> = self.on_pitch(1 - team).into_iter().filter(|&o| self.agents[o].beaten_timer <= 0.0).map(|o| (o, self.blind_side(i, o))).collect();
         let (l, w) = (self.length(), self.width());
         let going = a.vy.atan2(a.vx);
@@ -4211,7 +4211,7 @@ impl Engine {
             // How near the closest man is by then, on the scale `decide`
             // uses for a man about to close the carrier down.
             let lost = (1.0 - (man - ready) * CARRY_PACE() / HOLD_ROOM()).clamp(0.0, 1.0);
-            let worth = (self.threat(team, s) + KEEP_VALUE) * (1.0 - 0.7 * lost) - 0.5 * lost * (self.threat(1 - team, s) + POSS_WORTH() * own_worth);
+            let worth = self.worth(team, s) * (1.0 - 0.7 * lost) - 0.5 * lost * (self.worth(1 - team, s) + POSS_WORTH() * own_worth);
             if best.is_none_or(|b| worth > b.0) {
                 best = Some((worth, s));
             }
