@@ -54,7 +54,7 @@ export async function loadSquadArt(ground: TrainingGroundView, signal: AbortSign
     brands,
     dispose() {
       athlete.geometries.forEach((g) => g.dispose());
-      [athlete.features, athlete.kit, athlete.shadow, athlete.faces, ...athlete.skins].forEach((map) => map.dispose());
+      [athlete.features, athlete.kit, athlete.faces, ...athlete.skins].forEach((map) => map.dispose());
     },
   };
 }
@@ -351,7 +351,7 @@ export function mountSquad(stage: Stage, plot: Plot, ground: TrainingGroundView,
     dispose() {
       stage.scene.remove(root);
       fronts.dispose();
-      const shared = new Set<{ dispose(): void }>([athlete.shadow, ...athlete.geometries.values()]);
+      const shared = new Set(athlete.geometries.values());
       root.traverse((o) => {
         if (o instanceof T.SkinnedMesh) o.skeleton.dispose();
         if (!(o instanceof T.Mesh)) return;

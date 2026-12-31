@@ -1,5 +1,6 @@
 import * as T from "three";
 import { deformAthlete, type anatomy } from "./anatomy";
+import { dressVertex, kitParameters } from "./kitFabric";
 
 // Skinning that keeps the flesh round a joint. The usual way mixes where
 // each bone would carry a point, and a mix of two places on a circle lies
@@ -131,12 +132,14 @@ export function roundJoints(vertexShader: string) {
 }
 
 /** The players' shadows bend the way the players do. */
-export function shadowMaterial(uniforms: ReturnType<typeof anatomy>["uniforms"]) {
+export function shadowMaterial(uniforms: ReturnType<typeof anatomy>["uniforms"], garment?: Record<string, T.IUniform>) {
   const material = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = "#define KIT_PARTS\nattribute float part;\nattribute vec4 detail;\n" + roundJoints(deformAthlete(shader.vertexShader));
+    Object.assign(shader.uniforms, uniforms, garment);
+    const source = deformAthlete(shader.vertexShader);
+    shader.vertexShader = "#define KIT_PARTS\nattribute float part;\nattribute vec4 detail;\n" +
+      (garment ? kitParameters : "") + roundJoints(garment ? dressVertex(source) : source);
   };
-  material.customProgramCacheKey = () => "round-joints";
+  material.customProgramCacheKey = () => garment ? "round-joints-kit" : "round-joints";
   return material;
 }
