@@ -5,6 +5,7 @@ import { facilitiesApi } from "../api";
 import type { FacilityKind, FacilitiesView, FacilityRow } from "../types";
 import { estatePlan, redesigned, type Identity, type Plot } from "./plan";
 import { useGround } from "./useGround";
+import { useSquad } from "./useSquad";
 import type { Viewer } from "./viewer";
 import "./estate.css";
 import { Designer, Tour } from "./Studio";
@@ -62,6 +63,7 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
   const surface = useRef<HTMLDivElement>(null),
     markers = useRef<HTMLDivElement>(null),
     viewer = useRef<Viewer>();
+  const [mounted, setMounted] = useState<Viewer>();
   const [quality] = useState(() => savedQuality(localStorage.getItem("fsw.match.quality"), navigator.hardwareConcurrency));
   useEffect(() => {
     let live = true;
@@ -89,6 +91,8 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
   // The view stays open when the club changes. First the new site, then the way to the chosen facility.
   useEffect(() => viewer.current?.update(plan), [plan]);
   useEffect(() => viewer.current?.focus(selected), [selected]);
+  const squad = useSquad(mounted, plan, !planned, view),
+    { choose: watch } = squad;
 
   const known = identity !== undefined && model !== undefined;
   useEffect(() => {
@@ -119,8 +123,19 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
             canvas.setAttribute("aria-label", "3D club estate. Drag to orbit, right-drag to pan, scroll to zoom or choose a facility.");
             surface.current.replaceChildren(canvas);
             const { plan, selected } = latest.current;
-            viewer.current = mountEstate(canvas, markers.current, plan, quality, select, fallback);
+            viewer.current = mountEstate(
+              canvas,
+              markers.current,
+              plan,
+              quality,
+              (kind) => {
+                watch(undefined);
+                select(kind);
+              },
+              fallback,
+            );
             viewer.current.focus(selected, false);
+            setMounted(viewer.current);
             rafReady = requestAnimationFrame(() => {
               if (live) setViewerReady(true);
             });
@@ -136,8 +151,9 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
       if (rafReady) cancelAnimationFrame(rafReady);
       viewer.current?.dispose();
       viewer.current = undefined;
+      setMounted(undefined);
     };
-  }, [planning, studio, map, quality, known]);
+  }, [planning, studio, map, quality, known, watch]);
 
   useEffect(() => {
     if (!wide || planning || studio) return;
@@ -148,10 +164,12 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
     return () => window.removeEventListener("keydown", escape);
   }, [wide, planning, studio]);
   const overview = () => {
+    watch(undefined);
     select(undefined);
     viewer.current?.focus();
   };
   const choose = (k: FacilityKind) => {
+    watch(undefined);
     if (k === key) viewer.current?.focus(selected);
     else select(k);
   };
@@ -161,7 +179,7 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
   const row = selected?.row;
   const props = { view, identity: identity ?? null, model: model ?? undefined, initialSite: site, close: () => open(undefined), busy, error, submit };
   return (
-    <section className={"estate" + (wide ? " estate-wide" : "")} aria-label="Club Estate">
+    <section className={"estate" + (wide ? " estate-wide" : "")} aria-label="Club Estate" onPointerMove={squad.back}>
       <div className="estate-bar">
         <div className="estate-title">
           <span className="fac-eyebrow">
@@ -369,7 +387,9 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
           )}
         </div>
         <aside className="estate-rail" aria-label="Estate directory">
-          {selected && row ? (
+          {!map && squad.card ? (
+            squad.card
+          ) : selected && row ? (
             <div className="estate-detail" key={row.kind}>
               <div className="estate-nav">
                 <button onClick={overview}>‹ Directory</button>
@@ -395,6 +415,12 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
               {row.kind === "training_ground" && (
                 <p>
                   <strong>{view.training_ground}</strong>
+                  {!map && squad.note && (
+                    <>
+                      <br />
+                      {squad.note}
+                    </>
+                  )}
                 </p>
               )}
               {selected.works && (

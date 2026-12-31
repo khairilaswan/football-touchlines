@@ -430,7 +430,8 @@ if(pieces.w>0.){
     } else if(coat==${surfaces.indexOf("paving")}){
       // Moss, soil and grass creep over the border of the flags.
       vec2 rim = min(vCoat.zw,vFinish.zw-vCoat.zw);
-      float border = min(rim.x,rim.y), creep = border-.002-.03*pow(haze(field*2.3),3.)-(haze(field*37.)-.35)*.014-(haze(field*131.)-.5)*.008;
+      // With several samples in a pixel, its middle can lie outside the slab. There the shade would grow without end.
+      float border = max(0.,min(rim.x,rim.y)), creep = border-.002-.03*pow(haze(field*2.3),3.)-(haze(field*37.)-.35)*.014-(haze(field*131.)-.5)*.008;
       diffuseColor.rgb *= 1.-.35*exp(-border*26.)*min(1.,.05/grain);
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.07,.075,.036)*(.7+.6*haze(field*83.)),.8*clamp(.5-creep/max(grain,.006),0.,1.)*min(1.,.03/grain));
     }

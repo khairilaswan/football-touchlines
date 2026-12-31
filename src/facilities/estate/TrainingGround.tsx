@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clockOf } from "../../agenda/types";
-import { FreshnessTag } from "../../screens/career/SquadPanel";
 import { savedQuality } from "../../screens/career/live/three/quality";
-import { useGameNav } from "../../ui/GameNav";
 import Modal from "../../ui/Modal";
 import { motionReduced } from "../../ui/prefs";
 import { facilitiesApi } from "../api";
 import { academyTeams, type FacilitiesView, type GroundPlayer, type GroundTask, type GroundTeam, type Practice, type TrainingGroundView } from "../types";
 import { estatePlan, type Identity } from "./plan";
 import { onNow, showOf } from "./roster";
-import type { Squad, SquadArt } from "./squad";
+import PlayerCard, { moodOf, share, tone } from "./PlayerCard";
+import { useSquadArt, useStaged } from "./useSquad";
 import { useGround } from "./useGround";
 import type { Viewer } from "./viewer";
 import "./estate.css";
@@ -77,7 +76,6 @@ interface Day extends Pick<Props, "at"> {
 }
 
 function Sessions({ view, info, team, at, ground }: Day) {
-  const nav = useGameNav();
   const [start, setStart] = useState(() => onNow(ground, at)?.start),
     [wish, setWish] = useState<boolean>(),
     [games, setGames] = useState<Record<number, Practice | string>>({});
@@ -115,14 +113,11 @@ function Sessions({ view, info, team, at, ground }: Day) {
   const plot = plan?.lots.find((p) => p.row.kind === "training_ground" && p.row.level > 0);
   const missing = !!plan && !plot;
 
-  const host = useRef<HTMLDivElement>(null),
-    squad = useRef<Squad>();
+  const host = useRef<HTMLDivElement>(null);
   const [viewer, setViewer] = useState<Viewer>(),
-    [art, setArt] = useState<{ mount: typeof import("./squad").mountSquad; art: SquadArt }>(),
-    [flat, setFlat] = useState(false),
-    [ready, setReady] = useState(false);
-  const latest = useRef({ mode, ground });
-  latest.current = { mode, ground };
+    [flat, setFlat] = useState(false);
+  const latest = useRef(mode);
+  latest.current = mode;
   useEffect(() => {
     if (!plan || !plot) return;
     let live = true,
@@ -144,7 +139,7 @@ function Sessions({ view, info, team, at, ground }: Day) {
               canvas.setAttribute("aria-label", "The squad on the training pitch. Drag or use the arrow keys to look around, W A S D to walk.");
               host.current.replaceChildren(canvas);
               mounted = mountEstate(canvas, document.createElement("div"), plan, quality, () => {}, lost);
-              mounted.angle(latest.current.mode, plot);
+              mounted.angle(latest.current, plot);
               setViewer(mounted);
             } catch {
               lost();
@@ -159,54 +154,13 @@ function Sessions({ view, info, team, at, ground }: Day) {
       mounted?.dispose();
     };
   }, [plan, plot, quality]);
-  useEffect(() => {
-    const away = new AbortController();
-    let loaded: SquadArt | undefined;
-    import("./squad")
-      .then(async ({ loadSquadArt, mountSquad }) => {
-        loaded = await loadSquadArt(latest.current.ground, away.signal);
-        if (away.signal.aborted) loaded.dispose();
-        else setArt({ mount: mountSquad, art: loaded });
-      })
-      .catch(() => {
-        if (!away.signal.aborted) setFlat(true);
-      });
-    return () => {
-      away.abort();
-      loaded?.dispose();
-    };
-  }, []);
-  // After a talk the same programme goes on from where it was.
-  const programme = (show && session && session.start + show.programme) || undefined,
-    before = useRef<string>();
-  useEffect(() => {
-    if (!viewer || !art || show === undefined || !plot) return;
-    const clock = before.current === programme ? squad.current?.time() : 0;
-    before.current = programme;
-    squad.current = undefined;
-    if (show) viewer.people((stage) => (squad.current = art.mount(stage, plot, ground, show, art.art, clock)), setChosen);
-    else viewer.people();
-    setReady(true);
-  }, [viewer, art, show, plot, ground, programme]);
-  const running = playing && !covered;
-  useEffect(() => {
-    squad.current?.play(running);
-    viewer?.wake();
-  }, [viewer, art, show, running]);
+  const art = useSquadArt(ground, () => setFlat(true));
+  const ready = useStaged({ viewer, art, ground, session, show, plot, playing: playing && !covered, chosen, choose: setChosen });
   useEffect(() => viewer?.look(), [viewer, art, show]);
-  useEffect(() => {
-    squad.current?.choose(chosen);
-    if (chosen === undefined) viewer?.wake();
-    else viewer?.look();
-  }, [viewer, art, show, chosen]);
 
   const angle = (next: typeof mode) => {
     setMode(next);
     viewer?.angle(next, plot);
-  };
-  const cover = (open: () => void) => {
-    setCovered(true);
-    open();
   };
   // Without the free evening.
   const day = ground.sessions.slice(0, ground.sessions.map((s) => s.scene !== "break").lastIndexOf(true) + 1);
@@ -299,18 +253,8 @@ function Sessions({ view, info, team, at, ground }: Day) {
               p={one}
               note={practice?.guests.includes(one) ? "Helps out in the practice match" : taskOf(one)?.[1]}
               close={() => setChosen(undefined)}
-            >
-              {nav?.openChat && (
-                <button type="button" onClick={() => cover(() => nav.openChat!({ kind: "player", id: one.player.id }))}>
-                  Talk
-                </button>
-              )}
-              {nav && (
-                <button type="button" className="secondary" onClick={() => cover(() => nav.openPlayer(one.player.id))}>
-                  Profile
-                </button>
-              )}
-            </PlayerCard>
+              cover={() => setCovered(true)}
+            />
           ) : (
             <h3>{session && !ground.closed ? `${clockOf(session.start)} · ${session.name}` : "No training today"}</h3>
           )}
@@ -353,11 +297,6 @@ function Sessions({ view, info, team, at, ground }: Day) {
   );
 }
 
-const share = (part: number) => Math.round(part * 100) + "%";
-
-const moodOf = (p: GroundPlayer) => p.mood_word[0].toUpperCase() + p.mood_word.slice(1);
-const tone = ({ mood }: GroundPlayer) => (mood >= 15 ? "good" : mood <= -40 ? "bad" : mood <= -15 ? "warn" : "");
-
 function Row({ p, chosen, choose }: { p: GroundPlayer; chosen: boolean; choose: (id: number | undefined) => void }) {
   return (
     <button type="button" className="ground-row" aria-pressed={chosen} onClick={() => choose(chosen ? undefined : p.player.id)}>
@@ -366,44 +305,5 @@ function Row({ p, chosen, choose }: { p: GroundPlayer; chosen: boolean; choose: 
       {tone(p) && <i className={"ground-mood " + tone(p)} data-tip={moodOf(p)} aria-label={moodOf(p)} />}
       <small>{share(p.player.condition)}</small>
     </button>
-  );
-}
-
-function PlayerCard({ p, note, close, children }: { p: GroundPlayer; note?: string; close: () => void; children: React.ReactNode }) {
-  return (
-    <div className="ground-card">
-      <header>
-        <h3>{p.player.name}</h3>
-        <button type="button" className="link" aria-label="Back to the squad" onClick={close}>
-          ✕
-        </button>
-      </header>
-      {note && <p>{note}</p>}
-      <dl>
-        <dt>Fitness</dt>
-        <dd>{share(p.player.condition)}</dd>
-        <dt>Match sharpness</dt>
-        <dd>{share(p.sharpness)}</dd>
-        <dt>Mood</dt>
-        <dd>
-          <span className={tone(p) && "tag " + tone(p)}>{moodOf(p)}</span>
-        </dd>
-        {p.freshness !== "fresh" && (
-          <>
-            <dt>Workload</dt>
-            <dd>
-              <FreshnessTag f={p.freshness} />
-            </dd>
-          </>
-        )}
-        {p.injury_days > 0 && (
-          <>
-            <dt>Injured</dt>
-            <dd>{p.injury_days === 1 ? "1 more day" : p.injury_days + " more days"}</dd>
-          </>
-        )}
-      </dl>
-      <div className="mp-pair">{children}</div>
-    </div>
   );
 }

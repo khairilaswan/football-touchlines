@@ -143,7 +143,7 @@ export function mountSquad(stage: Stage, plot: Plot, ground: TrainingGroundView,
     staff: top(dark, "#e3ecf4", { tracksuit: true }),
   };
   // All sessions are by day.
-  const sun = { sun: 1, lamps: 0, direction: stage.sunWay.clone().transformDirection(inverse), places: [] as [number, number, number][] };
+  const sun = { sun: 1, lamps: 0, direction: new T.Vector3(), places: [] as [number, number, number][] };
   const portraits = new Image();
 
   function cast(people: (Person | undefined)[], outfit: (slot: number) => Outfit, balls: T.Object3D[], move: (c: Cast) => Cast["move"]): Cast {
@@ -282,6 +282,8 @@ export function mountSquad(stage: Stage, plot: Plot, ground: TrainingGroundView,
     }
   }
   function pose(dt: number) {
+    // The tour also shows the estate at dusk.
+    sun.direction.copy(stage.sunWay).transformDirection(inverse);
     root.matrix.identity();
     root.matrixWorld.identity();
     for (const { players } of casts) for (const mesh of players.models) mesh.matrixWorld.identity();
@@ -311,10 +313,10 @@ export function mountSquad(stage: Stage, plot: Plot, ground: TrainingGroundView,
       // Small enough beside him, and still to be seen from afar.
       arrow.scale.setScalar(Math.max(1, eye.position.distanceTo(mark.position) / 22));
     },
-    pick(ray: T.Ray) {
+    pick(ray: T.Ray, limit = Infinity) {
       const local = ray.clone().applyMatrix4(inverse);
       let best: number | undefined,
-        least = Infinity;
+        least = limit;
       for (const { people, players } of casts) {
         people.forEach((p, i) => {
           if (!p?.player || !players.models[i].visible) return;

@@ -42,8 +42,8 @@ export interface Live {
   step(dt: number): boolean;
   /** Before each picture. */
   prepare(camera: T.PerspectiveCamera, height: number): void;
-  /** Who stands where the ray goes. */
-  pick(ray: T.Ray): number | undefined;
+  /** Who stands where the ray goes, no more than `far` metres away. */
+  pick(ray: T.Ray, far?: number): number | undefined;
   /** What to watch at this moment, how many metres around it, and whether the free camera goes along with it. */
   focus(): { at: T.Vector3; size: number; along: boolean };
   dispose(): void;
@@ -256,7 +256,20 @@ export function mountEstate(
       /** Where the one was whom the free camera goes along with. */
       anchor = new T.Vector3(),
       // Whether the real squad is known, so that nobody else trains here.
-      real = false;
+      real = false,
+      /** What to do once the eye comes near a place. */
+      expected: { at: T.Vector3; arrive: () => void } | undefined;
+    const cone = new T.Frustum(),
+      sight = new T.Matrix4(),
+      surroundings = new T.Sphere(undefined, 60);
+    /** Whether somebody who trains around this place would be large enough in the picture to see him move. */
+    function sees(at: T.Vector3) {
+      if (room || camera.position.distanceTo(at) > 220) return false;
+      camera.updateMatrixWorld();
+      cone.setFromProjectionMatrix(sight.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      surroundings.center.copy(at);
+      return cone.intersectsSphere(surroundings);
+    }
     const onFoot = () => view === "Walk" || view === "Manager" || view === "Training";
     const windy = () => budget.wind && !motionReduced() && (onFoot() || view === "Drone");
     const walk = tourControls(canvas, camera, events.signal, () => {
@@ -299,7 +312,7 @@ export function mountEstate(
       walk.enter(mode, plan, plot);
       if (!controls.enabled) return;
       focus(plot, false);
-      if (!live) return;
+      if (!live || !plot) return;
       // Begin close to the people and lower, not over the whole plot.
       flight?.(Infinity);
       camera.position.y *= 0.45;
@@ -368,7 +381,15 @@ export function mountEstate(
       if (disposed) return;
       try {
         if (flight && !flight(now)) flight = null;
-        const alive = !!live?.step((now - last) / 1000);
+        const steps = walk.tick(plan, now);
+        if (steps) breeze.stir();
+        if (expected && sees(expected.at)) {
+          const { arrive } = expected;
+          expected = undefined;
+          arrive();
+        }
+        // Nobody has to move where the eye cannot tell.
+        const alive = !!live && sees(live.focus().at) && live.step((now - last) / 1000);
         if (alive) light.moved();
         const watch = live?.focus();
         const turns = !!watch && walk.follow(watch.at, watch.size, (now - last) / 1000);
@@ -376,8 +397,6 @@ export function mountEstate(
           offset.subVectors(watch.at, anchor).multiplyScalar(1 - Math.exp(-3 * Math.min(0.1, (now - last) / 1000)));
           for (const point of [anchor, controls.target, camera.position]) point.add(offset);
         }
-        const steps = walk.tick(plan, now);
-        if (steps) breeze.stir();
         if (!windy()) breeze.stop();
         const moving = breeze.next((now - last) / 1000) || steps || alive || turns || !!flight;
         let still = settle.next(moving);
@@ -514,7 +533,6 @@ export function mountEstate(
     canvas.addEventListener(
       "pointerup",
       (e) => {
-        if (walk.active() && !live) return;
         if (down?.pointerId !== e.pointerId || Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 5) return;
         if (editor) {
           place(e, true);
@@ -522,13 +540,14 @@ export function mountEstate(
         }
         const bounds = canvas.getBoundingClientRect();
         ray.setFromCamera(new T.Vector2(((e.clientX - bounds.left) * 2) / width - 1, 1 - ((e.clientY - bounds.top) * 2) / height), camera);
-        if (live) {
-          const id = live.pick(ray.ray);
-          if (id !== undefined) picked?.(id);
-          return;
+        const hit = ray.intersectObjects(selectable, false)[0],
+          kind = hit && targets.get(hit.object)!.row.kind;
+        if (live && sees(live.focus().at)) {
+          // A building hides who trains behind it. The fences and goals of the training ground do not.
+          const id = live.pick(ray.ray, !kind || kind === "training_ground" ? undefined : hit.distance);
+          if (id !== undefined) return picked?.(id);
         }
-        const hit = ray.intersectObjects(selectable, false)[0];
-        if (hit) select(targets.get(hit.object)!.row.kind);
+        if (kind && !walk.active()) select(kind);
       },
       opts,
     );
@@ -584,17 +603,23 @@ export function mountEstate(
       live?.dispose();
       live = undefined;
     };
-    /** Put people on the site who move, in place of those who did before, or nobody. `choose` gets the one somebody clicks. */
-    function people(make?: (stage: Stage) => Live, choose?: (id: number) => void) {
+    /** Put people on the site who move, in place of those who did before, or nobody. `choose` gets the one somebody clicks.
+     * With null the still figures come back. */
+    function people(make?: ((stage: Stage) => Live) | null, choose?: (id: number) => void) {
       leave();
       if (disposed) return;
       light.moved();
-      real = true;
+      real = make !== null;
       rest();
       live = make?.({ scene, budget: q, shadows: budget.cascades > 0, sunWay: light.sunWay, receive: light.receive });
       picked = choose;
-      controls.minDistance = 4;
+      controls.minDistance = real ? 4 : 13;
       redraw();
+    }
+    /** Call `arrive` once when the eye is near enough to a plot to see people move there. */
+    function approach(plot?: Plot, arrive = () => {}) {
+      expected = plot && { at: new T.Vector3(plot.x, 1, plot.z), arrive };
+      if (plot) request();
     }
     /** Turn to what there is to watch, or go closer to it from the air. */
     function look() {
@@ -619,6 +644,7 @@ export function mountEstate(
     return {
       dispose,
       people,
+      approach,
       look,
       /** Draw on, after the people were stopped for a while. */
       wake: request,

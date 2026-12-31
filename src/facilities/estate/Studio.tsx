@@ -12,6 +12,7 @@ import type { Site } from "./layout";
 import { ends, historicView, reshapes, stadiumQuote, type Bowl, type Stand } from "./stadium";
 import { Farewell } from "./Farewell";
 import type { Viewer } from "./viewer";
+import { useSquad } from "./useSquad";
 import { cameras, stops, type CameraMode, type Sky } from "./cameras";
 import "./studio.css";
 
@@ -74,6 +75,7 @@ function Stage({
   sky,
   children,
   description,
+  mounted,
 }: {
   plan: Plan;
   mode: CameraMode;
@@ -81,6 +83,8 @@ function Stage({
   sky: Sky;
   children: React.ReactNode;
   description: string;
+  /** Gets the view when it is ready, and nothing when it is gone. */
+  mounted?: (viewer: Viewer | undefined) => void;
 }) {
   const host = useRef<HTMLDivElement>(null),
     api = useRef<Viewer>();
@@ -88,8 +92,8 @@ function Stage({
     [map, setMap] = useState(false),
     [loading3d, setLoading3d] = useState(true),
     [stats, setStats] = useState("");
-  const current = useRef({ plan, mode, plot, sky });
-  current.current = { plan, mode, plot, sky };
+  const current = useRef({ plan, mode, plot, sky, mounted });
+  current.current = { plan, mode, plot, sky, mounted };
   useEffect(() => {
     if (map) {
       setLoading3d(false);
@@ -121,6 +125,7 @@ function Stage({
             api.current = v;
             v.angle(mode, plot);
             v.sky(sky);
+            current.current.mounted?.(v);
             rafReady = requestAnimationFrame(() => {
               if (live) setLoading3d(false);
             });
@@ -136,6 +141,7 @@ function Stage({
       if (rafReady) cancelAnimationFrame(rafReady);
       api.current?.dispose();
       api.current = undefined;
+      current.current.mounted?.(undefined);
     };
   }, [map]);
   useEffect(() => {
@@ -452,6 +458,9 @@ export function Tour({ view, identity, model, initialSite, close, history = fals
   const plan = useMemo(() => estatePlan(v, identity, site, undefined, model), [v, identity, site, model]);
   const list = useMemo(() => stops(plan), [plan]);
   const work = list.find((p) => p.works);
+  const [viewer, setViewer] = useState<Viewer>();
+  // Only the estate of today, not that of an earlier season.
+  const squad = useSquad(viewer, plan, !frame, view);
   const active = mode === "Works" ? work : mode === "Guided" || mode === "Cinema" ? list[step % list.length] : undefined;
   const current = frame ? frame.year + " / " + String(frame.year + 1).slice(-2) : "Today";
   const prior = archive[index - 1];
@@ -471,11 +480,13 @@ export function Tour({ view, identity, model, initialSite, close, history = fals
     return () => clearInterval(t);
   }, [guided, mode, list.length]);
   const select = (mode: CameraMode) => {
+    squad.choose(undefined);
     changeMode(mode);
     setGuided(mode === "Guided" && !motionReduced());
     changeStep(0);
   };
   const target = (i: number) => {
+    squad.choose(undefined);
     setGuided(false);
     changeStep(i);
     changeMode("Guided");
@@ -540,12 +551,13 @@ export function Tour({ view, identity, model, initialSite, close, history = fals
           ))}
         </select>
       </div>
-      <div className="mp-grid">
+      <div className="mp-grid" onPointerMove={squad.back}>
         <Stage
           plan={plan}
           mode={mode}
           sky={sky}
           plot={active}
+          mounted={setViewer}
           description={
             history
               ? current + " · " + niceDate(v.estate!.today)
@@ -557,13 +569,16 @@ export function Tour({ view, identity, model, initialSite, close, history = fals
                   : mode === "Manager"
                     ? "From the technical area · drag or use arrow keys to look around"
                     : active
-                      ? active.row.name + " · " + (active.works?.label ?? active.row.level_name)
+                      ? active.row.name +
+                        " · " +
+                        (active.works?.label ?? (active.row.kind === "training_ground" && squad.note ? squad.note : active.row.level_name))
                       : "Drag to orbit · scroll to zoom · right-drag to pan"
           }
         >
           <Blueprint plan={plan} />
         </Stage>
         <div className="mp-sidebar">
+          {squad.card}
           <h3>{v.stadium?.name || v.club}</h3>
           <strong>{capacity.toLocaleString()} capacity</strong>
           {!frame && e.available < capacity && <span>{e.available.toLocaleString()} open for matches</span>}
