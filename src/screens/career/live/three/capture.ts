@@ -111,11 +111,14 @@ export class Pose {
     return this;
   }
 
-  /** Move towards another pose. */
-  mix(o: Pose, w: number) {
-    if (w <= 0) return this;
-    if (w >= 1) return this.copy(o);
-    for (let j = 0; j < TURNS; j += 4) turnTo(this.turns, j, o.turns, j, w);
+  /** The spine, head and arms may lead or follow the weight transfer below. */
+  mix(o: Pose, w: number, upper = w) {
+    if (w <= 0 && upper <= 0) return this;
+    if (w >= 1 && upper >= 1) return this.copy(o);
+    for (let j = 0; j < TURNS; j += 4) {
+      const torso = j > 0 && j < LEG.right[0] * 4;
+      turnTo(this.turns, j, o.turns, j, torso ? upper : w);
+    }
     for (let k = 0; k < 3; k++) this.hips[k] += (o.hips[k] - this.hips[k]) * w;
     for (let k = 0; k < 2; k++) this.feet[k] += (o.feet[k] - this.feet[k]) * w;
     return this;

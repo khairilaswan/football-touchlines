@@ -10,7 +10,7 @@ import kicks
 import numpy as np
 import setpieces
 import tackles
-from gaits import pack
+from gaits import pack, variations
 
 OUT = Path(__file__).resolve().parents[2] / "src/screens/career/live/three/maps/motion"
 
@@ -37,7 +37,7 @@ def write(clips, folder):
             if x in c:
                 meta[k][x] = c[x]
     (folder / "motion.bin").write_bytes(b"".join(blob))
-    (folder / "motion.json").write_text(json.dumps(meta, indent=1))
+    (folder / "motion.json").write_text(json.dumps(meta, indent=1), newline="\n")
     print(len(clips), "clips", at * 2, "bytes")
 
 
@@ -45,4 +45,5 @@ if __name__ == "__main__":
     takes = pack()
     for kind in (headers, tackles, keepers, kicks, setpieces):
         kind.put(takes)
+    takes.update(variations())
     write(takes, sys.argv[1] if len(sys.argv) > 1 else OUT)

@@ -2,7 +2,7 @@
 
 The 3D match players move on recordings of real people, with the football
 moves nobody has recorded for free (slides, dives, kicks) keyed by hand in
-the same format. These scripts bake both into one 0.6 MB file:
+the same format. These scripts bake 60 clips into one 655,218-byte file.
 
 ```
 python3 -m pip install numpy scipy h5py
@@ -39,7 +39,11 @@ known player, and no data from another game, is in it.
 - `fit.py` reads a recording and turns its skeleton into the match rig's 21
   moving joints.
 - `gaits.py` finds one clean step in each recording, joins it to its mirror
-  image, and closes the cycle.
+  image, and closes the cycle. The additional 13 cycles cover relaxed walks,
+  walking, jogging, running, the push towards a sprint, walking backwards and
+  stepping sideways. The retreat cycles come from recordings of people
+  walking backwards. Side steps use a full cycle to keep the timing of the
+  trailing foot.
 - `runs.py` builds the two fast runs and the two sprints. The library's quick
   takes are of people who run crouched, so the trunk comes from a recorded run
   and the legs and arms are worked out: the boot lands just ahead of the hips,
@@ -57,6 +61,12 @@ to the studs, less the 12 mm that the turf swallows. `SOLE` must stay the
 same as in `capture.ts`. `settle_down` lays a fallen player on the ground,
 since the recorded people fell on mats and have other builds.
 
-The match picks and times the takes in `capture.ts` (format and leg
-solver), `mover.ts` (running, planted boots) and `actions.ts` (everything
-with the ball).
+The match reads the takes in `capture.ts`. For locomotion, `gaitBlend.ts`
+uses the two boot loads in each frame to line up landings across takes.
+Each cycle used here needs a single landing per foot. The left lands at
+phase zero and the right half a cycle later. Mirroring advances the clock
+by half a cycle to keep the same supporting foot. Shoulders and legs follow
+changes of pace at different rates while sharing this clock.
+
+`mover.ts` blends directions, plants boots and hands over to the actions
+from `actions.ts`. The track still supplies position, speed and ball timing.

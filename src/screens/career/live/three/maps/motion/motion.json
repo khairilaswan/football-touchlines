@@ -499,5 +499,96 @@
    "y": 0.147,
    "z": 0.457
   }
+ },
+ "easy": {
+  "at": 290585,
+  "frames": 32,
+  "fps": 29.0909,
+  "loop": true,
+  "length": 1.124
+ },
+ "stroll3": {
+  "at": 293433,
+  "frames": 32,
+  "fps": 25.2632,
+  "loop": true,
+  "length": 1.135
+ },
+ "walk3": {
+  "at": 296281,
+  "frames": 32,
+  "fps": 33.1034,
+  "loop": true,
+  "length": 1.431
+ },
+ "walk4": {
+  "at": 299129,
+  "frames": 32,
+  "fps": 33.1034,
+  "loop": true,
+  "length": 1.388
+ },
+ "jog3": {
+  "at": 301977,
+  "frames": 32,
+  "fps": 41.7391,
+  "loop": true,
+  "length": 1.814
+ },
+ "jog4": {
+  "at": 304825,
+  "frames": 32,
+  "fps": 41.7391,
+  "loop": true,
+  "length": 1.826
+ },
+ "run3": {
+  "at": 307673,
+  "frames": 32,
+  "fps": 43.6364,
+  "loop": true,
+  "length": 2.143
+ },
+ "run4": {
+  "at": 310521,
+  "frames": 32,
+  "fps": 43.6364,
+  "loop": true,
+  "length": 2.319
+ },
+ "drive": {
+  "at": 313369,
+  "frames": 32,
+  "fps": 43.6364,
+  "loop": true,
+  "length": 2.585
+ },
+ "drive2": {
+  "at": 316217,
+  "frames": 32,
+  "fps": 50.5263,
+  "loop": true,
+  "length": 2.301
+ },
+ "retreat": {
+  "at": 319065,
+  "frames": 32,
+  "fps": 27.4286,
+  "loop": true,
+  "length": 1.334
+ },
+ "retreat2": {
+  "at": 321913,
+  "frames": 32,
+  "fps": 34.2857,
+  "loop": true,
+  "length": 1.102
+ },
+ "side2": {
+  "at": 324761,
+  "frames": 32,
+  "fps": 48.0,
+  "loop": true,
+  "length": 0.808
  }
 }
