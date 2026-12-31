@@ -111,6 +111,7 @@ class Block:
     section: int = 0
     away: int = 0  # 0x10 first choice for visiting fans, 0x20 for bigger allocations
     seat: str | None = None
+    steps: Callable[[float], bool] | None = None  # says at which depths the aisle on its far side is there
 
     def side(self, which: str, d: float) -> float:
         v = getattr(self, which)
@@ -262,6 +263,8 @@ def tier(
             if j + 1 < len(blocks):
                 a1 = blocks[j + 1].side("a", r.d + r.go / 2)
                 taken = any(w.first <= i <= w.last and b < w.s < a1 for w in ways)
+                if block.steps and not block.steps(r.d + r.go / 2):
+                    continue
                 if 0.15 < a1 - b < 6 and (not low or i % 2 == 0) and not taken:
                     deep = r.go * (2 if low else 1)
                     high = r.rise * (2 if low else 1)

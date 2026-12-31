@@ -1,0 +1,289 @@
+{
+  "schema": "fsw.stadium.v1",
+  "slug": "parc-des-princes",
+  "version": "1.0.0",
+  "name": "Parc des Princes",
+  "aliases": [
+    "Le Parc des Princes",
+    "Parc des Princes Stadium",
+    "Stade du Parc des Princes"
+  ],
+  "source_ids": {
+    "main_db": "stadium:parc-des-princes"
+  },
+  "author": "Football Touchlines",
+  "license": "CC-BY-4.0",
+  "assets": {
+    "model": "model.glb",
+    "lod_low": "lod_low.glb",
+    "seats": "seats.bin",
+    "preview": "preview.webp"
+  },
+  "pitch": {
+    "length": 105.0,
+    "width": 68.0,
+    "clearance_x": 27.0,
+    "clearance_z": 13.5
+  },
+  "bounds": {
+    "radius": 760.0,
+    "roof_max_y": 34.8
+  },
+  "touchline": {
+    "side": "+z",
+    "dugout_x": [
+      -9.5,
+      9.5
+    ],
+    "dugout_z": 38.4,
+    "hide_procedural_dugouts": false
+  },
+  "cutaways": {
+    "groups": {
+      "near_roof": [
+        "Cutaway_Near_Roof"
+      ],
+      "far_roof": [
+        "Cutaway_Far_Roof"
+      ],
+      "left_roof": [
+        "Cutaway_Left_Roof"
+      ],
+      "right_roof": [
+        "Cutaway_Right_Roof"
+      ],
+      "exterior_site": [
+        "Site_Exterior_Context",
+        "Exterior_Outworks"
+      ]
+    },
+    "rules": {
+      "broadcast": [
+        "near_roof"
+      ],
+      "coOp": [
+        "near_roof"
+      ],
+      "reverseBroadcast": [
+        "far_roof"
+      ],
+      "aerial": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "blimp": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "end": [
+        "left_roof"
+      ],
+      "behindKeeper": [],
+      "touchline": [],
+      "goalLine": [],
+      "follow": [],
+      "managerPov": [],
+      "dugoutSeat": [],
+      "playerPov": [],
+      "ballCam": [],
+      "refCam": [],
+      "fanPov": [],
+      "spidercam": [],
+      "helicopter": [],
+      "cornerJib": [],
+      "goalNet": [],
+      "freeDrone": [],
+      "stadium_pan": [],
+      "procession": [],
+      "photo": [],
+      "huddle": [],
+      "dugout": [],
+      "crowd": [],
+      "portrait": []
+    }
+  },
+  "cameras": {
+    "stadium_pan": {
+      "orbit_radius": 46.0,
+      "height_y": 21.0,
+      "target_y": 14.0,
+      "start_angle_deg": 58.0,
+      "sweep_deg": 34.0
+    },
+    "crowd_home": {
+      "pos": [
+        -58.0,
+        3.0,
+        -2.0
+      ],
+      "aim": [
+        -90.0,
+        6.0,
+        -4.0
+      ]
+    },
+    "crowd_away": {
+      "pos": [
+        50.0,
+        9.0,
+        -20.0
+      ],
+      "aim": [
+        88.0,
+        16.0,
+        -50.0
+      ]
+    }
+  },
+  "surfaces": {
+    "scoreboards": [
+      {
+        "node": "Hook_Scoreboard_NW",
+        "aspect": 2.0
+      },
+      {
+        "node": "Hook_Scoreboard_SE",
+        "aspect": 2.0
+      }
+    ],
+    "led_boards": [
+      {
+        "node": "Hook_LED_Far",
+        "repeat_x": 3.0
+      },
+      {
+        "node": "Hook_LED_Right",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Left",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Near",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Near_Left",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Ribbon",
+        "repeat_x": 16.0
+      }
+    ],
+    "emissive_night": [
+      {
+        "material": "LED_Perimeter",
+        "day": 0.75,
+        "night": 1.0
+      },
+      {
+        "material": "Scoreboard_Screen",
+        "day": 0.85,
+        "night": 1.0
+      },
+      {
+        "material": "Floodlight_Emissive",
+        "day": 0.12,
+        "night": 1.35
+      },
+      {
+        "material": "Glass_Exec_Box",
+        "day": 0.05,
+        "night": 0.8
+      },
+      {
+        "material": "Window_Strip",
+        "day": 0.0,
+        "night": 0.7
+      },
+      {
+        "material": "Fascia_Blue",
+        "day": 0.0,
+        "night": 0.35
+      },
+      {
+        "material": "Fascia_Stripe",
+        "day": 0.0,
+        "night": 0.35
+      },
+      {
+        "material": "Ceiling_Front",
+        "day": 0.25,
+        "night": 0.05
+      }
+    ],
+    "shadow_casters": [
+      "Bowl_Structure",
+      "Cutaway_Near_Roof",
+      "Cutaway_Far_Roof",
+      "Cutaway_Left_Roof",
+      "Cutaway_Right_Roof"
+    ],
+    "no_shadow_cast": [
+      "Glass_Exec_Box",
+      "Floodlight_Emissive",
+      "Rail",
+      "Lamp_Bar",
+      "Steel_White",
+      "Shell_Blue",
+      "Pennant_Red",
+      "Pennant_Blue",
+      "Site_Exterior_Context"
+    ],
+    "team_recolour": [],
+    "nameless": true
+  },
+  "lighting": {
+    "floodlights": [
+      [
+        -40.0,
+        26.0,
+        -49.0
+      ],
+      [
+        40.0,
+        26.0,
+        -49.0
+      ],
+      [
+        -40.0,
+        26.0,
+        49.0
+      ],
+      [
+        40.0,
+        26.0,
+        49.0
+      ]
+    ],
+    "roof_cast_shadow": true
+  },
+  "seats": {
+    "capacity": 47929,
+    "count": 30167,
+    "sections": 40,
+    "away_sections": [
+      23,
+      24,
+      25,
+      26,
+      27
+    ]
+  },
+  "estate": {
+    "street": 3.4,
+    "well": [
+      90.0,
+      57.0
+    ],
+    "hide": [
+      "Site_Exterior_Context"
+    ]
+  }
+}

@@ -745,6 +745,12 @@ mod tests {
         }
         assert_eq!(find("Allianz Arena", Some("Munich")).as_deref(), Some("allianz-arena"));
         assert_eq!(find("Signal Iduna Park", Some("Dortmund")).as_deref(), Some("signal-iduna-park"));
+        assert_eq!(find("Parc des Princes", Some("Paris")).as_deref(), Some("parc-des-princes"));
+        assert_eq!(find("Metropolitano", Some("Madrid")).as_deref(), Some("metropolitano"));
+        assert_eq!(find("Estadio Metropolitano", Some("Barranquilla")), None);
+        for other in ["Estadio Metropolitano de Techo", "Estadio Metropolitano Roberto Meléndez"] {
+            assert_eq!(find(other, None), None, "{other}");
+        }
         // Both clubs of Milan play here, each with a ground of its own in the database.
         assert_eq!(find("Stadio Giuseppe Meazza", Some("Milan")).as_deref(), Some("san-siro"));
         // A bundle that lists no towns fits anywhere.

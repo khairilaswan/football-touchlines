@@ -206,8 +206,8 @@ setting a minimum GPU or system memory requirement.
 - A stadium with `surfaces.nameless` in its `meta.json` shows no club's name or crest round the
   pitch. Its boards carry only the sponsors, its big screens read HOME and AWAY, and its tunnel,
   dugouts and flags wear the club's colours. The Club Estate goes by it too. The Nou Camp,
-  the Santiago Bernabéu, the Allianz Stadium, San Siro, the Allianz Arena and Signal Iduna Park
-  use it.
+  the Santiago Bernabéu, the Allianz Stadium, San Siro, the Allianz Arena, Signal Iduna Park,
+  the Parc des Princes and the Metropolitano use it.
 - Two real grounds can share a name. An uploaded stadium that lists `towns` in its `meta.json`
   answers to its names only for a ground in one of them, so the one in Turin leaves Sydney's
   alone. A ground whose town isn't known, as in an older replay, still gets it, and so does one
