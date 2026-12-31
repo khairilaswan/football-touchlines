@@ -78,15 +78,13 @@ export function buildPlayers(
     if (!geometries.has(level)) geometries.set(level, athleteGeometry(level));
     return geometries.get(level)!;
   }
-  // The MakeHuman body has four levels; the closest two views share the first.
-  const modelLevel = (level: number) => Math.max(0, level);
   const styles = new Int8Array(25).fill(-1);
   /** Short hair that is drawn strand by strand near the camera, in place of a modelled style. */
   const pelts: { pelt: T.SkinnedMesh; layers: (level: number) => number; grown: boolean }[] = [];
   function wear(i: number) {
     const fur = pelts[i],
       layers = fur?.grown ? fur.layers(levels[i]) : 0;
-    models[i].geometry = modelled!.geometry(modelLevel(levels[i]), layers ? -1 : styles[i], choices[i]);
+    models[i].geometry = modelled!.geometry(levels[i], layers ? -1 : styles[i], choices[i]);
     if (!fur) return;
     fur.pelt.visible = layers > 0;
     if (layers) fur.pelt.geometry = modelled!.scalp(layers);
@@ -478,6 +476,8 @@ export function buildPlayers(
         act?.upset ?? 0,
         Math.max(dive, fall),
       );
+      const targetHeight = Math.atan2(f.bz + .11 - profile.height * .93, Math.max(2, Math.hypot(bm - x, bym - z)));
+      modelSurface?.attend(time, profile.offset, focus - .8 * gaze, targetHeight * (1 - protesting) * .53);
       const jump = (action ? undefined : actors.jumps.get(i)) ?? act?.lift ?? (pose === "jump" ? 0.245 * Math.max(0, sin(time * 6.1 + i)) ** 2 : 0);
       const drive = stride * (1 - dive) * (1 - fall) * (1 - plantThrow) * (1 - scoop);
       const travelSpeed = Math.max(0.24, pos?.speed ?? 0);
@@ -727,6 +727,7 @@ export function buildPlayers(
         0.064 * bank - steadyHead * (0.58 * roll + 0.025 * swing),
       );
       skull.rotation.x -= 0.46 * scoop + 0.08 * close * ready + 0.73 * (delivery?.lean ?? 0) * plantThrow;
+      skull.rotation.z += .012 * idle * Math.sin(time * 1.27 + profile.offset) * attentionWeight;
       // Ordinary movement comes from recordings of real people. Actions with
       // the ball still in the formulas above take over as they begin.
       const natural = mover

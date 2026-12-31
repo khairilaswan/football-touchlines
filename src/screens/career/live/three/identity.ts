@@ -3,6 +3,7 @@ import { HAIR_COLOURS, SKIN_TONES } from "../../../../components/Face";
 import type { MatchLook, MatchPlayer } from "../../../../types";
 import type { AthleteMeta } from "./athleteModel";
 import { movementStyle } from "./gait";
+import { portrait } from "./portrait";
 import { randomStream } from "./surfaces";
 
 const { clamp, lerp } = T.MathUtils;
@@ -23,19 +24,24 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook, mod
   const a: Partial<MatchLook> = look ?? {};
   const seed = ((a.face_seed ?? 0) % 2147483647) ^ Math.imul(id, 9187);
   const random = randomStream(seed);
+  const head = portrait(seed, a);
   const tone = clamp((a.skin_tone || Math.ceil(random() * 6)) - 1, 0, 5);
   const tint =
     a.undertone === "olive" ? "#887537" : a.undertone === "warm" ? "#d07235" : a.undertone === "cool" ? "#9a5872" : SKIN_TONES[tone];
   const skin = new T.Color(SKIN_TONES[tone]).lerp(new T.Color(tint), 0.089).multiplyScalar(1.04 - 0.145 * ((a.skin_shade || 2) - 1));
   if (a.complexion === "ruddy") skin.r *= 1.09;
   if (a.complexion === "weathered") skin.multiplyScalar(0.9);
+  skin.multiplyScalar(1 + .065 * head.shade);
+  skin.r *= 1 + .046 * head.warmth;
+  skin.b *= 1 - .062 * head.warmth;
   const face = faces[tone][random() < 0.5 ? 0 : 1];
-  const style = a.hair_style || ["Short crop", "Fade", "Quiff", "Buzz"][Math.floor(random() * 4)];
+  const style = a.hair_style || ["Short crop", "Fade", "Quiff", "Buzz", "Messy", "Slick", "Crew", "Fringe", "Curly"][Math.floor(random() * 9)];
   const hair = gray(
     HAIR_COLOURS[a.dyed_hair_colour || a.hair_colour || ""] ?? ["#281d15", "#50372a", "#181613", "#785339"][Math.floor(random() * 4)],
     a.greying,
   );
   const beard = gray(HAIR_COLOURS[a.beard_colour || ""] ?? hair, a.beard_greying);
+  const brows = gray(HAIR_COLOURS[a.brow_colour || ""] ?? HAIR_COLOURS[a.hair_colour || ""] ?? hair, a.greying);
   const curl = a.hair_texture === "coily" ? 1 : a.hair_texture === "curly" ? 0.8 : a.hair_texture === "wavy" ? 0.45 : 0.09;
   const shaved = /shaved|bald/i.test(style) || a.hair_length === "shaved" || (a.baldness ?? 0) > 85;
   const buzz = /buzz/i.test(style) || a.hair_length === "buzz";
@@ -86,6 +92,9 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook, mod
     morphs.cheeks *= 0.62;
     morphs.features *= 0.58;
     morphs.jaw *= 0.72;
+    morphs.cheeks = clamp(morphs.cheeks + .22 * head.cheek, -1, 1);
+    morphs.jaw = clamp(morphs.jaw + .21 * head.jawWidth, -1, 1);
+    morphs.lips = clamp(morphs.lips + .25 * head.lips, -1, 1);
   }
   const stats = player?.attributes;
   const traits = player?.traits ?? [];
@@ -113,6 +122,8 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook, mod
     control,
     tackle,
     seed,
+    head,
+    brows,
     movement: movementStyle(seed, a),
     face,
     skin: "#" + skin.getHexString(),

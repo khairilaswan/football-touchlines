@@ -6,6 +6,7 @@ import { loadMotion, type Motion } from "./capture";
 import { scalpGeometry } from "./hairFur";
 import { turningCentres } from "./skinning";
 import { anatomyAttributes } from "./anatomy";
+import { portraitMesh } from "./portraitMesh";
 import rigData from "./maps/athlete/athlete.json";
 
 // The match athlete built from MakeHuman by tools/makehuman (see its README).
@@ -164,8 +165,8 @@ export function tuckNeck(meta: Pick<AthleteMeta, "count">, attributes: Record<st
 /** Vertices in one row of the table of expressions. Each takes two texels: where it goes, and how its normal turns. */
 export const FACE_ROW = 512;
 
-function faceTable({ faces }: AthleteMeta, bin: ArrayBuffer) {
-  const lines = Math.ceil(faces.count / FACE_ROW),
+function faceTable({ faces }: AthleteMeta, bin: ArrayBuffer, extra: [number, number][]) {
+  const lines = Math.ceil((faces.count + extra.length) / FACE_ROW),
     poses = faces.names.length;
   const raw = new Int16Array(bin, faces.table, poses * faces.count * 6),
     data = new Uint16Array(FACE_ROW * 2 * lines * poses * 4);
@@ -177,6 +178,16 @@ function faceTable({ faces }: AthleteMeta, bin: ArrayBuffer) {
       for (let c = 0; c < 3; c++) data[to + c] = T.DataUtils.toHalfFloat(raw[from + c] / 100);
       for (let c = 0; c < 3; c++) data[to + 4 + c] = T.DataUtils.toHalfFloat(raw[from + 3 + c] / 10000);
     }
+  // An inserted vertex must follow both neighbours through a blink or shout.
+  for (let k = 0; k < poses; k++) {
+    const sample = (row: number, c: number) => row ? raw[(k * faces.count + row - 1) * 6 + c] : 0;
+    extra.forEach(([a, b], j) => {
+      const to = (k * lines * FACE_ROW + faces.count + j) * 8;
+      for (let c = 0; c < 6; c++) {
+        data[to + c + Number(c >= 3)] = T.DataUtils.toHalfFloat((sample(a, c) + sample(b, c)) / (c < 3 ? 200 : 20000));
+      }
+    });
+  }
   const table = new T.DataTexture(data, FACE_ROW * 2, lines * poses, T.RGBAFormat, T.HalfFloatType);
   table.needsUpdate = true;
   return table;
@@ -234,6 +245,8 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     }
   }
   const geometries = new Map<number, T.BufferGeometry>();
+  const portrait = portraitMesh(attributes, morphs, levels[0].body, meta.faces.count);
+  let close: ReturnType<typeof portrait.build> | undefined;
   let bounds: T.Sphere | undefined;
   function geometry(level: number, hair: number, choice?: Pick<KitChoice, "socks" | "boots">) {
     const l = T.MathUtils.clamp(level, 0, levels.length - 1);
@@ -241,16 +254,17 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     const socks = choice?.socks ?? SOCKS.regular;
     // Laces are too small to draw from a distance, so boots with and without them are one there.
     const boots = choice && (levels[l].boots[choice.boots].length || levels[l].boots[BOOTS.laced].length) ? choice.boots : BOOTS.laced;
-    const key = (l * 16 + h + 1) * 9 + socks * 3 + boots;
+    const key = ((level < 0 ? levels.length : l) * 16 + h + 1) * 9 + socks * 3 + boots;
     let g = geometries.get(key);
     if (!g) {
       g = new T.BufferGeometry();
-      for (const [name, attribute] of Object.entries(attributes)) g.setAttribute(name, attribute);
-      g.morphAttributes.position = morphs;
+      const fine = level < 0 ? (close ??= portrait.build()) : undefined;
+      for (const [name, attribute] of Object.entries(fine?.attributes ?? attributes)) g.setAttribute(name, attribute);
+      g.morphAttributes.position = fine?.morphs ?? morphs;
       g.morphTargetsRelative = true;
       const { body, hair: styles, ...worn } = levels[l];
-      const index = body.concat(worn.socks[socks], worn.boots[boots], h < 0 ? [] : styles[h]);
-      g.setIndex(n < 65536 ? new T.Uint16BufferAttribute(index, 1) : new T.Uint32BufferAttribute(index, 1));
+      const index = (fine?.body ?? body).concat(worn.socks[socks], worn.boots[boots], h < 0 ? [] : styles[h]);
+      g.setIndex(g.attributes.position.count < 65536 ? new T.Uint16BufferAttribute(index, 1) : new T.Uint32BufferAttribute(index, 1));
       // Every player shares one bounding sphere, set per mesh in players.ts.
       bounds ??= new T.Sphere(new T.Vector3(0, 0, 0), 1.2);
       g.boundingSphere = bounds;
@@ -263,7 +277,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     if (!geometries.has(key)) geometries.set(key, scalpGeometry(attributes, morphs, levels[0].body, layers));
     return geometries.get(key)!;
   }
-  return { geometry, geometries, scalp, faces: faceTable(meta, bin) };
+  return { geometry, geometries, scalp, faces: faceTable(meta, bin, portrait.rows) };
 }
 
 async function image(url: URL, signal: AbortSignal, colour = true) {

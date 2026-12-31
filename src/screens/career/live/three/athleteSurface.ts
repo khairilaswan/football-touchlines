@@ -2,6 +2,9 @@ import * as T from "three";
 import { roundJoints, shadowMaterial } from "./skinning";
 import { dressVertex, kitParameters, tailoring, wrinkles } from "./kitFabric";
 import { kitMotion } from "./kitMotion";
+import { portraitUniforms, sculpt } from "./portrait";
+import { blinkAt, eyeSurface, fixate } from "./eyes";
+import { beardLift, beardMask, facialHair, whiskers } from "./facialHair";
 import { anatomy, bodyLight, deformAthlete } from "./anatomy";
 import { turfOcclusion } from "./contactShadows";
 import type { MatchPlayer } from "../../../../types";
@@ -41,7 +44,7 @@ const EYES: Record<string, string> = {
   blue: "#537998",
   grey: "#727d84",
 };
-const BEARDS: Record<string, number> = { stubble: 1, beard: 2, chin_strap: 2, goatee: 3, moustache: 4 };
+
 // Each player's own prints at 640 px a metre: name and number on the back,
 // 0.4 m wide and 0.5 m tall from the pelvis, and below them the small number
 // on the right leg of the shorts.
@@ -77,12 +80,15 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     armbandCloth = new T.Color();
   const look = new T.Vector4(); // hair brightness, beard style, scalp cover, brow brightness
   const features = new T.Vector4(); // beard density, eye tilt, jaw length, hairline
+  const planes = new T.Vector4(), spacing = new T.Vector4(), profileShape = new T.Vector4(), browShape = new T.Vector4();
   const skinMean = new T.Vector3();
   const gaze = new T.Vector2();
   const body = anatomy();
   const faceMix = new Float32Array(meta.faces.names.length); // how much of each expression
   const { grip } = body;
+  const grooming = new T.Vector4();
   const iris = new T.Color(),
+    brows = new T.Color(),
     hair = new T.Color(),
     beard = new T.Color(),
     tint = new T.Color();
@@ -128,7 +134,11 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     ajar.value = Math.min(1, 2.2 * (laugh + strain + tired + faceMix[faces.shock]));
     // Eyes that are half shut already have less far to go.
     set("blink", blink * (1 - 0.3 * Math.max(laugh, strain, 0.7 * upset)));
+    // The corners do not rise equally. Supply the dynamic part separately
+    // so the resting shape is preserved across changes of expression.
+    expression.set(joy, upset, strain, tired);
   };
+  const expression = new T.Vector4();
   const material = physical
     ? new T.MeshPhysicalMaterial({
         metalness: 0,
@@ -143,10 +153,16 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   material.userData.prints = prints;
   const [mouthY] = meta.face;
   const motion = kitMotion(budget.detail);
-  const garment = { tracksuit: suit, longSleeves: sleeves, armband, fit: { value: fit }, over: { value: over }, ...motion.uniforms };
+  const garment = {
+    tracksuit: suit, longSleeves: sleeves, armband, fit: { value: fit }, over: { value: over }, ...motion.uniforms,
+    planes: { value: planes }, spacing: { value: spacing }, profileShape: { value: profileShape },
+    grooming: { value: grooming },
+    browShape: { value: browShape }, faceShape: { value: features },
+  };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       motionState: { value: state },
+      expression: { value: expression },
       ...body.uniforms,
       bodyCentres: { value: body.centres },
       kitColours: { value: colours },
@@ -159,13 +175,13 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       armbandCloth: { value: armbandCloth },
       armbandInk: { value: armbandInk },
       look: { value: look },
-      faceShape: { value: features },
       gaze: { value: gaze },
       ajar,
       faceMix: { value: faceMix },
       faceTable: { value: art.faces },
       hairColour: { value: hair },
       eyeColour: { value: iris },
+      browColour: { value: brows },
       beardColour: { value: beard },
       skinTint: { value: tint },
       skinMean: { value: skinMean },
@@ -192,7 +208,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       varying vec3 bindPoint;
       varying float bindFacing;
       varying vec2 vSurfaceUv;
-      uniform vec4 motionState, kitStyle, look, faceShape;
+      uniform vec4 motionState, kitStyle, look, expression;
+      ${portraitUniforms}
+      ${beardMask}
       uniform vec2 gaze;
       uniform float physique;
       ${kitParameters}
@@ -202,6 +220,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       `attribute float part, face;
       attribute vec4 detail;
       ${bodyLight}
+      ${sculpt}
       uniform sampler2D faceTable;
       uniform float faceMix[${faceMix.length}];
       vec3 faceMove=vec3(0.), faceTurn=vec3(0.);
@@ -211,7 +230,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         ivec2 at=ivec2(i%${FACE_ROW}*2,i/${FACE_ROW});
         for(int k=0;k<${faceMix.length};k++){
           if(faceMix[k]==0.)continue;
-          ivec2 from=at+ivec2(0,k*${Math.ceil(meta.faces.count / FACE_ROW)});
+          ivec2 from=at+ivec2(0,k*(textureSize(faceTable,0).y/${faceMix.length}));
           faceMove+=faceMix[k]*.001*texelFetch(faceTable,from,0).xyz;
           faceTurn+=faceMix[k]*texelFetch(faceTable,from+ivec2(1,0),0).xyz;
         }
@@ -242,15 +261,14 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       #include <morphtarget_vertex>
       vPart=part;
       vDetail=detail;
-      transformed+=faceMove;
-      // Tilt the lids, brows and eyes together, and make the jaw longer or
-      // shorter. bindPoint stays, so the iris and beard keep their place.
-      if(position.y>.55 && position.z>.06 && (part<.5 || (part>4.5 && part<9.5))){
-        float cheek=smoothstep(.06,.13,position.z);
-        float eye=1.-smoothstep(.009,.032,abs(position.y-.684));
-        transformed.y+=faceShape.y*eye*cheek*clamp((abs(position.x)-.03)*65.,-1.,1.);
-        transformed.y+=faceShape.z*cheek*(1.-smoothstep(.575,.658,position.y));
+      transformed+=faceMove+sculptHead(position,part);
+      if(face>.5){
+        float corner=1.-smoothstep(.004,.023,length(vec2(abs(position.x)-.022,position.y-.612)));
+        float brow=1.-smoothstep(.004,.019,abs(position.y-.698));
+        float asym=profileShape.z*clamp(position.x/.027,-1.,1.);
+        transformed.y+=asym*(corner*expression.x*.0023+brow*(expression.y-expression.z)*.0014);
       }
+      ${beardLift}
       bindPoint=position;
       bindFacing=normal.z;
       vSurfaceUv=uv;
@@ -264,6 +282,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       uniform float bodyHair, bootDesign;
       uniform vec3 bootSecond, eyeColour, hairColour, beardColour, skinTint, skinMean, armbandCloth, armbandInk;
       uniform sampler2D skinMap, features, prints, front, kitRelief;
+      uniform vec3 browColour;
       uniform float fronted;
       uniform vec2 headwear;
       uniform float ajar;
@@ -305,6 +324,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       // How much of a pixel is living skin, and how oily it is there.
       float flesh=0.,oil=0.;
       ${wrinkles}
+      ${whiskers}
       // 0 primary, 1 secondary: the club's pattern in bind space.
       float pattern(vec3 b, float sleeve){
         float p=kitStyle.x, ax=abs(b.x), w=fwidth(b.x)+fwidth(b.y)+.0005;
@@ -385,22 +405,14 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         }
         #endif
         col=markedSkin(col,skinMarks(b,vDetail.y,texel));
-        float beardStyle=look.y, mask=vDetail.z, mouth=b.y-${mouthY.toFixed(4)};
-        // Beards stop below the cheekbones; the moustache sits on the upper lip.
-        mask*=mix(smoothstep(.05,.012,mouth),1.,smoothstep(.035,.02,abs(b.x))*step(mouth,.03));
-        mask*=beardStyle<.5?0.:beardStyle<1.5?.38:beardStyle<2.5?.86:beardStyle<3.5?smoothstep(.04,.022,abs(b.x))*step(mouth,.01):
-          smoothstep(.045,.03,abs(b.x))*smoothstep(.0,.006,mouth)*smoothstep(.03,.018,mouth);
-        // Feather the growth at the cheeks and around the corners of the mouth.
+        float mouth=b.y-${mouthY.toFixed(4)};
+        float mask=growth(b,vDetail.z);
         float lip=length(vec2(b.x*.61,mouth));
-        mask*=smoothstep(.010,.017,lip)*smoothstep(.536,.578,b.y);
-        if(beardStyle>2.5 && beardStyle<3.5)mask*=smoothstep(.011,-.004,mouth);
-        mask*=smoothstep(-.014,.006,mouth+.035+ax*.24);
         float lips=1.-smoothstep(.008,.014,length(vec2(b.x*.44,mouth)));
         col*=mix(vec3(1.),mix(vec3(.90,.80,.80),vec3(.90,.73,.73),fair),lips*step(.14,b.z));
         // Even a clean shave leaves a cool shadow of the beard.
         float shaven=vDetail.z*smoothstep(.05,.012,mouth)*smoothstep(.010,.017,lip)*smoothstep(.536,.578,b.y);
-        mask*=1.-smoothstep(.020,.040,mouth+.32*ax-.009);
-        float stubble=clamp(mask*(.96+noise*.27)*faceShape.x,0.,1.);
+        float stubble=clamp(mask*(.89+noise*.19)*(grooming.x==1.?.39:1.),0.,1.);
         // Keep hue through highlights and let dark complexions retain
         // indirect light in the shade of the roof.
         col*=mix(vec3(1.),vec3(.83,.88,.93),shaven*.42*fair);
@@ -418,6 +430,18 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           vec2 bag=vec2((ax-.030)/.017,(b.y-.669)/.0055);
           col*=1.-vec3(.10,.13,.10)*exp(-dot(bag,bag))*step(.11,b.z);
           float near=1.-smoothstep(.0014,.005,texel);
+          if(b.y>.56&&b.z>.09){
+            // The softer skin around the eyes and lips carries less shine.
+            vec2 trough=vec2((ax-.031)/.021,(b.y-.673)/.008);
+            vec2 flush=vec2((ax-.044)/.023,(b.y-.656)/.019);
+            float heat=clamp(.55*motionState.y+.6*expression.w+.25*expression.z,0.,1.);
+            col*=1.-vec3(.066,.087,.072)*exp(-dot(trough,trough));
+            col*=1.+vec3(.14,-.063,-.084)*heat*exp(-dot(flush,flush));
+            float arch=.714+.006*cos(53.*b.x)+profileShape.w;
+            float line=abs(b.y-arch);
+            float crease=exp(-line*line/0.000002)+.58*exp(-pow(abs(b.y-arch-.006)*680.,2.));
+            col*=1.-.14*near*crease*browShape.w*(1.-smoothstep(.024,.052,ax));
+          }
           if(near>0.){
             float blotch=.6*mottle(b*88.)+.4*mottle(b*231.+17.)-.5;
             col*=1.+near*blotch*mix(vec3(.30),vec3(.12,.34,.36),fair);
@@ -427,7 +451,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           oil=step(.10,b.z)*clamp(exp(-dot(nose,nose)*.5)+.8*exp(-dot(brow,brow))+.6*exp(-dot(bone,bone)),0.,1.);
         }
         #endif
-        col=mix(col,beardColour*(.82+noise*.35),stubble);
+        if(stubble>.001){
+          float density=stubble*(.99+.10*noise);
+          col=mix(col,whiskersAt(b,texel,beardColour),clamp(density,0.,.98));
+        }
         float temples=smoothstep(.022,.064,ax);
         float edge=.736+faceShape.w+.012*temples-.074*(1.-smoothstep(.015,.14,b.z))+.002*sin(92.*b.x);
         // Roots thin out one by one towards the skin.
@@ -558,6 +585,11 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           cloth=.6;
           boot=.25;
         }else col=vec3(.86);
+      }else if(p==18.){
+        float cover=growth(b,vDetail.z);
+        if(cover<.23||grooming.x<.5)discard;
+        col=mix((beardColour+.004)*(.65+.84*vSurfaceUv.y),skinTint,.14*(1.-cover));
+        soft=1.;
       }else if(p>7.5&&p<8.5){
         shut=1.;
         col=vec3(.21,.065,.055)*smoothstep(.085,.150,b.z);
@@ -581,7 +613,11 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           if(t.a<(p<6.5?.19:p==14.?.095:.23))discard;
           float ref=p<6.5?look.w:look.x;
           col=hairColour*clamp(lum(t.rgb)/max(ref,.02),.35,2.2);
-          if(p<6.5)col=mix(skinTint*.62,col,smoothstep(.15,.72,t.a));
+          if(p<6.5){
+            float comb=sin(3850.*(ax-.55*b.y)+sin(b.y*285.));
+            float alpha=smoothstep(.22,.98,t.a)*smoothstep(.009,.017,ax)*(1.-smoothstep(.046,.062,ax));
+            col=mix(skinTint*.48,browColour*(.7+.52*t.a+.43*comb*closeUp),.44+.51*alpha);
+          }
           else{
             float strand=sin(1920.*(b.x+b.z*.24)+sin(85.*b.y)+sin(192.*b.x));
             float curl=p==14.?1.:0.;
@@ -592,20 +628,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           }
           soft=1.;
         }else{
-          // The two eye meshes share an atlas but have separate bind-space centres.
-          vec2 e=vec2(b.x-sign(b.x)*.0302,b.y-.6834)-gaze;
-          float r=length(e);
-          float lid=1.-.52*smoothstep(.681,.688,b.y);
-          // The white of an eye is grey, pink at the corners, and lies in the shade of the lid.
-          vec3 sclera=vec3(.30,.265,.24)*lid*(1.-vec3(.38,.52,.54)*smoothstep(.006,.014,abs(e.x)));
-          float spokes=sin(atan(e.y,e.x+.000001)*32.+r*1280.);
-          vec3 iris=eyeColour*(.86+.22*noise+.18*closeUp*spokes)*lid;
-          iris*=1.-.66*smoothstep(.0045,.006,r);
-          float pupil=smoothstep(.0021,.003,r);
-          col=mix(sclera,mix(vec3(.006,.004,.003),iris,pupil),stripe(r,.0061));
-          float aa=clamp(texel*.38,.00012,.002);
-          float catchlight=1.-smoothstep(.00062-aa,.0009+aa,length(e-vec2(.002,.0018)));
-          glint=catchlight*min(1.,.0011/aa)*(1.-smoothstep(.004,.008,texel));
+          ${eyeSurface}
         }
       }
       if(headwear.x>0.&&(p<.5||p>9.5)&&b.y>.69){
@@ -680,7 +703,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       // Broad, moving contact shadows survive even when the broadcast
       // camera can no longer resolve the folds or the skin normal map.
       outgoingLight*=1.-vShelter;
-      outgoingLight+=vec3(glint*.53);
+      outgoingLight+=vec3(.88,.95,1.)*glint;
       #include <opaque_fragment>`,
         )
         .replace(
@@ -722,7 +745,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         normal=normalize(normal+(across*slope.x+down*slope.y)*(gl_FrontFacing?1.:-1.));
       }
       // Pores and fine lines break up the shine of skin seen from close by.
-      float fine=flesh*(1.-smoothstep(.00025,.0011,texel));
+      float fine=flesh*(1.-smoothstep(.00033,.00135,texel));
+      if(b.y>.54)fine*=browShape.z*.64;
       if(fine>.01){
         float h=(.00009*mottle(b*vec3(1250.,1250.,1250.))+.00017*mottle(b*vec3(520.,390.,520.)+9.))*fine;
         vec3 r1=cross(dpy,normal),r2=cross(normal,dpx);
@@ -769,8 +793,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       #include <lights_physical_fragment>
       // Knitted fabric catches the light at grazing angles; boots are glossy.
       material.sheenColor=cloth*mix(diffuseColor.rgb,vec3(1.),.13+.14*embroidery)*(1.-.5*wetness)*(1.-.76*printInk)*(1.-.29*tracksuit);
-      material.clearcoat=boot*.32+skin*wetness*.25+(p==5.?.34:0.);
+      material.clearcoat=boot*.32+skin*wetness*(.12+.09*oil)+(p==5.?.48:0.);
+      if(p==5.)material.clearcoatRoughness=.105;
       if(skin>.5)material.specularColor*=.72+.3*oil;
+      if(p==6.||p==9.||p==18.)material.specularColor*=.24;
       // Neither the sky nor the sun is mirrored inside a mouth.
       material.specularColor*=1.-shut;
       material.specularF90*=1.-shut;
@@ -792,6 +818,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       return (pixels: number, intro?: number) => motion.sample(mesh.skeleton.bones, pixels, lastTime, intro);
     },
     resetMotion: motion.reset,
+    attend(time: number, offset: number, lead: number, elevation: number) {
+      fixate(gaze, time, offset, lead, elevation);
+    },
     grip,
     /** The hair style this player wears, for the geometry. */
     dress(person: MatchPlayer | undefined, profile: Identity, outfit: Outfit, wear?: Wear, choice: KitChoice = PLAIN) {
@@ -799,6 +828,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       lastTime = -1;
       motion.reset();
       body.fit(profile);
+      planes.copy(profile.head.planes);
+      spacing.copy(profile.head.spacing);
+      profileShape.copy(profile.head.profile);
+      browShape.copy(profile.head.brow);
       const cut = hairCut(textures, profile);
       const { shirt, trim, pattern, shorts, socks, keeper, official } = outfit;
       // Staff wear plain dark trainers; players their own boots.
@@ -827,6 +860,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       iris.set(EYES[profile.a.eye_colour?.toLowerCase().replace(" ", "_") ?? ""] ?? EYES.brown);
       hair.set(profile.hair);
       beard.set(profile.beard);
+      brows.set(profile.brows);
+      grooming.copy(facialHair(profile));
       // The texture closest in brightness to the player's tone, tinted to it.
       const tone = new T.Color(profile.skin);
       const brightness = (c: readonly number[]) => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
@@ -839,8 +874,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       const mean = meta.skins[best];
       tint.copy(tone);
       skinMean.set(mean[0], mean[1], mean[2]);
-      const beardStyle = BEARDS[profile.a.facial_hair ?? ""] ?? (profile.a.moustache && profile.a.moustache !== "none" ? 4 : 0);
-      look.set(cut.style >= 0 ? meta.features[2 + cut.style] : 0.15, beardStyle, cut.scalp, meta.features[1]);
+      look.set(cut.style >= 0 ? meta.features[2 + cut.style] : 0.15, grooming.x, cut.scalp, meta.features[1]);
       paintPrints(decals, person, outfit);
       front.value = outfit.front ?? prints;
       fronted.value = Number(!!outfit.front);
@@ -866,12 +900,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     animate(time: number, offset: number, effort: number, fatigue: number, gasp: number, joy: boolean | number, upset: boolean | number, contact: number) {
       // Replay time and a per-player phase give independent blinks and
       // short glances without timers drifting when the match is paused.
-      const cycle = 3.3 + 0.8 * Math.sin(3.7 * offset);
-      const phase = (time + offset * 1.91) % cycle;
-      const blink = T.MathUtils.smoothstep(phase, 0, 0.072) * (1 - T.MathUtils.smoothstep(phase, 0.085, 0.19));
-      const glance = Math.tanh(5 * Math.sin(time * 1.16 + offset * 4));
+      const blink = blinkAt(time, offset);
       body.breathe(time, offset, effort, fatigue);
-      gaze.set(0.0015 * glance * Math.cos(offset + time * 0.61), 0.00065 * Math.sin(time * 1.43 + offset));
+      fixate(gaze, time, offset);
       feel(time, offset, blink, effort, fatigue, gasp, Number(joy), Number(upset));
       // Retain marks from a fall through recovery. Clear the history on
       // substitutions and replay cuts instead of staining an earlier frame.
