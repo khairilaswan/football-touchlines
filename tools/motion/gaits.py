@@ -253,6 +253,12 @@ def gaits():
     return G
 
 
+def align_left(c, contact):
+    """Start when the left boot touches down, including toe-first backwards steps."""
+    j = next(j for j in range(N) if contact[j, 0] and not contact[j - 1, 0])
+    return Take(np.roll(c.rot, -j, 0), np.roll(c.pos, -j, 0), c.fps), np.roll(contact, -j, 0)
+
+
 def pack():
     from runs import SPRINT, SPRINT2, STRIDE, STRIDE2, runner
 
@@ -268,10 +274,7 @@ def pack():
         i["lateral"] = k in ("side", "shuffle", "skip")
         on = i["contact"] if "contact" in i else onfoot(c, i)
         if i["lateral"] or k.startswith("back"):
-            # Every cycle starts as the left boot lands.
-            j = next(j for j in range(N) if on[j, 0] and not on[j - 1, 0])
-            c = Take(np.roll(c.rot, -j, 0), np.roll(c.pos, -j, 0), c.fps)
-            on = np.roll(on, -j, 0)
+            c, on = align_left(c, on)
         if k not in ("stroll2", "fast"):
             clips[k] = dict(take=c, contact=on, loop=1, length=i["dist"], source=i["name"])
     for k, (n, a, b) in dict(
@@ -283,4 +286,30 @@ def pack():
     ).items():
         c = pingpong(n, a, b, min(b - a, 5))
         clips[k] = dict(take=c, contact=np.ones((len(c), 2)), loop=1, length=0, source=n)
+    return clips
+
+
+def variations():
+    """Additional steps. Keep these after the original pack so its offsets stay stable."""
+    steps = {
+        "easy": half("002_01"),
+        "stroll3": half("016_16"),
+        "walk3": half("002_02"),
+        "walk4": half("016_22"),
+        "jog3": half("002_03"),
+        "jog4": half("016_36"),
+        "run3": half("035_19"),
+        "run4": half("009_04"),
+        "drive": half("016_45"),
+        "drive2": half("016_46"),
+        "retreat": half("006_06", direction="back"),
+        "retreat2": half("006_07", direction="back"),
+        "side2": loop("006_08", 0, 104, 144),
+    }
+    clips = {}
+    for name, (take, info) in steps.items():
+        c = ground(take)
+        contact = onfoot(c, dict(info, go=-1 if name.startswith("retreat") else 1, lateral=name == "side2"))
+        c, contact = align_left(c, contact)
+        clips[name] = dict(take=c, contact=contact, loop=1, length=info["dist"], source=info["name"])
     return clips

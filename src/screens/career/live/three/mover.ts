@@ -1,6 +1,7 @@
 import * as T from "three";
 import type { Act, Guide, Reach } from "./actions";
 import { ARM, extendHeader, footOf, hipHeight, LEG, newFoot, plantLeg, Pose, SOLE, TOE, TRUNK, wear, type Motion } from "./capture";
+import { gaits, Spring } from "./gaitBlend";
 import { ease } from "./motion";
 import { shapeTackle } from "./tackles";
 import type { Duel } from "./duels";
@@ -13,33 +14,11 @@ const { clamp, lerp } = T.MathUtils;
 const { sin, cos, PI } = Math;
 const wrap = (a: number) => Math.atan2(sin(a), cos(a));
 
-/** Cycles from slow to fast, with the pace in metres a second that each was recorded at. */
-const AHEAD = [
-  [["stroll", 1.04], ["walk", 1.49], ["jog", 2.45], ["run", 3.23], ["quick", 5], ["sprint", 8]],
-  [["stroll", 1.04], ["walk2", 1.49], ["jog2", 2.5], ["run2", 3.2], ["quick2", 5], ["sprint2", 8]],
-] as const;
-const BACK = [["back", 1.3], ["backjog", 2.6]] as const;
-const SIDE = [["side", 1.25], ["skip", 2.4]] as const;
-/** Keepers stay lower, on their toes. */
-const GUARD = [["side", 1.1], ["shuffle", 2.4]] as const;
+const UPPER = [...TRUNK, ...ARM.left, ...ARM.right];
 const STANDS = ["stand", "stand2", "stand3", "stand4"] as const;
 
 const other = new Pose(),
   family = new Pose();
-
-/** Blend the two recordings either side of a pace. Returns the metres one cycle covers. */
-function atPace(motion: Motion, ladder: readonly (readonly [string, number])[], pace: number, phase: number, out: Pose) {
-  let k = 0;
-  while (k < ladder.length - 2 && pace > ladder[k + 1][1]) k++;
-  const [a, slow] = ladder[k],
-    [b, fast] = ladder[k + 1];
-  let u = clamp((pace - slow) / (fast - slow), 0, 1);
-  // People break from a walk into a run; few hold the pace in between.
-  if (a.startsWith("walk")) u = ease((u - 0.25) / 0.5);
-  out.read(motion[a], phase);
-  if (u > 0) out.mix(other.read(motion[b], phase), u);
-  return lerp(motion[a].length, motion[b].length, u);
-}
 
 export interface Stride {
   x: number;
@@ -81,24 +60,6 @@ export interface Stride {
   reset: boolean;
 }
 
-/** Follows a value the way a body does, without a jerk at either end. */
-class Spring {
-  value = 0;
-  private speed = 0;
-
-  to(target: number, rate: number, dt: number, reset: boolean) {
-    if (reset) {
-      this.speed = 0;
-      return (this.value = target);
-    }
-    const gap = this.value - target;
-    const pull = (this.speed + rate * gap) * dt;
-    const keep = Math.exp(-rate * dt);
-    this.speed = (this.speed - rate * pull) * keep;
-    return (this.value = target + (gap + pull) * keep);
-  }
-}
-
 export class Mover {
   readonly pose = new Pose();
   readonly root = new T.Vector3();
@@ -106,15 +67,17 @@ export class Mover {
   /** The body's own heading, with the hips turned towards the travel. */
   heading = 0;
   private readonly boots = [new Boot(), new Boot()];
-  private family = 0;
-  private weights = [1, 0, 0];
+  private readonly steps: ReturnType<typeof gaits>;
+  private readonly weights = [new Spring(), new Spring(), new Spring(), new Spring()];
+  private readonly target = [1, 0, 0, 0];
+  private wanted = 0;
   private readonly hips = new Spring();
   private readonly leanX = new Spring();
   private readonly leanZ = new Spring();
-  private side = 1;
   private crouch = 0;
   private readonly drop = new Spring();
   private readonly pace = new Spring();
+  private readonly rest = new Spring();
   private readonly poise = new Spring();
   private readonly set: 0 | 1;
   private readonly stand: string;
@@ -127,6 +90,8 @@ export class Mover {
     seed: number,
     private keeper: boolean,
   ) {
+    this.steps = gaits(motion, seed);
+    this.weights[0].value = 1;
     this.set = (seed & 1) as 0 | 1;
     this.stand = STANDS[(seed >>> 1) & 3];
     this.flip = !!((seed >>> 3) & 1);
@@ -135,68 +100,68 @@ export class Mover {
   /** Metres one cycle would naturally cover at this pace, given how the last frame moved.
    * `short`: how much a cut or a check shortens a step forward. */
   strideLength(speed: number, short = 1) {
-    const [a, s, b] = this.weights;
-    const ladder = AHEAD[this.set];
-    let k = 0;
-    while (k < ladder.length - 2 && speed > ladder[k + 1][1]) k++;
-    const metres = (j: number) => this.motion[ladder[j][0]].length;
-    const u = Math.max(0, (speed - ladder[k][1]) / (ladder[k + 1][1] - ladder[k][1]));
-    // Beyond the fastest recording, both the reach and the rhythm grow a little.
-    const ahead = metres(k) + (metres(k + 1) - metres(k)) * Math.min(1, u) * (1 + 0.5 * Math.max(0, u - 1));
-    return a * ahead * short + s * (0.66 + 0.125 * speed) + b * (0.72 + 0.34 * speed);
+    const [ahead, left, right, back] = this.weights;
+    const { steps } = this;
+    // Extend the reach a little above the fastest recorded sprint.
+    const run = steps.forward.length(speed) + 0.15 * Math.max(0, speed - 8);
+    return ahead.value * run * short + (left.value + right.value) * steps.side.length(speed) + back.value * steps.back.length(speed);
   }
 
   /** Work out this moment's body and where its boots go. */
   stride(s: Stride) {
     const { speed, dt, reset, phase, yaw } = s;
-    const damp = (a: number, b: number, rate: number) => (reset ? b : lerp(a, b, 1 - Math.exp(-dt * rate)));
     const across = s.vx * cos(yaw) - s.vz * sin(yaw),
       forward = s.vx * sin(yaw) + s.vz * cos(yaw);
     const moving = ease((speed - 0.12) / 0.6);
-    const angle = Math.hypot(across, forward) > 0.15 ? Math.atan2(across, forward) : 0;
-    const off = Math.abs(angle);
-    if (speed > 0.35 || reset) {
-      // A runner turns the hips and goes. Side steps and steps back are for
-      // slower moments. Each choice holds until the direction clearly changes.
-      const wide = 1.08 + (this.family === 0 ? 0.22 : 0) + 0.75 * ease((speed - 2.6) / 0.9);
-      const behind = 2.12 - (this.family === 2 ? 0.22 : 0) + 0.5 * ease((speed - 3.3) / 0.8);
-      const shuffling = this.keeper && s.ready > 0.4 && speed < 4.6 && Math.abs(across) > 1.2 * Math.abs(forward);
-      this.family = shuffling ? 1 : off < wide ? 0 : off > behind ? 2 : 1;
-      if (this.family === 1 || reset) this.side = Math.sign(across) || 1;
+    // Keep the last direction while stopping. Velocity noise around zero
+    // shouldn't send a retreating player into a forward stride.
+    if (reset || Math.hypot(across, forward) > 0.22) {
+      const angle = Math.atan2(across, forward);
+      const off = Math.abs(angle);
+      // Faster runners turn their hips to travel. A set keeper stays square
+      // to the ball over a wider angle and for longer.
+      const guard = this.keeper ? ease(s.ready / 0.5) * (1 - ease((speed - 3.8) / 0.8)) : 0;
+      const wide = lerp(1.17 + 0.72 * ease((speed - 2.6) / 1.1), 0.88, guard);
+      const behind = lerp(2.02 + 0.56 * ease((speed - 3) / 1.1), 2.26, guard);
+      const ahead = 1 - ease((off - wide + 0.34) / 0.68);
+      const back = (1 - ahead) * ease((off - behind + 0.34) / 0.68);
+      const side = 1 - ahead - back;
+      const { target } = this;
+      target[0] = ahead;
+      target[1] = across >= 0 ? side : 0;
+      target[2] = across < 0 ? side : 0;
+      target[3] = back;
+      this.wanted = clamp(angle - Math.sign(angle) * PI * (0.5 * side + back), -1.3, 1.3);
     }
-    let total = 0;
-    for (let k = 0; k < 3; k++) total += this.weights[k] = damp(this.weights[k], Number(k === this.family), 9);
-    for (let k = 0; k < 3; k++) this.weights[k] /= total;
-    const wanted = this.family === 0 ? clamp(angle, -1.3, 1.3) : this.family === 2 ? wrap(angle - PI) : wrap(angle - (this.side * PI) / 2);
-    const hipTurn = this.hips.to(wanted * moving, 14, dt, reset);
+    const hipTurn = this.hips.to(this.wanted * moving, 14, dt, reset);
 
-    const { pose, motion, weights } = this;
-    let length = 0,
-      sum = 0;
-    const add = (w: number, metres: number) => {
+    const { pose, motion, weights, steps } = this;
+    const pace = this.pace.to(speed, 14, dt, reset);
+    steps.forward.advance(speed, dt, reset);
+    steps.side.advance(speed, dt, reset);
+    steps.back.advance(speed, dt, reset);
+    let length = 0, sum = 0;
+    // Both lateral directions keep their own weight. The incoming leading
+    // foot can now take the load from the outgoing one over several frames.
+    for (let k = 0; k < weights.length; k++) {
+      const w = weights[k].to(this.target[k], 27, dt, reset);
+      if (w < 0.001) continue;
+      const gait = k === 0 ? steps.forward : k === 3 ? steps.back : steps.side;
+      length += w * gait.read(phase, family, k === 2);
       sum += w;
       if (sum === w) pose.copy(family);
       else pose.mix(family, w / sum);
-      length += w * metres;
-    };
-    // The arms and back take a moment to change from a walk to a run.
-    const pace = this.pace.to(speed, 13, dt, reset);
-    if (weights[0] > 0.004) add(weights[0], atPace(motion, AHEAD[this.set], pace, phase, family));
-    if (weights[1] > 0.004) {
-      const metres = atPace(motion, this.keeper ? GUARD : SIDE, pace, phase, family);
-      if (this.side < 0) family.mirror();
-      add(weights[1], metres);
     }
-    if (weights[2] > 0.004) add(weights[2], atPace(motion, BACK, pace, phase, family));
     length = (length / sum) * this.scale * this.leg;
 
     // Standing: each player has a stance of their own and shifts about in it.
     const still = (1 - moving) * (1 - 0.8 * s.pivot);
-    if (still > 0) {
+    const resting = this.rest.to(still, 19, dt, reset);
+    if (still > 0 || resting > 0.001) {
       const beat = s.time * 0.11 + (this.set + Number(this.flip)) * 0.29;
       family.read(motion[this.stand], beat);
       if (this.flip) family.mirror();
-      pose.mix(family, still);
+      pose.mix(family, still, lerp(still, resting, 0.65));
     }
     const poised = clamp(this.poise.to(s.ready * (1 - (this.keeper ? 0.2 : 0.7) * ease(Math.hypot(s.ax, s.az) / 5)), 12, dt, reset), 0, 1);
     if (poised > 0.002) {
@@ -209,13 +174,27 @@ export class Mover {
       const legs = poised * still;
       const w = poised * 0.45;
       other.copy(pose).mix(family, legs);
-      for (const j of [...TRUNK, ...ARM.left, ...ARM.right]) blend(pose, family, j, w * (1 - legs));
+      for (const j of UPPER) blend(pose, family, j, w * (1 - legs));
       const { hips, feet } = other;
       pose.mix(family, legs);
       pose.hips.set(hips);
       pose.feet.set(feet);
     }
     this.crouch = poised * (1 - still) * (this.keeper ? 0.08 : 0.035);
+    // Settle the weight over a bent knee on a check. Open the leading
+    // arm on the push across, then let the trailing arm catch up.
+    const sideways = (weights[1].value + weights[2].value) * moving;
+    const pushAcross = (weights[1].value - weights[2].value) * moving;
+    const braking = ease((pace - speed - 0.12) / 0.95) * (1 - resting);
+    this.crouch += 0.038 * braking;
+    if (!this.keeper && sideways + braking > 0.001) {
+      const open = 0.13 * sideways + 0.15 * braking;
+      const lead = 0.07 * pushAcross;
+      pose.bend(ARM.left[1], 0, 0, open + lead);
+      pose.bend(ARM.right[1], 0, 0, -open + lead);
+      pose.bend(ARM.left[2], -open - lead);
+      pose.bend(ARM.right[2], -open + lead);
+    }
     const set = s.keeper;
     if (set) {
       this.crouch += 0.071 * set.load;
@@ -338,7 +317,10 @@ export class Mover {
       } else tackleWeight *= 1 - w;
       if (act.placed) family.hips[0] = family.hips[2] = 0;
       if (act.mirror) family.mirror();
-      pose.mix(family, w);
+      // Wind the shoulders into a kick and keep the counter-swing on the
+      // way out. At full contact the whole pose still exactly matches the take.
+      const upper = act.guide ? w + 0.65 * w * (1 - w) : w;
+      pose.mix(family, w, upper);
       heading += wrap(act.yaw - heading) * w;
       free *= 1 - w;
       lift += (act.lift - lift) * w;
