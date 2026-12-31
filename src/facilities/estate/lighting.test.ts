@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import * as T from "three";
+import { athleteSurface } from "../../screens/career/live/three/athleteSurface";
 import { pixelOffsets } from "../../screens/career/live/three/lens";
 import { airTable, sunTint } from "./atmosphere";
 import { budgets } from "./budget";
 import { movingMaps, patchFor, serves, snap, sunAxes } from "./cascades";
-import { outdoors } from "./lighting";
+import { presets, type Quality } from "../../screens/career/live/three/quality";
+import { guests, outdoors } from "./lighting";
 import { Settle } from "./settle";
 
 function cameraAt(position: number[], look: number[]) {
@@ -112,4 +115,29 @@ test("the light finds every place in the shaders of three.js that it replaces", 
       expect(shader.fragmentShader).toContain("irradiance = irradiance*open");
       expect(shader.fragmentShader).not.toContain("directionalLights[ i ]");
     }
+});
+
+test("no player needs more textures than Direct3D allows, in any quality", () => {
+  const meta = JSON.parse(readFileSync(new URL("../../screens/career/live/three/maps/athlete/athlete.json", import.meta.url), "utf8"));
+  const art = { meta, skins: [new T.Texture()] } as unknown as Parameters<typeof athleteSurface>[0];
+  const before = globalThis.document;
+  globalThis.document = { createElement: () => ({ getContext: () => null }) } as unknown as Document;
+  try {
+    for (const quality of Object.keys(budgets) as Quality[]) {
+      const { material } = athleteSurface(art, presets[quality], false);
+      const { vertexShader, fragmentShader } = T.ShaderLib[material instanceof T.MeshPhysicalMaterial ? "physical" : "phong"];
+      const shader = { uniforms: {}, vertexShader, fragmentShader } as unknown as T.WebGLProgramParametersWithUniforms;
+      material.onBeforeCompile(shader, undefined as never);
+      outdoors(shader, guests(budgets[quality]));
+      const own = [...shader.fragmentShader.matchAll(/uniform [^;(]*sampler\w+ ([^;]+);/g)]
+        .filter(([line, name]) => !fragmentShader.includes(line) && name !== "mirrorMap")
+        .flatMap(([, names]) => names.split(","))
+        .map((name) => +(name.match(/\[(\d+)\]/)?.[1] ?? 1));
+      expect(own.length).toBeGreaterThan(8);
+      // One more for the reflections of three.js.
+      expect(own.reduce((a, b) => a + b, 1), quality).toBeLessThanOrEqual(16);
+    }
+  } finally {
+    globalThis.document = before;
+  }
 });
