@@ -222,7 +222,6 @@ export interface Recording {
   data: Int16Array;
   track: Pick<MatchTrack, "fine" | "motion" | "ball_state">;
 }
-export type Rehearsal = ReturnType<typeof rehearse>;
 
 /** Work out who is where for the whole programme. */
 export function rehearse(programme: Programme, members: Member[]) {
