@@ -230,7 +230,7 @@ impl Engine {
             let keen = self.graft(i) * (0.5 + f32::from(instr.mentality) / 100.) * (1. + b.runs);
             let need = OVERLAP_GAIN() * told / keen.max(0.2) * if running { 0. } else { 1. };
             // Either way the ball comes when he is there to meet it.
-            let worth = |s: (f32, f32)| self.pass_read_timed(c, cp, i, s, true).odds * (self.threat(team, s) + KEEP_VALUE);
+            let worth = |s: (f32, f32)| self.pass_read_timed(c, cp, i, s, true).odds * self.worth(team, s);
             let here = worth(p);
             let up = (ball + OVERLAP_AHEAD() / l).min(line - 1. / l).min(b.max_x);
             if up <= ball + 0.02 {
@@ -318,7 +318,7 @@ mod tests {
     fn a_recent_scan_can_reveal_an_onward_pass_only_if_there_is_time_to_turn() {
         let mut e = setup();
         e.scan_pitch();
-        let direct = e.threat(0, e.pos(7)) + KEEP_VALUE;
+        let direct = e.worth(0, e.pos(7));
         let read = |e: &Engine| e.link_value(6, 7, e.pos(7), 0.4, direct);
         let ready = read(&e);
         assert!(ready > direct, "{ready} vs {direct}");

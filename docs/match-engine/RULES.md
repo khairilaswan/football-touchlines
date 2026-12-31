@@ -78,7 +78,7 @@ When Khai says "brainstorm only" or "plan only", change no code.
 | Lower finishing, add shot error, or raise `MIN_SHOT_XG` to cut goals | Get defenders goal-side and into the shot lane. Improve keeper set position and reactions. Look upstream: why do attackers reach shooting spots so often? |
 | Add `if rng.chance(x) { do_action() }` | Make it an option in `decide()` with honest odds |
 | Add a timer that forces a pass or a release | Price holding honestly: recovering defenders, closing men, time (`HOLD_RECOVER`, `HOLD_AHEAD`). Bring team-mates to show for it (`plan_support`) |
-| Raise `KEEP_VALUE` or another "worth of the ball" constant because it fixes the gates | Use real data. Worth by area follows Karun Singh's xT grid (see `threat()`). A constant with no real-data basis is a hidden damper |
+| Raise a "worth of the ball" number (`WORTH_FLOOR`, `WORTH_NEAR`, once `KEEP_VALUE`) because it fixes the gates | Use real data. What a side has in the ball follows the rest-of-move xG of 95 real matches (see `worth()`). What a defender fears follows Karun Singh's xT grid (see `threat()`). A constant with no real-data basis is a hidden damper |
 | Add a global rate scale (fouls, tackles, cards, interceptions) | Model the cause: who goes in, when, from where, and how well they read it |
 | Penalise return or back passes so ping-pong disappears from view | Fix the pressing (cut the return lane, second presser), support movement and switch value. Hiding the symptom hides the bug |
 | Tune a test to one clip, or hunt seeds until a test passes | Measure across many matches. If a test's sample was too small, raise the seed count and explain why |
@@ -142,11 +142,13 @@ When Khai says "brainstorm only" or "plan only", change no code.
   that start with "Calibration:" mark old numbers that were fitted rather
   than modelled. Don't add new ones. Replace them with modelled behaviour
   when you can.
-- **One currency in `decide()`.** `own_worth = threat(here) + KEEP_VALUE`.
-  Losing the ball costs the opponent's threat at that spot plus
-  `POSS_WORTH × own_worth`. A shot is worth its read chance (`chance_at`,
-  the same model as the stat xG) times foot, skill and mentality
-  colouring. A pass is worth its read success times the receiver's worth.
+- **One currency in `decide()`.** `own_worth = worth(here)`: the chance that
+  the move ends in a goal if the man there plays on. `threat()` is only for
+  the side defending. Losing the ball costs the opponent's `worth` at that
+  spot plus `POSS_WORTH × own_worth`. For a pass the second part fades to
+  nothing over the middle third (`pass_stake`). A shot is worth its read
+  chance (`chance_at`, the same model as the stat xG) times foot, skill and
+  mentality colouring, which is 1 for a typical finisher. A pass is worth its read success times the receiver's worth.
   Holding is worth the spot a moment later, times the chance of still
   having it (`closing_ahead`, recovering men). Keep new options in this
   currency.
@@ -171,6 +173,10 @@ bug back.
 | Short of a full tackle he can poke at the ball or put his shoulder in, on his feet (`LIGHT_*`, `POKE_*`, `SHOULDER_*`). He picks whichever of the three has its chance furthest above what he wants to see for it, or none, and wants to see less the more the man could do from there (`threat`) | `challenges()` | Two men within 4 m of a carrier in the box for a second or more, and no challenge in 67% of those spells: he could only wait or commit |
 | Players off the ball start pulling up in time for how hard they can really change speed. The man on the ball still plans with `BRAKING` | `integrate_step` | Everyone overrunning his spot: pressers 1.7 s a match off the pitch behind the goal line |
 | A run with the ball he chose in `decide()` heads past the spot he judged it to, by the ground he covers before he looks again (`run_on`). The step he takes while he holds, and the shield step, still end at their spot | `decide()`, `run_on` | Carriers slowing down in the middle of a run. Giving the hold step the same treatment brings back the undecided walk at goal of PR #41: shots 27.7, fouls 30, tackles 61 |
+| What the side in possession has in the ball comes from real moves (`worth`): expected goals of the rest of the move after each touch, 95 Premier League matches, by distance from goal, for a free man who plays on rather than shooting. A man with an opponent on him has a quarter less (`WORTH_PRESSED`) | `decide()`, `link_value`, `overlap_run`, `settle_spot` | Men keeping the ball on the edge of the box: `threat()` + 0.03 made it worth 0.10 at 22 m, real 0.03, so a pass into the box looked poor. 9 passes into the box a match, real 33 |
+| A lost pass costs less the further up the pitch it is lost (`pass_stake`). In real matches the 30 seconds after it bring the other side 0.0024 xG more than the passer's side from its own third, and 0.0037 less from the final third. A lost run gives the other side about twice what a lost forward pass does, everywhere outside the box, so it keeps the full `POSS_WORTH` | `decide()`, `link_value` | Charging a lost pass near goal twice. Cutting `POSS_WORTH` for everything instead: tackles 58, fouls 30 |
+| The error on read odds has no lean: small chances are not read as bigger on average | `misread` in `decide()` | Long shots taken on a chance read too high |
+| When the defence has dropped into its box, the No. 10, a midfielder and the near winger follow it in (`ARRIVE_AM`, `ARRIVE_CM`, `ARRIVE_WINGER`) | `shape_target` | Two men in the box against six defenders with the ball central, real three |
 | A man who keeps the ball with nobody near him works it forward while he looks up, by as many metres as `decide()` counted when it weighed keeping it (`HOLD_DRIFT`, 3 m at most, less with a man ahead) | `decide()` | He was credited with 3 m but walked 1.5 m, so keeping it looked better than it was and attacks stood still |
 | Shield sideways, not back; reads fade; support after 2.5 s; pinned carrier is a press trigger | `decide()`, `plan_support` | Walking the ball 50 m back to their own corner, 30 s byline freezes (PR #31) |
 | Hold priced with time and recovering defenders; clean-through runs at goal | `decide()` | Strikers stopping when clean through (PR #32) |
@@ -208,7 +214,7 @@ bug back.
 
 - A shoulder check changes the estimated odds of completion before the existing log-odds misread. Pressure for a projected next kick is assessed at the receiving spot. First-time and controlled options both consider an observed continuation. Waiting uses up time before the ball gets there.
 - The pass comparison no longer applies the standalone backwards discount, the two build-up direction weights, the square-ball penalty, the third-man bonus or the post-regain pass bonus. Defender reach, turnover cost, the actual run and the receiver's options carry that information. The post-regain carry bonus is also gone. An open carry, a third-man run and an instructed counter remain available.
-- Legacy choices still worth reviewing independently include the open-grass carry adjustment, score-dependent risk preference, partnership and player-style weights, and direct preferences for tactical instructions such as cutbacks, switches and shot frequency. Removing all of them together would also change manager controls. No shot, finish, foul or keeper adjustment belongs in this correction.
+- Legacy choices still worth reviewing independently include score-dependent risk preference, partnership and player-style weights, and direct preferences for tactical instructions such as cutbacks, switches and shot frequency. Removing all of them together would also change manager controls. No shot, finish, foul or keeper adjustment belongs in this correction.
 
 ### 3.4 Attributes
 
@@ -374,6 +380,24 @@ same 100 matches): 24 of 32 gates (was 22). Goals 1.91 to 2.46, shots 19.6 to
 band of 45. Against 95 Premier League matches (StatsBomb open data, 2015/16)
 moves still reach the box too seldom: 25 a match, real 33. Passes into the box
 9 a match, real 33.
+
+After the side in possession prices the ball from real moves, a lost pass costs
+less up the pitch, and midfielders follow a deep defence into the box (31 Dec,
+the same 100 matches): 27 of 32 gates (was 24). Passes into the box 9 to 22 a
+match (real 33), completed 5.9 to 11.7 (real 13). Goals 2.46 to 2.67, fouls
+25.8 to 21.4, tackles 48.8 to 39.4. Shots 22.3 to 30.9, over the band of 29.
+The extra shots are mostly from outside the box: 8 to 15 a match, real 9. Moves
+reach the box 22 times a match (was 25, real 33), because players run into it
+with the ball less often. The answer to the long shots is defenders who step
+out and block them, not a lower price for shooting. Tried and left out:
+- The same real worth with `POSS_WORTH` 0.35 for passes and runs at every
+  depth: 13 passes into the box, 32 to 34 shots.
+- `POSS_WORTH` 0 for passes at every depth: 23 passes into the box, but long
+  balls 153 and completion from a side's own third 86%.
+- Shot chances refitted to real shots: men rate them higher than this engine's
+  keepers let them score, so shots go to 44.
+- A true reading of how seldom a man under pressure loses the ball: he stands
+  on it, tackles 90 and fouls 49.
 
 Open problems, and the direction agreed for each:
 

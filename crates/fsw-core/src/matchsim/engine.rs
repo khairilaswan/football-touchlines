@@ -723,9 +723,6 @@ crate::knobs! {
     /// (metres per second for each metre he is out of place).
     KEEPER_SET: f32 = 5.0;
 }
-/// Calibration: what simply having the ball is worth, next to the threat of
-/// where it is. Higher makes sides keep it; lower makes them force it forward.
-const KEEP_VALUE: f32 = 0.03;
 crate::knobs! {
     KNOBS_2 in "engine", group "match", section "Engine core";
     /// Calibration: metres a jockeying defender closes on the carrier with each
@@ -834,9 +831,9 @@ crate::knobs! {
     FULL_BACK_FOLLOW: f32 = 14.0;
     /// A full-back runs past a team-mate who has the ball on his flank when
     /// being found up there is worth this much more than where he is (in
-    /// scoring chance, see `threat`). A harder worker, a more attacking
+    /// scoring chance, see `worth`). A harder worker, a more attacking
     /// side and a player told to overlap go for less.
-    OVERLAP_GAIN: f32 = 0.01;
+    OVERLAP_GAIN: f32 = 0.0035;
     /// Share of that a full-back told to overlap or underlap needs.
     OVERLAP_TOLD: f32 = 0.4;
     /// Metres past the man on the ball an overlapping run is aimed.
@@ -975,10 +972,31 @@ crate::knobs! {
     /// a man this far beyond the line looks offside three times in four.
     OFFSIDE_READ: f32 = 0.4;
     /// What having the ball is worth when it is lost, as a share of what the
-    /// side has in it where it is now (its threat there, and the worth of
-    /// keeping it). A risky pass or run that loses it costs that, as well as
-    /// what the other side then has.
+    /// side has in it where it is now (see `worth`). A risky pass or run
+    /// that loses it costs that, as well as what the other side then has.
+    /// For a pass it fades away over the middle third (see `pass_stake`).
     POSS_WORTH: f32 = 0.75;
+    /// What the ball is worth to a side anywhere on the pitch: the chance
+    /// that the move ends in a goal, from the expected goals of the rest of
+    /// the move in 95 Premier League matches (StatsBomb open data).
+    WORTH_FLOOR: f32 = 0.0079;
+    /// How much that rises from the far end of the pitch to the goal.
+    WORTH_UP: f32 = 0.0067;
+    /// What being close to goal adds, at the goal, for a man who plays on
+    /// rather than shooting: his shot is an option of its own.
+    WORTH_NEAR: f32 = 0.21;
+    /// Metres from goal over which that falls to about a third.
+    WORTH_FADE: f32 = 10.0;
+    /// Share of a spot's worth that goes when the man who gets the ball
+    /// there has an opponent right on him (real matches: about a quarter).
+    WORTH_PRESSED: f32 = 0.25;
+    /// Metres behind the front line that the No. 10 arrives in the box when
+    /// the defence has dropped deep.
+    ARRIVE_AM: f32 = 3.5;
+    /// The same for the midfielder who joins him there.
+    ARRIVE_CM: f32 = 6.0;
+    /// The same for the winger on the ball's side when the ball is central.
+    ARRIVE_WINGER: f32 = 1.0;
 }
 
 pub(crate) mod injury_risk {
@@ -2404,6 +2422,26 @@ impl Engine {
         floor + 0.32 * (-d / 13.0).exp()
     }
 
+    /// What a side has in the ball at a point: the chance that the move ends
+    /// in a goal if the man there plays on. `threat` is how dangerous the
+    /// spot looks to the side defending it. Outside the box it is several
+    /// times higher than what real moves from there bring, so the side in
+    /// possession does not use it: a man on the edge of the box would keep
+    /// the ball there rather than risk it.
+    fn worth(&self, team: usize, p: (f32, f32)) -> f32 {
+        let d = dist(p, self.goal_centre(team));
+        WORTH_FLOOR() + WORTH_UP() * (1.0 - d / 105.0).clamp(0.0, 1.0) + WORTH_NEAR() * (-d / WORTH_FADE()).exp()
+    }
+
+    /// The share of what the side has in the ball that a lost pass costs on
+    /// top of what the other side then has. In real matches a pass lost in
+    /// a side's own third costs it more than it makes back. From the final
+    /// third on it is the other way round: the ball is far from the side's
+    /// own goal, and is often won back there.
+    fn pass_stake(&self, frac: f32) -> f32 {
+        POSS_WORTH() * ((2.0 / 3.0 - frac) * 3.0).clamp(0.0, 1.0)
+    }
+
     fn pressure(&self, i: usize, radius: f32) -> f32 {
         let team = self.agents[i].team;
         let p = self.pos(i);
@@ -2693,7 +2731,7 @@ impl Engine {
         let hold_spot = ((p.0 + fwd * drift).clamp(1.0, self.length() - 1.0), p.1);
         // What the side has in the ball where it is now: losing it costs
         // that, whatever the option that loses it.
-        let own_worth = self.threat(team, p) + KEEP_VALUE;
+        let own_worth = self.worth(team, p);
         // Holding on is a choice like any other, judged with the same error
         // (it used to be the only one seen perfectly).
         // A misreading stays with him while he has the ball: each time he
@@ -2727,7 +2765,10 @@ impl Engine {
         };
         let misread = move |rng: &mut Rng, p: f32, kind: u8, idx: usize| -> f32 {
             let p = f64::from(p.clamp(0.005, 0.995));
-            let l = (p / (1.0 - p)).ln() + logit_sd * read_z(rng, kind, idx);
+            // An even spread of errors on the log-odds makes a small chance
+            // look bigger on average, and a big one smaller. The last term
+            // takes that lean out, so he is wrong either way as often.
+            let l = (p / (1.0 - p)).ln() + logit_sd * read_z(rng, kind, idx) - logit_sd * logit_sd * (0.5 - p);
             (1.0 / (1.0 + (-l).exp())) as f32
         };
         // Keeping it: how sure he is of still having it when he looks
@@ -2742,8 +2783,7 @@ impl Engine {
         // touch that is not clean can get away from him.
         let keep = keep * (1.0 - fl.map_or(0.0, |f| (f.miss * f.loose).min(1.0)));
         let lost = 1.0 - keep;
-        let mut hold = (self.threat(team, hold_spot) * kept_worth + KEEP_VALUE) * (1.0 - 0.7 * lost)
-            - 0.5 * lost * (self.threat(1 - team, p) + POSS_WORTH() * own_worth);
+        let mut hold = self.worth(team, hold_spot) * kept_worth * (1.0 - 0.7 * lost) - 0.5 * lost * (self.worth(1 - team, p) + POSS_WORTH() * own_worth);
         if b.hold_up && frac > 0.55 {
             // Shield it and wait for runners.
             hold *= 1.4;
@@ -2784,9 +2824,10 @@ impl Engine {
             };
             // A shot is worth his chance of scoring as he reads it, in the
             // same currency as a pass: the chance the move ends in a goal.
-            // His foot, his finishing and his mentality colour the reading;
-            // nothing scales shots down as a whole.
-            let mut u = if xg < min_xg { -1.0 } else { xg * foot * (0.75 + 0.6 * skill) * (0.9 + 0.3 * mentality) };
+            // His foot, his finishing and his mentality colour the reading,
+            // around a typical finisher in a side of middling mentality.
+            // Nothing scales shots up or down as a whole.
+            let mut u = if xg < min_xg { -1.0 } else { xg * foot * (1.0 + 0.6 * (skill - 0.7)) * (1.0 + 0.3 * (mentality - 0.5)) };
             if u > 0.0 {
                 u *= b.shoot;
                 match instr.shots {
@@ -2931,7 +2972,8 @@ impl Engine {
             let (drift, free_time) = if to_gk { (0.0, 0.0) } else { self.receive_drift(team, target, arrival) };
             let fwd = if team == 0 { 1.0 } else { -1.0 };
             let carried = ((target.0 + fwd * drift).clamp(1.0, self.length() - 1.0), target.1);
-            let gain = self.threat(team, carried).max(his_shot) + KEEP_VALUE;
+            let met = 1.0 - WORTH_PRESSED() * self.pressure_at(team, carried, 3.0).min(1.0);
+            let gain = (self.worth(team, carried) * met).max(his_shot);
             // Can a team-mate see a better continuation than carrying or
             // shooting? The first ball can still go sideways or backwards.
             let gain = if !dead && !throw && !is_gk {
@@ -2951,7 +2993,7 @@ impl Engine {
             } else {
                 ((1.08 - 0.25 * directness) * b.short * build_short).min(1.0)
             };
-            let loss = self.threat(1 - team, target) * 1.1 + POSS_WORTH() * own_worth;
+            let loss = self.worth(1 - team, target) * 1.1 + self.pass_stake(frac) * own_worth;
             let rec_press = self.pressure_at(team, target, 3.6).min(1.5);
             // Deep in his own half the next pass counts too: a team-mate
             // who gets it with a man on him may lose it before he can play
@@ -2970,7 +3012,7 @@ impl Engine {
             let stray = if let Some(second) = second.map(|s| s * onside) {
                 let goal = self.goal_centre(team);
                 let out = dist(target, goal).max(SECOND_DROP());
-                second * (self.threat(team, (goal.0 - fwd * out, goal.1)) + KEEP_VALUE) - (1.0 - second) * loss
+                second * self.worth(team, (goal.0 - fwd * out, goal.1)) - (1.0 - second) * loss
             } else {
                 -loss
             };
@@ -3125,18 +3167,18 @@ impl Engine {
                 self.rng = rng;
                 seen
             };
-            let mut u = keep * (self.threat(team, land) + KEEP_VALUE) - (1.0 - keep) * self.threat(1 - team, land);
+            let mut u = keep * self.worth(team, land) - (1.0 - keep) * self.worth(1 - team, land);
             if in_own_box {
                 // Clear more decisively on a loose touch. A team playing out
                 // can still make an emergency clearance under pressure.
                 let risk = (0.55 * closing + 0.45 * self.exposure(c)).clamp(0., 1.);
                 u += match adv.own_box {
-                    OwnBox::Clear => KEEP_VALUE * (1.5 + 1.5 * risk),
-                    OwnBox::PlayOut => -KEEP_VALUE * (2.0 - risk),
+                    OwnBox::Clear => WORTH_FLOOR() * (1.5 + 1.5 * risk),
+                    OwnBox::PlayOut => -WORTH_FLOOR() * (2.0 - risk),
                     OwnBox::Balanced => 0.0,
                 };
             }
-            u += 0.04 * (1.0 - b.composure);
+            u += 1.3 * WORTH_FLOOR() * (1.0 - b.composure);
             consider(u, 5, c, &mut best);
         }
 
@@ -3231,16 +3273,11 @@ impl Engine {
                 self.rng = rng;
                 seen
             };
-            let mut u = beat * (self.threat(team, ahead) * (0.9 + 0.2 * mentality) + KEEP_VALUE)
-                - (1.0 - beat) * (self.threat(1 - team, p) * 0.6 + POSS_WORTH() * own_worth);
+            let mut u = beat * self.worth(team, ahead) * (0.9 + 0.2 * mentality) - (1.0 - beat) * (self.worth(1 - team, p) + POSS_WORTH() * own_worth);
             if u > 0.0 {
                 u *= b.dribble;
                 if in_front > 0 {
                     u *= (1.0 + TAKE_ON_FLAIR() * (self.attr(c, |a| a.flair) - 0.5)).max(0.0);
-                } else if clear_ahead >= 9.5 && frac > 0.3 {
-                    // Acres of open space ahead: encourage attacking carriers to drive into it.
-                    let space_boost = 1.0 + 0.28 * ((clear_ahead - 8.5) / 7.5).clamp(0.0, 1.0);
-                    u *= space_boost;
                 }
                 match instr.dribbling {
                     Amount::More => u *= 1.25,
@@ -4446,8 +4483,10 @@ impl Engine {
         if in_possession && ball_frac > 0.66 && !hold_back && !dropping {
             // Around the box the winger on the far side comes in at the back
             // post, the near one tucks in a little, and the midfielders
-            // arrive behind the strikers.
+            // arrive behind the strikers. When the defence has dropped into
+            // its box they follow it in rather than stop on the edge.
             let onside = self.offside_line(team).max(ball_frac) - 0.01;
+            let arrive = |back: f32| onside - back / self.length();
             let out = (slot.y - 0.5).signum();
             match pos {
                 LW | RW => {
@@ -4456,12 +4495,12 @@ impl Engine {
                         fy += (0.5 + out * 0.11 - fy) * 0.85;
                         fx = fx.max(0.88).min(onside);
                     } else if (ball_yfrac - 0.5).abs() < 0.2 {
-                        fy += (0.5 + out * 0.2 - fy) * 0.6;
-                        fx = fx.max(0.85).min(onside);
+                        fy += (0.5 + out * 0.2 - fy) * 0.85;
+                        fx = fx.max(arrive(ARRIVE_WINGER()).max(0.85)).min(onside);
                     }
                 }
-                AM => fx = fx.max(0.84).min(onside - 0.02),
-                CM if (i % 11) % 2 == 0 => fx = fx.max(0.79).min(onside - 0.05),
+                AM => fx = fx.max(arrive(ARRIVE_AM()).max(0.84)).min(onside - 0.02),
+                CM if (i % 11) % 2 == 0 => fx = fx.max(arrive(ARRIVE_CM()).max(0.79)).min(onside - 0.05),
                 _ => {}
             }
         }
@@ -8900,6 +8939,22 @@ mod tests {
             }
         }
         assert!(carries > back_passes, "expected open-grass carries ({carries}) to beat short back-passes ({back_passes})");
+    }
+
+    /// Real moves are worth about three times as much 7 m from goal as at
+    /// 22 m, and a side defending fears the edge of the box far more than
+    /// the side with the ball should count on it.
+    #[test]
+    fn a_pass_into_the_box_is_worth_the_risk_of_losing_it() {
+        let e = Engine::new(with_bench(1), with_bench(2), conditions(17), false);
+        let (edge, inside) = ((e.length() - 22.0, 34.0), (e.length() - 7.0, 34.0));
+        assert!(e.worth(0, inside) > 3.0 * e.worth(0, edge));
+        assert!(e.worth(0, edge) < 0.5 * e.threat(0, edge));
+        // Lost from his own third it costs him what his side had, from the
+        // final third only what the other side then has.
+        assert_eq!(e.pass_stake(0.2), POSS_WORTH());
+        assert_eq!(e.pass_stake(0.7), 0.0);
+        assert!(e.pass_stake(0.5) < e.pass_stake(0.4));
     }
 
     #[test]
