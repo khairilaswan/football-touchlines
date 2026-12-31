@@ -300,6 +300,12 @@ export function outdoors(shader: T.WebGLProgramParametersWithUniforms, budget: E
   });
 }
 
+/**
+ * What lights somebody who comes and goes. A player has six textures of his own, and Direct3D
+ * allows a shader 16. So the shadows on him have no soft edge, which would take one more per map.
+ */
+export const guests = (budget: EstateBudget): EstateBudget => ({ ...budget, softShadows: false });
+
 /** `top` is the height of the tallest roof, if the site is not the estate of a club. */
 export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: EstateBudget, rooms: T.Vector3, top?: number) {
   const moving = movingMaps(budget.cascades),
@@ -531,7 +537,7 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
 
   // Not a mark in userData: a clone copies that, but not the shader code.
   const received = new WeakSet<T.Material>();
-  function receive(material: T.Material) {
+  function receive(material: T.Material, budget: EstateBudget) {
     if (received.has(material)) return;
     if (!(
       material instanceof T.MeshStandardMaterial ||
@@ -547,7 +553,7 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
       Object.assign(shader.uniforms, uniforms);
       outdoors(shader, budget);
     };
-    material.customProgramCacheKey = () => key + "outdoors";
+    material.customProgramCacheKey = () => key + "outdoors" + budget.softShadows;
   }
   /** Lamps and lit signs have two strengths in `userData.glow`: by day and at dusk. */
   function shine(material: T.Material) {
@@ -593,7 +599,7 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
       next.traverse((o) => {
         if (!(o instanceof T.Mesh)) return;
         for (const material of [o.material].flat() as T.Material[]) {
-          receive(material);
+          receive(material, budget);
           shine(material);
         }
         o.receiveShadow = true;
@@ -605,7 +611,7 @@ export function exterior(renderer: T.WebGLRenderer, scene: T.Scene, budget: Esta
     /** Light something that comes and goes, and is not part of the site. */
     receive(root: T.Object3D) {
       root.traverse((o) => {
-        if (o instanceof T.Mesh) ([o.material].flat() as T.Material[]).forEach(receive);
+        if (o instanceof T.Mesh) ([o.material].flat() as T.Material[]).forEach((material) => receive(material, guests(budget)));
       });
     },
     /** Which way the sun is. */
