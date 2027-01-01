@@ -1,6 +1,7 @@
 import { MathUtils } from "three";
 import type { CrowdCue } from "./atmosphere";
 import type { Matchday } from "../../../../matchday";
+import { goalMovement } from "./crowdCelebrations";
 
 const { smoothstep: ease } = MathUtils;
 const { sin, cos, max, PI } = Math;
@@ -14,20 +15,40 @@ export function unlike(fan: number, neighbour: number, noise: () => number) {
 
 // A few hundred shared skeletons, independent of ground capacity. Each
 // section has its own place in the chant, with independent rhythms inside it.
-const sections = 8, people = 24;
+const sections = 8;
+export const people = 24;
 export const perEnd = sections * people;
+
+// Split the existing pairs between standard and wider rows. Each reach
+// has at least two different section timings, without adding rig rows.
+const pairWidths = [0.56, 0.56, 0.70, 0.84, 0.84, 0.70, 0.56, 0.56];
+export function pairSection(index: number, width: number) {
+  const current = Math.floor(index / people) % sections;
+  const band = width < 0.63 ? Math.min(1, Math.min(current, 7 - current)) : width < 0.77 ? 2 : 3;
+  const section = current < 4 ? band : 7 - band;
+  return { first: Math.floor(index / perEnd) * perEnd + section * people, width: pairWidths[section] };
+}
 
 export function poseIndex(x: number, z: number, team: number, seed: number) {
   const section = Math.floor(fract(x * 0.017 + z * 0.013) * sections);
-  return team * perEnd + section * people + Math.floor(seed * people);
+  // Reserve the first four rows for matched neighbours. Unpaired seats can
+  // never receive half of a high five or reach across an empty seat.
+  return team * perEnd + section * people + 4 + Math.floor(seed * (people - 4));
 }
+
+export const carriesScarf = (index: number) => index % people === 4 || index % people === 5;
 
 export function temperament(index: number) {
   const team = Math.floor(index / perEnd);
-  const section = Math.floor((index % perEnd) / people) * (2 * PI / sections);
+  const block = Math.floor((index % perEnd) / people);
+  const section = block * (2 * PI / sections);
   const seed = fract((index + 1) * 0.618033989);
   return {
     team, section,
+    partner: index % people < 4 ? (index % 2 === 0 ? 1 : -1) : 0,
+    extraReach: pairWidths[block] - 0.56,
+    highFive: index % people === 2 || index % people === 3,
+    scarf: carriesScarf(index),
     phase: seed * 2 * PI,
     delay: 0.12 + 0.29 * fract(seed * 11.3) + 0.12 * (1 + sin(section)),
     enthusiasm: fract(seed * 17.12),
@@ -36,7 +57,7 @@ export function temperament(index: number) {
     lead: fract(seed * 6.24) < 0.5 ? -1 : 1,
   };
 }
-type Person = ReturnType<typeof temperament>;
+export type Person = ReturnType<typeof temperament>;
 
 /** Continuous weights, sampled from match time. There is no previous frame
  * to reset on a replay seek, camera cut, change of speed or pause. */
@@ -44,8 +65,15 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
   const { team, section, phase, delay, enthusiasm: keen, style, tempo } = person;
   const chant = ease(sin(time * 0.31 - section + team * PI + 0.26 * sin(phase)), 0.61, 0.99);
   const mood = teams?.[team];
+  let movement: ReturnType<typeof goalMovement>;
   let build = mood?.anticipation ?? 0, dread = mood?.dread ?? 0;
+  let routine = 1;
   for (const cue of cues) {
+    const goal = cue.type === "goal" ? teams?.[cue.team]?.goal : undefined;
+    if (goal) {
+      const until = goal.duration;
+      routine *= 1 - ease(cue.age, 0, 0.44) * (1 - ease(cue.age, until - 1, until + 1)) * cue.release;
+    }
     const before = cue.leadIn?.[team];
     if (!before) continue;
     const hold = cue.release * (1 - ease(cue.age - delay, 0.3, 0.94));
@@ -54,7 +82,7 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
   }
   const watching = ease(max(build, dread) + 0.14 * keen, 0.15, 0.88);
   const backing = mood ? 0.28 + 0.51 * mood.hope + 0.32 * mood.excitement : 1;
-  const singing = chant * ease(keen, 0.24, 0.89) * Math.min(1, backing) * (1 - 0.93 * watching);
+  const singing = chant * ease(keen, 0.24, 0.89) * Math.min(1, backing) * (1 - 0.93 * watching) * routine;
   const fidget = ease(sin(time * (0.39 + tempo * 0.23) + phase), 0.42, 0.99);
   let up = max(welcome * ease(keen, 0.27, 0.65), singing * ease(keen, 0.78, 0.96)),
     clap = max(welcome * (0.7 + 0.3 * keen), singing * (style < 0.6 ? 1 : 0.22)),
@@ -74,10 +102,11 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
       // for a consolation, while most of the end stays in its seats.
       const goal = teams?.[cue.team]?.goal;
       const surge = goal?.surge ?? 0;
-      const response = goal ? ease(keen + goal.participation, 0.91, 1.01) : 1;
+      const shared = person.partner !== 0 && goal && goal.kind !== "pursuit" && goal.participation > 0.73;
+      const response = goal && !shared ? ease(keen + goal.participation, 0.91, 1.01) : 1;
       const peak = goal ? goal.peak * (0.69 + 0.54 * keen) : 3.5 + 5 * keen;
       const settle = goal ? goal.duration * (0.8 + 0.2 * keen) : 12 + 5 * keen;
-      const burst = ease(t, 0, (0.44 + 0.26 * tempo) * (1 - 0.46 * surge)) * cue.release;
+      const burst = ease(t, 0, (0.44 + 0.26 * tempo) * (1 - 0.15 * surge)) * cue.release;
       if (theirSide) {
         // Fists first, then a mix of chants and applause as the end settles.
         const party = style < 0.19 - 0.14 * surge || goal?.kind === "consolation"
@@ -87,11 +116,15 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
         roar = max(roar, party);
         const seated = goal?.kind === "consolation" && keen > 0.57 ? rise * (1 - ease(t, 1, 2.7)) : 0;
         clap = max(clap, seated, sustain * (1 - party));
-        if (goal?.kind !== "consolation") pump = max(pump, sustain * (style > 0.57 - 0.34 * surge ? 1 : 0));
+        if (goal?.kind !== "consolation") {
+          pump = max(pump, sustain * (style > 0.57 - 0.34 * surge ? 1 : 0));
+          if (goal && sustain > 0) movement = goalMovement(person, goal, cue.age, sustain, true);
+        }
       } else {
         const shock = 2 + 4 * keen + 6 * surge;
         const dismay = response * burst * (1 - ease(t, shock, shock + 1.4));
         slump = max(slump, dismay);
+        if (goal && dismay > 0 && goal.kind !== "consolation") movement = goalMovement(person, goal, cue.age, dismay, false);
         if (style > 0.83) up = max(up, dismay);
       }
     } else {
@@ -118,5 +151,5 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
   const gap = ease(0.5 - 0.5 * cos(beat + 0.24 * sin(beat)), 0.055, 1);
   const sway = sin(time * (0.98 + 0.23 * tempo) + phase) * 0.017 +
     singing * 0.059 * sin(time * 3.15 - section + 0.35 * sin(phase)) + 0.042 * roar * sin(time * 4.3 + phase);
-  return { up, clap, pump, roar, slump, appeal, tense, gap, bounce, sway, fidget };
+  return { up, clap, pump, roar, slump, appeal, tense, gap, bounce, sway, fidget, movement };
 }
