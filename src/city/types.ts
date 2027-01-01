@@ -1,10 +1,14 @@
 import type { Mode, Who } from "../agenda/types";
+import type { HomeKind } from "../home/types";
 
 export type Venue = "restaurant" | "hotel" | "estate_agent" | "car_dealer" | "pub" | "hospital" | "golf_club";
 export type Style = "british" | "nordic" | "continental" | "mediterranean" | "latin" | "desert" | "tropical" | "modern";
 
 /** The page only sends back errands that the view gave it. */
 export type Errand = { kind: string } & Record<string, unknown>;
+
+/** Minutes from a home to each of them. */
+export type Commute = [town: number, ground: number, training: number];
 
 export interface Choice {
   label: string;
@@ -22,6 +26,8 @@ export interface Offer {
   /** "Who with?". Empty when there is nothing to pick. */
   ask: string;
   choices: Choice[];
+  /** The home to rent or to buy, which the player can look at first. */
+  home: { kind: HomeKind; commute: Commute } | null;
 }
 
 export interface Face {
@@ -127,6 +133,8 @@ export interface CityView {
   here: boolean;
   /** The club's own city. */
   home: boolean;
+  /** From the home that the player lives in now. */
+  commute: Commute;
   /** The other town the player is in. */
   away: string | null;
   /** Minutes to get into town, and how when it is a journey. */

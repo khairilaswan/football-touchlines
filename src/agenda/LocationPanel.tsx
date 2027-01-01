@@ -157,7 +157,8 @@ export default function LocationPanel({
   const [visiting, setVisiting] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [mapping, setMapping] = useState<"map" | "invite" | null>(null);
-  const [atHome, setAtHome] = useState(false);
+  /** The player's own home is open, perhaps with a word from the agent who has just sold it. */
+  const [atHome, setAtHome] = useState<{ notice?: string } | null>(null);
   /** The team that trains in the 3D window. */
   const [training, setTraining] = useState<GroundTeam>();
   const [hereGroup, setHereGroup] = useState<string>("all");
@@ -511,7 +512,7 @@ export default function LocationPanel({
               </button>
             )}
             {!isPreview && (
-              <button type="button" className="loc-rail-btn" onClick={() => setAtHome(true)} data-tip="Walk through your own home and decorate it">
+              <button type="button" className="loc-rail-btn" onClick={() => setAtHome({})} data-tip="Walk through your own home and decorate it">
                 <HomeIcon />
                 <span>Your home</span>
               </button>
@@ -817,7 +818,7 @@ export default function LocationPanel({
 
             {canUnwindHome && !isPreview && (
               <div className="loc-action-block">
-                <button type="button" className="secondary" onClick={() => setAtHome(true)}>
+                <button type="button" className="secondary" onClick={() => setAtHome({})}>
                   Look around your home
                 </button>
                 <p className="small muted loc-next-copy">Walk through the rooms and decorate them. It is free and takes no time.</p>
@@ -1191,17 +1192,23 @@ export default function LocationPanel({
               setLiveView(v);
               onChange();
             }}
-            run={(label, minutes, errand) =>
-              guardActivity(`${label} (${duration(minutes)})`, minutes, "Do it anyway", () => run(() => cityApi.run(errand)))
+            run={(label, minutes, errand, done) =>
+              guardActivity(`${label} (${duration(minutes)})`, minutes, "Do it anyway", () =>
+                run(async () => {
+                  const r = await cityApi.run(errand);
+                  done?.(r.message);
+                  return r;
+                }),
+              )
             }
-            seeHome={() => setAtHome(true)}
+            seeHome={(notice) => setAtHome({ notice })}
             onClose={() => setMapping(null)}
           />
         </Suspense>
       )}
       {atHome && (
         <Suspense fallback={null}>
-          <HomePage onClose={() => setAtHome(false)} />
+          <HomePage notice={atHome.notice} onClose={() => setAtHome(null)} />
         </Suspense>
       )}
       {training && (

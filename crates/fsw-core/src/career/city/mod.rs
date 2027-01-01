@@ -70,6 +70,8 @@ crate::knobs! {
 
 /// Days a visit is remembered.
 const KEEP_DAYS: i64 = 120;
+/// Minutes from the flat that the club arranges to town, to the ground and to the training ground.
+const CLUB_FLAT: [u16; 3] = [20, 30, 30];
 /// One lease.
 const LEASE_DAYS: i64 = 182;
 /// Fans at or below this mood want results, not drinks.
@@ -201,8 +203,7 @@ impl HomeKind {
         }
     }
 
-    /// Minutes to town, to the ground and to the training ground. The flat
-    /// the club arranges is 20, 30 and 30 away.
+    /// Minutes to town, to the ground and to the training ground.
     fn commute(self) -> [u16; 3] {
         match self {
             HomeKind::CityFlat => [5, 20, 25],
@@ -567,6 +568,8 @@ pub struct CityView {
     pub here: bool,
     /// The club's own city.
     pub home: bool,
+    /// Minutes from the player's home to town, to the ground and to the training ground.
+    pub commute: [u16; 3],
     /// The other town the player is in, if any.
     pub away: Option<String>,
     /// Minutes to get into town, and how when it is a journey.
@@ -646,6 +649,16 @@ pub struct Offer {
     /// What to pick, "Who with?". Empty when `choices` has one entry to do at once.
     pub ask: &'static str,
     pub choices: Vec<Choice>,
+    /// The home to rent or to buy, which the player can look at first.
+    pub home: Option<Listed>,
+}
+
+/// A home that the agent has.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct Listed {
+    pub kind: HomeKind,
+    /// Minutes to town, to the ground and to the training ground.
+    pub commute: [u16; 3],
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -817,6 +830,7 @@ pub fn view(world: &World, career: &Career, club: Option<Id>) -> Result<CityView
         minute,
         here: in_town,
         home,
+        commute: commute(world, career),
         minutes,
         mode: journey.map(|j| j.mode),
         away: (!near).then(|| agenda::town(world, career).town),
@@ -916,16 +930,22 @@ fn trust(world: &World, career: &Career, who: Who) -> i8 {
     relations::get(world, career, who, Who::User).trust
 }
 
+/// Minutes from the home that the player lives in now to town, to the ground and to the training ground.
+fn commute(world: &World, career: &Career) -> [u16; 3] {
+    home(world, career).map_or(CLUB_FLAT, |h| h.kind.commute())
+}
+
 fn lives_in(world: &World, career: &Career) -> String {
-    let word = |[town, ground, training]: [u16; 3]| format!("{town} min to town, {ground} to the ground, {training} to training.");
+    let [town, ground, training] = commute(world, career);
+    let far = format!("{town} min to town, {ground} to the ground, {training} to training.");
     match home(world, career) {
-        None => format!("You live in a flat that the club arranged. {}", word([20, 30, 30])),
+        None => format!("You live in a flat that the club arranged. {far}"),
         Some(h) => {
             let held = match h.lease_ends {
                 Some(d) => format!("rented until {}", day(d)),
                 None => format!("bought for {}", market::money(h.paid)),
             };
-            format!("Your home: {}, {held}. {}", h.kind.title().to_lowercase(), word(h.kind.commute()))
+            format!("Your home: {}, {held}. {far}", h.kind.title().to_lowercase())
         }
     }
 }
@@ -1027,7 +1047,7 @@ fn pick(world: &World, career: &Career, here: &Here, ask: &'static str, title: &
         })
         .collect();
     let blocked = why.filter(|_| able.is_empty());
-    Offer { title: title.into(), note: note.into(), price, minutes, blocked, ask, choices: able }
+    Offer { title: title.into(), note: note.into(), price, minutes, blocked, ask, choices: able, home: None }
 }
 
 fn person(world: &World, career: &Career, who: Who, errand: Errand) -> Choice {
@@ -1043,7 +1063,11 @@ fn usual_offers(world: &World, career: &Career, here: &Here, venue: Venue) -> Ve
     let offer = |errand: Errand, title: String, note: String| {
         let (price, minutes) = errand.terms(career, town);
         let blocked = blocked(world, career, here, errand).err();
-        Offer { title, note, price, minutes, blocked, ask: "", choices: vec![Choice { label: String::new(), note: String::new(), errand }] }
+        let home = match errand {
+            Errand::Rent { home: kind } | Errand::Buy { home: kind } => Some(Listed { kind, commute: kind.commute() }),
+            _ => None,
+        };
+        Offer { title, note, price, minutes, blocked, ask: "", choices: vec![Choice { label: String::new(), note: String::new(), errand }], home }
     };
     let pick = |ask, title: &str, note: &str, none: &str, choices| pick(world, career, here, ask, title, note, none, choices);
     match venue {
@@ -1064,10 +1088,6 @@ fn usual_offers(world: &World, career: &Career, here: &Here, venue: Venue) -> Ve
         }
         Venue::EstateAgent => {
             let mine = home(world, career);
-            let commute = |k: HomeKind| {
-                let [t, g, r] = k.commute();
-                format!("{t} min to town, {g} to the ground, {r} to training.")
-            };
             let mut out = Vec::new();
             if here.home {
                 let players = settling(world, career).into_iter().map(|id| player_choice(world, career, id, Errand::FindHouse { player: id })).collect();
@@ -1094,10 +1114,10 @@ fn usual_offers(world: &World, career: &Career, here: &Here, venue: Venue) -> Ve
             for home in HomeKind::ALL.into_iter().filter(|k| k.rented_out()) {
                 let again = mine.is_some_and(|h| h.kind == home && h.lease_ends.is_some());
                 let title = format!("{}: {}", if again { "Renew the lease" } else { "Rent" }, home.title().to_lowercase());
-                out.push(offer(Errand::Rent { home }, title, format!("Six months, paid now. {}", commute(home))));
+                out.push(offer(Errand::Rent { home }, title, "Six months, paid now.".into()));
             }
             for home in HomeKind::ALL {
-                out.push(offer(Errand::Buy { home }, format!("Buy: {}", home.title().to_lowercase()), commute(home)));
+                out.push(offer(Errand::Buy { home }, format!("Buy: {}", home.title().to_lowercase()), String::new()));
             }
             out
         }

@@ -68,7 +68,7 @@ pub struct HomeView {
     pub kind: Option<HomeKind>,
     pub title: &'static str,
     pub city: String,
-    /// How the player holds it: "Rented until 3 May 2027."
+    /// How the player holds it, "Rented until 3 May 2027.", or how they can get it.
     pub held: String,
     pub seed: u32,
     pub size: u8,
@@ -83,15 +83,21 @@ pub struct HomeView {
     pub look: Option<HomeLook>,
 }
 
-/// The home that the player lives in now.
-pub fn view(world: &World, career: &Career) -> Result<HomeView, String> {
+/// The home that the player lives in now. With `listed`, one of that kind that the agent has, as it is on
+/// the day the player moves in. To look at one is free, and no time passes.
+pub fn view(world: &World, career: &Career, listed: Option<HomeKind>) -> Result<HomeView, String> {
     let (Some(town), Some(club)) = (of_club(world, career.club_id), world.club(career.club_id)) else {
         return Err("You need a club to have a home in its city.".into());
     };
     let own = super::home(world, career);
-    let (held, look) = match own {
-        Some(h) => (h.lease_ends.map_or_else(|| format!("Yours since {}.", day(h.since)), |d| format!("Rented until {}.", day(d))), h.look.clone()),
-        None => ("Arranged by the club.".into(), career.city.flat.as_ref().filter(|f| f.city == town.key).map(|f| f.look.clone())),
+    let kind = listed.or(own.map(|h| h.kind));
+    let (held, look) = match (own, kind) {
+        // The next contract for the same home moves no furniture.
+        (Some(h), Some(k)) if h.kind == k => {
+            (h.lease_ends.map_or_else(|| format!("Yours since {}.", day(h.since)), |d| format!("Rented until {}.", day(d))), h.look.clone())
+        }
+        (_, Some(k)) => (if k.rented_out() { "To rent or to buy." } else { "For sale." }.into(), None),
+        (_, None) => ("Arranged by the club.".into(), career.city.flat.as_ref().filter(|f| f.city == town.key).map(|f| f.look.clone())),
     };
     let cups = career.history.iter().flat_map(|r| {
         // Older saves do not say whose season it was.
@@ -102,8 +108,8 @@ pub fn view(world: &World, career: &Career) -> Result<HomeView, String> {
         })
     });
     Ok(HomeView {
-        kind: own.map(|h| h.kind),
-        title: own.map_or("Club flat", |h| h.kind.title()),
+        kind,
+        title: kind.map_or("Club flat", HomeKind::title),
         held,
         seed: town.seed(),
         size: town.size,
@@ -135,5 +141,5 @@ pub fn decorate(world: &World, career: &mut Career, look: Option<HomeLook>) -> R
         Some(h) => h.look = look,
         None => career.city.flat = look.map(|look| Flat { city: town.key, look }),
     }
-    view(world, career)
+    view(world, career, None)
 }
