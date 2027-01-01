@@ -28,8 +28,13 @@ fn live_match_day_matches_play_match() {
     to_match_day(&mut world, &mut b, &pack);
 
     let whole = career::play_match(&mut wa, &mut a, &pack, true).unwrap();
+    // Mirror the app's match_start preparation. play_match always delegates
+    // the touchline, so compare the same management decisions on both paths.
+    career::pds::settle(&world, &mut b);
+    career::duties::matchday::before_kickoff(&mut world, &mut b);
     let (mut session, start) = live::start(&world, &b).unwrap();
     assert!(start.controls);
+    session.command(MatchCommand::Delegate { on: true }).unwrap();
     let visuals = start.visuals.as_ref().unwrap();
     let facts = visuals.matchday.as_ref().expect("kickoff atmosphere");
     assert_eq!(facts.kind, career::FixtureKind::League);
@@ -153,7 +158,7 @@ fn touchline_talk_commentary_notes_and_colour() {
     let room = teamtalk::classic_reply(&world, &c, &session, Phase::HalfTime, None, Shout::DemandMore, true, "Not good enough", &Default::default());
     assert!(room.len() >= 2, "{room:?}");
     // Colour commentary is grounded in the match so far.
-    let m = colour::Moment { kind: "goal".into(), minute: "40'".into(), text: "GOAL!".into(), recent: vec![] };
+    let m = colour::Moment { kind: "goal".into(), minute: "40'".into(), text: "GOAL!".into(), recent: vec![], at_frame: None };
     let (cp, names) = colour::colour_prompt(&world, &c, &session, &m);
     assert!(cp.system.contains(session.stadium()) && names[0] != names[1]);
     let parsed = colour::parse_colour(&format!("{}: What a moment!\n{}: Defending was poor.", names[0], names[1]), &names);
