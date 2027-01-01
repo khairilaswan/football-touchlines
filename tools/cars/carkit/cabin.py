@@ -51,7 +51,8 @@ def dent(d, deep, reach):
 
 def to_driver(tilt, turn=0.0):
     """A frame that faces the people in the car: x to their right, y up, z towards them, leaning back by `tilt`.
-    `turn` swings it round to the driver."""
+    `turn` swings it round to the driver. Leave that out for a screen: in a car with the wheel on the right, its picture is moved over
+    and not mirrored, so it would stand askew."""
     n = np.array([0, np.sin(tilt), -np.cos(tilt)])
     u = np.array([-1.0, 0, 0])
     f = np.stack([u, np.cross(n, u), n], 1)

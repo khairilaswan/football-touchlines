@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import * as T from "three";
 import { carModels, hallFile, wheelOnRight } from "./cars";
 import { finishes, hallFinishes } from "./finishes";
 import { looks } from "./looks";
+import { across } from "./model";
 
 interface Gltf {
   nodes: { name: string; mesh: number }[];
@@ -82,4 +84,17 @@ test("the wheel is on the right where people drive on the left", () => {
   for (const name of ["Spain", "Germany", "Brazil", "United States", ""]) expect([name, wheelOnRight(name)]).toEqual([name, false]);
   // All of them are spelled as the game spells them.
   expect(all.filter(wheelOnRight).length).toBe(38);
+});
+
+test("with the wheel on the right, signs move over and stay readable", () => {
+  // Two strokes of one sign on a key left of the middle, and one sign before the driver.
+  const stroke = (x: number) => [x, 0.5, 0, x + 0.004, 0.5, 0, x, 0.5, 0.008],
+    geometry = new T.BufferGeometry();
+  geometry.setAttribute("position", new T.Float32BufferAttribute([...stroke(0.03), ...stroke(0.037), ...stroke(0.4)], 3));
+  geometry.setIndex([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  const at = across(new T.Mesh(geometry), 0.38).getAttribute("position"),
+    x = [0, 3, 6].map((i) => +at.getX(i).toFixed(4));
+  expect(x[1] - x[0]).toBeCloseTo(0.007);
+  expect((x[0] + x[1] + 0.004) / 2).toBeCloseTo(-0.0355);
+  expect(x[2]).toBeCloseTo(0.4 - 2 * 0.38);
 });
