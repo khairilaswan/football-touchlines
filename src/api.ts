@@ -25,6 +25,7 @@ import type {
   TalkView,
   Who,
   Advanced,
+  CareerBootstrap,
   CareerHeader,
   ClubDetail,
   ClubRow,
@@ -196,7 +197,9 @@ export const api = {
   workshopDelete: (id: string) => invoke<WorkshopEntry[]>("workshop_delete", { id }),
   promiseRole: (playerId: Id, role: string) => invoke<string>("promise_role", { playerId, role }),
   matchAnalysis: () => invoke<AnalysisView>("match_analysis"),
-  trainingView: (team?: "senior" | "reserve" | "youth") => invoke<TrainingView>("training_view", { team: team ?? null }),
+  trainingView: (team?: "senior" | "reserve" | "youth", maxDays?: number) =>
+    invoke<TrainingView>("training_view", { team: team ?? null, maxDays: maxDays ?? null }),
+  careerBootstrap: () => invoke<CareerBootstrap>("career_bootstrap"),
   trainingChange: (change: TrainingChange, team?: "senior" | "reserve" | "youth") =>
     invoke<TrainingView>("training_change", { change, team: team ?? null }),
   leagueTable: (competitionId: Id) => invoke<TableView | null>("league_table", { competitionId }),

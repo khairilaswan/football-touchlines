@@ -334,27 +334,23 @@ pub fn forget(path: &Path) {
     }
 }
 
-/// One kind of record: from its packs (current saves) or one row per
-/// record in its own table (older saves). Parsed on all cores, in order.
-fn load_table<T: DeserializeOwned + Send>(conn: &Connection, table: &str, steps: &[&Upgrade]) -> Result<Vec<T>, DbError> {
-    let packed: bool = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'packs'", [], |r| r.get::<_, i64>(0))? > 0;
-    if packed {
-        let mut stmt = conn.prepare("SELECT data FROM packs WHERE kind = ?1 ORDER BY n")?;
-        let mut rows = stmt.query(params![table])?;
-        let mut raw: Vec<Vec<u8>> = Vec::new();
-        while let Some(row) = rows.next()? {
-            raw.push(row.get::<_, Vec<u8>>(0)?);
-        }
-        let parts: Vec<Result<Vec<T>, DbError>> = crate::par::map(&raw, 2, |b| {
-            let text = unpack(rusqlite::types::ValueRef::Blob(b))?;
-            parse_many::<T>(&text, table, steps)
-        });
-        let mut out = Vec::new();
-        for p in parts {
-            out.extend(p?);
-        }
-        return Ok(out);
+fn parse_packs<T: DeserializeOwned + Send>(raw: &[Vec<u8>], table: &str, steps: &[&Upgrade]) -> Result<Vec<T>, DbError> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
     }
+    let parts: Vec<Result<Vec<T>, DbError>> = crate::par::map(raw, 2, |b| {
+        let text = unpack(rusqlite::types::ValueRef::Blob(b))?;
+        parse_many::<T>(&text, table, steps)
+    });
+    let mut out = Vec::with_capacity(raw.len() * PACK);
+    for p in parts {
+        out.extend(p?);
+    }
+    Ok(out)
+}
+
+/// One kind of record from an older unpacked save (one row per record in its own table).
+fn load_table_unpacked<T: DeserializeOwned + Send>(conn: &Connection, table: &str, steps: &[&Upgrade]) -> Result<Vec<T>, DbError> {
     let mut stmt = conn.prepare(&format!("SELECT data FROM {table} ORDER BY id"))?;
     let mut rows = stmt.query([])?;
     let mut raw: Vec<String> = Vec::new();
@@ -364,105 +360,109 @@ fn load_table<T: DeserializeOwned + Send>(conn: &Connection, table: &str, steps:
     crate::par::map(&raw, 64, |j| parse::<T>(j, table, steps)).into_iter().collect()
 }
 
-/// Write a world with a running career. The career is one JSON document.
-/// Writing over a file this session saved before only writes what changed.
-pub fn save_career(path: &Path, world: &World, career: &crate::career::Career) -> Result<(), DbError> {
-    write(path, world, Some(career))
+/// Raw stored value from a single-row column (compressed blob or legacy JSON text).
+enum RawCell {
+    Text(String),
+    Blob(Vec<u8>),
+    Empty,
 }
 
-/// Read a save file and its career, if it has one.
-pub fn load_career(path: &Path) -> Result<(World, Option<crate::career::Career>), DbError> {
-    let world = load_world(path)?;
-    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let has_table: bool =
-        conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'career'", [], |r| r.get::<_, i64>(0)).map(|n| n > 0)?;
-    if !has_table {
-        return Ok((world, None));
-    }
-    let steps = steps_for(save_version(&conn)?)?;
-    let mut stmt = conn.prepare("SELECT data FROM career WHERE id = 1")?;
-    let mut rows = stmt.query([])?;
-    let career = match rows.next()? {
-        Some(row) => Some(parse(&unpack(row.get_ref(0)?)?, "career", &steps)?),
-        None => None,
-    };
-    Ok((world, career))
-}
-
-/// The save format version stored in a save file.
-fn save_version(conn: &Connection) -> Result<u32, DbError> {
-    let v: Option<String> = conn
-        .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0))
-        .map(Some)
-        .or_else(|e| if matches!(e, rusqlite::Error::QueryReturnedNoRows) { Ok(None) } else { Err(e) })?;
-    v.and_then(|v| v.parse().ok()).ok_or(DbError::MissingMeta)
-}
-
-/// Read a whole world back from a save file.
-pub fn load_world(path: &Path) -> Result<World, DbError> {
-    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let meta_value = |key: &str| -> Result<Option<String>, DbError> {
-        let mut stmt = conn.prepare("SELECT value FROM meta WHERE key = ?1")?;
-        let mut rows = stmt.query(params![key])?;
-        Ok(match rows.next()? {
-            Some(row) => Some(row.get(0)?),
-            None => None,
-        })
-    };
-    let version: u32 = meta_value("schema_version")?.and_then(|v| v.parse().ok()).ok_or(DbError::MissingMeta)?;
-    let steps = steps_for(version)?;
-    let meta: WorldMeta = parse(&meta_value("world")?.ok_or(DbError::MissingMeta)?, "meta", &steps)?;
-    let has_table = |name: &str| -> Result<bool, DbError> {
-        Ok(conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", params![name], |r| r.get::<_, i64>(0))? > 0)
-    };
-    let packed = has_table("packs")?;
-    // Saves from before the expanded database keep only code and name.
-    let nations = if packed {
-        load_table(&conn, "nations", &steps)?
-    } else {
-        match conn.prepare("SELECT code, name, data FROM nations ORDER BY rowid") {
-            Ok(mut stmt) => {
-                let rows = stmt.query_map([], |r| {
-                    let data = match r.get_ref(2)? {
-                        rusqlite::types::ValueRef::Null => None,
-                        v => Some(unpack(v).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?),
-                    };
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, data))
-                })?;
-                let mut out = Vec::new();
-                for row in rows {
-                    let (code, name, data) = row?;
-                    out.push(match data {
-                        Some(d) => serde_json::from_str(&d)?,
-                        None => Nation { code, name, id: 0, record: Default::default() },
-                    });
-                }
-                out
-            }
-            Err(_) => {
-                let mut stmt = conn.prepare("SELECT code, name FROM nations ORDER BY rowid")?;
-                let rows = stmt.query_map([], |r| Ok(Nation { code: r.get(0)?, name: r.get(1)?, id: 0, record: Default::default() }))?;
-                rows.collect::<Result<Vec<_>, _>>()?
-            }
+impl RawCell {
+    fn from_value_ref(v: rusqlite::types::ValueRef<'_>) -> Self {
+        use rusqlite::types::ValueRef;
+        match v {
+            ValueRef::Text(t) => RawCell::Text(String::from_utf8_lossy(t).into_owned()),
+            ValueRef::Blob(b) => RawCell::Blob(b.to_vec()),
+            _ => RawCell::Empty,
         }
-    };
-    let regions = if has_table("regions")? { load_table(&conn, "regions", &steps)? } else { Vec::new() };
-    let cities = if has_table("cities")? { load_table(&conn, "cities", &steps)? } else { Vec::new() };
-    let associations = if has_table("associations")? { load_table(&conn, "associations", &steps)? } else { Vec::new() };
+    }
+
+    fn unpack(self) -> Result<String, DbError> {
+        match self {
+            RawCell::Text(s) => Ok(s),
+            RawCell::Blob(b) => unpack(rusqlite::types::ValueRef::Blob(&b)),
+            RawCell::Empty => Ok(String::new()),
+        }
+    }
+}
+
+fn read_all_packs(conn: &Connection) -> Result<std::collections::HashMap<String, Vec<Vec<u8>>>, DbError> {
+    let mut stmt = conn.prepare("SELECT kind, data FROM packs ORDER BY kind, n")?;
+    let mut rows = stmt.query([])?;
+    let mut by_kind: std::collections::HashMap<String, Vec<Vec<u8>>> = std::collections::HashMap::new();
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let data: Vec<u8> = row.get(1)?;
+        by_kind.entry(kind).or_default().push(data);
+    }
+    Ok(by_kind)
+}
+
+fn decode_packed_world(
+    meta: WorldMeta,
+    mut packs: std::collections::HashMap<String, Vec<Vec<u8>>>,
+    steps: &[&Upgrade],
+) -> Result<World, DbError> {
+    let mut take = |kind: &str| packs.remove(kind).unwrap_or_default();
+    let nations_raw = take("nations");
+    let regions_raw = take("regions");
+    let cities_raw = take("cities");
+    let associations_raw = take("associations");
+    let competitions_raw = take("competitions");
+    let clubs_raw = take("clubs");
+    let stadiums_raw = take("stadiums");
+    let players_raw = take("players");
+    let staff_raw = take("staff");
+    let owners_raw = take("owners");
+    let referees_raw = take("referees");
+    let agencies_raw = take("agencies");
+    let agents_raw = take("agents");
+    let media_outlets_raw = take("media_outlets");
+    let journalists_raw = take("journalists");
+    let history_raw = take("history");
+
+    let (players_and_staff, rest) = crate::par::join(
+        || -> Result<(Vec<Player>, Vec<Staff>), DbError> {
+            let (players, staff) = crate::par::join(
+                || parse_packs::<Player>(&players_raw, "players", steps),
+                || parse_packs::<Staff>(&staff_raw, "staff", steps),
+            );
+            Ok((players?, staff?))
+        },
+        || -> Result<_, DbError> {
+            let nations = parse_packs::<Nation>(&nations_raw, "nations", steps)?;
+            let regions = parse_packs::<Region>(&regions_raw, "regions", steps)?;
+            let cities = parse_packs::<City>(&cities_raw, "cities", steps)?;
+            let associations = parse_packs::<Association>(&associations_raw, "associations", steps)?;
+            let competitions = parse_packs::<Competition>(&competitions_raw, "competitions", steps)?;
+            let clubs = parse_packs::<Club>(&clubs_raw, "clubs", steps)?;
+            let stadiums = parse_packs::<Stadium>(&stadiums_raw, "stadiums", steps)?;
+            let owners = parse_packs::<Owner>(&owners_raw, "owners", steps)?;
+            let referees = parse_packs::<Referee>(&referees_raw, "referees", steps)?;
+            let agencies = parse_packs::<Agency>(&agencies_raw, "agencies", steps)?;
+            let agents = parse_packs::<Agent>(&agents_raw, "agents", steps)?;
+            let media_outlets = parse_packs::<MediaOutlet>(&media_outlets_raw, "media_outlets", steps)?;
+            let journalists = parse_packs::<Journalist>(&journalists_raw, "journalists", steps)?;
+            let history = parse_packs::<HistoryOwned>(&history_raw, "history", steps)?.pop();
+            Ok((nations, regions, cities, associations, competitions, clubs, stadiums, owners, referees, agencies, agents, media_outlets, journalists, history))
+        },
+    );
+    let (players, staff) = players_and_staff?;
+    let (nations, regions, cities, associations, competitions, clubs, stadiums, owners, referees, agencies, agents, media_outlets, journalists, history) = rest?;
     let mut world = World {
         meta,
         nations,
-        competitions: load_table(&conn, "competitions", &steps)?,
-        clubs: load_table(&conn, "clubs", &steps)?,
-        stadiums: load_table(&conn, "stadiums", &steps)?,
-        players: load_table(&conn, "players", &steps)?,
-        staff: load_table(&conn, "staff", &steps)?,
-        owners: load_table(&conn, "owners", &steps)?,
-        referees: load_table(&conn, "referees", &steps)?,
-        agencies: load_table(&conn, "agencies", &steps)?,
-        agents: load_table(&conn, "agents", &steps)?,
-        media_outlets: load_table(&conn, "media_outlets", &steps)?,
-        journalists: load_table(&conn, "journalists", &steps)?,
+        competitions,
+        clubs,
+        stadiums,
+        players,
+        staff,
+        owners,
+        referees,
+        agencies,
+        agents,
+        media_outlets,
+        journalists,
         regions,
         cities,
         associations,
@@ -479,15 +479,169 @@ pub fn load_world(path: &Path) -> Result<World, DbError> {
         starting_sanctions: Vec::new(),
         youth_competitions: Vec::new(),
     };
-    // History and opening-day sections of a real-data world: one record.
-    if packed {
-        if let Some(h) = load_table::<HistoryOwned>(&conn, "history", &steps)?.pop() {
-            world.set_history(h);
-        }
+    if let Some(h) = history {
+        world.set_history(h);
     }
-    // Saves from before the attribute expansion and the expanded database
-    // get the new values here.
     crate::attrs::fill_world(&mut world);
     crate::database::fill_world(&mut world);
     Ok(world)
+}
+
+fn load_unpacked_world(conn: &Connection, meta: WorldMeta, steps: &[&Upgrade]) -> Result<World, DbError> {
+    let has_table = |name: &str| -> Result<bool, DbError> {
+        Ok(conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", params![name], |r| r.get::<_, i64>(0))? > 0)
+    };
+    // Saves from before the expanded database keep only code and name.
+    let nations = match conn.prepare("SELECT code, name, data FROM nations ORDER BY rowid") {
+        Ok(mut stmt) => {
+            let rows = stmt.query_map([], |r| {
+                let data = match r.get_ref(2)? {
+                    rusqlite::types::ValueRef::Null => None,
+                    v => Some(unpack(v).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?),
+                };
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, data))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (code, name, data) = row?;
+                out.push(match data {
+                    Some(d) => serde_json::from_str(&d)?,
+                    None => Nation { code, name, id: 0, record: Default::default() },
+                });
+            }
+            out
+        }
+        Err(_) => {
+            let mut stmt = conn.prepare("SELECT code, name FROM nations ORDER BY rowid")?;
+            let rows = stmt.query_map([], |r| Ok(Nation { code: r.get(0)?, name: r.get(1)?, id: 0, record: Default::default() }))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        }
+    };
+    let regions = if has_table("regions")? { load_table_unpacked(conn, "regions", steps)? } else { Vec::new() };
+    let cities = if has_table("cities")? { load_table_unpacked(conn, "cities", steps)? } else { Vec::new() };
+    let associations = if has_table("associations")? { load_table_unpacked(conn, "associations", steps)? } else { Vec::new() };
+    let mut world = World {
+        meta,
+        nations,
+        competitions: load_table_unpacked(conn, "competitions", steps)?,
+        clubs: load_table_unpacked(conn, "clubs", steps)?,
+        stadiums: load_table_unpacked(conn, "stadiums", steps)?,
+        players: load_table_unpacked(conn, "players", steps)?,
+        staff: load_table_unpacked(conn, "staff", steps)?,
+        owners: load_table_unpacked(conn, "owners", steps)?,
+        referees: load_table_unpacked(conn, "referees", steps)?,
+        agencies: load_table_unpacked(conn, "agencies", steps)?,
+        agents: load_table_unpacked(conn, "agents", steps)?,
+        media_outlets: load_table_unpacked(conn, "media_outlets", steps)?,
+        journalists: load_table_unpacked(conn, "journalists", steps)?,
+        regions,
+        cities,
+        associations,
+        player_history: Default::default(),
+        staff_history: Default::default(),
+        transfer_history: Vec::new(),
+        competition_history: Default::default(),
+        club_records: Default::default(),
+        past_awards: Vec::new(),
+        future_transfers: Vec::new(),
+        active_clauses: Default::default(),
+        starting_injuries: Vec::new(),
+        starting_bans: Vec::new(),
+        starting_sanctions: Vec::new(),
+        youth_competitions: Vec::new(),
+    };
+    crate::attrs::fill_world(&mut world);
+    crate::database::fill_world(&mut world);
+    Ok(world)
+}
+
+fn read_header(conn: &Connection) -> Result<(Vec<&'static Upgrade>, WorldMeta, bool, bool), DbError> {
+    let mut version_raw: Option<String> = None;
+    let mut world_raw: Option<String> = None;
+    {
+        let mut stmt = conn.prepare("SELECT key, value FROM meta WHERE key IN ('schema_version', 'world')")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            let val: String = row.get(1)?;
+            if key == "schema_version" {
+                version_raw = Some(val);
+            } else if key == "world" {
+                world_raw = Some(val);
+            }
+        }
+    }
+    let version: u32 = version_raw.and_then(|v| v.parse().ok()).ok_or(DbError::MissingMeta)?;
+    let steps = steps_for(version)?;
+    let meta: WorldMeta = parse(&world_raw.ok_or(DbError::MissingMeta)?, "meta", &steps)?;
+    let mut packed = false;
+    let mut has_career = false;
+    {
+        let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('packs', 'career')")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(0)?;
+            if name == "packs" {
+                packed = true;
+            } else if name == "career" {
+                has_career = true;
+            }
+        }
+    }
+    Ok((steps, meta, packed, has_career))
+}
+
+fn read_career_raw(conn: &Connection) -> Result<Option<RawCell>, DbError> {
+    let mut stmt = conn.prepare("SELECT data FROM career WHERE id = 1")?;
+    let mut rows = stmt.query([])?;
+    Ok(match rows.next()? {
+        Some(row) => Some(RawCell::from_value_ref(row.get_ref(0)?)),
+        None => None,
+    })
+}
+
+/// Write a world with a running career. The career is one JSON document.
+/// Writing over a file this session saved before only writes what changed.
+pub fn save_career(path: &Path, world: &World, career: &crate::career::Career) -> Result<(), DbError> {
+    write(path, world, Some(career))
+}
+
+/// Read a save file and its career, if it has one.
+pub fn load_career(path: &Path) -> Result<(World, Option<crate::career::Career>), DbError> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let (steps, meta, packed, has_career) = read_header(&conn)?;
+    let career_raw = if has_career { read_career_raw(&conn)? } else { None };
+    if packed {
+        let packs = read_all_packs(&conn)?;
+        drop(conn);
+        let (world, career) = crate::par::join(
+            || decode_packed_world(meta, packs, &steps),
+            || -> Result<Option<crate::career::Career>, DbError> {
+                match career_raw {
+                    Some(raw) => Ok(Some(parse(&raw.unpack()?, "career", &steps)?)),
+                    None => Ok(None),
+                }
+            },
+        );
+        return Ok((world?, career?));
+    }
+    let world = load_unpacked_world(&conn, meta, &steps)?;
+    drop(conn);
+    let career = match career_raw {
+        Some(raw) => Some(parse(&raw.unpack()?, "career", &steps)?),
+        None => None,
+    };
+    Ok((world, career))
+}
+
+/// Read a whole world back from a save file.
+pub fn load_world(path: &Path) -> Result<World, DbError> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let (steps, meta, packed, _) = read_header(&conn)?;
+    if packed {
+        let packs = read_all_packs(&conn)?;
+        drop(conn);
+        return decode_packed_world(meta, packs, &steps);
+    }
+    load_unpacked_world(&conn, meta, &steps)
 }

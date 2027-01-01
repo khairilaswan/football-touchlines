@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import Modal from "../ui/Modal";
 import { facilitiesApi } from "./api";
-import { SituationButtons } from "./FacilitiesPanel";
+import { SituationButtons } from "./SituationButtons";
 import type { SituationRow } from "./types";
 import "./facilities.css";
 
@@ -9,7 +9,19 @@ import "./facilities.css";
  * Pops up when someone has just reported a problem with the club's
  * facilities (a new situation from today). Each one shows once.
  */
-export default function SituationAlert({ refresh, today, onChange, onOpen }: { refresh: number; today: string; onChange: () => void; onOpen: () => void }) {
+export default function SituationAlert({
+  refresh,
+  today,
+  alertCount,
+  onChange,
+  onOpen,
+}: {
+  refresh: number;
+  today: string;
+  alertCount?: number;
+  onChange: () => void;
+  onOpen: () => void;
+}) {
   const [seen, setSeen] = useState<Set<number>>(() => new Set());
   const [s, setS] = useState<SituationRow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -17,6 +29,7 @@ export default function SituationAlert({ refresh, today, onChange, onOpen }: { r
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (alertCount === 0) return;
     facilitiesApi
       .view()
       .then((v) => {
@@ -30,7 +43,7 @@ export default function SituationAlert({ refresh, today, onChange, onOpen }: { r
       })
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refresh, today]);
+  }, [refresh, today, alertCount]);
 
   if (!s) return null;
   const close = () => setS(null);

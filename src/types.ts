@@ -358,6 +358,25 @@ export interface Loaded {
   career: CareerHeader | null;
 }
 
+export interface PortalBootstrap {
+  inbox_view: import("./inbox/types").InboxView;
+  news_feed: import("./officeTypes").NewsFeed;
+  fixtures: FixtureRow[];
+  table: TableView | null;
+  finances: FinanceView;
+  training: TrainingView;
+  opp_report: OppositionReport | null;
+}
+
+export interface CareerBootstrap {
+  header: CareerHeader;
+  agenda: import("./agenda/types").AgendaView | null;
+  phone_badge: import("./phone/types").PhoneBadge;
+  own_player_ids: Id[];
+  talks: TalkSummary[];
+  portal: PortalBootstrap | null;
+}
+
 export interface TableRowView {
   position: number;
   club_id: Id;

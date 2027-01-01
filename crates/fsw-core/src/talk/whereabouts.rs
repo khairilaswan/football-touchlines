@@ -98,12 +98,8 @@ fn planned_hourly_session(
     dp.hourly.get(idx).copied()
 }
 
-/// Returns the end minute of the active squad pitch/field training block covering `minute`
-/// (allowing a 15-minute pre-session arrival window), or `None` on rest days, matchdays,
-/// closed indoor meetings, or outside active squad training hours.
-pub fn active_training_window(world: &World, career: &Career, d: Date, minute: u16) -> Option<u16> {
-    let dp = crate::career::training::day_plan(world, career, d);
-    if is_squad_rest_day(&dp) || dp.match_today.is_some() {
+fn active_training_window_from_plan(dp: &crate::career::training::DayPlan, minute: u16) -> Option<u16> {
+    if is_squad_rest_day(dp) || dp.match_today.is_some() {
         return None;
     }
     let mut blocks: Vec<(u16, u16)> = Vec::new();
@@ -123,6 +119,14 @@ pub fn active_training_window(world: &World, career: &Career, d: Date, minute: u
         .into_iter()
         .find(|&(start, end)| minute >= start.saturating_sub(15) && minute < end)
         .map(|(_, end)| end)
+}
+
+/// Returns the end minute of the active squad pitch/field training block covering `minute`
+/// (allowing a 15-minute pre-session arrival window), or `None` on rest days, matchdays,
+/// closed indoor meetings, or outside active squad training hours.
+pub fn active_training_window(world: &World, career: &Career, d: Date, minute: u16) -> Option<u16> {
+    let dp = crate::career::training::day_plan(world, career, d);
+    active_training_window_from_plan(&dp, minute)
 }
 
 /// True when an evening activity puts the person out in town.
@@ -226,10 +230,111 @@ pub fn relevant_agents(world: &World, career: &Career) -> Vec<Id> {
     ids
 }
 
+/// Precomputed per-day/per-club lookup context so bulk whereabouts queries
+/// (`agenda::everyone_at_cached`, `agenda::view_inner`, `phone::view`) avoid repeated
+/// O(world) scans for `day_plan`, `club_press_pack`, `relevant_agents`,
+/// `world.players`, and `world.staff`.
+pub(crate) struct WhereaboutsCache<'a> {
+    minute: u16,
+    day_plan: crate::career::training::DayPlan,
+    u21_day_plan: Option<crate::career::training::DayPlan>,
+    pub(crate) press_pack: Vec<Id>,
+    pub(crate) relevant_agents: Vec<Id>,
+    pub(crate) club_players: Vec<&'a crate::model::Player>,
+    pub(crate) club_staff_list: Vec<&'a crate::model::Staff>,
+    pub(crate) club_board_list: Vec<&'a crate::model::Staff>,
+    club_staff_by_id: std::collections::HashMap<Id, &'a crate::model::Staff>,
+    pub(crate) club_board_ids: std::collections::HashSet<Id>,
+    pub(crate) club_agent_ids: std::collections::HashSet<Id>,
+    match_day: bool,
+    pre_match_day: bool,
+    day_after_match: bool,
+    boardroom_open: Option<String>,
+    press_room_open: Option<String>,
+    active_training_window: Option<u16>,
+}
+
+impl<'a> WhereaboutsCache<'a> {
+    pub(crate) fn new(world: &'a World, career: &Career, minute: u16) -> Self {
+        let club = career.club_id;
+        let d = career.date;
+        let day_index = crate::career::training::DayPlanIndex::new(career);
+        let day_plan = crate::career::training::day_plan_indexed(world, career, d, &day_index);
+        let u21_day_plan = career
+            .extra
+            .develop
+            .u21_training
+            .is_some()
+            .then(|| crate::career::training::team_day_plan(world, career, SquadRole::Reserve, d));
+        let press_pack = club_press_pack(world, career);
+
+        let club_players: Vec<&'a crate::model::Player> = world.squad(club).collect();
+        let mut relevant_agents_list: Vec<Id> = Vec::new();
+        let mut club_agent_ids: std::collections::HashSet<Id> = std::collections::HashSet::new();
+        for p in &club_players {
+            if let Some(a) = p.agent_id {
+                if club_agent_ids.insert(a) {
+                    relevant_agents_list.push(a);
+                }
+            }
+        }
+        for &pid in &career.market.shortlist {
+            if let Some(a) = world.player(pid).and_then(|p| p.agent_id) {
+                if !relevant_agents_list.contains(&a) {
+                    relevant_agents_list.push(a);
+                }
+            }
+        }
+
+        let mut club_staff_list: Vec<&'a crate::model::Staff> = Vec::new();
+        let mut club_board_list: Vec<&'a crate::model::Staff> = Vec::new();
+        let mut club_staff_by_id: std::collections::HashMap<Id, &'a crate::model::Staff> = std::collections::HashMap::new();
+        let mut club_board_ids: std::collections::HashSet<Id> = std::collections::HashSet::new();
+        for s in &world.staff {
+            if s.club_id == Some(club) {
+                club_staff_by_id.insert(s.id, s);
+                if s.role.is_board() {
+                    club_board_ids.insert(s.id);
+                    club_board_list.push(s);
+                } else {
+                    club_staff_list.push(s);
+                }
+            }
+        }
+
+        let match_day_flag = day_index.has_match_on(d);
+        let pre_match_day_flag = day_index.has_match_on(d.add_days(1));
+        let day_after_match_flag = day_after_match(career, d);
+        let boardroom = boardroom_open(career, d, minute);
+        let press_room = press_room_open(world, career, d, minute);
+        let active_window = active_training_window_from_plan(&day_plan, minute);
+
+        Self {
+            minute,
+            day_plan,
+            u21_day_plan,
+            press_pack,
+            relevant_agents: relevant_agents_list,
+            club_players,
+            club_staff_list,
+            club_board_list,
+            club_staff_by_id,
+            club_board_ids,
+            club_agent_ids,
+            match_day: match_day_flag,
+            pre_match_day: pre_match_day_flag,
+            day_after_match: day_after_match_flag,
+            boardroom_open: boardroom,
+            press_room_open: press_room,
+            active_training_window: active_window,
+        }
+    }
+}
+
 /// Where `who` is at `minute` today. None means the usual rules apply (the
 /// agenda decides: match days, people from other clubs, external visitors).
 pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Option<Whereabouts> {
-    whereabouts_on(world, career, who, minute, None)
+    whereabouts_inner(world, career, who, minute, None, None)
 }
 
 /// As [`whereabouts`]. Who asks about the whole squad gives today's `plan`, which takes long to work out.
@@ -239,6 +344,28 @@ pub(crate) fn whereabouts_on(
     who: Who,
     minute: u16,
     plan: Option<&crate::career::training::DayPlan>,
+) -> Option<Whereabouts> {
+    whereabouts_inner(world, career, who, minute, plan, None)
+}
+
+/// Cached variant of [`whereabouts`] for bulk callers (`agenda`, `phone`) that query many people at once.
+pub(crate) fn whereabouts_cached(
+    world: &World,
+    career: &Career,
+    who: Who,
+    minute: u16,
+    cache: &WhereaboutsCache<'_>,
+) -> Option<Whereabouts> {
+    whereabouts_inner(world, career, who, minute, Some(&cache.day_plan), Some(cache))
+}
+
+fn whereabouts_inner(
+    world: &World,
+    career: &Career,
+    who: Who,
+    minute: u16,
+    plan: Option<&crate::career::training::DayPlan>,
+    cache: Option<&WhereaboutsCache<'_>>,
 ) -> Option<Whereabouts> {
     let d = career.date;
     if !career.seat.at_club() {
@@ -250,25 +377,41 @@ pub(crate) fn whereabouts_on(
         }
     }
     let club = career.club_id;
+    let is_match_day = cache.map_or_else(|| match_day(career, d), |c| c.match_day);
+    let get_boardroom_open = || -> Option<String> {
+        match cache {
+            Some(c) if c.minute == minute => c.boardroom_open.clone(),
+            _ => boardroom_open(career, d, minute),
+        }
+    };
+    let get_press_room_open = || -> Option<String> {
+        match cache {
+            Some(c) if c.minute == minute => c.press_room_open.clone(),
+            _ => press_room_open(world, career, d, minute),
+        }
+    };
     // On match days, players & first-team staff are handled by the matchday agenda,
     // while boardroom/press room/town still follow matchday hospitality & press rules.
-    if match_day(career, d) {
+    if is_match_day {
         return match who {
             Who::Owner(id) => {
                 let c = world.club(club)?;
                 if c.owner_id != id || career.seat.owner {
                     return None;
                 }
-                if let Some(reason) = boardroom_open(career, d, minute) {
+                if let Some(reason) = get_boardroom_open() {
                     w(Some(Place::Boardroom), &reason, None)
                 } else {
                     w(None, "Travelling for the match", None)
                 }
             }
             Who::Staff(id) => {
-                let s = world.staff.iter().find(|s| s.id == id && s.club_id == Some(club))?;
+                let s = match cache {
+                    Some(c) => c.club_staff_by_id.get(&id).copied(),
+                    None => world.staff_member(id).filter(|s| s.club_id == Some(club)),
+                }?;
                 if s.role.is_board() {
-                    if let Some(reason) = boardroom_open(career, d, minute) {
+                    if let Some(reason) = get_boardroom_open() {
                         return w(Some(Place::Boardroom), &reason, None);
                     }
                     return w(None, "Away from the club", None);
@@ -276,9 +419,16 @@ pub(crate) fn whereabouts_on(
                 None
             }
             Who::Journalist(id) => {
-                let pack = club_press_pack(world, career);
+                let owned_pack;
+                let pack: &[Id] = match cache {
+                    Some(c) => &c.press_pack,
+                    None => {
+                        owned_pack = club_press_pack(world, career);
+                        &owned_pack
+                    }
+                };
                 if pack.contains(&id) {
-                    if let Some(reason) = press_room_open(world, career, d, minute) {
+                    if let Some(reason) = get_press_room_open() {
                         return w(Some(Place::PressRoom), &reason, None);
                     }
                 }
@@ -287,6 +437,9 @@ pub(crate) fn whereabouts_on(
             _ => None,
         };
     }
+
+    let is_pre_match_day = || cache.map_or_else(|| pre_match_day(career, d), |c| c.pre_match_day);
+    let is_day_after_match = || cache.map_or_else(|| day_after_match(career, d), |c| c.day_after_match);
 
     match who {
         Who::Player(id) => {
@@ -311,16 +464,22 @@ pub(crate) fn whereabouts_on(
             // The U21s follow the first team's plan until the manager gives them their own.
             let own_week = p.squad == crate::model::SquadRole::Reserve && career.extra.develop.u21_training.is_some();
             let own;
-            let dp = match plan {
-                Some(plan) => plan,
-                None => {
-                    own = if own_week {
-                        crate::career::training::team_day_plan(world, career, p.squad, d)
-                    } else {
-                        crate::career::training::day_plan(world, career, d)
-                    };
+            let dp = if own_week {
+                if let Some(u21) = cache.and_then(|c| c.u21_day_plan.as_ref()) {
+                    u21
+                } else if let Some(plan) = plan.filter(|_| cache.is_none()) {
+                    plan
+                } else {
+                    own = crate::career::training::team_day_plan(world, career, p.squad, d);
                     &own
                 }
+            } else if let Some(c) = cache {
+                &c.day_plan
+            } else if let Some(plan) = plan {
+                plan
+            } else {
+                own = crate::career::training::day_plan(world, career, d);
+                &own
             };
             let rest_day = is_squad_rest_day(dp);
             let plan = life::plan_for_on(career, who, d);
@@ -341,6 +500,7 @@ pub(crate) fn whereabouts_on(
             if minute < b.morning_start {
                 return w(None, "At home", Some(b.morning_start));
             }
+            let squad_dp = cache.map(|c| &c.day_plan).or_else(|| (!own_week).then_some(dp));
             if rest_day && !injured {
                 if minute < b.afternoon_end {
                     let rest_label = if dp.md_tag.as_deref() == Some("+2MD") {
@@ -350,13 +510,13 @@ pub(crate) fn whereabouts_on(
                     };
                     return w(None, rest_label, Some(b.afternoon_end));
                 }
-                return evening(world, career, who, minute);
+                return evening_with_plan(world, career, who, minute, squad_dp);
             }
             if minute < b.afternoon_end {
                 if injured {
                     return w(Some(Place::TrainingGround), "Treatment with the physio", Some(b.afternoon_end));
                 }
-                if day_after_match(career, d) && !own_week {
+                if is_day_after_match() && !own_week {
                     return if minute < b.morning_end {
                         w(Some(Place::TrainingGround), "Recovery session", Some(b.morning_end))
                     } else if coin(career, who, d, "recovery_town") < 0.25 {
@@ -410,7 +570,7 @@ pub(crate) fn whereabouts_on(
             }
             if !injured
                 && !rest_day
-                && (own_week || !day_after_match(career, d))
+                && (own_week || !is_day_after_match())
                 && (b.extra_start..b.extra_end).contains(&minute)
                 && planned_hourly_session(dp, minute).is_some_and(|s| s.is_active_player())
             {
@@ -419,17 +579,20 @@ pub(crate) fn whereabouts_on(
                     .unwrap_or_else(|| "Extra training session".to_string());
                 return w(Some(Place::TrainingGround), &doing, Some(b.extra_end));
             }
-            evening(world, career, who, minute)
+            evening_with_plan(world, career, who, minute, squad_dp)
         }
         Who::Staff(id) => {
-            let s = world.staff.iter().find(|s| s.id == id && s.club_id == Some(club))?;
+            let s = match cache {
+                Some(c) => c.club_staff_by_id.get(&id).copied(),
+                None => world.staff_member(id).filter(|s| s.club_id == Some(club)),
+            }?;
             let role = s.role;
             let base = role.base();
 
             // Board members: non-execs only come in for board meetings & matchdays;
             // working executives sit in the club office unless a board meeting is on.
             if role.is_board() {
-                if let Some(reason) = boardroom_open(career, d, minute) {
+                if let Some(reason) = get_boardroom_open() {
                     return w(Some(Place::Boardroom), &reason, None);
                 }
                 if matches!(role, StaffRole::ViceChairman | StaffRole::NonExecutiveDirector) {
@@ -473,10 +636,11 @@ pub(crate) fn whereabouts_on(
 
             // Analysts join the training ground on pre-match & day-after-match mornings for video review.
             if base == StaffRole::Analyst {
-                if (pre_match_day(career, d) || day_after_match(career, d)) && (clock::TRAINING_IN()..14 * 60).contains(&minute) {
+                let analyst_tg = is_pre_match_day() || is_day_after_match();
+                if analyst_tg && (clock::TRAINING_IN()..14 * 60).contains(&minute) {
                     return w(Some(Place::TrainingGround), "Video review & match prep", Some(14 * 60));
                 }
-                if weekend(d) && !pre_match_day(career, d) && !day_after_match(career, d) {
+                if weekend(d) && !analyst_tg {
                     return w(None, "Away for the weekend", None);
                 }
                 if minute < clock::OFFICE_IN() {
@@ -488,6 +652,7 @@ pub(crate) fn whereabouts_on(
                 return staff_evening(career, who, Place::Office, minute);
             }
 
+            let owned_dp;
             let (place, label, from, to) = match base {
                 StaffRole::Scout => {
                     if role == StaffRole::Scout && !weekend(d) && coin(career, who, d, "scouting") < SCOUT_AWAY() && minute < clock::EVENING() {
@@ -518,8 +683,17 @@ pub(crate) fn whereabouts_on(
                 }
                 StaffRole::FitnessCoach => {
                     let b = career.training.daily_blocks;
-                    let dp = crate::career::training::day_plan(world, career, d);
-                    let doing = if is_squad_rest_day(&dp) {
+                    let dp = match cache {
+                        Some(c) => &c.day_plan,
+                        None => match plan {
+                            Some(p) => p,
+                            None => {
+                                owned_dp = crate::career::training::day_plan(world, career, d);
+                                &owned_dp
+                            }
+                        },
+                    };
+                    let doing = if is_squad_rest_day(dp) {
                         if matches!(role, StaffRole::SportsScientist | StaffRole::HeadOfSportsScience) {
                             "Reviewing player load & recovery data (rest day)"
                         } else {
@@ -534,17 +708,26 @@ pub(crate) fn whereabouts_on(
                 }
                 StaffRole::Manager | StaffRole::AssistantManager | StaffRole::Coach | StaffRole::GoalkeepingCoach => {
                     let b = career.training.daily_blocks;
-                    let dp = crate::career::training::day_plan(world, career, d);
-                    let doing = if is_squad_rest_day(&dp) {
+                    let dp = match cache {
+                        Some(c) => &c.day_plan,
+                        None => match plan {
+                            Some(p) => p,
+                            None => {
+                                owned_dp = crate::career::training::day_plan(world, career, d);
+                                &owned_dp
+                            }
+                        },
+                    };
+                    let doing = if is_squad_rest_day(dp) {
                         match role {
                             StaffRole::SetPieceCoach => "Studying opponent set pieces (rest day)".to_string(),
                             StaffRole::GoalkeepingCoach => "Reviewing goalkeeper footage (rest day)".to_string(),
                             StaffRole::AssistantManager => "Planning upcoming sessions (rest day)".to_string(),
                             _ => "Reviewing footage & planning sessions (rest day)".to_string(),
                         }
-                    } else if day_after_match(career, d) && minute >= b.morning_end {
+                    } else if is_day_after_match() && minute >= b.morning_end {
                         "Reviewing the match".to_string()
-                    } else if let Some(sess) = planned_hourly_session(&dp, minute) {
+                    } else if let Some(sess) = planned_hourly_session(dp, minute) {
                         match sess {
                             crate::career::training::Session::Rest => "Planning & reviewing notes (rest period)".to_string(),
                             crate::career::training::Session::FreeEasy => "Between sessions (lunch & prep)".to_string(),
@@ -588,13 +771,23 @@ pub(crate) fn whereabouts_on(
             }
             if place == Place::TrainingGround {
                 let b = career.training.daily_blocks;
-                let dp = crate::career::training::day_plan(world, career, d);
-                if !is_squad_rest_day(&dp)
-                    && !day_after_match(career, d)
+                let extra_owned;
+                let dp = match cache {
+                    Some(c) => &c.day_plan,
+                    None => match plan {
+                        Some(p) => p,
+                        None => {
+                            extra_owned = crate::career::training::day_plan(world, career, d);
+                            &extra_owned
+                        }
+                    },
+                };
+                if !is_squad_rest_day(dp)
+                    && !is_day_after_match()
                     && (b.extra_start..b.extra_end).contains(&minute)
-                    && planned_hourly_session(&dp, minute).is_some_and(|s| s.is_active_player())
+                    && planned_hourly_session(dp, minute).is_some_and(|s| s.is_active_player())
                 {
-                    let doing = planned_hourly_session(&dp, minute)
+                    let doing = planned_hourly_session(dp, minute)
                         .map(|s| format!("Running extra {} session", s.name().to_lowercase()))
                         .unwrap_or_else(|| "Running extra training session".to_string());
                     return w(Some(Place::TrainingGround), &doing, Some(b.extra_end));
@@ -607,10 +800,10 @@ pub(crate) fn whereabouts_on(
             if c.owner_id != id || career.seat.owner {
                 return None;
             }
-            if let Some(reason) = boardroom_open(career, d, minute) {
+            if let Some(reason) = get_boardroom_open() {
                 return w(Some(Place::Boardroom), &reason, None);
             }
-            let owner = world.owners.iter().find(|o| o.id == id);
+            let owner = world.owner(id);
             let involvement = owner.map(|o| o.involvement).unwrap_or(50);
             let interference = owner.map(|o| o.interference).unwrap_or(40);
             if !weekend(d) && (clock::OFFICE_IN()..clock::OFFICE_OUT()).contains(&minute) {
@@ -625,7 +818,12 @@ pub(crate) fn whereabouts_on(
                     // Option A: Owner only visits the training ground to watch training when an active
                     // squad training session is genuinely scheduled at this time (never on rest days).
                     if interference >= 65 && coin(career, who, d, "owner_tg") < 0.40 {
-                        if let Some(session_end) = active_training_window(world, career, d, minute) {
+                        let window = match cache {
+                            Some(c) if c.minute == minute => c.active_training_window,
+                            Some(c) => active_training_window_from_plan(&c.day_plan, minute),
+                            None => active_training_window(world, career, d, minute),
+                        };
+                        if let Some(session_end) = window {
                             return w(Some(Place::TrainingGround), "Watching training closely", Some(session_end));
                         }
                     }
@@ -639,16 +837,23 @@ pub(crate) fn whereabouts_on(
             w(None, "Away from the club", None)
         }
         Who::Journalist(id) => {
-            let pack = club_press_pack(world, career);
+            let owned_pack;
+            let pack: &[Id] = match cache {
+                Some(c) => &c.press_pack,
+                None => {
+                    owned_pack = club_press_pack(world, career);
+                    &owned_pack
+                }
+            };
             if pack.contains(&id) {
-                if let Some(reason) = press_room_open(world, career, d, minute) {
+                if let Some(reason) = get_press_room_open() {
                     return w(Some(Place::PressRoom), &reason, None);
                 }
             }
             let is_beat = pack.first() == Some(&id);
-            let persistence = world.journalists.iter().find(|j| j.id == id).map(|j| f64::from(j.persistence) / 100.0).unwrap_or(0.5);
+            let persistence = world.journalist(id).map(|j| f64::from(j.persistence) / 100.0).unwrap_or(0.5);
             if is_beat {
-                if pre_match_day(career, d) && (9 * 60 + 30..12 * 60).contains(&minute) {
+                if is_pre_match_day() && (9 * 60 + 30..12 * 60).contains(&minute) {
                     return w(Some(Place::TrainingGround), "Waiting by the training ground gates", Some(12 * 60));
                 }
                 if !weekend(d) && (10 * 60..13 * 60).contains(&minute) && coin(career, who, d, "beat_office") < 0.22 + persistence * 0.15 {
@@ -668,7 +873,14 @@ pub(crate) fn whereabouts_on(
         }
         Who::Agent(id) => {
             // One of them is in town on about one day in three, however many there are.
-            let agents = relevant_agents(world, career);
+            let owned_agents;
+            let agents: &[Id] = match cache {
+                Some(c) => &c.relevant_agents,
+                None => {
+                    owned_agents = relevant_agents(world, career);
+                    &owned_agents
+                }
+            };
             if agents.contains(&id) && (12 * 60..20 * 60).contains(&minute) && coin(career, who, d, "agent_town") < (0.35 / agents.len() as f64).min(0.18) {
                 return w(Some(Place::Town), "At a café in town", Some(20 * 60));
             }
@@ -766,13 +978,26 @@ fn player_plan_whereabouts(
 }
 
 /// A player's evening, from his plan for tonight (respecting 1h/2h/3h timing and travel buffers).
-fn evening(world: &World, career: &Career, who: Who, minute: u16) -> Option<Whereabouts> {
+fn evening_with_plan(
+    world: &World,
+    career: &Career,
+    who: Who,
+    minute: u16,
+    plan_hint: Option<&crate::career::training::DayPlan>,
+) -> Option<Whereabouts> {
     if let Some(plan) = life::plan_for(career, who) {
         if plan.clash_status == life::ClashStatus::Cancelled {
             return w(None, "Resting at home", None);
         }
-        let dp = crate::career::training::day_plan(world, career, career.date);
-        let prev_end = if is_squad_rest_day(&dp) || dp.match_today.is_some() {
+        let owned;
+        let dp = match plan_hint {
+            Some(p) => p,
+            None => {
+                owned = crate::career::training::day_plan(world, career, career.date);
+                &owned
+            }
+        };
+        let prev_end = if is_squad_rest_day(dp) || dp.match_today.is_some() {
             None
         } else {
             crate::career::training::HOUR_STARTS
@@ -813,23 +1038,23 @@ pub fn here(world: &World, career: &Career, who: Who, at: Place, minute: u16) ->
 
 /// Everyone at the career's club and where they are now, for the page.
 pub fn everyone(world: &World, career: &Career, minute: u16) -> Vec<(Who, Whereabouts)> {
-    let club = career.club_id;
+    let cache = WhereaboutsCache::new(world, career, minute);
     let mut out = Vec::new();
     let mut add = |who: Who| {
-        if let Some(x) = whereabouts(world, career, who, minute) {
+        if let Some(x) = whereabouts_cached(world, career, who, minute, &cache) {
             out.push((who, x));
         }
     };
-    for s in world.club_staff(club) {
+    for s in &cache.club_staff_list {
         if career.seat.manager && s.role == StaffRole::Manager {
             continue;
         }
         add(Who::Staff(s.id));
     }
-    for s in world.club_board(club) {
+    for s in &cache.club_board_list {
         add(Who::Staff(s.id));
     }
-    for p in world.squad(club).filter(|p| p.squad == SquadRole::Senior) {
+    for p in cache.club_players.iter().filter(|p| p.squad == SquadRole::Senior) {
         add(Who::Player(p.id));
     }
     out
@@ -1495,6 +1720,37 @@ mod tests {
             av.not_here.iter().any(|r| r.who == Who::Player(away_intl_id) && r.doing.contains("England")),
             "player on international duty should appear in not_here"
         );
+    }
+
+    #[test]
+    fn whereabouts_cache_matches_uncached_across_club_and_times() {
+        let pack = Pack::england();
+        let mut w = generate(&pack, 101);
+        let cid = w.clubs[0].id;
+        let c = career::new_career(&mut w, cid, Seat::club(false, true)).unwrap();
+
+        let mut people: Vec<Who> = Vec::new();
+        if let Some(club) = w.club(cid) {
+            people.push(Who::Owner(club.owner_id));
+        }
+        people.extend(w.squad(cid).map(|p| Who::Player(p.id)));
+        people.extend(w.club_staff(cid).map(|s| Who::Staff(s.id)));
+        people.extend(w.club_board(cid).map(|s| Who::Staff(s.id)));
+        people.extend(club_press_pack(&w, &c).into_iter().map(Who::Journalist));
+        people.extend(relevant_agents(&w, &c).into_iter().map(Who::Agent));
+
+        for minute in [8 * 60, 10 * 60 + 30, 14 * 60, 19 * 60] {
+            let cache = WhereaboutsCache::new(&w, &c, minute);
+            for &who in &people {
+                let uncached = whereabouts(&w, &c, who, minute);
+                let cached = whereabouts_cached(&w, &c, who, minute, &cache);
+                assert_eq!(
+                    uncached.as_ref().map(|x| (x.at, &x.doing, x.until)),
+                    cached.as_ref().map(|x| (x.at, &x.doing, x.until)),
+                    "mismatch for {who:?} at minute {minute}"
+                );
+            }
+        }
     }
 }
 

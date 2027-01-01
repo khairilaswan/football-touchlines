@@ -83,11 +83,6 @@ fn home_code(world: &World) -> String {
     world.nations.iter().find(|n| n.name == world.meta.country).map(|n| n.code.clone()).unwrap_or_default()
 }
 
-fn club_nation(world: &World, club: Option<Id>, home: &str) -> Option<String> {
-    let c = world.club(club?)?;
-    Some(if c.nation.is_empty() { home.to_string() } else { c.nation.clone() })
-}
-
 fn languages(rng: &mut Rng, nationality: &str, works_in: Option<&str>, years_abroad: f64) -> Vec<Language> {
     let mut out = vec![Language { name: native_language(nationality).to_string(), level: 100 }];
     if let Some(w) = works_in {
@@ -544,55 +539,194 @@ fn fill_referee(rf: &mut Referee, rng: &mut Rng, age: u32) {
     fill_personality(&mut rf.personality, rng, &[("temperament", 8.0), ("pressure", top * 3.0), ("sportsmanship", 10.0)]);
 }
 
+fn player_attrs_complete(p: &Player) -> bool {
+    let a = &p.attributes;
+    let h = &p.hidden;
+    p.left_foot != 0
+        && p.right_foot != 0
+        && !p.languages.is_empty()
+        && ((p.position == Position::GK && p.other_positions.is_empty()) || !p.familiarity.is_empty())
+        && a.technique != 0
+        && a.free_kick_taking != 0
+        && a.penalty_taking != 0
+        && a.long_throws != 0
+        && a.anticipation != 0
+        && a.determination != 0
+        && a.flair != 0
+        && a.natural_fitness != 0
+        && a.command_of_area != 0
+        && a.communication != 0
+        && a.eccentricity != 0
+        && a.rushing_out != 0
+        && a.tendency_to_punch != 0
+        && a.throwing != 0
+        && h.important_matches != 0
+        && h.dirtiness != 0
+        && h.versatility != 0
+        && h.personality.is_complete()
+}
+
+fn positions_synced(p: &Player) -> bool {
+    let acc = ACCOMPLISHED();
+    !p.familiarity.contains_key(&p.position)
+        && p.familiarity.iter().filter(|(_, v)| **v >= acc).map(|(&k, _)| k).eq(p.other_positions.iter().copied())
+}
+
+fn staff_attrs_complete(s: &Staff) -> bool {
+    let a = &s.attributes;
+    s.profile.filled
+        && a.adaptability == 0
+        && a.attacking != 0
+        && a.defending != 0
+        && a.possession != 0
+        && a.technical != 0
+        && a.set_pieces != 0
+        && a.gk_distribution != 0
+        && a.gk_handling != 0
+        && a.gk_shot_stopping != 0
+        && a.determination != 0
+        && a.authority != 0
+        && a.judging_staff != 0
+        && a.negotiating != 0
+        && a.analysing_data != 0
+        && a.judging_player_data != 0
+        && a.judging_team_data != 0
+        && a.presenting_data != 0
+        && a.sports_science != 0
+        && s.personality.is_complete()
+}
+
+fn owner_attrs_complete(o: &Owner) -> bool {
+    o.business_acumen != 0
+        && o.willingness_to_invest != 0
+        && o.interference != 0
+        && o.risk_tolerance != 0
+        && o.financial_prudence != 0
+        && o.decision_making != 0
+        && o.trust_in_management != 0
+        && o.long_term_vision != 0
+        && o.fan_relations != 0
+        && o.negotiating != 0
+        && o.reputation != 0
+        && o.personality.is_complete()
+}
+
+fn agent_attrs_complete(a: &Agent) -> bool {
+    a.influence != 0
+        && a.reputation != 0
+        && a.discretion != 0
+        && a.manipulativeness != 0
+        && a.conflict_tolerance != 0
+        && a.client_management != 0
+        && a.market_knowledge != 0
+        && a.personality.is_complete()
+}
+
+fn journalist_attrs_complete(j: &Journalist) -> bool {
+    j.bias != 0
+        && j.persistence != 0
+        && j.investigation != 0
+        && j.sensationalism != 0
+        && j.discretion != 0
+        && j.influence != 0
+        && j.trustworthiness != 0
+        && j.relationships != 0
+        && j.personality.is_complete()
+}
+
+fn referee_attrs_complete(rf: &Referee) -> bool {
+    rf.decision_making != 0
+        && rf.positioning != 0
+        && rf.fitness != 0
+        && rf.communication != 0
+        && rf.authority != 0
+        && rf.concentration != 0
+        && rf.var != 0
+        && rf.big_match != 0
+        && rf.neutrality != 0
+        && rf.personality.is_complete()
+}
+
 /// Fills every new attribute that is still empty. Cheap enough to run on
-/// every load; records that are already complete only cost a few draws.
+/// every load; records that are already complete skip RNG draws altogether.
 pub fn fill_world(world: &mut World) {
     let seed = world.meta.seed;
     let today = world.today();
     let home = home_code(world);
     let stream = |kind: &str, id: Id| Rng::new(seed).fork(&format!("attrs-{kind}-{id}"));
 
-    let club_info: BTreeMap<Id, (u8, String, String)> =
-        world.clubs.iter().map(|c| (c.id, (c.tier, if c.nation.is_empty() { home.clone() } else { c.nation.clone() }, c.region.clone()))).collect();
-    let mut players = std::mem::take(&mut world.players);
-    for p in players.iter_mut() {
-        let mut rng = stream("player", p.id);
-        let info = p.club_id.and_then(|c| club_info.get(&c));
-        let age = p.person.birth_date.age_on(today);
-        fill_player(p, &mut rng, info.map(|i| i.0), info.map(|i| i.1.as_str()), age);
-        sync_positions(p);
-    }
-    world.players = players;
+    let need_players = world.players.iter().any(|p| !player_attrs_complete(p) || !positions_synced(p));
+    let need_staff = world.staff.iter().any(|s| !staff_attrs_complete(s));
 
-    let mut staff = std::mem::take(&mut world.staff);
-    for s in staff.iter_mut() {
-        let mut rng = stream("staff", s.id);
-        let nation = club_nation(world, s.club_id, &home);
-        let region = s.club_id.and_then(|c| club_info.get(&c)).map(|i| i.2.clone());
-        let age = s.person.birth_date.age_on(today);
-        fill_staff(s, &mut rng, nation.as_deref(), region.as_deref(), &home, age);
-    }
-    world.staff = staff;
+    if need_players || need_staff {
+        let club_info: BTreeMap<Id, (u8, String, String)> =
+            world.clubs.iter().map(|c| (c.id, (c.tier, if c.nation.is_empty() { home.clone() } else { c.nation.clone() }, c.region.clone()))).collect();
 
-    let owner_tier: BTreeMap<Id, u8> = world.clubs.iter().map(|c| (c.owner_id, c.tier)).collect();
-    for o in world.owners.iter_mut() {
-        let mut rng = stream("owner", o.id);
-        fill_owner(o, &mut rng, owner_tier.get(&o.id).copied());
+        if need_players {
+            let mut players = std::mem::take(&mut world.players);
+            crate::par::each_mut(&mut players, 256, |p| {
+                if !player_attrs_complete(p) {
+                    let mut rng = Rng::new(seed).fork(&format!("attrs-player-{}", p.id));
+                    let info = p.club_id.and_then(|c| club_info.get(&c));
+                    let age = p.person.birth_date.age_on(today);
+                    fill_player(p, &mut rng, info.map(|i| i.0), info.map(|i| i.1.as_str()), age);
+                }
+                if !positions_synced(p) {
+                    sync_positions(p);
+                }
+            });
+            world.players = players;
+        }
+
+        if need_staff {
+            let mut staff = std::mem::take(&mut world.staff);
+            crate::par::each_mut(&mut staff, 256, |s| {
+                if !staff_attrs_complete(s) {
+                    let mut rng = Rng::new(seed).fork(&format!("attrs-staff-{}", s.id));
+                    let info = s.club_id.and_then(|c| club_info.get(&c));
+                    let nation = info.map(|i| i.1.as_str());
+                    let region = info.map(|i| i.2.as_str());
+                    let age = s.person.birth_date.age_on(today);
+                    fill_staff(s, &mut rng, nation, region, &home, age);
+                }
+            });
+            world.staff = staff;
+        }
     }
-    let agency_rep: BTreeMap<Id, u8> = world.agencies.iter().map(|a| (a.id, a.reputation)).collect();
-    for a in world.agents.iter_mut() {
-        let mut rng = stream("agent", a.id);
-        fill_agent(a, &mut rng, agency_rep.get(&a.agency_id).copied().unwrap_or(50));
+
+    if world.owners.iter().any(|o| !owner_attrs_complete(o)) {
+        let owner_tier: BTreeMap<Id, u8> = world.clubs.iter().map(|c| (c.owner_id, c.tier)).collect();
+        for o in world.owners.iter_mut() {
+            if !owner_attrs_complete(o) {
+                let mut rng = stream("owner", o.id);
+                fill_owner(o, &mut rng, owner_tier.get(&o.id).copied());
+            }
+        }
     }
-    let outlets = world.media_outlets.clone();
-    for j in world.journalists.iter_mut() {
-        let mut rng = stream("journalist", j.id);
-        fill_journalist(j, &mut rng, outlets.iter().find(|o| o.id == j.outlet_id));
+    if world.agents.iter().any(|a| !agent_attrs_complete(a)) {
+        let agency_rep: BTreeMap<Id, u8> = world.agencies.iter().map(|a| (a.id, a.reputation)).collect();
+        for a in world.agents.iter_mut() {
+            if !agent_attrs_complete(a) {
+                let mut rng = stream("agent", a.id);
+                fill_agent(a, &mut rng, agency_rep.get(&a.agency_id).copied().unwrap_or(50));
+            }
+        }
+    }
+    if world.journalists.iter().any(|j| !journalist_attrs_complete(j)) {
+        let outlets: BTreeMap<Id, MediaOutlet> = world.media_outlets.iter().map(|o| (o.id, o.clone())).collect();
+        for j in world.journalists.iter_mut() {
+            if !journalist_attrs_complete(j) {
+                let mut rng = stream("journalist", j.id);
+                fill_journalist(j, &mut rng, outlets.get(&j.outlet_id));
+            }
+        }
     }
     for rf in world.referees.iter_mut() {
-        let mut rng = stream("referee", rf.id);
-        let age = rf.person.birth_date.age_on(today);
-        fill_referee(rf, &mut rng, age);
+        if !referee_attrs_complete(rf) {
+            let mut rng = stream("referee", rf.id);
+            let age = rf.person.birth_date.age_on(today);
+            fill_referee(rf, &mut rng, age);
+        }
     }
 }
 
@@ -775,7 +909,7 @@ pub fn sheet(world: &World, who: crate::talk::Who) -> Vec<SheetGroup> {
     use crate::talk::Who;
     match who {
         Who::Staff(id) => {
-            let Some(s) = world.staff.iter().find(|s| s.id == id) else { return Vec::new() };
+            let Some(s) = world.staff_member(id) else { return Vec::new() };
             let a = &s.attributes;
             let pr = &s.profile;
             let nation = |code: &str| world.nations.iter().find(|n| n.code == code).map(|n| n.name.clone()).unwrap_or_else(|| code.to_string());
@@ -883,7 +1017,7 @@ pub fn sheet(world: &World, who: crate::talk::Who) -> Vec<SheetGroup> {
             ]
         }
         Who::Agent(id) => {
-            let Some(a) = world.agents.iter().find(|a| a.id == id) else { return Vec::new() };
+            let Some(a) = world.agent(id) else { return Vec::new() };
             let p = &a.personality;
             vec![
                 group(
@@ -908,7 +1042,7 @@ pub fn sheet(world: &World, who: crate::talk::Who) -> Vec<SheetGroup> {
             ]
         }
         Who::Journalist(id) => {
-            let Some(j) = world.journalists.iter().find(|j| j.id == id) else { return Vec::new() };
+            let Some(j) = world.journalist(id) else { return Vec::new() };
             vec![
                 group(
                     "Journalist",
@@ -932,7 +1066,7 @@ pub fn sheet(world: &World, who: crate::talk::Who) -> Vec<SheetGroup> {
             ]
         }
         Who::Referee(id) => {
-            let Some(r) = world.referees.iter().find(|r| r.id == id) else { return Vec::new() };
+            let Some(r) = world.referee(id) else { return Vec::new() };
             vec![
                 group(
                     "Referee",

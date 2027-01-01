@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useContext } from "react";
-import type { CareerHeader, PlayedMatch, SavedMatchInfo, TalkKind } from "../types";
+import type { CareerHeader, PlayedMatch, PortalBootstrap, SavedMatchInfo, TalkKind } from "../types";
 import type { Tab } from "../screens/career/CareerScreen";
 import type { AnLink } from "../analytics/AnalyticsScreen";
 
@@ -11,6 +11,7 @@ import type { AnLink } from "../analytics/AnalyticsScreen";
 export interface CareerModuleContextValue {
   header: CareerHeader;
   refresh: number;
+  bootstrapPortal?: PortalBootstrap | null;
   busy: boolean;
   busyLabel?: string | null;
   trades: boolean;

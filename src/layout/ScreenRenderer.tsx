@@ -1,42 +1,42 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
-const AcademyPanel = lazy(() => import("../academy/AcademyPanel"));
-const YouthTeamHub = lazy(() => import("../screens/career/YouthTeamHub"));
-import LocationPanel from "../agenda/LocationPanel";
-import SchedulePanel from "../agenda/SchedulePanel";
-import AnalyticsScreen from "../analytics/AnalyticsScreen";
-import BoardPanel from "../board/BoardPanel";
-import CommsPanel from "../comms/CommsPanel";
-import ResponsibilitiesScreen from "../duties/ResponsibilitiesScreen";
-import DynamicsPanel from "../dynamics/DynamicsPanel";
-import FacilitiesPanel from "../facilities/FacilitiesPanel";
-import InfoPanel from "../facilities/InfoPanel";
-import InboxPanel from "../inbox/InboxPanel";
-import PagePanel from "../pages/PagePanel";
-import PdsPanel from "../pds/PdsPanel";
-import MyProfilePanel from "../profile/MyProfilePanel";
-import HolidayPanel from "../profile/HolidayPanel";
-import CalendarPanel from "../screens/career/CalendarPanel";
-import ClubPanel from "../screens/career/ClubPanel";
-import CompaniesPanel from "../screens/career/CompaniesPanel";
-import CupsPanel from "../screens/career/CupsPanel";
-import FixturesPanel from "../screens/career/FixturesPanel";
-import HistoryPanel from "../screens/career/HistoryPanel";
 import HomePanel from "../screens/career/HomePanel";
-import NewsPanel from "../screens/career/NewsPanel";
-import PeoplePanel from "../screens/career/PeoplePanel";
-import RecruitmentPanel from "../screens/career/RecruitmentPanel";
-import RolePanel from "../screens/career/RolePanel";
-import SavedMatchesPanel from "../screens/career/SavedMatchesPanel";
-import SquadPanel from "../screens/career/SquadPanel";
-import TablesPanel from "../screens/career/TablesPanel";
-import TacticsPanel from "../screens/career/TacticsPanel";
-import TrainingPanel from "../screens/career/TrainingPanel";
-import TransfersPanel from "../screens/career/TransfersPanel";
-import StaffPanel from "../staffing/StaffPanel";
 import type { Tab } from "../screens/career/CareerScreen";
 import { useCareerModule } from "./context";
 import { perf } from "../speed/perf";
 
+const AcademyPanel = lazy(() => import("../academy/AcademyPanel"));
+const YouthTeamHub = lazy(() => import("../screens/career/YouthTeamHub"));
+const LocationPanel = lazy(() => import("../agenda/LocationPanel"));
+const SchedulePanel = lazy(() => import("../agenda/SchedulePanel"));
+const AnalyticsScreen = lazy(() => import("../analytics/AnalyticsScreen"));
+const BoardPanel = lazy(() => import("../board/BoardPanel"));
+const CommsPanel = lazy(() => import("../comms/CommsPanel"));
+const ResponsibilitiesScreen = lazy(() => import("../duties/ResponsibilitiesScreen"));
+const DynamicsPanel = lazy(() => import("../dynamics/DynamicsPanel"));
+const FacilitiesPanel = lazy(() => import("../facilities/FacilitiesPanel"));
+const InfoPanel = lazy(() => import("../facilities/InfoPanel"));
+const InboxPanel = lazy(() => import("../inbox/InboxPanel"));
+const PagePanel = lazy(() => import("../pages/PagePanel"));
+const PdsPanel = lazy(() => import("../pds/PdsPanel"));
+const MyProfilePanel = lazy(() => import("../profile/MyProfilePanel"));
+const HolidayPanel = lazy(() => import("../profile/HolidayPanel"));
+const CalendarPanel = lazy(() => import("../screens/career/CalendarPanel"));
+const ClubPanel = lazy(() => import("../screens/career/ClubPanel"));
+const CompaniesPanel = lazy(() => import("../screens/career/CompaniesPanel"));
+const CupsPanel = lazy(() => import("../screens/career/CupsPanel"));
+const FixturesPanel = lazy(() => import("../screens/career/FixturesPanel"));
+const HistoryPanel = lazy(() => import("../screens/career/HistoryPanel"));
+const NewsPanel = lazy(() => import("../screens/career/NewsPanel"));
+const PeoplePanel = lazy(() => import("../screens/career/PeoplePanel"));
+const RecruitmentPanel = lazy(() => import("../screens/career/RecruitmentPanel"));
+const RolePanel = lazy(() => import("../screens/career/RolePanel"));
+const SavedMatchesPanel = lazy(() => import("../screens/career/SavedMatchesPanel"));
+const SquadPanel = lazy(() => import("../screens/career/SquadPanel"));
+const TablesPanel = lazy(() => import("../screens/career/TablesPanel"));
+const TacticsPanel = lazy(() => import("../screens/career/TacticsPanel"));
+const TrainingPanel = lazy(() => import("../screens/career/TrainingPanel"));
+const TransfersPanel = lazy(() => import("../screens/career/TransfersPanel"));
+const StaffPanel = lazy(() => import("../staffing/StaffPanel"));
 const EditorScreen = lazy(() => import("../screens/editor/EditorScreen"));
 const StatFinderScreen = lazy(() => import("../statlab/StatFinderScreen"));
 const DashboardScreen = lazy(() => import("../analytics/DashboardScreen"));
@@ -90,6 +90,7 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
   const {
     header,
     refresh,
+    bootstrapPortal,
     busy,
     trades,
     screens,
@@ -114,7 +115,16 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
 
   return (
     <Suspense fallback={<p className="muted">Loading…</p>}>
-      {screenKey === "home" && <HomePanel header={header} refresh={refresh} onTab={onTab} onChange={onChange} onResume={onResume} />}
+      {screenKey === "home" && (
+        <HomePanel
+          header={header}
+          refresh={refresh}
+          bootstrapPortal={bootstrapPortal}
+          onTab={onTab}
+          onChange={onChange}
+          onResume={onResume}
+        />
+      )}
       {screenKey === "location" && <LocationPanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} onGoToMatch={onContinue} />}
       {screenKey === "team_overview" && <TeamOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
       {screenKey === "academy_overview" && <AcademyOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}

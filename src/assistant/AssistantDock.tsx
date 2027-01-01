@@ -224,12 +224,14 @@ export default function AssistantDock({
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const nextId = useRef(1);
+  const hydratedLogRef = useRef<AssistantLine[] | null>(null);
 
   // Load this save's chat log from the career save file (falls back to save-scoped localStorage only in web preview).
   useEffect(() => {
     let live = true;
     setLoaded(false);
     setLog([]);
+    hydratedLogRef.current = null;
     nextId.current = 1;
     assistantApi
       .log()
@@ -244,6 +246,7 @@ export default function AssistantDock({
           ai_note: l.ai_note ?? undefined,
         }));
         nextId.current = hydrated.length + 1;
+        hydratedLogRef.current = hydrated;
         setLog(hydrated);
         setLoaded(true);
       })
@@ -251,6 +254,7 @@ export default function AssistantDock({
         if (!live) return;
         const fallback = loadLog(storeKey);
         nextId.current = fallback.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+        hydratedLogRef.current = fallback;
         setLog(fallback);
         setLoaded(true);
       });
@@ -264,7 +268,7 @@ export default function AssistantDock({
   }, [open]);
 
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || log === hydratedLogRef.current) return;
     const trimmed = log.slice(-KEEP);
     try {
       localStorage.setItem(storeKey, JSON.stringify(trimmed));
@@ -279,22 +283,32 @@ export default function AssistantDock({
   }, [log.length, open, busy]);
 
   // A short briefing each new day. It replaces yesterday's if nothing was said since.
+  // Only fetch when the dock is open (after first paint) so a collapsed dock never
+  // competes with initial career load or wakes a local LLM in the background.
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !open) return;
     if (log.some((l) => l.briefing && l.date === date)) return;
-    assistantApi
-      .briefing()
-      .then((r) => {
-        setLog((prev) => {
-          if (prev.some((l) => l.briefing && l.date === date)) return prev;
-          const last = prev[prev.length - 1];
-          const base = last?.briefing ? prev.slice(0, -1) : prev;
-          return [...base, { id: nextId.current++, mine: false, text: r.text, date, briefing: true }];
-        });
-      })
-      .catch(() => undefined);
+    let live = true;
+    const timer = window.setTimeout(() => {
+      assistantApi
+        .briefing()
+        .then((r) => {
+          if (!live) return;
+          setLog((prev) => {
+            if (prev.some((l) => l.briefing && l.date === date)) return prev;
+            const last = prev[prev.length - 1];
+            const base = last?.briefing ? prev.slice(0, -1) : prev;
+            return [...base, { id: nextId.current++, mine: false, text: r.text, date, briefing: true }];
+          });
+        })
+        .catch(() => undefined);
+    }, 300);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [date, loaded]);
+  }, [date, loaded, open]);
 
   // Ctrl+J opens the assistant and puts the cursor in it. (Ctrl+K is Go to,
   // which hands anything it cannot find to the assistant: fsw-assistant-ask.)

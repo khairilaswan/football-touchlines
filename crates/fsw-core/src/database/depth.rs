@@ -150,9 +150,11 @@ fn names_by_nation(world: &World) -> HashMap<String, (Vec<String>, Vec<String>)>
 }
 
 pub fn fill(world: &mut World) {
-    let names = names_by_nation(world);
     backfill_eu(world);
     fill_nations(world);
+    let need_names = world.clubs.iter().any(|c| c.record.heritage.local_reputation == 0)
+        || world.nations.iter().any(|n| !world.associations.iter().any(|a| a.nation.as_deref() == Some(n.code.as_str())));
+    let names = if need_names { names_by_nation(world) } else { HashMap::new() };
     fill_associations(world, &names);
     fill_cities(world);
     fill_clubs(world, &names);
@@ -335,6 +337,9 @@ fn fill_associations(world: &mut World, names: &HashMap<String, (Vec<String>, Ve
 // ---------------------------------------------------------------- cities
 
 fn fill_cities(world: &mut World) {
+    if world.cities.iter().all(|c| c.detail.attraction != 0) {
+        return;
+    }
     let seed = world.meta.seed;
     let nation_eco: BTreeMap<String, (u8, Vec<String>)> =
         world.nations.iter().map(|n| (n.code.clone(), (n.record.economy, n.record.languages.clone()))).collect();
@@ -406,250 +411,261 @@ const MOTTOS: &[&str] = &[
 
 fn fill_clubs(world: &mut World, names: &HashMap<String, (Vec<String>, Vec<String>)>) {
     let seed = world.meta.seed;
-    let snapshot: Vec<(Id, String, String, String, u8, Vec<Id>, bool)> = world
-        .clubs
-        .iter()
-        .map(|c| (c.id, c.town.clone(), c.region.clone(), c.nation.clone(), c.tier, c.rival_ids.clone(), world.is_reserve_club(c.id)))
-        .collect();
-    let mut claimed_feeders: std::collections::HashSet<Id> = world
-        .clubs
-        .iter()
-        .flat_map(|c| c.record.heritage.affiliations.iter().filter(|a| a.kind == AffiliationKind::Feeder).map(|a| a.club_id))
-        .collect();
-    let region_of_city: BTreeMap<Id, Option<Id>> = world.cities.iter().map(|c| (c.id, c.region_id)).collect();
-    let owner_kind: BTreeMap<Id, (OwnerKind, Option<String>)> = world.owners.iter().map(|o| (o.id, (o.kind, Some(o.person.full_name())))).collect();
-    let year = world.meta.start_date.year;
-    for i in 0..world.clubs.len() {
-        if world.clubs[i].record.heritage.local_reputation != 0 {
-            continue;
-        }
-        let club = world.clubs[i].clone();
-        let mut rng = Rng::new(seed).fork(&format!("depth-club-{}", club.id));
-        let rep = f64::from(club.reputation);
-        let tier = club.tier;
-        let mut h = ClubHeritage {
-            local_reputation: r(&mut rng, rep + 15.0, 5.0),
-            world_reputation: r(&mut rng, (rep - 30.0) * 1.2, 6.0),
-            continental_reputation: r(&mut rng, (rep - 20.0) * 1.1, 6.0),
-            ..Default::default()
-        };
-        if rng.chance(0.3) {
-            h.motto = Some(rng.pick(MOTTOS).to_string());
-        }
-        h.culture = match tier {
-            1 => "A big club that expects to compete for honours every season.",
-            2 => "An ambitious club with a big-club past and a loyal following.",
-            3 => "A proud community club that has known better days.",
-            4 => "A hard-working club built on its local roots.",
-            _ => "A small club run on goodwill and volunteers.",
-        }
-        .to_string();
-        let pool: &[Philosophy] = match tier {
-            1 => &[Philosophy::Attacking, Philosophy::Possession, Philosophy::BigSpender, Philosophy::Youth, Philosophy::Stability],
-            2 | 3 => &[Philosophy::Youth, Philosophy::BuyToSell, Philosophy::Attacking, Philosophy::Counter, Philosophy::Thrifty, Philosophy::Local],
-            _ => &[Philosophy::Local, Philosophy::Thrifty, Philosophy::Physical, Philosophy::Youth, Philosophy::Counter],
-        };
-        h.philosophies.push(*rng.pick(pool));
-        if rng.chance(0.5) {
-            let second = *rng.pick(pool);
-            if !h.philosophies.contains(&second) {
-                h.philosophies.push(second);
+    if world.clubs.iter().any(|c| c.record.heritage.local_reputation == 0) {
+        let snapshot: Vec<(Id, String, String, String, u8, Vec<Id>, bool)> = world
+            .clubs
+            .iter()
+            .map(|c| (c.id, c.town.clone(), c.region.clone(), c.nation.clone(), c.tier, c.rival_ids.clone(), world.is_reserve_club(c.id)))
+            .collect();
+        let mut claimed_feeders: std::collections::HashSet<Id> = world
+            .clubs
+            .iter()
+            .flat_map(|c| c.record.heritage.affiliations.iter().filter(|a| a.kind == AffiliationKind::Feeder).map(|a| a.club_id))
+            .collect();
+        let region_of_city: BTreeMap<Id, Option<Id>> = world.cities.iter().map(|c| (c.id, c.region_id)).collect();
+        let owner_kind: BTreeMap<Id, (OwnerKind, Option<String>)> = world.owners.iter().map(|o| (o.id, (o.kind, Some(o.person.full_name())))).collect();
+        let year = world.meta.start_date.year;
+        for i in 0..world.clubs.len() {
+            if world.clubs[i].record.heritage.local_reputation != 0 {
+                continue;
             }
-        }
-        h.vision = match tier {
-            1 => "Win the league and become a force in continental football.",
-            2 => "Win promotion and establish the club in the top flight.",
-            3 => "Build a squad and finances fit for the second tier.",
-            4 => "Grow steadily and keep the club on a sound footing.",
-            _ => "Survive, grow the community and aim for league football.",
-        }
-        .to_string();
-        h.board_expectation = Some(match (tier, club.reputation) {
-            (1, r) if r >= 80 => BoardExpectation::Title,
-            (1, r) if r >= 70 => BoardExpectation::Europe,
-            (1, _) => BoardExpectation::Survive,
-            (_, r) if r >= 60 => BoardExpectation::Promotion,
-            (_, r) if r >= 45 => BoardExpectation::TopHalf,
-            _ => BoardExpectation::MidTable,
-        });
-        h.tactical_identity = Some(*rng.pick(TacticalIdentity::ALL));
-        for _ in 0..rng.range_u32(0, 3) {
-            if let Some(n) = borrowed_name(names, &club.nation, &mut rng) {
-                h.legends.push(n);
-            }
-        }
-        for rid in &club.rival_ids {
-            let (same_town, same_region) = snapshot.iter().find(|x| x.0 == *rid).map(|x| (x.1 == club.town, x.2 == club.region)).unwrap_or((false, false));
-            let base = if same_town {
-                90.0
-            } else if same_region {
-                72.0
-            } else {
-                52.0
+            let club = world.clubs[i].clone();
+            let mut rng = Rng::new(seed).fork(&format!("depth-club-{}", club.id));
+            let rep = f64::from(club.reputation);
+            let tier = club.tier;
+            let mut h = ClubHeritage {
+                local_reputation: r(&mut rng, rep + 15.0, 5.0),
+                world_reputation: r(&mut rng, (rep - 30.0) * 1.2, 6.0),
+                continental_reputation: r(&mut rng, (rep - 20.0) * 1.1, 6.0),
+                ..Default::default()
             };
-            h.rivalries.push(Rivalry { club_id: *rid, intensity: r(&mut rng, base, 6.0), derby: same_town.then(|| format!("The {} derby", club.town)) });
-        }
-        h.followers_k = (f64::from(club.fan_base) / 1000.0 * (rep / 40.0).powf(2.0) * rng.uniform(0.6, 1.4)) as u32;
-        h.brand = r(&mut rng, (rep - 25.0) * 1.2, 6.0);
-        if rng.chance(0.15) {
-            let suffix = rng.pick(&["Athletic", "Association", "Rovers", "Wanderers", "Swifts", "Albion"]);
-            let until = (club.founded + rng.range_i64(5, 60) as i32).min(year - 1);
-            h.former_names.push((format!("{} {suffix}", club.town), until));
-        }
-        // A big club takes a smaller club in its region as a feeder.
-        let club_is_reserve = snapshot.get(i).is_some_and(|x| x.6);
-        if tier <= 2 && !club_is_reserve && !club.region.is_empty() && rng.chance(0.25) {
-            let candidates: Vec<Id> = snapshot
-                .iter()
-                .filter(|x| {
-                    x.0 != club.id
-                        && x.3 == club.nation
-                        && x.2 == club.region
-                        && x.4 >= tier + 2
-                        && !x.6
-                        && !claimed_feeders.contains(&x.0)
-                        && !club.rival_ids.contains(&x.0)
-                        && !x.5.contains(&club.id)
-                })
-                .map(|x| x.0)
-                .collect();
-            if !candidates.is_empty() {
-                let f = *rng.pick(&candidates);
-                claimed_feeders.insert(f);
-                h.affiliations.push(Affiliation {
-                    club_id: f,
-                    kind: AffiliationKind::Feeder,
-                    since: Some(year - rng.range_i64(1, 10) as i32),
-                    terms: "Loans and first option on young players".into(),
-                });
+            if rng.chance(0.3) {
+                h.motto = Some(rng.pick(MOTTOS).to_string());
             }
+            h.culture = match tier {
+                1 => "A big club that expects to compete for honours every season.",
+                2 => "An ambitious club with a big-club past and a loyal following.",
+                3 => "A proud community club that has known better days.",
+                4 => "A hard-working club built on its local roots.",
+                _ => "A small club run on goodwill and volunteers.",
+            }
+            .to_string();
+            let pool: &[Philosophy] = match tier {
+                1 => &[Philosophy::Attacking, Philosophy::Possession, Philosophy::BigSpender, Philosophy::Youth, Philosophy::Stability],
+                2 | 3 => &[Philosophy::Youth, Philosophy::BuyToSell, Philosophy::Attacking, Philosophy::Counter, Philosophy::Thrifty, Philosophy::Local],
+                _ => &[Philosophy::Local, Philosophy::Thrifty, Philosophy::Physical, Philosophy::Youth, Philosophy::Counter],
+            };
+            h.philosophies.push(*rng.pick(pool));
+            if rng.chance(0.5) {
+                let second = *rng.pick(pool);
+                if !h.philosophies.contains(&second) {
+                    h.philosophies.push(second);
+                }
+            }
+            h.vision = match tier {
+                1 => "Win the league and become a force in continental football.",
+                2 => "Win promotion and establish the club in the top flight.",
+                3 => "Build a squad and finances fit for the second tier.",
+                4 => "Grow steadily and keep the club on a sound footing.",
+                _ => "Survive, grow the community and aim for league football.",
+            }
+            .to_string();
+            h.board_expectation = Some(match (tier, club.reputation) {
+                (1, r) if r >= 80 => BoardExpectation::Title,
+                (1, r) if r >= 70 => BoardExpectation::Europe,
+                (1, _) => BoardExpectation::Survive,
+                (_, r) if r >= 60 => BoardExpectation::Promotion,
+                (_, r) if r >= 45 => BoardExpectation::TopHalf,
+                _ => BoardExpectation::MidTable,
+            });
+            h.tactical_identity = Some(*rng.pick(TacticalIdentity::ALL));
+            for _ in 0..rng.range_u32(0, 3) {
+                if let Some(n) = borrowed_name(names, &club.nation, &mut rng) {
+                    h.legends.push(n);
+                }
+            }
+            for rid in &club.rival_ids {
+                let (same_town, same_region) = snapshot.iter().find(|x| x.0 == *rid).map(|x| (x.1 == club.town, x.2 == club.region)).unwrap_or((false, false));
+                let base = if same_town {
+                    90.0
+                } else if same_region {
+                    72.0
+                } else {
+                    52.0
+                };
+                h.rivalries.push(Rivalry { club_id: *rid, intensity: r(&mut rng, base, 6.0), derby: same_town.then(|| format!("The {} derby", club.town)) });
+            }
+            h.followers_k = (f64::from(club.fan_base) / 1000.0 * (rep / 40.0).powf(2.0) * rng.uniform(0.6, 1.4)) as u32;
+            h.brand = r(&mut rng, (rep - 25.0) * 1.2, 6.0);
+            if rng.chance(0.15) {
+                let suffix = rng.pick(&["Athletic", "Association", "Rovers", "Wanderers", "Swifts", "Albion"]);
+                let until = (club.founded + rng.range_i64(5, 60) as i32).min(year - 1);
+                h.former_names.push((format!("{} {suffix}", club.town), until));
+            }
+            // A big club takes a smaller club in its region as a feeder.
+            let club_is_reserve = snapshot.get(i).is_some_and(|x| x.6);
+            if tier <= 2 && !club_is_reserve && !club.region.is_empty() && rng.chance(0.25) {
+                let candidates: Vec<Id> = snapshot
+                    .iter()
+                    .filter(|x| {
+                        x.0 != club.id
+                            && x.3 == club.nation
+                            && x.2 == club.region
+                            && x.4 >= tier + 2
+                            && !x.6
+                            && !claimed_feeders.contains(&x.0)
+                            && !club.rival_ids.contains(&x.0)
+                            && !x.5.contains(&club.id)
+                    })
+                    .map(|x| x.0)
+                    .collect();
+                if !candidates.is_empty() {
+                    let f = *rng.pick(&candidates);
+                    claimed_feeders.insert(f);
+                    h.affiliations.push(Affiliation {
+                        club_id: f,
+                        kind: AffiliationKind::Feeder,
+                        since: Some(year - rng.range_i64(1, 10) as i32),
+                        terms: "Loans and first option on young players".into(),
+                    });
+                }
+            }
+            let city = club.record.city_id;
+            let owner = owner_kind.get(&club.owner_id).cloned();
+            let ops = ClubOperations {
+                scouting_range: Some(match tier {
+                    1 => *rng.pick(&[ScoutingRange::Worldwide, ScoutingRange::Continental]),
+                    2 => *rng.pick(&[ScoutingRange::Continental, ScoutingRange::National]),
+                    3 => ScoutingRange::National,
+                    4 => ScoutingRange::Regional,
+                    _ => ScoutingRange::Local,
+                }),
+                recruitment_network: r(&mut rng, 85.0 - f64::from(tier) * 12.0, 6.0),
+                training_ground_city: city,
+                training_ground_owned: tier <= 3 || rng.chance(0.4),
+                academy_city: city,
+                other_sites: Vec::new(),
+                youth_region: city.and_then(|c| region_of_city.get(&c).copied().flatten()),
+                youth_intake_day: None,
+                academy_philosophy: Some(*rng.pick(AcademyPhilosophy::ALL)),
+                scouting_budget: [2_000_000, 400_000, 120_000, 40_000, 8_000][usize::from(tier.clamp(1, 5) - 1)],
+                recruitment_budget: [1_500_000, 300_000, 80_000, 25_000, 5_000][usize::from(tier.clamp(1, 5) - 1)],
+                medical_budget: [3_000_000, 600_000, 150_000, 50_000, 10_000][usize::from(tier.clamp(1, 5) - 1)],
+                academy_budget: [5_000_000, 1_000_000, 300_000, 80_000, 15_000][usize::from(tier.clamp(1, 5) - 1)],
+                shareholders: match owner {
+                    Some((OwnerKind::FanTrust, _)) => vec![
+                        Shareholding { holder: "Supporters' trust".into(), owner_id: Some(club.owner_id), pct: 60 },
+                        Shareholding { holder: "Local investors".into(), owner_id: None, pct: 40 },
+                    ],
+                    Some((OwnerKind::Consortium, Some(name))) => vec![
+                        Shareholding { holder: name, owner_id: Some(club.owner_id), pct: 55 },
+                        Shareholding { holder: "Consortium partners".into(), owner_id: None, pct: 45 },
+                    ],
+                    Some((_, Some(name))) => vec![Shareholding { holder: name, owner_id: Some(club.owner_id), pct: rng.range_u32(80, 100) as u8 }],
+                    _ => Vec::new(),
+                },
+            };
+            let c = &mut world.clubs[i];
+            c.record.heritage = ClubHeritage { aliases: c.record.heritage.aliases.clone(), ..h };
+            c.record.operations = ops;
         }
-        let city = club.record.city_id;
-        let owner = owner_kind.get(&club.owner_id).cloned();
-        let ops = ClubOperations {
-            scouting_range: Some(match tier {
-                1 => *rng.pick(&[ScoutingRange::Worldwide, ScoutingRange::Continental]),
-                2 => *rng.pick(&[ScoutingRange::Continental, ScoutingRange::National]),
-                3 => ScoutingRange::National,
-                4 => ScoutingRange::Regional,
-                _ => ScoutingRange::Local,
-            }),
-            recruitment_network: r(&mut rng, 85.0 - f64::from(tier) * 12.0, 6.0),
-            training_ground_city: city,
-            training_ground_owned: tier <= 3 || rng.chance(0.4),
-            academy_city: city,
-            other_sites: Vec::new(),
-            youth_region: city.and_then(|c| region_of_city.get(&c).copied().flatten()),
-            youth_intake_day: None,
-            academy_philosophy: Some(*rng.pick(AcademyPhilosophy::ALL)),
-            scouting_budget: [2_000_000, 400_000, 120_000, 40_000, 8_000][usize::from(tier.clamp(1, 5) - 1)],
-            recruitment_budget: [1_500_000, 300_000, 80_000, 25_000, 5_000][usize::from(tier.clamp(1, 5) - 1)],
-            medical_budget: [3_000_000, 600_000, 150_000, 50_000, 10_000][usize::from(tier.clamp(1, 5) - 1)],
-            academy_budget: [5_000_000, 1_000_000, 300_000, 80_000, 15_000][usize::from(tier.clamp(1, 5) - 1)],
-            shareholders: match owner {
-                Some((OwnerKind::FanTrust, _)) => vec![
-                    Shareholding { holder: "Supporters' trust".into(), owner_id: Some(club.owner_id), pct: 60 },
-                    Shareholding { holder: "Local investors".into(), owner_id: None, pct: 40 },
-                ],
-                Some((OwnerKind::Consortium, Some(name))) => vec![
-                    Shareholding { holder: name, owner_id: Some(club.owner_id), pct: 55 },
-                    Shareholding { holder: "Consortium partners".into(), owner_id: None, pct: 45 },
-                ],
-                Some((_, Some(name))) => vec![Shareholding { holder: name, owner_id: Some(club.owner_id), pct: rng.range_u32(80, 100) as u8 }],
-                _ => Vec::new(),
-            },
-        };
-        let c = &mut world.clubs[i];
-        c.record.heritage = ClubHeritage { aliases: c.record.heritage.aliases.clone(), ..h };
-        c.record.operations = ops;
-    }
-    // The other side of each feeder tie.
-    let ties: Vec<(Id, Id, Option<i32>, String)> = world
-        .clubs
-        .iter()
-        .flat_map(|c| {
-            c.record.heritage.affiliations.iter().filter(|a| a.kind == AffiliationKind::Feeder).map(move |a| (c.id, a.club_id, a.since, a.terms.clone()))
-        })
-        .collect();
-    for (parent, feeder, since, terms) in ties {
-        if let Some(f) = world.clubs.iter_mut().find(|c| c.id == feeder) {
-            if !f.record.heritage.affiliations.iter().any(|a| a.club_id == parent) {
-                f.record.heritage.affiliations.push(Affiliation { club_id: parent, kind: AffiliationKind::Parent, since, terms });
+        // The other side of each feeder tie.
+        let ties: Vec<(Id, Id, Option<i32>, String)> = world
+            .clubs
+            .iter()
+            .flat_map(|c| {
+                c.record.heritage.affiliations.iter().filter(|a| a.kind == AffiliationKind::Feeder).map(move |a| (c.id, a.club_id, a.since, a.terms.clone()))
+            })
+            .collect();
+        for (parent, feeder, since, terms) in ties {
+            let target = match world.clubs.binary_search_by_key(&feeder, |c| c.id) {
+                Ok(idx) => Some(&mut world.clubs[idx]),
+                Err(_) => world.clubs.iter_mut().find(|c| c.id == feeder),
+            };
+            if let Some(f) = target {
+                if !f.record.heritage.affiliations.iter().any(|a| a.club_id == parent) {
+                    f.record.heritage.affiliations.push(Affiliation { club_id: parent, kind: AffiliationKind::Parent, since, terms });
+                }
             }
         }
     }
     // Fan culture.
-    let nation_of: BTreeMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
-    let all_nations: Vec<String> = world.nations.iter().map(|n| n.code.clone()).collect();
-    for c in world.clubs.iter_mut() {
-        if c.record.supporters.culture.affluence != 0 {
-            continue;
-        }
-        let mut rng = Rng::new(seed).fork(&format!("depth-fans-{}", c.id));
-        let s = &mut c.record.supporters;
-        let rep = f64::from(c.reputation);
-        let mut seg: Vec<f64> = vec![
-            rng.uniform(4.0, 12.0),
-            rng.uniform(25.0, 40.0),
-            rng.uniform(10.0, 22.0),
-            rng.uniform(8.0, 20.0),
-            rng.uniform(1.0, 4.0) + rep / 25.0,
-            rng.uniform(8.0, 18.0),
-        ];
-        let total: f64 = seg.iter().sum();
-        for x in seg.iter_mut() {
-            *x = *x * 100.0 / total;
-        }
-        let mut pct: Vec<u8> = seg.iter().map(|x| x.round() as u8).collect();
-        let diff = 100i32 - pct.iter().map(|&x| i32::from(x)).sum::<i32>();
-        pct[1] = (i32::from(pct[1]) + diff) as u8;
-        let home = nation_of.get(&c.id).cloned().unwrap_or_default();
-        let home_share = (100.0 - (rep - 50.0).max(0.0) * 0.6 - rng.uniform(0.0, 4.0)).round() as u8;
-        let mut distribution = vec![(home.clone(), home_share)];
-        let rest = 100 - home_share;
-        if rest > 0 {
-            let others: Vec<&String> = all_nations.iter().filter(|n| **n != home).collect();
-            if !others.is_empty() {
-                let a = rng.pick(&others).to_string();
-                distribution.push((a, rest));
+    if world.clubs.iter().any(|c| c.record.supporters.culture.affluence == 0) {
+        let nation_of: BTreeMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
+        let all_nations: Vec<String> = world.nations.iter().map(|n| n.code.clone()).collect();
+        for c in world.clubs.iter_mut() {
+            if c.record.supporters.culture.affluence != 0 {
+                continue;
             }
-        }
-        let tier_share = [0.75, 0.55, 0.4, 0.25, 0.1][usize::from(c.tier.clamp(1, 5) - 1)];
-        let short = c.short_name.clone();
-        s.culture = FanCulture {
-            expectation: Some(match c.record.heritage.board_expectation {
-                Some(BoardExpectation::Title) => FanExpectation::Title,
-                Some(BoardExpectation::Europe) => FanExpectation::Challenge,
-                Some(BoardExpectation::Promotion) => FanExpectation::Promotion,
-                Some(BoardExpectation::TopHalf) => FanExpectation::Challenge,
-                Some(BoardExpectation::Survive) => FanExpectation::Survive,
-                _ => FanExpectation::MidTable,
-            }),
-            affluence: r(&mut rng, 45.0 + rep * 0.15, 12.0),
-            temperament: r(&mut rng, f64::from(s.passion) * 0.6 + (100.0 - f64::from(s.patience)) * 0.4, 8.0),
-            hardcore_pct: pct[0],
-            core_pct: pct[1],
-            family_pct: pct[2],
-            fair_weather_pct: pct[3],
-            corporate_pct: pct[4],
-            casual_pct: pct[5],
-            confidence: r(&mut rng, 55.0, 8.0),
-            sentiment: 0,
-            growth_pct: 0,
-            distribution,
-            groups: {
-                let mut g = vec![format!("{short} Supporters' Trust")];
-                if rng.chance(0.5) {
-                    g.push(format!("{} Independent Supporters", c.town));
+            let mut rng = Rng::new(seed).fork(&format!("depth-fans-{}", c.id));
+            let s = &mut c.record.supporters;
+            let rep = f64::from(c.reputation);
+            let mut seg: Vec<f64> = vec![
+                rng.uniform(4.0, 12.0),
+                rng.uniform(25.0, 40.0),
+                rng.uniform(10.0, 22.0),
+                rng.uniform(8.0, 20.0),
+                rng.uniform(1.0, 4.0) + rep / 25.0,
+                rng.uniform(8.0, 18.0),
+            ];
+            let total: f64 = seg.iter().sum();
+            for x in seg.iter_mut() {
+                *x = *x * 100.0 / total;
+            }
+            let mut pct: Vec<u8> = seg.iter().map(|x| x.round() as u8).collect();
+            let diff = 100i32 - pct.iter().map(|&x| i32::from(x)).sum::<i32>();
+            pct[1] = (i32::from(pct[1]) + diff) as u8;
+            let home = nation_of.get(&c.id).cloned().unwrap_or_default();
+            let home_share = (100.0 - (rep - 50.0).max(0.0) * 0.6 - rng.uniform(0.0, 4.0)).round() as u8;
+            let mut distribution = vec![(home.clone(), home_share)];
+            let rest = 100 - home_share;
+            if rest > 0 {
+                let others: Vec<&String> = all_nations.iter().filter(|n| **n != home).collect();
+                if !others.is_empty() {
+                    let a = rng.pick(&others).to_string();
+                    distribution.push((a, rest));
                 }
-                g
-            },
-            season_ticket_holders: (f64::from(s.average_attendance) * tier_share * rng.uniform(0.8, 1.1)) as u32,
-        };
+            }
+            let tier_share = [0.75, 0.55, 0.4, 0.25, 0.1][usize::from(c.tier.clamp(1, 5) - 1)];
+            let short = c.short_name.clone();
+            s.culture = FanCulture {
+                expectation: Some(match c.record.heritage.board_expectation {
+                    Some(BoardExpectation::Title) => FanExpectation::Title,
+                    Some(BoardExpectation::Europe) => FanExpectation::Challenge,
+                    Some(BoardExpectation::Promotion) => FanExpectation::Promotion,
+                    Some(BoardExpectation::TopHalf) => FanExpectation::Challenge,
+                    Some(BoardExpectation::Survive) => FanExpectation::Survive,
+                    _ => FanExpectation::MidTable,
+                }),
+                affluence: r(&mut rng, 45.0 + rep * 0.15, 12.0),
+                temperament: r(&mut rng, f64::from(s.passion) * 0.6 + (100.0 - f64::from(s.patience)) * 0.4, 8.0),
+                hardcore_pct: pct[0],
+                core_pct: pct[1],
+                family_pct: pct[2],
+                fair_weather_pct: pct[3],
+                corporate_pct: pct[4],
+                casual_pct: pct[5],
+                confidence: r(&mut rng, 55.0, 8.0),
+                sentiment: 0,
+                growth_pct: 0,
+                distribution,
+                groups: {
+                    let mut g = vec![format!("{short} Supporters' Trust")];
+                    if rng.chance(0.5) {
+                        g.push(format!("{} Independent Supporters", c.town));
+                    }
+                    g
+                },
+                season_ticket_holders: (f64::from(s.average_attendance) * tier_share * rng.uniform(0.8, 1.1)) as u32,
+            };
+        }
     }
 }
 
 fn fill_stadiums(world: &mut World) {
+    if world.stadiums.iter().all(|st| st.record.venue.environment != 0) {
+        return;
+    }
     let seed = world.meta.seed;
     let users: BTreeMap<Id, Vec<(Id, u8, Vec<String>, String, u8)>> = {
         let mut m: BTreeMap<Id, Vec<(Id, u8, Vec<String>, String, u8)>> = BTreeMap::new();
@@ -762,84 +778,88 @@ fn fill_competitions(world: &mut World) {
 
 fn fill_media(world: &mut World) {
     let seed = world.meta.seed;
-    let clubs_by_region: BTreeMap<String, Vec<Id>> = {
-        let mut m: BTreeMap<String, Vec<Id>> = BTreeMap::new();
-        for c in &world.clubs {
-            m.entry(c.region.clone()).or_default().push(c.id);
-        }
-        m
-    };
-    let outlets: Vec<(Id, MediaReach, String)> = world.media_outlets.iter().map(|m| (m.id, m.reach, m.medium.clone())).collect();
-    for m in world.media_outlets.iter_mut() {
-        if m.record.market_size != 0 {
-            continue;
-        }
-        let mut rng = Rng::new(seed).fork(&format!("depth-media-{}", m.id));
-        let base = match m.reach {
-            MediaReach::National => 80.0,
-            MediaReach::Regional => 50.0,
-            MediaReach::Fan => 25.0,
-        };
-        let rec = &mut m.record;
-        rec.market_size = r(&mut rng, base, 8.0);
-        rec.influence = r(&mut rng, base - 5.0, 10.0);
-        rec.finances = r(&mut rng, base - 10.0, 12.0);
-        rec.audience_k = (base * base * rng.uniform(0.5, 2.0) * if m.reach == MediaReach::National { 10.0 } else { 1.0 }) as u32;
-        let medium = m.medium.to_lowercase();
-        rec.channels = [
-            (Channel::Print, medium.contains("paper") || medium.contains("print") || medium.contains("magazine")),
-            (Channel::Television, medium.contains("tv") || medium.contains("television")),
-            (Channel::Radio, medium.contains("radio")),
-            (Channel::Podcast, medium.contains("podcast")),
-        ]
-        .into_iter()
-        .filter(|x| x.1)
-        .map(|x| x.0)
-        .chain([Channel::Online, Channel::Social])
-        .collect();
-        if m.reach == MediaReach::Fan {
-            if let Some(list) = m.region.as_ref().and_then(|r| clubs_by_region.get(r)) {
-                rec.favoured_club = Some(*rng.pick(list));
+    if world.media_outlets.iter().any(|m| m.record.market_size == 0) {
+        let clubs_by_region: BTreeMap<String, Vec<Id>> = {
+            let mut m: BTreeMap<String, Vec<Id>> = BTreeMap::new();
+            for c in &world.clubs {
+                m.entry(c.region.clone()).or_default().push(c.id);
             }
-        }
-        rec.leaning = rng.range_i64(-40, 40) as i8;
-        rec.rivals = outlets.iter().filter(|o| o.0 != m.id && o.1 == m.reach && o.2 == m.medium).map(|o| o.0).take(2).collect();
-    }
-    let agent_nations: BTreeMap<Id, Vec<String>> = {
-        let mut agency_of: BTreeMap<Id, Id> = BTreeMap::new();
-        for a in &world.agents {
-            agency_of.insert(a.id, a.agency_id);
-        }
-        let mut m: BTreeMap<Id, Vec<String>> = BTreeMap::new();
-        for p in &world.players {
-            if let Some(ag) = p.agent_id.and_then(|a| agency_of.get(&a)) {
-                let e = m.entry(*ag).or_default();
-                if !e.contains(&p.person.nationality) && e.len() < 6 {
-                    e.push(p.person.nationality.clone());
+            m
+        };
+        let outlets: Vec<(Id, MediaReach, String)> = world.media_outlets.iter().map(|m| (m.id, m.reach, m.medium.clone())).collect();
+        for m in world.media_outlets.iter_mut() {
+            if m.record.market_size != 0 {
+                continue;
+            }
+            let mut rng = Rng::new(seed).fork(&format!("depth-media-{}", m.id));
+            let base = match m.reach {
+                MediaReach::National => 80.0,
+                MediaReach::Regional => 50.0,
+                MediaReach::Fan => 25.0,
+            };
+            let rec = &mut m.record;
+            rec.market_size = r(&mut rng, base, 8.0);
+            rec.influence = r(&mut rng, base - 5.0, 10.0);
+            rec.finances = r(&mut rng, base - 10.0, 12.0);
+            rec.audience_k = (base * base * rng.uniform(0.5, 2.0) * if m.reach == MediaReach::National { 10.0 } else { 1.0 }) as u32;
+            let medium = m.medium.to_lowercase();
+            rec.channels = [
+                (Channel::Print, medium.contains("paper") || medium.contains("print") || medium.contains("magazine")),
+                (Channel::Television, medium.contains("tv") || medium.contains("television")),
+                (Channel::Radio, medium.contains("radio")),
+                (Channel::Podcast, medium.contains("podcast")),
+            ]
+            .into_iter()
+            .filter(|x| x.1)
+            .map(|x| x.0)
+            .chain([Channel::Online, Channel::Social])
+            .collect();
+            if m.reach == MediaReach::Fan {
+                if let Some(list) = m.region.as_ref().and_then(|r| clubs_by_region.get(r)) {
+                    rec.favoured_club = Some(*rng.pick(list));
                 }
             }
+            rec.leaning = rng.range_i64(-40, 40) as i8;
+            rec.rivals = outlets.iter().filter(|o| o.0 != m.id && o.1 == m.reach && o.2 == m.medium).map(|o| o.0).take(2).collect();
         }
-        m
-    };
-    let ids: Vec<(Id, u8)> = world.agencies.iter().map(|a| (a.id, a.reputation)).collect();
-    for a in world.agencies.iter_mut() {
-        if a.record.size.is_some() {
-            continue;
+    }
+    if world.agencies.iter().any(|a| a.record.size.is_none()) {
+        let agent_nations: BTreeMap<Id, Vec<String>> = {
+            let mut agency_of: BTreeMap<Id, Id> = BTreeMap::new();
+            for a in &world.agents {
+                agency_of.insert(a.id, a.agency_id);
+            }
+            let mut m: BTreeMap<Id, Vec<String>> = BTreeMap::new();
+            for p in &world.players {
+                if let Some(ag) = p.agent_id.and_then(|a| agency_of.get(&a)) {
+                    let e = m.entry(*ag).or_default();
+                    if !e.contains(&p.person.nationality) && e.len() < 6 {
+                        e.push(p.person.nationality.clone());
+                    }
+                }
+            }
+            m
+        };
+        let ids: Vec<(Id, u8)> = world.agencies.iter().map(|a| (a.id, a.reputation)).collect();
+        for a in world.agencies.iter_mut() {
+            if a.record.size.is_some() {
+                continue;
+            }
+            let mut rng = Rng::new(seed).fork(&format!("depth-agency-{}", a.id));
+            let rep = f64::from(a.reputation);
+            a.record.size = Some(match a.reputation {
+                85.. => AgencySize::Global,
+                70..=84 => AgencySize::Large,
+                50..=69 => AgencySize::Medium,
+                30..=49 => AgencySize::Small,
+                _ => AgencySize::Boutique,
+            });
+            a.record.influence = r(&mut rng, rep, 6.0);
+            a.record.specialism = Some(*rng.pick(Specialism::ALL));
+            a.record.regions = agent_nations.get(&a.id).cloned().unwrap_or_default();
+            a.record.finances = r(&mut rng, rep - 5.0, 8.0);
+            a.record.rivals = ids.iter().filter(|x| x.0 != a.id && x.1.abs_diff(a.reputation) <= 5).map(|x| x.0).take(2).collect();
         }
-        let mut rng = Rng::new(seed).fork(&format!("depth-agency-{}", a.id));
-        let rep = f64::from(a.reputation);
-        a.record.size = Some(match a.reputation {
-            85.. => AgencySize::Global,
-            70..=84 => AgencySize::Large,
-            50..=69 => AgencySize::Medium,
-            30..=49 => AgencySize::Small,
-            _ => AgencySize::Boutique,
-        });
-        a.record.influence = r(&mut rng, rep, 6.0);
-        a.record.specialism = Some(*rng.pick(Specialism::ALL));
-        a.record.regions = agent_nations.get(&a.id).cloned().unwrap_or_default();
-        a.record.finances = r(&mut rng, rep - 5.0, 8.0);
-        a.record.rivals = ids.iter().filter(|x| x.0 != a.id && x.1.abs_diff(a.reputation) <= 5).map(|x| x.0).take(2).collect();
     }
 }
 
@@ -951,179 +971,214 @@ fn fill_people(world: &mut World) {
     let seed = world.meta.seed;
     let today = world.today();
     let year = today.year;
-    let club_info: BTreeMap<Id, (String, Vec<Id>, Option<Id>)> =
-        world.clubs.iter().map(|c| (c.id, (c.nation.clone(), c.rival_ids.clone(), c.record.city_id))).collect();
-    let club_in_city: BTreeMap<Id, Id> = {
-        let mut m = BTreeMap::new();
-        for c in &world.clubs {
-            if let Some(city) = c.record.city_id {
-                m.entry(city).or_insert(c.id);
+
+    if world.players.iter().any(|p| p.appearance.dna.detail.natural_hair_colour.is_empty()) {
+        crate::par::each_mut(&mut world.players, 256, |p| {
+            let age = p.person.birth_date.age_on(today);
+            fill_look(&mut p.appearance, age, true);
+        });
+    }
+    if world.staff.iter().any(|s| s.appearance.dna.detail.natural_hair_colour.is_empty()) {
+        crate::par::each_mut(&mut world.staff, 256, |s| {
+            let age = s.person.birth_date.age_on(today);
+            fill_look(&mut s.appearance, age, false);
+        });
+    }
+
+    let need_players = world.players.iter().any(|p| p.person.identity.life.personal_reputation == 0);
+    let need_staff = world.staff.iter().any(|s| s.person.identity.life.personal_reputation == 0);
+
+    if need_players || need_staff {
+        let club_info: BTreeMap<Id, (String, Vec<Id>, Option<Id>)> =
+            world.clubs.iter().map(|c| (c.id, (c.nation.clone(), c.rival_ids.clone(), c.record.city_id))).collect();
+        let club_in_city: BTreeMap<Id, Id> = {
+            let mut m = BTreeMap::new();
+            for c in &world.clubs {
+                if let Some(city) = c.record.city_id {
+                    m.entry(city).or_insert(c.id);
+                }
+            }
+            m
+        };
+        // Family: players with the same surname and nationality at the same club
+        // are brothers; a staff member there of the right age is their father.
+        let mut by_family: HashMap<(String, String, Id), Vec<(Id, u32)>> = HashMap::new();
+        for p in &world.players {
+            if let Some(c) = p.club_id {
+                by_family
+                    .entry((p.person.last_name.clone(), p.person.nationality.clone(), c))
+                    .or_default()
+                    .push((p.id, p.person.birth_date.age_on(today)));
             }
         }
-        m
-    };
-    // Family: players with the same surname and nationality at the same club
-    // are brothers; a staff member there of the right age is their father.
-    let mut by_family: HashMap<(String, String, Id), Vec<(Id, u32)>> = HashMap::new();
-    for p in &world.players {
-        if let Some(c) = p.club_id {
-            by_family.entry((p.person.last_name.clone(), p.person.nationality.clone(), c)).or_default().push((p.id, p.person.birth_date.age_on(today)));
+        let mut staff_by_family: HashMap<(&str, &str, Id), Vec<(Id, u32)>> = HashMap::new();
+        for s in &world.staff {
+            if let Some(c) = s.club_id {
+                staff_by_family
+                    .entry((s.person.last_name.as_str(), s.person.nationality.as_str(), c))
+                    .or_default()
+                    .push((s.id, s.person.birth_date.age_on(today)));
+            }
         }
-    }
-    let mut family: BTreeMap<Id, Vec<Tie>> = BTreeMap::new();
-    let mut staff_family: BTreeMap<Id, Vec<Tie>> = BTreeMap::new();
-    for ((last, nat, club), members) in &by_family {
-        if members.len() >= 2 {
-            for a in members {
-                for b in members.iter().filter(|b| b.0 != a.0 && b.1.abs_diff(a.1) <= 10) {
-                    family.entry(a.0).or_default().push(Tie { relation: Relation::Sibling, person: PersonRef { kind: PersonKind::Player, id: b.0 } });
+        let mut family: BTreeMap<Id, Vec<Tie>> = BTreeMap::new();
+        let mut staff_family: BTreeMap<Id, Vec<Tie>> = BTreeMap::new();
+        for ((last, nat, club), members) in &by_family {
+            if members.len() >= 2 {
+                for a in members {
+                    for b in members.iter().filter(|b| b.0 != a.0 && b.1.abs_diff(a.1) <= 10) {
+                        family.entry(a.0).or_default().push(Tie { relation: Relation::Sibling, person: PersonRef { kind: PersonKind::Player, id: b.0 } });
+                    }
+                }
+            }
+            if let Some(staff_matches) = staff_by_family.get(&(last.as_str(), nat.as_str(), *club)) {
+                for &(sid, sa) in staff_matches {
+                    for m in members.iter().filter(|m| (20..=40).contains(&sa.saturating_sub(m.1))) {
+                        family.entry(m.0).or_default().push(Tie { relation: Relation::Parent, person: PersonRef { kind: PersonKind::Staff, id: sid } });
+                        staff_family.entry(sid).or_default().push(Tie { relation: Relation::Child, person: PersonRef { kind: PersonKind::Player, id: m.0 } });
+                    }
                 }
             }
         }
-        for s in world.staff.iter().filter(|s| s.club_id == Some(*club) && &s.person.last_name == last && &s.person.nationality == nat) {
-            let sa = s.person.birth_date.age_on(today);
-            for m in members.iter().filter(|m| (20..=40).contains(&sa.saturating_sub(m.1))) {
-                family.entry(m.0).or_default().push(Tie { relation: Relation::Parent, person: PersonRef { kind: PersonKind::Staff, id: s.id } });
-                staff_family.entry(s.id).or_default().push(Tie { relation: Relation::Child, person: PersonRef { kind: PersonKind::Player, id: m.0 } });
+        // Friends: two players from the same nation abroad at the same club.
+        let mut friends: BTreeMap<Id, Vec<Tie>> = BTreeMap::new();
+        if need_players {
+            let mut abroad: HashMap<(Id, String), Vec<Id>> = HashMap::new();
+            for p in &world.players {
+                if let Some(c) = p.club_id {
+                    let home = club_info.get(&c).map(|x| x.0.as_str()).unwrap_or("");
+                    if !home.is_empty() && p.person.nationality != home {
+                        abroad.entry((c, p.person.nationality.clone())).or_default().push(p.id);
+                    }
+                }
+            }
+            for ids in abroad.values().filter(|v| v.len() >= 2 && v.len() <= 4) {
+                for a in ids {
+                    for b in ids.iter().filter(|b| *b != a) {
+                        friends.entry(*a).or_default().push(Tie { relation: Relation::Friend, person: PersonRef { kind: PersonKind::Player, id: *b } });
+                    }
+                }
             }
         }
-    }
-    // Friends: two players from the same nation abroad at the same club.
-    let mut abroad: HashMap<(Id, String), Vec<Id>> = HashMap::new();
-    for p in &world.players {
-        if let Some(c) = p.club_id {
-            let home = club_info.get(&c).map(|x| x.0.as_str()).unwrap_or("");
-            if !home.is_empty() && p.person.nationality != home {
-                abroad.entry((c, p.person.nationality.clone())).or_default().push(p.id);
-            }
-        }
-    }
-    let mut friends: BTreeMap<Id, Vec<Tie>> = BTreeMap::new();
-    for ids in abroad.values().filter(|v| v.len() >= 2 && v.len() <= 4) {
-        for a in ids {
-            for b in ids.iter().filter(|b| *b != a) {
-                friends.entry(*a).or_default().push(Tie { relation: Relation::Friend, person: PersonRef { kind: PersonKind::Player, id: *b } });
-            }
-        }
-    }
-    let club_tier: BTreeMap<Id, u8> = world.clubs.iter().map(|c| (c.id, c.tier)).collect();
-    let city_club = |birthplace: Option<Id>, youth: Option<Id>| -> Option<Id> { birthplace.and_then(|c| club_in_city.get(&c).copied()).or(youth) };
+        let club_tier: BTreeMap<Id, u8> = if need_players { world.clubs.iter().map(|c| (c.id, c.tier)).collect() } else { BTreeMap::new() };
+        let city_club = |birthplace: Option<Id>, youth: Option<Id>| -> Option<Id> { birthplace.and_then(|c| club_in_city.get(&c).copied()).or(youth) };
 
-    for p in world.players.iter_mut() {
-        let age = p.person.birth_date.age_on(today);
-        fill_look(&mut p.appearance, age, true);
-        let life = &mut p.person.identity.life;
-        if life.personal_reputation != 0 {
-            continue;
-        }
-        let mut rng = Rng::new(seed).fork(&format!("depth-player-{}", p.id));
-        let club_nation = p.club_id.and_then(|c| club_info.get(&c)).map(|x| x.0.clone()).unwrap_or_default();
-        if !club_nation.is_empty() && club_nation != p.person.nationality {
-            life.residence = Some(club_nation);
-            life.resident_since = Some(year - rng.range_i64(0, 4) as i32);
-        }
-        life.family = family.remove(&p.id).unwrap_or_default();
-        life.relationships = friends.remove(&p.id).unwrap_or_default();
-        if let Some(fav) = city_club(p.person.identity.birthplace, p.record.youth_club) {
-            life.favourite_clubs.push(fav);
-            life.disliked_clubs = club_info.get(&fav).map(|x| x.1.clone()).unwrap_or_default();
-        }
-        let rep = f64::from(p.reputation.current.max(p.ability));
-        life.personal_reputation = r(&mut rng, rep * 0.9, 8.0);
-        let controversy = f64::from(p.hidden.personality.controversy);
-        life.public_image = Some(match (rep, controversy) {
-            (_, c) if c >= 80.0 => PublicImage::Controversial,
-            (r, _) if r >= 85.0 => PublicImage::Celebrity,
-            (r, _) if r >= 70.0 => PublicImage::Popular,
-            (r, _) if r >= 50.0 => PublicImage::Respected,
-            _ => PublicImage::LowProfile,
-        });
-        life.followers_k = (((f64::from(p.reputation.world) - 20.0).max(0.0) / 10.0).exp() * rng.uniform(0.5, 2.0)) as u32;
-        // Plans.
-        let plans = &mut p.record.plans;
-        plans.preferred_number = p.contract.as_ref().and_then(|c| c.squad_number).or(Some(match p.position {
-            Position::GK => 1,
-            Position::RB => 2,
-            Position::LB => 3,
-            Position::CB => *rng.pick(&[4, 5, 6]),
-            Position::DM => 6,
-            Position::CM => *rng.pick(&[8, 14, 16]),
-            Position::RW => 7,
-            Position::LW => 11,
-            Position::AM => 10,
-            Position::ST => 9,
-        }));
-        let fit = f64::from(p.attributes.natural_fitness);
-        plans.retire_at = Some((33.0 + fit / 25.0 + rng.uniform(-1.5, 1.5)).round().clamp(31.0, 40.0) as u8);
-        let pers = &p.hidden.personality;
-        plans.after_career = Some(if p.attributes.leadership >= 70 && pers.professionalism >= 60 {
-            *rng.pick(&[AfterCareer::Coach, AfterCareer::Manager])
-        } else if pers.extroversion >= 70 {
-            AfterCareer::Pundit
-        } else if p.attributes.decisions >= 70 {
-            *rng.pick(&[AfterCareer::Scout, AfterCareer::Director])
-        } else {
-            *rng.pick(&[AfterCareer::Business, AfterCareer::Undecided, AfterCareer::Coach])
-        });
-        let mut obj = Vec::new();
-        if pers.ambition >= 70 {
-            obj.push(*rng.pick(&[Objective::WinLeague, Objective::BigMove, Objective::PlayInternational]));
-        }
-        if pers.loyalty >= 75 {
-            obj.push(Objective::StayLoyal);
-        }
-        if obj.is_empty() {
-            obj.push(*rng.pick(Objective::ALL));
-        }
-        plans.objectives = obj;
-        // Contract clauses, for some contracts only.
-        let tier = p.club_id.and_then(|c| club_tier.get(&c).copied()).unwrap_or(5);
-        let value = p.value.max(10_000);
-        if let Some(c) = p.contract.as_mut() {
-            let cl = &mut c.terms.clauses;
-            if tier >= 2 && rng.chance(0.3) {
-                cl.promotion_rise_pct = (rng.range_u32(2, 10) * 5) as u8;
+        if need_players {
+            for p in world.players.iter_mut() {
+                let life = &mut p.person.identity.life;
+                if life.personal_reputation != 0 {
+                    continue;
+                }
+                let age = p.person.birth_date.age_on(today);
+                let mut rng = Rng::new(seed).fork(&format!("depth-player-{}", p.id));
+                let club_nation = p.club_id.and_then(|c| club_info.get(&c)).map(|x| x.0.clone()).unwrap_or_default();
+                if !club_nation.is_empty() && club_nation != p.person.nationality {
+                    life.residence = Some(club_nation);
+                    life.resident_since = Some(year - rng.range_i64(0, 4) as i32);
+                }
+                life.family = family.remove(&p.id).unwrap_or_default();
+                life.relationships = friends.remove(&p.id).unwrap_or_default();
+                if let Some(fav) = city_club(p.person.identity.birthplace, p.record.youth_club) {
+                    life.favourite_clubs.push(fav);
+                    life.disliked_clubs = club_info.get(&fav).map(|x| x.1.clone()).unwrap_or_default();
+                }
+                let rep = f64::from(p.reputation.current.max(p.ability));
+                life.personal_reputation = r(&mut rng, rep * 0.9, 8.0);
+                let controversy = f64::from(p.hidden.personality.controversy);
+                life.public_image = Some(match (rep, controversy) {
+                    (_, c) if c >= 80.0 => PublicImage::Controversial,
+                    (r, _) if r >= 85.0 => PublicImage::Celebrity,
+                    (r, _) if r >= 70.0 => PublicImage::Popular,
+                    (r, _) if r >= 50.0 => PublicImage::Respected,
+                    _ => PublicImage::LowProfile,
+                });
+                life.followers_k = (((f64::from(p.reputation.world) - 20.0).max(0.0) / 10.0).exp() * rng.uniform(0.5, 2.0)) as u32;
+                // Plans.
+                let plans = &mut p.record.plans;
+                plans.preferred_number = p.contract.as_ref().and_then(|c| c.squad_number).or(Some(match p.position {
+                    Position::GK => 1,
+                    Position::RB => 2,
+                    Position::LB => 3,
+                    Position::CB => *rng.pick(&[4, 5, 6]),
+                    Position::DM => 6,
+                    Position::CM => *rng.pick(&[8, 14, 16]),
+                    Position::RW => 7,
+                    Position::LW => 11,
+                    Position::AM => 10,
+                    Position::ST => 9,
+                }));
+                let fit = f64::from(p.attributes.natural_fitness);
+                plans.retire_at = Some((33.0 + fit / 25.0 + rng.uniform(-1.5, 1.5)).round().clamp(31.0, 40.0) as u8);
+                let pers = &p.hidden.personality;
+                plans.after_career = Some(if p.attributes.leadership >= 70 && pers.professionalism >= 60 {
+                    *rng.pick(&[AfterCareer::Coach, AfterCareer::Manager])
+                } else if pers.extroversion >= 70 {
+                    AfterCareer::Pundit
+                } else if p.attributes.decisions >= 70 {
+                    *rng.pick(&[AfterCareer::Scout, AfterCareer::Director])
+                } else {
+                    *rng.pick(&[AfterCareer::Business, AfterCareer::Undecided, AfterCareer::Coach])
+                });
+                let mut obj = Vec::new();
+                if pers.ambition >= 70 {
+                    obj.push(*rng.pick(&[Objective::WinLeague, Objective::BigMove, Objective::PlayInternational]));
+                }
+                if pers.loyalty >= 75 {
+                    obj.push(Objective::StayLoyal);
+                }
+                if obj.is_empty() {
+                    obj.push(*rng.pick(Objective::ALL));
+                }
+                plans.objectives = obj;
+                // Contract clauses, for some contracts only.
+                let tier = p.club_id.and_then(|c| club_tier.get(&c).copied()).unwrap_or(5);
+                let value = p.value.max(10_000);
+                if let Some(c) = p.contract.as_mut() {
+                    let cl = &mut c.terms.clauses;
+                    if tier >= 2 && rng.chance(0.3) {
+                        cl.promotion_rise_pct = (rng.range_u32(2, 10) * 5) as u8;
+                    }
+                    if tier <= 3 && rng.chance(0.3) {
+                        cl.relegation_cut_pct = (rng.range_u32(2, 8) * 5) as u8;
+                    }
+                    if tier <= 3 && rng.chance(0.15) {
+                        cl.release_on_relegation = Some(round_fee(value as f64 * rng.uniform(0.5, 0.9)));
+                    }
+                    if tier >= 2 && p.ability >= 60 && rng.chance(0.12) {
+                        cl.release_non_promotion = Some(round_fee(value as f64 * rng.uniform(0.7, 1.1)));
+                    }
+                    if rng.chance(0.05) {
+                        cl.release_foreign = Some(round_fee(value as f64 * rng.uniform(1.2, 2.0)));
+                    }
+                    if p.reputation.world >= 70 && rng.chance(0.4) {
+                        cl.image_rights_pct = (rng.range_u32(2, 10) * 5) as u8;
+                    }
+                    if age <= 23 && rng.chance(0.2) {
+                        cl.club_option_years = 1;
+                    }
+                }
             }
-            if tier <= 3 && rng.chance(0.3) {
-                cl.relegation_cut_pct = (rng.range_u32(2, 8) * 5) as u8;
-            }
-            if tier <= 3 && rng.chance(0.15) {
-                cl.release_on_relegation = Some(round_fee(value as f64 * rng.uniform(0.5, 0.9)));
-            }
-            if tier >= 2 && p.ability >= 60 && rng.chance(0.12) {
-                cl.release_non_promotion = Some(round_fee(value as f64 * rng.uniform(0.7, 1.1)));
-            }
-            if rng.chance(0.05) {
-                cl.release_foreign = Some(round_fee(value as f64 * rng.uniform(1.2, 2.0)));
-            }
-            if p.reputation.world >= 70 && rng.chance(0.4) {
-                cl.image_rights_pct = (rng.range_u32(2, 10) * 5) as u8;
-            }
-            if age <= 23 && rng.chance(0.2) {
-                cl.club_option_years = 1;
-            }
         }
-    }
-    for s in world.staff.iter_mut() {
-        let age = s.person.birth_date.age_on(today);
-        fill_look(&mut s.appearance, age, false);
-        let life = &mut s.person.identity.life;
-        if life.personal_reputation != 0 {
-            continue;
-        }
-        let mut rng = Rng::new(seed).fork(&format!("depth-staff-{}", s.id));
-        life.family = staff_family.remove(&s.id).unwrap_or_default();
-        life.personal_reputation = r(&mut rng, f64::from(s.reputation), 8.0);
-        life.public_image = Some(if s.reputation >= 80 {
-            PublicImage::Popular
-        } else if s.reputation >= 55 {
-            PublicImage::Respected
-        } else {
-            PublicImage::LowProfile
-        });
-        life.followers_k = (((f64::from(s.reputation) - 30.0).max(0.0) / 12.0).exp() * rng.uniform(0.3, 1.5)) as u32;
-        if let Some(fav) = city_club(s.person.identity.birthplace, None) {
-            life.favourite_clubs.push(fav);
+        if need_staff {
+            for s in world.staff.iter_mut() {
+                let life = &mut s.person.identity.life;
+                if life.personal_reputation != 0 {
+                    continue;
+                }
+                let mut rng = Rng::new(seed).fork(&format!("depth-staff-{}", s.id));
+                life.family = staff_family.remove(&s.id).unwrap_or_default();
+                life.personal_reputation = r(&mut rng, f64::from(s.reputation), 8.0);
+                life.public_image = Some(if s.reputation >= 80 {
+                    PublicImage::Popular
+                } else if s.reputation >= 55 {
+                    PublicImage::Respected
+                } else {
+                    PublicImage::LowProfile
+                });
+                life.followers_k = (((f64::from(s.reputation) - 30.0).max(0.0) / 12.0).exp() * rng.uniform(0.3, 1.5)) as u32;
+                if let Some(fav) = city_club(s.person.identity.birthplace, None) {
+                    life.favourite_clubs.push(fav);
+                }
+            }
         }
     }
     for o in world.owners.iter_mut() {

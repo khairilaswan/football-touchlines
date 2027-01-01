@@ -14,7 +14,7 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::ai::{ask, grounded, weak_pc, AiState};
-use crate::{with_career, AppState};
+use crate::{with_career, with_career_read, AppState};
 
 #[derive(Serialize)]
 pub(crate) struct AssistantReply {
@@ -54,7 +54,7 @@ pub(crate) async fn assistant_say(
         return classic(None);
     }
     // Light mode: the rules answer simple asks at once.
-    let prefs = with_career(&state, |_, c, _| Ok(c.assistant.clone()))?;
+    let prefs = with_career_read(&state, "assistant_say_prefs", |_, c, _| Ok(c.assistant.clone()))?;
     if light(&ai, &prefs) {
         if let Some(reply) = with_career(&state, |w, c, _| Ok(doing::quick(w, c, &text, &screens)))? {
             return Ok(AssistantReply { reply, voice: "classic", ai_note: None });
@@ -66,7 +66,7 @@ pub(crate) async fn assistant_say(
     let mut history = history.unwrap_or_default();
     // The player's last lines help pick which how-tos go in (follow-ups).
     let recent: Vec<String> = history.iter().filter(|(mine, _)| *mine).map(|(_, t)| t.clone()).collect();
-    let (mut system, user) = with_career(&state, |w, c, _| Ok(assistant::chat_prompt_with_budget(w, c, &text, &screens, &recent, Some(budget))))?;
+    let (mut system, user) = with_career_read(&state, "assistant_chat_prompt", |w, c, _| Ok(assistant::chat_prompt_with_budget(w, c, &text, &screens, &recent, Some(budget))))?;
     let max_hist = history_turns.map(|n| (n as usize).min(HISTORY)).unwrap_or(HISTORY);
     let skip = history.len().saturating_sub(max_hist);
     history.drain(..skip);
@@ -116,16 +116,17 @@ pub(crate) fn assistant_do(state: State<AppState>, job: doing::Job, screens: Vec
 /// chosen language when the AI is on.
 #[tauri::command(async)]
 pub(crate) async fn assistant_briefing(state: State<'_, AppState>, ai: State<'_, AiState>) -> Result<Reply, String> {
-    let (mut reply, facts, prefs) = with_career(&state, |w, c, _| Ok((assistant::briefing(w, c), doing::briefing_facts(w, c), c.assistant.clone())))?;
+    let (mut reply, facts, prefs) =
+        with_career_read(&state, "assistant_briefing", |w, c, _| Ok((assistant::briefing(w, c), doing::briefing_facts(w, c), c.assistant.clone())))?;
     if ai.config().mode == Mode::Off || light(&ai, &prefs) || facts.is_empty() {
         return Ok(reply);
     }
-    let (system, user) = with_career(&state, |w, c, _| Ok(doing::briefing_prompt(w, c, &facts)))?;
+    let (system, user) = with_career_read(&state, "assistant_briefing_prompt", |w, c, _| Ok(doing::briefing_prompt(w, c, &facts)))?;
     let known = facts.join(" ");
     let req = Request { system, history: Vec::new(), user, big: false, json_mode: true };
     if let Ok(c) = ask(&ai, &req).await {
         if let Some(a) = assistant::parse_chat(&c.text) {
-            let ok = with_career(&state, |w, c, _| Ok(fsw_core::talk::grounding::verify(w, c, &known, &a.reply).is_ok()))?;
+            let ok = with_career_read(&state, "assistant_briefing_verify", |w, c, _| Ok(fsw_core::talk::grounding::verify(w, c, &known, &a.reply).is_ok()))?;
             let text = fsw_core::career::match_ai::only_real_numbers(&a.reply, &known);
             if ok && !text.is_empty() {
                 reply.text = text;
@@ -145,7 +146,7 @@ pub(crate) struct AssistantPrefs {
 
 #[tauri::command(async)]
 pub(crate) fn assistant_prefs(state: State<AppState>, ai: State<AiState>) -> Result<AssistantPrefs, String> {
-    let prefs = with_career(&state, |_, c, _| Ok(c.assistant.clone()))?;
+    let prefs = with_career_read(&state, "assistant_prefs", |_, c, _| Ok(c.assistant.clone()))?;
     Ok(AssistantPrefs { light_now: light(&ai, &prefs), prefs })
 }
 
@@ -160,7 +161,7 @@ pub(crate) fn assistant_set_prefs(state: State<AppState>, ai: State<AiState>, pr
 
 #[tauri::command(async)]
 pub(crate) fn assistant_log(state: State<AppState>) -> Result<Vec<doing::SavedChatLine>, String> {
-    with_career(&state, |_, c, _| Ok(c.assistant.chat_log.clone()))
+    with_career_read(&state, "assistant_log", |_, c, _| Ok(c.assistant.chat_log.clone()))
 }
 
 #[tauri::command(async)]

@@ -891,6 +891,10 @@ macro_rules! personality {
             pub(crate) fn fields_mut(&mut self) -> Vec<(&'static str, &mut u8)> {
                 vec![$((stringify!($name), &mut self.$name)),*]
             }
+
+            pub(crate) fn is_complete(&self) -> bool {
+                $(self.$name != 0 &&)* true
+            }
         }
     };
 }
@@ -1695,15 +1699,66 @@ impl World {
     }
 
     pub fn stadium(&self, id: Id) -> Option<&Stadium> {
-        self.stadiums.iter().find(|s| s.id == id)
+        match self.stadiums.binary_search_by_key(&id, |s| s.id) {
+            Ok(i) => Some(&self.stadiums[i]),
+            Err(_) => self.stadiums.iter().find(|s| s.id == id),
+        }
     }
 
     pub fn owner(&self, id: Id) -> Option<&Owner> {
-        self.owners.iter().find(|o| o.id == id)
+        match self.owners.binary_search_by_key(&id, |o| o.id) {
+            Ok(i) => Some(&self.owners[i]),
+            Err(_) => self.owners.iter().find(|o| o.id == id),
+        }
     }
 
     pub fn competition(&self, id: Id) -> Option<&Competition> {
-        self.competitions.iter().find(|c| c.id == id)
+        match self.competitions.binary_search_by_key(&id, |c| c.id) {
+            Ok(i) => Some(&self.competitions[i]),
+            Err(_) => self.competitions.iter().find(|c| c.id == id),
+        }
+    }
+
+    pub fn staff_member(&self, id: Id) -> Option<&Staff> {
+        match self.staff.binary_search_by_key(&id, |s| s.id) {
+            Ok(i) => Some(&self.staff[i]),
+            Err(_) => self.staff.iter().find(|s| s.id == id),
+        }
+    }
+
+    pub fn agent(&self, id: Id) -> Option<&Agent> {
+        match self.agents.binary_search_by_key(&id, |a| a.id) {
+            Ok(i) => Some(&self.agents[i]),
+            Err(_) => self.agents.iter().find(|a| a.id == id),
+        }
+    }
+
+    pub fn agency(&self, id: Id) -> Option<&Agency> {
+        match self.agencies.binary_search_by_key(&id, |g| g.id) {
+            Ok(i) => Some(&self.agencies[i]),
+            Err(_) => self.agencies.iter().find(|g| g.id == id),
+        }
+    }
+
+    pub fn journalist(&self, id: Id) -> Option<&Journalist> {
+        match self.journalists.binary_search_by_key(&id, |j| j.id) {
+            Ok(i) => Some(&self.journalists[i]),
+            Err(_) => self.journalists.iter().find(|j| j.id == id),
+        }
+    }
+
+    pub fn media_outlet(&self, id: Id) -> Option<&MediaOutlet> {
+        match self.media_outlets.binary_search_by_key(&id, |o| o.id) {
+            Ok(i) => Some(&self.media_outlets[i]),
+            Err(_) => self.media_outlets.iter().find(|o| o.id == id),
+        }
+    }
+
+    pub fn referee(&self, id: Id) -> Option<&Referee> {
+        match self.referees.binary_search_by_key(&id, |r| r.id) {
+            Ok(i) => Some(&self.referees[i]),
+            Err(_) => self.referees.iter().find(|r| r.id == id),
+        }
     }
 
     /// The nation whose league system a club plays in.

@@ -3,48 +3,54 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { invoke } from "@tauri-apps/api/core";
 import { api, money, niceDate, ordinal } from "../../api";
 import { perf } from "../../speed/perf";
-import type { CareerHeader, LiveStart, Loaded, MatchForecast, OfferDraft, PlayedMatch, SavedMatchInfo, ScreenContext, Stop, SuggestedOffer, SuggestedTactic, TalkView } from "../../types";
+import type { CareerBootstrap, CareerHeader, LiveStart, Loaded, MatchForecast, OfferDraft, PlayedMatch, SavedMatchInfo, ScreenContext, Stop, SuggestedOffer, SuggestedTactic, TalkView } from "../../types";
 import { pdsApi } from "../../pds/api";
 import Crest from "../../components/Crest";
-import PlayerProfile from "./PlayerProfile";
-import OptionsDialog from "../../ui/OptionsDialog";
 import Icon from "../../ui/icons";
 import { pagesApi } from "../../pages/api";
 import { findHubForTab } from "./nav";
 import SideMenu from "../../ui/SideMenu";
 import GoTo, { type GoToEntry, useRecentScreens } from "../../ui/GoTo";
-import { ProspectDialog } from "./market";
-import PreMatch from "./PreMatch";
-import IntlPreMatch from "./IntlPreMatch";
 import { canUseFastMatchdayStep, preMatchCacheKey, prefetchPreMatch, shouldWaitCalendarBeat } from "./preMatchLoad";
 import { didDateAdvance, placeNavLabel, shouldShowProcessingOverlay, willStepRollDay } from "./continueFlow";
-import MatchScreen from "./MatchScreen";
-import AiSettings from "../AiSettings";
-import PortraitSettings from "../PortraitSettings";
 import StudioJobs from "../../studio/StudioJobs";
 import { minimised as studioMinimised, setMinimised as setStudioMinimised } from "../../studio/ui";
 import type { Target } from "../../studio/types";
-import { ScoutClubDialog } from "./RecruitmentPanel";
-import ClubPage from "./ClubPage";
 import type { AnLink } from "../../analytics/AnalyticsScreen";
-import StudioDialog from "../../studio/StudioDialog";
 import { useKickfeedRunner } from "../../kickfeed/runner";
 import { kickfeedPicturesFor } from "../../kickfeed/pictures";
 import { useIdleWriting } from "../../speed/idle";
 import SituationAlert from "../../facilities/SituationAlert";
 import { CountUp, useScreenFade } from "../../ui/motion";
 import { ClubLink, CompetitionLink, GameNavProvider, type ChatPresentRequest } from "../../ui/GameNav";
-import HolidayDialog from "../../ui/HolidayDialog";
 import ContextMenu from "../../ui/ContextMenu";
 import { CareerModuleProvider } from "../../layout/context";
-import CustomPageView from "../../layout/CustomPageView";
-import LiveEditBar from "../../layout/LiveEditBar";
 import { resolveLayoutNav } from "../../layout/resolveNav";
 import ScreenRenderer from "../../layout/ScreenRenderer";
-import { getActiveLayout, refreshLayoutState, useLayoutStore } from "../../layout/store";
+import { getActiveLayout, useLayoutStore } from "../../layout/store";
 
 const LiveMatchScreen = lazy(() => import("./LiveMatchScreen"));
+const MatchScreen = lazy(() => import("./MatchScreen"));
+const PreMatch = lazy(() => import("./PreMatch"));
+const IntlPreMatch = lazy(() => import("./IntlPreMatch"));
+const PlayerProfile = lazy(() => import("./PlayerProfile"));
+const ClubPage = lazy(() => import("./ClubPage"));
+const ChatDialog = lazy(() => import("./ChatDialog"));
+const AiSettings = lazy(() => import("../AiSettings"));
+const PortraitSettings = lazy(() => import("../PortraitSettings"));
+const StudioDialog = lazy(() => import("../../studio/StudioDialog"));
 const StudioBrowser = lazy(() => import("../../studio/StudioBrowser"));
+const OptionsDialog = lazy(() => import("../../ui/OptionsDialog"));
+const HolidayDialog = lazy(() => import("../../ui/HolidayDialog"));
+const SavesDialog = lazy(() => import("../../saves/SavesDialog"));
+const ShortcutsHelp = lazy(() => import("../../shortcuts/ShortcutsHelp"));
+const RetireLegacyModal = lazy(() => import("../../profile/RetireLegacyModal"));
+const ScoutReportDialog = lazy(() => import("../../scouting/ReportDialog"));
+const CustomPageView = lazy(() => import("../../layout/CustomPageView"));
+const LiveEditBar = lazy(() => import("../../layout/LiveEditBar"));
+const ProspectDialog = lazy(() => import("./market").then((m) => ({ default: m.ProspectDialog })));
+const ScoutClubDialog = lazy(() => import("./RecruitmentPanel").then((m) => ({ default: m.ScoutClubDialog })));
+const NpcCardDialog = lazy(() => import("../../npc/NpcCard").then((m) => ({ default: m.NpcCardDialog })));
 const KickfeedAuthorDialog = lazy(() => import("../../kickfeed/KickfeedAuthorDialog"));
 const CompetitionDetailDialog = lazy(() => import("../../ui/CompetitionDetailDialog"));
 const PlayerCompareDialog = lazy(() => import("../../ui/PlayerCompareDialog"));
@@ -54,8 +60,6 @@ import { talkKindFor } from "../../npc/talkKind";
 import { commsApi } from "../../comms/api";
 import { backdropForTab } from "./v4BroadcastHelpers";
 import { NameIndexProvider } from "../../comms/names";
-import { NpcCardDialog } from "../../npc/NpcCard";
-import ChatDialog from "./ChatDialog";
 import ProcessingCalendarOverlay, { type ProcessingCalendarView } from "./ProcessingCalendarOverlay";
 import AssistantDock, { loadAssistantDockSide, type AssistantDockSide } from "../../assistant/AssistantDock";
 import type { AssistantAction } from "../../assistant/types";
@@ -69,21 +73,17 @@ import {
   stepNoteAutoDismissMs,
   type StepNoteMeta,
 } from "../../agenda/stepNoteLifecycle";
-import ScoutReportDialog from "../../scouting/ReportDialog";
 import Tour from "../../intro/Tour";
 import LocationBar from "../../agenda/LocationBar";
 import OpenChatsPill from "../../talk/OpenChatsPill";
 import PhoneDock from "../../phone/PhoneDock";
 import BottomRightStack from "../../ui/BottomRightStack";
-import RetireLegacyModal from "../../profile/RetireLegacyModal";
 import { openPhone } from "../../phone/api";
 import type { Opening } from "../../comms/types";
 import ChatFace from "../../ui/ChatFace";
 import NextMatch from "./NextMatch";
 import V3TopBar from "./V3TopBar";
 import { clearChats, syncOpenChats } from "../../talk/openChats";
-import SavesDialog from "../../saves/SavesDialog";
-import ShortcutsHelp from "../../shortcuts/ShortcutsHelp";
 import { useCareerKeys } from "../../shortcuts/useCareerKeys";
 import { useScreenHistory } from "../../shortcuts/useScreenHistory";
 import { usePrefs } from "../../ui/prefs";
@@ -127,14 +127,16 @@ type Overlay =
 
 export default function CareerScreen({
   initial,
+  bootstrap,
   onExit,
   onLoaded,
   tour,
   onTourDone,
 }: {
   initial: CareerHeader;
+  bootstrap?: CareerBootstrap | null;
   onExit: () => void;
-  onLoaded: (l: Loaded) => void;
+  onLoaded: (l: Loaded, b?: CareerBootstrap | null) => void;
   tour?: boolean;
   onTourDone?: () => void;
 }) {
@@ -159,7 +161,8 @@ export default function CareerScreen({
   const [refresh, setRefresh] = useState(0);
   const [dayRefresh, setDayRefresh] = useState(0);
   const advancingRef = useRef(false);
-  const agendaSyncedRefreshRef = useRef<number | null>(null);
+  const agendaSyncedRefreshRef = useRef<number | null>(bootstrap?.agenda ? 0 : null);
+  const skipInitialSquadRef = useRef(bootstrap != null);
   const [player, setPlayer] = useState<number | null>(null);
   const [npc, setNpc] = useState<Who | null>(null);
   const [manage, setManage] = useState<number | null>(null);
@@ -204,7 +207,7 @@ export default function CareerScreen({
     if (clubPage !== null) perf.beginPageLoad("modal:club_page", "nav");
   }, [clubPage]);
   const [kickfeedAuthor, setKickfeedAuthor] = useState<{ kind: "player" | "club"; id: number } | null>(null);
-  const [ownPlayerIds, setOwnPlayerIds] = useState<Set<number>>(() => new Set());
+  const [ownPlayerIds, setOwnPlayerIds] = useState<Set<number>>(() => new Set(bootstrap?.own_player_ids ?? []));
   const [scoutClub, setScoutClub] = useState<number | null>(null);
   const [clubStamp, setClubStamp] = useState(0);
   const [saved, setSaved] = useState(false);
@@ -221,6 +224,13 @@ export default function CareerScreen({
     if (header.out_of_work || header.retired_spectator) {
       setOwnPlayerIds(new Set());
       return;
+    }
+    if (dayRefresh === 0 && skipInitialSquadRef.current) {
+      skipInitialSquadRef.current = false;
+      const timer = window.setTimeout(() => {
+        import("../../ui/PlayerHighlightStore").then((m) => m.refreshPlayerHighlights()).catch(() => {});
+      }, 300);
+      return () => window.clearTimeout(timer);
     }
     api
       .squad()
@@ -291,7 +301,12 @@ export default function CareerScreen({
   // Open conversations belong to one career: reset and hydrate any open talks saved in this career.
   useEffect(() => {
     clearChats();
+    if (bootstrap?.talks) {
+      syncOpenChats(bootstrap.talks);
+      return;
+    }
     api.talkList().then(syncOpenChats).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** A conversation the player left open and has picked up again. */
@@ -342,7 +357,7 @@ export default function CareerScreen({
   /** The report of a meeting someone else held (or nobody did). */
   const [report, setReport] = useState<{ title: string; report: Report } | null>(null);
   const moveGuard = useMoveGuard();
-  const [agendaView, setAgendaView] = useState<AgendaView | null>(null);
+  const [agendaView, setAgendaView] = useState<AgendaView | null>(() => bootstrap?.agenda ?? null);
   const [continuePrefs, setContinuePrefsState] = useState<ContinuePrefs>(() => loadContinuePrefs());
   const updateContinuePrefs = useCallback((next: ContinuePrefs) => {
     setContinuePrefsState(next);
@@ -354,6 +369,13 @@ export default function CareerScreen({
       setVipToast((prev) => ({ arrival, seq: (prev?.seq ?? 0) + 1 }));
       setPhoneRefresh((n) => n + 1);
     });
+  }, []);
+
+  useEffect(() => {
+    if (bootstrap?.agenda?.vip_arrivals?.length) {
+      reportVipArrivals(bootstrap.agenda.vip_arrivals);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -429,16 +451,19 @@ export default function CareerScreen({
       return;
     }
     let live = true;
-    api
-      .processingCalendarView()
-      .then((v) => {
-        if (live) cachedProcCalRef.current = v;
-      })
-      .catch(() => {});
+    const timer = window.setTimeout(() => {
+      api
+        .processingCalendarView()
+        .then((v) => {
+          if (live) cachedProcCalRef.current = v;
+        })
+        .catch(() => {});
+    }, dayRefresh === 0 ? 800 : 0);
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
-  }, [header.date, header.club_id, header.out_of_work, over]);
+  }, [header.date, header.club_id, header.out_of_work, over, dayRefresh]);
 
   // Warm the Matchday modal's forecast & PDS data in the background while on Matchday
   // so clicking "Matchday" opens the modal immediately with zero height jump.
@@ -809,9 +834,6 @@ export default function CareerScreen({
   const trades = header.seat.manager || !!header.seat.director;
 
   const layoutStore = useLayoutStore();
-  useEffect(() => {
-    void refreshLayoutState();
-  }, []);
   const activeLayout = getActiveLayout(layoutStore);
   const shell = activeLayout.shell;
   const liveEditActive = layoutStore.liveEdit && prefs.devStudio;
@@ -1195,7 +1217,11 @@ export default function CareerScreen({
   const defaultStudioTarget: Target = header.out_of_work ? { kind: "user" } : { kind: "club", id: header.club_id };
   const studioOverlays = (
     <>
-      {artOpen && <PortraitSettings onClose={() => setArtOpen(false)} />}
+      {artOpen && (
+        <Suspense fallback={null}>
+          <PortraitSettings onClose={() => setArtOpen(false)} />
+        </Suspense>
+      )}
       {studioOpen && (
         <Suspense fallback={null}>
           <StudioDialog
@@ -1268,13 +1294,15 @@ export default function CareerScreen({
 
   if (overlay?.kind === "match") {
     return (
-      <MatchScreen
-        played={overlay.played}
-        watch={overlay.watch}
-        userClub={header.club_id}
-        saved={overlay.saved}
-        onDone={() => setOverlay(null)}
-      />
+      <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Loading match…</p>}>
+        <MatchScreen
+          played={overlay.played}
+          watch={overlay.watch}
+          userClub={header.club_id}
+          saved={overlay.saved}
+          onDone={() => setOverlay(null)}
+        />
+      </Suspense>
     );
   }
 
@@ -1290,6 +1318,7 @@ export default function CareerScreen({
   const moduleCtx = {
     header,
     refresh,
+    bootstrapPortal: bootstrap?.portal ?? null,
     busy: busy !== null,
     busyLabel: busy,
     trades,
@@ -1561,16 +1590,18 @@ export default function CareerScreen({
         <HeaderSlotProvider value={tabSlot}>
         <main className="content" ref={contentRef}>
           {knockChat && (
-            <ChatDialog
-              kind={knockChat}
-              hostedByCareer
-              onLiveChange={reload}
-              onClose={(changed) => {
-                setKnockChat(null);
-                setChatReturnTo(null);
-                if (changed) reload();
-              }}
-            />
+            <Suspense fallback={null}>
+              <ChatDialog
+                kind={knockChat}
+                hostedByCareer
+                onLiveChange={reload}
+                onClose={(changed) => {
+                  setKnockChat(null);
+                  setChatReturnTo(null);
+                  if (changed) reload();
+                }}
+              />
+            </Suspense>
           )}
           {(isV3Topbar || (activeHub?.item.subtabs && activeHub.item.subtabs.length > 1)) && (
             <div className={`child-tabs-slot ${isV3Topbar ? "v3-screen-tabs" : ""}`} ref={setTabSlot} />
@@ -1607,36 +1638,44 @@ export default function CareerScreen({
               }}
             >
             {fullPageEntity?.kind === "player" ? (
-              <PlayerProfile
-                key={`fp-player-${fullPageEntity.id}`}
-                playerId={fullPageEntity.id}
-                fullPage
-                onClose={() => setFullPageEntity(null)}
-                onContact={talk || resume ? undefined : (k) => {
-                  setFullPageEntity(null);
-                  setTalk(k);
-                }}
-                onManage={
-                  trades
-                    ? (id) => {
-                        setFullPageEntity(null);
-                        setManage(id);
-                      }
-                    : undefined
-                }
-              />
+              <Suspense fallback={<p className="muted">Loading…</p>}>
+                <PlayerProfile
+                  key={`fp-player-${fullPageEntity.id}`}
+                  playerId={fullPageEntity.id}
+                  fullPage
+                  onClose={() => setFullPageEntity(null)}
+                  onContact={talk || resume ? undefined : (k) => {
+                    setFullPageEntity(null);
+                    setTalk(k);
+                  }}
+                  onManage={
+                    trades
+                      ? (id) => {
+                          setFullPageEntity(null);
+                          setManage(id);
+                        }
+                      : undefined
+                  }
+                />
+              </Suspense>
             ) : fullPageEntity?.kind === "club" ? (
-              <ClubPage
-                key={`fp-club-${fullPageEntity.id}-${clubStamp}`}
-                clubId={fullPageEntity.id}
-                fullPage
-                onClose={() => setFullPageEntity(null)}
-                onScout={trades ? (id) => setScoutClub(id) : undefined}
-              />
+              <Suspense fallback={<p className="muted">Loading…</p>}>
+                <ClubPage
+                  key={`fp-club-${fullPageEntity.id}-${clubStamp}`}
+                  clubId={fullPageEntity.id}
+                  fullPage
+                  onClose={() => setFullPageEntity(null)}
+                  onScout={trades ? (id) => setScoutClub(id) : undefined}
+                />
+              </Suspense>
             ) : isCustomPage ? (
-              <CustomPageView pageId={tab.slice("custom:".length)} liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
+              <Suspense fallback={<p className="muted">Loading…</p>}>
+                <CustomPageView pageId={tab.slice("custom:".length)} liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
+              </Suspense>
             ) : isCustomHome ? (
-              <CustomPageView pageId="home" liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
+              <Suspense fallback={<p className="muted">Loading…</p>}>
+                <CustomPageView pageId="home" liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
+              </Suspense>
             ) : (
               <ScreenRenderer screenKey={tab} />
             )}
@@ -1664,7 +1703,15 @@ export default function CareerScreen({
           onLayoutChange={setAssistantLayout}
         />
         </div>
-        {!person && !header.sacked && <SituationAlert refresh={dayRefresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
+        {!person && !header.sacked && (
+          <SituationAlert
+            refresh={dayRefresh}
+            today={header.date}
+            alertCount={header.facility_alerts}
+            onChange={reload}
+            onOpen={() => setTab("facilities")}
+          />
+        )}
         <OpenChatsPill
           onResume={(c) => {
             if (dockedChat?.id === c.id) setDockedChat(null);
@@ -1830,6 +1877,7 @@ export default function CareerScreen({
           <PhoneDock
             refresh={refresh + phoneRefresh}
             disabled={header.sacked}
+            initialBadge={bootstrap?.phone_badge ?? null}
             onStartPhoneCall={(kind, opening) => setPhoneCall({ kind, opening })}
             onResumeOpenChat={(c) => {
               if (dockedChat?.id === c.id) setDockedChat(null);
@@ -1842,47 +1890,51 @@ export default function CareerScreen({
           />
         </BottomRightStack>
         {liveEditActive && (
-          <LiveEditBar tab={tab} today={header.date} onTab={setTab} onOpenStudioLayout={openLayoutStudio} />
+          <Suspense fallback={null}>
+            <LiveEditBar tab={tab} today={header.date} onTab={setTab} onOpenStudioLayout={openLayoutStudio} />
+          </Suspense>
         )}
       </div>
 
-      {manage !== null && (
-        <ProspectDialog
-          playerId={manage}
-          today={header.date}
-          onClose={() => {
-            setManage(null);
-            reload();
-          }}
-          onView={() => undefined}
-          onDetails={setPlayer}
-        />
-      )}
-      {talk && (
-        <ChatDialog
-          kind={talk}
-          hostedByCareer
-          onLiveChange={reload}
-          onClose={(changed) => {
-            setTalk(null);
-            setChatReturnTo(null);
-            if (changed) reload();
-          }}
-        />
-      )}
-      {phoneCall && (
-        <ChatDialog
-          kind={phoneCall.kind}
-          opening={phoneCall.opening}
-          hostedByCareer
-          onLiveChange={reload}
-          onClose={(changed) => {
-            setPhoneCall(null);
-            setChatReturnTo(null);
-            if (changed) reload();
-          }}
-        />
-      )}
+      <Suspense fallback={null}>
+        {manage !== null && (
+          <ProspectDialog
+            playerId={manage}
+            today={header.date}
+            onClose={() => {
+              setManage(null);
+              reload();
+            }}
+            onView={() => undefined}
+            onDetails={setPlayer}
+          />
+        )}
+        {talk && (
+          <ChatDialog
+            kind={talk}
+            hostedByCareer
+            onLiveChange={reload}
+            onClose={(changed) => {
+              setTalk(null);
+              setChatReturnTo(null);
+              if (changed) reload();
+            }}
+          />
+        )}
+        {phoneCall && (
+          <ChatDialog
+            kind={phoneCall.kind}
+            opening={phoneCall.opening}
+            hostedByCareer
+            onLiveChange={reload}
+            onClose={(changed) => {
+              setPhoneCall(null);
+              setChatReturnTo(null);
+              if (changed) reload();
+            }}
+          />
+        )}
+      </Suspense>
       {visit && (
         <Suspense fallback={null}>
           <TrainingGround {...visit} refresh={refresh} onClose={() => setVisit(undefined)} />
@@ -1958,50 +2010,52 @@ export default function CareerScreen({
       )}
       {report && <ReportDialog title={report.title} report={report.report} onClose={() => setReport(null)} />}
       {moveGuard.dialog}
-      {resume && (
-        <ChatDialog
-          kind={resume.kind}
-          resumeId={resume.id}
-          hostedByCareer
-          onLiveChange={reload}
-          onClose={(changed) => {
-            const closedId = resume.id;
-            setResume(null);
-            setChatReturnTo(null);
-            if (shouldClearStepNoteOnConversationClose(stepNoteMetaRef.current, closedId, changed)) {
-              setStepNote(null);
-              setStepKnock(null);
-            }
-            if (changed) reload();
-          }}
-        />
-      )}
-      {clubPage !== null && (
-        <ClubPage
-          key={clubStamp}
-          clubId={clubPage}
-          onClose={() => setClubPage(null)}
-          onScout={trades ? (id) => setScoutClub(id) : undefined}
-          onOpenFullPage={() => {
-            parkOpenChat();
-            const id = clubPage;
-            setClubPage(null);
-            setPlayer(null);
-            setFullPageEntity({ kind: "club", id });
-          }}
-        />
-      )}
-      {scoutClub !== null && <ScoutClubDialog
-          clubId={scoutClub}
-          onClose={() => {
-            setScoutClub(null);
-            setClubStamp((n) => n + 1);
-          }}
-        />}
-      {aiOpen && <AiSettings onClose={() => setAiOpen(false)} />}
-      {optionsOpen && <OptionsDialog name={header.person_name ?? undefined} onClose={() => setOptionsOpen(false)} onShortcuts={() => { setOptionsOpen(false); setKeysOpen(true); }} />}
-      {savesOpen && <SavesDialog gameDate={header.date} onClose={() => setSavesOpen(false)} onLoaded={(l) => { setSavesOpen(false); onLoaded(l); }} />}
-      {keysOpen && <ShortcutsHelp labels={labels} onClose={() => setKeysOpen(false)} />}
+      <Suspense fallback={null}>
+        {resume && (
+          <ChatDialog
+            kind={resume.kind}
+            resumeId={resume.id}
+            hostedByCareer
+            onLiveChange={reload}
+            onClose={(changed) => {
+              const closedId = resume.id;
+              setResume(null);
+              setChatReturnTo(null);
+              if (shouldClearStepNoteOnConversationClose(stepNoteMetaRef.current, closedId, changed)) {
+                setStepNote(null);
+                setStepKnock(null);
+              }
+              if (changed) reload();
+            }}
+          />
+        )}
+        {clubPage !== null && (
+          <ClubPage
+            key={clubStamp}
+            clubId={clubPage}
+            onClose={() => setClubPage(null)}
+            onScout={trades ? (id) => setScoutClub(id) : undefined}
+            onOpenFullPage={() => {
+              parkOpenChat();
+              const id = clubPage;
+              setClubPage(null);
+              setPlayer(null);
+              setFullPageEntity({ kind: "club", id });
+            }}
+          />
+        )}
+        {scoutClub !== null && <ScoutClubDialog
+            clubId={scoutClub}
+            onClose={() => {
+              setScoutClub(null);
+              setClubStamp((n) => n + 1);
+            }}
+          />}
+        {aiOpen && <AiSettings onClose={() => setAiOpen(false)} />}
+        {optionsOpen && <OptionsDialog name={header.person_name ?? undefined} onClose={() => setOptionsOpen(false)} onShortcuts={() => { setOptionsOpen(false); setKeysOpen(true); }} />}
+        {savesOpen && <SavesDialog gameDate={header.date} onClose={() => setSavesOpen(false)} onLoaded={(l, b) => { setSavesOpen(false); onLoaded(l, b); }} />}
+        {keysOpen && <ShortcutsHelp labels={labels} onClose={() => setKeysOpen(false)} />}
+      </Suspense>
       {goToOpen && (
         <GoTo
           groups={groups}
@@ -2020,88 +2074,90 @@ export default function CareerScreen({
       )}
       {studioOverlays}
       {goPending && <div className="go-pending">Go to… press a letter (? lists them)</div>}
-      {npc && <NpcCardDialog key={`${npc.kind}:${"id" in npc ? npc.id : 0}`} who={npc} onClose={() => setNpc(null)} />}
-      {player !== null && (
-        <PlayerProfile
-          key={player}
-          playerId={player}
-          onClose={() => setPlayer(null)}
-          onOpenFullPage={() => {
-            parkOpenChat();
-            const id = player;
-            setPlayer(null);
-            setClubPage(null);
-            setFullPageEntity({ kind: "player", id });
-          }}
-          onContact={talk || resume ? undefined : (k) => {
-            setPlayer(null);
-            setClubPage(null);
-            setTalk(k);
-          }}
-          onManage={
-            trades
-              ? (id) => {
-                  setPlayer(null);
-                  setManage(id);
-                }
-              : undefined
-          }
-        />
-      )}
-      {scoutReportPlayer !== null && (
-        <ScoutReportDialog
-          key={scoutReportPlayer}
-          playerId={scoutReportPlayer}
-          onClose={() => setScoutReportPlayer(null)}
-          onTalks={
-            trades
-              ? (id) => {
-                  setScoutReportPlayer(null);
-                  setManage(id);
-                }
-              : undefined
-          }
-        />
-      )}
-
-      {overlay?.kind === "intl_prematch" && (
-        <IntlPreMatch
-          fixture={overlay.fixture}
-          busy={busy}
-          onPlay={playIntl}
-          onSquad={() => {
-            setOverlay(null);
-            setTab("page:international");
-          }}
-          onClose={() => setOverlay(null)}
-        />
-      )}
-
-      {overlay?.kind === "prematch" && header.next_fixture && (
-        <PreMatch
-          fixture={header.next_fixture}
-          header={header}
-          busy={busy === "Advancing…" || busy === "Opening matchday…" ? null : busy}
-          onPlay={play}
-          onTactics={() => {
-            setOverlay(null);
-            if (deferredPortalRefreshRef.current) {
-              deferredPortalRefreshRef.current = false;
-              setRefresh((r) => r + 1);
-              setDayRefresh((r) => r + 1);
+      <Suspense fallback={null}>
+        {npc && <NpcCardDialog key={`${npc.kind}:${"id" in npc ? npc.id : 0}`} who={npc} onClose={() => setNpc(null)} />}
+        {player !== null && (
+          <PlayerProfile
+            key={player}
+            playerId={player}
+            onClose={() => setPlayer(null)}
+            onOpenFullPage={() => {
+              parkOpenChat();
+              const id = player;
+              setPlayer(null);
+              setClubPage(null);
+              setFullPageEntity({ kind: "player", id });
+            }}
+            onContact={talk || resume ? undefined : (k) => {
+              setPlayer(null);
+              setClubPage(null);
+              setTalk(k);
+            }}
+            onManage={
+              trades
+                ? (id) => {
+                    setPlayer(null);
+                    setManage(id);
+                  }
+                : undefined
             }
-            setTab("tactics");
-          }}
-          onClose={() => {
-            setOverlay(null);
-            if (deferredPortalRefreshRef.current) {
-              deferredPortalRefreshRef.current = false;
-              setRefresh((r) => r + 1);
-              setDayRefresh((r) => r + 1);
+          />
+        )}
+        {scoutReportPlayer !== null && (
+          <ScoutReportDialog
+            key={scoutReportPlayer}
+            playerId={scoutReportPlayer}
+            onClose={() => setScoutReportPlayer(null)}
+            onTalks={
+              trades
+                ? (id) => {
+                    setScoutReportPlayer(null);
+                    setManage(id);
+                  }
+                : undefined
             }
-          }}
-        />
-      )}
+          />
+        )}
+
+        {overlay?.kind === "intl_prematch" && (
+          <IntlPreMatch
+            fixture={overlay.fixture}
+            busy={busy}
+            onPlay={playIntl}
+            onSquad={() => {
+              setOverlay(null);
+              setTab("page:international");
+            }}
+            onClose={() => setOverlay(null)}
+          />
+        )}
+
+        {overlay?.kind === "prematch" && header.next_fixture && (
+          <PreMatch
+            fixture={header.next_fixture}
+            header={header}
+            busy={busy === "Advancing…" || busy === "Opening matchday…" ? null : busy}
+            onPlay={play}
+            onTactics={() => {
+              setOverlay(null);
+              if (deferredPortalRefreshRef.current) {
+                deferredPortalRefreshRef.current = false;
+                setRefresh((r) => r + 1);
+                setDayRefresh((r) => r + 1);
+              }
+              setTab("tactics");
+            }}
+            onClose={() => {
+              setOverlay(null);
+              if (deferredPortalRefreshRef.current) {
+                deferredPortalRefreshRef.current = false;
+                setRefresh((r) => r + 1);
+                setDayRefresh((r) => r + 1);
+              }
+            }}
+          />
+        )}
+      </Suspense>
 
       {overlay?.kind === "season_end" && (
         <div className="modal-backdrop">
@@ -2185,78 +2241,80 @@ export default function CareerScreen({
           />
         </Suspense>
       )}
-      {holidayOpen && (
-        <HolidayDialog
-          today={header.date}
-          onClose={() => setHolidayOpen(false)}
-          onDone={async () => {
-            try {
-              setHeader(await api.careerHeader());
-            } catch {
-              /* ignore */
-            }
-            setRefresh((n) => n + 1);
-            setDayRefresh((n) => n + 1);
-          }}
-        />
-      )}
-      {newManagerOpen && (
-        <RetireLegacyModal
-          initialStep="new_manager"
-          currentDate={header.date}
-          onContinueSpectator={() => setNewManagerOpen(false)}
-          onStartedNewManager={(nextHeader) => {
-            setNewManagerOpen(false);
-            setHeader(nextHeader);
-            setOverlay(null);
-            setTab("home");
-            setRefresh((n) => n + 1);
-            setDayRefresh((n) => n + 1);
-          }}
-          onMainMenu={() => {
-            setNewManagerOpen(false);
-            exit();
-          }}
-          onClose={() => setNewManagerOpen(false)}
-        />
-      )}
-      {quickChat && (
-        <ChatDialog
-          kind={quickChat}
-          hostedByCareer
-          onLiveChange={reload}
-          onClose={(changed) => {
-            setQuickChat(null);
-            setChatReturnTo(null);
-            if (changed) {
+      <Suspense fallback={null}>
+        {holidayOpen && (
+          <HolidayDialog
+            today={header.date}
+            onClose={() => setHolidayOpen(false)}
+            onDone={async () => {
+              try {
+                setHeader(await api.careerHeader());
+              } catch {
+                /* ignore */
+              }
               setRefresh((n) => n + 1);
               setDayRefresh((n) => n + 1);
-            }
-          }}
-        />
-      )}
-      {dockedChat && (
-        <ChatDialog
-          key={`docked-${dockedChat.id ?? dockedChat.nonce ?? JSON.stringify(dockedChat.kind)}`}
-          kind={dockedChat.kind}
-          resumeId={dockedChat.id}
-          initialView={dockedChat.initialView}
-          initialDocked
-          hostedByCareer
-          onLiveChange={() => {
-            reload();
-            window.dispatchEvent(new CustomEvent("fsw-transfer-refresh"));
-          }}
-          onClose={(changed) => {
-            setDockedChat(null);
-            setChatReturnTo(null);
-            if (changed) {
+            }}
+          />
+        )}
+        {newManagerOpen && (
+          <RetireLegacyModal
+            initialStep="new_manager"
+            currentDate={header.date}
+            onContinueSpectator={() => setNewManagerOpen(false)}
+            onStartedNewManager={(nextHeader) => {
+              setNewManagerOpen(false);
+              setHeader(nextHeader);
+              setOverlay(null);
+              setTab("home");
+              setRefresh((n) => n + 1);
+              setDayRefresh((n) => n + 1);
+            }}
+            onMainMenu={() => {
+              setNewManagerOpen(false);
+              exit();
+            }}
+            onClose={() => setNewManagerOpen(false)}
+          />
+        )}
+        {quickChat && (
+          <ChatDialog
+            kind={quickChat}
+            hostedByCareer
+            onLiveChange={reload}
+            onClose={(changed) => {
+              setQuickChat(null);
+              setChatReturnTo(null);
+              if (changed) {
+                setRefresh((n) => n + 1);
+                setDayRefresh((n) => n + 1);
+              }
+            }}
+          />
+        )}
+        {dockedChat && (
+          <ChatDialog
+            key={`docked-${dockedChat.id ?? dockedChat.nonce ?? JSON.stringify(dockedChat.kind)}`}
+            kind={dockedChat.kind}
+            resumeId={dockedChat.id}
+            initialView={dockedChat.initialView}
+            initialDocked
+            hostedByCareer
+            onLiveChange={() => {
               reload();
               window.dispatchEvent(new CustomEvent("fsw-transfer-refresh"));
-            }
-          }}
-        />
-      )}
+            }}
+            onClose={(changed) => {
+              setDockedChat(null);
+              setChatReturnTo(null);
+              if (changed) {
+                reload();
+                window.dispatchEvent(new CustomEvent("fsw-transfer-refresh"));
+              }
+            }}
+          />
+        )}
+      </Suspense>
       {kickfeedAuthor && (
         <Suspense fallback={null}>
           <KickfeedAuthorDialog author={kickfeedAuthor} onClose={() => setKickfeedAuthor(null)} />

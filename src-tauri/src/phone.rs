@@ -13,15 +13,15 @@ use fsw_core::career::{agenda, Career};
 use fsw_core::model::{Id, World};
 use fsw_core::talk::comms::Subject;
 use fsw_core::talk::phone::{
-    self, AskContactResult, CallAttemptResult, CallRecord, ContactEntry, CreateGroupResult, MsgStatus, PhoneView, SendKickChatResult, ThreadKind, ThreadView,
-    WorldTarget,
+    self, AskContactResult, CallAttemptResult, CallRecord, ContactEntry, CreateGroupResult, MsgStatus, PhoneBadge, PhoneView, SendKickChatResult, ThreadKind,
+    ThreadView, WorldTarget,
 };
 use fsw_core::talk::{self, grounding, model_text, whereabouts, Who};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use super::ai::{self, AiState};
-use super::{with_career, AppState};
+use super::{with_career, with_career_mut, with_career_read, AppState};
 
 // ------------------------------------------------------------------ LLM helpers
 
@@ -193,8 +193,18 @@ fn ground_text(state: &State<'_, AppState>, context: &str, text: &str) -> String
 // ------------------------------------------------------------------ commands
 
 #[tauri::command(async)]
+pub fn phone_badge(state: State<AppState>) -> Result<PhoneBadge, String> {
+    with_career_read(&state, "phone_badge", |_, c, _| Ok(phone::badge(c)))
+}
+
+#[tauri::command(async)]
 pub fn phone_view(state: State<AppState>) -> Result<PhoneView, String> {
-    with_career(&state, |w, c, _| Ok(phone::view(w, c)))
+    if let Some(view) = with_career_read(&state, "phone_view", |w, c, _| {
+        Ok(phone::is_ready(c).then(|| phone::view_read(w, c)))
+    })? {
+        return Ok(view);
+    }
+    with_career_mut(&state, "phone_view", |w, c, _| Ok(phone::view(w, c)))
 }
 
 #[tauri::command(async)]
