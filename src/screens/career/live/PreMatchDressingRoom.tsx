@@ -4,7 +4,7 @@ import type { MatchdayOverview } from "../../../pds/types";
 import Crest from "../../../components/Crest";
 import Kit from "../../../components/Kit";
 import { resolveAwayKit } from "./kitColors";
-import TeamTalk, { type Talks } from "./TeamTalk";
+import TeamTalk, { type TalkRoomScene, type Talks } from "./TeamTalk";
 import {
   buildSocialRoundup,
   buildStaffReaction,
@@ -74,6 +74,8 @@ export interface PreMatchDressingRoomProps {
   talks: Talks;
   onTalk?: (t: Talks) => void;
   onSnapshot?: (s: LiveSnapshot) => void;
+  /** For the team talk in the 3D dressing room. */
+  talkScene?: TalkRoomScene;
   onSelectStage?: (stage: Extract<PreMatchStage, "team_news" | "dressing_room">) => void;
   onOpenTactics: () => void;
   onProceedToPreview?: () => void;
@@ -104,6 +106,7 @@ export default function PreMatchDressingRoom({
   talks,
   onTalk,
   onSnapshot,
+  talkScene,
   onSelectStage,
   onOpenTactics,
   onProceedToPreview,
@@ -561,6 +564,7 @@ export default function PreMatchDressingRoom({
                 talks={talks}
                 onTalk={onTalk ?? (() => {})}
                 onSnapshot={onSnapshot ?? (() => {})}
+                scene={talkScene}
               />
             </div>
           </div>

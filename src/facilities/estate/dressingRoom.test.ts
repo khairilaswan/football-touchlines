@@ -58,6 +58,28 @@ test("the shirts 1 to 18 hang in their places", () => {
   }
 });
 
+test("whoever sits in the room wears his shirt, and the free places keep theirs", () => {
+  const taken = new Set([1, 2, 3, 10]);
+  const cells = (level: number, seated: ReadonlySet<number>) => {
+    const team = { primary: "#034694", secondary: "#ffffff", numbers: Array(18).fill("7"), taken: seated, people: new T.Group() };
+    const { scene, shade } = furnish(planOf(level), high, team),
+      hanging = new Set<number>();
+    scene.traverse((o) => {
+      if (!(o instanceof T.Mesh) || !o.geometry.attributes.print) return;
+      const { position, print } = o.geometry.attributes;
+      // The plates hang above the shirts.
+      for (let i = 0; i < print.count; i++) if (print.getZ(i) >= 0 && position.getY(i) < 2.4) hanging.add(print.getZ(i) + 1);
+    });
+    return { hanging, shade: shade.geometry.attributes.position?.count ?? 0 };
+  };
+  const some = cells(4, taken);
+  expect([...some.hanging].sort((a, b) => a - b)).toEqual(Array.from({ length: 18 }, (_, i) => i + 1).filter((n) => !taken.has(n)));
+  // A full room of the plainest kind has neither shirts nor plates left to draw.
+  const full = cells(1, new Set(Array.from({ length: 18 }, (_, i) => i + 1)));
+  expect(full.hanging.size).toBe(0);
+  expect(full.shade).toBe(0);
+});
+
 test("a better room has timber and lit lockers, and a worn one shows it", () => {
   const count = (level: number, surface: string) => boxes(furnish(planOf(level), high).scene).filter((b) => b.surface === surface).length;
   const lamps = (level: number) => boxes(furnish(planOf(level), high).scene).filter((b) => b.wear < 0).length;

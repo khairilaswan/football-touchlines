@@ -72,7 +72,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     bodyHair = { value: 0 };
   // How loose the shirt and shorts are, and how deep their creases go.
   const fit = new T.Vector4(0, 0, 1, 1);
-  const over = new T.Vector2(); // 1 where the socks cover the knees, and where a boot's collar covers the socks
+  const over = new T.Vector2(); // 1 where the socks cover the knees and -1 where they leave the calves bare, and 1 where a boot's collar covers the socks
   const bootDesign = { value: 0 },
     bootSecond = new T.Color();
   const armband = { value: 0 },
@@ -108,12 +108,12 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const physical = budget.detail > 0;
   const ajar = { value: 0 }; // lit teeth between resting lips would look like a white line
   const faces = Object.fromEntries(meta.faces.names.map((name, k) => [name, k]));
-  /** Mix the expressions. A player's own temper and the moment decide how joy and disappointment look on him. */
-  const feel = (time: number, offset: number, blink: number, effort: number, fatigue: number, gasp: number, joy: number, upset: number) => {
+  /** Mix the expressions. A player's own temper and the moment decide how joy and disappointment look on him. `smile` keeps his mouth shut. */
+  const feel = (time: number, offset: number, blink: number, effort: number, fatigue: number, gasp: number, joy: number, upset: number, smile: number) => {
     const { smoothstep } = T.MathUtils;
     const temper = 0.5 + 0.5 * Math.sin(offset * 7.3 + 1);
     const swell = 0.5 + 0.35 * Math.sin(time * 1.9 + offset * 3) + 0.15 * Math.sin(time * 4.3 + offset);
-    const calm = Math.max(0, 1 - joy - upset);
+    const calm = Math.max(0, 1 - joy - upset - smile);
     const laugh = joy * smoothstep(joy, 0.45, 0.9);
     const roar = laugh * smoothstep(temper + swell, 0.8, 1.5);
     const angry = upset * smoothstep(temper + 0.4 * swell, 0.5, 0.9);
@@ -122,7 +122,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     const strain = calm * smoothstep(effort, 0.75, 1) * (0.15 + 0.2 * temper);
     const tired = (calm - strain) * Math.min(1, 0.75 * gasp + 0.45 * fatigue + 0.3 * effort) * breath;
     const set = (name: string, much: number) => (faceMix[faces[name]] = much);
-    set("smile", (joy - laugh) * 1.1);
+    set("smile", (joy - laugh) * 1.1 + smile);
     set("joy", (laugh - roar) * (0.75 + 0.25 * swell));
     set("roar", roar * (0.8 + 0.25 * swell));
     set("anger", angry);
@@ -136,7 +136,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     set("blink", blink * (1 - 0.3 * Math.max(laugh, strain, 0.7 * upset)));
     // The corners do not rise equally. Supply the dynamic part separately
     // so the resting shape is preserved across changes of expression.
-    expression.set(joy, upset, strain, tired);
+    expression.set(joy + smile, upset, strain, tired);
   };
   const expression = new T.Vector4();
   const material = physical
@@ -153,8 +153,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   material.userData.prints = prints;
   const [mouthY] = meta.face;
   const motion = kitMotion(budget.detail);
+  const benchTop = { value: -1e3 };
   const garment = {
-    tracksuit: suit, longSleeves: sleeves, armband, fit: { value: fit }, over: { value: over }, ...motion.uniforms,
+    tracksuit: suit, longSleeves: sleeves, armband, benchTop, fit: { value: fit }, over: { value: over }, ...motion.uniforms,
     planes: { value: planes }, spacing: { value: spacing }, profileShape: { value: profileShape },
     grooming: { value: grooming },
     browShape: { value: browShape }, faceShape: { value: features },
@@ -818,6 +819,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       return (pixels: number, intro?: number) => motion.sample(mesh.skeleton.bones, pixels, lastTime, intro);
     },
     resetMotion: motion.reset,
+    /** He sits on a bench of this height, in the space of his mesh. */
+    sit(height: number) {
+      benchTop.value = height;
+    },
     attend(time: number, offset: number, lead: number, elevation: number) {
       fixate(gaze, time, offset, lead, elevation);
     },
@@ -838,7 +843,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       const [boot, second, sole] = official || (outfit.tracksuit && !person) ? PLAIN.colours : choice.colours;
       bootSecond.set(second);
       bootDesign.value = choice.design;
-      over.set(Number(choice.socks === SOCKS.high), Number(choice.boots === BOOTS.collared));
+      over.set(Number(choice.socks === SOCKS.high) - Number(choice.socks === SOCKS.low), Number(choice.boots === BOOTS.collared));
       fit.set(choice.shirt, choice.shorts, 1 + 0.45 * choice.shirt, 1 + 0.4 * choice.shorts);
       [shirt, trim, trim, shorts, socks, boot, sole, keeper ? "#ecf0ea" : "#17191d"].forEach((c, i) => colours[i].set(c));
       if (pattern === "plain") colours[1].set(shirt);
@@ -897,13 +902,13 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     captain(on: boolean) {
       armband.value = Number(on);
     },
-    animate(time: number, offset: number, effort: number, fatigue: number, gasp: number, joy: boolean | number, upset: boolean | number, contact: number) {
+    animate(time: number, offset: number, effort: number, fatigue: number, gasp: number, joy: boolean | number, upset: boolean | number, contact: number, smile = 0) {
       // Replay time and a per-player phase give independent blinks and
       // short glances without timers drifting when the match is paused.
       const blink = blinkAt(time, offset);
       body.breathe(time, offset, effort, fatigue);
       fixate(gaze, time, offset);
-      feel(time, offset, blink, effort, fatigue, gasp, Number(joy), Number(upset));
+      feel(time, offset, blink, effort, fatigue, gasp, Number(joy), Number(upset), smile);
       // Retain marks from a fall through recovery. Clear the history on
       // substitutions and replay cuts instead of staining an earlier frame.
       const elapsed = time - lastTime;

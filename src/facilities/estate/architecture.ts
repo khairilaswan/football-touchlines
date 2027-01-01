@@ -15,7 +15,7 @@ export const steel = 0x435461,
   asphalt = 0x5b5d5e;
 
 /** How weathered a plot looks, 0 to 1. Repair brings the shine back. An empty plot has nothing to weather. */
-export const wearOf = ({ row }: Plot) => (row.level ? Math.max(0, 85 - row.condition) / 85 : 0);
+export const wearOf = ({ row }: { row: Pick<Plot["row"], "level" | "condition"> }) => (row.level ? Math.max(0, 85 - row.condition) / 85 : 0);
 
 export type Point = [x: number, y: number, z: number];
 type Part = Parameters<Blocks["add"]>;

@@ -4,6 +4,8 @@ export const kitParameters = `
       uniform vec4 fit;
       uniform vec2 over;
       uniform float tracksuit, longSleeves, armband;
+      // Height of the bench that he sits on, or far below him.
+      uniform float benchTop;
       // Per side: arm swing, elevation, thigh swing and knee flex.
       // Lag stores the response of the shirt, sleeve and shorts respectively.
       uniform vec4 rightPull, leftPull, rightLag, leftLag, torsoPull;
@@ -48,8 +50,9 @@ const cut = `
       // coarser cloth of a distant player.
       if(tracksuit<.5&&position.y<-.15&&abs(position.x)<.25){
         float hemline=-.306-.032*fit.y;
-        float covered=part<.5?.006*(1.-detail.y)*max(smoothstep(hemline+.004,hemline+.022,position.y),
-            over.x*smoothstep(-.368,-.378,position.y)):
+        // A bent knee pushes the shin through the front of a sock that ends below it.
+        float covered=part<.5?.006*(1.-detail.y)*max(max(smoothstep(hemline+.004,hemline+.022,position.y),
+            over.x*smoothstep(-.368,-.378,position.y)),2.3*(1.-abs(over.x))*smoothstep(-.472,-.490,position.y)):
           part>2.5&&part<3.5?.004*over.y*(1.-detail.y)*smoothstep(-.822,-.830,position.y):0.;
         transformed-=normal*covered;
       }
@@ -122,7 +125,14 @@ const cut = `
 `;
 
 export function dressVertex(source: string) {
-  return source.replace("#include <skinning_vertex>", cut + "\n#include <skinning_vertex>");
+  return source.replace(
+    "#include <skinning_vertex>",
+    cut +
+      `
+      #include <skinning_vertex>
+      // The wide legs of the shorts lie on the bench. Cut by it, their hems would show as rings before it.
+      if(part>1.5&&part<2.5)transformed.y=max(transformed.y,benchTop);`,
+  );
 }
 
 // A soft ridge followed by a narrower, darker valley. Unlike a repeating

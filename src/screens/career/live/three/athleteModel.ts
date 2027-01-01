@@ -325,6 +325,12 @@ export async function loadAthlete(signal: AbortSignal): Promise<AthleteArt> {
   return { meta, features, kit, skins, motion: await moves, ...parseAthlete(meta, bin) };
 }
 
+/** Frees the shapes and pictures that all bodies of one view share. */
+export function freeAthlete({ geometries, features, kit, faces, skins }: AthleteArt) {
+  geometries.forEach((g) => g.dispose());
+  [features, kit, faces, ...skins].forEach((map) => map.dispose());
+}
+
 /** Which MakeHuman hair style a player wears (-1: none) and how much of
  * the scalp is painted in the hair colour (buzz cuts, cornrows, under hair). */
 export function hairCut(styles: string[], p: Identity) {

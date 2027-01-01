@@ -160,3 +160,41 @@ fn team_talk_patience_mentions_and_guest_speaker() {
     let side = session.side();
     assert!(session.snapshot().mood[side] < before[side]);
 }
+
+/// The 3D dressing room shows these: what was said, to whom, and nobody else.
+#[test]
+fn everybody_feels_what_was_said_to_him() {
+    let (world, c, _) = setup(4405);
+    let (mut session, start) = live::start(&world, &c).unwrap();
+    let side = usize::from(start.side);
+    let sheet = if side == 0 { &start.home } else { &start.away };
+    let (first, second) = (sheet.starters[3].id, sheet.starters[4].id);
+    let sub = start_sub(&start, side);
+    let of = |list: &[(u32, f32)], id: u32| list.iter().find(|x| x.0 == id).expect("in the room").1;
+
+    let before = session.feelings();
+    assert_eq!(before.len(), sheet.starters.len() + sheet.bench.len(), "the whole squad, each once");
+    assert!(before.iter().all(|x| x.1 == 0.0), "nothing has been said yet");
+
+    // A word with one starter, one with a substitute, then the whole team.
+    session.command(MatchCommand::Verdict { tone: Shout::Rage, team_talk: true, mood: 0.0, fire: 0.0, focus: 0.0, players: vec![(first, -0.4)] }).unwrap();
+    session.command(MatchCommand::Brief { player: sub, shout: Shout::Encourage, lift: 0.3 }).unwrap();
+    let words = session.feelings();
+    assert!(of(&words, first) < -0.15);
+    assert!((of(&words, sub) - 0.3).abs() < 1e-4);
+    assert_eq!(of(&words, second), 0.0);
+    session.command(MatchCommand::Verdict { tone: Shout::Praise, team_talk: true, mood: 0.3, fire: 0.0, focus: 0.0, players: vec![] }).unwrap();
+    let team = session.feelings();
+    assert!(team.iter().zip(&words).all(|(now, then)| now.0 == then.0 && now.1 > then.1), "praise for the team reaches everybody");
+
+    // After the match the talk counts for those who played, as in the career.
+    while !session.finished() {
+        session.advance(60.0 * 60.0);
+    }
+    let end = session.feelings();
+    session.post_mood(None, 5).unwrap();
+    let after = session.feelings();
+    let idle = sheet.bench.iter().map(|p| p.id).find(|id| session.snapshot().players.iter().all(|p| p.id != *id || p.minutes == 0)).expect("somebody stays on the bench");
+    assert!(of(&after, second) > of(&end, second));
+    assert_eq!(of(&after, idle), of(&end, idle));
+}
