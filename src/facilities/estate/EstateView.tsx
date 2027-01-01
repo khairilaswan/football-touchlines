@@ -10,6 +10,7 @@ import type { Viewer } from "./viewer";
 import "./estate.css";
 import { Designer, Tour } from "./Studio";
 import TrainingGround from "./TrainingGround";
+import CanteenWindow from "../canteen/CanteenWindow";
 import { money, niceDate } from "../../api";
 import { Blueprint } from "./Blueprint";
 import Masterplan, { SitePicker } from "./Masterplan";
@@ -24,6 +25,8 @@ interface Props {
   submit: (c: FacilitiesChange) => Promise<boolean>;
   busy: boolean;
   error: string | null;
+  /** After a chat in the canteen, which takes time. */
+  onTime: () => void;
 }
 
 function note(p: Plot) {
@@ -38,9 +41,9 @@ function Dot({ p, index }: { p: Plot; index: number }) {
   return <span className={"estate-dot " + state}>{p.issues ? "!" : String(index + 1).padStart(2, "0")}</span>;
 }
 
-export default function EstateView({ view, card, problems, board, submit, busy, error }: Props) {
+export default function EstateView({ view, card, problems, board, submit, busy, error, onTime }: Props) {
   const [planning, setPlanning] = useState(false);
-  const [studio, open] = useState<"design" | "tour" | "history" | "training">();
+  const [studio, open] = useState<"design" | "tour" | "history" | "training" | "canteen">();
   const designWorks = view.stadium?.stand_works;
   const request = view.estate?.request?.stadium;
   const stadiumRow = view.facilities.find((f) => f.kind === "stadium");
@@ -222,6 +225,9 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
             <button className="secondary" onClick={() => open("training")}>
               Watch training
             </button>
+            <button className="secondary" onClick={() => open("canteen")}>
+              Canteen
+            </button>
             <button className="secondary" onClick={() => open("history")}>
               Through the years
             </button>
@@ -248,6 +254,7 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
       {studio === "design" && <Designer {...props} />}
       {(studio === "tour" || studio === "history") && <Tour {...props} history={studio === "history"} />}
       {studio === "training" && <TrainingGround refresh={view} onClose={() => open(undefined)} />}
+      {studio === "canteen" && <CanteenWindow refresh={view} onClose={() => open(undefined)} onChange={onTime} />}
       {designWorks && estate && (
         <div className="mp-status">
           <strong>Stadium works · {estate.available.toLocaleString()} available</strong>

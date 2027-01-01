@@ -47,6 +47,7 @@ import { academyTeams } from "../../facilities/types";
 type View = "plan" | "squad" | "coaches" | "report";
 
 const TrainingGround = lazy(() => import("../../facilities/estate/TrainingGround"));
+const CanteenWindow = lazy(() => import("../../facilities/canteen/CanteenWindow"));
 const POSITIONS: Position[] = ["GK", "LB", "CB", "RB", "DM", "CM", "LW", "AM", "RW", "ST"];
 const UNIT_NAMES: Record<TrainingUnit, string> = { keepers: "Keepers", back_line: "Back line", front_line: "Front line" };
 const CATEGORY_NAMES: Record<TrainingCategory, string> = { fitness: "Fitness", technical: "Ball work", tactical: "Tactical", goalkeeping: "Goalkeeping" };
@@ -151,6 +152,7 @@ export default function TrainingPanel({
   const [picked, setPicked] = useState<Id | null>(null);
   const [pending, setPending] = useState(false);
   const [watching, setWatching] = useState(false);
+  const [atLunch, setAtLunch] = useState(false);
   /** The diary, while a visit to an academy team is being planned. */
   const [diary, setDiary] = useState<AgendaView | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -239,6 +241,11 @@ export default function TrainingPanel({
       <button type="button" className="secondary small" onClick={() => setWatching(true)} data-tip="See the squad train in 3D. It takes no time.">
         Watch training
       </button>
+      {!isSubTeam && (
+        <button type="button" className="secondary small" onClick={() => setAtLunch(true)} data-tip="See who eats with whom, and join a table. To look takes no time.">
+          Canteen
+        </button>
+      )}
       {isSubTeam && (
         <button type="button" className="secondary small" onClick={planVisit} data-tip={`Plan a visit to ${academyTeams[team]} training in your diary.`}>
           Add to schedule
@@ -251,6 +258,11 @@ export default function TrainingPanel({
       {watching && (
         <Suspense fallback={null}>
           <TrainingGround team={team} refresh={refresh} onClose={() => setWatching(false)} />
+        </Suspense>
+      )}
+      {atLunch && (
+        <Suspense fallback={null}>
+          <CanteenWindow refresh={refresh} onClose={() => setAtLunch(false)} onChange={onChange} />
         </Suspense>
       )}
       {isSubTeam && diary && (
@@ -637,7 +649,7 @@ function PlanTab({
   const visibleHours = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
   const bandBefore: Record<number, string> = {
     0: "Morning · 09:00–12:00",
-    3: "Midday Free & Easy · 12:00–14:00",
+    3: "Midday lunch & free time · 12:00–14:00",
     5: "Afternoon · 14:00–18:00",
     9: "Extra hours · 18:00–22:00",
   };
@@ -1027,6 +1039,7 @@ function PlanTab({
                         day.venue_key ?? (day.match_today ? (day.match_away ? "away_stadium" : "stadium") : day.rest_day ? "home" : "training_ground");
                       const cellEvents = eventsByHour.get(h) ?? [];
                       const isMatchSlot = day.match_today && h === matchHourIdx;
+                      const lunch = day.lunch === startMin;
 
                       if (!isPlanned) {
                         return (
@@ -1098,6 +1111,7 @@ function PlanTab({
 
                       const tipParts: string[] = [];
                       const baseTip = sessionTip(sessions.get(cur));
+                      if (lunch) tipParts.push("The squad eats together in the canteen.");
                       if (baseTip) tipParts.push(baseTip);
                       if (isAsstTweak) tipParts.push("Tailored by your assistant for this fixture and squad state.");
                       if (isMgrOverride) tipParts.push("Manual manager override — assistant delegation stays active for the 2-week plan.");
@@ -1154,7 +1168,7 @@ function PlanTab({
                               <optgroup label="Break & Rest">
                                 {breakOptions.map((x) => (
                                   <option key={x.session} value={x.session}>
-                                    {x.name}
+                                    {lunch && x.session === cur ? "Lunch" : x.name}
                                   </option>
                                 ))}
                               </optgroup>

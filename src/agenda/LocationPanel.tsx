@@ -67,6 +67,7 @@ import "./location-panel.css";
 const CityPage = lazy(() => import("../city/CityPage"));
 const HomePage = lazy(() => import("../home/HomePage"));
 const TrainingGround = lazy(() => import("../facilities/estate/TrainingGround"));
+const CanteenWindow = lazy(() => import("../facilities/canteen/CanteenWindow"));
 
 const SUMMON_PLACES: Place[] = ["office", "training_ground", "academy", "boardroom"];
 
@@ -166,6 +167,7 @@ export default function LocationPanel({
   const [atDesk, setAtDesk] = useState(false);
   /** The team that trains in the 3D window. */
   const [training, setTraining] = useState<GroundTeam>();
+  const [canteen, setCanteen] = useState(false);
   const [hereGroup, setHereGroup] = useState<string>("all");
   const [hereQuery, setHereQuery] = useState("");
   const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
@@ -779,9 +781,14 @@ export default function LocationPanel({
               <div className="loc-action-block">
                 <div className="row tight">
                   {n.place === "training_ground" ? (
-                    <button type="button" className="secondary" onClick={() => setTraining("senior")}>
-                      Watch in 3D
-                    </button>
+                    <>
+                      <button type="button" className="secondary" onClick={() => setTraining("senior")}>
+                        Watch in 3D
+                      </button>
+                      <button type="button" className="secondary" onClick={() => setCanteen(true)}>
+                        Canteen in 3D
+                      </button>
+                    </>
                   ) : (
                     (["reserve", "youth"] as const).map((team) => (
                       <button key={team} type="button" className="secondary" onClick={() => setTraining(team)}>
@@ -790,7 +797,7 @@ export default function LocationPanel({
                     ))
                   )}
                 </div>
-                <p className="small muted loc-next-copy">See the squad train from the touchline. Takes no time.</p>
+                <p className="small muted loc-next-copy">{n.place === "training_ground" ? "See the squad train from the touchline, or eat in the canteen. To look takes no time." : "See the squad train from the touchline. Takes no time."}</p>
               </div>
             )}
 
@@ -1238,6 +1245,18 @@ export default function LocationPanel({
       {training && (
         <Suspense fallback={null}>
           <TrainingGround team={training} refresh={refresh} onClose={() => setTraining(undefined)} />
+        </Suspense>
+      )}
+      {canteen && (
+        <Suspense fallback={null}>
+          <CanteenWindow
+            refresh={refresh}
+            onClose={() => setCanteen(false)}
+            onChange={() => {
+              agendaApi.view().then(setLiveView).catch(() => {});
+              onChange();
+            }}
+          />
         </Suspense>
       )}
 

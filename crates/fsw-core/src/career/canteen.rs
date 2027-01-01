@@ -90,6 +90,8 @@ pub struct Table {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Canteen {
     pub club_id: Id,
+    /// Name of the club.
+    pub club: String,
     pub date: Date,
     /// The time now, in minutes after midnight.
     pub minute: u16,
@@ -233,6 +235,7 @@ pub fn view(world: &World, career: &Career) -> Result<Canteen, String> {
     };
     let mut out = Canteen {
         club_id: club.id,
+        club: club.name.clone(),
         date: career.date,
         minute: now,
         lunch,

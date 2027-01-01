@@ -1,17 +1,19 @@
 import * as T from "three";
 import { shrug } from "../../screens/career/live/three/ik";
+import { followPath } from "../../screens/career/live/three/procession";
 import { benchPose } from "../../screens/career/live/three/touchlinePose";
 import type { Dressed } from "./person";
 
-// One person on a chair of the press room: what the hands do, whom he or she
-// looks at, and what the words do to them. Every hand goes to a place with a
+// One person on a chair, in the press room, the office or the canteen: what
+// the hands do, whom he or she looks at, and what the words do to them. Every
+// hand goes to a place with a
 // turn of its own, so that no two jobs need a way from one to the other.
 
 const { sin, cos, atan2, hypot, max, min, exp, PI } = Math;
 const { clamp, lerp, smoothstep } = T.MathUtils;
 
-/** What somebody is here to do. `table` is the manager or whoever came along, and `papers` the press officer. */
-export type Job = "laptop" | "notes" | "phone" | "camera" | "listen" | "table" | "papers";
+/** What somebody is here to do. `table` is the manager or whoever came along, `papers` the press officer, and `meal` is lunch in the canteen. */
+export type Job = "laptop" | "notes" | "phone" | "camera" | "listen" | "table" | "papers" | "meal";
 export type Reaction = "laugh" | "nod" | "shake" | "jolt" | "scribble" | "mutter" | "flash";
 
 /** Seconds that each lasts. */
@@ -29,7 +31,7 @@ export interface Chair {
 }
 
 /** A hand, in the space of the chair: metres to the left, up from the floor and ahead. */
-interface Hold {
+export interface Hold {
   /** The wrist */
   at: T.Vector3;
   /** Where the fingers point, and where the palm faces. */
@@ -37,7 +39,7 @@ interface Hold {
   palm: T.Vector3;
   grip: number;
 }
-const hold = (at: [number, number, number], fingers: [number, number, number], palm: [number, number, number], grip: number): Hold => ({
+export const hold = (at: [number, number, number], fingers: [number, number, number], palm: [number, number, number], grip: number): Hold => ({
   at: new T.Vector3(...at),
   fingers: new T.Vector3(...fingers),
   palm: new T.Vector3(...palm),
@@ -104,6 +106,23 @@ function turnOf({ fingers, palm }: Pick<Hold, "fingers" | "palm">, side: number,
   return out.setFromRotationMatrix(basis.makeBasis(X, Y, Z));
 }
 
+/** What is on the tray, in the space of the chair and from the height of the table: the middle of the plate, and the glass beside it. */
+export const PLATE = { y: 0.03, z: 0.47 },
+  GLASS = { x: 0.155, y: 0.065, z: 0.55 };
+/** From the wrist to the end of the fork. */
+const FORK = 0.225;
+/** One mouthful, in seconds. */
+const MOUTHFUL = 5.4;
+/** Somebody on his feet: where he is, how far he has walked, and how far he bends over a table, 0 to 1. */
+export interface Stride {
+  x: number;
+  z: number;
+  yaw: number;
+  distance: number;
+  speed: number;
+  bent?: number;
+}
+
 /** A hand on its way, like a weight on a soft spring: it starts and stops gently. */
 class Hand {
   readonly at = new T.Vector3();
@@ -157,6 +176,13 @@ export class Guest {
   readonly main: 0 | 1;
   /** How far the microphone is up, for whoever asks. */
   mic = 0;
+  /** At a meal: the glass is in the other hand. */
+  drinks = false;
+  /** At a meal: nobody to talk to, so the eyes stay on the plate. */
+  alone = false;
+  /** How far the fork is at the mouth, and the glass. */
+  private bite = 0;
+  private sip = 0;
 
   constructor(
     readonly chair: Chair,
@@ -256,8 +282,9 @@ export class Guest {
       dice = (k: number) => (sin(Math.floor(slow) * 12.9 + k + ph * 78) * 43758.5) % 1;
     const working = job === "laptop" || job === "notes",
       share = lerp(0.62, 0.3, heat);
+    if (job === "meal") this.eats(time, talking || attention > 0.5);
     const head = working && Math.abs(dice(1)) < share && beat > 0.2 ? 1 : 0;
-    const work = working ? max(scribble, head * (1 - attention)) * (1 - max(this.mic, talk, 0.75 * now.raise)) : job === "papers" ? Number(Math.abs(dice(4)) < 0.45) * (1 - attention) : 0;
+    const work = working ? max(scribble, head * (1 - attention)) * (1 - max(this.mic, talk, 0.75 * now.raise)) : job === "papers" ? Number(Math.abs(dice(4)) < 0.45) * (1 - attention) : job === "meal" ? this.looksDown(Math.abs(dice(4)), talk) * (1 - attention) : 0;
     now.work = near(now.work, work, 3);
     const aside = calm ? 0 : max(mutter, Number(Math.abs(dice(2)) < 0.12 && beat > 0.5 && beat < 0.68 && !talking && !this.asking && job !== "camera" && job !== "table"));
 
@@ -273,7 +300,7 @@ export class Guest {
     const whom = dice(3) > 0 ? 1 : -1;
     side = lerp(side, whom * 0.95, aside);
     side = lerp(side, 0.1 * sin(ph * 3), now.work * (1 - aside));
-    const down = job === "papers" || job === "table" ? 0.62 : job === "laptop" ? 0.56 : 0.66;
+    const down = job === "papers" || job === "table" ? 0.62 : job === "meal" ? 0.5 : job === "laptop" ? 0.56 : 0.66;
     now.yaw = near(now.yaw, side, 5);
     now.body = near(now.body, clamp(side, -0.7, 0.7), 1.6);
     now.pitch = near(now.pitch, lerp(-clamp(rise, -0.3, 0.3), down, now.work), 5.5);
@@ -282,6 +309,7 @@ export class Guest {
     const posture =
       job === "table" ? 0.2 + 0.05 * sin(time * 0.13) + 0.05 * talk
       : job === "papers" ? 0.16 + 0.07 * now.work
+      : job === "meal" ? 0.2 + 0.05 * sin(ph * 2.3) + 0.06 * now.work + 0.07 * this.bite - 0.08 * this.sip - 0.08 * talk + (this.alone ? 0.08 : 0)
       : job === "camera" ? 0.1
       : 0.02 + 0.1 * sin(ph * 2.3) + 0.1 * now.work + 0.11 * heat - 0.05 * max(talk, this.mic);
     now.lean = near(now.lean, posture, 1.7);
@@ -313,6 +341,7 @@ export class Guest {
     if (this.fresh) this.measure();
     this.head.set(0, 0.045, 0.05).applyMatrix4(skull.matrixWorld);
 
+    if (this.sip) skull.rotation.x -= 0.2 * this.sip;
     for (const hand of this.hands) this.arm(hand, scene, { jump, dt, talk, said, heat, scribble, shot });
     // The sleeves were sewn for a relaxed hand.
     surface.grip.set(this.hands[0].grip, this.hands[1].grip);
@@ -396,7 +425,10 @@ export class Guest {
       to = hold([e * 0.17, table + 0.035, 0.36 + 0.02 * beat(0.4)], [-e * 0.45, -0.05, 0.9], [-e * 0.05, -1, 0], 0.18);
       if (main && now.work > 0.5) to = hold([e * (0.1 + 0.02 * beat(0.7)), table + 0.045, 0.37], [-e * 0.3, -0.12, 1], [-e * 0.6, -0.8, 0], 0.5);
     }
-    else if (job === "listen" && main && talk > 0.02 && this.mic <= 0.02) {
+    else if (job === "meal") {
+      to = this.feeds(main, e, talk, beat);
+      quick = 9;
+    } else if (job === "listen" && main && talk > 0.02 && this.mic <= 0.02) {
       // One hand makes the point, above the lap.
       to = blend(
         to,
@@ -443,7 +475,17 @@ export class Guest {
         );
     }
     hand.go(to, jump ? 0 : dt, quick);
+    this.settle(hand, asks);
+  }
 
+  /** The arm follows its hand. `asks` is how far it is up for a question. */
+  private settle(hand: Hand, asks = 0) {
+    const { job } = this,
+      { bones: b } = this.body,
+      e = hand.side,
+      i = e === 1 ? 12 : 6,
+      [arm, elbow, wrist] = [b[i], b[i + 1], b[i + 2]],
+      collar = b[e === 1 ? 19 : 18];
     const point = this.place(new T.Vector3().copy(hand.at));
     // Elbows hang, and go out a little when the hand is up.
     const lifted = smoothstep(hand.at.y, this.lap.y + 0.35, this.lap.y + 0.8);
@@ -470,6 +512,71 @@ export class Guest {
     if (angle > 1.15) foreQ.slerp(none, 1 - 1.15 / angle);
     wrist.quaternion.copy(foreQ);
     arm.updateMatrixWorld(true);
+  }
+
+  /** One mouthful after another, a drink now and then, and a pause. Nobody puts a fork into the mouth while talking. */
+  private eats(time: number, busy: boolean) {
+    const at = time / MOUTHFUL + this.own * 9.7,
+      u = at % 1,
+      luck = Math.abs((sin(Math.floor(at) * 7.13 + this.own * 311) * 43758.5) % 1),
+      up = smoothstep(u, 0.34, 0.46) * (1 - smoothstep(u, 0.55, 0.68));
+    const drinks = luck < 0.16,
+      eats = luck > 0.34;
+    this.bite = busy || !eats ? 0 : up;
+    this.sip = busy || !drinks ? 0 : up;
+    this.drinks = !busy && drinks && u > 0.2 && u < 0.84;
+  }
+  /** Down to the plate while the fork is busy there, and up to the others between two mouthfuls. */
+  private looksDown(luck: number, talk: number) {
+    return (this.alone ? 0.95 : luck < 0.5 ? 0.85 : 0.1) * (1 - 0.85 * max(this.bite, this.sip)) * (1 - talk);
+  }
+  private feeds(main: boolean, e: number, talk: number, beat: (rate: number, k?: number) => number): Hold {
+    const { table, bite, sip } = this,
+      y = table + PLATE.y;
+    const mouth = spot.set(0, -0.036, 0.142).applyMatrix4(this.body.bones[2].matrixWorld);
+    this.local(mouth);
+    /** The end of the fork goes to `p`. */
+    const fork = (p: [number, number, number], fingers: [number, number, number], palm: [number, number, number]) => {
+      const to = hold(p, fingers, palm, 0.62);
+      to.fingers.normalize();
+      to.at.addScaledVector(to.fingers, -FORK);
+      return to;
+    };
+    if (main) {
+      const stab = 0.014 * max(0, beat(3.1)) * (1 - talk);
+      const low = fork([0.035 * beat(0.9), y + 0.012 + stab, PLATE.z + 0.03 * beat(1.3, 1)], [-e * 0.42, -0.72, 0.56], [-e * 0.7, -0.35, -0.62]);
+      // While somebody talks, the fork makes the point.
+      if (talk > 0.02) return blend(low, hold([e * (0.17 + 0.03 * beat(1.1)), table + 0.13 + 0.05 * beat(1.7), 0.4 + 0.03 * beat(1.9, 1)], [-e * 0.45, 0.1 + 0.15 * beat(2.1), 1], [-e * 0.85, -0.3, 0.1], 0.62), talk);
+      return bite ? blend(low, fork([mouth.x, mouth.y, mouth.z + 0.012], [-e * 0.66, 0.34, -0.66], [-e * 0.45, -0.55, -0.7]), bite) : low;
+    }
+    const rest = hold([e * 0.2, table + 0.05, 0.325], [-e * 0.96, -0.1, 0.24], [0, -1, 0.1], 0.32);
+    if (talk > 0.02) return blend(rest, hold([e * (0.19 + 0.04 * beat(1.2)), table + 0.14 + 0.06 * beat(1.9), 0.42], [-e * 0.25, 0.3 + 0.2 * beat(2.3), 1], [-e * 0.7, 0.55, 0.1], 0.18), 0.8 * talk);
+    if (!this.drinks) return rest;
+    // Around the glass with the thumb up, and then its rim to the lips
+    const grasp = hold([e * (GLASS.x + 0.052), table + GLASS.y, GLASS.z - 0.082], [-e * 0.22, 0, 1], [-e, 0, -0.15], 0.55);
+    return sip ? blend(grasp, hold([mouth.x + e * 0.085, mouth.y - 0.062, mouth.z + 0.085], [-e * 0.84, 0.42, 0.1], [-e * 0.3, -0.45, -0.84], 0.55), sip) : grasp;
+  }
+
+  /** On the feet: along a way with a tray, or behind the counter. `hands` gives the place of each in the space of the body. */
+  stand(dt: number, time: number, way: Stride, hands: (side: number) => Hold) {
+    const { body, chair } = this,
+      { bones: b, profile, surface, mesh } = body,
+      ph = this.own * 6.283,
+      bent = way.bent ?? 0;
+    Object.assign(chair, { x: way.x, z: way.z, yaw: way.yaw });
+    followPath(mesh, profile, way.x, way.z, way.yaw, way.distance, way.speed, false);
+    b[1].rotation.x += 0.42 * bent;
+    b[2].rotation.x += 0.12 + 0.3 * bent;
+    b[0].updateMatrixWorld(true);
+    for (const hand of this.hands) {
+      hand.go(hands(hand.side), this.fresh ? 0 : dt, 10);
+      this.settle(hand);
+    }
+    surface.grip.set(this.hands[0].grip, this.hands[1].grip);
+    surface.animate(time, ph, 0, 0, 0, 0, 0, 0, 0.2 + 0.3 * max(0, this.warmth));
+    surface.attend(time, ph, 0, -0.1);
+    this.head.set(0, 0.045, 0.05).applyMatrix4(b[2].matrixWorld);
+    this.fresh = false;
   }
 
   /** From the room to the space of the chair. */
