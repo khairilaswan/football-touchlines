@@ -98,7 +98,10 @@ export default function TalkRoom({
         side === 0 ? facilitiesApi.view().catch(() => null) : null,
         side === 0 ? facilitiesApi.info().catch(() => null) : null,
       ]);
-      const team = await room3d.loadTeam({ start }, stop.signal);
+      const [team, rows] = await Promise.all([
+        room3d.loadTeam({ start }, stop.signal),
+        phase === "pre_match" ? api.squad(sheet.club_id).catch(() => []) : [],
+      ]);
       if (stop.signal.aborted) return room3d.forget(team);
       host.current!.replaceChildren(canvas);
       const next = await room3d.mountTalk(
@@ -107,6 +110,10 @@ export default function TalkRoom({
           start,
           side,
           quality,
+          phase,
+          emotion,
+          age: new Map(rows.map((p) => [p.id, p.age])),
+          snapshot: now.current.snapshot,
           room: roomFor(start, side, estate, info),
           still: motionReduced(),
           state(id) {
@@ -173,6 +180,7 @@ export default function TalkRoom({
   const config = useVoiceConfig(),
     aloud = !!config && config.engine !== "off" && config.team_talks;
   const voice = useVoice();
+  useEffect(() => view?.listening(aloud && voice.speaking), [view, aloud, voice.speaking]);
   const voiced = aloud && voice.speaking ? (squad.find((p) => name(p.id) === voice.speaker)?.id ?? null) : null;
   useEffect(() => {
     if (!aloud) return;
@@ -236,7 +244,7 @@ export default function TalkRoom({
         role="img"
         aria-label={`${sheet.name} in the dressing room. Pick a player here or in the list to have a word with him.`}
       />
-      {!view && <p className="talk-wait">The players take their seats…</p>}
+      {!view && <p className="talk-wait">The squad gathers in the dressing room…</p>}
       <div className="talk-tags" aria-hidden="true" style={{ "--kit": sheet.kit_primary } as CSSProperties}>
         {view &&
           shown.map((id) => (

@@ -2,10 +2,12 @@ import * as T from "three";
 import type { AthleteSurface } from "../three/athleteSurface";
 import { act, hold, pose, type Act, type ArmPose } from "../three/celebrations";
 import type { Identity } from "../three/identity";
-import { gestureArm, gestureContact, shrug } from "../three/ik";
+import { gestureArm, gestureContact, placeLeg, shrug } from "../three/ik";
 import { benchPose } from "../three/touchlinePose";
 import type { Posture, Reaction } from "./mood";
 import type { Seat } from "./seats";
+import type { Attention, Part } from "./roomLife";
+import { routine, type Motion } from "./routine";
 
 // One man on the bench of the dressing room: how he sits, whom he looks at,
 // and what the words do to him. Nobody jumps from one state to the next.
@@ -50,6 +52,7 @@ export interface Room {
   manager: T.Vector3;
   /** The head of whoever speaks instead of him. */
   speaker?: T.Vector3;
+  attention: Attention;
 }
 /** How he comes in from the pitch. */
 export interface State {
@@ -67,7 +70,12 @@ export class Sitter {
   private doing: { kind: Reaction; from: number; strength: number }[] = [];
   private talks = { from: -9, to: -9 };
   private fresh = true;
+  private changing = 0;
+  get shirtTime() { return this.changing; }
   readonly head = new T.Vector3();
+  readonly hips = new T.Vector3();
+  motion!: Motion;
+  private readonly foot = new T.Vector3();
   /** A number from 0 to 1 that stays his. */
   readonly own: number;
 
@@ -77,6 +85,7 @@ export class Sitter {
     private readonly profile: Identity,
     private readonly surface: AthleteSurface,
     private readonly state: State,
+    readonly part: Part,
   ) {
     this.own = (profile.offset * 7.31) % 1;
   }
@@ -108,14 +117,23 @@ export class Sitter {
 
     // What he does on top of how he sits.
     const a: Act = act();
+    const { part } = this, { standing, activity } = part;
+    const focus = room.attention.at(time, part.seed);
+    const motion = this.motion = routine(part, a, calm ? 0 : time, focus, this.spirit);
+    if (activity === "shirt") {
+      // Pause before lifting the fresh top to listen. Once it is over his face, finish pulling it on.
+      if (!calm) this.changing += dt * (this.changing > 0.85 ? 1 : 1 - focus);
+      motion.w = 1 - smoothstep(this.changing, 3.6, 4.4);
+      motion.tilt = motion.w * (0.21 - 0.46 * smoothstep(this.changing, 0.9, 2.1));
+    }
     let lean = 0,
       nod = 0,
       shake = 0,
-      attention = 0,
+      attention = focus * (this.spirit < -0.55 && this.own < 0.55 ? 0.35 : 1),
       down = 0,
       joy = 0,
       upset = 0,
-      upright = 0;
+      upright = standing ? 1 : focus * 0.48;
     for (const { kind, from, strength } of this.doing) {
       const t = (time - from) / lasts[kind],
         s = time - from;
@@ -204,28 +222,34 @@ export class Sitter {
 
     const [root, spine, skull] = b,
       chest = b[16];
-    const x = seat.x - sin(seat.yaw) * now.back,
-      z = seat.z - cos(seat.yaw) * now.back;
-    root.position.set(x, 0.02 + room.seat + 0.092 * profile.scale, z);
+    const sway = motion.shift + (standing && !calm ? 0.027 * sin(time * 1.7 + ph) : 0);
+    const out = standing ? 0.51 : -now.back;
+    const x = seat.x + sin(seat.yaw) * out + cos(seat.yaw) * sway,
+      z = seat.z + cos(seat.yaw) * out - sin(seat.yaw) * sway;
+    const height = standing ? (profile.hips - 0.05) * profile.scale + motion.lift : 0.02 + room.seat + 0.092 * profile.scale;
+    root.position.set(x, height, z);
+    this.hips.copy(root.position);
     root.rotation.set(0, seat.yaw, 0, "YXZ");
     const slouch = lerp(0.17 + 0.1 * sin(ph * 2.7), 0.07, upright),
-      bent = lerp(now.lean, min(now.lean, 0.02), upright) + lean;
-    spine.rotation.set(slouch + 0.6 * bent, 0, 0.027 * sin(ph));
+      bent = clamp(lerp(now.lean, min(now.lean, 0.02), upright) + lean + motion.lean, -0.36, 1.07);
+    spine.rotation.set(slouch + 0.6 * bent, 0, 0.027 * sin(ph) + motion.roll);
 
     // To whom he turns, and how far the neck lets him.
     const at = (!this.speaking(time) && room.speaker) || room.manager;
     const wish = atan2(at.x - x, at.z - z) - seat.yaw,
       side = clamp(atan2(sin(wish), cos(wish)), -1.25, 1.25);
     const away = 0.14 * sin(ph * 3) + aside * (sin(ph * 91) > 0 ? 0.75 : -0.75);
-    now.yaw = near(now.yaw, lerp(away, side, watch * (1 - 0.8 * aside * (1 - attention))), 4.6);
+    const glance = lerp(away, side, watch * (1 - 0.8 * aside * (1 - attention)));
+    const occupied = activity === "rest" ? 0 : motion.w * (1 - focus);
+    now.yaw = near(now.yaw, glance * (1 - occupied) + motion.yaw, 4.6);
     const up = atan2(at.y - (root.position.y + 0.62), hypot(at.x - x, at.z - z));
     now.rise = near(now.rise, watch * clamp(up, -0.25, 0.4), 4.6);
     chest.rotation.set(0.4 * bent, 0.3 * now.yaw, 0);
     b[17].rotation.set(0, 0, 0);
     skull.rotation.set(
-      -watch * (slouch + bent - 0.03) - now.rise + now.nod * (1 - 0.85 * max(watch * Number(want.look > 0), attention)) + nod,
+      -watch * (slouch + bent - 0.03) * (1 - occupied) - now.rise + now.nod * (1 - 0.85 * max(watch * Number(want.look > 0), attention)) + nod + motion.tilt,
       0.68 * now.yaw + shake,
-      0.03 * sin(ph) + 0.02 * sin(time * 0.37 + ph),
+      0.03 * sin(ph) + (calm ? 0 : 0.02 * sin(time * 0.37 + ph)),
       "XYZ",
     );
 
@@ -237,12 +261,19 @@ export class Sitter {
       b[i].rotation.set(-1.48, 0, 0.047 * e, "ZXY");
       b[i + 1].rotation.set(1.44, 0, 0);
       b[i + 2].rotation.set(0, 0, 0);
-      b[i + 3].rotation.set(-0.28, 0.17 * e, 0.12 * e, "ZXY");
-      b[i + 4].rotation.set(-0.9, 0, 0);
+      b[i + 3].rotation.set(standing ? 0.09 : -0.28, 0.17 * e, 0.14 * e, "ZXY");
+      b[i + 4].rotation.set(standing ? -0.26 : -0.9, 0, 0);
       b[i + 5].rotation.set(0, 0, 0);
     }
     root.updateMatrixWorld(true);
-    benchPose(b, profile, 1, calm ? ph : time);
+    benchPose(b, profile, standing ? 0 : 1, calm ? ph : time, 0, -sway);
+    if (!standing && (activity === "boots" || activity === "nerves" || activity === "massage" || activity === "ice")) {
+      const i = motion.dir === 1 ? 9 : 3;
+      const lift = activity === "boots" ? 0.22 * motion.w : activity === "nerves" && !calm ? 0.014 * (1 + sin(15 * time)) * motion.w : 0;
+      const forward = activity === "massage" || activity === "ice" ? 0.62 : 0.4;
+      this.foot.set(motion.dir * 0.17, 0.08 + lift - height / profile.scale, forward);
+      placeLeg(b[i], b[i + 1], b[i + 2], this.foot, -0.6 * lift, motion.dir * 0.18);
+    }
     for (const e of [-1, 1]) {
       const arm = a.arms[e === 1 ? 1 : 0];
       gestureArm(b, e, arm, 1, surface.grip);
@@ -251,12 +282,12 @@ export class Sitter {
       gestureContact(b, e, arm, 1, true);
     }
 
-    // Nobody pants or laughs here. Seen from so close, an open mouth looks like a grimace and a smile is enough.
     const { played } = this.state,
-      pleased = clamp(now.joy + joy, 0, 1),
-      sorry = clamp(now.upset + upset, 0, 0.9) * (1 - pleased);
-    surface.animate(played + time, ph, 0, 0, 0, 0, sorry, 0, pleased);
-    surface.attend(played + time, ph, watch * clamp(side - now.yaw, -0.6, 0.6), watch * 0.4 * up - 0.5 * (1 - watch) * Number(now.nod > 0.1));
+      pleased = clamp(now.joy + joy + motion.joy, 0, 1),
+      sorry = clamp(now.upset + upset + motion.hurt, 0, 0.9) * (1 - pleased);
+    const age = this.changing > 3.5 ? this.changing - 3.5 : played + (calm ? 0 : time);
+    surface.animate(age, ph, motion.breath * 0.55, motion.breath, motion.mouth + 0.15 * motion.breath, motion.joy, sorry, 0, pleased);
+    surface.attend(age, ph, watch * clamp(side - now.yaw, -0.6, 0.6) * (1 - occupied), watch * 0.4 * up - 0.5 * (1 - watch) * Number(now.nod > 0.1));
     root.updateMatrixWorld(true);
     this.head.set(0, 0.1, 0.02).applyMatrix4(skull.matrixWorld);
     this.fresh = false;
