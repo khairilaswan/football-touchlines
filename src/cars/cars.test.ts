@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { carModels, hallFile, wheelOnRight } from "./cars";
 import { finishes, hallFinishes } from "./finishes";
+import { looks } from "./looks";
 
 interface Gltf {
   nodes: { name: string; mesh: number }[];
@@ -19,22 +20,25 @@ function open(file: string) {
 }
 const names = ({ nodes, meshes, materials }: Gltf) =>
   nodes.flatMap((n) => meshes[n.mesh].primitives.map((p) => ({ group: n.name, name: materials[p.material].name, ...p })));
-const drawn = ["screen", "cluster", "knob", "plate"];
 
 for (const car of Object.values(carModels))
   describe(car.name, () => {
     const { size, json } = open(car.file),
-      parts = names(json);
+      parts = names(json),
+      own = looks[car.kind],
+      drawn = ["plate", ...(own ? Object.keys(own.pictures) : ["screen", "cluster", "knob"])];
 
     test("every surface has a finish, and every point has its light", () => {
-      expect(parts.filter((p) => p.name !== "paint" && !finishes[p.name]).map((p) => p.name)).toEqual([]);
+      expect(parts.filter((p) => p.name !== "paint" && !own?.finishes[p.name] && !finishes[p.name]).map((p) => p.name)).toEqual([]);
       for (const p of parts) {
         const { POSITION, NORMAL, _LIGHT, TEXCOORD_0 } = p.attributes;
         expect(json.accessors[NORMAL].count).toBe(json.accessors[POSITION].count);
         expect(json.accessors[_LIGHT].count).toBe(json.accessors[POSITION].count);
         // Only what shows a picture knows where it goes.
-        expect(TEXCOORD_0 !== undefined).toBe(drawn.includes(p.name));
+        expect([p.name, TEXCOORD_0 !== undefined]).toEqual([p.name, drawn.includes(p.name)]);
       }
+      // And no picture is drawn for nothing.
+      expect(drawn.filter((name) => !parts.some((p) => p.name === name))).toEqual([]);
     });
 
     test("the viewer knows where every group goes", () => {

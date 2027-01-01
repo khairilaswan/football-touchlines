@@ -2,6 +2,7 @@ import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { CarModel } from "./cars";
 import { finishes, hallFinishes, plain } from "./finishes";
+import { looks } from "./looks";
 import { surface, type Finish, type Shared } from "./surface";
 
 // Puts a car together from its file. One half of the body and one wheel are stored, and the rest is their mirror image.
@@ -100,11 +101,12 @@ export function buildCar(file: File, model: CarModel, all: Shared, drawn: Record
   const { wheels = [0, 0, 0, 0], driver = 0 } = file.facts,
     car = new T.Group(),
     made = new Map<string, T.ShaderMaterial>(),
+    own = looks[model.kind]?.finishes,
     hand = right ? -1 : 1;
   const finish = (name: string, inside: boolean) => {
     const key = name + inside;
     if (!made.has(key)) {
-      const look: Finish = name === "paint" ? model.paint : (finishes[name] ?? plain);
+      const look: Finish = name === "paint" ? model.paint : (own?.[name] ?? finishes[name] ?? plain);
       made.set(key, surface(all, drawn[name] ? { ...look, picture: drawn[name] } : look, { cabin: inside, shell: !inside, rear: inside && name === "mirror" ? model.cabin : undefined }));
     }
     return made.get(key)!;

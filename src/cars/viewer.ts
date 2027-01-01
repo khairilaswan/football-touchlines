@@ -7,6 +7,7 @@ import { pixelRatio, presets, ResolutionGovernor, type Quality } from "../screen
 import { motionReduced } from "../ui/prefs";
 import { hallFile, type CarModel, type Seat } from "./cars";
 import { drawings } from "./drawings";
+import { looks } from "./looks";
 import { buildCar, buildHall, plainHall, readCar, readHall } from "./model";
 import { forgetReliefs } from "./relief";
 import { hall, middle, shared } from "./surface";
@@ -92,7 +93,7 @@ export async function mountCar(canvas: HTMLCanvasElement, model: CarModel, quali
     }
     const room = buildHall(hallFileRead, all);
     ended({ dispose: () => tidy(room) });
-    const drawn = drawings(model.badge),
+    const drawn = drawings(model.badge, looks[model.kind]?.pictures),
       car = buildCar(carFile, model, all, drawn, right);
     ended({ dispose: () => tidy(car) });
     ended({ dispose: () => [...Object.values(drawn), carFile.shadow!].forEach((t) => t.dispose()) });

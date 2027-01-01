@@ -52,6 +52,20 @@ function noise(n: number, seed: number) {
   };
 }
 
+/** The same, drawn out: `n` bumps one way and `m` the other. */
+function strands(n: number, m: number, seed: number) {
+  const roll = dice(seed),
+    values = Float32Array.from({ length: n * m }, roll),
+    at = (i: number, j: number) => values[((j + m) % m) * n + ((i + n) % n)],
+    ease = (t: number) => t * t * (3 - 2 * t);
+  return (u: number, v: number) => {
+    const [x, y] = [u * n, v * m],
+      [i, j] = [Math.floor(x), Math.floor(y)],
+      [a, b] = [ease(x - i), ease(y - j)];
+    return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b;
+  };
+}
+
 const heights = {
   /** Plastic with the grain of leather. */
   leather() {
@@ -113,6 +127,24 @@ const heights = {
       rings = noise(90, 52),
       pores = noise(200, 53);
     return (u: number, v: number) => 0.3 * wide(u, v) + 0.45 * rings(u, Math.round(v * 3) / 3) + 0.25 * pores(u, v * 0.06);
+  },
+  /** One sheet of wood whose grain runs along: year rings that wander, and short pores. */
+  veneer() {
+    const sway = strands(3, 4, 61),
+      tone = strands(2, 9, 62),
+      fibre = strands(5, 100, 63),
+      pores = strands(16, 128, 64);
+    return (u: number, v: number) => {
+      const year = v * 11 + 2.6 * sway(u, v),
+        late = (year % 1) ** 2.2;
+      return 0.16 + 0.34 * late + 0.22 * tone(u, v) + 0.2 * fibre(u, v) + 0.1 * pores(u, v);
+    };
+  },
+  /** Metal brushed one way. */
+  brushed() {
+    const long = strands(3, 128, 71),
+      short = strands(9, 128, 72);
+    return (u: number, v: number) => 0.55 * long(u, v) + 0.45 * short(u, v);
   },
 };
 

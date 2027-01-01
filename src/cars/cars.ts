@@ -15,6 +15,7 @@ export interface Seat {
 
 /** What the viewer needs to know about one car. Its model comes from tools/cars. */
 export interface CarModel {
+  kind: CarKind;
   name: string;
   file: string;
   /** On the plates and on the back. */
@@ -30,6 +31,7 @@ export interface CarModel {
 /** The cars that somebody can look at so far. A car without a model is only listed. */
 export const carModels: Partial<Record<CarKind, CarModel>> = {
   dart: {
+    kind: "dart",
     name: "Merrow Dart",
     file: new URL("./models/merrow-dart.glb", import.meta.url).href,
     badge: "Merrow Dart",
