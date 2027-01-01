@@ -88,6 +88,7 @@ const goal = new T.Vector3(),
   Z = new T.Vector3(),
   basis = new T.Matrix4(),
   spot = new T.Vector3(),
+  tip = new T.Vector3(),
   aim = new T.Vector3(),
   at = new T.Vector3(),
   handQ = new T.Quaternion(),
@@ -109,8 +110,8 @@ function turnOf({ fingers, palm }: Pick<Hold, "fingers" | "palm">, side: number,
 /** What is on the tray, in the space of the chair and from the height of the table: the middle of the plate, and the glass beside it. */
 export const PLATE = { y: 0.03, z: 0.47 },
   GLASS = { x: 0.155, y: 0.065, z: 0.55 };
-/** From the wrist to the end of the fork. */
-const FORK = 0.225;
+/** A fork like a pencil, between the thumb and the first finger: its points, and the way from its end to them. In the space of a left hand, and a right hand mirrors x. */
+export const FORK = { at: new T.Vector3(-0.071, -0.195, 0.079), way: new T.Vector3(-0.25, -0.85, 0.35).normalize() };
 /** One mouthful, in seconds. */
 const MOUTHFUL = 5.4;
 /** Somebody on his feet: where he is, how far he has walked, and how far he bends over a table, 0 to 1. */
@@ -538,16 +539,15 @@ export class Guest {
     /** The end of the fork goes to `p`. */
     const fork = (p: [number, number, number], fingers: [number, number, number], palm: [number, number, number]) => {
       const to = hold(p, fingers, palm, 0.62);
-      to.fingers.normalize();
-      to.at.addScaledVector(to.fingers, -FORK);
+      to.at.sub(tip.copy(FORK.at).setX(e * FORK.at.x).applyQuaternion(turnOf(to, e, twistQ)));
       return to;
     };
     if (main) {
       const stab = 0.014 * max(0, beat(3.1)) * (1 - talk);
-      const low = fork([0.035 * beat(0.9), y + 0.012 + stab, PLATE.z + 0.03 * beat(1.3, 1)], [-e * 0.42, -0.72, 0.56], [-e * 0.7, -0.35, -0.62]);
+      const low = fork([0.035 * beat(0.9), y + 0.012 + stab, PLATE.z + 0.03 * beat(1.3, 1)], [-e * 0.35, -0.45, 0.75], [-e * 0.6, -0.7, -0.35]);
       // While somebody talks, the fork makes the point.
       if (talk > 0.02) return blend(low, hold([e * (0.17 + 0.03 * beat(1.1)), table + 0.13 + 0.05 * beat(1.7), 0.4 + 0.03 * beat(1.9, 1)], [-e * 0.45, 0.1 + 0.15 * beat(2.1), 1], [-e * 0.85, -0.3, 0.1], 0.62), talk);
-      return bite ? blend(low, fork([mouth.x, mouth.y, mouth.z + 0.012], [-e * 0.66, 0.34, -0.66], [-e * 0.45, -0.55, -0.7]), bite) : low;
+      return bite ? blend(low, fork([mouth.x, mouth.y + 0.015, mouth.z - 0.023], [-e * 0.9, 0.3, -0.1], [-e * 0.1, -0.2, -0.95]), bite) : low;
     }
     const rest = hold([e * 0.2, table + 0.05, 0.325], [-e * 0.96, -0.1, 0.24], [0, -1, 0.1], 0.32);
     if (talk > 0.02) return blend(rest, hold([e * (0.19 + 0.04 * beat(1.2)), table + 0.14 + 0.06 * beat(1.9), 0.42], [-e * 0.25, 0.3 + 0.2 * beat(2.3), 1], [-e * 0.7, 0.55, 0.1], 0.18), 0.8 * talk);

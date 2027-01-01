@@ -1,6 +1,6 @@
 import * as T from "three";
 import { Parts } from "../../talk/press3d/props";
-import { GLASS, PLATE } from "../../talk/press3d/guest";
+import { FORK, GLASS, PLATE } from "../../talk/press3d/guest";
 import { randomStream } from "../../screens/career/live/three/surfaces";
 
 // What people eat, and what they eat it with. Every shape is made once and
@@ -108,7 +108,11 @@ export function fork(side: number) {
   const g = p.geometry();
   // Its points are where the hand expects them, see `FORK`.
   g.translate(0, 0.05, 0);
-  g.applyMatrix4(new T.Matrix4().makeRotationFromEuler(new T.Euler(-0.2, -side * 0.5, side * 0.16)).setPosition(0, -0.225, 0));
+  const mirror = new T.Vector3(side, 1, 1),
+    y = FORK.way.clone().multiply(mirror).negate(),
+    // Flat to the palm
+    z = new T.Vector3(-side, 0, 0).addScaledVector(y, side * y.x).normalize();
+  g.applyMatrix4(new T.Matrix4().makeBasis(new T.Vector3().crossVectors(y, z), y, z).setPosition(FORK.at.clone().multiply(mirror)));
   return g;
 }
 /** The glass in the hand around it. */
