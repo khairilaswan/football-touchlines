@@ -15,6 +15,17 @@ from carkit.mesh import Car, Sheet, block, cut, faced, fill, fine, join, lathe, 
 EYE = np.array([0.37, 1.165, -0.19])
 SEAT_X = 0.37
 bump = lambda d, w: np.exp(-((d / w) ** 2))
+# How far the covers of roof and pillars stand off the skin. Pillars are thicker than the roof.
+COVER = lambda y: 0.036 + 0.012 * np.clip((1.36 - y) / 0.1, 0, 1)
+
+
+def within(d, p, room=0.014):
+    """Keep a solid of the cabin that far inside the skin."""
+    close = np.abs(p[:, 0]) > 0.60
+    close |= p[:, 1] > 0.90
+    d = d.copy()
+    d[close] = smax(d[close], body.skin(p[close]) + room, 0.01)
+    return d
 
 
 def zones(f, low, high, h, cuts, label, error=2e-4, reach=0.05, bend=0.9, rounds=4):
@@ -67,33 +78,31 @@ def upper_lining(car: Car, h=0.011):
     """The skin again, a hand further in: headlining and pillar covers, with the windows cut out."""
 
     def f(p):
-        ax = np.sqrt(p[:, 0] ** 2 + 1e-8)
-        # Pillars are thicker than the roof
-        low = np.clip((1.36 - p[:, 1]) / 0.1, 0, 1)
-        return body.upper(ax, p[:, 1], p[:, 2]) + 0.036 + 0.012 * low
+        return body.upper(np.sqrt(p[:, 0] ** 2 + 1e-8), p[:, 1], p[:, 2]) + COVER(p[:, 1])
 
+    # The windows are drawn on the skin, so look from each point straight out to it
+    out = lambda p: p + gradient(f, p) * COVER(p[:, 1:2])
     win = lambda p: np.maximum(np.maximum(shell.windows(p) - 0.004, -shell.pillar(p) - 0.003), -shell.quarter(p))
-    screen = lambda p: shell.windscreen(p) - 0.006
-    back = lambda p: shell.backlight(p) - 0.008
+    openings = [lambda p, g=g: g(out(p)) for g in (win, lambda p: shell.windscreen(p) - 0.006, lambda p: shell.backlight(p) - 0.008)]
     roof_line = lambda p: np.where(p[:, 2] > -1.50, 1.317 + 0.045 * np.clip(-p[:, 2] / 1.0, 0, 1) - 0.04 * np.clip((-p[:, 2] - 1.0) / 0.5, 0, 1) - p[:, 1], 1.0)
     floor = lambda p: 0.935 - p[:, 1]
     middle = lambda p: -p[:, 0]
 
     def label(m):
-        out = np.full(len(m), "pale", dtype="U8")
-        out[roof_line(m) < 0] = "head"
-        out[(win(m) < 0) | (screen(m) < 0) | (back(m) < 0) | (floor(m) > 0) | (middle(m) > 0)] = ""
-        return out
+        name = np.full(len(m), "pale", dtype="U8")
+        name[roof_line(m) < 0] = "head"
+        name[np.any([g(m) < 0 for g in openings], 0) | (floor(m) > 0) | (middle(m) > 0)] = ""
+        return name
 
-    found = zones(f, (-0.012, 0.92, -1.96), (0.80, 1.42, 1.02), h, [middle, floor, win, screen, back, roof_line], label, 4e-4, 0.09, 0.9)
+    found = zones(f, (-0.012, 0.92, -1.96), (0.80, 1.42, 1.02), h, [middle, floor, *openings, roof_line], label, 4e-4, 0.09, 0.9)
     for name, s in found.items():
         s = s.turned()
         car.add("trim", name, s)
     return f
 
 
-def reveals(car, found_glass, f):
-    """Frames between the glass and the covers inside."""
+def reveals(car, found_glass, cover):
+    """Frames between the glass and the covers inside. `cover` is the surface of those covers."""
     for names, material in ((("glass_f", "glass_b", "glass_c"), "seal_in"), (("windscreen",), "hard"), (("backlight",), "pale")):
         for name in names:
             for ring in outlines(found_glass[name]):
@@ -103,7 +112,10 @@ def reveals(car, found_glass, f):
                 along = np.roll(line, -1, 0) - np.roll(line, 1, 0) if closed else np.gradient(line, axis=0)
                 out = np.cross(along, n)
                 out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
-                rows = [line - n * 0.008 - out * 0.004, line - n * 0.020 - out * 0.010, line - n * 0.034 - out * 0.006, line - n * 0.050 + out * 0.012]
+                # The last edge ends out of sight, just behind the cover
+                deep = COVER(line[:, 1:2])
+                behind = lambda q, by: settle(lambda p: cover(p) - by, q, 4)
+                rows = [line - n * 0.008 - out * 0.004, line - n * 0.020 - out * 0.010, behind(line - n * deep - out * 0.007, 0.006), behind(line - n * deep + out * 0.014, 0.003)]
                 s = strip(np.array(rows), closed, 60)
                 if np.einsum("ij,ij->i", s.n, s.p - line.mean(0)).mean() > 0:
                     s = s.turned()
@@ -152,7 +164,7 @@ def door_solid(p):
     # Seams between the parts
     groove = 0.0032 * bump(y - DOOR_PAD - 0.001, 0.0022) * (z > -1.05)
     groove = groove + 0.0028 * bump(y - insert_low(z, front), 0.0022) * np.where(front, z < 0.60, z < -0.14) * (y > 0.6) * (z > -0.98)
-    return (d + groove) * 0.9
+    return within((d + groove) * 0.9, p, 0.010)
 
 
 def insert_low(z, front):
@@ -181,7 +193,9 @@ def doors(car: Car, h=0.0068):
         out[(arm(m) < 0) & door] = "soft"
         out[(spk(m) < 0) & door] = "speaker"
         out[(np.abs(a) < gap) | ((np.abs(b) < gap))] = "gap"
-        out[(floor(m) > 0) | (top(m) > 0) | (m[:, 2] < -1.93) | (m[:, 2] > 1.0) | (m[:, 0] > 0.80)] = ""
+        # The far side, just below the skin, would only hide the lamps
+        far = (body.skin(m) > -0.0125) & (m[:, 1] < 0.90)
+        out[far | (floor(m) > 0) | (top(m) > 0) | (m[:, 2] < -1.93) | (m[:, 2] > 1.0) | (m[:, 0] > 0.80)] = ""
         return out
 
     cuts = [floor, top, lambda p: seam_f(p) - gap, lambda p: seam_f(p) + gap, lambda p: seam_b(p) - gap, lambda p: seam_b(p) + gap, pad, ins, arm, spk, ends]
@@ -242,14 +256,17 @@ def floor(car: Car):
     rows = [np.column_stack([u * 0.765, yy + 0.05 * np.clip((u * 0.765 - 0.70) / 0.06, 0, 1) ** 2, np.full(14, zz)]) for zz, yy in zip(z, y)]
     s = strip(np.array(rows), angle=70)
     car.add("trim", "carpet", s if s.n[:, 1].mean() > 0 else s.turned())
-    wall = np.array([[(x, yy, 1.10 - 0.02 * (yy - 0.5)) for x in np.linspace(0, 0.765, 10)] for yy in np.linspace(0.50, 0.98, 6)])
+    across = np.linspace(0, 0.765, 16)
+    # Up to just below the bonnet, which falls off to the sides
+    lid = strike(body.skin, np.column_stack([across, np.full(16, 1.2), np.full(16, 1.09)]), [[0, -1, 0]])[:, 1] - 0.016
+    wall = np.array([[(x, 0.50 + (top - 0.50) * k, 1.10 - 0.02 * (top - 0.50) * k) for x, top in zip(across, lid)] for k in np.linspace(0, 1, 6)])
     s = strip(wall)
     car.add("trim", "carpet", s if s.n[:, 2].mean() < 0 else s.turned())
     # Boot floor, and its back wall under the tailgate
     boot = np.array([[(x, 0.560, zz) for x in np.linspace(0, 0.60, 8)] for zz in np.linspace(-1.95, -1.20, 8)])
     s = strip(boot)
     car.add("trim", "carpet", s if s.n[:, 1].mean() > 0 else s.turned())
-    tail = np.array([[(x, yy, -1.905 + 0.10 * x**2 + 0.9 * x**8) for x in np.linspace(0, 0.66, 12)] for yy in np.linspace(0.55, 1.02, 6)])
+    tail = np.array([[(x, yy, -1.905 + 0.10 * x**2 + 0.9 * x**8) for x in np.linspace(0, 0.64, 12)] for yy in np.linspace(0.55, 0.995, 6)])
     s = strip(tail, angle=60)
     car.add("trim", "hard", s if s.n[:, 2].mean() > 0 else s.turned())
     # The cover over the boot
@@ -317,7 +334,7 @@ def dash_solid(p):
     # Lines: glove box, a seam along the brow
     lid = inside_polygon(np.column_stack([x, y]), GLOVE)
     d = d + 0.0045 * np.maximum(1 - np.abs(lid) / 0.0022, 0) * (z < 0.66) + 0.004 * np.maximum(1 - np.abs(brow(p)) / 0.0022, 0)
-    return d
+    return within(d, p)
 
 
 def brow(p):
@@ -643,12 +660,11 @@ def cushion(p):
     m = cushion_middle(p)
     # The middle is soft between its seams, the sides rise
     rise = 0.040 * np.clip(m / 0.075, 0, 1) ** 1.5 * np.clip((0.34 - z) / 0.12, 0.25, 1)
-    ribs = 0.0045 * np.cos((z + 0.02) * 2 * np.pi / 0.082) * np.clip(-m / 0.03, 0, 1)
-    d = smax(y - top - rise - ribs, np.abs(x) - 0.262 + 0.05 * np.clip((0.40 - y) / 0.1, 0, 1), 0.060)
+    d = smax(y - top - rise, np.abs(x) - 0.262 + 0.05 * np.clip((0.40 - y) / 0.1, 0, 1), 0.060)
     d = smax(d, z - 0.335 + 0.35 * np.clip(0.50 - y, 0, 1) ** 1.3 * 0.6 + 0.16 * x**2, 0.075)
     d = smax(d, -0.235 - z, 0.03)
     d = smax(d, 0.345 - y + 0.06 * np.clip((z - 0.1) / 0.2, 0, 1), 0.02)
-    return d + seam(m) * (y > 0.43) + seam(cushion_side(p), 0.0030, 0.003)
+    return d + seam(m) * (y > 0.43)
 
 
 def back_middle(q):
@@ -662,13 +678,12 @@ def backrest(p):
     m = back_middle(q)
     face = 0.052 + 0.020 * bump(y - 0.14, 0.12) - 0.012 * np.clip((y - 0.3) / 0.3, 0, 1)
     side = 0.052 * np.clip(m / 0.072, 0, 1) ** 1.5 * np.clip((0.60 - y) / 0.16, 0, 1)
-    ribs = 0.0045 * np.cos((y - 0.03) * 2 * np.pi / 0.085) * np.clip(-m / 0.03, 0, 1)
     wide = 0.258 - 0.055 * np.clip((y - 0.30) / 0.32, 0, 1) ** 1.6 - 0.02 * np.clip((0.08 - y) / 0.1, 0, 1)
-    d = smax(z - face - side - ribs, np.abs(x) - wide, 0.055)
+    d = smax(z - face - side, np.abs(x) - wide, 0.055)
     d = smax(d, -z - 0.060 + 0.25 * np.clip(np.abs(x) - 0.10, 0, 1) ** 1.5 + 0.03 * np.clip((y - 0.45) / 0.2, 0, 1), 0.045)
     d = smax(d, y - 0.655 + 0.9 * np.abs(x) ** 2.6, 0.075)
     d = smax(d, -0.065 - y, 0.03)
-    return d + seam(m) * (z > 0) + seam(z - 0.004, 0.0030, 0.003) * (np.abs(x) > 0.12)
+    return d + seam(m) * (z > 0)
 
 
 HEAD_AT = np.array([0.0, 0.762, 0.020])
@@ -679,14 +694,17 @@ def headrest(p, half=0.138, tall=0.093):
     x, y, z = q.T
     d = ((np.abs(x) / half) ** 3.4 + (np.abs(y) / tall) ** 3.2) ** (1 / 3.3) - 1
     d = smax(d * 0.09, np.abs(z + 0.006 * np.cos(x * 9)) - 0.046, 0.045)
-    return d + seam(z + 0.012, 0.0030, 0.003)
+    return d
 
 
 def panelled(car, group, f, low, high, h, middle, side, turn=None, cloth="cloth", weave="weave", error=6.0e-4):
-    """A cushion in two cloths with a stitched line between them. `side` is zero on the seam around it."""
+    """A cushion in two cloths with a stitched line between them. `side` is zero on the piped edge around it."""
     lines = [lambda p, o=o: middle(p) - o for o in (-SEAM, -0.0012, 0.0012, SEAM)]
-    # Without points of its own, a groove this thin falls between the others
-    lines += [lambda p, o=o: side(p) - o for o in (-0.0031, 0.0, 0.0031)]
+    p, t = raw(f, low, high, 0.011)
+    p, t, v = cut(p, t, side, f)
+    for ring in outlines(pick(p, p, t, v < 0)):
+        line = settle(f, spaced(ring, 0.014, True), 3)
+        car.add(group, "wrap", tube(line - gradient(f, line) * 0.0006, 0.0022, 7, True))
 
     def label(m):
         v = middle(m)
@@ -774,8 +792,7 @@ def rear_cushion(p):
     m = smax(rear_mid(x), z + 0.585, 0.05)
     top = 0.515 + 0.035 * np.clip((z + 0.95) / 0.35, 0, 1)
     fall = 0.020 * np.clip(-m / 0.09, 0, 1) ** 0.8
-    ribs = 0.004 * np.cos((z + 0.02) * 2 * np.pi / 0.085) * np.clip(-m / 0.03, 0, 1)
-    d = smax(y - top + fall - ribs - 0.010, np.abs(x) - 0.655, 0.05)
+    d = smax(y - top + fall - 0.010, np.abs(x) - 0.655, 0.05)
     d = smax(d, z + 0.505 + 0.5 * np.clip(0.50 - y, 0, 1) ** 1.5, 0.06)
     d = smax(d, -1.10 - z, 0.03)
     return smax(d, 0.335 - y, 0.02) + seam(m) * (y > 0.45)
@@ -786,8 +803,7 @@ def rear_back(p):
     x, y, z = q.T
     m = smax(rear_mid(x), y - 0.455, 0.06)
     fall = 0.020 * np.clip(-m / 0.09, 0, 1) ** 0.8
-    ribs = 0.004 * np.cos(y * 2 * np.pi / 0.085) * np.clip(-m / 0.03, 0, 1)
-    d = smax(z - 0.072 + fall - ribs, np.abs(x) - 0.625 + 0.05 * np.clip((y - 0.4) / 0.2, 0, 1), 0.05)
+    d = smax(z - 0.072 + fall, np.abs(x) - 0.625 + 0.05 * np.clip((y - 0.4) / 0.2, 0, 1), 0.05)
     d = smax(d, -z - 0.050, 0.03)
     d = smax(d, y - 0.545 - 0.02 * bump(np.abs(x) - 0.345, 0.15), 0.055)
     d = smax(d, -0.08 - y, 0.03)
@@ -932,7 +948,7 @@ def above(car: Car):
     """Mirror, visors, lamps and handles."""
     roof_in = lambda x, z: strike(lambda p: -(body.upper(np.sqrt(p[:, 0] ** 2 + 1e-8), p[:, 1], p[:, 2]) + 0.036), np.column_stack([x, np.full(len(x), 1.2), z]), [[0, 1, 0]], 0.4)
     # Mirror on the screen, turned to the driver
-    at = np.array([0.0, 1.262, 0.345])
+    at = np.array([0.0, 1.250, 0.318])
     look = EYE - at
     look = look / np.linalg.norm(look) + np.array([0, -0.05, -1.0])
     n = look / np.linalg.norm(look)
@@ -954,7 +970,8 @@ def above(car: Car):
     car.add("cab", "mirror", outward(Sheet(np.column_stack([o, np.full(48, 0.0065)]), np.tile([0.0, 0, 1], (48, 1)), t).moved(at, turn)))
     top = strike(body.skin, [[0, 1.40, 1.2]], [[0, -0.35, -1]])[0] + [0, -0.012, -0.012]
     car.add("cab", "hard", tube(spline_outline(np.array([at - n * 0.022, at - n * 0.045 + [0, 0.018, 0], top + [0, -0.01, -0.01], top]), 6, False), 0.009, 12))
-    car.add("cab", "hard", block(top + [0, 0.006, -0.012], (0.075, 0.055, 0.045), 0.012))
+    foot = lambda p: smax(box(p, top + [0, 0.004, -0.014], (0.038, 0.028, 0.024), 0.012), body.skin(p) + 0.007, 0.004)
+    car.add("cab", "hard", solid(foot, top - 0.06, top + 0.06, 0.004, 2e-4, 0.03, 0.9))
     # Visors
     for e in (1,):
         x = np.array([0.155, 0.525])

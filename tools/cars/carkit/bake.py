@@ -84,6 +84,11 @@ def light(car: Car, wheels, room: Car, tones, clear, rays=196, rounds=3, floor=(
     for (g, m), s in car.joined().items():
         q = next(iter(placed(g, s, wheels)))
         rgb, free = gather(q.p, q.n, rays, tone, glow, through, got, count, 77)
+        # Where points stand far apart, `even` finds no others to lean on. They get more rays instead.
+        alone = cKDTree(q.p).query(q.p, 7)[0][:, 6] > 0.022 if len(q.p) > 7 else np.ones(len(q.p), bool)
+        if alone.any():
+            more, more_free = gather(q.p[alone], q.n[alone], rays * 3, tone, glow, through, got, count, 78)
+            rgb[alone], free[alone] = (rgb[alone] + 3 * more) / 4, (free[alone] + 3 * more_free) / 4
         out[(g, m)] = np.column_stack([rgb, free])
     for group in dict.fromkeys(g for g, _ in out):
         own = [k for k in out if k[0] == group]

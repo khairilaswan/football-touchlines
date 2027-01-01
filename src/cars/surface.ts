@@ -124,13 +124,15 @@ vec3 around(vec3 p, vec3 way, float rough){
   vec3 hit = p+way*far, back = hit-middle;
   // A tightly curved edge shows much of the hall in one pixel. Without its average, lamps would glitter there.
   vec3 dx = dFdx(back), dy = dFdy(back), seen;
-  if(dot(dx,dx)<dot(dy,dy)){vec3 other = dx; dx = dy; dy = other;}
-  float away = length(back), wide = length(dx), turn = wide/away;
+  float away = length(back), wx = length(dx)+1e-6, wy = length(dy)+1e-6, wide = max(wx,wy), turn = wide/away;
   if(rough<.13){
-    // Six looks along the longer side of the pixel keep a lamp sharp across the other. Lacquer blurs a little too.
-    float texel = 1.57*away/float(textureSize(sharp,0).x), lod = log2(max(max(length(dy),wide/6.)/texel,exp2(rough*24.)));
+    // Six looks, spread over what the pixel covers, keep the edges of a lamp sharp. Lacquer blurs a little too. Up close,
+    // one texel covers many pixels: then the looks spread over a whole texel, or its steps would show in the edge.
+    float texel = 1.57*away/float(textureSize(sharp,0).x),
+      lod = log2(max(max(length(cross(dx,dy))/wide,(wx+wy)/6.)/texel,exp2(rough*16.))), cell = texel*exp2(lod);
+    dx *= max(1.,cell/wx); dy *= max(1.,cell/wy);
     seen = vec3(0.);
-    for(int i=0;i<6;i++) seen += textureLod(sharp,back+dx*((float(i)+.5)/6.-.5),lod).rgb/6.;
+    for(int i=0;i<6;i++) seen += textureLod(sharp,back+dx*((float(i)+.5)/6.-.5)+dy*(fract((float(i)+.5)*.381966)-.5),lod).rgb/6.;
   } else seen = textureCubeUV(envMap,back,min(1.,sqrt(rough*rough+turn*.3))).rgb;
   #ifndef FLOOR
     // The floor is darker below the car than in the picture.

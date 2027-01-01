@@ -7,7 +7,7 @@ no matter how the triangles lie."""
 from __future__ import annotations
 
 import numpy as np
-from scipy.interpolate import CubicSpline, PchipInterpolator
+from scipy.interpolate import BSpline, CubicSpline, PchipInterpolator
 
 
 def smax(a, b, k):
@@ -20,10 +20,35 @@ def smin(a, b, k):
     return -smax(-a, -b, k)
 
 
-def curve(*points, kind="smooth"):
-    """A line through (at, value) pairs that goes on straight past its ends."""
+def step(t):
+    """From 0 to 1, without a corner where it starts or ends."""
+    t = np.clip(t, 0, 1)
+    return t * t * t * (t * (t * 6 - 15) + 10)
+
+
+def fair(at, value, give):
+    """The calmest line that passes within `give` of every point. A lamp in the paint shows each wobble in how a line
+    bends, and a line that has to meet each point wobbles."""
+    size, k = 3 * len(at), 5
+    knots = np.r_[[at[0]] * k, np.linspace(at[0], at[-1], size - k + 1), [at[-1]] * k]
+    meet = BSpline.design_matrix(at, knots, k).toarray()
+    along = np.linspace(at[0], at[-1], 400)
+    change = BSpline(knots, np.eye(size), k).derivative(3)(along) * np.sqrt((at[-1] - at[0]) / 400)
+    low, high = -14.0, 4.0
+    for _ in range(40):
+        calm = (low + high) / 2
+        c = np.linalg.solve(meet.T @ meet + 10**calm * change.T @ change + 1e-13 * np.eye(size), meet.T @ value)
+        low, high = (low, calm) if np.abs(meet @ c - value).max() > give else (calm, high)
+    return BSpline(knots, c, k)
+
+
+def curve(*points, kind="smooth", give=0.0):
+    """A line through (at, value) pairs that goes on straight past its ends. With `give` it only passes near them."""
     at, value = np.array(sorted(points), float).T
-    spline = PchipInterpolator(at, value) if kind == "tight" else CubicSpline(at, value, bc_type="natural")
+    if give:
+        spline = fair(at, value, give)
+    else:
+        spline = PchipInterpolator(at, value) if kind == "tight" else CubicSpline(at, value, bc_type="natural")
     slope = spline.derivative()
     low, high = at[0], at[-1]
     a, b, sa, sb = spline(low), spline(high), slope(low), slope(high)

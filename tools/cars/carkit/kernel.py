@@ -21,12 +21,13 @@ def _p(array, kind):
     return array.ctypes.data_as(ctypes.POINTER(kind))
 
 
-def thin(points, normals, faces, error=2e-4, reach=0.06, bend=0.9):
-    """Fewer triangles for the same surface. Keeps open edges where they are. Returns points, normals and faces."""
+def thin(points, normals, faces, error=2e-4, reach=0.06, bend=0.9, turn=0.0):
+    """Fewer triangles for the same surface. Keeps open edges where they are. Returns points, normals and faces.
+    With `turn`, no point that was there before may face more than that many radians away from where it did."""
     p = np.ascontiguousarray(points, np.float64)
     n = np.ascontiguousarray(normals, np.float64)
     t = np.array(faces, np.int32, order="C")
-    kept = _c.thin(len(p), _p(p, ctypes.c_double), _p(n, ctypes.c_double), len(t), _p(t, ctypes.c_int32), ctypes.c_double(error), ctypes.c_double(reach), ctypes.c_double(bend))
+    kept = _c.thin(len(p), _p(p, ctypes.c_double), _p(n, ctypes.c_double), len(t), _p(t, ctypes.c_int32), ctypes.c_double(error), ctypes.c_double(reach), ctypes.c_double(bend), ctypes.c_double(turn))
     t = t[:kept]
     used, back = np.unique(t, return_inverse=True)
     return points[used], normals[used], back.reshape(-1, 3)

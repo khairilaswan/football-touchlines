@@ -10,7 +10,8 @@ export const paint = (colour: readonly [number, number, number]): Finish => ({ c
 export const finishes: Record<string, Finish> = {
   // Outside
   gap: { colour: [0.006, 0.006, 0.006], rough: 0.9 },
-  frit: { colour: [0.008, 0.008, 0.009], rough: 0.12 },
+  // Black print behind the glass, so it shines as glass does
+  frit: { colour: [0.008, 0.008, 0.009], rough: 0.05 },
   glass: { colour: [0.004, 0.006, 0.006], rough: 0.05, clear: 0.84 },
   rubber: { colour: [0.018, 0.018, 0.019], rough: 0.62 },
   gloss: { colour: black, rough: 0.05 },

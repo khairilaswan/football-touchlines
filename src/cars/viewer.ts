@@ -10,6 +10,7 @@ import { drawings } from "./drawings";
 import { buildCar, buildHall, plainHall, readCar, readHall } from "./model";
 import { forgetReliefs } from "./relief";
 import { hall, middle, shared } from "./surface";
+import { surround } from "./surround";
 
 /** Around the car, or in one of its seats. */
 export type Mode = "outside" | "inside";
@@ -78,12 +79,9 @@ export async function mountCar(canvas: HTMLCanvasElement, model: CarModel, quali
     {
       const stage = new T.Scene(),
         bare = plainHall(hallFileRead),
-        target = new T.WebGLCubeRenderTarget(mirrors[quality], { type: T.HalfFloatType, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter }),
-        eye = new T.CubeCamera(0.05, 30, target),
         filter = new T.PMREMGenerator(gl);
       stage.add(bare);
-      eye.position.copy(middle);
-      eye.update(gl, stage);
+      const target = surround(gl, stage, middle, mirrors[quality]);
       const soft = filter.fromScene(stage, 0, 0.05, 30, { size: 256, position: middle });
       filter.dispose();
       for (const o of bare.children) ((o as T.Mesh).material as T.Material).dispose();

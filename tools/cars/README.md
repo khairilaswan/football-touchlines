@@ -6,7 +6,7 @@ again.
 
 ```
 python -m venv .venv && .venv/bin/pip install numpy scipy scikit-image shapely
-.venv/bin/python tools/cars/merrow-dart/build.py --draft    # about 2 minutes on 4 cores, grainy light
+.venv/bin/python tools/cars/merrow-dart/build.py --draft    # about 3 minutes on 4 cores, grainy light
 .venv/bin/python tools/cars/merrow-dart/build.py            # about 5 minutes, what the game ships
 ```
 
@@ -24,6 +24,21 @@ All cars, makers and badges are made up. Nothing here may copy a real car, its b
 3. **Everything else.** `exterior.py`, `wheel.py`, `badge.py` and `cabin.py` add what is bolted on, and all of the inside.
 4. **Light.** `carkit/bake.py` stands the car in the hall and follows light through it. For each point it keeps how bright
    white paper would be there and how much of the hall it can see. The game does the rest while somebody looks.
+
+## Clean reflections
+
+Paint and glass are mirrors, so a lamp in them shows every fault of the surface below.
+
+- Draw the long lines of a body with `curve(..., give=0.003)`. Such a line passes near its points, not through them, and
+  bends evenly.
+- Switch something on or off along the car with `step`, never with `np.clip` or `np.maximum`: each of those leaves a
+  corner, and the reflection breaks there. Use `smax` and `smin` where two faces meet.
+- Thin a panel with `shell.light(sheet, turn=exterior.SHINE)`. No point of it then faces more than that many radians away
+  from the skin.
+- End a panel before the skin turns up into another one, as the bonnet does before the windscreen.
+- Keep the cabin below the skin with `cabin.within`. What is drawn on the skin, like a window, has to be looked up on the
+  skin too: see `out` in `cabin.upper_lining`.
+- Lay a seam on a cushion as a line of piping. A groove a few millimetres wide is too fine for the points and the light.
 
 ## Groups and names
 

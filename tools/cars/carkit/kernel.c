@@ -46,8 +46,30 @@ static void cross(const double *a, const double *b, const double *c, double *n) 
   n[0] = u[1]*v[2] - u[2]*v[1]; n[1] = u[2]*v[0] - u[0]*v[2]; n[2] = u[0]*v[1] - u[1]*v[0];
 }
 
-// `most` is the error in metres, `reach` the longest edge, `bend` the cosine that two ends may differ by.
-int thin(int nv, const double *p, const double *nor, int nt, int32_t *tri, double most, double reach, double bend) {
+// Which of these triangles lies over point x, and how well x sits in it: the smallest of its three shares. Returns how
+// far, squared, the direction that the triangle shows there is from the one that x has.
+static double away(const double *p, const double *nor, int x, const int (*some)[3], int count, int *which) {
+  double best = -1e30, share[3] = {1, 0, 0}; const double *o = p + 3*x; *which = 0;
+  for (int i = 0; i < count; i++) {
+    const double *a = p + 3*some[i][0], *b = p + 3*some[i][1], *c = p + 3*some[i][2]; double n[3], m[3], s[3];
+    cross(a, b, c, n); double all = n[0]*n[0] + n[1]*n[1] + n[2]*n[2]; if (all < 1e-24) continue;
+    cross(b, c, o, m); s[0] = (m[0]*n[0] + m[1]*n[1] + m[2]*n[2]) / all;
+    cross(c, a, o, m); s[1] = (m[0]*n[0] + m[1]*n[1] + m[2]*n[2]) / all; s[2] = 1 - s[0] - s[1];
+    double low = s[0] < s[1] ? s[0] : s[1]; if (s[2] < low) low = s[2];
+    if (low > best) { best = low; *which = i; memcpy(share, s, sizeof share); }
+  }
+  double n[3] = {0, 0, 0}, sum = 0;
+  for (int k = 0; k < 3; k++) { if (share[k] < 0) share[k] = 0; sum += share[k]; }
+  for (int k = 0; k < 3; k++) for (int j = 0; j < 3; j++) n[j] += share[k] / sum * nor[3*some[*which][k]+j];
+  double l = sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]), d = 0;
+  for (int j = 0; j < 3; j++) { double e = n[j] / l - nor[3*x+j]; d += e * e; }
+  return d;
+}
+
+// `most` is the error in metres, `reach` the longest edge, `bend` the cosine that two ends may differ by. With `turn`,
+// each point that was there at the start still sees the triangle over it face its own way, within that many radians.
+int thin(int nv, const double *p, const double *nor, int nt, int32_t *tri, double most, double reach, double bend, double turn) {
+  List *under = turn > 0 ? calloc(nt, sizeof *under) : NULL; List held = {0}, home = {0};
   Quadric *q = calloc(nv, sizeof *q);
   List *of = calloc(nv, sizeof *of);
   int *stamp = calloc(nv, sizeof(int)); char *dead = calloc(nt, 1), *edge = calloc(nv, 1);
@@ -117,6 +139,21 @@ int thin(int nv, const double *p, const double *nor, int nt, int32_t *tri, doubl
       if (after[0]*mean[0] + after[1]*mean[1] + after[2]*mean[2] < 0.86 * la * lm) ok = 0;
     }
     if (!ok) continue;
+    if (under) {
+      // The points below the triangles that change, and u itself, each look for their new triangle
+      int some[64][3], name[64], count = 0; held.n = home.n = 0; push(&held, u);
+      for (int i = 0; i < of[u].n; i++) { int t = of[u].at[i]; if (dead[t]) continue;
+        for (int j = 0; j < under[t].n; j++) push(&held, under[t].at[j]);
+        if (tri[3*t] == v || tri[3*t+1] == v || tri[3*t+2] == v) continue;
+        if (count == 64) { ok = 0; break; }
+        for (int k = 0; k < 3; k++) some[count][k] = tri[3*t+k] == u ? v : tri[3*t+k];
+        name[count++] = t; }
+      if (!count) ok = 0;
+      for (int i = 0; i < held.n && ok; i++) { int which; if (away(p, nor, held.at[i], (const int (*)[3])some, count, &which) > turn*turn) ok = 0; else push(&home, name[which]); }
+      if (!ok) continue;
+      for (int i = 0; i < of[u].n; i++) if (!dead[of[u].at[i]]) under[of[u].at[i]].n = 0;
+      for (int i = 0; i < held.n; i++) push(&under[home.at[i]], held.at[i]);
+    }
     for (int i = 0; i < of[u].n; i++) { int t = of[u].at[i]; if (dead[t]) continue;
       if (tri[3*t] == v || tri[3*t+1] == v || tri[3*t+2] == v) { dead[t] = 1; continue; }
       for (int k = 0; k < 3; k++) if (tri[3*t+k] == u) tri[3*t+k] = v;
@@ -130,6 +167,8 @@ int thin(int nv, const double *p, const double *nor, int nt, int32_t *tri, doubl
   int kept = 0;
   for (int t = 0; t < nt; t++) if (!dead[t]) { memmove(tri + 3*kept, tri + 3*t, 3*sizeof(int32_t)); kept++; }
   for (int v = 0; v < nv; v++) free(of[v].at);
+  if (under) for (int t = 0; t < nt; t++) free(under[t].at);
+  free(under); free(held.at); free(home.at);
   free(of); free(q); free(stamp); free(dead); free(edge); free(heap); heap = NULL; size = room = 0;
   return kept;
 }
