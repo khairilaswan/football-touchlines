@@ -33,7 +33,8 @@
 .press-loading {
   z-index: 2;
   display: grid;
-  place-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
   justify-items: center;
   gap: 14px;
   padding: 16px;
