@@ -47,6 +47,20 @@ const transform = /* glsl */ `
   }
   vec3 transformed = vec4(local,1.) * frame;
   vec3 n = vec4(normal,0.) * frame;
+  if (fabric == 12.) {
+    // Anchor the knitted strip at the two grips. Leave a shallow sag and
+    // short loose ends outside the fists as the fan stretches it out.
+    float extension = texelFetch(joints,ivec2(textureSize(joints,0).x-1,int(seat.x)),0).w;
+    vec3 a = vec4(0.,.047,.018,1.) * boneAt(4);
+    vec3 b = vec4(0.,.047,.018,1.) * boneAt(10);
+    float along = (uv.x-.08)/.84;
+    float fold = sin(uv.x*39.+seed*17.);
+    transformed = mix(a,b,along);
+    transformed.y += (uv.y-.58)*.128 - .046*sin(3.14159*clamp(along,0.,1.)) - .065*smoothstep(.5,.60,abs(along-.5));
+    transformed.z += .014*fold;
+    transformed = mix(.5*(a+b),transformed,extension);
+    n = normalize(vec3(.29*fold,.04,1.));
+  }
   vExpression = -1.;
   if (fabric == 10. || (fabric == 1. && portrait.w < 0.)) {
     vec4 faceAndGrip = texelFetch(joints,ivec2(textureSize(joints,0).x-1,int(seat.x)),0);
@@ -182,6 +196,13 @@ const shade = /* glsl */ `
     float edge = max(.025,fwidth(panel.y)*1.5);
     float width = .06+.16*fract(seed*44.7);
     dye = mix(team,trim,1.-smoothstep(width-edge,width+edge,band))*(.64+.21*panel.x);
+  } else if (fabric == 12.) {
+    float edge = max(.015, fwidth(panel.x));
+    float weave = fract(89.4*seed);
+    float band = abs(fract((weave < .5 ? 5. : 3.)*panel.x)-.5);
+    float stripe = 1.-smoothstep(.088-edge,.088+edge,band);
+    if (weave > .68) stripe = step(.29,abs(panel.y-.5));
+    dye = mix(team,trim,max(stripe,step(.43,abs(panel.y-.5)))) * (.77+.12*sin(39.*panel.x+seed*17.));
   } else {
     dye = mix(vec3(.019,.013,.012),vPigment*.26,fract(seed*33.));
   }

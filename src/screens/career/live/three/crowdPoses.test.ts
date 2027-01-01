@@ -7,7 +7,7 @@ import { expressions, portraits, spectatorGeometry } from "./crowdGeometry";
 import { perEnd, poseIndex, reaction, temperament, unlike } from "./crowdPoses";
 import { bone, crowdRig, otherSide } from "./crowdRig";
 import { presets } from "./quality";
-import { hybridCrowd, seats } from "./supporters";
+import { hybridCrowd, pairSeats, seats } from "./supporters";
 import { randomStream } from "./surfaces";
 
 const goal: CrowdCue = { type: "goal", team: 0, age: 2, release: 1 };
@@ -157,4 +157,125 @@ test("both detail levels share seats, appearance and pose data within the preset
   assert.ok(simple.attributes.position.count <= 75);
   assert.ok(simple.attributes.normal.array.every(Number.isFinite));
   assert.ok(simple.index!.array.every((i) => i < simple.attributes.position.count));
+});
+
+const scored = (minute: number, team = 0): MatchEvent => ({
+  frame: minute * 600, minute: Math.min(minute, 90), stoppage: Math.max(0, minute - 90), team,
+  kind: { type: "goal", scorer: 8, assist: null, penalty: false, own_goal: false },
+});
+const winner = [scored(94)];
+function atGoal(age: number, goals = winner) {
+  const frame = goals[goals.length - 1].frame + age * 10;
+  const { crowd, matchday } = matchPulse(goals, frame, 10, []);
+  const poses = people.map(f => reaction(f, frame / 10, crowd, 0, matchday.teams));
+  return { crowd, teams: matchday.teams, home: poses.slice(0, perEnd), away: poses.slice(perEnd) };
+}
+
+test("an eruption has individual jumps, shared chants and distinct reactions at the other end", () => {
+  const early = atGoal(1.5, [scored(14)]), late = atGoal(1.5);
+  const airborne = (poses: typeof late.home) => poses.filter(p => (p.movement?.flight ?? 0) > 0.025).length;
+  assert.ok(airborne(late.home) > airborne(early.home) + perEnd * 0.12);
+  assert.ok(airborne(late.home) < perEnd * 0.65);
+  assert.equal(airborne(late.away), 0);
+  for (const key of ["crown", "cover", "temple"] as const) {
+    assert.ok(late.away.some(p => (p.movement?.[key] ?? 0) > 0.8));
+    assert.ok(late.home.every(p => !p.movement?.[key]));
+  }
+  assert.ok(late.away.some(p => Math.abs(p.movement?.shake ?? 0) > 0.1));
+  const celebration = atGoal(3.5).home;
+  for (const key of ["high", "link", "scarf"] as const) assert.ok(celebration.some(p => p.movement?.[key] === 1));
+  const wave = atGoal(5.5).home;
+  assert.ok(wave.some(p => (p.movement?.chorus ?? 0) > 0.6) && wave.some(p => !p.movement?.chorus));
+  assert.ok(atGoal(7).home.every(p => (p.movement?.chorus ?? 0) > 0.55));
+  assert.ok(atGoal(30).home.every(p => !p.movement));
+  const loss = [scored(15, 1), scored(23, 1), scored(45, 1), scored(78, 1), scored(94)];
+  assert.ok(atGoal(1.5, loss).home.every(p => !p.movement));
+  const pursuit = atGoal(2.5, [scored(15, 1), scored(23, 1), scored(68)]);
+  assert.ok(pursuit.home.every(p => !p.movement?.paired && !p.movement?.scarf && !p.movement?.flight));
+});
+
+test("pairing respects the direction of a row, empty seats, steps, rival supporters and early departures", () => {
+  function neighbours(dx: number, dz = 0, dy = 0, team = 0, seed = 0.045) {
+    const row = seats();
+    row.matrices.push(new T.Matrix4().makeScale(0.6, 1, 1), new T.Matrix4().makeScale(0.6, 1, 1).setPosition(dx, dy, dz));
+    const attr = new T.InstancedBufferAttribute(new Float32Array([9, 0, 0.02, 1, 14, team, seed, 1]), 4);
+    pairSeats(row, attr);
+    return [attr.getX(0), attr.getX(1)];
+  }
+  assert.deepEqual(neighbours(0.56), [2, 3]);
+  assert.deepEqual(neighbours(-0.56), [3, 2]);
+  assert.deepEqual(neighbours(-0.56, 0.08), [1, 0]);
+  for (const width of [0.7, 0.84]) {
+    const [left, right] = neighbours(width);
+    assert.equal(people[left].partner, 1);
+    assert.equal(people[right].partner, -1);
+    assert.ok(people[left].highFive && people[right].highFive);
+    assert.equal(people[left].extraReach + 0.56, width);
+  }
+  for (const pair of [neighbours(1.12), neighbours(0.56, 0, 0.3), neighbours(0.56, 0, 0, 1),
+    neighbours(0.56, 0, 0, 0, 0.001), neighbours(0.56, 0.75)]) assert.deepEqual(pair, [9, 14]);
+});
+
+test("neighbours meet palms and separate at each reach, and the linked pair rocks together", () => {
+  const rig = crowdRig();
+  const pairs = people.flatMap((person, i) => person.partner === 1 && person.highFive && !person.team
+    ? [{ i, span: 0.56 + person.extraReach, closest: Infinity, touch: 0, separated: false }] : []);
+  let linked = 0;
+  for (let tick = 60; tick <= 260; tick++) {
+    const age = tick / 60, p = atGoal(age);
+    rig.sample(5640 + age, p.crowd, 0, p.teams);
+    for (const pair of pairs) {
+      const { i, span } = pair;
+      assert.equal(p.home[i].movement!.five, p.home[i + 1].movement!.five);
+      const gap = joint(rig, i, bone.hand + otherSide).distanceTo(joint(rig, i + 1, bone.hand).add(new T.Vector3(span, 0, 0)));
+      pair.closest = Math.min(pair.closest, gap);
+      if (gap < 0.067) pair.touch++;
+      if (pair.touch && gap > 0.28) pair.separated = true;
+    }
+    if (p.home[0].movement?.link === 1) {
+      assert.equal(p.home[1].movement?.link, 1);
+      assert.ok(Math.abs(joint(rig, 0, bone.body).y - joint(rig, 1, bone.body).y) < 0.001);
+      linked++;
+    }
+  }
+  assert.ok(linked > 45 && pairs.length === 8);
+  for (const pair of pairs) assert.ok(pair.closest > 0.04 && pair.touch > 2 && pair.separated, JSON.stringify(pair));
+  rig.texture.dispose();
+});
+
+test("jumpers gather, leave the ground with both feet, land and recover without limb pops or seek history", () => {
+  const rig = crowdRig();
+  const { data, width } = rig.texture.image;
+  const last = data.slice();
+  let top = 0, largest = 0, landings = 0;
+  for (let tick = 0; tick < 270; tick++) {
+    const age = tick / 60, p = atGoal(age);
+    rig.sample(5640 + age, p.crowd, 0, p.teams);
+    for (let i = 0; i < perEnd; i++) {
+      const left = joint(rig, i, bone.boot), right = joint(rig, i, bone.boot + otherSide);
+      const rise = (p.home[i].movement?.flight ?? 0);
+      top = Math.max(top, rise);
+      assert.ok(Math.min(left.y, right.y) >= -0.35001 + rise);
+      if ((p.home[i].movement?.compression ?? 0) > 0.06 && age > 1.4) landings++;
+      for (const offset of [0, otherSide]) {
+        const at = (jointIndex: number) => joint(rig, i, jointIndex + offset);
+        assert.ok(Math.abs(at(bone.shin).distanceTo(at(bone.boot)) - 0.411) < 1e-5);
+        assert.ok(Math.abs(at(bone.lower).distanceTo(at(bone.hand)) - 0.261) < 1e-5);
+        const j = i * width * 4 + (bone.lower + offset) * 12;
+        if (tick) largest = Math.max(largest, Math.hypot(data[j + 3] - last[j + 3], data[j + 7] - last[j + 7], data[j + 11] - last[j + 11]));
+      }
+    }
+    last.set(data);
+  }
+  assert.ok(top > 0.13 && top < 0.21 && landings > 0);
+  assert.ok(largest < 0.11, String(largest));
+  const sample = () => {
+    const p = atGoal(6.125);
+    assert.ok(rig.sample(5646.125, p.crowd, 0, p.teams));
+    return data.slice();
+  };
+  const saved = sample();
+  assert.equal(rig.sample(19.1, [], 0), false);
+  assert.deepEqual(saved, sample());
+  rig.texture.dispose();
 });
