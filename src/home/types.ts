@@ -47,4 +47,31 @@ export interface HomeView {
   cups: { year: number; name: string }[];
   /** `null` until the player changes something. */
   look: HomeLook | null;
+  /** The level, when this is the player's office and not a home. */
+  office?: number;
+  /** What the things in an office show. */
+  facts?: Facts;
+}
+
+/** What the game knows today, for the desk, the board and the screen of the office. */
+export interface Facts {
+  unread: number;
+  /** The newest messages first. */
+  subjects: string[];
+  /** "Friday", "1" and "January 2027". */
+  day: [weekday: string, day: string, month: string];
+  next: { title: string; when: string } | null;
+  table: { name: string; rows: { position: number; club: string; played: number; points: number; mine: boolean }[] } | null;
+  /** From the own goal (0) to the other (1), and from the left touchline (0) to the right. */
+  shape: { x: number; y: number }[];
+  formation: string;
+}
+
+/** What the page gets about the office. */
+export interface OfficeView extends Pick<HomeView, "city" | "seed" | "style" | "minute" | "club" | "kit" | "cups" | "look"> {
+  club_id: number;
+  /** 1 to 5. */
+  level: number;
+  /** The level when the player last changed something. */
+  made_for: number;
 }

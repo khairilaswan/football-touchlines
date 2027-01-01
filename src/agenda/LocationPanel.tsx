@@ -59,6 +59,7 @@ import type {
   VipArrival,
   Who,
 } from "./types";
+import type { SpotId } from "../home/desk";
 import { COMING_SOON_PLACES, PLACE_TITLE, duration, travelDetail, whoKey } from "./types";
 import "./agenda.css";
 import "./location-panel.css";
@@ -118,6 +119,7 @@ export default function LocationPanel({
   onChange,
   onPlayer,
   onGoToMatch,
+  onOffice,
   previewView,
   previewCandidates,
   previewNotice,
@@ -129,6 +131,8 @@ export default function LocationPanel({
   onChange: () => void;
   onPlayer: (id: number) => void;
   onGoToMatch?: () => void;
+  /** Something on the desk of the office opens its screen. */
+  onOffice?: (id: Exclude<SpotId, "door">) => void;
   /** Optional browser-preview AgendaView so ThemeLab / V4GamePreview renders the real component. */
   previewView?: AgendaView;
   previewCandidates?: Candidate[];
@@ -159,6 +163,7 @@ export default function LocationPanel({
   const [mapping, setMapping] = useState<"map" | "invite" | null>(null);
   /** The player's own home is open, perhaps with a word from the agent who has just sold it. */
   const [atHome, setAtHome] = useState<{ notice?: string } | null>(null);
+  const [atDesk, setAtDesk] = useState(false);
   /** The team that trains in the 3D window. */
   const [training, setTraining] = useState<GroundTeam>();
   const [hereGroup, setHereGroup] = useState<string>("all");
@@ -816,6 +821,14 @@ export default function LocationPanel({
               </div>
             )}
 
+            {n.place === "office" && !isPreview && (
+              <div className="loc-action-block">
+                <button type="button" className="secondary" onClick={() => setAtDesk(true)}>
+                  Sit at your desk in 3D
+                </button>
+                <p className="small muted loc-next-copy">Open your screens from the desk, walk around and decorate the room. It is free and takes no time.</p>
+              </div>
+            )}
             {canUnwindHome && !isPreview && (
               <div className="loc-action-block">
                 <button type="button" className="secondary" onClick={() => setAtHome({})}>
@@ -1209,6 +1222,17 @@ export default function LocationPanel({
       {atHome && (
         <Suspense fallback={null}>
           <HomePage notice={atHome.notice} onClose={() => setAtHome(null)} />
+        </Suspense>
+      )}
+      {atDesk && (
+        <Suspense fallback={null}>
+          <HomePage
+            office={(id) => {
+              setAtDesk(false);
+              if (id !== "door") onOffice?.(id);
+            }}
+            onClose={() => setAtDesk(false)}
+          />
         </Suspense>
       )}
       {training && (

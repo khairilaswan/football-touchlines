@@ -8,17 +8,19 @@ import { Settle } from "../facilities/estate/settle";
 import { broadcastLens } from "../screens/career/live/three/lens";
 import { pixelRatio, presets, ResolutionGovernor, type Quality } from "../screens/career/live/three/quality";
 import { motionReduced } from "../ui/prefs";
+import { desk, placeOf, spotsOf, type Label, type SpotId } from "./desk";
 import { builders } from "./furniture";
 import { cloths, fits, kindOf, settle as settled, type KindId } from "./looks";
+import { shows } from "./officeFurniture";
 import { outside } from "./outside";
 import { roomAt, stretches, yawOf, type HomePlan, type Side } from "./plans";
 import { buildPart, daylight, sunRay, type Part } from "./shell";
 import { Bench, lucky } from "./shapes";
-import type { HomeLook, HomeView, Piece } from "./types";
+import type { Facts, HomeLook, HomeView, Piece } from "./types";
 import { lookout, obstacles, walker, wallHit } from "./walk";
 
-/** `above` looks into the open home like into a doll's house. `inside` walks through it. */
-export type Mode = "above" | "inside";
+/** `above` looks into the open home like into a doll's house. `inside` walks through it. `seat` is the chair at the desk of an office. */
+export type Mode = "above" | "inside" | "seat";
 export type HomeViewer = ReturnType<typeof mountHome>;
 
 export interface HomeEvents {
@@ -28,6 +30,23 @@ export interface HomeEvents {
   /** Somebody walked into this room. */
   entered(room: string): void;
   lost(): void;
+  /** After each picture from the chair: where the things are that open a screen. */
+  labels?(labels: Label[], width: number, height: number): void;
+  /** Somebody clicked one of them. */
+  open?(id: SpotId): void;
+  /** The picture does not get any finer. It can still be read from the canvas. */
+  still?(): void;
+  /** People in the room are too much for this PC, even with fewer pixels. */
+  slow?(): void;
+}
+
+/** People who sit in the room. They move, so the picture goes on as long as they are there. */
+export interface Company {
+  group: T.Group;
+  materials: T.MeshStandardMaterial[];
+  /** Go on by so many seconds. `focal` is the height in pixels of one metre, one metre away. */
+  step(dt: number, camera: T.PerspectiveCamera, focal: number): void;
+  dispose(): void;
 }
 
 const parts: Part[] = ["n", "e", "s", "w", "ceiling", "inner", "floor"];
@@ -51,7 +70,7 @@ export function mountHome(
   plan: HomePlan,
   first: HomeLook,
   quality: Quality,
-  start: { evening: boolean; mode: Mode },
+  start: { evening: boolean; mode: Mode; visitors?: number },
   on: HomeEvents,
 ) {
   const scene = new T.Scene(),
@@ -90,6 +109,9 @@ export function mountHome(
   function mount() {
     let look = first,
       { evening, mode } = start,
+      { facts } = home,
+      company: Company | null = null,
+      pace = 30,
       editing = false,
       selected: number | null = null,
       // `good` is the last place on the way where it fitted.
@@ -104,7 +126,7 @@ export function mountHome(
     ended(blank);
     const coats = surfaces.indoors({ coatRooms, printMap: { value: blank }, printTone: { value: new T.Color(0xffffff) } }),
       inside = { ...surfaces, ...coats };
-    const living = plan.rooms.find((r) => r.id === "living")!,
+    const living = plan.rooms.find((r) => r.id === "living") ?? plan.rooms[0],
       middle = new T.Vector3((living.x[0] + living.x[1]) / 2, 1.5, (living.z[0] + living.z[1]) / 2),
       light = roomLight(renderer, budget, new T.Vector3(2 * half.x, height, 2 * half.z), {
         box: new T.Box3(new T.Vector3(living.x[0] + 0.5, 0, living.z[0] + 0.5), new T.Vector3(living.x[1] - 0.5, height, living.z[1] - 0.5)),
@@ -142,7 +164,7 @@ export function mountHome(
       if (old?.key === key) return old;
       if (old) discard(old.group);
       const s = new Structure(inside),
-        bench = new Bench(s, tint, tone, home, luck, evening, height);
+        bench = new Bench(s, tint, tone, { ...home, facts }, luck, evening, height, start.visitors);
       make(bench);
       const group = new T.Group();
       s.finish(group);
@@ -170,7 +192,8 @@ export function mountHome(
         const name = "piece " + piece.id;
         names.add(name);
         const { tint, tone, kind } = piece,
-          { group } = build(name, [kind, tint, tone].join() + glow, builders[kind as KindId], clothOf(piece), tone, luckOf(piece.id));
+          told = facts && shows[kind as KindId]?.(facts),
+          { group } = build(name, [kind, tint, tone].join() + glow + (told ? JSON.stringify(told) : ""), builders[kind as KindId], clothOf(piece), tone, luckOf(piece.id));
         put(group, piece);
       }
       for (const [name, { group }] of built)
@@ -178,7 +201,9 @@ export function mountHome(
           discard(group);
           built.delete(name);
         }
+      spots = spotsOf(plan, look.pieces).map((s) => ({ ...s, at: new T.Vector3(...s.at) }));
     }
+    let spots: { id: SpotId; at: T.Vector3; piece?: number }[] = [];
     const caps = new T.MeshBasicMaterial({ color: 0x2f3b48, toneMapped: false });
     ended(caps);
     /** Panes with the view, and the cut through the walls that shows from above. */
@@ -250,6 +275,7 @@ export function mountHome(
           lamps.push({ at: spot, way: way.clone().transformDirection(place.copy(group.matrixWorld)), area, tone, room: roomAt(plan, spot.x, spot.z)?.id });
         }
       shown(true);
+      if (company) company.group.visible = false;
       sun.visible = !evening;
       view.refresh(evening);
       light.light(scene, lamps, faces, height + 10);
@@ -267,6 +293,7 @@ export function mountHome(
         tiny.dispose();
       }
       renderer.shadowMap.needsUpdate = false;
+      if (company) company.group.visible = true;
     }
 
     // ---------------------------------------------------------- the frame around the chosen piece
@@ -382,9 +409,22 @@ export function mountHome(
     }
     let before = { x: 0, y: 0 };
     canvas.addEventListener("pointerdown", (e) => (before = { x: e.clientX, y: e.clientY }), { signal });
+    /** The thing under the pointer that opens a screen. */
+    function thing(e: PointerEvent) {
+      aimRay(e);
+      const piece = under(),
+        { origin, direction } = ray.ray,
+        off = (at: T.Vector3) => point.subVectors(at, origin).angleTo(direction),
+        // Much lies on the desk. All else is one thing as a whole.
+        [best] = spots.filter((s) => s.piece === piece?.id).sort((a, b) => off(a.at) - off(b.at));
+      if (!best) return;
+      const many = spots.some((s) => s !== best && s.piece === best.piece);
+      return !piece ? (off(best.at) < 0.24 ? best.id : undefined) : many && off(best.at) > 0.17 ? undefined : best.id;
+    }
     canvas.addEventListener(
       "pointermove",
       (e) => {
+        if (!down && on.open && !editing && mode !== "above") canvas.style.cursor = thing(e) ? "pointer" : "";
         if (down?.id !== e.pointerId) return;
         if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) down.far = true;
         if (drag && down.far) {
@@ -397,7 +437,7 @@ export function mountHome(
           put(built.get("piece " + next.id)!.group, next);
           mark();
           request();
-        } else if (!drag && mode === "inside") walk.look(e.clientX - before.x, e.clientY - before.y);
+        } else if (!drag && mode !== "above") walk.look(e.clientX - before.x, e.clientY - before.y);
         before = { x: e.clientX, y: e.clientY };
       },
       { signal },
@@ -417,7 +457,12 @@ export function mountHome(
         request();
         return;
       }
-      if (far || e.type === "pointercancel" || !editing) return;
+      if (far || e.type === "pointercancel") return;
+      if (!editing) {
+        const id = on.open && mode !== "above" && thing(e);
+        if (id) on.open!(id);
+        return;
+      }
       aimRay(e);
       on.select(under()?.id ?? null);
     }
@@ -457,17 +502,29 @@ export function mountHome(
       };
       request();
     }
+    /** From the chair somebody sees the whole desk, and the visitors more closely. */
+    function angle() {
+      if (mode !== "seat") return mode === "above" ? 32 : 66;
+      const half = start.visitors ? 0.6 : 0.86;
+      return T.MathUtils.clamp(T.MathUtils.radToDeg(2 * Math.atan(Math.tan(half) / camera.aspect)), start.visitors ? 40 : 56, 62);
+    }
+    function chair() {
+      const own = look.pieces.find((p) => p.kind === "office_desk")!,
+        [x, y, z] = placeOf(own, [0, 1.24, desk.manager + 0.12]);
+      return { x, y, z, yaw: yawOf(own.turn) + Math.PI, tilt: start.visitors ? -0.17 : -0.27 };
+    }
     function enter(next: Mode, id?: string, animate = true) {
       const came = mode !== next;
       mode = next;
       flight = null;
       controls.enabled = mode === "above";
-      Object.assign(camera, mode === "above" ? { fov: 32, near: 0.8, far: 90 } : { fov: 66, near: 0.05, far: 60 });
+      Object.assign(camera, mode === "above" ? { near: 0.8, far: 90 } : { near: 0.05, far: 60 }, { fov: angle() });
       camera.updateProjectionMatrix();
       if (mode === "above") {
         walk.leave();
         over(id, animate && !came);
-      } else {
+      } else if (mode === "seat") walk.sit(chair());
+      else {
         walk.block(obstacles(plan, look.pieces));
         walk.enter(id ? lookout(plan, look.pieces, id) : { ...plan.start });
         room = walk.room() ?? room;
@@ -481,6 +538,8 @@ export function mountHome(
       governor = new ResolutionGovernor();
     let cut = true,
       sharp = false,
+      told = false,
+      clock = 0,
       last = 0,
       width = 0,
       tall = 0,
@@ -498,11 +557,19 @@ export function mountHome(
     function render(now: number) {
       if (disposed) return;
       frame = 0;
+      const gap = now - last,
+        beat = 1000 / pace;
+      // A frame of the screen can come a little early.
+      if (company && !cut && gap < beat - 5) {
+        frame = requestAnimationFrame(render);
+        return;
+      }
       try {
         if (flight && !flight(now)) flight = null;
-        const moving = walk.tick(now) || !!flight || !!drag;
+        const busy = walk.tick(now) || !!flight || !!drag,
+          moving = busy || !!company;
         // Never in the middle of a walk or a flight
-        if (due && now >= due && !moving) {
+        if (due && now >= due && !busy) {
           due = 0;
           bake();
           settle.restart();
@@ -513,7 +580,15 @@ export function mountHome(
           return;
         }
         let still = settle.next(moving);
-        governor.observe(now, !still);
+        if (company) {
+          // The pictures are late when they come later than asked for. So a slow pace is no sign of a slow PC.
+          clock += Math.max(1, gap - beat + 1000 / 60);
+          governor.observe(clock, gap < 1000);
+          if (governor.overloaded && !told) {
+            told = true;
+            on.slow?.();
+          }
+        } else governor.observe(now, !still);
         if (!moving && still >= Math.min(3, settle.limit) && !sharp && governor.scale < 1) {
           sharp = true;
           settle.restart();
@@ -523,19 +598,32 @@ export function mountHome(
         renderer.info.reset();
         shown(false);
         lens.grade(evening ? dusk : day, 0.03);
-        lens.render(scene, "broadcast", 20, cut ? -1 : (now - last) / 1000, undefined, still);
+        company?.step(T.MathUtils.clamp(gap / 1000, 0.001, 0.1), camera, (tall * renderer.getPixelRatio() * camera.projectionMatrix.elements[5]) / 2);
+        lens.render(scene, "broadcast", 20, cut ? -1 : gap / 1000, undefined, still);
         cut = false;
         last = now;
+        if (mode === "seat") on.labels?.(labels(), width, tall);
         if (mode === "inside") {
           const now = walk.room();
           if (now && now !== room) on.entered((room = now));
         }
         if (moving || !settle.done || due) frame = requestAnimationFrame(render);
+        else on.still?.();
       } catch (error) {
         console.warn("The view of the home stopped", error);
         dispose();
         on.lost();
       }
+    }
+    function labels(): Label[] {
+      camera.updateMatrixWorld();
+      return spots.map(({ id, at }) => {
+        point.copy(at).applyMatrix4(camera.matrixWorldInverse);
+        // Behind the back: beyond the edge on that side
+        if (point.z > -0.05) return { id, x: Math.sign(point.x) * 1e5, y: tall / 2 };
+        point.applyMatrix4(camera.projectionMatrix);
+        return { id, x: (point.x * 0.5 + 0.5) * width, y: (0.5 - point.y * 0.5) * tall };
+      });
     }
     function request() {
       settle.restart();
@@ -548,6 +636,7 @@ export function mountHome(
       const opening = !width;
       [width, tall] = [w, h];
       camera.aspect = w / h;
+      camera.fov = angle();
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
       resolution();
@@ -569,9 +658,33 @@ export function mountHome(
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
     signal.addEventListener("abort", () => observer.disconnect());
+    signal.addEventListener("abort", () => company?.dispose());
     resize();
     return {
       dispose,
+      /** The game knows something new. The light stays as it is. */
+      facts(next: Facts) {
+        facts = next;
+        buildAll();
+        request();
+      },
+      /** Somebody takes a seat, for as long as the picture is there. */
+      receive(next: Company) {
+        company = next;
+        for (const material of next.materials) light.lit(material);
+        scene.add(next.group);
+        cut = true;
+        request();
+      },
+      /** Pictures a second while somebody is there. */
+      pace(next: number) {
+        pace = next;
+      },
+      /** From the chair: look at one of the things. */
+      face(id: SpotId) {
+        const spot = spots.find((s) => s.id === id);
+        if (spot) walk.turn(spot.at, motionReduced());
+      },
       /** Show this look. Only what is different is built again. */
       look(next: HomeLook) {
         look = next;
@@ -597,7 +710,7 @@ export function mountHome(
       },
       /** The place on the floor that somebody looks at now. */
       aim() {
-        if (mode === "above") return { x: controls.target.x, z: controls.target.z };
+        if (mode !== "inside") return { x: controls.target.x, z: controls.target.z };
         camera.getWorldDirection(point).setY(0).normalize();
         return { x: camera.position.x + point.x * 1.9, z: camera.position.z + point.z * 1.9 };
       },

@@ -32,13 +32,15 @@ export class Bench {
     readonly s: Structure,
     readonly tint: string,
     readonly tone: number,
-    readonly home: Pick<HomeView, "kit" | "club" | "cups" | "minute">,
+    readonly home: Pick<HomeView, "kit" | "club" | "cups" | "minute" | "facts">,
     /** The piece's own number, for books and leaves that no other has. */
     readonly luck: () => number,
     /** Lamps are on. */
     readonly evening: boolean,
     /** Height of the ceiling. */
     readonly height: number,
+    /** People who come to the desk. */
+    readonly visitors = 0,
   ) {}
   get fine() {
     return this.s.palette.near > 0;
@@ -112,4 +114,23 @@ export function lucky(seed: number) {
   const next = randomStream(seed * 7919 + 13);
   next();
   return next;
+}
+
+/** Lines of a football pitch on a canvas. */
+export function pitch(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, line: string) {
+  g.strokeStyle = line;
+  g.lineWidth = Math.max(1.5, w / 170);
+  g.strokeRect(x, y, w, h);
+  g.beginPath();
+  g.moveTo(x + w / 2, y);
+  g.lineTo(x + w / 2, y + h);
+  g.moveTo(x + w / 2 + h * 0.135, y + h / 2);
+  g.arc(x + w / 2, y + h / 2, h * 0.135, 0, 7);
+  g.stroke();
+  for (const e of [0, 1]) {
+    for (const [deep, wide] of [[0.157, 0.59], [0.052, 0.27]]) g.strokeRect(e ? x + w * (1 - deep) : x, y + (h * (1 - wide)) / 2, w * deep, h * wide);
+    g.beginPath();
+    g.arc(x + (e ? w * 0.895 : w * 0.105), y + h / 2, h * 0.135, e ? Math.PI - 0.92 : -0.92, e ? Math.PI + 0.92 : 0.92);
+    g.stroke();
+  }
 }

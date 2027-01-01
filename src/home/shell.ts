@@ -2,7 +2,7 @@ import * as T from "three";
 import type { Point } from "../facilities/estate/architecture";
 import type { Glow } from "../facilities/estate/roomLight";
 import { cupboards, curtains, features, floors, paints, worktops } from "./looks";
-import { counter, facing, roomAt, stretches, yawOf, type Hole, type HomePlan, type Room, type Span, type Stretch, type Wall } from "./plans";
+import { counter, facing, roomAt, stretches, yawOf, type Hole, type HomePlan, type Kitchen, type Room, type Span, type Stretch, type Wall } from "./plans";
 import { Bench } from "./shapes";
 import type { HomeLook, RoomLook } from "./types";
 
@@ -33,7 +33,7 @@ export function cut(span: Span, height: number, holes: Hole[]): Rect[] {
 }
 
 /** Modern homes have dark window frames. */
-const modern = (plan: HomePlan) => plan.id === "city_flat" || plan.id === "villa";
+const modern = (plan: HomePlan) => plan.id === "city_flat" || plan.id === "villa" || (plan.office ?? 0) > 2;
 
 /** Boxes on a wall of a room: `at` along it, `off` metres into the room. */
 function against(b: Bench, { wall, face, side }: Pick<Stretch, "wall" | "face" | "side">) {
@@ -49,7 +49,7 @@ export function buildPart(b: Bench, part: Part, plan: HomePlan, look: HomeLook, 
   if (part === "floor") {
     for (const room of plan.rooms) floor(b, room, of(room).floor);
     thresholds(b, plan);
-    kitchen(b, plan, look);
+    if (plan.kitchen) kitchen(b, plan.kitchen, plan, look);
     return;
   }
   if (part === "ceiling") return ceiling(b, plan);
@@ -182,14 +182,14 @@ function architrave(b: Bench, s: Stretch, { span: [from, to], high }: Hole) {
 function shut(b: Bench, s: Stretch, { span: [from, to], high }: Hole, plan: HomePlan) {
   const put = against(b, s),
     middle = (from + to) / 2,
-    // The way out is the only door to the front.
-    front = s.side === "s",
-    leafColour = front ? (modern(plan) ? 0x34383d : 0x2f4a44) : 0xf1efe8;
+    // The way out is the only door to the front. In an office it leads to the corridor, and is of oak.
+    front = s.side === "s" && !plan.office,
+    leafColour = plan.office ? 0x9a7650 : front ? (modern(plan) ? 0x34383d : 0x2f4a44) : 0xf1efe8;
   architrave(b, s, { kind: "gap", span: [from, to], low: 0, high });
   b.s.noShadow(() => {
-    b.s.use("paint");
+    b.s.use(plan.office ? "timber" : "paint");
     put(middle, high / 2, 0.01, to - from - 0.008, high - 0.006, 0.014, leafColour);
-    if (!modern(plan) || !front)
+    if (!plan.office && (!modern(plan) || !front))
       for (const [low, tall] of [[0.18, 0.62], [0.96, 0.98]])
         for (const e of [-1, 1]) {
           const x = middle + (e * (to - from)) / 4.4;
@@ -312,7 +312,7 @@ function ceiling(b: Bench, plan: HomePlan) {
   for (const room of plan.rooms) {
     // A room without a window needs its lamps by day.
     const dim = !stretches(plan).some((s) => s.room === room && s.holes.some((h) => h.kind === "window" || h.kind === "glass"));
-    const work = room.id === "kitchen" || room.id === "hall" || (room.id === "living" && !plan.rooms.some((r) => r.id === "kitchen"));
+    const work = room.id === "office" || room.id === "kitchen" || room.id === "hall" || (room.id === "living" && !plan.rooms.some((r) => r.id === "kitchen"));
     for (const [x, z] of downlights(room)) {
       b.s.noShadow(() => {
         b.turned([[0.052, -0.004], [0.05, -0.008], [0.04, -0.004], [0.04, 0.001]], "paint", 0xf6f4ee, [x, h, z]);
@@ -323,9 +323,8 @@ function ceiling(b: Bench, plan: HomePlan) {
   }
 }
 
-function kitchen(b: Bench, plan: HomePlan, look: HomeLook) {
-  const { x, z, turn, length, island } = plan.kitchen,
-    front = cupboards[look.kitchen[0]],
+function kitchen(b: Bench, { x, z, turn, length, island }: Kitchen, plan: HomePlan, look: HomeLook) {
+  const front = cupboards[look.kitchen[0]],
     top = worktops[look.kitchen[1]],
     { box, use } = b.s,
     grain = front.name === "Oak" ? "timber" : "paint",

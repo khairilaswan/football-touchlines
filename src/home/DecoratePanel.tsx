@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { cupboards, curtains, cloths, features, floors, groups, kindOf, kinds, mostPieces, paints, tones, worktops, type Kind, type KindId, type Swatch } from "./looks";
+import { cupboards, curtains, cloths, features, floors, groups, kindOf, kinds, mostPieces, paints, suits, tones, worktops, type Kind, type KindId, type Swatch } from "./looks";
 import { colourOf, turned, withPiece, withRoom, without } from "./edits";
-import { roomAt, stretches, type HomePlan } from "./plans";
+import { roomAt, stretches, yawOf, type HomePlan } from "./plans";
 import type { HomeLook, HomeView, Piece } from "./types";
 
 interface Props {
@@ -48,20 +48,22 @@ function Swatches({ label, list, value, club, onPick }: { label: string; list: S
 
 function RoomFields({ home, plan, look, room, onRoom, change }: Props) {
   const own = look.rooms.find((r) => r.room === room),
-    { x, z, turn } = plan.kitchen,
+    { kitchen } = plan,
     // The kitchen stands against a wall of this room.
-    cooks = roomAt(plan, x + Math.sin((turn * Math.PI) / 4) * 0.3, z + Math.cos((turn * Math.PI) / 4) * 0.3)?.id === room,
+    cooks = kitchen && roomAt(plan, kitchen.x + Math.sin(yawOf(kitchen.turn)) * 0.3, kitchen.z + Math.cos(yawOf(kitchen.turn)) * 0.3)?.id === room,
     windows = stretches(plan).some((s) => s.room.id === room && s.holes.some((h) => h.kind === "window" || h.kind === "glass")),
     club = home.kit.primary;
   return (
     <>
-      <div className="own-home-chips" role="group" aria-label="Room">
-        {plan.rooms.map((r) => (
-          <button type="button" key={r.id} aria-pressed={r.id === room} onClick={() => onRoom(r.id)}>
-            {r.name}
-          </button>
-        ))}
-      </div>
+      {plan.rooms.length > 1 && (
+        <div className="own-home-chips" role="group" aria-label="Room">
+          {plan.rooms.map((r) => (
+            <button type="button" key={r.id} aria-pressed={r.id === room} onClick={() => onRoom(r.id)}>
+              {r.name}
+            </button>
+          ))}
+        </div>
+      )}
       {own && (
         <>
           <Swatches label="Walls" list={paints} value={own.paint} club={club} onPick={(paint) => change(withRoom(look, room, { paint }))} />
@@ -102,7 +104,9 @@ function PieceFields({ home, plan, look, piece, onPiece, change }: Props & { pie
       </header>
       {piece.kind === "trophy_cabinet" && (
         <p className="small muted">
-          {won ? `Holds the ${won === 1 ? "trophy" : `${won} trophies`} your clubs won with you there.` : "Empty until your club wins something with you there."}
+          {won
+            ? `Holds the ${won === 1 ? "trophy" : `${won} trophies`} ${plan.office ? "this club" : "your clubs"} won with you there.`
+            : `Empty until ${plan.office ? "this" : "your"} club wins something with you there.`}
         </p>
       )}
       {kind.tint && <Swatches label={kind.tint} list={cloths} value={piece.tint} club={home.kit.primary} onPick={(tint) => change(withPiece(look, { ...piece, tint }))} />}
@@ -118,11 +122,13 @@ function PieceFields({ home, plan, look, piece, onPiece, change }: Props & { pie
             </button>
           </>
         )}
-        <button type="button" className="secondary small" onClick={() => change(without(look, piece.id))}>
-          Remove
-        </button>
+        {!kind.fixed && (
+          <button type="button" className="secondary small" onClick={() => change(without(look, piece.id))}>
+            Remove
+          </button>
+        )}
       </div>
-      <p className="small muted">Drag it to move it, or use the arrow keys. R turns it, Delete removes it.</p>
+      <p className="small muted">Drag it to move it, or use the arrow keys. R turns it{kind.fixed ? ". An office always has its desk." : ", Delete removes it."}</p>
     </section>
   );
 }
@@ -131,7 +137,7 @@ const size = ({ size: [w, , d], layer }: Kind) => (layer === "wall" ? `${w.toFix
 
 /** Everything that the player can change in the home. */
 export default function DecoratePanel(props: Props) {
-  const { look, piece, add, undo, reset, saved, note } = props;
+  const { plan, look, piece, add, undo, reset, saved, note } = props;
   const [tab, setTab] = useState<"rooms" | "things">("rooms"),
     [group, setGroup] = useState(groups[0]);
   // A piece that somebody picked in the picture is what they want to change now.
@@ -140,12 +146,12 @@ export default function DecoratePanel(props: Props) {
     setLast(piece?.id);
     if (piece) setTab("things");
   }
-  const list = (Object.entries(kinds) as [KindId, Kind][]).filter(([, k]) => k.group === group);
+  const list = (Object.entries(kinds) as [KindId, Kind][]).filter(([, k]) => k.group === group && suits(plan, k));
   return (
     <aside className="estate-rail own-home-rail" aria-label="Decorate">
       <div className="own-home-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "rooms"} onClick={() => setTab("rooms")}>
-          Rooms
+          {plan.office ? "Room" : "Rooms"}
         </button>
         <button type="button" role="tab" aria-selected={tab === "things"} onClick={() => setTab("things")}>
           Furniture
@@ -165,7 +171,7 @@ export default function DecoratePanel(props: Props) {
             <div className="own-home-chips" role="group" aria-label="Kind of furniture">
               {groups.map((g) => (
                 <button type="button" key={g} aria-pressed={g === group} onClick={() => setGroup(g)}>
-                  {g}
+                  {plan.office && g === "Sleep and store" ? "Storage" : g}
                 </button>
               ))}
             </div>

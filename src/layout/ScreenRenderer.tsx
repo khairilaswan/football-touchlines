@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import HomePanel from "../screens/career/HomePanel";
 import type { Tab } from "../screens/career/CareerScreen";
+import { screenOf } from "../office/office";
 import { useCareerModule } from "./context";
 import { perf } from "../speed/perf";
 
@@ -125,7 +126,15 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
           onResume={onResume}
         />
       )}
-      {screenKey === "location" && <LocationPanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} onGoToMatch={onContinue} />}
+      {screenKey === "location" && (
+        <LocationPanel
+          refresh={refresh}
+          onChange={onChange}
+          onPlayer={onPlayer}
+          onGoToMatch={onContinue}
+          onOffice={(id) => onTab(screenOf(id, !!header.next_fixture))}
+        />
+      )}
       {screenKey === "team_overview" && <TeamOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
       {screenKey === "academy_overview" && <AcademyOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
       {screenKey === "competitions_overview" && <CompetitionsOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}

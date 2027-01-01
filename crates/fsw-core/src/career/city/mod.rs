@@ -34,6 +34,7 @@ use crate::talk::{self, chat, relations, whereabouts, Who};
 pub mod around;
 pub mod hints;
 pub mod home;
+pub mod office;
 mod place;
 pub mod plans;
 pub use place::{of_club, Style, Town};
@@ -268,6 +269,7 @@ pub struct CityLife {
     /// At most one in each city.
     pub homes: Vec<Home>,
     pub flat: Option<home::Flat>,
+    pub office: Option<office::Office>,
     pub car: Option<Car>,
     pub visits: Vec<Visit>,
     /// Signings the player has helped to find a house.

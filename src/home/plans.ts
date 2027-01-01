@@ -53,11 +53,14 @@ export interface HomePlan {
   height: number;
   rooms: Room[];
   walls: Wall[];
-  kitchen: Kitchen;
+  /** An office has none. */
+  kitchen?: Kitchen;
+  /** 1 to 5, when this is the player's office at the club. */
+  office?: number;
   /** Where somebody who comes in stands, and the way they look (0 is to the back, a quarter turn is to the left). */
   start: { x: number; z: number; yaw: number };
-  /** What the windows show: the city from this many floors up, or a garden. */
-  outside: { floor: number } | "garden" | "pool";
+  /** What the windows show: the city from this many floors up, a garden, or the training pitch of the club. */
+  outside: { floor: number } | "garden" | "pool" | "pitch";
 }
 
 const outerThick = 0.3,
@@ -218,9 +221,30 @@ const villa: HomePlan = {
   outside: "pool",
 };
 
+/** The player's office. The desk stands towards the right, and whoever sits there has the window to the right hand. */
+const office = (level: number, x: number, z: number, height: number, window: Hole, look: number[]): HomePlan => ({
+  id: `office_${level}`,
+  office: level,
+  half: { x, z },
+  height,
+  rooms: [room("office", "Office", [-x, x], [-z, z], "w", look)],
+  walls: around(x, z, { n: [window], s: [door(0.75 - x)] }),
+  start: { x: 0.75 - x, z: z - 0.5, yaw: -0.9 },
+  outside: "pitch",
+});
+/** One for each level of the club's office, and more room in each. */
+export const offices = [
+  office(1, 2.2, 1.8, 2.5, pane(-1.5, 0.7, 0.85, 2.15), [0, 7, 0, 0]),
+  office(2, 2.5, 2.1, 2.55, pane(-1.8, 1.2, 0.75, 2.2), [2, 7, 1, 1]),
+  office(3, 2.9, 2.4, 2.7, pane(-2.3, 1.9, 0.45, 2.4), [0, 1, 2, 0]),
+  office(4, 3.6, 2.8, 2.85, glass(-3.1, 2.9, 2.55), [2, 1, 2, 2]),
+  office(5, 4.3, 3.2, 3.1, glass(-3.8, 3.7, 2.8), [0, 3, 2, 2]),
+];
+export const officeOf = (level: number): HomePlan => offices[Math.min(5, Math.max(1, level)) - 1];
+
 export const plans = { club_flat: clubFlat, city_flat: cityFlat, terrace, detached, villa };
 export type PlanId = keyof typeof plans;
-export const planOf = (kind: HomeView["kind"]): HomePlan => plans[kind ?? "club_flat"];
+export const planOf = ({ kind, office }: Pick<HomeView, "kind" | "office">): HomePlan => (office ? officeOf(office) : plans[kind ?? "club_flat"]);
 
 /** Part of a wall as one room sees it. */
 export interface Stretch {
@@ -286,8 +310,8 @@ export function inside({ half }: HomePlan, { x, z, width, depth, yaw }: Box) {
 
 /** Depth of the cupboards against the wall. */
 export const counter = 0.62;
-/** What is built in: the walls between the rooms, without their openings, and the kitchen. */
-export function solids({ walls, kitchen: k }: HomePlan): Box[] {
+/** The walls between the rooms, without their openings. */
+export function between({ walls }: HomePlan): Box[] {
   const found: Box[] = [];
   for (const { along, at, span, thick, holes, outer } of walls) {
     if (outer) continue;
@@ -302,6 +326,13 @@ export function solids({ walls, kitchen: k }: HomePlan): Box[] {
     }
     part(span[1]);
   }
+  return found;
+}
+/** What is built in: the walls between the rooms, and the kitchen. */
+export function solids(plan: HomePlan): Box[] {
+  const found = between(plan),
+    k = plan.kitchen;
+  if (!k) return found;
   const yaw = yawOf(k.turn);
   found.push({ x: k.x + (Math.sin(yaw) * counter) / 2, z: k.z + (Math.cos(yaw) * counter) / 2, width: k.length, depth: counter, yaw });
   if (k.island) found.push({ x: k.island.x, z: k.island.z, width: k.island.length, depth: k.island.depth, yaw });

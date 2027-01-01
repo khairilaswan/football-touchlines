@@ -11,10 +11,11 @@ import { palette } from "../facilities/estate/materials";
 import { greenery, hedgerows, plant, type TreeSpot } from "../facilities/estate/trees";
 import type { HomePlan } from "./plans";
 import { lucky } from "./shapes";
+import { trainingView, upstairs } from "./trainingView";
 import type { HomeView } from "./types";
 
 // What the windows show. A flat looks over the real city, the one of the city
-// page, and a house has a garden. It is built as a scene of its own and drawn
+// page, a house has a garden, and the office looks over the training pitch. It is built as a scene of its own and drawn
 // once in all directions. The panes of the windows show that picture.
 
 /** A box with the picture on its inside, around the home. Its walls stand where the hedges or the first houses are, so that the view shifts as it should. */
@@ -46,7 +47,8 @@ export function outside(renderer: T.WebGLRenderer, home: HomeView, plan: HomePla
     changed();
   };
   const high = typeof plan.outside === "object",
-    plot = high ? undefined : garden(home, plan),
+    training = plan.outside === "pitch",
+    plot = high ? undefined : training ? trainingView(home, plan) : garden(home, plan),
     city = high ? planCity(home) : undefined;
   const surfaces = palette(thrift, again, city ? { kinds: mappedSurfaces, fields: reachOf(city) + 30, sand: looks[home.style].sand, scale: model } : { kinds: mappedSurfaces }),
     green = greenery(thrift, again);
@@ -63,6 +65,10 @@ export function outside(renderer: T.WebGLRenderer, home: HomeView, plan: HomePla
     spots = plot!.trees;
     plot!.build(site, surfaces);
     around = plot!.around;
+    if (training) {
+      eye.y += upstairs;
+      top = 22;
+    }
   }
   const light = exterior(renderer, scene, thrift, surfaces.rooms, top),
     trees = plant(site, spots, thrift, surfaces, green);
@@ -75,7 +81,7 @@ export function outside(renderer: T.WebGLRenderer, home: HomeView, plan: HomePla
   const camera = new T.PerspectiveCamera(100, 1, 0.3, 9000),
     all = new T.CubeCamera(0.3, 9000, picture);
   camera.position.copy(eye);
-  camera.lookAt(eye.x, eye.y - (city ? 6 : 0.2), eye.z + 40);
+  camera.lookAt(eye.x, eye.y - (city || training ? 6 : 0.2), eye.z + 40);
   all.position.copy(eye);
 
   // The home looks to its back, and the picture was taken towards the front of its own scene. Each ray

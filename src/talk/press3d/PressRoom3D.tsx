@@ -1,16 +1,14 @@
 import { useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type Ref } from "react";
 import { lookFromSeed } from "../../components/Face";
 import { facilitiesApi } from "../../facilities/api";
-import type { PressBoard } from "../../facilities/types";
 import { introApi } from "../../intro/api";
-import { loadEntityCard } from "../../ui/EntityCard";
-import { loadBrands } from "../../screens/career/live/three/brandArt";
 import type { Quality } from "../../screens/career/live/three/quality";
 import type { Presser, PressGuest, Turn } from "../../types";
 import { motionReduced } from "../../ui/prefs";
 import { useVoice } from "../../voice/player";
 import { ANGLE, OnRecord, STYLE } from "../PressRoom";
-import { aboutRoom, beats, isWoman, spoken, takes, whoSays, type Seat, type Voice } from "./plan";
+import { crest, faceOf } from "./faces";
+import { aboutRoom, beats, spoken, takes, whoSays, type Seat, type Voice } from "./plan";
 import type { PressRoomView, PressSetup } from "./room";
 import "./press3d.css";
 
@@ -24,12 +22,6 @@ export interface PressRoomHandle {
 
 const feeling = (warmth: number) => (warmth >= 3 ? ["🙂", "warm"] : warmth <= -3 ? ["😠", "cold"] : ["😐", "neutral"]);
 
-async function crest({ club_id, kit, brand }: PressBoard, signal: AbortSignal) {
-  if (!brand) return undefined;
-  const side = { club_id, kit } as Parameters<typeof loadBrands>[0]["home"];
-  return (await loadBrands({ home: side, away: side, visuals: { brands: [brand, brand] } }, signal).catch(() => undefined))?.[0];
-}
-
 /** The manager as the player made him or her, and one that stays the same when there is no such picture. */
 async function manager(): Promise<PressSetup["manager"]> {
   const mine = await introApi.myProfile().catch(() => null);
@@ -39,10 +31,7 @@ async function manager(): Promise<PressSetup["manager"]> {
 /** Whoever sits beside the manager, with the face from the rest of the game. */
 async function beside(guest: PressGuest | null | undefined): Promise<PressSetup["guest"]> {
   if (!guest || !("id" in guest.who)) return undefined;
-  const { kind, id } = guest.who,
-    player = kind === "player",
-    card = player || kind === "staff" ? await loadEntityCard(kind, id).catch(() => null) : null;
-  return { name: guest.name, role: guest.role, seed: id, sex: !player && isWoman(guest.name) ? "woman" : "man", look: card?.look ?? lookFromSeed(`${kind}-${id}`) };
+  return { name: guest.name, role: guest.role, seed: guest.who.id, ...(await faceOf(guest.who, guest.name)) };
 }
 
 /** A press conference in 3D. The words stay in the hands of the chat beside it. */

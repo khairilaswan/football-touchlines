@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { cloths, everyPlan, firstLook, fits, footprint, kindOf, kinds, place, settle, tidy, type KindId } from "./looks";
-import { overlap, roomAt, solids, stretches, ways } from "./plans";
+import { cloths, everyPlan, firstLook, fits, footprint, kindOf, kinds, moveIn, place, settle, suits, tidy, type KindId } from "./looks";
+import { officeOf, offices, overlap, roomAt, solids, stretches, ways } from "./plans";
+import { chairsFor, desk, mostVisitors, placeOf, seatsFor, spotsOf, spread, type Label, type SpotId } from "./desk";
 import { planCity, storey } from "../city/layout";
 import { pushed, turned } from "./edits";
 import { outlook } from "./outside";
@@ -9,7 +10,7 @@ import { free as open, lookout, obstacles } from "./walk";
 
 const free = (kind: KindId, x: number, z: number, turn = 0): Piece => ({ id: 99, kind, x, z, turn, tint: 0, tone: 0 });
 
-for (const plan of everyPlan)
+for (const plan of [...everyPlan, ...offices])
   describe(plan.id, () => {
     const look = firstLook(plan);
 
@@ -58,7 +59,7 @@ for (const plan of everyPlan)
     });
 
     test("a new piece finds a free place", () => {
-      for (const kind of Object.keys(kinds) as KindId[]) {
+      for (const kind of (Object.keys(kinds) as KindId[]).filter((k) => suits(plan, k))) {
         const found = place(plan, [], kind, 0, 0);
         expect(found && fits(plan, found, [])).toBe(true);
       }
@@ -141,4 +142,67 @@ test("an odd save is still drawn", () => {
   expect(drawn.kitchen).toEqual([0, 1]);
   expect(drawn.pieces.map((p) => [p.kind, p.tint])).toEqual([["sofa", 0], ["sofa", 0], ["rug", 0]]);
   expect(new Set(drawn.pieces.map((p) => p.id)).size).toBe(drawn.pieces.length);
+});
+
+describe("the office", () => {
+  const desks = (pieces: Piece[]) => pieces.filter((p) => p.kind === "office_desk");
+
+  test("each level has more floor than the last, and odd levels are drawn too", () => {
+    const sizes = [1, 2, 3, 4, 5].map((n) => officeOf(n).half).map(({ x, z }) => x * z);
+    expect(sizes).toEqual([...sizes].sort((a, b) => a - b));
+    expect(new Set(sizes).size).toBe(5);
+    expect([officeOf(0), officeOf(9)]).toEqual([offices[0], offices[4]]);
+  });
+
+  for (const plan of offices) {
+    const { pieces } = firstLook(plan),
+      [own] = desks(pieces);
+
+    test(`${plan.id}: everything that opens a screen is there, and the desk always comes back`, () => {
+      expect(spotsOf(plan, pieces).map((s) => s.id).sort()).toEqual(["diary", "door", "inbox", "match", "phone", "table", "tactics", "trophies"]);
+      const look = firstLook(plan);
+      expect(desks(tidy(plan, { ...look, pieces: [] }).pieces)).toHaveLength(1);
+      expect(desks(tidy(plan, { ...look, pieces: [...pieces, { ...own, id: 98 }] }).pieces)).toHaveLength(1);
+      // Other things without the desk in the way: the desk still has its place.
+      const crowded = tidy(plan, { ...look, pieces: [{ ...own, kind: "sofa", id: 97 }, ...pieces.filter((p) => p !== own)] });
+      expect(desks(crowded.pieces)).toHaveLength(1);
+      expect(crowded.pieces.every((p) => fits(plan, p, crowded.pieces))).toBe(true);
+    });
+
+    test(`${plan.id}: three visitors and the manager sit inside the walls`, () => {
+      for (const at of [...chairsFor(mostVisitors).map((u) => placeOf(own, [u, 0, desk.visitors])), placeOf(own, [0, 0, desk.manager])]) {
+        expect(Math.abs(at[0])).toBeLessThan(plan.half.x - 0.3);
+        expect(Math.abs(at[2])).toBeLessThan(plan.half.z - 0.3);
+      }
+      for (const n of [1, 2, 3]) expect(seatsFor(n).filter((u) => chairsFor(n).includes(u))).toHaveLength(n);
+    });
+  }
+
+  test("after a move to another level the own furniture comes along, as far as it has room", () => {
+    for (const from of offices)
+      for (const to of offices) {
+        const look = firstLook(from);
+        look.pieces.find((p) => p.kind === "trophy_cabinet")!.tone = 1;
+        const moved = moveIn(from, to, look);
+        expect(tidy(to, moved)).toEqual(moved);
+        expect(desks(moved.pieces)).toHaveLength(1);
+        if (to.half.x >= from.half.x) expect(moved.pieces.map((p) => p.kind).sort()).toEqual(look.pieces.map((p) => p.kind).sort());
+      }
+  });
+
+  test("labels stay inside the picture and never cover each other", () => {
+    const ids: SpotId[] = ["inbox", "phone", "diary", "match", "tactics", "table", "trophies", "door"],
+      size: [number, number] = [146, 40];
+    for (const [width, height] of [[1390, 560], [900, 460], [700, 420]])
+      for (const gap of [0, 9, 60]) {
+        const labels: Label[] = ids.map((id, i) => ({ id, x: width - 300 + i * gap, y: 90 + i * gap * 0.5 })),
+          put = spread([...labels.slice(1), { ...labels[0], x: -4000 }], [width, height], size, [50, 10]);
+        expect(put).toHaveLength(ids.length);
+        expect(put.find((l) => l.id === "inbox")!.away).toBe(true);
+        for (const [i, a] of put.entries()) {
+          expect(a.x >= 73 && a.x <= width - 73 && a.y >= 90 && a.y <= height - 10).toBe(true);
+          for (const b of put.slice(i + 1)) expect(Math.abs(a.x - b.x) >= 146 || Math.abs(a.y - b.y) >= 40).toBe(true);
+        }
+      }
+  });
 });

@@ -37,6 +37,8 @@ import { PressGuestBar, PressSeat } from "../../talk/PressSeat";
 import { PressLoading, PressWordsLoading } from "../../talk/PressLoading";
 import { usePressFloor } from "../../talk/usePressFloor";
 import { usePressView } from "../../talk/press3d/usePressView";
+import { OFFICE_VIEW } from "../../office/office";
+import { whoSits } from "../../office/visitors";
 import {
   describeSuggestedTactic,
   humanizeSnakeTokens,
@@ -51,6 +53,7 @@ import { bargeInNow, speakTurns, stop as stopVoice, useVoice } from "../../voice
 import { voiceApi, type VoiceConfig } from "../../voice/api";
 
 const PressRoom3D = lazy(() => import("../../talk/press3d/PressRoom3D"));
+const OfficeMeeting = lazy(() => import("../../office/OfficeMeeting"));
 
 type ScreenMode = "auto" | "ask" | "off";
 
@@ -224,6 +227,9 @@ export default function ChatDialog({
   const pressView = usePressView(kind.kind === "press");
   const pressRoom = useRef<PressRoomHandle>(null);
   const [roomReady, setRoomReady] = useState(false);
+  // Somebody who comes to the office sits across the desk, or there are only the words. An old talk is only read.
+  const [started, setStarted] = useState(false);
+  if (view?.open && !started) setStarted(true);
 
   const end = useRef<HTMLDivElement>(null);
   // Track which turn index has already been checked for auto-showing a screen
@@ -883,6 +889,9 @@ export default function ChatDialog({
     return t.mood ?? undefined;
   };
   const moodOf = (w: Who): number | undefined => (w.kind === "user" ? undefined : lastMood.get(`${w.kind}:${w.id}`));
+  const atDesk = view && started && !docked ? whoSits(view, moodOf) : [];
+  const officeView = usePressView(atDesk.length > 0, OFFICE_VIEW);
+  const inOffice = atDesk.length > 0 && officeView.view !== "text";
 
   if (startRisk && !view) {
     const canPhone = canSwitchTalkToPhone(kind);
@@ -957,7 +966,7 @@ export default function ChatDialog({
       style={{ zIndex }}
       onMouseDown={(e) => !docked && e.target === e.currentTarget && walkAway()}
     >
-      <div className={`modal huge chat chat2 ${expanded && !docked ? "expanded" : ""} ${docked ? "docked" : ""} ${docked && dockSideOpen ? "dock-side-open" : ""} ${inRoom ? "with-press-room" : ""}`} role="dialog" aria-label="Conversation">
+      <div className={`modal huge chat chat2 ${expanded && !docked ? "expanded" : ""} ${docked ? "docked" : ""} ${docked && dockSideOpen ? "dock-side-open" : ""} ${inRoom || inOffice ? "with-press-room" : ""}`} role="dialog" aria-label="Conversation">
         {inRoom && (
           <div className="press-stage" aria-busy={!roomReady}>
             <Suspense>
@@ -990,7 +999,37 @@ export default function ChatDialog({
             />
           </div>
         )}
+        {view && inOffice && (
+          <div className="press-stage">
+            <Suspense>
+              {officeView.view === "room" && (
+                <OfficeMeeting
+                  talk={view.id}
+                  people={atDesk}
+                  turns={turns}
+                  speakers={speakers}
+                  saying={pendingUserTurn}
+                  busy={busy}
+                  aloud={voiceOn}
+                  quality={officeView.quality}
+                  onLost={officeView.lost}
+                  onSlow={officeView.slow}
+                />
+              )}
+            </Suspense>
+          </div>
+        )}
         <div className="modal-controls">
+          {atDesk.length > 0 && officeView.view && (
+            <div className="seg press-view" role="group" aria-label="How to show the meeting">
+              <button type="button" className={inOffice ? "on" : ""} aria-pressed={inOffice} onClick={() => officeView.show("room")}>
+                3D office
+              </button>
+              <button type="button" className={inOffice ? "" : "on"} aria-pressed={!inOffice} onClick={() => officeView.show("text")} title="Only the words. Easier on a slower PC.">
+                Text
+              </button>
+            </div>
+          )}
           {press && pressView.view && (
             <div className="seg press-view" role="group" aria-label="How to show the press conference">
               <button type="button" className={inRoom ? "on" : ""} aria-pressed={inRoom} disabled={busy} onClick={() => pressView.show("room")}>
@@ -1218,6 +1257,16 @@ export default function ChatDialog({
               </div>
             )}
           </header>
+          {atDesk.length > 0 && officeView.trouble && (
+            <p className="muted small press-trouble">
+              {officeView.trouble === "lost" ? "The office can't be shown in 3D right now, so these are only the words." : "The 3D office runs slowly on this PC."}
+              {officeView.trouble === "slow" && (
+                <button type="button" className="secondary small" onClick={() => officeView.show("text")}>
+                  Only the words
+                </button>
+              )}
+            </p>
+          )}
           {press && pressView.trouble && (
             <p className="muted small press-trouble">
               {pressView.trouble === "lost" ? "The 3D room can't be shown right now, so this is the text screen." : "The 3D room runs slowly on this PC."}
