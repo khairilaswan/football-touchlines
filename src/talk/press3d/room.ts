@@ -63,8 +63,8 @@ export interface Mood {
   warmth: number[];
   /** Who has the floor. */
   asking: number | null;
-  /** How badly somebody wants to ask, by reporter, or `undefined` for a stranger with the number `own`. */
-  eager(reporter: number | undefined, own: number): number;
+  /** Whose hand is up. */
+  hands: number[];
 }
 
 export const loadPress = loadWardrobe;
@@ -270,7 +270,7 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
     gone = -1,
     speaker: number | "manager" | null = null,
     until = 0;
-  let mood: Mood = { heat: 0, warmth: [], asking: null, eager: () => 0 };
+  let mood: Mood = { heat: 0, warmth: [], asking: null, hands: [] };
   const turned = { yaw: 0, pitch: 0, zoom: 1 };
   const eyes = new T.Vector3(MANAGER.x, STAGE.height + 1.2, MANAGER.z - 0.13);
   const eye = { at: eyes.clone(), to: new T.Vector3(0, 1, 0), fov: 46 },
@@ -392,7 +392,7 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
       guest.asking = gone < 0 && reporter !== undefined && reporter === mood.asking;
       // Nobody puts a hand right in front of the camera.
       const close = seated === "press" && gone < 0 && guest.chair.z < 0 && Math.abs(guest.chair.x - PRESS.x) < 0.9;
-      guest.eager = close || p.flash ? 0 : gone >= 0 ? Number(guest.own < 0.75) : mood.eager(reporter, guest.own);
+      guest.eager = !close && !p.flash && (gone >= 0 ? guest.own < 0.75 : reporter !== undefined && mood.hands.includes(reporter));
       guest.step(dt, shared, still);
       const up = guest.mic > 0.4;
       if (p.mic) p.mic.visible = up;

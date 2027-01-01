@@ -435,7 +435,18 @@ draws 30 pictures a second, and 22 while the AI writes. Camera flashes come at
 most every 0.45 seconds, and never when the system asks for less motion. Keep
 that limit, because faster flashes are not safe for everybody.
 
-All files are in `src/talk/press3d`.
+Who asks next is a rule of the game, in `crates/fsw-core/src/talk/press.rs`, so
+the room and the text follow the same one. Hands stay down while a reporter asks
+and the manager answers. After the answer the same reporter may follow up.
+Otherwise everybody who still has a question raises a hand, and the manager
+calls on one of them (`call_on`). Without a choice the press officer picks after
+eight seconds, television first. The clock waits while the room takes the answer
+in, and while the player looks at a name. Nobody can swap a reporter who has the
+floor.
+
+Until the room is there, `PressLoading.tsx` covers it. All other files are in
+`src/talk/press3d`, except the choice between two questions: `PressHands.tsx`
+and `usePressFloor.ts` in `src/talk`.
 
 | File | What it does |
 | --- | --- |

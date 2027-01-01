@@ -2260,6 +2260,8 @@ export interface Reporter {
   warmth: number;
   asked: number;
   sensational: number;
+  /** How often the manager called on somebody else while this hand was up. */
+  passed?: number;
 }
 
 export interface PressQuestion {
@@ -2285,6 +2287,8 @@ export interface Presser {
   reporters: Reporter[];
   queue: PressQuestion[];
   current: PressQuestion | null;
+  /** Reporters with a hand up, the press officer's choice first. Only between two questions. */
+  hands?: number[];
   asked: number;
   planned: number;
   follow_ups: number;

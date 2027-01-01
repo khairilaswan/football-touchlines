@@ -804,6 +804,10 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
         }
         Kind::Press { .. } => {
             use super::press::Angle;
+            // Nobody has asked anything yet.
+            if conv.presser.as_ref().is_some_and(|p| !p.hands.is_empty()) {
+                return vec![];
+            }
             let occ = conv.presser.as_ref().map(|p| p.occasion.to_lowercase()).unwrap_or_default();
             let is_post = occ.contains("post");
             let cur_q = conv.presser.as_ref().and_then(|p| p.current.as_ref());

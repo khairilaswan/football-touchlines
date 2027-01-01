@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Turn } from "../../types";
-import { aboutRoom, attendance, beats, CHAIRS, crowd, eagerness, fondness, isWoman, openingPressView, photographers, roomCues, savedPressView, spoken, takes, televisions, tension, whoSays } from "./plan";
+import { aboutRoom, attendance, beats, CHAIRS, crowd, fondness, isWoman, openingPressView, photographers, roomCues, savedPressView, spoken, takes, televisions, tension, whoSays } from "./plan";
 
 const reporters = [
   { id: 7, name: "Gareth Poole", medium: "Newspaper" },
@@ -83,18 +83,6 @@ test("hardly anybody wears what the one in the next chair wears", () => {
   }
   expect(pairs).toBeGreaterThan(300);
   expect(same / pairs).toBeLessThan(0.02);
-});
-
-test("whoever still has a question raises a hand, and the one who asks does not", () => {
-  const q = (by: number) => ({ by }) as never;
-  const calm = { queue: [q(1), q(2)], current: q(0), heat: -4 };
-  expect(eagerness(calm, 0, 0.5)).toBe(0);
-  expect(eagerness(calm, 1, 0.5)).toBeGreaterThan(0.5);
-  expect(eagerness(calm, 3, 0.5)).toBe(0);
-  // In a heated room strangers join in.
-  const hands = (heat: number) => Array.from({ length: 20 }, (_, i) => eagerness({ ...calm, heat }, undefined, i / 20)).filter((e) => e > 0).length;
-  expect(hands(9)).toBeGreaterThan(hands(0));
-  expect(hands(0)).toBeGreaterThanOrEqual(hands(-10));
 });
 
 test("mood runs from relaxed to hostile, and from cold to friendly", () => {

@@ -1458,7 +1458,7 @@ pub fn run() {
             ai::talk_walk_out,
             ai::meeting_raise,
             ai::meeting_focus,
-            ai::press_pick_reporter,
+            ai::press_call_on,
             ai::talk_start_mediation,
             ai::talk_set_confidential,
             ai::talk_bring_in,

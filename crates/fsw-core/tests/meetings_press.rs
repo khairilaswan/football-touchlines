@@ -185,7 +185,7 @@ fn press_conference_has_a_room_of_reporters() {
             tokens.push(plan.prompt.tokens);
         }
         let v = chat::apply(&world, &mut c, id, "", Some(a), None).unwrap();
-        if let Some(r) = v.conv.presser.as_ref().and_then(|p| p.asker()) {
+        for r in v.conv.presser.iter().flat_map(|p| &p.reporters).filter(|r| r.asked > 0) {
             asked_by.insert(r.id);
         }
         n += 1;
@@ -206,6 +206,8 @@ fn press_conference_has_a_room_of_reporters() {
     let v = chat::apply(&world, &mut c, id2, "We'll win the league.", None, Some(ai)).unwrap();
     assert!(v.conv.turns.iter().any(|t| t.text == "Bold, as ever." && t.by_ai));
     if v.conv.open {
+        // A follow-up comes at once, and the next reporter when the press officer points.
+        let v = press::call_on(&world, &mut c, id2, None).unwrap_or(v);
         assert!(v.conv.turns.last().unwrap().text.contains("strikers"));
     }
 }
@@ -229,6 +231,7 @@ fn reporters_remember_and_catch_contradictions() {
     let mut n = 0;
     while conv(&c, id).open && n < 12 {
         let cv = conv(&c, id);
+        let cv = press::call_on(&world, &mut c, id, None).map_or(cv, |v| v.conv);
         let q = cv.presser.as_ref().and_then(|p| p.current.clone());
         let text = match q.map(|q| q.angle) {
             Some(press::Angle::Table | press::Angle::Result | press::Angle::Fixture | press::Angle::Rivalry | press::Angle::Callback) => {

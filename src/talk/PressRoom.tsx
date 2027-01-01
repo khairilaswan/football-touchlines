@@ -32,11 +32,14 @@ export const ANGLE: Record<string, string> = {
 export function PressRoom({
   presser,
   open,
+  hands,
   onPickReporter,
   busy,
 }: {
   presser: Presser;
   open: boolean;
+  /** Whose hands are up now. */
+  hands: number[];
   onPickReporter?: (idx: number) => void;
   busy?: boolean;
 }) {
@@ -44,10 +47,10 @@ export function PressRoom({
   return (
     <section className="press-room">
       <h4>In the press room</h4>
-      <p className="small muted">{presser.occasion}. Reporters follow up when you dodge, remember old quotes, and you can call on who speaks now.</p>
+      <p className="small muted">{presser.occasion}. Reporters follow up when you dodge and remember old quotes. After each answer you choose who asks next.</p>
       <ul className="plain reporters">
         {presser.reporters.map((r, i) => (
-          <li key={r.id} className={`reporter style-${r.style} ${i === asking ? "asking" : ""}`}>
+          <li key={r.id} className={`reporter style-${r.style} ${i === asking ? "asking" : hands.includes(i) ? "hand-up" : ""}`}>
             <ChatFace who={{ kind: "journalist", id: r.id }} name={r.name} size={34} reaction={fromWarmth(r.warmth)} />
             <span className="who">
               <strong>
@@ -69,15 +72,29 @@ export function PressRoom({
             </span>
             <span className="reporter-act">
               <span className="warmth" data-tip={`How they feel about you today: ${r.warmth >= 3 ? "warm" : r.warmth <= -3 ? "cold" : "neutral"}`}>
-                {i === asking ? <span className="hand" aria-label="Asking now">✋</span> : r.warmth >= 3 ? "🙂" : r.warmth <= -3 ? "😠" : "😐"}
+                {i === asking ? (
+                  <span role="img" aria-label="Asking now">
+                    🎤
+                  </span>
+                ) : hands.includes(i) ? (
+                  <span className="hand" role="img" aria-label="Hand up">
+                    ✋
+                  </span>
+                ) : r.warmth >= 3 ? (
+                  "🙂"
+                ) : r.warmth <= -3 ? (
+                  "😠"
+                ) : (
+                  "😐"
+                )}
               </span>
-              {open && onPickReporter && i !== asking && (
+              {open && onPickReporter && presser.hands?.includes(i) && (
                 <button
                   type="button"
                   className="secondary small call-on-btn"
                   disabled={busy}
                   onClick={() => onPickReporter(i)}
-                  data-tip="Call on this reporter now instead of the current speaker. Passing over a hostile or probing reporter cools their warmth and heats up the room."
+                  data-tip="The next question is theirs. There is not time for everybody, and whoever is passed over again and again takes it badly."
                 >
                   Call on
                 </button>
