@@ -1,6 +1,7 @@
 import { clock, commentarySamples, minuteParts, presentMatch } from "./live/presentation";
 import { buildCommentary } from "./live/commentary";
 import { useCrowd } from "../../voice/useCrowd";
+import { matchdayAt, matchOccasion } from "../../matchday";
 import { useMatchView } from "./live/MatchView";
 import { drawLooseBall, drawOfficials, drawPlayer2D, drawPitch, fitPitch, createOfficialsState, pxScale } from "./live/pitchDraw";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -317,6 +318,9 @@ export default function MatchScreen({
   const drawRef = useRef<() => void>(() => {});
   const officials = useRef(createOfficialsState(fullReplay?.pitch_length ?? 105, fullReplay?.pitch_width ?? 68));
   const { layer, selector, stadium } = useMatchView(played, replay, drawRef, expandedReplay);
+  const occasion = useMemo(() => matchOccasion(played), [played]);
+  const matchday = useMemo(() => replay ? matchdayAt(occasion, outcome.events, frame, replay.fps, replay.periods, total - 1) : undefined,
+    [occasion, outcome.events, frame, replay, total]);
   useCrowd({
     referee: officials.current,
     listener: stadium?.listener,
@@ -325,7 +329,7 @@ export default function MatchScreen({
     playing: !!replay && playing, quiet: !replay, ended: false, speed,
     lastFrame: replay ? total - 1 : undefined,
     pitchLength: replay?.pitch_length, pitchWidth: replay?.pitch_width, stride: replay?.frame_len, periods: replay?.periods,
-    scoreDiff: outcome.events.reduce((d, e) => e.frame <= frame && e.kind.type === "goal" ? d + (e.team === 0 ? 1 : -1) : d, 0),
+    matchday,
     stadium: {
       weather: played.conditions?.weather ?? played.weather,
       surface: played.visuals?.surface, pitchCondition: played.conditions?.pitch,

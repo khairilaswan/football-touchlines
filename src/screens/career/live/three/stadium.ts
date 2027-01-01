@@ -19,6 +19,7 @@ import {
 import { drawBroadcast } from "./television";
 export type { CameraMode } from "./director";
 import { matchPulse } from "./atmosphere";
+import { matchOccasion } from "../../../../matchday";
 import { touchline } from "./touchline";
 import { dugoutPropPositions } from "./dugoutProps";
 import { buildMatchInteractables, findFocusedInteractable, type FocusedInteractable } from "./managerInteract";
@@ -490,6 +491,7 @@ export async function createStadium(
   const { pitch_length: L, pitch_width: W } = pitch;
   const { home, away } = match;
   const { visuals } = match;
+  const occasion = matchOccasion(match);
   const attendance = "fixture" in match ? match.fixture?.result : match;
   const weather = String(match.weather).toLowerCase();
   const day = daylight(match, weather);
@@ -691,7 +693,7 @@ export async function createStadium(
         const wallTime = (now - startWallMs) / 1000;
         const time = f.viewFrame / f.fps;
         const [minute, extra] = minuteParts(f.periods, f.fps, f.viewFrame);
-        const pulse = matchPulse(events, f.viewFrame, f.fps, minute + extra);
+        const pulse = matchPulse(events, f.viewFrame, f.fps, f.periods, occasion, f.total - 1);
         const ballSpeed = mode === "director" ? lead(f).speed : 0;
         const angle = selectAngle(mode, f, pulse, opts, attendance?.attendance !== 0, actors, dynamicDirector, ballSpeed);
         const intro = angle === "stadium_pan" || angle === "procession" || angle === "photo" || angle === "huddle";

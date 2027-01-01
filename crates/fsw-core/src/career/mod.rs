@@ -38,6 +38,7 @@ pub mod kit_design;
 pub mod live;
 pub mod market;
 pub mod match_ai;
+pub mod matchday;
 pub mod matchinfo;
 pub mod news;
 pub mod pages;
@@ -657,6 +658,9 @@ impl MatchBrand {
 /// the simulation and the frame stream, including for older recordings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MatchVisuals {
+    /// Pre-kickoff facts for the atmosphere in live play and recordings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matchday: Option<matchday::Occasion>,
     /// Home and away league nations, even at neutral or continental fixtures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supporter_nations: Option<[String; 2]>,
@@ -740,6 +744,7 @@ impl Prepared {
                 .collect()
         };
         MatchVisuals {
+            matchday: Some(matchday::Occasion::at_kickoff(world, career, fixture)),
             supporter_nations: Some([fixture.home, fixture.away].map(|id| {
                 let nation = world.club_nation(id);
                 if nation.is_empty() {
@@ -842,6 +847,7 @@ pub fn lab_visuals(
         Some(MatchPlace { nation: nation_of(home_club), latitude, longitude })
     });
     let visuals = MatchVisuals {
+        matchday: None,
         supporter_nations: Some([nation_of(home_club), nation_of(away_club)]),
         bowl: venue.map(crate::model::Stadium::bowl_view),
         capacity: venue.map_or(34_000, |v| v.available()),

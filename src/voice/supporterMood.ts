@@ -1,5 +1,6 @@
 import type { CrowdMoment } from "./matchTakes";
 import type { End } from "./supporters";
+import type { Matchday, TeamEmotion } from "../matchday";
 
 export const sides = [0, 1] as const;
 export function eventEnd(m: CrowdMoment, team?: End): End | undefined {
@@ -26,13 +27,15 @@ export function evolve(m: Mood, dt: number, pressure: number) {
   m.frustration *= Math.exp(-dt / 21);
   m.shock *= Math.exp(-dt / 4.2);
 }
-export function endEnergy(m: Mood, minute: number, lead: number) {
-  const fading = lead <= -2 ? 0.29 * unit((minute - 65) / 25) : 0;
-  const excitement = unit(m.anticipation + m.celebration * 0.82 + stakes(minute, lead) * 0.33);
+export function endEnergy(m: Mood, minute: number, lead: number, feeling?: TeamEmotion) {
+  // Match-time mood underlies short real-time sounds (a gasp, a chant, a roar).
+  const fading = feeling ? (1 - (feeling.comeback ?? 1)) ** 2 * 0.55 : lead <= -2 ? 0.29 * unit((minute - 65) / 25) : 0;
+  const tension = feeling ? 0.42 * feeling.excitement + 0.25 * feeling.anxiety : stakes(minute, lead) * 0.33;
+  const excitement = unit(m.anticipation + m.celebration * 0.82 + tension);
   return {
     bed: (0.34 + excitement * 0.36 + m.frustration * 0.075) * (1 - 0.81 * m.shock) * (1 - fading),
     interval: (1.09 - excitement * 0.44) * (1 + m.shock + fading),
-    dissent: unit(m.frustration * 0.88 + fading),
+    dissent: unit(m.frustration * 0.88 + fading + (feeling?.anger ?? 0) * 0.45),
   };
 }
 export type Reply = "cheer" | "gasp" | "clap" | "boo";
@@ -44,7 +47,7 @@ interface Answer {
 }
 
 /** Each answer has its own source stand, even if the scoring side brought no fans. */
-export function react(moods: [Mood, Mood], event: CrowdMoment, team: End | undefined, minute: number, difference: number) {
+export function react(moods: [Mood, Mood], event: CrowdMoment, team: End | undefined, minute: number, difference: number, teams?: Matchday["teams"]) {
   const answers: Answer[] = [];
   const side = eventEnd(event, team);
   let intensity = 1;
@@ -76,16 +79,18 @@ export function react(moods: [Mood, Mood], event: CrowdMoment, team: End | undef
       const win = event !== "var_boo",
         up = win ? ours : theirs,
         down = win ? theirs : ours;
-      if (event.startsWith("goal_"))
+      const feeling = event.startsWith("goal_") ? teams?.[side] : undefined;
+      if (feeling) intensity = 0.13 + 1.27 * feeling.euphoria;
+      else if (event.startsWith("goal_"))
         intensity = lead === 0 || lead === 1 ? 1 + 0.26 * stakes(minute, lead) + up.frustration * 0.14 : lead >= 3 ? 0.78 : 0.95;
-      up.celebration = 1;
-      up.frustration *= 0.18;
+      up.celebration = Math.min(1, intensity);
+      up.frustration *= 1 - 0.82 * up.celebration;
       up.shock = 0;
-      down.shock = 1;
+      down.shock = up.celebration;
       down.celebration = 0;
-      down.frustration = unit(down.frustration + 0.4);
+      down.frustration = unit(down.frustration + 0.4 * up.celebration);
       theirs.anticipation = ours.anticipation = 0;
-      answer(win ? "gasp" : "cheer", win ? 0.48 : 0.9, win ? 0.15 : 0.07);
+      answer(win ? "gasp" : "cheer", win ? 0.48 * up.celebration : 0.9, win ? 0.15 : 0.07);
       break;
     }
     case "chance_home":

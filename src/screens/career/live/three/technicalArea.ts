@@ -10,6 +10,8 @@ type Incident = "goal" | "miss" | "save" | "decision" | "disallowed";
 export type Role = "manager" | "assistant" | "analyst" | "physio" | "coach" | "sub";
 export interface Cue {
   kind: Incident;
+  /** The scoring side's belief that it can still recover the tie. */
+  comeback?: number;
   /** Scoring, shooting, saving or aggrieved team. */
   team: number;
   frame: number;
@@ -27,7 +29,11 @@ export function technicalCue(f: MatchFrame, pulse: Pulse, notes: readonly Note[]
     if (team !== 0 && team !== 1) return;
     if (frame > viewFrame || (cue && frame <= cue.frame) || periodIndexAt(periods, frame) !== current) return;
     const age = (viewFrame - frame) / fps;
-    if (age < (kind === "goal" ? 6.5 : 4.5)) cue = { kind, team, frame, age };
+    if (age < (kind === "goal" ? 6.5 : 4.5)) {
+      cue = { kind, team, frame, age };
+      const belief = pulse.matchday.teams[team].comeback;
+      if (kind === "goal" && belief !== null) cue.comeback = belief;
+    }
   }
   if (event && event.frame <= viewFrame) {
     const { kind, team, frame } = event;
@@ -89,6 +95,11 @@ export function touchlineResponse(cue: Cue | undefined, team: number, role: Role
   const goodSave = cue.kind === "save" && ours;
   const unlucky = (cue.kind === "miss" && ours) || (cue.kind === "save" && !ours);
   if (t <= 0 || (!ours && cue.kind === "decision")) return;
+  if (goal && cue.comeback !== undefined) {
+    if (!ours || staff || t > 2.8 || (!manager && variety > 0.18 + 0.7 * cue.comeback)) return;
+    const body = gesture("encourage", t, team, 1, 2.5);
+    return { body, stand: 0, appeal: 0, step: 0 };
+  }
   if (!goal && bench && variety < 0.24) return;
   const length = goal ? 4.06 + 0.92 * variety : 2.54 + 0.59 * variety;
   if (t >= length + 0.54) return;

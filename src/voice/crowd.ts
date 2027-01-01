@@ -1,4 +1,5 @@
 import { getSlotConfig, loadCustomClip, loadMatchSoundConfig, type SoundOccasion, type CustomOccasion } from "./matchSoundConfig";
+import type { Matchday } from "../matchday";
 import { reactions, TakeRotation, type CrowdMoment, type PitchSfx, type StemKey } from "./matchTakes";
 import { endEnergy, eventEnd, evolve, freshMood, react, sides, type Reply, type Mood } from "./supporterMood";
 import { locate, StadiumAcoustics, touchline, type Listener } from "./stadiumAcoustics";
@@ -223,6 +224,7 @@ export class Crowd {
   private moods: [Mood, Mood] = [freshMood(), freshMood()];
   private pressure = 0;
   private scoreDiff = 0;
+  private matchday?: Matchday;
   private minute = 0;
   private duckUntil = 0;
   private generation = 0;
@@ -383,7 +385,7 @@ export class Crowd {
       const block = this.blocks[side],
         group = ends[side],
         mood = this.moods[side];
-      const energy = endEnergy(mood, this.minute, side ? -this.scoreDiff : this.scoreDiff);
+      const energy = endEnergy(mood, this.minute, side ? -this.scoreDiff : this.scoreDiff, this.matchday?.teams[side]);
       customGain += energy.bed * (side ? away : 1 - away);
       block.bed.gain.setTargetAtTime(gain * energy.bed * levels[side], now, duck || !gain || mood.shock > 0.7 ? 0.1 : 0.42);
       if (!gain || !this.volume || this.loop || this.hushed || duck || now < block.nextWave || mood.shock > 0.3) continue;
@@ -579,7 +581,8 @@ export class Crowd {
     return speed > this.cfg.mix.fastCutoff;
   }
 
-  setMatchContext(minute: number, scoreDiff: number) {
+  setMatchContext(minute: number, scoreDiff: number, matchday?: Matchday) {
+    this.matchday = matchday;
     this.scoreDiff = scoreDiff;
     this.minute = minute;
   }
@@ -867,7 +870,7 @@ export class Crowd {
     const goal = m === "goal_home" || m === "goal_away";
     if (!this.preview && !fast) {
       const side = eventEnd(m, team) ?? 0;
-      if (goal) this.bench("celebrate", side);
+      if (goal) this.bench(this.matchday?.teams[side].comeback != null ? "encourage" : "celebrate", side);
       else if (m === "save" || m === "rescue") this.bench("saved", side);
       else if (m === "miss" || m === "woodwork") this.bench("miss", side);
       else if (m.startsWith("decision_")) this.bench("appeal", side);
@@ -891,7 +894,7 @@ export class Crowd {
           return;
         }
         if (!level) return;
-        const reaction = react(this.moods, m, team, this.minute, this.scoreDiff);
+        const reaction = react(this.moods, m, team, this.minute, this.scoreDiff, this.matchday?.teams);
         this.review(m);
         // Away penalty takes are the home protest. The winners have their own cheer.
         const primary = m === "penalty_away" ? "penalty_home" : m;

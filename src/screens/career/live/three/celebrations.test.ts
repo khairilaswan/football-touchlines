@@ -177,6 +177,7 @@ test("an old club gets raised palms, and a side still behind hurries back", () =
   assert.ok([...quiet.acts.values()].every((a) => a.lift === 0));
   const conceded = [1, 2].map((frame) => early(1, 115, frame));
   assert.equal(match({}, conceded).at(5)!.style, "hurry");
+  assert.notEqual(match({}, conceded).at(5, { matchday: { leg: 2, carried: [2, 0] } })!.style, "hurry");
 });
 
 test("a salute releases into a wave, applause closes, and each fist pump has a separate load", () => {

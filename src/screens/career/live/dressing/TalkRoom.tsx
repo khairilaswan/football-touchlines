@@ -6,6 +6,7 @@ import { motionReduced } from "../../../../ui/prefs";
 import { useVoice } from "../../../../voice/player";
 import { useVoiceConfig } from "../../../../voice/say";
 import type { Quality } from "../three/quality";
+import type { TeamEmotion } from "../../../../matchday";
 import { changes, heard, landed, manner, posture, seconds, spirits } from "./mood";
 import type { TalkRoomView } from "./room";
 import { roomFor } from "./talkView";
@@ -27,6 +28,7 @@ export interface TalkRoomHandle {
 /** The dressing room in 3D behind a team talk. The words stay in the hands of the talk itself. */
 export default function TalkRoom({
   start,
+  emotion,
   side,
   phase,
   snapshot,
@@ -41,6 +43,7 @@ export default function TalkRoom({
   handle,
 }: {
   start: LiveStart;
+  emotion?: TeamEmotion;
   side: number;
   phase: TalkPhase;
   snapshot: LiveSnapshot;
@@ -148,7 +151,7 @@ export default function TalkRoom({
 
   const lead = snapshot.score[side] - snapshot.score[1 - side];
   const players = new Map(snapshot.players.map((p) => [p.id, p]));
-  const spirit = (id: Id) => spirits({ phase, lead }, feelings.current.get(id) ?? 0, morale.current.get(id) ?? 0, players.get(id));
+  const spirit = (id: Id) => spirits({ phase, lead, emotion }, feelings.current.get(id) ?? 0, morale.current.get(id) ?? 0, players.get(id));
   useEffect(() => {
     if (!view) return;
     for (const { id } of squad) {
@@ -156,7 +159,7 @@ export default function TalkRoom({
       view.feel(id, s, posture(s, view.own(id)));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, known, snapshot]);
+  }, [view, known, snapshot, emotion]);
   useEffect(() => view?.choose(who), [view, who]);
   useEffect(() => view?.cover(covered), [view, covered]);
 

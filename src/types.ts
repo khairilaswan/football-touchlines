@@ -1436,7 +1436,27 @@ export interface MatchBrand {
 }
 
 /** Optional on matches recorded before the 3D viewer. */
+/** Snapshot at kickoff, in today's home/away order. Older recordings omit it. */
+export interface MatchdayFacts {
+  kind: FixtureKind;
+  round: string;
+  neutral: boolean;
+  knockout: boolean;
+  continental: boolean;
+  leg: number;
+  carried: [number, number];
+  reputation: [number, number];
+  races: [LeagueRace | null, LeagueRace | null];
+}
+
+export interface LeagueRace {
+  prize: "title" | "promotion" | "playoff" | "survival";
+  remaining: number;
+  gap: number;
+}
+
 export interface MatchVisuals {
+  matchday?: MatchdayFacts;
   /** Home and away league nations, absent from older replays. */
   supporter_nations?: [string, string];
   bowl?: import("./facilities/estate/stadium").BowlView;
