@@ -53,7 +53,54 @@ fn starts_at_the_tier_level_and_neutral() {
     }
     assert!(!c.facilities.training_ground.is_empty());
     assert_eq!(facilities::training_factor(&world, &c, c.club_id), 1.0);
+    assert!(world.clubs.iter().all(|x| facilities::gym_factor(&world, &c, x.id) == 1.0));
     assert_eq!(facilities::upkeep(&world, &c), 0);
+}
+
+#[test]
+fn a_better_gym_helps_a_little() {
+    let (pack, world, c) = setup(3, 2, Seat::club(true, false));
+    let tired: Vec<_> = world.squad(c.club_id).map(|p| p.id).collect();
+    // One night, with the same dice.
+    let run = |level: u8, condition: f32| {
+        let (mut w, mut c) = (world.clone(), c.clone());
+        let gym = c.facilities.items.get_mut(&Kind::Gym).unwrap();
+        (gym.level, gym.condition) = (level, condition);
+        let factor = facilities::gym_factor(&w, &c, c.club_id);
+        tired.iter().for_each(|id| c.players.entry(*id).or_default().condition = 0.5);
+        day(&mut w, &mut c, &pack);
+        (factor, tired.iter().map(|id| c.players[id].condition).sum::<f32>() / tired.len() as f32)
+    };
+    let [none, usual, best, ruin] = [(0, 80.0), (3, 80.0), (5, 80.0), (5, 0.0)].map(|(level, condition)| run(level, condition));
+    assert!((best.0 - 1.06).abs() < 1e-9 && (ruin.0 - 1.01).abs() < 1e-9 && (none.0 - 0.91).abs() < 1e-9);
+    assert!(none.1 < usual.1 && usual.1 < ruin.1 && ruin.1 < best.1, "{none:?} {usual:?} {ruin:?} {best:?}");
+    // Real, but small: under a point of energy a night.
+    assert!(best.1 - usual.1 < 0.012, "{usual:?} {best:?}");
+}
+
+#[test]
+fn a_better_gym_makes_players_stronger_sooner() {
+    let (_, world, c) = setup(3, 2, Seat::club(true, false));
+    let run = |level: u8| {
+        let (mut w, mut c) = (world.clone(), c.clone());
+        fsw_core::career::training::ensure(&w, &mut c);
+        c.facilities.items.get_mut(&Kind::Gym).unwrap().level = level;
+        let ids: Vec<_> = w.squad(c.club_id).filter(|p| p.person.birth_date.age_on(c.date) < 23).map(|p| p.id).collect();
+        for _ in 0..30 {
+            ids.iter().for_each(|id| c.training.players.get_mut(id).unwrap().days_trained = 5);
+            fsw_core::career::training::weekly(&mut w, &mut c);
+        }
+        let names = fsw_core::model::Attributes::NAMES;
+        let sum = |name: &str| -> f64 {
+            let i = names.iter().position(|n| *n == name).unwrap();
+            ids.iter().map(|id| f64::from(w.player(*id).unwrap().attributes.values()[i]) + f64::from(c.training.players[id].progress[i])).sum()
+        };
+        (sum("strength"), sum("passing"))
+    };
+    let (usual, best) = (run(3), run(5));
+    assert!(best.0 > usual.0 + 1.0, "{usual:?} {best:?}");
+    // Who is stronger is also a little nearer to his limit, and that counts for everything.
+    assert!((best.1 - usual.1).abs() < 0.1, "{usual:?} {best:?}");
 }
 
 #[test]

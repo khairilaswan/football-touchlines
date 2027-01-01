@@ -16,8 +16,8 @@
 //! "situation"): fix it properly, patch it up, or leave it.
 //!
 //! Costs and effects are placeholders (no balancing yet). Levels start at
-//! the tier's usual level, and the only live effect is measured from that
-//! level, so a fresh career trains exactly as before.
+//! the tier's usual level, and the live effects on training are measured from
+//! that level, so a fresh career trains exactly as before.
 
 use std::collections::BTreeMap;
 
@@ -116,8 +116,7 @@ impl Kind {
         }
     }
 
-    /// What the facility will affect. Only the training ground and equipment
-    /// are wired in so far.
+    /// What the facility affects, and whether that is wired in yet.
     pub fn affects(self) -> &'static str {
         match self {
             Kind::Stadium => "Capacity (live) and match-day atmosphere (planned).",
@@ -126,7 +125,9 @@ impl Kind {
             }
             Kind::TrainingGround => "How fast first-team players improve (live).",
             Kind::TrainingEquipment => "How fast first-team players improve (live).",
-            Kind::Gym => "Fitness and recovery (planned).",
+            Kind::Gym => {
+                "How fast players get their energy back overnight, and how fast strength, jumping and balance improve (live): 3% for each level above or below the usual one."
+            }
             Kind::MedicalCentre => "Injury recovery times (planned).",
             Kind::LockerRoom => "Dressing-room mood (planned).",
             Kind::Office => "Staff efficiency (planned).",
@@ -716,6 +717,16 @@ pub fn training_factor(world: &World, career: &Career, club: Id) -> f64 {
         }
     }
     f.clamp(0.8, 1.2)
+}
+
+/// Factor for the energy that players get back overnight, and for how fast
+/// they get stronger: 1.0 at the tier's usual level and in fair condition, 3%
+/// a level above or below for the gym, and up to 5% off when it falls apart.
+pub fn gym_factor(world: &World, career: &Career, club: Id) -> f64 {
+    let Some(gym) = facility_of(career, club, Kind::Gym) else { return 1.0 };
+    let usual = tier_level(Kind::Gym, tier(world, club));
+    let worn = if gym.level > 0 { f64::from((40.0 - gym.condition) / 40.0).max(0.0) } else { 0.0 };
+    1.0 + 0.03 * (f64::from(gym.level) - f64::from(usual)) - 0.05 * worn
 }
 
 // ---------------------------------------------------------------- days

@@ -1,5 +1,5 @@
 //! What somebody at the training ground sees today of the first team, the
-//! U21s or the U18s: every hour of the plan, who takes part, how each player
+//! U21s or the U18s, on the pitch and in the gym: every hour of the plan, who takes part, how each player
 //! feels, and a practice match of the real squad in the match engine.
 //! Reading only. Watching changes nothing in the career, so nobody loses
 //! anything by not watching.
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::training::{self, Freshness, Session, HOUR_STARTS};
 use super::agenda::{self, Kind, Place};
-use super::{academy, bench, sheets, youth, Career, DugoutStaff, MatchBrand};
+use super::{academy, bench, facilities, sheets, youth, Career, DugoutStaff, MatchBrand};
 use crate::date::Date;
 use crate::matchsim::engine::LiveMatch;
 use crate::matchsim::{AiCoach, EventKind, MatchConditions, MatchPlayer, RefereeStyle, Replay, SheetKit, TeamSheet, Weather, NEUTRAL_PITCH};
@@ -23,7 +23,7 @@ const PITCH: (f32, f32) = (100.0, 65.0);
 /// Minutes of the practice match that are played, before the picture starts again.
 const PRACTICE_MINUTES: f32 = 12.0;
 
-/// What happens on the pitch in one hour of the plan.
+/// What there is to see in one hour of the plan.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Scene {
@@ -34,7 +34,8 @@ pub enum Scene {
     Endurance,
     Speed,
     Recovery,
-    /// In the gym or the meeting room.
+    Gym,
+    /// In the meeting room, or at a club without a gym.
     Indoors,
     /// No session.
     Break,
@@ -48,13 +49,15 @@ impl Scene {
             Session::Endurance => Scene::Endurance,
             Session::Speed => Scene::Speed,
             Session::MatchPractice => Scene::Match,
-            Session::Power | Session::GameReading | Session::OpponentReview | Session::TeamBonding => Scene::Indoors,
+            Session::Power => Scene::Gym,
+            Session::GameReading | Session::OpponentReview | Session::TeamBonding => Scene::Indoors,
             s if s.is_meeting() => Scene::Indoors,
             _ => Scene::Ball,
         }
     }
 
-    fn outdoors(self) -> bool {
+    /// Whether somebody can watch it.
+    fn open(self) -> bool {
         !matches!(self, Scene::Indoors | Scene::Break)
     }
 }
@@ -77,7 +80,7 @@ pub struct GroundSession {
     pub session: Session,
     pub name: String,
     pub scene: Scene,
-    /// Why nobody is on the pitch, if so.
+    /// Why there is nobody to watch, if so.
     pub empty: Option<String>,
     /// What each of the `players` does, and where he is if he is not training.
     pub tasks: Vec<(Task, String)>,
@@ -104,6 +107,8 @@ pub struct TrainingGround {
     pub minute: u16,
     /// Why there is no training all day, if so.
     pub closed: Option<String>,
+    /// Level of the gym. 0 when the club has none.
+    pub gym: u8,
     pub sessions: Vec<GroundSession>,
     pub players: Vec<GroundPlayer>,
     pub staff: Vec<DugoutStaff>,
@@ -188,24 +193,39 @@ fn task(world: &World, career: &Career, team: SquadRole, plan: &training::DayPla
     (Task::Train, String::new())
 }
 
+/// The level of the gym. 0 when the club has none.
+fn gym(world: &World, career: &Career) -> u8 {
+    let usual = || world.club(career.club_id).map_or(0, |c| facilities::tier_level(facilities::Kind::Gym, c.tier));
+    facilities::facility_of(career, career.club_id, facilities::Kind::Gym).map_or_else(usual, |f| f.level)
+}
+
+/// What there is to see of a session at this club.
+fn scene(session: Session, gym: u8) -> Scene {
+    match Scene::of(session) {
+        Scene::Gym if gym == 0 => Scene::Indoors,
+        scene => scene,
+    }
+}
+
 fn sessions(world: &World, career: &Career, team: SquadRole, plan: &training::DayPlan, players: &[Id]) -> Vec<GroundSession> {
     let now = current_minute(career);
+    let gym = gym(world, career);
     plan.hourly
         .iter()
         .zip(HOUR_STARTS)
         .map(|(&session, start)| {
-            let mut scene = Scene::of(session);
+            let mut scene = scene(session, gym);
             // Halfway through the hour, unless it is on now.
             let minute = if (start..start + 60).contains(&now) { now } else { start + 30 };
             let tasks: Vec<(Task, String)> =
-                if scene.outdoors() { players.iter().map(|&id| task(world, career, team, plan, id, session, minute)).collect() } else { Vec::new() };
+                if scene.open() { players.iter().map(|&id| task(world, career, team, plan, id, session, minute)).collect() } else { Vec::new() };
             // The day after a match the players go home at noon, whatever the plan says.
-            let empty = if scene.outdoors() && tasks.iter().all(|(t, _)| matches!(t, Task::Away | Task::Physio)) {
+            let empty = if scene.open() && tasks.iter().all(|(t, _)| matches!(t, Task::Away | Task::Physio)) {
                 scene = Scene::Break;
                 Some(tasks.iter().find(|(t, _)| *t == Task::Away).map_or_else(|| "Nobody can train".to_string(), |(_, note)| note.clone()))
             } else {
                 match scene {
-                    Scene::Indoors if session == Session::Power => Some("The squad is in the gym".to_string()),
+                    Scene::Indoors if session == Session::Power => Some("The club has no gym. The squad does its strength work in a hall".to_string()),
                     Scene::Indoors => Some("The squad is indoors".to_string()),
                     Scene::Break => Some("No session".to_string()),
                     _ => None,
@@ -248,6 +268,7 @@ pub fn view(world: &World, career: &Career, team: SquadRole) -> Result<TrainingG
         minute: current_minute(career),
         sessions: if closed.is_some() { Vec::new() } else { sessions(world, career, team, &plan, &ids) },
         closed,
+        gym: gym(world, career),
         players,
         staff,
         kit_primary: club.home_kit.primary.clone(),
@@ -257,7 +278,7 @@ pub fn view(world: &World, career: &Career, team: SquadRole) -> Result<TrainingG
     })
 }
 
-/// An hour in which a team is on the pitch and the user is free to watch.
+/// An hour in which a team is on the pitch or in the gym and the user is free to watch.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct VisitHour {
     pub date: Date,
@@ -269,12 +290,13 @@ pub struct VisitHour {
 
 /// When the user can watch an academy team in the next two weeks.
 pub fn visit_hours(world: &World, career: &Career, team: SquadRole) -> Vec<VisitHour> {
+    let gym = gym(world, career);
     training::team_days(world, career, team, career.date..=career.date.add_days(13))
         .iter()
         .filter(|day| day.match_today.is_none())
         .flat_map(|day| day.hourly.iter().zip(HOUR_STARTS).map(|(&session, minute)| (day.date, session, minute)))
-        .filter(|&(date, session, minute)| Scene::of(session).outdoors() && agenda::check_time(career, date, minute, Kind::Academy, false).is_ok())
-        .map(|(date, session, minute)| VisitHour { date, minute, name: session.name().to_string(), scene: Scene::of(session) })
+        .filter(|&(date, session, minute)| scene(session, gym).open() && agenda::check_time(career, date, minute, Kind::Academy, false).is_ok())
+        .map(|(date, session, minute)| VisitHour { date, minute, name: session.name().to_string(), scene: scene(session, gym) })
         .collect()
 }
 

@@ -185,8 +185,8 @@ export interface ClubInfo {
 
 // Mirrors fsw-core career/training_ground.rs.
 
-/** What happens on the training pitch in one hour. */
-export type GroundScene = "ball" | "match" | "endurance" | "speed" | "recovery" | "indoors" | "break";
+/** What there is to see in one hour. */
+export type GroundScene = "ball" | "match" | "endurance" | "speed" | "recovery" | "gym" | "indoors" | "break";
 export type GroundTask = "train" | "recover" | "physio" | "away";
 
 /** The first team, the U21s or the U18s. */
@@ -201,7 +201,7 @@ export interface GroundSession {
   session: string;
   name: string;
   scene: GroundScene;
-  /** Why nobody is on the pitch, if so. */
+  /** Why there is nobody to watch, if so. */
   empty: string | null;
   /** What each player does, in the order of `players`, and a note about it. */
   tasks: [GroundTask, string][];
@@ -226,6 +226,8 @@ export interface TrainingGroundView {
   minute: number;
   /** Why there is no training all day, if so. */
   closed: string | null;
+  /** Level of the gym. 0 when the club has none. */
+  gym: number;
   sessions: GroundSession[];
   players: GroundPlayer[];
   /** The manager is among them when the user is not. */
@@ -236,7 +238,7 @@ export interface TrainingGroundView {
   brand: MatchBrand | null;
 }
 
-/** An hour in which an academy team is on the pitch and the user is free to watch. */
+/** An hour in which an academy team is on the pitch or in the gym and the user is free to watch. */
 export interface VisitHour {
   date: string;
   /** Minutes after midnight. */

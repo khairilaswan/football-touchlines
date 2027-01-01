@@ -2,6 +2,7 @@
 //! each player does in them, and a practice match that changes nothing.
 
 use fsw_core::career::agenda::{self, Booking, Kind, Slot, Status, Step};
+use fsw_core::career::facilities;
 use fsw_core::career::training::{self, Change, Session, HOUR_STARTS};
 use fsw_core::career::training_ground::{self, Scene, Task};
 use fsw_core::career::{self, Career, Seat};
@@ -42,6 +43,25 @@ fn every_player_does_what_his_state_allows() {
     assert!(recovery.tasks[1..].iter().all(|(t, _)| *t != Task::Train));
     assert_eq!(v.players[2].mood_word, "very unhappy");
     assert!(v.staff.iter().any(|s| s.station == "physio"));
+}
+
+#[test]
+fn power_sessions_are_in_the_gym_if_the_club_has_one() {
+    let (w, mut c) = setup(41, &[Session::Power, Session::Shape]);
+    facilities::ensure(&w, &mut c);
+    let hurt = training_ground::view(&w, &c, SquadRole::Senior).unwrap().players[0].player.id;
+    c.players.entry(hurt).or_default().injury_days = 20;
+    let v = training_ground::view(&w, &c, SquadRole::Senior).unwrap();
+    assert_eq!((v.gym, v.sessions[0].scene, &v.sessions[0].empty), (4, Scene::Gym, &None));
+    assert_eq!(v.sessions[0].tasks[0].0, Task::Physio);
+    assert!(v.sessions[0].tasks.iter().filter(|(t, _)| *t == Task::Train).count() > 10);
+    assert!(training_ground::visit_hours(&w, &c, SquadRole::Reserve).iter().any(|h| h.scene == Scene::Gym));
+
+    c.facilities.items.get_mut(&facilities::Kind::Gym).unwrap().level = 0;
+    let v = training_ground::view(&w, &c, SquadRole::Senior).unwrap();
+    assert_eq!((v.gym, v.sessions[0].scene), (0, Scene::Indoors));
+    assert!(v.sessions[0].empty.as_ref().unwrap().contains("no gym"));
+    assert!(training_ground::visit_hours(&w, &c, SquadRole::Reserve).iter().all(|h| h.scene != Scene::Gym));
 }
 
 #[test]

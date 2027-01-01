@@ -153,7 +153,11 @@ export function useSquad(viewer: Viewer | undefined, plan: Plan, today: boolean,
       plot && ground && art
         ? (ground.closed ??
           session?.empty ??
-          (session && show ? `${clockOf(session.start)} · ${session.name} · click a player` : "No training today"))
+          (session?.scene === "gym"
+            ? "The squad is in the gym"
+            : session && show
+              ? `${clockOf(session.start)} · ${session.name} · click a player`
+              : "No training today"))
         : undefined,
     /** The pointer is back on the view. */
     back: () => covered && setCovered(false),

@@ -7,6 +7,7 @@ import { facilitiesApi } from "../api";
 import { academyTeams, type FacilitiesView, type GroundPlayer, type GroundTask, type GroundTeam, type Practice, type TrainingGroundView } from "../types";
 import { estatePlan, type Identity } from "./plan";
 import { onNow, showOf } from "./roster";
+import Gym from "../gym/Gym";
 import PlayerCard, { moodOf, share, tone } from "./PlayerCard";
 import { useSquadArt, useStaged } from "./useSquad";
 import { useGround } from "./useGround";
@@ -15,6 +16,7 @@ import "./estate.css";
 import "./masterplan.css";
 import "./studio.css";
 
+const LIST_ONLY = "fsw.ground.list";
 const groups: [GroundTask, string][] = [
   ["train", "Training"],
   ["recover", "Light work"],
@@ -26,12 +28,14 @@ interface Props {
   team?: GroundTeam;
   /** The time to begin with, in minutes after midnight. Without it, now. */
   at?: number;
+  /** Look into the gym first, also when nobody is in it. */
+  gym?: boolean;
   refresh?: unknown;
   onClose: () => void;
 }
 
-/** Watch a team train, from the touchline or from the air. It changes nothing in the career. */
-export default function TrainingGround({ team = "senior", at, refresh, onClose }: Props) {
+/** Watch a team train, from the touchline, from the air, or in the gym. It changes nothing in the career. */
+export default function TrainingGround({ team = "senior", at, gym, refresh, onClose }: Props) {
   const [estate, setEstate] = useState<{ view: FacilitiesView; info: Identity | null }>(),
     [ground, setGround] = useState<TrainingGroundView>(),
     [error, setError] = useState<string>();
@@ -58,7 +62,7 @@ export default function TrainingGround({ team = "senior", at, refresh, onClose }
   return (
     <Modal title={team === "senior" ? ground?.name || "Training ground" : `${academyTeams[team]} training`} size="huge" className="mp-window studio" onClose={onClose}>
       {estate && ground ? (
-        <Sessions view={estate.view} info={estate.info} team={team} at={at} ground={ground} />
+        <Sessions view={estate.view} info={estate.info} team={team} at={at} gym={gym} ground={ground} />
       ) : error ? (
         <p className="error">{error}</p>
       ) : (
@@ -68,15 +72,22 @@ export default function TrainingGround({ team = "senior", at, refresh, onClose }
   );
 }
 
-interface Day extends Pick<Props, "at"> {
+interface Day extends Pick<Props, "at" | "gym"> {
   view: FacilitiesView;
   info: Identity | null;
   team: GroundTeam;
   ground: TrainingGroundView;
 }
 
-function Sessions({ view, info, team, at, ground }: Day) {
-  const [start, setStart] = useState(() => onNow(ground, at)?.start),
+function Sessions({ view, info, team, at, gym, ground }: Day) {
+  /** The session in the gym that is on, or the next one, or the last one of the day. */
+  const power = useMemo(() => {
+    const all = ground.sessions.filter((s) => s.scene === "gym");
+    return all.find((s) => ground.minute < s.start + 60) ?? all[all.length - 1];
+  }, [ground]);
+  const [start, setStart] = useState(() => ((gym && power) || onNow(ground, at, true))?.start),
+    // In the gym while the session is somewhere else, so nobody is in it.
+    [alone, setAlone] = useState(!!gym && !power),
     [wish, setWish] = useState<boolean>(),
     [games, setGames] = useState<Record<number, Practice | string>>({});
   const [chosen, setChosen] = useState<number>(),
@@ -85,9 +96,10 @@ function Sessions({ view, info, team, at, ground }: Day) {
     // They wait while a talk or a profile covers them.
     [covered, setCovered] = useState(false);
   const session = ground.sessions.find((s) => s.start === start),
-    ball = session?.scene === "ball" || session?.scene === "match",
-    match = ball && (wish ?? session.scene === "match"),
-    game = match ? games[session.start] : undefined,
+    inGym = ground.gym > 0 && (alone || session?.scene === "gym"),
+    ball = !alone && (session?.scene === "ball" || session?.scene === "match"),
+    match = ball && (wish ?? session!.scene === "match"),
+    game = match ? games[session!.start] : undefined,
     practice = typeof game === "object" ? game : undefined;
   useEffect(() => {
     if (!match || start === undefined || games[start]) return;
@@ -111,22 +123,24 @@ function Sessions({ view, info, team, at, ground }: Day) {
   const site = view.estate?.state.layout.placements.training_ground.site ?? "home";
   const plan = useMemo(() => (model === undefined ? undefined : estatePlan(view, info, site, undefined, model ?? undefined)), [view, info, site, model]);
   const plot = plan?.lots.find((p) => p.row.kind === "training_ground" && p.row.level > 0);
-  const missing = !!plan && !plot;
+  const missing = !inGym && !!plan && !plot;
 
   const host = useRef<HTMLDivElement>(null);
   const [viewer, setViewer] = useState<Viewer>(),
-    [flat, setFlat] = useState(false);
+    // The list alone is for a slower PC, and for one that can't draw this.
+    [drawn, setDrawn] = useState<"3d" | "list" | "lost">(() => (localStorage.getItem(LIST_ONLY) ? "list" : "3d"));
+  const flat = drawn !== "3d";
   const latest = useRef(mode);
   latest.current = mode;
   useEffect(() => {
-    if (!plan || !plot) return;
+    if (!plan || !plot || inGym || flat) return;
     let live = true,
       frame = 0,
       mounted: Viewer | undefined;
     const lost = () => {
       if (!live) return;
       setViewer(undefined);
-      setFlat(true);
+      setDrawn("lost");
     };
     import("./viewer")
       .then(({ mountEstate }) => {
@@ -152,9 +166,10 @@ function Sessions({ view, info, team, at, ground }: Day) {
       live = false;
       cancelAnimationFrame(frame);
       mounted?.dispose();
+      setViewer(undefined);
     };
-  }, [plan, plot, quality]);
-  const art = useSquadArt(ground, () => setFlat(true));
+  }, [plan, plot, quality, inGym, flat]);
+  const art = useSquadArt(inGym || flat ? undefined : ground, () => setDrawn("lost"));
   const ready = useStaged({ viewer, art, ground, session, show, plot, playing: playing && !covered, chosen, choose: setChosen });
   useEffect(() => viewer?.look(), [viewer, art, show]);
 
@@ -167,21 +182,37 @@ function Sessions({ view, info, team, at, ground }: Day) {
   const people = [...ground.players, ...(practice?.guests ?? [])];
   const one = people.find((p) => p.player.id === chosen);
   const taskOf = (p: GroundPlayer) => session?.tasks[ground.players.indexOf(p)];
-  const empty = ground.closed ?? session?.empty;
-  const loading = !flat && !missing && (!ready || show === undefined);
+  const nobody = ground.closed ?? session?.empty,
+    empty = alone ? (nobody && !session ? nobody : "Nobody is in the gym. There is no power session today") : nobody;
+  const loading = !flat && !missing && !inGym && (!viewer || !ready || show === undefined);
+  const draw = (next: "3d" | "list") => {
+    setDrawn(next);
+    if (next === "list") localStorage.setItem(LIST_ONLY, "1");
+    else localStorage.removeItem(LIST_ONLY);
+  };
+  // On a day with nothing but the gym there is no pitch to go to.
+  const pitch = onNow(ground, at);
+  const visit = (into: boolean) => {
+    setAlone(into && !power);
+    setStart((into ? power : pitch)?.start ?? start);
+    setWish(undefined);
+    setChosen(undefined);
+  };
   return (
     <div className="ground" onPointerMove={() => covered && setCovered(false)}>
       <div className="mp-tools">
         {day.length > 0 && (
           <select
             aria-label="Session"
-            value={start}
+            value={alone ? "" : start}
             onChange={(ev) => {
               setStart(+ev.target.value);
+              setAlone(false);
               setWish(undefined);
               setChosen(undefined);
             }}
           >
+            {alone && <option value="">The empty gym</option>}
             {day.map((s) => (
               <option key={s.start} value={s.start}>
                 {clockOf(s.start)} · {s.name}
@@ -200,29 +231,54 @@ function Sessions({ view, info, team, at, ground }: Day) {
             </button>
           </div>
         )}
-        {!flat && !missing && (
-          <>
-            <div className="estate-switch" role="group" aria-label="Camera">
-              <button type="button" aria-pressed={mode === "Training"} onClick={() => angle("Training")}>
-                Touchline
-              </button>
-              <button type="button" aria-pressed={mode === "Orbit"} onClick={() => angle("Orbit")}>
-                Free camera
-              </button>
-            </div>
-            {show && (
-              <button type="button" className="secondary" onClick={() => setPlaying(!playing)}>
-                {playing ? "Pause" : "Play"}
-              </button>
-            )}
-          </>
+        {ground.gym > 0 && (!inGym || pitch?.scene !== "gym") && (
+          <button type="button" className="secondary" onClick={() => visit(!inGym)}>
+            {inGym ? "To the pitch" : "Visit the gym"}
+          </button>
+        )}
+        {!flat && !missing && !inGym && (
+          <div className="estate-switch" role="group" aria-label="Camera">
+            <button type="button" aria-pressed={mode === "Training"} onClick={() => angle("Training")}>
+              Touchline
+            </button>
+            <button type="button" aria-pressed={mode === "Orbit"} onClick={() => angle("Orbit")}>
+              Free camera
+            </button>
+          </div>
+        )}
+        {!flat && !missing && (inGym ? !alone : show) && (
+          <button type="button" className="secondary" onClick={() => setPlaying(!playing)}>
+            {playing ? "Pause" : "Play"}
+          </button>
+        )}
+        {!missing && (
+          <div className="estate-switch" role="group" aria-label="View">
+            <button type="button" aria-pressed={!flat} onClick={() => draw("3d")}>
+              3D
+            </button>
+            <button type="button" aria-pressed={flat} onClick={() => draw("list")}>
+              List
+            </button>
+          </div>
         )}
       </div>
       {typeof game === "string" && <p className="fac-note">{game}</p>}
       <div className="mp-grid">
         <div className="mp-drawing">
           <div className="mp-surface">
-            {!flat && !missing && <div className="estate-orbit" ref={host} />}
+            {!flat && inGym && (
+              <Gym
+                view={view}
+                ground={ground}
+                session={alone ? undefined : session}
+                quality={quality}
+                playing={playing && !covered}
+                chosen={chosen}
+                choose={setChosen}
+                lost={() => setDrawn("lost")}
+              />
+            )}
+            {!flat && !missing && !inGym && <div className="estate-orbit" ref={host} />}
             {loading && (
               <div className="estate-loading" role="status" aria-live="polite">
                 <span className="estate-spinner" aria-hidden="true" />
@@ -230,7 +286,7 @@ function Sessions({ view, info, team, at, ground }: Day) {
               </div>
             )}
             {empty && !loading && <p className="ground-empty">{empty}</p>}
-            {show && !loading && mode === "Training" && (
+            {show && viewer && !loading && mode === "Training" && (
               <div className="studio-overlay">
                 <button type="button" onClick={() => viewer?.look()}>
                   {one ? "Follow " + one.player.name : match ? "Follow the ball" : "Follow the squad"}
@@ -239,12 +295,16 @@ function Sessions({ view, info, team, at, ground }: Day) {
             )}
           </div>
           <div className="mp-hint">
-            {flat
+            {drawn === "lost"
               ? "3D is unavailable here. The list shows what everybody does."
-              : missing
-                ? "The club has no training pitch of its own to show."
-                : (mode === "Training" ? "Drag to look around · scroll to zoom · W A S D to walk" : "Drag to orbit · scroll to zoom · right-drag to pan") +
-                  (show ? " · click a player" : "")}
+              : flat
+                ? "The list shows what everybody does."
+                : inGym
+                  ? "Drag to look around · scroll to zoom" + (alone ? "" : " · click a player")
+                  : missing
+                    ? "The club has no training pitch of its own to show."
+                    : (mode === "Training" ? "Drag to look around · scroll to zoom · W A S D to walk" : "Drag to orbit · scroll to zoom · right-drag to pan") +
+                      (show ? " · click a player" : "")}
           </div>
         </div>
         <div className="mp-sidebar">
@@ -256,7 +316,7 @@ function Sessions({ view, info, team, at, ground }: Day) {
               cover={() => setCovered(true)}
             />
           ) : (
-            <h3>{session && !ground.closed ? `${clockOf(session.start)} · ${session.name}` : "No training today"}</h3>
+            <h3>{alone ? "Club gym" : session && !ground.closed ? `${clockOf(session.start)} · ${session.name}` : "No training today"}</h3>
           )}
           {!empty &&
             groups.map(([task, title]) => {

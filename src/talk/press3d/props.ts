@@ -41,6 +41,12 @@ export class Parts {
     const line = new T.CatmullRomCurve3(points.map((p) => new T.Vector3(...p)));
     return this.add(new T.TubeGeometry(line, points.length * 8, radius, 6), colour, undefined, undefined, 0.7);
   }
+  /** Takes over all of `other`, turned by `yaw` and moved to a place. */
+  merge(other: Parts, [x, y, z]: Place, yaw = 0) {
+    const place = new T.Matrix4().makeRotationY(yaw).setPosition(x, y, z);
+    for (const g of other.all.splice(0)) this.all.push(g.applyMatrix4(place));
+    return this;
+  }
   geometry() {
     const merged = mergeGeometries(this.all);
     this.all.forEach((g) => g.dispose());
