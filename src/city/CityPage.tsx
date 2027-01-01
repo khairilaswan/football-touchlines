@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { money } from "../api";
 import { MODE_WORD, duration, type AgendaView, type Who } from "../agenda/types";
+import { carModels, type CarKind } from "../cars/cars";
 import type { Sky } from "../facilities/estate/cameras";
 import "../facilities/estate/estate.css";
 import type { HomeKind } from "../home/types";
@@ -17,6 +18,7 @@ import type { CityView, Errand, Offer, TownRow, Venue, VenueView } from "./types
 import type { CityViewer } from "./viewer";
 
 const HomePage = lazy(() => import("../home/HomePage"));
+const CarPage = lazy(() => import("../cars/CarPage"));
 
 interface Props {
   /** Anything that is new after the clock moved. The city is read again. */
@@ -57,8 +59,8 @@ interface OfferProps {
   venue: VenueView;
   city: CityView;
   run: Props["run"];
-  /** Look at a home that is on offer. The page of that home leaves it out. */
-  view?: (home: HomeKind) => void;
+  /** Look at the home or the car. The page that shows it leaves this out. */
+  view?: (offer: Offer) => void;
 }
 
 /** One thing to do. A pick such as "Who with?" opens below it. */
@@ -71,8 +73,9 @@ function OfferRow({ offer, venue, city, run, view }: OfferProps) {
     run(offer.title, offer.minutes, errand);
   };
   const ready = city.here && !blocked && offer.choices.length > 0,
-    home = view && offer.home,
-    far = home && `${home.commute[0]} min to town, ${home.commute[1]} to the ground, ${home.commute[2]} to training.`,
+    { home, car } = offer,
+    seen = view && (home || (car && carModels[car])),
+    far = view && home && `${home.commute[0]} min to town, ${home.commute[1]} to the ground, ${home.commute[2]} to training.`,
     note = [offer.note, far].filter(Boolean).join(" ");
   const text = filter.trim().toLowerCase(),
     shown = offer.choices.filter((c) => !text || (c.label + " " + c.note).toLowerCase().includes(text));
@@ -86,7 +89,7 @@ function OfferRow({ offer, venue, city, run, view }: OfferProps) {
       </div>
       {note && <p>{note}</p>}
       {blocked && <p className="city-blocked">{blocked}</p>}
-      {(ready || home) && (
+      {(ready || seen) && (
         <div className="city-acts">
           {ready && (
             <button
@@ -98,8 +101,8 @@ function OfferRow({ offer, venue, city, run, view }: OfferProps) {
               {offer.ask || agree(offer.price)}
             </button>
           )}
-          {home && (
-            <button type="button" className="secondary small" onClick={() => view(home.kind)} aria-label={`View in 3D, ${offer.title}`}>
+          {seen && (
+            <button type="button" className="secondary small" onClick={() => view(offer)} aria-label={`View in 3D, ${offer.title}`}>
               View
             </button>
           )}
@@ -128,7 +131,7 @@ function OfferRow({ offer, venue, city, run, view }: OfferProps) {
 }
 
 /** What the page can do, for the parts of it. */
-type Acts = Pick<Props, "run" | "talk" | "seeHome" | "callOff" | "answer"> & { invite: (venue?: Venue) => void; view: (home: HomeKind) => void };
+type Acts = Pick<Props, "run" | "talk" | "seeHome" | "callOff" | "answer"> & { invite: (venue?: Venue) => void; view: (offer: Offer) => void };
 
 function VenueCard({ venue, city, acts }: { venue: VenueView; city: CityView; acts: Acts }) {
   const { run, talk } = acts;
@@ -209,7 +212,7 @@ function VenueCard({ venue, city, acts }: { venue: VenueView; city: CityView; ac
 const goals = ["Town", "The ground", "Training"];
 
 /** Beside a home that the agent has: how far it is from everything, what it costs and the way to the next one. */
-function Viewing({ kind, venue, city, run, error, view }: Omit<OfferProps, "offer" | "view"> & { kind: HomeKind; error: string | null } & Pick<Acts, "view">) {
+function Viewing({ kind, venue, city, run, error, view }: Omit<OfferProps, "offer" | "view"> & { kind: HomeKind; error: string | null; view: (home: HomeKind) => void }) {
   // An error from before the player asked for this home is about something else.
   const [asked, setAsked] = useState<HomeKind>();
   const homes = [...new Map(venue.offers.flatMap((o) => (o.home ? [[o.home.kind, o.home.commute] as const] : [])))],
@@ -269,6 +272,39 @@ function Viewing({ kind, venue, city, run, error, view }: Omit<OfferProps, "offe
       {!city.here && <p>Go into town to rent or to buy a home.</p>}
       {offers.some((o) => !o.blocked) && <p>You have {money(city.money)} of your own.</p>}
       <p>Looking round is free and takes no time. Once a home is yours, you can decorate it.</p>
+    </aside>
+  );
+}
+
+/** Beside a car that the dealer shows: what it costs, and what the player's own is worth. */
+function CarRail({ kind, venue, city, run, error }: Omit<OfferProps, "offer" | "view"> & { kind: CarKind; error: string | null }) {
+  // An error from before the player looked at this car is about something else.
+  const [asked, setAsked] = useState(false);
+  const offers = venue.offers.filter((o) => o.car === kind);
+  return (
+    <aside className="estate-rail city-viewing" aria-label="About this car">
+      <ul className="city-offers">
+        {offers.map((o) => (
+          <OfferRow
+            key={o.title}
+            offer={o}
+            venue={venue}
+            city={city}
+            run={(label, minutes, errand) => {
+              setAsked(true);
+              run(label, minutes, errand);
+            }}
+          />
+        ))}
+      </ul>
+      {asked && error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {!city.here && <p>Go into town to buy a car.</p>}
+      {offers.some((o) => !o.blocked) && <p>You have {money(city.money)} of your own.</p>}
+      <p>Looking at a car is free and takes no time.</p>
     </aside>
   );
 }
@@ -401,7 +437,8 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
   const [inviting, setInviting] = useState<{ venue?: Venue } | null>(inviteFirst ? {} : null);
   const [look, setLook] = useState<number>(),
     [browsing, setBrowsing] = useState(false),
-    [viewing, setViewing] = useState<HomeKind>();
+    [viewing, setViewing] = useState<HomeKind>(),
+    [car, setCar] = useState<CarKind>();
   const [city, setCity] = useState<CityView>(),
     [failed, setFailed] = useState<string>(),
     [target, setTarget] = useState<Venue>();
@@ -499,8 +536,10 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
     viewer.current?.focus();
   };
   const venue = city?.venues.find((v) => v.venue === target);
-  const acts: Acts = { run, talk, seeHome, callOff, answer, invite: (venue) => setInviting({ venue }), view: setViewing };
-  const agent = city?.venues.find((v) => v.venue === "estate_agent");
+  const acts: Acts = { run, talk, seeHome, callOff, answer, invite: (venue) => setInviting({ venue }), view: ({ home, car }) => (home ? setViewing(home.kind) : car && setCar(car)) };
+  const agent = city?.venues.find((v) => v.venue === "estate_agent"),
+    dealer = city?.venues.find((v) => v.venue === "car_dealer"),
+    shown = car && carModels[car];
   /** Why a place matters today: somebody waits there, or the player has heard something. */
   const mark = (v: Venue) =>
     city?.plans.some((p) => p.venue === v && (p.go || p.together)) ? "Your appointment" : city?.tips.some((t) => t.venue === v) ? "Heard today" : null;
@@ -590,6 +629,13 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
               }
             />
           </HomePage>
+        </Suspense>
+      )}
+      {car && shown && city && dealer && (
+        <Suspense fallback={null}>
+          <CarPage car={shown} dealer={[dealer.name ?? dealer.title, city.name].join(" · ")} nation={city.nation} onClose={() => setCar(undefined)}>
+            <CarRail kind={car} venue={dealer} city={city} error={error} run={(label, minutes, errand) => run(label, minutes, errand, () => setCar(undefined))} />
+          </CarPage>
         </Suspense>
       )}
       {listed ? (
