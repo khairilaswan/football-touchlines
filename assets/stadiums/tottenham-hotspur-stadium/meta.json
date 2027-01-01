@@ -1,0 +1,303 @@
+{
+  "schema": "fsw.stadium.v1",
+  "slug": "tottenham-hotspur-stadium",
+  "version": "1.0.0",
+  "name": "Tottenham Hotspur Stadium",
+  "aliases": [
+    "The Tottenham Hotspur Stadium",
+    "New White Hart Lane",
+    "Tottenham Stadium"
+  ],
+  "source_ids": {
+    "main_db": "stadium:tottenham-hotspur-stadium"
+  },
+  "author": "Football Touchlines",
+  "license": "CC-BY-4.0",
+  "assets": {
+    "model": "model.glb",
+    "lod_low": "lod_low.glb",
+    "seats": "seats.bin",
+    "preview": "preview.webp"
+  },
+  "pitch": {
+    "length": 105.0,
+    "width": 68.0,
+    "clearance_x": 21.0,
+    "clearance_z": 13.5
+  },
+  "bounds": {
+    "radius": 760.0,
+    "roof_max_y": 50.1
+  },
+  "touchline": {
+    "side": "+z",
+    "dugout_x": [
+      -9.5,
+      9.5
+    ],
+    "dugout_z": 38.4,
+    "hide_procedural_dugouts": false
+  },
+  "cutaways": {
+    "groups": {
+      "near_roof": [
+        "Cutaway_Near_Roof"
+      ],
+      "far_roof": [
+        "Cutaway_Far_Roof"
+      ],
+      "left_roof": [
+        "Cutaway_Left_Roof"
+      ],
+      "right_roof": [
+        "Cutaway_Right_Roof"
+      ],
+      "exterior_site": [
+        "Site_Exterior_Context",
+        "Exterior_Outworks"
+      ]
+    },
+    "rules": {
+      "broadcast": [
+        "near_roof"
+      ],
+      "coOp": [
+        "near_roof"
+      ],
+      "reverseBroadcast": [
+        "far_roof"
+      ],
+      "aerial": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "blimp": [
+        "near_roof",
+        "far_roof",
+        "left_roof",
+        "right_roof"
+      ],
+      "end": [
+        "left_roof"
+      ],
+      "behindKeeper": [],
+      "touchline": [],
+      "goalLine": [],
+      "follow": [],
+      "managerPov": [],
+      "dugoutSeat": [],
+      "playerPov": [],
+      "ballCam": [],
+      "refCam": [],
+      "fanPov": [],
+      "spidercam": [],
+      "helicopter": [],
+      "cornerJib": [],
+      "goalNet": [],
+      "freeDrone": [],
+      "stadium_pan": [],
+      "procession": [],
+      "photo": [],
+      "huddle": [],
+      "dugout": [],
+      "crowd": [],
+      "portrait": []
+    }
+  },
+  "cameras": {
+    "stadium_pan": {
+      "orbit_radius": 46.0,
+      "height_y": 21.0,
+      "target_y": 16.0,
+      "start_angle_deg": 58.0,
+      "sweep_deg": 34.0
+    },
+    "crowd_home": {
+      "pos": [
+        54.0,
+        4.0,
+        6.0
+      ],
+      "aim": [
+        92.0,
+        14.0,
+        0.0
+      ]
+    },
+    "crowd_away": {
+      "pos": [
+        -50.0,
+        4.0,
+        -26.0
+      ],
+      "aim": [
+        -70.0,
+        5.0,
+        -44.0
+      ]
+    }
+  },
+  "surfaces": {
+    "scoreboards": [
+      {
+        "node": "Hook_Scoreboard_NW",
+        "aspect": 2.0
+      },
+      {
+        "node": "Hook_Scoreboard_SE",
+        "aspect": 2.0
+      }
+    ],
+    "led_boards": [
+      {
+        "node": "Hook_LED_Far",
+        "repeat_x": 3.0
+      },
+      {
+        "node": "Hook_LED_Right",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Left",
+        "repeat_x": 2.0
+      },
+      {
+        "node": "Hook_LED_Near",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Near_Left",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Ribbon",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Ribbon_2",
+        "repeat_x": 1.0
+      },
+      {
+        "node": "Hook_LED_Ribbon_3",
+        "repeat_x": 1.0
+      }
+    ],
+    "emissive_night": [
+      {
+        "material": "LED_Perimeter",
+        "day": 0.75,
+        "night": 1.0
+      },
+      {
+        "material": "Scoreboard_Screen",
+        "day": 0.85,
+        "night": 1.0
+      },
+      {
+        "material": "Floodlight_Emissive",
+        "day": 0.12,
+        "night": 1.35
+      },
+      {
+        "material": "Lounge_Glass",
+        "day": 0.25,
+        "night": 1.0
+      },
+      {
+        "material": "Skyline_Glass",
+        "day": 0.1,
+        "night": 0.4
+      },
+      {
+        "material": "Skin_Glass",
+        "day": 0.0,
+        "night": 0.55
+      },
+      {
+        "material": "Atrium",
+        "day": 0.0,
+        "night": 0.9
+      },
+      {
+        "material": "Soffit",
+        "day": 0.6,
+        "night": 0.55
+      }
+    ],
+    "shadow_casters": [
+      "Bowl_Structure",
+      "Cutaway_Near_Roof",
+      "Cutaway_Far_Roof",
+      "Cutaway_Left_Roof",
+      "Cutaway_Right_Roof"
+    ],
+    "no_shadow_cast": [
+      "Skin_Panels",
+      "Skin_Edge",
+      "Skin_Eaves",
+      "Skin_Glass",
+      "Skin_Clear",
+      "Skin_Dark",
+      "Skin_Navy",
+      "Lounge_Glass",
+      "Roof_Glass",
+      "Roof_Seam",
+      "Floodlight_Emissive",
+      "Lamp_Case",
+      "Cable",
+      "Horn",
+      "Site_Exterior_Context"
+    ],
+    "team_recolour": [],
+    "nameless": true
+  },
+  "lighting": {
+    "floodlights": [
+      [
+        -44.0,
+        30.0,
+        -52.0
+      ],
+      [
+        44.0,
+        30.0,
+        -52.0
+      ],
+      [
+        -44.0,
+        30.0,
+        52.0
+      ],
+      [
+        44.0,
+        30.0,
+        52.0
+      ]
+    ],
+    "roof_cast_shadow": true
+  },
+  "seats": {
+    "capacity": 62850,
+    "count": 47838,
+    "sections": 32,
+    "away_sections": [
+      12,
+      13,
+      14,
+      15,
+      16
+    ]
+  },
+  "estate": {
+    "street": -0.4,
+    "well": [
+      96.0,
+      78.0
+    ],
+    "hide": [
+      "Site_Exterior_Context"
+    ]
+  }
+}

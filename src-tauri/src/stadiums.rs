@@ -751,6 +751,12 @@ mod tests {
         for other in ["Estadio Metropolitano de Techo", "Estadio Metropolitano Roberto Meléndez"] {
             assert_eq!(find(other, None), None, "{other}");
         }
+        assert_eq!(find("Tottenham Hotspur Stadium", Some("London")).as_deref(), Some("tottenham-hotspur-stadium"));
+        // Exeter and Brackley play at a St James Park too, without the apostrophe.
+        assert_eq!(find("St James' Park", Some("Newcastle upon Tyne")).as_deref(), Some("st-james-park"));
+        for town in ["Exeter", "Brackley"] {
+            assert_eq!(find("St James Park", Some(town)), None, "{town}");
+        }
         // Both clubs of Milan play here, each with a ground of its own in the database.
         assert_eq!(find("Stadio Giuseppe Meazza", Some("Milan")).as_deref(), Some("san-siro"));
         // A bundle that lists no towns fits anywhere.
