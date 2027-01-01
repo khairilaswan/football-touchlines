@@ -194,7 +194,7 @@ def doors(car: Car, h=0.0068):
         out[(spk(m) < 0) & door] = "speaker"
         out[(np.abs(a) < gap) | ((np.abs(b) < gap))] = "gap"
         # The far side, just below the skin, would only hide the lamps
-        far = (body.skin(m) > -0.0125) & (m[:, 1] < 0.90)
+        far = (body.skin(m) > -0.0125) & ((m[:, 1] < 0.90) | (m[:, 2] < 0.80))
         out[far | (floor(m) > 0) | (top(m) > 0) | (m[:, 2] < -1.93) | (m[:, 2] > 1.0) | (m[:, 0] > 0.80)] = ""
         return out
 
@@ -948,7 +948,7 @@ def above(car: Car):
     """Mirror, visors, lamps and handles."""
     roof_in = lambda x, z: strike(lambda p: -(body.upper(np.sqrt(p[:, 0] ** 2 + 1e-8), p[:, 1], p[:, 2]) + 0.036), np.column_stack([x, np.full(len(x), 1.2), z]), [[0, 1, 0]], 0.4)
     # Mirror on the screen, turned to the driver
-    at = np.array([0.0, 1.250, 0.318])
+    at = np.array([0.0, 1.240, 0.308])
     look = EYE - at
     look = look / np.linalg.norm(look) + np.array([0, -0.05, -1.0])
     n = look / np.linalg.norm(look)
@@ -968,8 +968,9 @@ def above(car: Car):
     o = np.column_stack([np.sign(np.cos(w)) * np.abs(np.cos(w)) ** 0.5 * 0.1165, np.sign(np.sin(w)) * np.abs(np.sin(w)) ** 0.62 * 0.0318])
     t = fill(o)
     car.add("cab", "mirror", outward(Sheet(np.column_stack([o, np.full(48, 0.0065)]), np.tile([0.0, 0, 1], (48, 1)), t).moved(at, turn)))
-    top = strike(body.skin, [[0, 1.40, 1.2]], [[0, -0.35, -1]])[0] + [0, -0.012, -0.012]
-    car.add("cab", "hard", tube(spline_outline(np.array([at - n * 0.022, at - n * 0.045 + [0, 0.018, 0], top + [0, -0.01, -0.01], top]), 6, False), 0.009, 12))
+    # Its foot sticks to the glass above it, where the black print widens
+    top = strike(body.skin, [[0, 1.325, 1.2]], [[0, 0, -1]])[0] + [0, -0.016, -0.008]
+    car.add("cab", "hard", tube(spline_outline(np.array([at - n * 0.018, at - n * 0.036 + [0, 0.016, 0], (at + top) / 2 + [0, 0.008, 0.006], top]), 6, False), 0.009, 12))
     foot = lambda p: smax(box(p, top + [0, 0.004, -0.014], (0.038, 0.028, 0.024), 0.012), body.skin(p) + 0.007, 0.004)
     car.add("cab", "hard", solid(foot, top - 0.06, top + 0.06, 0.004, 2e-4, 0.03, 0.9))
     # Visors

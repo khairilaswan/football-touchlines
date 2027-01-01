@@ -13,7 +13,7 @@ from carkit.mesh import Car, Sheet, block, cut, fill, join, lathe, outlines, out
 skin = body.skin
 facing = lambda p: gradient(skin, p)
 # Paint is a mirror. This is how far, in radians, a panel may face from where the skin faces there.
-SHINE = 0.001
+SHINE = 0.0003
 PAINT = ("", "bonnet", "door_f", "door_b", "bumper_f", "bumper_b", "gate", "sill")
 
 
