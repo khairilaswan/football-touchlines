@@ -2271,7 +2271,46 @@ export interface PressQuestion {
   about: Who | null;
   follow_up: boolean;
   quote: string | null;
+  /** Meant for whoever sits beside the manager. */
+  to_guest?: boolean;
+  /** The guest has given a view on it already. */
+  viewed?: boolean;
 }
+
+/** Somebody from the club beside the manager at a press conference. */
+export interface PressGuest {
+  who: Who;
+  name: string;
+  /** What the reporters call them. */
+  first: string;
+  role: string;
+  signing: boolean;
+  interpreter?: string;
+  /** The questions got to them. */
+  shaken: boolean;
+}
+
+/** Somebody who could come along. */
+export interface PressInvitation {
+  who: Who;
+  name: string;
+  role: string;
+  /** What they are like in front of reporters. */
+  hint: string;
+  /** Why they fit today. */
+  why?: string;
+  /** Why they can't come, or won't. */
+  no?: string;
+  interpreter: boolean;
+}
+export interface PressInvitations {
+  occasion: string;
+  /** The competition that wants a player here as well. */
+  asked_for?: string;
+  people: PressInvitation[];
+}
+/** The guest answers in the manager's place, or says something first. */
+export type PressAsk = "answer" | "view";
 
 export interface Headline {
   outlet: string;
@@ -2280,6 +2319,8 @@ export interface Headline {
   tone: "glowing" | "neutral" | "critical" | "sensational";
   quote: string;
   by_ai: boolean;
+  /** Whose words these are, when they are not the manager's. */
+  by?: string | null;
 }
 
 /** A press conference: the reporters in the room and their questions. */
@@ -2297,6 +2338,9 @@ export interface Presser {
   headlines: Headline[];
   stances: [string, number, string][];
   caught_out: number;
+  /** The manager has not sat down yet, and can still bring somebody along. */
+  seating?: boolean;
+  guest?: PressGuest | null;
 }
 
 /** A meeting: several people in one conversation. */

@@ -3,13 +3,14 @@ import { lookFromSeed } from "../../components/Face";
 import { facilitiesApi } from "../../facilities/api";
 import type { PressBoard } from "../../facilities/types";
 import { introApi } from "../../intro/api";
+import { loadEntityCard } from "../../ui/EntityCard";
 import { loadBrands } from "../../screens/career/live/three/brandArt";
 import type { Quality } from "../../screens/career/live/three/quality";
-import type { Presser, Turn } from "../../types";
+import type { Presser, PressGuest, Turn } from "../../types";
 import { motionReduced } from "../../ui/prefs";
 import { useVoice } from "../../voice/player";
 import { ANGLE, OnRecord, STYLE } from "../PressRoom";
-import { aboutRoom, beats, spoken, takes, whoSays, type Seat } from "./plan";
+import { aboutRoom, beats, isWoman, spoken, takes, whoSays, type Seat, type Voice } from "./plan";
 import type { PressRoomView, PressSetup } from "./room";
 import "./press3d.css";
 
@@ -33,6 +34,15 @@ async function crest({ club_id, kit, brand }: PressBoard, signal: AbortSignal) {
 async function manager(): Promise<PressSetup["manager"]> {
   const mine = await introApi.myProfile().catch(() => null);
   return { name: mine?.name ?? "", sex: mine?.profile.gender === "female" ? "woman" : "man", look: mine?.profile.look ?? lookFromSeed("manager"), glasses: false };
+}
+
+/** Whoever sits beside the manager, with the face from the rest of the game. */
+async function beside(guest: PressGuest | null | undefined): Promise<PressSetup["guest"]> {
+  if (!guest || !("id" in guest.who)) return undefined;
+  const { kind, id } = guest.who,
+    player = kind === "player",
+    card = player || kind === "staff" ? await loadEntityCard(kind, id).catch(() => null) : null;
+  return { name: guest.name, role: guest.role, seed: id, sex: !player && isWoman(guest.name) ? "woman" : "man", look: card?.look ?? lookFromSeed(`${kind}-${id}`) };
 }
 
 /** A press conference in 3D. The words stay in the hands of the chat beside it. */
@@ -81,11 +91,12 @@ export default function PressRoom3D({
   const [colour, setColour] = useState<string>();
   const [seat, setSeat] = useState<Seat>("mine");
   const [hover, setHover] = useState<number | null>(null);
-  const [speaker, setSpeaker] = useState<number | null>(null);
+  const [speaker, setSpeaker] = useState<number | "guest" | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const tags = useRef(new Map<number, HTMLSpanElement>());
-  const { reporters } = presser;
-  const floor = open ? (presser.current?.by ?? null) : null;
+  const tags = useRef(new Map<number | "guest", HTMLSpanElement>());
+  const { reporters, guest } = presser;
+  // Nobody asks anything before the manager sits down.
+  const floor = open && !presser.seating ? (presser.current?.by ?? null) : null;
   const may = (i: number) => open && !busy && !leaving && !!presser.hands?.includes(i);
   function call(i: number) {
     if (may(i)) onPickReporter(i);
@@ -99,7 +110,7 @@ export default function PressRoom3D({
       stop = new AbortController();
     const lost = () => !stop.signal.aborted && now.current.onLost();
     void (async () => {
-      const [room, board, boss] = await Promise.all([import("./room"), facilitiesApi.pressBoard(), manager()]);
+      const [room, board, boss, mate] = await Promise.all([import("./room"), facilitiesApi.pressBoard(), manager(), beside(guest)]);
       if (!board) throw new Error("No club, no press room");
       if (stop.signal.aborted) return;
       setColour(board.kit_primary);
@@ -114,6 +125,7 @@ export default function PressRoom3D({
           reporters,
           face: (id) => lookFromSeed(`journalist-${id}`),
           manager: boss,
+          guest: mate,
           // The same strangers for as long as this conference lasts
           seed: (talk * 2654435761 + board.club_id) >>> 0,
           house: board.club_id,
@@ -175,7 +187,7 @@ export default function PressRoom3D({
     timers.current = [];
   }
   useEffect(() => quiet, []);
-  function says(who: number | "manager", seconds: number) {
+  function says(who: Voice, seconds: number) {
     setSpeaker(who === "manager" ? null : who);
     view?.speak(who, seconds);
   }
@@ -195,17 +207,17 @@ export default function PressRoom3D({
     if (!view) return;
     const before = seen.current;
     seen.current = { turns: turns.length, heat: presser.heat, warmth: reporters.map((r) => r.warmth) };
-    const first = !before,
+    const first = !before?.turns,
       // Somebody who opens the room sees the question that is on the table.
-      from = first ? Math.max(0, turns.length - 1) : before.turns;
+      from = first ? Math.max(0, turns.length - 1) : before!.turns;
     if (turns.length <= from) return;
     const fresh = turns.slice(from),
-      { beats: order, landed } = beats(fresh, reporters, floor, heard.current);
+      { beats: order, landed } = beats(fresh, reporters, floor, heard.current, guest);
     heard.current = false;
     if (!first) {
-      view.react(takes(aboutRoom(turns, from), presser.heat - before.heat), landed);
+      view.react(takes(aboutRoom(turns, from), presser.heat - before!.heat), landed);
       reporters.forEach((r, i) => {
-        const change = r.warmth - (before.warmth[i] ?? r.warmth);
+        const change = r.warmth - (before!.warmth[i] ?? r.warmth);
         if (change) view.one(i, change > 0 ? "nod" : "shake", landed + 0.3, 1);
       });
     }
@@ -221,7 +233,7 @@ export default function PressRoom3D({
   // With a voice, whoever is heard moves.
   const voice = useVoice(),
     line = aloud && voice.speaking && voice.conv === talk && voice.turn !== null ? turns[voice.turn] : undefined,
-    voiced = line ? whoSays(line, reporters, floor) : null;
+    voiced = line ? whoSays(line, reporters, floor, guest) : null;
   useEffect(() => {
     if (!aloud) return;
     if (voiced === null) setSpeaker(null);
@@ -244,7 +256,7 @@ export default function PressRoom3D({
   );
 
   // From the seats of the press a name would hang in front of the manager.
-  const shown = leaving ? [] : [...new Set(seat === "mine" ? [floor, speaker, hover] : [hover])].filter((i): i is number => i !== null && i < reporters.length);
+  const shown = leaving ? [] : [...new Set(seat === "mine" ? [floor, speaker, hover] : [hover])].filter((i): i is number | "guest" => i !== null && (i === "guest" || i < reporters.length));
   return (
     <section className="press3d" aria-label="Press room" style={{ "--kit": colour, visibility: view ? undefined : "hidden" } as CSSProperties}>
       <div ref={host} className="press3d-canvas" role="img" aria-label={`The press room, seen from ${seat === "mine" ? "your chair" : "the seats of the press"}. Everybody in it is in the list below.`} />
@@ -261,8 +273,8 @@ export default function PressRoom3D({
               // Until the next picture puts it in its place
               style={{ visibility: "hidden" }}
             >
-              <b>{reporters[i].name}</b>
-              <small>{i === hover && may(i) ? "Click to call on" : reporters[i].outlet}</small>
+              <b>{i === "guest" ? guest?.name : reporters[i].name}</b>
+              <small>{i === "guest" ? guest?.role : i === hover && may(i) ? "Click to call on" : reporters[i].outlet}</small>
             </span>
           ))}
       </div>

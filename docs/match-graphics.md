@@ -451,6 +451,21 @@ eight seconds, television first. The clock waits while the room takes the answer
 in, and while the player looks at a name. Nobody can swap a reporter who has the
 floor.
 
+Before it starts the manager may bring one person from the club along, any
+player or member of staff (`PressSeat.tsx`, rules in
+`crates/fsw-core/src/talk/press_guest.rs`). The game suggests up to three who
+fit the day. Whoever has fallen out with the manager says no. At an unveiling
+the new signing is there without being asked, and the top cup of the continent
+asks for a player. The reporters have two questions for the guest. The manager
+can also pass on a question, ask for a view first, or answer in the guest's
+place. Passing on what only the manager can answer is a dodge. How a guest
+answers comes from personality, mood, trust and the question. A model only words
+it. The papers print the best line under the guest's name.
+
+With a guest the table has three places: the manager, the guest, and the press
+officer at the end. The room is set up again for that, so `PressRoom3D` gets a
+new `key`. From your own seat the view turns to the side while the guest speaks.
+
 Until the room is there, `PressLoading.tsx` covers it. All other files are in
 `src/talk/press3d`, except the choice between two questions: `PressHands.tsx`
 and `usePressFloor.ts` in `src/talk`.

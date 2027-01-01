@@ -4,6 +4,7 @@ import {
   defaultAttireForWho,
   describeSuggestedTactic,
   humanizeSnakeTokens,
+  matchingPeople,
   pressSuggestionsFor,
   resolveAvatarSource,
   resolveTurnSpeakerName,
@@ -105,4 +106,19 @@ test("resolveTurnSpeakerName preserves stamped speaker identity when room target
   const opener = { user: false, speaker: "Tyler Newby", tone: null };
   // Even after view.with_name switches to Kamani McFarlane, Turn 0 stays Tyler Newby.
   assert.equal(resolveTurnSpeakerName(opener, { withName: "Kamani McFarlane", userName: "Khai" }), "Tyler Newby");
+});
+
+test("people beside the manager are found by name or position, with or without accents", () => {
+  const people = [
+    { name: "Sekou Traoré", role: "Centre-back" },
+    { name: "Callum Reid", role: "Midfielder" },
+    { name: "Reid Mason", role: "Goalkeeper" },
+  ];
+  const names = (typed: string) => matchingPeople(people, typed).map((p) => p.name);
+  assert.equal(names("").length, 3);
+  assert.deepEqual(names("traore"), ["Sekou Traoré"]);
+  assert.deepEqual(names("TRAORÉ"), ["Sekou Traoré"]);
+  assert.deepEqual(names("reid"), ["Callum Reid", "Reid Mason"]);
+  assert.deepEqual(names("reid mid"), ["Callum Reid"]);
+  assert.deepEqual(names("nobody like that"), []);
 });

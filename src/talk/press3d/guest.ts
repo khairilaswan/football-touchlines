@@ -10,7 +10,7 @@ import type { Dressed } from "./person";
 const { sin, cos, atan2, hypot, max, min, exp, PI } = Math;
 const { clamp, lerp, smoothstep } = T.MathUtils;
 
-/** What somebody is here to do. `table` is the manager, and `papers` the press officer. */
+/** What somebody is here to do. `table` is the manager or whoever came along, and `papers` the press officer. */
 export type Job = "laptop" | "notes" | "phone" | "camera" | "listen" | "table" | "papers";
 export type Reaction = "laugh" | "nod" | "shake" | "jolt" | "scribble" | "mutter" | "flash";
 

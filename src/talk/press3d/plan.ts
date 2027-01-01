@@ -1,4 +1,5 @@
-import type { MatchLook, Reporter, Turn } from "../../types";
+import type { MatchLook, PressGuest, Reporter, Turn } from "../../types";
+import { sameWho } from "../chatHelpers";
 import { randomStream } from "../../screens/career/live/three/surfaces";
 import type { Chair, Job, Reaction } from "./guest";
 import type { Person } from "./person";
@@ -18,7 +19,9 @@ export const TABLE = { z: 3.55, width: 3.4, depth: 0.7, height: 0.74 };
 export const SEAT = 0.455;
 const atTable = (x: number): Chair => ({ x, z: TABLE.z + 0.66, floor: STAGE.height, seat: SEAT, yaw: Math.PI });
 export const MANAGER = atTable(-0.42);
-export const OFFICER = atTable(0.68);
+/** Beside the manager, when somebody from the club comes along. The press officer then moves to the end of the table. */
+export const GUEST = atTable(0.56);
+export const officerAt = (guest: boolean) => atTable(guest ? 1.4 : 0.68);
 
 /** All chairs of the press, row by row from the front. Nobody sits right behind somebody else. */
 export const CHAIRS: Chair[] = [0, 1, 2, 3].flatMap((row) => {
@@ -240,36 +243,46 @@ export const aboutRoom = (turns: Pick<Turn, "user" | "tone" | "text" | "speaker"
 /** Seconds that somebody needs for these words. */
 export const spoken = (text: string) => Math.max(1.6, Math.min(14, text.trim().split(/\s+/).length / 2.7));
 
-/** Who says a line: one of the reporters, the manager, or nobody when the game describes the room. */
-export function whoSays(turn: Pick<Turn, "user" | "tone" | "speaker" | "speaker_who">, reporters: Pick<Reporter, "id" | "name">[], floor: number | null): number | "manager" | null {
+/** One of the reporters by number, or somebody at the table. */
+export type Voice = number | "manager" | "guest";
+/** Who says a line: a reporter, the manager, whoever sits beside the manager, or nobody when the game describes the room. */
+export function whoSays(turn: Pick<Turn, "user" | "tone" | "speaker" | "speaker_who">, reporters: Pick<Reporter, "id" | "name">[], floor: number | null, guest?: Pick<PressGuest, "who"> | null): Voice | null {
   if (turn.user) return "manager";
   const who = turn.speaker_who,
     name = turn.speaker?.split(" · ")[0].trim();
+  if (who && guest && sameWho(who, guest.who)) return "guest";
   const at = reporters.findIndex((r) => (who?.kind === "journalist" ? who.id === r.id : r.name === name));
   if (at >= 0) return at;
   return who || name || turn.tone === "room" ? null : floor;
 }
 
 export interface Beat {
-  who: number | "manager";
+  who: Voice;
   /** Seconds from now, and how long it takes. */
   at: number;
   seconds: number;
 }
 /** New lines one after the other, and when the room has heard the manager. `heard` when the manager has spoken already. */
-export function beats(turns: Parameters<typeof whoSays>[0][] & Pick<Turn, "text">[], reporters: Pick<Reporter, "id" | "name">[], floor: number | null, heard: boolean) {
+export function beats(
+  turns: Parameters<typeof whoSays>[0][] & Pick<Turn, "text">[],
+  reporters: Pick<Reporter, "id" | "name">[],
+  floor: number | null,
+  heard: boolean,
+  guest?: Parameters<typeof whoSays>[3],
+) {
   const out: Beat[] = [];
   let at = 0.15,
     landed = 0.15;
   for (const turn of turns) {
-    const who = whoSays(turn, reporters, floor);
+    const who = whoSays(turn, reporters, floor, guest);
     if (who === null || (who === "manager" && heard)) continue;
     // Nobody waits for a long answer that is on the screen already.
     const seconds = who === "manager" ? Math.min(5, spoken(turn.text)) : spoken(turn.text);
     if (who !== "manager") at += 1;
     out.push({ who, at, seconds });
     at += seconds + 0.3;
-    if (who === "manager") landed = at - 0.3;
+    // The room reacts to the last word from the table.
+    if (who === "manager" || who === "guest") landed = at - 0.3;
   }
   return { beats: out, landed };
 }

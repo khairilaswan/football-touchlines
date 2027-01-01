@@ -467,6 +467,9 @@ pub struct Opening {
     /// Explicit press conference occasion (e.g. "New appointment", "Signing unveiling", "Pre-match").
     #[serde(default)]
     pub occasion: Option<String>,
+    /// The new player whom a press conference is for.
+    #[serde(default)]
+    pub guest: Option<Who>,
 }
 
 impl Opening {
@@ -477,7 +480,7 @@ impl Opening {
             Kind::Press { .. } => (Method::Media, Subject::Performance),
             _ => (Method::FaceToFace, Subject::General),
         };
-        Opening { method, subject, urgent: false, initiated_by_them: false, incoming_reason: None, occasion: None }
+        Opening { method, subject, urgent: false, initiated_by_them: false, incoming_reason: None, occasion: None, guest: None }
     }
 }
 
@@ -808,6 +811,14 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
             if conv.presser.as_ref().is_some_and(|p| !p.hands.is_empty()) {
                 return vec![];
             }
+            // A question for whoever sits beside the manager: what stepping in sounds like.
+            if let Some(g) = conv.presser.as_ref().filter(|p| p.current.as_ref().is_some_and(|q| q.to_guest)).and_then(|p| p.guest.as_ref()) {
+                return vec![
+                    SuggestedReply { tone: "calm".into(), text: format!("Let me take that one. {} is here to talk about football, and so am I.", g.first) },
+                    SuggestedReply { tone: "encouraging".into(), text: format!("I'll answer that for {}. We're delighted with what we see every day.", g.first) },
+                    SuggestedReply { tone: "annoyed".into(), text: format!("That's not a fair question to put to {}. Ask me instead.", g.first) },
+                ];
+            }
             let occ = conv.presser.as_ref().map(|p| p.occasion.to_lowercase()).unwrap_or_default();
             let is_post = occ.contains("post");
             let cur_q = conv.presser.as_ref().and_then(|p| p.current.as_ref());
@@ -947,6 +958,9 @@ pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result
     }
     let scene_line = if let Some(p) = &conv.presser {
         let mut bits = vec![format!("Press conference ({})", p.occasion)];
+        if let Some(g) = &p.guest {
+            bits.push(format!("{} ({}) sits beside the manager", g.name, g.role));
+        }
         if let Some(q) = &p.current {
             bits.push(format!("topic: {}", q.angle.label()));
             if let Some(Who::Player(pid)) = q.about {
@@ -1614,12 +1628,16 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
             if let Some(fid) = career.talk.press_due.take() {
                 crate::career::agenda::clear_post_match_press(career, fid);
             }
-            if let Some(r) = p.asker() {
-                conv.with = Who::Journalist(r.id);
-                conv.with_name = r.name.clone();
-            }
-            conv.turns.extend(super::press::opening(&p));
             conv.presser = Some(p);
+            super::press_guest::unveil(world, career, &mut conv, opening.guest);
+            if let Some(p) = &conv.presser {
+                if let Some(r) = p.asker() {
+                    conv.with = Who::Journalist(r.id);
+                    conv.with_name = r.name.clone();
+                }
+                let lines = super::press::opening(p);
+                conv.turns.extend(lines);
+            }
             push_conv(career, conv);
             return Ok(id);
         }

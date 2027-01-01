@@ -82,6 +82,7 @@ pub(super) static BLOCKS: &[Block] = &[
     crate::talk::press::KNOBS::ALL,
     crate::talk::press::STORM_KNOBS::ALL,
     crate::talk::press::FLOOR_KNOBS::ALL,
+    crate::talk::press_guest::GUEST_KNOBS::ALL,
     crate::talk::initiative::KNOBS::ALL,
     crate::career::agenda::KNOBS::ALL,
     crate::career::agenda::KNOBS_2::ALL,
