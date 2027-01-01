@@ -1,4 +1,5 @@
 import type { Id, LivePlayer, Shout, TalkPhase } from "../../../../types";
+import type { TeamEmotion } from "../../../../matchday";
 
 // How a player carries himself in the dressing room, and how he takes what he
 // hears. All of it follows from what the game knows: his morale, the match so
@@ -10,18 +11,27 @@ export interface Situation {
   phase: TalkPhase;
   /** Goals ahead. */
   lead: number;
+  emotion?: TeamEmotion;
 }
 
 /** From -1, shattered, to 1, ready for anything. `feels` is what the talks and the match have done to him, `morale` his mood in the career from -100 to 100. */
 export function spirits(
-  { phase, lead }: Situation,
+  { phase, lead, emotion }: Situation,
   feels: number,
   morale: number,
   p?: Pick<LivePlayer, "minutes" | "rating" | "goals" | "red" | "injured">,
 ): number {
   let s = feels + 0.4 * clamp(morale / 100);
-  if (phase === "half_time") s += 0.17 * clamp(lead, -3, 3);
-  if (phase === "full_time") s += 0.32 * Math.sign(lead) + 0.11 * clamp(lead, -3, 3);
+  // Individual morale and the manager's actual words still matter. The shared
+  // feeling in the room follows the tie, including a shootout if it happened.
+  const margin = emotion?.lead ?? lead;
+  if (phase === "half_time") s += 0.17 * clamp(margin, -3, 3);
+  if (phase === "full_time") s += 0.32 * (emotion?.result ?? Math.sign(lead)) + 0.11 * clamp(margin, -3, 3);
+  if (emotion && phase !== "pre_match") {
+    const lift = emotion.euphoria + 0.4 * emotion.relief + 0.35 * emotion.momentum;
+    const hurt = emotion.frustration + 0.5 * emotion.anger;
+    s += (phase === "full_time" ? 0.24 : 0.13) * (lift - hurt);
+  }
   if (p && phase !== "pre_match") {
     if (p.minutes > 0) s += 0.16 * clamp(p.rating - 6.6, -1.5, 1.5) + 0.14 * Math.min(2, p.goals);
     if (p.red) s -= 0.6;

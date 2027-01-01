@@ -76,6 +76,7 @@ import { LiveStateIcons } from "../../pds/StateChips";
 import type { CatalogueEntry, MatchdayOverview } from "../../pds/types";
 import { touchline } from "../../voice/stadiumAcoustics";
 import { useCrowd } from "../../voice/useCrowd";
+import { matchdayAt, matchOccasion } from "../../matchday";
 import { motionReduced } from "../../ui/prefs";
 import { useBump } from "../../ui/motion";
 import { CompetitionLink } from "../../ui/GameNav";
@@ -842,7 +843,10 @@ export default function LiveMatchScreen({
     betweenHighlights,
   );
   const activeStadium = betweenHighlights ? null : stadium;
-  const talkScene = useMemo(() => ({ start, quality, short: tight }), [start, quality, tight]);
+  const occasion = useMemo(() => matchOccasion(start), [start]);
+  const matchday = useMemo(() => matchdayAt(occasion, events, frame, fps, periods, engineDone ? frameCount - 1 : undefined),
+    [occasion, events, frame, fps, periods, engineDone, frameCount]);
+  const talkScene = useMemo(() => ({ start, quality, short: tight, matchday }), [start, quality, tight, matchday]);
   // Single synthetic centre-spot frame so 3D stadium pan/walkout/huddle can render
   // before `matchStep` buffers frame 1.
   const preMatchTrack = useMemo<MatchTrack>(() => {
@@ -1175,10 +1179,6 @@ export default function LiveMatchScreen({
   // The crowd: follows events & notes as they appear on screen, scaled by away support share & atmosphere.
   const atmoMult =
     start.atmosphere === "cauldron" ? 1.35 : start.atmosphere === "electric" ? 1.24 : start.atmosphere === "heated" ? 1.12 : 1.0;
-  const liveScoreDiff = events.reduce(
-    (d, e) => (e.frame <= frame && e.kind.type === "goal" && e.team < 2 ? d + (e.team === 0 ? 1 : -1) : d),
-    0,
-  );
   const zoomListener = useRef(touchline(start.pitch_length, start.pitch_width));
   const triggerCrowd = useCrowd({
     referee: officialsRef.current,
@@ -1188,7 +1188,7 @@ export default function LiveMatchScreen({
     notes,
     frame,
     minute: shown.minute,
-    scoreDiff: liveScoreDiff,
+    matchday,
     playing,
     quiet: !!replay || atBreak,
     ended: fullTime,
@@ -1896,10 +1896,9 @@ export default function LiveMatchScreen({
   }, [activeStadium, stadium, betweenHighlights, stream, viewFrame, replay, replaySpeed, preMatch, preStage, inPreMatchBroadcast, preMatchTrack, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, effSpeed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
-  const score = [0, 0];
+  const score = matchday.score;
   const eventXg = [0, 0];
   for (const e of shownEvents) {
-    if (e.kind.type === "goal" && e.team < 2) score[e.team]++;
     if (e.kind.type === "shot" && e.team < 2) eventXg[e.team] += e.kind.xg;
   }
   const liveXg: [number, number] = [

@@ -18,6 +18,7 @@ import ShoutMeter from "./ShoutMeter";
 import { teamPhrases, type Phrase } from "./phrases";
 import { answers, sayLines, shoutTone } from "../../../voice/say";
 import type { TalkRoomHandle } from "./dressing/TalkRoom";
+import type { Matchday } from "../../../matchday";
 import { openingTalkView, savedTalkView, saveTalkView, type TalkView } from "./dressing/talkView";
 import { isSoftwareRenderer } from "./softwareGl";
 import type { Quality } from "./three/quality";
@@ -155,6 +156,7 @@ export interface Talks {
 /** What the 3D dressing room of a talk needs. */
 export interface TalkRoomScene {
   start: LiveStart;
+  matchday?: Matchday;
   /** How well this PC can draw it, beside the match and the AI. */
   quality: Quality;
   /** Too little memory for both, so the talk opens as text. */
@@ -574,6 +576,7 @@ export default function TeamTalk({
               <TalkRoom
                 handle={stage}
                 start={scene.start}
+                emotion={scene.matchday?.teams[side]}
                 side={side}
                 phase={phase}
                 snapshot={snapshot}

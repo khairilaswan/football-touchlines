@@ -2,7 +2,7 @@ import { periodIndexAt } from "../../../../talk/filmHelpers";
 import { ease } from "./motion";
 import { randomStream } from "./surfaces";
 import type { MatchFrame } from "../matchFrame";
-import type { Id, MatchEvent, MatchPlayer } from "../../../../types";
+import type { Id, MatchdayFacts, MatchEvent, MatchPlayer } from "../../../../types";
 
 /** How a scorer celebrates. The last two depend on the goal, not on taste. */
 export const FAVOURITES = [
@@ -182,15 +182,16 @@ export function celebrationSeconds(lead: number, minute: number) {
 
 export interface PartyGuests {
   people: Map<Id, MatchPlayer>;
+  matchday?: MatchdayFacts;
   derby?: boolean;
   returning?: readonly Id[];
 }
 
 // Everything here follows from the recorded track and the clock, looking
 // only backwards, so a pause, a seek and a live match all draw the same.
-export function party(f: MatchFrame, events: MatchEvent[], { people, derby, returning }: PartyGuests): Party | undefined {
+export function party(f: MatchFrame, events: MatchEvent[], { people, derby, returning, matchday }: PartyGuests): Party | undefined {
   const { viewFrame, fps, slots, coords, at, f0 } = f;
-  const score = [0, 0];
+  const score = matchday?.leg === 2 ? [...matchday.carried] : [0, 0];
   let goal: MatchEvent | undefined;
   let nth = 0;
   for (const e of events) {
