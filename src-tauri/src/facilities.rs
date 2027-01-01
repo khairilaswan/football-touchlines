@@ -1,5 +1,6 @@
 //! Commands for the club info and facilities screens.
 
+use fsw_core::career::canteen::{self, Canteen};
 use fsw_core::career::facilities::{self, Change, ClubInfo, FacilitiesView};
 use fsw_core::career::press_board::{self, PressBoard};
 use fsw_core::career::training_ground::{self, Practice, TrainingGround, VisitHour};
@@ -66,6 +67,12 @@ pub(crate) fn facilities_request_satellite(state: State<AppState>, nation: Strin
 #[tauri::command(async)]
 pub(crate) fn training_ground(state: State<AppState>, team: SquadRole) -> Result<TrainingGround, String> {
     with_career_read(&state, "training_ground", |w, c, _| training_ground::view(w, c, team))
+}
+
+/// Lunch in the canteen today, for the 3D view and its list.
+#[tauri::command(async)]
+pub(crate) fn canteen_view(state: State<AppState>) -> Result<Canteen, String> {
+    with_career_read(&state, "canteen_view", |w, c, _| canteen::view(w, c))
 }
 
 /// What hangs behind the manager in the press room, for the 3D view.

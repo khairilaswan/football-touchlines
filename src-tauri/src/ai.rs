@@ -1138,6 +1138,17 @@ pub fn talk_start_micro(
     Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
+/// The user sits down at the table of `who` in the canteen.
+#[tauri::command(async)]
+pub fn canteen_join(state: State<AppState>, ai: State<AiState>, who: fsw_core::talk::Who) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| {
+        let id = fsw_core::career::canteen::join(w, c, who)?;
+        let conv = c.talk.conversations.iter().find(|x| x.id == id).ok_or("no such conversation")?.clone();
+        Ok(chat::view(w, c, &conv))
+    })?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+}
+
 #[derive(Serialize)]
 pub struct ActionDone {
     conversation: TalkView,

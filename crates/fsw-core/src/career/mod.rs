@@ -14,6 +14,7 @@ pub mod board;
 pub mod bteams;
 pub mod brands;
 pub mod calendar;
+pub mod canteen;
 pub mod chronicle;
 pub mod city;
 pub mod club_page;
@@ -2740,6 +2741,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
 
     // Daily recovery. Only players with something to recover from wake up.
     let trained_club = (career.seat.at_club() && !career.sacked).then_some(career.training.club_id).flatten();
+    let food = canteen::recovery_factors(world, career);
     for p in &world.players {
         if let Some(s) = career.players.get_mut(&p.id).filter(|s| s.condition < 1.0 || s.injury_days > 0) {
             let nf_raw = if p.attributes.natural_fitness > 0 { p.attributes.natural_fitness } else { p.attributes.stamina };
@@ -2753,6 +2755,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
                     rec *= 1.0 - excess * training::jaded::RECOVERY_CUT();
                 }
             }
+            rec *= p.club_id.and_then(|club| food.get(&club)).copied().unwrap_or(1.0);
             s.condition = (s.condition + rec).min(1.0);
             if s.injury_days > 0 {
                 s.injury_days -= 1;

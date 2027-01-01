@@ -677,7 +677,7 @@ fn line(p: Position) -> u8 {
 }
 
 /// How naturally two players get on (0 to about 10).
-fn affinity_at(world: &World, career: &Career, club: Id, a: &Player, b: &Player) -> i32 {
+pub(super) fn affinity_at(world: &World, career: &Career, club: Id, a: &Player, b: &Player) -> i32 {
     let mut s = 0;
     if a.person.nationality == b.person.nationality {
         s += 3;
@@ -980,6 +980,13 @@ pub fn factors(world: &World, career: &Career, ctx: &Context, p: &Player) -> Vec
             let v = if pt.jaded >= 0.72 { -6 } else { -3 };
             out.push(factor("training_load", "Training workload", v, "Carrying heavy legs and feeling overworked in training.".into()));
         }
+    }
+
+    // The food at the club.
+    let food = super::canteen::morale(world, career, career.club_id);
+    if food != 0 {
+        let note = if food > 0 { "He likes the food and the canteen here." } else { "The canteen is not what he expects at a club like this." };
+        out.push(factor("canteen", "Canteen", food, note.into()));
     }
 
     // League table stakes: title excitement vs relegation tension.
@@ -1512,6 +1519,8 @@ pub fn weekly_ai(world: &World, career: &mut Career) {
         let (games, form) = form_by_club.get(&club).copied().unwrap_or((0, happy::FORM_PAR()));
         let (title_race, drop_battle) = stakes_by_club.get(&club).copied().unwrap_or((false, false));
 
+        let food = super::canteen::morale(world, career, club);
+
         // Compute target moods first against the pre-drift snapshot, then apply weekly drift.
         let mut next_moods: Vec<(Id, i8)> = Vec::with_capacity(seniors.len());
         for &p in seniors {
@@ -1519,7 +1528,7 @@ pub fn weekly_ai(world: &World, career: &mut Career) {
             let ranked = roles.role(world, club, p);
             let role = p.contract.as_ref().and_then(|c| c.terms.status).map_or(ranked, |promised| promised.min(ranked));
             let ambition = f64::from(p.hidden.personality.ambition);
-            let mut target = 0i32;
+            let mut target = food;
 
             // Playing time & results.
             if games >= 3 {

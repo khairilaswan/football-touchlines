@@ -98,6 +98,14 @@ fn planned_hourly_session(
     dp.hourly.get(idx).copied()
 }
 
+const LUNCH: &str = "Lunch in the canteen";
+
+/// When lunch in the canteen ends, if the first team eats there at `minute`.
+fn lunch_until(world: &World, career: &Career, dp: &crate::career::training::DayPlan, minute: u16) -> Option<u16> {
+    let start = dp.lunch.filter(|start| (*start..*start + 60).contains(&minute))?;
+    (crate::career::canteen::level(world, career, career.club_id) > 0).then_some(start + 60)
+}
+
 fn active_training_window_from_plan(dp: &crate::career::training::DayPlan, minute: u16) -> Option<u16> {
     if is_squad_rest_day(dp) || dp.match_today.is_some() {
         return None;
@@ -513,8 +521,13 @@ fn whereabouts_inner(
                 return evening_with_plan(world, career, who, minute, squad_dp);
             }
             if minute < b.afternoon_end {
+                // The U21s eat later than the first team.
+                let lunch = lunch_until(world, career, dp, minute).filter(|_| p.squad != crate::model::SquadRole::Reserve);
                 if injured {
-                    return w(Some(Place::TrainingGround), "Treatment with the physio", Some(b.afternoon_end));
+                    return match lunch {
+                        Some(until) => w(Some(Place::TrainingGround), LUNCH, Some(until)),
+                        None => w(Some(Place::TrainingGround), "Treatment with the physio", Some(b.afternoon_end)),
+                    };
                 }
                 if is_day_after_match() && !own_week {
                     return if minute < b.morning_end {
@@ -541,6 +554,9 @@ fn whereabouts_inner(
                             );
                         }
                     }
+                }
+                if let Some(until) = lunch {
+                    return w(Some(Place::TrainingGround), LUNCH, Some(until));
                 }
                 if minute < b.morning_end {
                     let doing = match planned_hourly_session(dp, minute) {
@@ -699,6 +715,8 @@ fn whereabouts_inner(
                         } else {
                             "Planning conditioning & recovery loads (rest day)"
                         }
+                    } else if lunch_until(world, career, dp, minute).is_some() {
+                        LUNCH
                     } else if matches!(role, StaffRole::SportsScientist | StaffRole::HeadOfSportsScience) {
                         "Monitoring load & gym work"
                     } else {
@@ -730,6 +748,7 @@ fn whereabouts_inner(
                     } else if let Some(sess) = planned_hourly_session(dp, minute) {
                         match sess {
                             crate::career::training::Session::Rest => "Planning & reviewing notes (rest period)".to_string(),
+                            _ if lunch_until(world, career, dp, minute).is_some() => LUNCH.to_string(),
                             crate::career::training::Session::FreeEasy => "Between sessions (lunch & prep)".to_string(),
                             crate::career::training::Session::StaffBriefing => "In a staff briefing".to_string(),
                             crate::career::training::Session::PostMatchReview => "Leading post-match video review".to_string(),
