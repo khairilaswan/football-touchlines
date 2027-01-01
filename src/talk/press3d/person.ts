@@ -59,8 +59,9 @@ function ordinary({ seed, sex, look }: Person, art: Wardrobe["people"][Sex]) {
 function spectacles(colour: string, woman: boolean) {
   const group = new T.Group(),
     frame = new T.MeshStandardMaterial({ color: colour, roughness: 0.35, metalness: 0.1 });
-  const y = 0.0405,
-    z = woman ? 0.1215 : 0.124;
+  // Just clear of the brows, and level with the eyes
+  const y = woman ? 0.0365 : 0.0405,
+    z = woman ? 0.1068 : 0.113;
   const rim = new T.Shape(),
     [w, h, r] = [0.0235, 0.0185, 0.011];
   rim.moveTo(-w + r, -h);

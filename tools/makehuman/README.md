@@ -130,15 +130,16 @@ python3 tools/makehuman/wardrobe/make.py <folder>   # ~8 min: writes src/talk/pr
 ```
 
 `<folder>` is one where you ran `npm install meshoptimizer`. With `--skip-drape`
-it only sews and packs again, in 20 seconds.
+it only sews and packs again, in a minute.
 
-- `make.py` builds four bodies with `build.py`: a man and a woman who sit at a
-  desk, and both heavier. `rig.py` puts them on our 23 bones.
+- `make.py` builds the bodies with `build.py`: a man and a woman who sit at a
+  desk, both of them heavier, and the athlete. `rig.py` puts them on our 23 bones.
 - `drape.py` cuts a loose shell round the body with the arms out. Then the body
   sits down inside it in Blender's cloth simulation, so that the folds at the
   elbows, hips and waist are those of real cloth. The result goes back to the
   bind pose through its weights. Whoever sits like this in the game wears
-  exactly those folds.
+  exactly those folds. The simulation runs on several threads, so a new fall
+  can move a fold by some millimetres.
 - `tailor.py` sews on what makes it a shirt or a jacket: collars, plackets,
   lapels, hoods, ribbed bands and pockets. It keeps the cloth off the skin,
   turns in the edges and works out how much light reaches each fold.

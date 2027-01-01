@@ -171,6 +171,16 @@ if SEX == "woman" and NAME != "trousers":
 # Each piece: points, triangles, zone, layout (u, v), distance to an opening, part of the body, weights
 pieces = []
 cloth_n = normals(p, tri)
+# In a crumpled spot a point can look inwards, which shows as a dark stain. It looks where the cloth round it does.
+pairs = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
+around = cloth_n.copy()
+for _ in range(8):
+    total = around.copy()
+    np.add.at(total, pairs[:, 0], around[pairs[:, 1]])
+    np.add.at(total, pairs[:, 1], around[pairs[:, 0]])
+    around = total / np.linalg.norm(total, axis=1, keepdims=True).clip(1e-9)
+astray = (cloth_n * around).sum(1) < 0.3
+cloth_n[astray] = around[astray]
 cloth_tree = BVHTree.FromPolygons(p.tolist(), tri.tolist())
 
 

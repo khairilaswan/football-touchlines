@@ -58,8 +58,9 @@ type Random = () => number;
 const pick = <V>(r: Random, list: readonly V[]) => list[Math.floor(r() * list.length) % list.length];
 const mix = (seed: number, k: number) => Math.imul(seed ^ Math.imul(k + 1, 0x9e3779b1), 0x85ebca6b) >>> 0;
 
-const HAIR = { light: ["Brown", "Dark brown", "Light brown", "Blond", "Black", "Auburn"], dark: ["Black", "Dark brown", "Jet black"] };
-const HERS = ["Long wavy", "Curtains", "Long wavy", "Ponytail", "Curtains", "Long tied back"],
+const HAIR = { light: ["Brown", "Dark brown", "Light brown", "Blond", "Brown", "Dark brown", "Light brown", "Black", "Blond", "Dark brown", "Auburn"], dark: ["Black", "Dark brown", "Jet black"] };
+// Mostly loose hair: tied back it looks short from the front.
+const HERS = ["Long wavy", "Curtains", "Long wavy", "Curtains", "Long wavy", "Ponytail"],
   HIS = ["Side parting", "Short crop", "Crew cut", "Curly top", "Buzz cut", "Textured crop", "Side parting", "Receding", "Clean bald", "Messy fringe"];
 
 /** Somebody whom the game does not know. */

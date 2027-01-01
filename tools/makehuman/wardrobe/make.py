@@ -3,7 +3,7 @@
 #   python3 tools/makehuman/wardrobe/make.py <dir with node_modules/meshoptimizer> [--skip-drape]
 #
 # Needs ../install.py once. About 8 minutes; `--skip-drape` keeps the cloth as
-# it fell last time and only sews and packs it, in 20 seconds.
+# it fell last time and only sews and packs it, in a minute.
 import json
 import os
 import subprocess
@@ -24,7 +24,9 @@ SLIM = {
     "torso/torso-muscle-pectoral-decr": 0.0,
 }
 # Somebody who sits at a desk, and the same person heavier: the clothes widen from one to the other.
+# The athlete is the one of ../make.py.
 BODIES = {
+    "athlete": dict(),
     "man": dict(macro=dict(muscle=0.42, weight=0.5)),
     "man_mass": dict(macro=dict(muscle=0.42, weight=0.75)),
     "woman": dict(macro=dict(HERS, weight=0.45, cupsize=0.4), targets=SLIM),
@@ -67,8 +69,8 @@ if __name__ == "__main__":
     modules = os.path.abspath(sys.argv[1])
     pieces = [(sex, name) for name in GARMENTS for sex in ("man", "woman")]
     os.makedirs(WORK, exist_ok=True)
+    each(body, BODIES)
     if "--skip-drape" not in sys.argv:
-        each(body, BODIES)
         each(drape, pieces)
     run("woman.py", WORK, f"{WORK}/woman_head.npz")
     each(sew, pieces)
