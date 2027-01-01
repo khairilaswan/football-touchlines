@@ -1,0 +1,52 @@
+# Cars
+
+The cars that somebody can look at in the showroom of the dealer are made here. There is no drawing program behind
+them: each one is a Python program that describes its surfaces as functions, so a line can be changed and the car built
+again.
+
+```
+python -m venv .venv && .venv/bin/pip install numpy scipy scikit-image shapely
+.venv/bin/python tools/cars/merrow-dart/build.py --draft    # about 2 minutes on 4 cores, grainy light
+.venv/bin/python tools/cars/merrow-dart/build.py            # about 5 minutes, what the game ships
+```
+
+It needs a C compiler (`cc`) for `carkit/kernel.c`. The result goes to `src/cars/models/`: one file for the car and
+`showroom.glb`, the hall that all cars share.
+
+All cars, makers and badges are made up. Nothing here may copy a real car, its badge or its name.
+
+## How a car is made
+
+1. **Body.** `body.py` is one closed skin: a function that is below zero inside the car. It gives the lines of the
+   bonnet, the roof, the waist and the corners.
+2. **Panels.** `shell.py` cuts that skin along lines into doors, wings, bonnet, tailgate, lamps and glass, and gives every
+   edge its gap and its rolled lip.
+3. **Everything else.** `exterior.py`, `wheel.py`, `badge.py` and `cabin.py` add what is bolted on, and all of the inside.
+4. **Light.** `carkit/bake.py` stands the car in the hall and follows light through it. For each point it keeps how bright
+   white paper would be there and how much of the hall it can see. The game does the rest while somebody looks.
+
+## Groups and names
+
+`Car.add(group, material, sheet)` says where a part goes. The car drives towards +z and its left side is at +x, and the
+driver is modelled on the left. In a country where people drive on the left, the game moves the driver over.
+
+| group | what it holds | in the game |
+| --- | --- | --- |
+| `body` | the left half of the outside | and its mirror image |
+| `single` | parts of the outside that exist once | as it is |
+| `driver` | the lock on the driver's door | goes to the driver's side |
+| `plates` | number plates, with a picture | as it is |
+| `wheel` | one wheel around its own middle | four times |
+| `trim` | the left half of the cabin | and its mirror image |
+| `cab` | dashboard, steering wheel, levers | turned over for a wheel on the right |
+| `cab_text` | words, screens and the badge | moved over, never mirrored |
+| `pedals` | the three pedals around x = 0 | in front of the driver |
+| `off` | the passenger's side | opposite the driver |
+
+The material is only a name. `src/cars/finishes.ts` says what it looks like, and a test fails when a name is missing there.
+
+## Another car
+
+Copy `merrow-dart/`, give it its own skin, lines and cabin, and write its file name into `build.py`. `carkit/`, the hall,
+the finishes, the lamps, the viewer and the page stay as they are. Then add an entry to `carModels` in `src/cars/cars.ts`,
+and the dealer shows a View button for it.

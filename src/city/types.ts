@@ -1,4 +1,5 @@
 import type { Mode, Who } from "../agenda/types";
+import type { CarKind } from "../cars/cars";
 import type { HomeKind } from "../home/types";
 
 export type Venue = "restaurant" | "hotel" | "estate_agent" | "car_dealer" | "pub" | "hospital" | "golf_club";
@@ -28,6 +29,8 @@ export interface Offer {
   choices: Choice[];
   /** The home to rent or to buy, which the player can look at first. */
   home: { kind: HomeKind; commute: Commute } | null;
+  /** The car to buy or to sell. */
+  car: CarKind | null;
 }
 
 export interface Face {

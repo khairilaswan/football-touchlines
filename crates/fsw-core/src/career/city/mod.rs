@@ -653,6 +653,8 @@ pub struct Offer {
     pub choices: Vec<Choice>,
     /// The home to rent or to buy, which the player can look at first.
     pub home: Option<Listed>,
+    /// The car to buy or to sell.
+    pub car: Option<Model>,
 }
 
 /// A home that the agent has.
@@ -1049,7 +1051,7 @@ fn pick(world: &World, career: &Career, here: &Here, ask: &'static str, title: &
         })
         .collect();
     let blocked = why.filter(|_| able.is_empty());
-    Offer { title: title.into(), note: note.into(), price, minutes, blocked, ask, choices: able, home: None }
+    Offer { title: title.into(), note: note.into(), price, minutes, blocked, ask, choices: able, home: None, car: None }
 }
 
 fn person(world: &World, career: &Career, who: Who, errand: Errand) -> Choice {
@@ -1069,7 +1071,12 @@ fn usual_offers(world: &World, career: &Career, here: &Here, venue: Venue) -> Ve
             Errand::Rent { home: kind } | Errand::Buy { home: kind } => Some(Listed { kind, commute: kind.commute() }),
             _ => None,
         };
-        Offer { title, note, price, minutes, blocked, ask: "", choices: vec![Choice { label: String::new(), note: String::new(), errand }], home }
+        let car = match errand {
+            Errand::BuyCar { model } => Some(model),
+            Errand::SellCar => career.city.car.as_ref().map(|c| c.model),
+            _ => None,
+        };
+        Offer { title, note, price, minutes, blocked, ask: "", choices: vec![Choice { label: String::new(), note: String::new(), errand }], home, car }
     };
     let pick = |ask, title: &str, note: &str, none: &str, choices| pick(world, career, here, ask, title, note, none, choices);
     match venue {
