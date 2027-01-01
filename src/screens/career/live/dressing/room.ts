@@ -1,5 +1,9 @@
 import * as T from "three";
-import type { Id, LiveStart, MatchPlayer, TeamSheet } from "../../../../types";
+import type { Id, LiveSnapshot, LiveStart, MatchPlayer, TalkPhase, TeamSheet } from "../../../../types";
+import type { TeamEmotion } from "../../../../matchday";
+import { attendant, business, sidelines } from "./equipment";
+import { roomAudio } from "./roomAudio";
+import { atmosphere, Attention, cast } from "./roomLife";
 import { budgets } from "../../../../facilities/estate/budget";
 import { contact, dressingRoom, type Rooms, type Team } from "../../../../facilities/estate/dressingRoom";
 import { seatHeight } from "../../../../facilities/estate/locker";
@@ -35,6 +39,10 @@ export interface TalkSetup {
   side: number;
   room: Rooms;
   quality: Quality;
+  phase: TalkPhase;
+  emotion?: TeamEmotion;
+  age: ReadonlyMap<Id, number>;
+  snapshot: LiveSnapshot;
   /** How each man comes in from the pitch. */
   state(id: Id): State;
   /** Without the movement that nobody needs. */
@@ -61,10 +69,11 @@ export async function loadTeam({ start }: Pick<TalkSetup, "start">, signal: Abor
 export const forget = ({ athlete }: { athlete: AthleteArt }) => freeAthlete(athlete);
 
 /** Skins, hair and kit of one man in his seat. */
-function dressed(art: AthleteArt, budget: Budget, body: Budget, player: MatchPlayer, look: Parameters<typeof identity>[2], outfit: Outfit, captain: boolean) {
+function dressed(art: AthleteArt, budget: Budget, body: Budget, person: MatchPlayer | { id: Id }, look: Parameters<typeof identity>[2], outfit: Outfit, captain: boolean) {
+  const player = "natural_position" in person ? person : undefined;
   const surface = athleteSurface(art, body, false),
-    profile = identity(player.id, player, look, art.meta),
-    choice = kitChoice(player.id, player);
+    profile = identity(person.id, player, look, art.meta),
+    choice = kitChoice(person.id, player);
   const style = surface.dress(player, profile, outfit, undefined, choice);
   surface.captain(captain);
   const mesh = new T.SkinnedMesh(art.geometry(1, style, choice), surface.material),
@@ -83,7 +92,7 @@ function dressed(art: AthleteArt, budget: Budget, body: Budget, player: MatchPla
     grown = fur.dress(profile);
     pelt.visible = false;
   }
-  fitRig(mesh, profile, false, true);
+  fitRig(mesh, profile, outfit.keeper, true);
   wearFit(mesh, choice);
   let level = 1;
   return {
@@ -154,10 +163,19 @@ export async function mountTalk(
   scrap.push(fronts.dispose);
   const { outfield, keeper } = teamOutfits(start.home, start.away)[side];
   for (const outfit of [outfield, keeper]) outfit.front = fronts.of(side, outfit);
-  // Nobody wears his gloves in here.
+  const { snapshot, phase, emotion } = setup;
+  const facts = start.visuals?.matchday;
+  const mood = atmosphere({ phase, emotion, lead: snapshot.score[side] - snapshot.score[1 - side],
+    derby: start.visuals?.derby, round: facts?.round, leg: facts?.leg });
+  const parts = cast(seats.map((seat, i) => ({
+    ...seat, starter: i < sheet.starters.length, captain: sheet.captain_id === seat.id,
+    keeper: squad.get(seat.id)?.natural_position === "GK", age: setup.age.get(seat.id),
+    player: snapshot.players.find((p) => p.id === seat.id),
+  })), mood, start.fixture_id);
   const bare = { ...keeper, keeper: false };
   const people = new T.Group();
   const men = seats.map((seat) => {
+    const part = parts.get(seat.id)!;
     const player = squad.get(seat.id)!,
       man = dressed(
         athlete,
@@ -165,19 +183,40 @@ export async function mountTalk(
         body,
         player,
         start.visuals?.looks[seat.id],
-        player.natural_position === "GK" ? bare : outfield,
+        player.natural_position === "GK" ? (part.activity === "gloves" ? keeper : bare) : outfield,
         sheet.captain_id === seat.id,
       );
     people.add(man.mesh);
-    const sitter = new Sitter(seat, man.mesh.skeleton.bones, man.profile, man.surface, setup.state(seat.id));
-    // He never leaves his seat, so one ball holds him whatever he does.
-    man.mesh.boundingSphere = new T.Sphere(new T.Vector3(seat.x, 0.85, seat.z), 1.25);
+    const sitter = new Sitter(seat, man.mesh.skeleton.bones, man.profile, man.surface, setup.state(seat.id), part);
+    man.mesh.boundingSphere = new T.Sphere(new T.Vector3(seat.x, 1, seat.z), part.standing ? 1.8 : 1.25);
     if (man.pelt) man.pelt.boundingSphere = man.mesh.boundingSphere;
     return { ...man, seat, sitter };
   });
   const byId = new Map(men.map((m) => [m.seat.id, m]));
+  const equipment = new T.Group();
+  people.add(equipment);
+  scrap.push(() => release(equipment));
+  sidelines(equipment, mood, outfield.shirt);
+  const jobs = men.map((man) => {
+    const partner = man.sitter.part.partner;
+    return business(equipment, man, partner === undefined ? undefined : byId.get(partner), outfield.shirt);
+  });
+  const patient = men.find((m) => ["massage", "ice"].includes(m.sitter.part.activity));
+  const physio = patient ? start.visuals?.bench_staff?.[side].find((p) => p.station === "physio") : undefined;
+  const staff = men.length && (patient || mood === "prepare") ? dressed(
+    athlete, q, body, physio ?? { id: -101 - side }, physio?.look,
+    { ...outfield, front: undefined, tracksuit: true, shirt: "#253446", shorts: "#171d29", socks: "#1a2130", pattern: "plain" },
+    false,
+  ) : undefined;
+  if (staff) {
+    people.add(staff.mesh);
+    staff.mesh.frustumCulled = false;
+    if (staff.pelt) staff.pelt.frustumCulled = false;
+    jobs.push(attendant(equipment, staff, patient));
+  }
+  const castMembers = staff ? [...men, staff] : men;
   scrap.push(() => {
-    for (const { mesh, surface, pelt } of men) {
+    for (const { mesh, surface, pelt } of castMembers) {
       mesh.skeleton.dispose();
       surface.dispose();
       (pelt?.material as T.Material | undefined)?.dispose();
@@ -198,12 +237,15 @@ export async function mountTalk(
     people,
   };
   const camera = new T.PerspectiveCamera(40, 1, 0.09, 60);
-  const place: Parameters<Sitter["step"]>[1] = { time: 0, seat: bench, manager: HOME.clone() };
-  // Everybody sits before the shaders are made for him.
+  const attention = new Attention();
+  const place: Parameters<Sitter["step"]>[1] = { time: 0, seat: bench, manager: HOME.clone(), attention };
+  let voice = false, waiting = false;
+  const listen = () => attention.update(place.time, voice || waiting || !!place.speaker);
   for (const man of men) {
-    man.surface.sit(bench + 0.008);
+    if (!man.sitter.part.standing) man.surface.sit(bench + 0.008);
     man.sitter.step(0, place, still);
   }
+  for (const job of jobs) job(0);
   const room = await dressingRoom(renderer, setup.room, surfaces, budget, () => !disposed, team);
   if (disposed) {
     room.dispose();
@@ -216,15 +258,16 @@ export async function mountTalk(
     room.dispose();
   });
   const { scene } = room;
+  const sound = roomAudio(mood, start.attendance ?? 0, men, own.signal);
   scene.add(
     contact(
-      seats.map(({ x, z, yaw }) => (Math.abs(Math.sin(yaw)) > 0.5 ? [x, z, 0.62, 0.52] : [x, z, 0.52, 0.62])),
+      seats.filter((s) => !parts.get(s.id)!.standing).map(({ x, z, yaw }) => (Math.abs(Math.sin(yaw)) > 0.5 ? [x, z, 0.62, 0.52] : [x, z, 0.52, 0.62])),
       bench + 0.004,
     ),
   );
   const ground = contactShadows(
     scene,
-    men.map((m) => m.mesh),
+    castMembers.map((m) => m.mesh),
     [],
     [],
     { sun: 0, lamps: 0, direction: new T.Vector3(0, 1, 0), places: [] } as unknown as Parameters<typeof contactShadows>[4],
@@ -275,7 +318,7 @@ export async function mountTalk(
     const wide = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(0.6) / camera.aspect));
     wish.fov = T.MathUtils.clamp(wide, 27, 54);
     wish.at.copy(HOME);
-    wish.to.set(0, 1.02, -4);
+    wish.to.set(0, 1.11, -4);
     const one = chosen === null ? undefined : byId.get(chosen),
       talks = speaker === null ? undefined : byId.get(speaker);
     if (one) {
@@ -338,6 +381,7 @@ export async function mountTalk(
     if (speaker !== null && place.time > until) speaker = null;
     const talks = speaker === null ? undefined : byId.get(speaker);
     place.speaker = talks?.sitter.speaking(place.time) ? talks.sitter.head : undefined;
+    listen();
     look(dt);
     place.manager.copy(eye.at);
     const tall = height * renderer.getPixelRatio() * 0.91 * camera.projectionMatrix.elements[5];
@@ -345,6 +389,9 @@ export async function mountTalk(
       man.sitter.step(dt, place, still);
       man.detail(tall / Math.max(0.7, camera.position.distanceTo(man.sitter.head)));
     }
+    for (const job of jobs) job(still ? 0 : place.time);
+    sound?.(place.time, voice || waiting || !!place.speaker);
+    if (staff) staff.detail(tall / Math.max(0.7, camera.position.distanceTo(staff.mesh.skeleton.bones[0].position)));
     ground();
     lens.render(scene, "broadcast", 20, cut ? -1 : dt, undefined, 0);
     cut = false;
@@ -385,7 +432,7 @@ export async function mountTalk(
     let best: Id | null = null,
       least = Infinity;
     for (const { seat, sitter } of men) {
-      from.set(seat.x, 0.55, seat.z);
+      from.copy(sitter.hips).y = 0.55;
       top.copy(sitter.head);
       const d = Math.sqrt(ray.ray.distanceSqToSegment(from, top, near)),
         far = near.distanceTo(ray.ray.origin);
@@ -475,6 +522,12 @@ export async function mountTalk(
     /** The AI writes. It gets more of the graphics card. */
     thinking(on: boolean) {
       pace = on ? THINKING : PACE;
+      waiting = on;
+      listen();
+    },
+    listening(on: boolean) {
+      voice = on;
+      listen();
     },
     cover(share: number) {
       covered = T.MathUtils.clamp(share, 0, 0.6);
@@ -482,9 +535,15 @@ export async function mountTalk(
     stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, scale: governor.scale }),
     /** For pictures: go on by so many seconds at once. */
     skip(seconds: number) {
-      for (let t = 0; t < seconds; t += 0.1) for (const man of men) man.sitter.step(0.1, { ...place, time: place.time + t }, still);
+      let remaining = seconds;
+      while (remaining > 0.1) {
+        place.time += 0.1;
+        listen();
+        for (const man of men) man.sitter.step(0.1, place, still);
+        remaining -= 0.1;
+      }
       cut = true;
-      draw(seconds);
+      draw(remaining);
     },
     dispose,
   };
