@@ -1,5 +1,5 @@
 import { MathUtils } from "three";
-import type { GoalReaction } from "../../../../goalReaction";
+import { goalWaveStart, type GoalReaction } from "../../../../goalReaction";
 import type { Person } from "./crowdPoses";
 
 const { smoothstep: ease } = MathUtils;
@@ -40,7 +40,7 @@ export function goalMovement(fan: Person, goal: GoalReaction, age: number, weigh
   const sharedBeat = (together - 0.55) * 10.2;
   const scarf = scored && kind !== "pursuit" && fan.scarf && intensity > 0.73
     ? weight * window(t, 0.58 + 0.87 * tempo, goal.peak + 1.7 + 1.6 * tempo, 0.74) : 0;
-  const wave = age - (4.28 + block * 1.9);
+  const wave = age - goalWaveStart(block);
   const chorus = scored ? weight * surge * window(wave, 0, 5.2 + 2.6 * surge, 0.82) : 0;
   const beat = wave * (9.1 + 0.44 * block) + phase * 0.13;
   const beatLift = (1 - cos(beat)) * 0.5;
