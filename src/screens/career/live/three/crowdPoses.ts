@@ -33,8 +33,20 @@ export function poseIndex(x: number, z: number, team: number, seed: number) {
   const section = Math.floor(fract(x * 0.017 + z * 0.013) * sections);
   // Reserve the first four rows for matched neighbours. Unpaired seats can
   // never receive half of a high five or reach across an empty seat.
-  return team * perEnd + section * people + 4 + Math.floor(seed * (people - 4));
+  const first = team * perEnd + section * people;
+  const rank = exitRank(seed);
+  // The first groups out are casual supporters and families. Reserve
+  // scarves and paired poses for people remaining in the section.
+  if (rank <= 0.36) {
+    const slot = rank < 0.13 ? 20 : rank < 0.23 ? 16 : 12;
+    return first + slot + Math.floor(seed * 3.999);
+  }
+  const core = section === 0 || section === 4;
+  const family = section === 2 || section === 6;
+  return first + (core ? 4 + Math.floor(seed * 10) : family ? 12 + Math.floor(seed * 10) : 4 + Math.floor(seed * 19.999));
 }
+
+export const exitRank = (seed: number) => fract(seed * 83.23);
 
 export const carriesScarf = (index: number) => index % people === 4 || index % people === 5;
 
@@ -43,8 +55,11 @@ export function temperament(index: number) {
   const block = Math.floor((index % perEnd) / people);
   const section = block * (2 * PI / sections);
   const seed = fract((index + 1) * 0.618033989);
+  const slot = index % people;
+  const kind = slot < 4 ? "regular" : slot < 8 ? "organised" : slot < 12 ? "diehard" :
+    slot < 16 ? "regular" : slot < 20 ? "family" : "casual";
   return {
-    team, section,
+    team, section, kind,
     partner: index % people < 4 ? (index % 2 === 0 ? 1 : -1) : 0,
     extraReach: pairWidths[block] - 0.56,
     highFive: index % people === 2 || index % people === 3,
@@ -82,7 +97,13 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
   }
   const watching = ease(max(build, dread) + 0.14 * keen, 0.15, 0.88);
   const backing = mood ? 0.28 + 0.51 * mood.hope + 0.32 * mood.excitement : 1;
-  const singing = chant * ease(keen, 0.24, 0.89) * Math.min(1, backing) * (1 - 0.93 * watching) * routine;
+  const organised = person.kind === "organised", loyal = person.kind === "diehard";
+  const family = person.kind === "family", casual = person.kind === "casual";
+  const band = organised ? (mood?.terrace.organised ? 1.4 : 1.16) : loyal ? 1.05 : family ? 0.51 : casual ? 0.25 : 1;
+  const campaign = mood?.campaign, response = mood?.response;
+  const quiet = campaign?.kind === "silence" || campaign?.kind === "backs";
+  const singing = quiet ? 0 : Math.min(1, chant * band * (organised || loyal ? 1 : ease(keen, 0.24, 0.89)) *
+    (loyal ? 1 : backing) * (1 + 0.19 * (mood?.terrace.passion ?? 0))) * (1 - 0.93 * watching) * routine;
   const fidget = ease(sin(time * (0.39 + tempo * 0.23) + phase), 0.42, 0.99);
   let up = max(welcome * ease(keen, 0.27, 0.65), singing * ease(keen, 0.78, 0.96)),
     clap = max(welcome * (0.7 + 0.3 * keen), singing * (style < 0.6 ? 1 : 0.22)),
@@ -90,7 +111,7 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
     roar = 0, slump = 0, appeal = 0, tense = max((mood?.anxiety ?? 0) * keen * 0.36, watching);
   // A staggered rise from the keenest spectators. Hold the fists and applause
   // until an outcome is visible. The threatened end leans in, mostly seated.
-  const threshold = 0.82 - 0.55 * keen + 0.06 * sin(section);
+  const threshold = 0.82 - 0.55 * keen + 0.06 * sin(section) + (casual ? 0.12 : loyal || organised ? -0.09 : 0);
   up = max(up, ease(build + 0.52 * dread, threshold, threshold + 0.32));
   for (const cue of cues) {
     const t = cue.age - delay;
@@ -135,7 +156,7 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
       } else if (cue.type === "yellow" || cue.type === "red") {
         if (!theirSide && keen > 0.29) appeal = max(appeal, short);
         if (theirSide && keen > 0.64) clap = max(clap, short);
-      } else if (theirSide) {
+      } else if (theirSide && !(cue.type === "substitution" && response)) {
         clap = max(clap, short);
         if (cue.type === "save" && keen > 0.53) pump = max(pump, short);
       } else if (cue.type === "save") {
@@ -143,13 +164,40 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
       }
     }
   }
+  let turn = 0;
+  const wave = (age: number, duration: number) => ease(age - delay, 0, 0.64) * (1 - ease(age, duration - 1, duration));
+  if (mood && response) {
+    const w = wave(mood.seconds - response.start, response.duration);
+    if (response.kind === "boo" || response.kind === "sub_boos") {
+      if (!family && !casual) appeal = max(appeal, w);
+    } else if (response.kind === "groan") slump = max(slump, w * (loyal ? 0.4 : 1));
+    else {
+      clap = max(clap, w);
+      if (response.kind === "ovation" || (response.kind === "welcome" && !casual)) up = max(up, w);
+      if (response.kind === "chant" && (organised || loyal)) {
+        up = max(up, w);
+        pump = max(pump, w * (0.6 + 0.4 * sin((mood.seconds - response.start) * PI / response.rhythm)));
+      }
+    }
+  } else if (campaign && !casual && !family) {
+    const w = wave(campaign.age, campaign.length) * (1 - watching);
+    if (campaign.kind === "chant") {
+      up = max(up, w);
+      appeal = max(appeal, w);
+    } else if (campaign.kind === "sarcasm") clap = max(clap, w);
+    else if (campaign.kind === "backs" && (organised || loyal || keen > 0.62)) {
+      up = max(up, w);
+      turn = w * w * PI;
+    }
+  }
   clap *= (1 - slump) * (1 - appeal) * (1 - roar);
   pump *= (1 - slump) * (1 - appeal);
-  const beat = time * (12.4 + tempo * 4.1) + phase;
+  const beat = campaign?.kind === "sarcasm" ? time * 7.25 + 0.18 * phase :
+    organised ? time * 13.4 - section + 0.13 * phase : time * (12.4 + tempo * 4.1) + phase;
   const bounce = 0.5 - 0.5 * cos(time * (8.4 + tempo * 2.5) + phase);
   // Palms meet briefly. The backswing occupies most of the beat.
   const gap = ease(0.5 - 0.5 * cos(beat + 0.24 * sin(beat)), 0.055, 1);
   const sway = sin(time * (0.98 + 0.23 * tempo) + phase) * 0.017 +
     singing * 0.059 * sin(time * 3.15 - section + 0.35 * sin(phase)) + 0.042 * roar * sin(time * 4.3 + phase);
-  return { up, clap, pump, roar, slump, appeal, tense, gap, bounce, sway, fidget, movement };
+  return { up, clap, pump, roar, slump, appeal, tense, gap, bounce, sway, fidget, movement, turn };
 }

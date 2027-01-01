@@ -5,10 +5,12 @@ import { carriesScarf, pairSection, poseIndex } from "./crowdPoses";
 import { expressions, portraits, spectatorGeometry } from "./crowdGeometry";
 import { crowdRig } from "./crowdRig";
 import { crowdMaterial } from "./crowdMaterial";
+import { aisleTraffic, rowAisles, type Aisle } from "./crowdExits";
+import { terraceBanners } from "./terraceBanners";
 
 export { spectatorGeometry };
-export type Seats = { matrices: T.Matrix4[]; data: number[] };
-export const seats = (): Seats => ({ matrices: [], data: [] });
+export type Seats = { matrices: T.Matrix4[]; data: number[]; routes?: Aisle[] };
+export const seats = (): Seats => ({ matrices: [], data: [], routes: [] });
 // Joint space runs from the cushion to the ankle (-.35) and sole (-.067).
 // Vary height about the ground so the shoe never hovers above its tread.
 export const seatHeight = (scaleY: number) => 0.417 * scaleY;
@@ -45,6 +47,7 @@ export function pairSeats(group: Seats, seat: T.InstancedBufferAttribute) {
 // that a pitch-level camera can cull the terraces behind and beside it.
 function blocks(far: Seats) {
   if (far.matrices.length < 1600) return [far];
+  const routes = far.routes?.length === far.matrices.length ? far.routes : rowAisles(far.matrices);
   const groups = new Map<string, Seats>();
   far.matrices.forEach((m, i) => {
     const e = m.elements;
@@ -52,6 +55,7 @@ function blocks(far: Seats) {
     let block = groups.get(key);
     if (!block) groups.set(key, (block = seats()));
     block.matrices.push(m);
+    block.routes!.push(routes[i]);
     const j = i * 4;
     block.data.push(far.data[j], far.data[j + 1], far.data[j + 2], far.data[j + 3]);
   });
@@ -71,7 +75,8 @@ export function hybridCrowd(
   const near = sections.filter((group) => group.matrices.length);
   if (!near.length && !far.matrices.length) return () => 0;
   const rig = crowdRig();
-  const { material, departures } = crowdMaterial(scene, map, rig.texture, home, away, sheet);
+  const { material } = crowdMaterial(scene, map, rig.texture, home, away, sheet);
+  const traffic: ReturnType<typeof aisleTraffic>[] = [];
   const simple = spectatorGeometry(false), detail = near.length ? spectatorGeometry() : null;
   const complexion = new T.Color();
   const scarves = seats();
@@ -92,6 +97,9 @@ export function hybridCrowd(
       skin.setXYZ(i, complexion.r, complexion.g, complexion.b);
     });
     pairSeats(group, seat);
+    const routes = group.routes?.length === count ? group.routes : rowAisles(group.matrices);
+    const aisle = aisleTraffic(seat, group.matrices, routes);
+    traffic.push(aisle);
     for (let i = 0; i < count; i++) {
       if (!carriesScarf(seat.getX(i))) continue;
       scarves.matrices.push(group.matrices[i]);
@@ -101,6 +109,8 @@ export function hybridCrowd(
       const geometry = new T.BufferGeometry().setIndex(source.index);
       for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
       geometry.setAttribute("seat", seat);
+      geometry.setAttribute("travel", aisle.travel);
+      geometry.setAttribute("stride", aisle.stride);
       geometry.setAttribute("portrait", portrait);
       geometry.setAttribute("skin", skin);
       const batch = new T.InstancedMesh(geometry, material, count);
@@ -113,6 +123,9 @@ export function hybridCrowd(
     // Geometry is stored in joint space. Include raised hands, legs and
     // the forward shift from the seat in the batch's view bounds.
     flat.boundingSphere!.radius += 1.9;
+    const seatedRadius = flat.boundingSphere!.radius;
+    for (const r of routes) flat.boundingSphere!.radius = Math.max(flat.boundingSphere!.radius,
+      seatedRadius + Math.hypot(r.across, r.steps * 0.8, r.steps * r.rise));
     if (!eligible || !detail) return;
     const model = mesh(detail);
     model.instanceMatrix = flat.instanceMatrix;
@@ -134,6 +147,8 @@ export function hybridCrowd(
     g.setAttribute("seat", new T.InstancedBufferAttribute(new Float32Array(scarves.data), 4));
     g.setAttribute("portrait", new T.BufferAttribute(new Float32Array(n * 4), 4));
     g.setAttribute("skin", new T.BufferAttribute(new Float32Array(n * 3), 3));
+    g.setAttribute("travel", new T.BufferAttribute(new Float32Array(n * 4), 4));
+    g.setAttribute("stride", new T.BufferAttribute(new Float32Array(n * 3), 3));
     cloth = new T.InstancedMesh(g, material, scarves.matrices.length);
     scarves.matrices.forEach((m, i) => cloth!.setMatrixAt(i, m));
     cloth.visible = false;
@@ -141,8 +156,10 @@ export function hybridCrowd(
     scene.add(cloth);
   }
   const matrix = new T.Matrix4(), frustum = new T.Frustum();
+  const banners = terraceBanners(scene, [...near, far], [home, away]);
   return (time: number, team: number, age: number, camera: T.PerspectiveCamera, height: number, pulse?: Pulse, welcome = 0) => {
-    departures.set(pulse?.departures[0] ?? 0, pulse?.departures[1] ?? 0);
+    for (const aisle of traffic) aisle.sample(pulse?.matchday);
+    banners(pulse?.matchday);
     const raised = rig.sample(time, pulse?.crowd ?? (team < 0 ? [] : [{ type: "goal", team, age, release: 1 }]), welcome, pulse?.matchday.teams);
     if (cloth) cloth.visible = raised;
     if (!zones.length) return 0;

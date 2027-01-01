@@ -1,6 +1,7 @@
 import type { LeagueRace, LiveStart, MatchEvent, MatchdayFacts, PeriodMark, PlayedMatch } from "./types";
 import { goalReaction, type GoalReaction } from "./goalReaction";
 import { anticipation, shotEnd, type PlayView } from "./anticipation";
+import { playerReactions, protest, terrace, type Departure } from "./terrace";
 
 type Pair<T> = [T, T];
 const unit = (x: number) => Math.max(0, Math.min(1, x));
@@ -34,7 +35,8 @@ export function occasion(facts?: MatchdayFacts, derby = false, round = "", neutr
   const importance: Pair<number> = [stakes(facts?.races[0]), stakes(facts?.races[1])];
   const expectation: Pair<number> = [expected, 1 - expected];
   const carried: Pair<number> = facts?.leg === 2 ? facts.carried : [0, 0];
-  return { importance, expectation, carried, leg, derby };
+  const terraces = sides.map(i => terrace(facts?.terraces?.[i]));
+  return { importance, expectation, carried, leg, derby, terraces };
 }
 export type Occasion = ReturnType<typeof occasion>;
 
@@ -77,7 +79,11 @@ export function matchdayAt(
   let period = 0, offset = typeof clock === "number" ? frame / rate - clock : 0;
   const h = [history(), history()];
   const departures: Pair<number> = [0, 0];
-  const { carried, leg, importance, expectation } = context;
+  const { carried, leg, importance, expectation, terraces } = context;
+  const seconds = frame / Math.max(1, fps);
+  const journeys: Pair<Departure[]> = [[], []];
+  const reactions = playerReactions(terraces, seconds);
+  const unrest = terraces.some(end => end.pressure > 0.55);
   let extraTime = false, finished = false, penalties = 0, last = 0;
   let goal: GoalReaction | undefined;
   let reset = 0;
@@ -94,15 +100,23 @@ export function matchdayAt(
   function interval(to: number) {
     while (last < to) {
       // Integrate late departures against the score and pressure *at the time*.
-      // A revival slows new departures without bringing back empty seats.
+      // Retain each interval so an aisle position can be recovered on seek.
       const from = (extraTime ? 110 : 80) + offset;
-      const next = Math.min(to, last < from ? from : last + 1);
+      const campaign = unrest && last >= 60;
+      const next = Math.min(to, unrest && last < 60 ? 60 : Infinity, last < from ? from : last + 1,
+        campaign ? last + 1 / 6 : Infinity);
       for (const i of sides) {
-        if (last >= from && !finished) {
+        if ((last >= from || campaign) && !finished) {
           const deficit = -margin(i);
-          const perMinute = deficit >= 3 ? 0.032 : deficit === 2 ? 0.017 : 0.0012;
-          const giveUp = deficit >= 2 ? Math.pow(1 - recovery(i, timeLeft(last - offset)), 2) : 1;
-          departures[i] = Math.min(0.35, departures[i] + (next - last) * perMinute * giveUp);
+          const hope = recovery(i, timeLeft(last - offset));
+          const perMinute = last < from ? 0 : deficit >= 3 ? 0.032 : deficit === 2 ? 0.017 : 0;
+          const end = terraces[i];
+          const demo = campaign && protest(end, last * 60, -deficit, hope, last * 60 - (goal?.second ?? -Infinity));
+          const leaving = perMinute * (1 - hope) ** 2 * (1 - end.loyalty * 0.22);
+          const walkout = demo && demo.kind === "walkout" ? 0.055 * demo.strength : 0;
+          const before = departures[i];
+          departures[i] = Math.min(0.35, before + (next - last) * (leaving + walkout));
+          if (departures[i] > before) journeys[i].push({ from: before, to: departures[i], start: last * 60, end: next * 60 });
         }
       }
       for (const side of h) decay(side, next - last);
@@ -136,11 +150,16 @@ export function matchdayAt(
     }
     if (i !== 0 && i !== 1) continue;
     const us = h[i], them = h[1 - i];
+    let responseAt = e.frame / fps;
     switch (k.type) {
       case "shot": {
-        if (play?.ball_state?.length && frame < e.frame + fps * 3 && !shotEnd(play, e.frame, frame, fps)) {
-          us.pressure += unit(k.xg);
-          break;
+        if (play?.ball_state?.length) {
+          const end = shotEnd(play, e.frame, frame, fps);
+          if (!end && frame < e.frame + fps * 3) {
+            us.pressure += unit(k.xg);
+            continue;
+          }
+          responseAt = end ? end.frame / fps : responseAt + 3;
         }
         const danger = unit(k.xg) + (k.on_target ? 0.18 : 0.05);
         us.pressure += danger;
@@ -159,6 +178,11 @@ export function matchdayAt(
         const lead = margin(i);
         const left = timeLeft(e.minute + e.stoppage);
         goal = goalReaction(context, i, e.frame / fps, lead, us.peakDeficit, left, recovery(i, left));
+        if (lead === -1 || lead === 0) {
+          for (const trip of journeys[i]) {
+            if (trip.end >= goal.second - 45) trip.recall ??= goal.second;
+          }
+        }
         us.jubilation = unit(0.5 * goal.intensity);
         them.shock = unit(goal.intensity * (0.41 + 0.24 * importance[1 - i]));
         them.peakDeficit = Math.max(them.peakDeficit, lead);
@@ -166,6 +190,7 @@ export function matchdayAt(
         break;
       }
     }
+    reactions.event(e, responseAt, margin(i), goal);
   }
   advance(frame);
   const start = Math.max(reset, periods[period - 1]?.frame ?? 0);
@@ -194,13 +219,15 @@ export function matchdayAt(
     const relief = lost ? 0 : unit(0.52 * us.escapes + (won ? 0.4 * close : Math.max(0, draw)) + (result >= 0 ? 0.21 * us.peakDeficit : 0));
     const euphoria = lost ? 0 : unit(Math.max(us.jubilation, won ? stakes * (1.07 - 0.5 * expected + 0.13 * us.peakDeficit) : 0));
     const excitement = unit(0.2 * stakes + 0.48 * Math.max(0, push) + 0.34 * edge + 0.55 * euphoria + 0.61 * build);
-    return { lead, result, importance: stakes, expectation: expected, momentum: push, comeback, goal: goal?.team === i ? goal : undefined,
+    const terrace = terraces[i];
+    const campaign = finished ? undefined : protest(terrace, seconds, lead, hope, seconds - (goal?.second ?? -Infinity));
+    return { terrace, campaign, response: reactions.active[i], seconds, lead, result, importance: stakes, expectation: expected, momentum: push, comeback, goal: goal?.team === i ? goal : undefined,
       hope, excitement, anxiety, frustration, anger, relief, euphoria, anticipation: build, dread };
   };
   const teams: Pair<ReturnType<typeof side>> = [side(0), side(1)];
   const score: Pair<number> = [h[0].goals, h[1].goals];
   const aggregate: Pair<number> = [score[0] + carried[0], score[1] + carried[1]];
-  return { score, aggregate, teams, remaining, finished, extraTime, departures, goal };
+  return { score, aggregate, teams, remaining, finished, extraTime, departures, journeys, goal };
 }
 
 export type Matchday = ReturnType<typeof matchdayAt>;

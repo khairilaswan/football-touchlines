@@ -4,6 +4,9 @@ use crate::model::{Id, World};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod terrace;
+pub use terrace::Terrace;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Occasion {
     pub kind: FixtureKind,
@@ -16,6 +19,8 @@ pub struct Occasion {
     pub carried: [u8; 2],
     pub reputation: [u8; 2],
     pub races: [Option<Race>; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terraces: Option<[Terrace; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -66,6 +71,7 @@ impl Occasion {
             carried: f.carried(fixtures),
             reputation: clubs.map(|id| world.club(id).map_or(50, |c| c.reputation)),
             races,
+            terraces: Some([Terrace::snapshot(world, career, f.home, f.away), Terrace::snapshot(world, career, f.away, f.home)]),
         }
     }
 }
@@ -96,6 +102,27 @@ fn run_in(id: Id, table: &[TableRow], left: &BTreeMap<Id, usize>, cuts: &[(Prize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supporter_history_is_frozen_at_kickoff_and_old_recordings_still_load() {
+        let mut world = crate::generate(&crate::Pack::england(), 41);
+        let club = world.clubs.iter().find(|c| c.tier == 2).unwrap().id;
+        let mut career = crate::career::new_career(&mut world, club, crate::career::Seat::club(true, true)).unwrap();
+        let f = career.season.fixtures.iter().find(|f| f.home == club).unwrap().clone();
+        let player = world.squad(club).next().unwrap().id;
+        career.supporters.club_mut(club).cult_heroes.push(player);
+        career.supporters.club_mut(f.away).villains.push(player);
+        let facts = Occasion::at_kickoff(&world, &career, &f);
+        career.supporters.club_mut(club).cult_heroes.clear();
+        let mut saved = serde_json::to_value(&facts).unwrap();
+        let home = saved["terraces"][0]["players"].as_array().unwrap();
+        let familiar = home.iter().find(|p| p["id"] == player).unwrap();
+        assert_eq!(familiar["favourite"], true);
+        assert_eq!(familiar["resented"], true);
+        assert_eq!(serde_json::from_value::<Occasion>(saved.clone()).unwrap(), facts);
+        saved.as_object_mut().unwrap().remove("terraces");
+        assert!(serde_json::from_value::<Occasion>(saved).unwrap().terraces.is_none());
+    }
 
     #[test]
     fn stakes_follow_the_club_and_its_games_in_hand() {

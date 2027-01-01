@@ -1466,6 +1466,28 @@ export interface MatchdayFacts {
   carried: [number, number];
   reputation: [number, number];
   races: [LeagueRace | null, LeagueRace | null];
+  terraces?: [TerraceFacts, TerraceFacts];
+}
+
+export interface TerraceFacts {
+  loyalty: number;
+  passion: number;
+  patience: number;
+  organised: boolean;
+  confidence: number;
+  sentiment: number;
+  credit: number;
+  board_grievance: number;
+  players: {
+    id: Id;
+    name: string;
+    favourite: boolean;
+    academy_debut: boolean;
+    returning: boolean;
+    struggling: boolean;
+    former: boolean;
+    resented: boolean;
+  }[];
 }
 
 export interface LeagueRace {
