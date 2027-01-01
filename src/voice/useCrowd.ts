@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import type { Matchday } from "../matchday";
 import { useVoice } from "./player";
 import type { Listener } from "./stadiumAcoustics";
 import { playMatchInterval, type RefereePosition } from "./matchCues";
@@ -20,7 +21,7 @@ export function useCrowd({
   frame,
   lastFrame,
   minute = 0,
-  scoreDiff = 0,
+  matchday,
   playing,
   quiet,
   ended,
@@ -43,7 +44,7 @@ export function useCrowd({
   frame: number;
   lastFrame?: number;
   minute?: number;
-  scoreDiff?: number;
+  matchday?: Matchday;
   playing: boolean;
   quiet: boolean;
   ended: boolean;
@@ -65,7 +66,9 @@ export function useCrowd({
   const seen = useRef(-1);
   const wasPlaying = useRef(false);
   // The latest settings, for the voice settings answer that arrives later.
-  const current = { speaking, volume, muted, stadium, atmosphere, playing, quiet, ended, minute, scoreDiff, listener, pitchLength, pitchWidth };
+  const home = matchday?.teams[0];
+  const scoreDiff = home ? home.lead || home.result : 0;
+  const current = { speaking, volume, muted, stadium, atmosphere, playing, quiet, ended, minute, scoreDiff, matchday, listener, pitchLength, pitchWidth };
   const latest = useRef(current);
   latest.current = current;
 
@@ -78,7 +81,7 @@ export function useCrowd({
     crowd.current = new Crowd(vol, { ...state.stadium, pitchLength: state.pitchLength, pitchWidth: state.pitchWidth }, state.atmosphere);
     crowd.current.setSpeaking(state.speaking);
     crowd.current.setListener(state.listener);
-    crowd.current.setMatchContext(state.minute, state.scoreDiff);
+    crowd.current.setMatchContext(state.minute, state.scoreDiff, state.matchday);
     crowd.current.hush(!state.playing || state.quiet);
   }, []);
 
@@ -117,8 +120,8 @@ export function useCrowd({
   }, [listener]);
 
   useEffect(() => {
-    crowd.current?.setMatchContext(minute, scoreDiff);
-  }, [minute, scoreDiff]);
+    crowd.current?.setMatchContext(minute, scoreDiff, matchday);
+  }, [minute, scoreDiff, matchday]);
 
   useEffect(() => {
     crowd.current?.hush(!playing || quiet);

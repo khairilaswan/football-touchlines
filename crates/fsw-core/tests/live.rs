@@ -30,6 +30,14 @@ fn live_match_day_matches_play_match() {
     let whole = career::play_match(&mut wa, &mut a, &pack, true).unwrap();
     let (mut session, start) = live::start(&world, &b).unwrap();
     assert!(start.controls);
+    let visuals = start.visuals.as_ref().unwrap();
+    let facts = visuals.matchday.as_ref().expect("kickoff atmosphere");
+    assert_eq!(facts.kind, career::FixtureKind::League);
+    assert_eq!(facts.carried, [0, 0]);
+    assert_eq!(facts.reputation, [start.home.club_id, start.away.club_id].map(|id| world.club(id).unwrap().reputation));
+    let mut older = serde_json::to_value(visuals).unwrap();
+    older.as_object_mut().unwrap().remove("matchday");
+    assert!(serde_json::from_value::<career::MatchVisuals>(older).unwrap().matchday.is_none());
     assert!(!start.others.is_empty(), "other scores today");
     let mut steps = 0;
     loop {
@@ -41,6 +49,8 @@ fn live_match_day_matches_play_match() {
     }
     assert!(steps > 100);
     let played = live::finish(&mut world, &mut b, &pack, session);
+    assert_eq!(played.visuals.as_ref().unwrap().matchday.as_ref(), Some(facts));
+    assert_eq!(whole.visuals.as_ref().unwrap().matchday.as_ref(), Some(facts));
     assert_eq!(played.outcome.events, whole.outcome.events);
     assert_eq!(played.outcome.players, whole.outcome.players);
     // Every other fixture today is settled, and identically.

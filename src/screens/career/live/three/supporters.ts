@@ -90,7 +90,7 @@ export function hybridCrowd(
   const matrix = new T.Matrix4(), frustum = new T.Frustum();
   return (time: number, team: number, age: number, camera: T.PerspectiveCamera, height: number, pulse?: Pulse, welcome = 0) => {
     departures.set(pulse?.departures[0] ?? 0, pulse?.departures[1] ?? 0);
-    rig.sample(time, pulse?.crowd ?? (team < 0 ? [] : [{ type: "goal", team, age, release: 1 }]), welcome);
+    rig.sample(time, pulse?.crowd ?? (team < 0 ? [] : [{ type: "goal", team, age, release: 1 }]), welcome, pulse?.matchday.teams);
     if (!zones.length) return 0;
     frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const focal = 0.5 * height * camera.projectionMatrix.elements[5];

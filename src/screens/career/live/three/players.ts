@@ -66,7 +66,7 @@ export function buildPlayers(
   rain = false,
   modelled?: AthleteArt,
   fronts?: ShirtFronts,
-  occasion?: Pick<MatchVisuals, "derby" | "returning">,
+  occasion?: Pick<MatchVisuals, "derby" | "returning" | "matchday">,
   conditions?: MatchConditions | null,
   dress?: (slot: number) => Outfit,
 ) {

@@ -1,5 +1,6 @@
 import * as T from "three";
 import type { CrowdCue } from "./atmosphere";
+import type { Matchday } from "../../../../matchday";
 import { perEnd, reaction, temperament } from "./crowdPoses";
 
 const { sin, sqrt, max, min } = Math;
@@ -54,11 +55,11 @@ export function crowdRig() {
     segment(joint + 1, hinge, end);
   }
 
-  function sample(time: number, cues: readonly CrowdCue[], welcome: number) {
+  function sample(time: number, cues: readonly CrowdCue[], welcome: number, teams?: Matchday["teams"]) {
     for (let i = 0; i < people.length; i++) {
       row = i * width * 4;
       const person = people[i], { style, phase, tempo, lead, enthusiasm } = person;
-      const { up, roar, slump, clap, pump, tense, appeal, gap, bounce, sway, fidget } = reaction(person, time, cues, welcome);
+      const { up, roar, slump, clap, pump, tense, appeal, gap, bounce, sway, fidget } = reaction(person, time, cues, welcome, teams);
       const expression = row + width * 4 - 4;
       data[expression] = max(roar, pump, 0.7 * clap, 0.55 * appeal, 0.46 * slump);
       const breath = sin(time * (1.5 + tempo * 0.59) + phase);
