@@ -16,7 +16,7 @@ use fsw_core::talk::{self, relations, Rel, Who};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 
-use super::{with_career, AppState};
+use super::{with_career, with_career_read, AppState};
 
 use fsw_ai::resources::{self, Profile, Stage};
 mod match_resources;
@@ -64,9 +64,6 @@ pub(crate) const RESTING: &str = "the AI is resting while a picture is drawn";
 impl AiState {
     pub fn new(dir: PathBuf) -> AiState {
         let local = Local::new(&dir);
-        // Reap any orphaned `llama-server` left holding VRAM from an earlier
-        // crashed session before either `local` or `small` is spawned.
-        local.kill_strays();
         AiState {
             allocation: Default::default(),
             drawing_rw: Default::default(),
@@ -82,6 +79,39 @@ impl AiState {
             small: tauri::async_runtime::Mutex::new(Local::new(&dir)),
             drawing: std::sync::atomic::AtomicUsize::new(0),
             dir,
+        }
+    }
+
+    /// Runs off the startup critical path: reaps any orphaned `llama-server`
+    /// from an earlier crashed session (without touching anything launched by
+    /// this session) and warms the hardware probe so first-screen queries never
+    /// stall on GPU/registry detection.
+    pub(crate) async fn background_init(&self) {
+        let dir = self.dir.clone();
+        {
+            let local = self.local.lock().await;
+            let small = self.small.lock().await;
+            let mut keep = Vec::new();
+            if let Some(pid) = local.pid() {
+                keep.push(pid);
+            }
+            if let Some(pid) = small.pid() {
+                keep.push(pid);
+            }
+            let _ = tokio::task::spawn_blocking(move || {
+                Local::new(&dir).kill_strays_except(&keep);
+            })
+            .await;
+        }
+        let already_probed = self.hardware.lock().map(|h| h.is_some()).unwrap_or(false);
+        if !already_probed {
+            if let Ok(hw) = tokio::task::spawn_blocking(hardware::detect).await {
+                if let Ok(mut slot) = self.hardware.lock() {
+                    if slot.is_none() {
+                        *slot = Some(hw);
+                    }
+                }
+            }
         }
     }
 
@@ -1208,25 +1238,27 @@ pub struct TalkSummary {
     place: fsw_core::talk::comms::Place,
 }
 
+pub(crate) fn talk_summaries(c: &fsw_core::career::Career) -> Vec<TalkSummary> {
+    c.talk
+        .conversations
+        .iter()
+        .rev()
+        .map(|x| TalkSummary {
+            id: x.id,
+            kind: x.kind,
+            with_name: x.with_name.clone(),
+            date: x.date,
+            open: x.open,
+            summary: x.summary.clone(),
+            method: x.method,
+            place: x.place,
+        })
+        .collect()
+}
+
 #[tauri::command(async)]
 pub fn talk_list(state: State<AppState>) -> Result<Vec<TalkSummary>, String> {
-    with_career(&state, |_, c, _| {
-        Ok(c.talk
-            .conversations
-            .iter()
-            .rev()
-            .map(|x| TalkSummary {
-                id: x.id,
-                kind: x.kind,
-                with_name: x.with_name.clone(),
-                date: x.date,
-                open: x.open,
-                summary: x.summary.clone(),
-                method: x.method,
-                place: x.place,
-            })
-            .collect())
-    })
+    with_career_read(&state, "talk_list", |_, c, _| Ok(talk_summaries(c)))
 }
 
 #[tauri::command(async)]

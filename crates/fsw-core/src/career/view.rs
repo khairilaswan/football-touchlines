@@ -1518,7 +1518,7 @@ pub fn league_stats(world: &World, career: &Career, competition_id: Id) -> Optio
     let mut players: Vec<LeaguePlayerLine> = lines
         .iter()
         .filter_map(|(&id, l)| {
-            let p = world.players.iter().find(|p| p.id == id)?;
+            let p = world.player(id)?;
             Some(LeaguePlayerLine {
                 player_id: id,
                 name: p.person.full_name(),

@@ -7,6 +7,7 @@ import type {
   CallRecord,
   ContactCheck,
   CreateGroupResult,
+  PhoneBadge,
   PhoneIntent,
   PhoneView,
   SendKickChatResult,
@@ -15,6 +16,7 @@ import type {
 } from "./types";
 
 export const phoneApi = {
+  badge: () => invoke<PhoneBadge>("phone_badge"),
   view: () => invoke<PhoneView>("phone_view"),
   openDm: (who: Who) => invoke<ThreadView>("phone_open_dm", { who }),
   sendKickchat: (threadId: string, text: string, subject: Subject | null = null) =>

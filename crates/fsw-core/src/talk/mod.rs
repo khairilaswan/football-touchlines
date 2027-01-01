@@ -385,11 +385,11 @@ pub fn name(world: &World, career: &Career, who: Who) -> String {
     match who {
         Who::User => Some(user_title(world, career)),
         Who::Player(i) => world.player(i).map(|p| p.person.full_name()),
-        Who::Staff(i) => world.staff.iter().find(|s| s.id == i).map(|s| s.person.full_name()),
+        Who::Staff(i) => world.staff_member(i).map(|s| s.person.full_name()),
         Who::Owner(i) => world.owner(i).map(|o| o.person.full_name()),
-        Who::Agent(i) => world.agents.iter().find(|a| a.id == i).map(|a| a.person.full_name()),
-        Who::Journalist(i) => world.journalists.iter().find(|j| j.id == i).map(|j| j.person.full_name()),
-        Who::Referee(i) => world.referees.iter().find(|r| r.id == i).map(|r| r.person.full_name()),
+        Who::Agent(i) => world.agent(i).map(|a| a.person.full_name()),
+        Who::Journalist(i) => world.journalist(i).map(|j| j.person.full_name()),
+        Who::Referee(i) => world.referee(i).map(|r| r.person.full_name()),
         Who::Guardian(i) => world.player(i).map(|p| {
             let title = if i % 2 == 0 { "Mr." } else { "Mrs." };
             format!("{title} {}", p.person.last_name)
@@ -428,7 +428,7 @@ pub fn club_of(world: &World, career: &Career, who: Who) -> Option<Id> {
     match who {
         Who::User => Some(career.club_id),
         Who::Player(i) => world.player(i).and_then(|p| p.club_id),
-        Who::Staff(i) => world.staff.iter().find(|s| s.id == i).and_then(|s| s.club_id),
+        Who::Staff(i) => world.staff_member(i).and_then(|s| s.club_id),
         Who::Owner(i) => world.clubs.iter().find(|c| c.owner_id == i).map(|c| c.id),
         _ => None,
     }
@@ -449,18 +449,17 @@ pub fn role_text(world: &World, career: &Career, who: Who) -> String {
             }
             None => "player".into(),
         },
-        Who::Staff(i) => match world.staff.iter().find(|s| s.id == i) {
+        Who::Staff(i) => match world.staff_member(i) {
             Some(s) => format!("{} at {}", staff_word(s.role), club_name(s.club_id).unwrap_or_else(|| "no club".into())),
             None => "coach".into(),
         },
         Who::Owner(i) => format!("owner of {}", club_name(club_of(world, career, Who::Owner(i))).unwrap_or_else(|| "a club".into())),
         Who::Agent(i) => {
-            let agency = world.agents.iter().find(|a| a.id == i).and_then(|a| world.agencies.iter().find(|g| g.id == a.agency_id)).map(|g| g.name.clone());
+            let agency = world.agent(i).and_then(|a| world.agency(a.agency_id)).map(|g| g.name.clone());
             format!("players' agent at {}", agency.unwrap_or_else(|| "a small agency".into()))
         }
         Who::Journalist(i) => {
-            let outlet =
-                world.journalists.iter().find(|j| j.id == i).and_then(|j| world.media_outlets.iter().find(|o| o.id == j.outlet_id)).map(|o| o.name.clone());
+            let outlet = world.journalist(i).and_then(|j| world.media_outlet(j.outlet_id)).map(|o| o.name.clone());
             format!("football reporter for {}", outlet.unwrap_or_else(|| "a local paper".into()))
         }
         Who::Referee(_) => "referee".into(),

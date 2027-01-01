@@ -91,12 +91,9 @@ export function NameIndexProvider({ refresh, children }: { refresh: number; chil
         .catch(() => {});
     };
 
-    // Coalesce back-to-back refresh increments (e.g. initial load + career header settle).
-    if (refresh > 0) {
-      debounceTimer = setTimeout(startFetch, 40);
-    } else {
-      startFetch();
-    }
+    // Let the first career frame paint cleanly before fetching/indexing 16k+ world names,
+    // and coalesce back-to-back refresh increments.
+    debounceTimer = setTimeout(startFetch, refresh === 0 ? 350 : 40);
 
     return () => {
       live = false;

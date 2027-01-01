@@ -4683,6 +4683,10 @@ pub fn view(world: &World, career: &Career) -> TrainingView {
 }
 
 pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingView {
+    view_for_window(world, career, team, None)
+}
+
+pub fn view_for_window(world: &World, career: &Career, team: Option<&str>, max_days: Option<i64>) -> TrainingView {
     let club = career.club_id;
     let base = baseline();
     let fallback;
@@ -4712,7 +4716,7 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
     }
     let coach_rows = coaches(world, club)
         .into_iter()
-        .filter_map(|id| world.staff.iter().find(|s| s.id == id))
+        .filter_map(|id| world.staff_member(id))
         .map(|s| CoachRow {
             id: s.id,
             name: s.person.full_name(),
@@ -4810,7 +4814,8 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
             .collect(),
         days: {
             let end = season_end_date(career);
-            let span = career.date.days_until(end).clamp(13, 370);
+            let full_span = career.date.days_until(end).clamp(13, 370);
+            let span = max_days.map(|m| m.clamp(0, full_span)).unwrap_or(full_span);
             team_days(world, career, role, career.date..=career.date.add_days(span))
         },
         quality: quality(world, t, club).into_iter().collect(),
@@ -4916,5 +4921,21 @@ mod tests {
         assert!(hard > normal * 1.5);
         assert!(spike > normal * 3.0);
         assert!(tired > normal * 3.0);
+    }
+
+    #[test]
+    fn view_for_window_caps_days_and_matches_full_prefix() {
+        let mut world = crate::generate(&crate::Pack::england(), 77);
+        let club = world.clubs[0].id;
+        let career = crate::career::new_career(&mut world, club, crate::career::Seat::club(false, true)).unwrap();
+        let full = view(&world, &career);
+        let windowed = view_for_window(&world, &career, None, Some(14));
+        assert!(full.days.len() > 15, "full view should span more than 15 days");
+        assert_eq!(windowed.days.len(), 15, "max_days=14 covers today..=today+14 (15 days)");
+        assert_eq!(
+            serde_json::to_value(&windowed.days).unwrap(),
+            serde_json::to_value(&full.days[..15]).unwrap(),
+            "windowed days must match prefix of full training view"
+        );
     }
 }

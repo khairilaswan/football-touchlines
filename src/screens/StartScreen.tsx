@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { api, money, niceDate, ordinal } from "../api";
-import type { CareerHeader, Loaded, SaveInfo, WorldSummary } from "../types";
+import type { CareerBootstrap, CareerHeader, Loaded, SaveInfo, WorldSummary } from "../types";
 import Crest from "../components/Crest";
 import NewGameWizard from "../intro/NewGameWizard";
 import "../intro/intro.css";
 import { ago, savesApi } from "../saves/api";
 import type { SavePreview } from "../saves/types";
 import LoadGameScreen from "../saves/LoadGameScreen";
+import { preloadCareerScreen } from "./career/preload";
 import Icon from "../ui/icons";
 import OptionsDialog from "../ui/OptionsDialog";
 import { usePrefs } from "../ui/prefs";
@@ -30,8 +31,8 @@ export default function StartScreen({
   onReady,
   onStarted,
 }: {
-  onReady: (l: Loaded) => void;
-  onStarted: (h: CareerHeader, summary: WorldSummary, tour: boolean) => void;
+  onReady: (l: Loaded, bootstrap?: CareerBootstrap | null) => void;
+  onStarted: (h: CareerHeader, summary: WorldSummary, tour: boolean, bootstrap?: CareerBootstrap | null) => void;
 }) {
   const [seed, setSeed] = useState("");
   const [saves, setSaves] = useState<SaveInfo[]>([]);
@@ -87,11 +88,21 @@ export default function StartScreen({
     setBusy(true);
     setError(null);
     try {
-      onReady(await task());
+      const [loaded] = await Promise.all([task(), preloadCareerScreen()]);
+      const bootstrap = loaded.career ? await api.careerBootstrap().catch(() => null) : null;
+      onReady(loaded, bootstrap);
     } catch (e) {
       setError(String(e));
       setBusy(false);
     }
+  }
+
+  async function handleStarted(h: CareerHeader, summary: WorldSummary, showTour: boolean) {
+    const [, bootstrap] = await Promise.all([
+      preloadCareerScreen(),
+      api.careerBootstrap().catch(() => null),
+    ]);
+    onStarted(h, summary, showTour, bootstrap);
   }
 
   const seedValue = seed.trim() === "" ? null : Number(seed);
@@ -118,7 +129,7 @@ export default function StartScreen({
       </Suspense>
     );
 
-  if (mode === "new") return <NewGameWizard onCancel={() => setMode("menu")} onStarted={onStarted} />;
+  if (mode === "new") return <NewGameWizard onCancel={() => setMode("menu")} onStarted={handleStarted} />;
 
   if (mode === "load")
     return (

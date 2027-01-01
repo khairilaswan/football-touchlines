@@ -256,6 +256,14 @@ fn birth_cities(world: &World) -> BTreeMap<String, (Vec<Id>, Vec<f64>)> {
 // ---------------------------------------------------------------- clubs
 
 fn fill_clubs(world: &mut World) {
+    let any_club = world.clubs.iter().any(|c| {
+        let rec = &c.record;
+        !(rec.status.is_some() && rec.youth_importance != 0 && rec.supporters.loyalty != 0)
+    });
+    let any_stadium = world.stadiums.iter().any(|st| st.record.condition == 0);
+    if !any_club && !any_stadium {
+        return;
+    }
     let seed = world.meta.seed;
     let stadium_of: BTreeMap<Id, (u32, u8, u8)> =
         world.clubs.iter().filter_map(|c| world.stadium(c.stadium_id).map(|s| (c.stadium_id, (s.capacity, c.tier, c.reputation)))).collect();
@@ -360,22 +368,23 @@ fn fill_competitions(world: &mut World) {
 // ---------------------------------------------------------------- people
 
 fn fill_people(world: &mut World, first_fill: bool) {
-    let cities = birth_cities(world);
     let today = world.today();
     let seed = world.meta.seed;
+    let need_birthplace = world.players.iter().any(|p| p.person.identity.birthplace.is_none())
+        || world.staff.iter().any(|s| s.person.identity.birthplace.is_none());
+    let need_trained = world.players.iter().any(|p| p.record.trained_in.is_none());
+    let cities = if need_birthplace { birth_cities(world) } else { BTreeMap::new() };
+    let club_nation: BTreeMap<Id, String> =
+        if need_trained { world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect() } else { BTreeMap::new() };
     let birthplace = |rng: &mut Rng, nation: &str| -> Option<Id> {
         let (ids, w) = cities.get(nation)?;
         Some(ids[rng.weighted_index(w)])
     };
-    let club_nation: BTreeMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
 
-    for p in world.players.iter_mut() {
+    let mut players = std::mem::take(&mut world.players);
+    crate::par::each_mut(&mut players, 256, |p| {
         let age = p.person.birth_date.age_on(today);
         fill_dna(&mut p.appearance, age, true);
-        let mut rng = Rng::new(seed).fork(&format!("db-player-{}", p.id));
-        if p.person.identity.birthplace.is_none() {
-            p.person.identity.birthplace = birthplace(&mut rng, &p.person.nationality);
-        }
         // A player who arrives with caps (a fresh import or a generated
         // world) is tied to the nation he has played for. Only on the world's
         // first fill: caps won later in friendlies deliberately leave him
@@ -383,8 +392,15 @@ fn fill_people(world: &mut World, first_fill: bool) {
         if first_fill && p.caps > 0 && p.person.identity.international_nation.is_none() {
             p.person.identity.international_nation = Some(p.person.nationality.clone());
         }
+        if p.person.identity.birthplace.is_some() && p.record.trained_in.is_some() {
+            return;
+        }
+        let mut rng = Rng::new(seed).fork(&format!("db-player-{}", p.id));
+        if p.person.identity.birthplace.is_none() {
+            p.person.identity.birthplace = birthplace(&mut rng, &p.person.nationality);
+        }
         if p.record.trained_in.is_some() {
-            continue;
+            return;
         }
         // A fresh record: where he trained, roles, international goals.
         let home = p.club_id.and_then(|c| club_nation.get(&c)).cloned().unwrap_or_default();
@@ -416,14 +432,19 @@ fn fill_people(world: &mut World, first_fill: bool) {
                 p.record.youth_goals = (f64::from(p.record.youth_caps) * rng.uniform(0.0, 0.35)).round() as u16;
             }
         }
-    }
-    for s in world.staff.iter_mut() {
+    });
+    world.players = players;
+
+    let mut staff = std::mem::take(&mut world.staff);
+    crate::par::each_mut(&mut staff, 256, |s| {
         fill_dna(&mut s.appearance, s.person.birth_date.age_on(today), false);
         if s.person.identity.birthplace.is_none() {
             let mut rng = Rng::new(seed).fork(&format!("db-staff-{}", s.id));
             s.person.identity.birthplace = birthplace(&mut rng, &s.person.nationality);
         }
-    }
+    });
+    world.staff = staff;
+
     for o in world.owners.iter_mut() {
         fill_dna(&mut o.appearance, o.person.birth_date.age_on(today), false);
     }

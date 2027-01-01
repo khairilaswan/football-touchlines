@@ -154,6 +154,13 @@ pub(crate) fn open_save(path: &std::path::Path, pack: &Pack) -> Result<(World, O
         career::kickoff::prepare_loaded(&mut world, c, pack);
         // Careers from before national teams played get them now.
         career::intl::setup(&mut world, c, pack);
+        // One-time load warmers so the opening screen's queries can all run
+        // concurrently under shared read locks without taking exclusive writes.
+        career::agenda::ensure_today(&world, c);
+        fsw_core::talk::phone::ensure_initialized(&world, c);
+        if c.seat.at_club() && !c.sacked {
+            career::facilities::ensure(&world, c);
+        }
     }
     Ok((world, career))
 }
@@ -424,6 +431,11 @@ fn new_career(
     career::staffing::catch_up(&mut fresh, &mut career, &state.pack);
     // The board, the academy, pre-season friendlies and (for owners) the player as owner.
     career::kickoff::prepare(&mut fresh, &mut career, &state.pack);
+    career::agenda::ensure_today(&fresh, &mut career);
+    fsw_core::talk::phone::ensure_initialized(&fresh, &mut career);
+    if career.seat.at_club() && !career.sacked {
+        career::facilities::ensure(&fresh, &mut career);
+    }
     let club = fresh.club(club_id).map(|c| c.short_name.clone()).unwrap_or_default();
     let slug: String = club.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -687,8 +699,61 @@ fn match_analysis(state: State<AppState>) -> Result<tactics_lab::AnalysisView, S
 }
 
 #[tauri::command(async)]
-fn training_view(state: State<AppState>, team: Option<String>) -> Result<fsw_core::career::training::TrainingView, String> {
-    with_career_read(&state, "training_view", |w, c, _| Ok(fsw_core::career::training::view_for(w, c, team.as_deref())))
+fn training_view(state: State<AppState>, team: Option<String>, max_days: Option<i64>) -> Result<fsw_core::career::training::TrainingView, String> {
+    with_career_read(&state, "training_view", |w, c, _| Ok(fsw_core::career::training::view_for_window(w, c, team.as_deref(), max_days)))
+}
+
+#[derive(Serialize)]
+struct PortalBootstrap {
+    inbox_view: fsw_core::career::inbox::InboxView,
+    news_feed: fsw_core::career::news::NewsFeed,
+    fixtures: Vec<view::FixtureRow>,
+    table: Option<view::TableView>,
+    finances: view::FinanceView,
+    training: fsw_core::career::training::TrainingView,
+    opp_report: Option<tactics_lab::OppositionReport>,
+}
+
+#[derive(Serialize)]
+struct CareerBootstrap {
+    header: view::CareerHeader,
+    agenda: Option<career::agenda::AgendaView>,
+    phone_badge: fsw_core::talk::phone::PhoneBadge,
+    own_player_ids: Vec<Id>,
+    talks: Vec<ai::TalkSummary>,
+    portal: Option<PortalBootstrap>,
+}
+
+/// One-shot read-only snapshot for the opening career screen so frame 1 renders
+/// fully populated under a single shared read lock and squad index pass.
+#[tauri::command(async)]
+fn career_bootstrap(state: State<AppState>) -> Result<CareerBootstrap, String> {
+    with_career_read(&state, "career_bootstrap", |w, c, _| {
+        Ok(fsw_core::model::squad_index::with(w, || {
+            let header = view::header(w, c);
+            let agenda = (!header.out_of_work
+                && !header.retired_spectator
+                && header.seat.person.is_none()
+                && career::agenda::hud_ready(c))
+            .then(|| career::agenda::view_hud_read(w, c));
+            let phone_badge = fsw_core::talk::phone::badge(c);
+            let own_player_ids = if c.seat.at_club() { w.squad(c.club_id).map(|p| p.id).collect() } else { Vec::new() };
+            let talks = ai::talk_summaries(c);
+            let portal = (c.seat.at_club() && !header.out_of_work && !header.retired_spectator).then(|| {
+                let opp_id = header.next_fixture.as_ref().map(|f| if f.home_id == header.club_id { f.away_id } else { f.home_id });
+                PortalBootstrap {
+                    inbox_view: career::inbox::view(w, c),
+                    news_feed: career::news::feed(w, c),
+                    fixtures: view::club_fixtures(w, c, c.club_id),
+                    table: view::table(w, c, header.competition_id),
+                    finances: view::finances(w, c),
+                    training: career::training::view_for_window(w, c, None, Some(14)),
+                    opp_report: opp_id.and_then(|id| tactics_lab::opposition_report(w, c, id)),
+                }
+            });
+            CareerBootstrap { header, agenda, phone_badge, own_player_ids, talks, portal }
+        }))
+    })
 }
 
 #[tauri::command(async)]
@@ -1666,6 +1731,8 @@ pub fn run() {
             dynamics_add_mentoring,
             dynamics_remove_mentoring,
             dynamics_set_mentoring_delegate,
+            career_bootstrap,
+            phone::phone_badge,
             phone::phone_view,
             phone::phone_open_dm,
             phone::phone_send_kickchat,
@@ -1712,6 +1779,10 @@ pub fn run() {
                 diagnostics::log("info", &note);
             }
             app.manage(ai::AiState::new(dir.clone()));
+            let bg_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                bg_handle.state::<ai::AiState>().background_init().await;
+            });
             app.manage(voice::VoiceState::new(dir.clone()));
             app.manage(portraits::PortraitState::new(dir));
             let save_state = saves::SaveState::default();

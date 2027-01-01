@@ -465,11 +465,11 @@ pub fn nation_of(world: &World, career: &Career, who: Who) -> String {
             }
         }
         Who::Player(id) | Who::Guardian(id) => world.player(id).map(|p| p.person.nationality.clone()).unwrap_or_default(),
-        Who::Staff(id) => world.staff.iter().find(|s| s.id == id).map(|s| s.person.nationality.clone()).unwrap_or_default(),
-        Who::Owner(id) => world.owners.iter().find(|o| o.id == id).map(|o| o.person.nationality.clone()).unwrap_or_default(),
-        Who::Agent(id) => world.agents.iter().find(|a| a.id == id).map(|a| a.person.nationality.clone()).unwrap_or_default(),
-        Who::Journalist(id) => world.journalists.iter().find(|j| j.id == id).map(|j| j.person.nationality.clone()).unwrap_or_default(),
-        Who::Referee(id) => world.referees.iter().find(|r| r.id == id).map(|r| r.person.nationality.clone()).unwrap_or_default(),
+        Who::Staff(id) => world.staff_member(id).map(|s| s.person.nationality.clone()).unwrap_or_default(),
+        Who::Owner(id) => world.owner(id).map(|o| o.person.nationality.clone()).unwrap_or_default(),
+        Who::Agent(id) => world.agent(id).map(|a| a.person.nationality.clone()).unwrap_or_default(),
+        Who::Journalist(id) => world.journalist(id).map(|j| j.person.nationality.clone()).unwrap_or_default(),
+        Who::Referee(id) => world.referee(id).map(|r| r.person.nationality.clone()).unwrap_or_default(),
     }
 }
 
@@ -532,12 +532,10 @@ fn region_of(nation: &str) -> &'static str {
 fn contact_personality_call_tolerance(world: &World, who: Who) -> i32 {
     // Positive = welcomes phone calls; Negative = hates unexpected calls.
     match who {
-        Who::Agent(id) => world.agents.iter().find(|a| a.id == id).map(|a| 12 + (i32::from(a.network) - 50) / 5).unwrap_or(10),
-        Who::Journalist(id) => world.journalists.iter().find(|j| j.id == id).map(|j| 10 + (i32::from(j.persistence) - 50) / 5).unwrap_or(8),
+        Who::Agent(id) => world.agent(id).map(|a| 12 + (i32::from(a.network) - 50) / 5).unwrap_or(10),
+        Who::Journalist(id) => world.journalist(id).map(|j| 10 + (i32::from(j.persistence) - 50) / 5).unwrap_or(8),
         Who::Owner(id) => world
-            .owners
-            .iter()
-            .find(|o| o.id == id)
+            .owner(id)
             .map(|o| (i32::from(o.involvement) - 50) / 4 - if o.personality.patience < 40 { 8 } else { 0 })
             .unwrap_or(-5),
         Who::Player(id) => world
@@ -557,9 +555,7 @@ fn contact_personality_call_tolerance(world: &World, who: Who) -> i32 {
             })
             .unwrap_or(0),
         Who::Staff(id) => world
-            .staff
-            .iter()
-            .find(|s| s.id == id)
+            .staff_member(id)
             .map(|s| if s.personality.professionalism >= 70 { 4 } else { 0 })
             .unwrap_or(2),
         Who::Guardian(_) => -6, // parents/guardians prefer scheduled or polite texts first
@@ -569,10 +565,30 @@ fn contact_personality_call_tolerance(world: &World, who: Who) -> i32 {
 
 /// Live availability and phone-call etiquette for `who` right now.
 pub fn availability(world: &World, career: &Career, who: Who) -> Availability {
+    availability_inner(world, career, who, None)
+}
+
+fn availability_cached(world: &World, career: &Career, who: Who, cache: &whereabouts::WhereaboutsCache<'_>) -> Availability {
+    availability_inner(world, career, who, Some(cache))
+}
+
+fn availability_inner(
+    world: &World,
+    career: &Career,
+    who: Who,
+    cache: Option<&whereabouts::WhereaboutsCache<'_>>,
+) -> Availability {
     let now = whereabouts::current_minute(career);
     let my_nation = world.club(career.club_id).map(|c| c.nation.as_str()).unwrap_or("England");
     let their_nation = nation_of(world, career, who);
-    let is_external = club_of(world, career, who) != Some(career.club_id) && !matches!(who, Who::Agent(_) if world.squad(career.club_id).any(|p| p.agent_id == Some(match who { Who::Agent(a) => a, _ => 0 })));
+    let is_club_agent = match who {
+        Who::Agent(a) => match cache {
+            Some(c) => c.club_agent_ids.contains(&a),
+            None => world.squad(career.club_id).any(|p| p.agent_id == Some(a)),
+        },
+        _ => false,
+    };
+    let is_external = club_of(world, career, who) != Some(career.club_id) && !is_club_agent;
 
     // Local time for external abroad contacts.
     let local_minute = if is_external && !their_nation.is_empty() && !their_nation.eq_ignore_ascii_case(my_nation) {
@@ -618,7 +634,11 @@ pub fn availability(world: &World, career: &Career, who: Who) -> Availability {
     }
 
     // Check actual live whereabouts from the world simulation.
-    if let Some(wb) = whereabouts::whereabouts(world, career, who, now) {
+    let wb = match cache {
+        Some(c) => whereabouts::whereabouts_cached(world, career, who, now, c),
+        None => whereabouts::whereabouts(world, career, who, now),
+    };
+    if let Some(wb) = wb {
         let doing = wb.doing.clone();
         let lower = doing.to_lowercase();
         if lower.contains("training") || lower.contains("pitch") || lower.contains("recovery") || lower.contains("session") || lower.contains("drill") {
@@ -1359,10 +1379,67 @@ pub fn talk_kind_for(world: &World, career: &Career, who: Who) -> Option<super::
 
 // ------------------------------------------------------------------ phone view
 
+/// Lightweight phone FAB / notification summary (no contacts or thread rendering).
+#[derive(Debug, Clone, Serialize)]
+pub struct PhoneBadge {
+    pub clock: String,
+    pub silent: bool,
+    pub unread_kickchat: u32,
+    pub unread_calls: u32,
+    pub pending_invites: u32,
+    pub unread_news: u32,
+    pub incoming_call: Option<IncomingCall>,
+}
+
+/// Fast read-only unread & incoming-call summary for the closed Phone FAB.
+pub fn badge(career: &Career) -> PhoneBadge {
+    let now = whereabouts::current_minute(career);
+    let unread_kickchat: u32 = career.talk.phone.threads.iter().filter(|t| !t.muted).map(|t| u32::from(t.unread)).sum();
+    let unread_calls: u32 = career.talk.phone.calls.iter().filter(|c| c.unread).count() as u32
+        + if career.talk.phone.incoming_call.is_some() { 1 } else { 0 };
+    let pending_invites: u32 = career.talk.phone.group_invites.iter().filter(|g| g.status == InviteStatus::Pending).count() as u32;
+    let unread_news: u32 = crate::career::news::unread_ours(career) as u32;
+    PhoneBadge {
+        clock: agenda::clock(now),
+        silent: career.talk.phone.silent,
+        unread_kickchat,
+        unread_calls,
+        pending_invites,
+        unread_news,
+        incoming_call: career.talk.phone.incoming_call.clone(),
+    }
+}
+
+/// True when the phone contacts and core groups have already been bootstrapped.
+pub fn is_ready(career: &Career) -> bool {
+    career.talk.phone.bootstrapped && !career.talk.phone.contacts.is_empty()
+}
+
 pub fn view(world: &World, career: &mut Career) -> PhoneView {
     ensure_initialized(world, career);
+    view_read(world, career)
+}
+
+/// Read-only phone view using a single shared `WhereaboutsCache` and precomputed
+/// `present_here` set so building contacts and threads is O(contacts), not O(contacts * world).
+pub fn view_read(world: &World, career: &Career) -> PhoneView {
     let club = career.club_id;
     let now = whereabouts::current_minute(career);
+    let wb_cache = whereabouts::WhereaboutsCache::new(world, career, now);
+    let agenda_active = agenda::active(career);
+    let present_here: std::collections::HashSet<Who> = if agenda_active {
+        agenda::present_cached(world, career, &wb_cache).into_iter().collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let wants_talk_set: std::collections::HashSet<Who> = career
+        .talk
+        .comms
+        .requests
+        .iter()
+        .filter(|r| r.answered.is_none())
+        .map(|r| r.from)
+        .collect();
 
     let mut contacts: Vec<ContactView> = career
         .talk
@@ -1378,7 +1455,7 @@ pub fn view(world: &World, career: &mut Career) -> PhoneView {
                 _ => match who {
                     Who::Owner(_) => if at_club { "board" } else { "external" },
                     Who::Staff(sid) => {
-                        if world.club_board(club).any(|b| b.id == sid) {
+                        if wb_cache.club_board_ids.contains(&sid) {
                             "board"
                         } else if at_club {
                             "staff"
@@ -1397,6 +1474,11 @@ pub fn view(world: &World, career: &mut Career) -> PhoneView {
                 Who::Player(pid) => Some(career.talk.mood(pid)),
                 _ => None,
             };
+            let can_meet_in_person = if agenda_active {
+                present_here.contains(&who)
+            } else {
+                comms::can_meet(world, career, who).is_ok()
+            };
             ContactView {
                 who,
                 key: who.key(),
@@ -1412,9 +1494,9 @@ pub fn view(world: &World, career: &mut Career) -> PhoneView {
                 represents: entry.represents,
                 trust: rel.trust,
                 mood,
-                availability: availability(world, career, who),
-                wants_talk: career.talk.comms.requests.iter().any(|r| r.from == who && r.answered.is_none()),
-                can_meet_in_person: comms::can_meet(world, career, who).is_ok(),
+                availability: availability_cached(world, career, who, &wb_cache),
+                wants_talk: wants_talk_set.contains(&who),
+                can_meet_in_person,
             }
         })
         .collect();
@@ -1426,38 +1508,46 @@ pub fn view(world: &World, career: &mut Career) -> PhoneView {
         .phone
         .threads
         .iter()
-        .map(|t| thread_to_view(world, career, t))
+        .map(|t| thread_to_view_cached(world, career, t, Some(&wb_cache)))
         .collect();
     threads.sort_by(|a, b| (b.last_date, b.last_minute, b.unread).cmp(&(a.last_date, a.last_minute, a.unread)));
 
-    let unread_kickchat: u32 = career.talk.phone.threads.iter().filter(|t| !t.muted).map(|t| u32::from(t.unread)).sum();
-    let unread_calls: u32 = career.talk.phone.calls.iter().filter(|c| c.unread).count() as u32
-        + if career.talk.phone.incoming_call.is_some() { 1 } else { 0 };
-    let pending_invites: u32 = career.talk.phone.group_invites.iter().filter(|g| g.status == InviteStatus::Pending).count() as u32;
-    let unread_news: u32 = crate::career::news::unread_ours(career) as u32;
+    let summary = badge(career);
 
     PhoneView {
         date: career.date,
         minute: now,
-        clock: agenda::clock(now),
+        clock: summary.clock,
         place: agenda::place(career).title().into(),
-        silent: career.talk.phone.silent,
-        unread_kickchat,
-        unread_calls,
-        pending_invites,
-        unread_news,
+        silent: summary.silent,
+        unread_kickchat: summary.unread_kickchat,
+        unread_calls: summary.unread_calls,
+        pending_invites: summary.pending_invites,
+        unread_news: summary.unread_news,
         contacts,
         threads,
         group_invites: career.talk.phone.group_invites.iter().rev().cloned().collect(),
         calls: career.talk.phone.calls.iter().rev().take(40).cloned().collect(),
-        incoming_call: career.talk.phone.incoming_call.clone(),
+        incoming_call: summary.incoming_call,
         pending_lookups: career.talk.phone.pending_lookups.len(),
     }
 }
 
 fn thread_to_view(world: &World, career: &Career, t: &KickChatThread) -> ThreadView {
+    thread_to_view_cached(world, career, t, None)
+}
+
+fn thread_to_view_cached(
+    world: &World,
+    career: &Career,
+    t: &KickChatThread,
+    cache: Option<&whereabouts::WhereaboutsCache<'_>>,
+) -> ThreadView {
     let availability = match t.kind {
-        ThreadKind::Direct { who } => Some(availability(world, career, who)),
+        ThreadKind::Direct { who } => Some(match cache {
+            Some(c) => availability_cached(world, career, who, c),
+            None => availability(world, career, who),
+        }),
         _ => None,
     };
     ThreadView {
@@ -3707,4 +3797,27 @@ mod tests {
         assert!(after.trust - before.trust <= 2, "trust moved {} -> {}", before.trust, after.trust);
         assert!(after.respect - before.respect <= 1, "respect moved {} -> {}", before.respect, after.respect);
     }
+
+    #[test]
+    fn view_read_and_badge_match_full_view() {
+        let (world, mut career) = fixture();
+        ensure_initialized(&world, &mut career);
+        assert!(is_ready(&career));
+        let rv = view_read(&world, &career);
+        let mv = view(&world, &mut career);
+        assert_eq!(
+            serde_json::to_value(&rv).unwrap(),
+            serde_json::to_value(&mv).unwrap(),
+            "phone::view_read must match phone::view after ensure_initialized"
+        );
+        let b = badge(&career);
+        assert_eq!(b.clock, rv.clock);
+        assert_eq!(b.silent, rv.silent);
+        assert_eq!(b.unread_kickchat, rv.unread_kickchat);
+        assert_eq!(b.unread_calls, rv.unread_calls);
+        assert_eq!(b.pending_invites, rv.pending_invites);
+        assert_eq!(b.unread_news, rv.unread_news);
+        assert_eq!(b.incoming_call.is_some(), rv.incoming_call.is_some());
+    }
 }
+

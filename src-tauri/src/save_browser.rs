@@ -23,6 +23,21 @@ pub(crate) struct SavePreview {
     world_seed: String,
 }
 
+#[derive(Serialize)]
+pub(crate) struct CachedSavePreview {
+    snapshot: serde_json::Value,
+    size_bytes: u64,
+    saved_at: u64,
+    world_seed: String,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum PreviewOut {
+    Live(SavePreview),
+    Cached(CachedSavePreview),
+}
+
 fn read_preview(path: &Path) -> Result<SavePreview, String> {
     let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let (world, career) = db::load_career(path).map_err(|e| e.to_string())?;
@@ -34,13 +49,32 @@ fn read_preview(path: &Path) -> Result<SavePreview, String> {
     })
 }
 
+fn read_preview_fast(path: &Path) -> Result<PreviewOut, String> {
+    let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let mtime = metadata.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let saved_at = mtime.map(|d| d.as_secs()).unwrap_or(0);
+    if let Some(nanos) = mtime.map(|d| d.as_nanos()) {
+        if let Some(cached) = saves::read_meta(path).and_then(|m| m.preview) {
+            if cached.version == saves::PREVIEW_VERSION && cached.file_size == metadata.len() && cached.file_mtime_nanos == nanos {
+                return Ok(PreviewOut::Cached(CachedSavePreview {
+                    snapshot: cached.snapshot,
+                    size_bytes: metadata.len(),
+                    saved_at,
+                    world_seed: cached.world_seed,
+                }));
+            }
+        }
+    }
+    read_preview(path).map(PreviewOut::Live)
+}
+
 #[tauri::command(async)]
-pub(crate) async fn preview_save(app: tauri::AppHandle, path: String) -> Result<SavePreview, String> {
+pub(crate) async fn preview_save(app: tauri::AppHandle, path: String) -> Result<PreviewOut, String> {
     // Database reads run off the UI thread and never replace the running world,
     // set the current slot, run career setup, or write to the file.
     tauri::async_runtime::spawn_blocking(move || {
         let path = listed_path(&app, &path)?;
-        read_preview(&path)
+        read_preview_fast(&path)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -80,6 +114,7 @@ mod tests {
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(self.0.with_extension("json"));
         }
     }
     fn fixture() -> Fixture {
@@ -120,4 +155,31 @@ mod tests {
         assert!(read_preview(&f.0).is_err());
         assert_eq!(std::fs::read(&f.0).unwrap(), b"damaged save");
     }
+    #[test]
+    fn cached_sidecar_preview_matches_live_and_invalidates_on_change() {
+        let f = fixture();
+        let mut world = generate(&Pack::england(), 4242);
+        let club = world.clubs.iter().find(|c| world.competition(c.competition_id).is_some_and(|l| l.playable)).unwrap().id;
+        let career = career::new_career(&mut world, club, career::Seat::club(false, true)).unwrap();
+        saves::write(&f.0, &world, &career, "Sidecar test", false).unwrap();
+
+        let before = std::fs::read(&f.0).unwrap();
+        let fast = read_preview_fast(&f.0).unwrap();
+        assert!(matches!(fast, PreviewOut::Cached(_)), "sidecar preview should hit cache");
+        let live = read_preview(&f.0).unwrap();
+        assert_eq!(
+            serde_json::to_value(&fast).unwrap(),
+            serde_json::to_value(&live).unwrap(),
+            "cached preview JSON must match live preview"
+        );
+        assert_eq!(std::fs::read(&f.0).unwrap(), before, "preview must remain read-only");
+
+        // Deleting the sidecar falls back cleanly to live SQLite read without recreating the sidecar.
+        let sidecar = f.0.with_extension("json");
+        std::fs::remove_file(&sidecar).unwrap();
+        let fallback = read_preview_fast(&f.0).unwrap();
+        assert!(matches!(fallback, PreviewOut::Live(_)), "missing sidecar should fall back to live");
+        assert!(!sidecar.exists(), "read_preview_fast must not write sidecar files");
+    }
 }
+
