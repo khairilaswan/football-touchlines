@@ -39,6 +39,14 @@ crate::knobs! {
 }
 
 crate::knobs! {
+    FLOOR_KNOBS in "press_floor", group "talk", section "Who asks next at a press conference";
+    /// Questions that the reporters bring beyond what there is time for. Whoever you call on takes somebody else's place.
+    pub SPARE_QUESTIONS: u8 = 2 => [0, 4];
+    /// Trust lost in you by a reporter whose hand you keep passing over while you call on others again (once per conference).
+    pub SNUB_TRUST: i32 = 1 => [0, 10];
+}
+
+crate::knobs! {
     STORM_KNOBS in "press_storm", group "talk", section "Storming out of the press room";
     /// Board confidence lost when you leave before the last question (capped by "AI-led press conferences > board per conference").
     pub STORM_BOARD: f32 = 1.0 => [0.0, 10.0];
@@ -333,6 +341,13 @@ pub struct Reporter {
     pub asked: u8,
     /// 1 sober to 100 sensational (their outlet's and their own).
     pub sensational: u8,
+    /// How often the manager called on somebody else while this hand was up
+    /// for a first question.
+    #[serde(default)]
+    pub passed: u8,
+    /// The room has noticed that this one is passed over. Once is enough.
+    #[serde(default)]
+    pub snubbed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -350,6 +365,9 @@ pub struct Question {
     /// The manager's old words, read back to him.
     #[serde(default)]
     pub quote: Option<String>,
+    /// The model's words for it, as long as it is the next one in line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worded: Option<String>,
 }
 
 /// The next morning's papers.
@@ -369,8 +387,14 @@ pub struct Headline {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Presser {
     pub reporters: Vec<Reporter>,
+    /// Questions still to ask. There are more than the press officer allows,
+    /// so whoever is called on takes the place of somebody else.
     pub queue: Vec<Question>,
     pub current: Option<Question>,
+    /// Reporters with a hand up, in the order in which the press officer
+    /// would take them. Only between two questions, when nobody has the floor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hands: Vec<usize>,
     /// Main questions asked so far (excluding follow-ups).
     pub asked: u8,
     /// Main questions the press officer allows.
@@ -740,6 +764,8 @@ fn reporters(world: &World, career: &Career, n: usize, rng: &mut Rng) -> Vec<Rep
             warmth,
             asked: 0,
             sensational,
+            passed: 0,
+            snubbed: false,
         });
     }
     out
@@ -1210,7 +1236,7 @@ pub fn open_with_occasion(world: &World, career: &Career, fixture: Option<u32>, 
     ideas.sort_by(|a, b| b.weight.total_cmp(&a.weight));
     let mut chosen: Vec<Idea> = Vec::new();
     for idea in ideas {
-        if chosen.len() >= usize::from(planned) {
+        if chosen.len() >= usize::from(planned + SPARE_QUESTIONS()) {
             break;
         }
         let same = chosen.iter().filter(|c| c.angle == idea.angle).count();
@@ -1225,7 +1251,7 @@ pub fn open_with_occasion(world: &World, career: &Career, fixture: Option<u32>, 
     // Who asks what: the reporter whose angle it is, or whoever has asked least.
     let mut asked = vec![0u8; reps.len()];
     let mut queue: Vec<Question> = Vec::new();
-    for idea in chosen {
+    for (k, idea) in chosen.into_iter().enumerate() {
         let by = reps
             .iter()
             .enumerate()
@@ -1245,7 +1271,9 @@ pub fn open_with_occasion(world: &World, career: &Career, fixture: Option<u32>, 
                 } else {
                     0
                 };
-                (i32::from(asked[*i]) * 3 + fit + style_fit, *i)
+                // The cameras open with the question of the day.
+                let opens = if k == 0 && turn_of(&r.medium) == 0 { -8 } else { 0 };
+                (i32::from(asked[*i]) * 3 + fit + style_fit + opens, *i)
             })
             .map(|(i, _)| i)
             .unwrap_or(0);
@@ -1256,13 +1284,16 @@ pub fn open_with_occasion(world: &World, career: &Career, fixture: Option<u32>, 
             reps[by].style
         };
         let text = wrap(wrap_style, &idea.text, queue.is_empty(), &mut rng);
-        queue.push(Question { by, angle: idea.angle, text, about: idea.about, follow_up: false, quote: idea.quote });
+        queue.push(Question { by, angle: idea.angle, text, about: idea.about, follow_up: false, quote: idea.quote, worded: None });
     }
     let base = reps.iter().map(|r| -r.warmth).sum::<i32>() / reps.len().max(1) as i32;
+    // On a quiet day there are fewer questions than time.
+    let planned = planned.min(queue.len().clamp(1, 8) as u8);
     let mut p = Presser {
         reporters: reps,
         queue,
         current: None,
+        hands: vec![],
         asked: 0,
         planned,
         follow_ups: 0,
@@ -1281,19 +1312,106 @@ pub fn open_with_occasion(world: &World, career: &Career, fixture: Option<u32>, 
     Some(p)
 }
 
-/// Moves to the next question in the queue.
-fn next(p: &mut Presser) -> bool {
-    if p.queue.is_empty() {
+/// The order of a real press room: television first, then the papers, then
+/// radio and everybody else.
+fn turn_of(medium: &str) -> u8 {
+    let m = medium.to_lowercase();
+    if m.contains("tv") || m.contains("television") {
+        0
+    } else if m.contains("paper") {
+        1
+    } else {
+        2
+    }
+}
+
+/// Everybody who still has a question, in the order in which the press
+/// officer takes them: whoever has asked least, and then by [`turn_of`].
+fn waiting(p: &Presser) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    for q in &p.queue {
+        if q.by < p.reporters.len() && !out.contains(&q.by) {
+            out.push(q.by);
+        }
+    }
+    out.sort_by_key(|&i| (p.reporters[i].asked, turn_of(&p.reporters[i].medium)));
+    out
+}
+
+/// Gives the floor to a reporter who has a question, or to the one whom the
+/// press officer would take.
+fn give_floor(p: &mut Presser, reporter: Option<usize>) -> bool {
+    let Some(by) = reporter.or_else(|| waiting(p).first().copied()) else {
+        p.hands.clear();
         p.current = None;
         return false;
+    };
+    let Some(pos) = p.queue.iter().position(|q| q.by == by) else { return false };
+    let q = p.queue.remove(pos);
+    // The words of the model fitted this moment only.
+    for other in &mut p.queue {
+        other.worded = None;
     }
-    let q = p.queue.remove(0);
-    if let Some(r) = p.reporters.get_mut(q.by) {
-        r.asked += 1;
-    }
+    p.reporters[by].asked += 1;
     p.asked += 1;
+    p.hands.clear();
     p.current = Some(q);
     true
+}
+
+/// Moves on to the question that the press officer would take.
+fn next(p: &mut Presser) -> bool {
+    give_floor(p, None)
+}
+
+/// The conference with somebody on the floor. Whoever speaks while the hands
+/// are up answers the one whom the press officer points at.
+fn on_the_floor(p: &Presser) -> Presser {
+    let mut p = p.clone();
+    if p.current.is_none() && !p.hands.is_empty() {
+        next(&mut p);
+    }
+    p
+}
+
+/// A line of the conference, for the transcript.
+fn line(speaker: Option<&Reporter>, text: String, tone: Option<&str>) -> Turn {
+    Turn {
+        user: false,
+        text,
+        tone: tone.map(Into::into),
+        by_ai: false,
+        note: None,
+        speaker: speaker.map(self::speaker),
+        speaker_who: speaker.map(|r| Who::Journalist(r.id)),
+        pace: None,
+        mood: None,
+        deltas: Vec::new(),
+        delta_reasons: Vec::new(),
+        quote: None,
+        show: None,
+        suggested_offer: None,
+        suggested_tactic: None,
+    }
+}
+
+/// What the press officer says.
+fn officer(text: &str) -> Turn {
+    Turn { speaker: Some("Press officer".into()), ..line(None, text.into(), Some("room")) }
+}
+
+/// The reporter on the floor asks.
+fn ask(c: &mut Conversation) {
+    let Some(p) = c.presser.as_mut() else { return };
+    let (Some(r), Some(q)) = (p.asker().cloned(), p.current.as_mut()) else { return };
+    let by_ai = q.worded.is_some();
+    if let Some(words) = q.worded.take() {
+        q.text = words;
+    }
+    let turn = Turn { by_ai, quote: q.quote.clone(), ..line(Some(&r), q.text.clone(), None) };
+    c.turns.push(turn);
+    c.with = Who::Journalist(r.id);
+    c.with_name = r.name;
 }
 
 /// "Name (Outlet)", for the transcript.
@@ -1303,23 +1421,18 @@ pub fn speaker(r: &Reporter) -> String {
 
 /// The opening lines: the press officer starts things, the first reporter asks.
 pub fn opening(p: &Presser) -> Vec<Turn> {
-    let mut out = Vec::new();
     let room: Vec<String> = p.reporters.iter().map(|r| r.outlet.clone()).collect();
-    let line = format!(
-        "{} reporters are in: {}. The press officer opens: \"Right, we'll make a start. {} questions today, please.\"",
+    const COUNT: [&str; 9] = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
+    let text = format!(
+        "{} reporters are in: {}. The press officer opens: \"Right, we'll make a start. {} question{} today, please.\"",
         p.reporters.len(),
         room.join(", "),
-        match p.planned {
-            4 => "Four",
-            5 => "Five",
-            6 => "Six",
-            7 => "Seven",
-            _ => "Eight",
-        }
+        COUNT[usize::from(p.planned).min(8)],
+        if p.planned == 1 { "" } else { "s" }
     );
-    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, speaker_who: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None, suggested_tactic: None });
+    let mut out = vec![line(None, text, Some("room"))];
     if let (Some(q), Some(r)) = (&p.current, p.asker()) {
-        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), speaker_who: Some(Who::Journalist(r.id)), pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: q.quote.clone(), show: None, suggested_offer: None, suggested_tactic: None });
+        out.push(Turn { quote: q.quote.clone(), ..line(Some(r), q.text.clone(), None) });
     }
     out
 }
@@ -1535,7 +1648,7 @@ fn follow_up(p: &Presser, a: Approach, said: &str, q: &Question, rng: &mut Rng) 
             ],
         );
         let short = short_quote(&q.text, 110);
-        return Some(Question { by: q.by, angle: q.angle, text: t.replace("{q}", &short), about: q.about, follow_up: true, quote: None });
+        return Some(Question { by: q.by, angle: q.angle, text: t.replace("{q}", &short), about: q.about, follow_up: true, quote: None, worded: None });
     }
     // A bold line: the tabloids want more.
     let tab = p.reporters.iter().position(|x| x.style == Style::Tabloid).unwrap_or(q.by);
@@ -1544,11 +1657,11 @@ fn follow_up(p: &Presser, a: Approach, said: &str, q: &Question, rng: &mut Rng) 
             Some(_) => "So is he going to be dropped?",
             None => pick(rng, &["Which players are you talking about?", "Strong words. Are you saying some of them aren't good enough for this club?"]),
         };
-        return Some(Question { by: tab, angle: Angle::DressingRoom, text: t.into(), about: q.about, follow_up: true, quote: None });
+        return Some(Question { by: tab, angle: Angle::DressingRoom, text: t.into(), about: q.about, follow_up: true, quote: None, worded: None });
     }
     if a == Approach::Confident && matches!(q.angle, Angle::Table | Angle::Result | Angle::Rivalry) && rng.chance(0.45) {
         let t = pick(rng, &["So you're guaranteeing it?", "Is that a promise to the fans?", "Will you put your job on that?"]);
-        return Some(Question { by: tab, angle: q.angle, text: t.into(), about: None, follow_up: true, quote: None });
+        return Some(Question { by: tab, angle: q.angle, text: t.into(), about: None, follow_up: true, quote: None, worded: None });
     }
     if a == Approach::MindGames && rng.chance(0.5) {
         return Some(Question {
@@ -1558,6 +1671,7 @@ fn follow_up(p: &Presser, a: Approach, said: &str, q: &Question, rng: &mut Rng) 
             about: None,
             follow_up: true,
             quote: None,
+            worded: None,
         });
     }
     None
@@ -1571,7 +1685,7 @@ pub fn answer(world: &World, career: &Career, conv: &Conversation, text: &str, a
 /// [`answer`], with `follow` deciding whether the asker presses the point
 /// (the model's call in AI-led press conferences; `None`: the rules').
 fn answer_with(world: &World, career: &Career, conv: &Conversation, text: &str, a: Approach, follow: Option<bool>) -> Option<Answer> {
-    let p = conv.presser.as_ref()?;
+    let p = &on_the_floor(conv.presser.as_ref()?);
     let q = p.current.clone()?;
     let r = p.reporters.get(q.by)?.clone();
     let (_, clean) = chat::parse_user_tone(text);
@@ -1685,13 +1799,13 @@ fn answer_with(world: &World, career: &Career, conv: &Conversation, text: &str, 
             )
         };
         let quote_meta = format!("{} ({}) — \"{}\"", super::day_text(old.date), old.outlet, old.text);
-        ans.next = Some(Question { by, angle: Angle::Callback, text: t, about: q.about, follow_up: true, quote: Some(quote_meta) });
+        ans.next = Some(Question { by, angle: Angle::Callback, text: t, about: q.about, follow_up: true, quote: Some(quote_meta), worded: None });
         ans.follow_up = true;
     } else if let Some(fq) = match follow {
         None => follow_up(&p2, a, &said, &q, &mut rng),
         Some(true) if p2.follow_ups < MAX_FOLLOW_UPS() && !q.follow_up => {
             let t = format!("Can I just press you on that? {}", short_quote(&q.text, 110));
-            Some(Question { by: q.by, angle: q.angle, text: t, about: q.about, follow_up: true, quote: None })
+            Some(Question { by: q.by, angle: q.angle, text: t, about: q.about, follow_up: true, quote: None, worded: None })
         }
         Some(_) => None,
     } {
@@ -1729,7 +1843,7 @@ fn reaction_line(key: &str, r: &Reporter, rng: &mut Rng) -> String {
 /// The prompt for a model to word the asker's reaction and the next question.
 pub fn plan(world: &World, career: &Career, conv: &Conversation, text: &str, a: Approach, rich: u8) -> Option<Plan> {
     let ans = answer(world, career, conv, text, a)?;
-    let p = conv.presser.as_ref()?;
+    let p = &on_the_floor(conv.presser.as_ref()?);
     let q = p.current.as_ref()?;
     let r = p.reporters.get(q.by)?;
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("press-r-{}-{}", conv.id, conv.turns.len())));
@@ -1856,7 +1970,7 @@ pub fn plan(world: &World, career: &Career, conv: &Conversation, text: &str, a: 
 /// across and what it does (inside the caps), whether the asker presses
 /// the point, and words the reaction and the next question.
 pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str, rich: u8) -> Option<Plan> {
-    let p = conv.presser.as_ref()?;
+    let p = &on_the_floor(conv.presser.as_ref()?);
     let q = p.current.clone()?;
     let r = p.reporters.get(q.by)?;
     // Fallback (model fails): the rules, reading the words as before.
@@ -2154,6 +2268,11 @@ pub fn apply(
     led: bool,
 ) -> Result<ConversationView, String> {
     let i = career.talk.conversations.iter().position(|c| c.id == conv_id && c.open).ok_or("That conversation has ended.")?;
+    let c = &mut career.talk.conversations[i];
+    if approach != Some(Approach::Goodbye) && c.presser.as_ref().is_some_and(|p| !p.hands.is_empty()) {
+        c.presser.as_mut().map(next);
+        ask(c);
+    }
     let conv = career.talk.conversations[i].clone();
     let (_, clean_text) = chat::parse_user_tone(text);
     // AI-led with an answer from the model: its verdict decides (a broken
@@ -2455,6 +2574,7 @@ pub fn apply(
 
     // Book-keeping.
     let mut stance_saved = None;
+    let mut moves_on = false;
     {
         let c = &mut career.talk.conversations[i];
         // Attach player/squad reaction notes to the manager's answer bubble so it is
@@ -2584,35 +2704,34 @@ pub fn apply(
                 pr.current = Some(n.clone());
             }
             Some(_) => {
-                next(pr);
+                pr.current = None;
+                let hands = waiting(pr);
+                // The model has worded the question of whoever is first in line.
+                if let (Some(words), Some(first)) = (&ai_question, hands.first()) {
+                    if let Some(q) = pr.queue.iter_mut().find(|q| q.by == *first) {
+                        q.worded = Some(words.clone());
+                    }
+                }
+                pr.hands = hands;
+                moves_on = true;
             }
             None => pr.current = None,
         }
-        if let Some(nq) = pr.current.clone() {
+        if moves_on {
+            if ans.last {
+                c.turns.push(officer("Last question, please."));
+            }
+            // With one hand up there is nothing to choose.
+            if c.presser.as_ref().is_some_and(|p| p.hands.len() < 2) {
+                c.presser.as_mut().map(next);
+                ask(c);
+            }
+        } else if let Some(nq) = pr.current.clone() {
             let nr = pr.reporters[nq.by].clone();
             let has_ai_q = ai_question.is_some();
             let qt = ai_question.unwrap_or(nq.text.clone());
             if let Some(cur) = pr.current.as_mut() {
                 cur.text = qt.clone();
-            }
-            if ans.last {
-                c.turns.push(Turn {
-                    user: false,
-                    text: "Last question, please.".into(),
-                    tone: Some("room".into()),
-                    by_ai: false,
-                    note: None,
-                    speaker: Some("Press officer".into()),
-                    speaker_who: None,
-                    pace: None,
-                    mood: None,
-                    deltas: Vec::new(),
-                    delta_reasons: Vec::new(),
-                    quote: None,
-                    show: None,
-                    suggested_offer: None,
-                    suggested_tactic: None,
-                });
             }
             c.turns.push(Turn {
                 user: false,
@@ -2643,148 +2762,61 @@ pub fn apply(
             said.drain(0..n - KEEP_SAID);
         }
     }
-    let done = career.talk.conversations[i].presser.as_ref().is_some_and(|p| p.current.is_none());
+    let done = career.talk.conversations[i].presser.as_ref().is_some_and(|p| p.current.is_none() && p.hands.is_empty());
     if done {
         let c = &mut career.talk.conversations[i];
-        c.turns.push(Turn {
-            user: false,
-            text: "Thank you, everyone. That's all for today.".into(),
-            tone: Some("room".into()),
-            by_ai: false,
-            note: None,
-            speaker: Some("Press officer".into()),
-            speaker_who: None,
-            pace: None,
-            mood: None,
-            deltas: Vec::new(),
-            delta_reasons: Vec::new(),
-            quote: None,
-            show: None,
-            suggested_offer: None,
-            suggested_tactic: None,
-        });
+        c.turns.push(officer("Thank you, everyone. That's all for today."));
         return chat::finish(world, career, conv_id);
     }
     let c = career.talk.conversations[i].clone();
     Ok(chat::view(world, career, &c))
 }
 
-/// Lets the manager call on a specific journalist in the press room instead of
-/// the currently queued asker (C1.21). Dodging a hostile/probing journalist
-/// cools their warmth and slightly raises the room temperature.
-pub fn pick_reporter(world: &World, career: &mut Career, conv_id: u32, reporter_idx: usize) -> Result<ConversationView, String> {
+/// Who asks next, while the hands are up: the reporter the manager calls on,
+/// or with `None` the one whom the press officer points at. Once somebody has
+/// the floor the question stands, and the manager can only answer it.
+pub fn call_on(world: &World, career: &mut Career, conv_id: u32, reporter: Option<usize>) -> Result<ConversationView, String> {
     let i = career.talk.conversations.iter().position(|c| c.id == conv_id && c.open).ok_or("That press conference has ended.")?;
-    let Some(pr) = career.talk.conversations[i].presser.as_mut() else {
-        return Err("Not a press conference.".into());
-    };
-    if reporter_idx >= pr.reporters.len() {
-        return Err("No such reporter in the room.".into());
-    }
-    let current_by = pr.current.as_ref().map(|q| q.by);
-    if current_by == Some(reporter_idx) {
-        let c = career.talk.conversations[i].clone();
-        return Ok(chat::view(world, career, &c));
-    }
-    // Dodging a hostile or probing reporter who currently has the floor heats the room slightly.
-    let mut skipped_note: Option<String> = None;
-    let mut skipped_jid: Option<Id> = None;
-    if let Some(prev_by) = current_by {
-        if let Some(prev_r) = pr.reporters.get_mut(prev_by) {
-            if matches!(prev_r.style, Style::Hostile | Style::Probing) {
-                prev_r.warmth = (prev_r.warmth - 1).clamp(-10, 10);
-                pr.heat = (pr.heat + 1).clamp(-10, 10);
-                skipped_jid = Some(prev_r.id);
-                skipped_note = Some(format!("You passed over {} — the room noticed.", prev_r.name));
-            }
-        }
-    }
-    // Pull a queued question from `reporter_idx` if one exists; otherwise pick a
-    // different queued question for them, or reassign the current question without duplicating it.
-    // Never re-queue a skipped follow-up as a fresh main question.
-    let next_q = if let Some(pos) = pr.queue.iter().position(|q| q.by == reporter_idx) {
-        let mut q = pr.queue.remove(pos);
-        if let Some(old) = pr.current.take() {
-            if !old.follow_up {
-                pr.queue.insert(0, old);
-            }
-        }
-        q.by = reporter_idx;
-        q.follow_up = false;
-        Some(q)
-    } else if !pr.queue.is_empty() {
-        let mut q = pr.queue.remove(0);
-        if let Some(old) = pr.current.take() {
-            if !old.follow_up {
-                pr.queue.push(old);
-            }
-        }
-        q.by = reporter_idx;
-        q.follow_up = false;
-        Some(q)
-    } else if let Some(mut cur) = pr.current.take() {
-        cur.by = reporter_idx;
-        cur.follow_up = false;
-        Some(cur)
-    } else {
-        None
-    };
-    let Some(nq) = next_q else {
-        let c = career.talk.conversations[i].clone();
-        return Ok(chat::view(world, career, &c));
-    };
-    let nr = pr.reporters[reporter_idx].clone();
-    pr.current = Some(nq.clone());
     let c = &mut career.talk.conversations[i];
-    // Replace the pending unanswered question turn (including tone-tagged AI
-    // follow-ups) rather than stacking duplicates on repeated clicks.
-    if let Some(last) = c.turns.last() {
-        if !last.user && last.speaker.is_some() && !matches!(last.tone.as_deref(), Some("room") | Some("aside")) {
-            c.turns.pop();
+    let pr = c.presser.as_mut().ok_or("Not a press conference.")?;
+    if pr.hands.is_empty() {
+        return Err("Somebody has the floor already. Answer first, then call on the next one.".into());
+    }
+    let mut snubbed: Vec<Reporter> = Vec::new();
+    if let Some(by) = reporter {
+        if !pr.hands.contains(&by) {
+            return Err("They have no question for you.".into());
+        }
+        // Calling on the same people again and again while others never get a word in is noticed.
+        let again = pr.reporters[by].asked > 0;
+        for k in pr.hands.clone() {
+            let r = &mut pr.reporters[k];
+            if k == by || r.asked > 0 {
+                continue;
+            }
+            r.passed = r.passed.saturating_add(1);
+            if again && r.passed >= 2 && !r.snubbed {
+                r.snubbed = true;
+                r.warmth = (r.warmth - 1).max(-10);
+                snubbed.push(r.clone());
+            }
+        }
+        if !snubbed.is_empty() {
+            pr.heat = (pr.heat + 1).min(10);
+            let names: Vec<&str> = snubbed.iter().map(|r| r.name.as_str()).collect();
+            let who = match names.split_last() {
+                Some((last, rest)) if !rest.is_empty() => format!("{} and {last} are", rest.join(", ")),
+                _ => format!("{} is", names[0]),
+            };
+            let text = format!("You call on {} again. {who} still waiting for a first question, and the room notices.", pr.reporters[by].name);
+            c.turns.push(line(None, text, Some("room")));
         }
     }
-    if let Some(note) = skipped_note {
-        let dup = c.turns.last().is_some_and(|t| t.tone.as_deref() == Some("room") && t.text == note);
-        if !dup {
-            c.turns.push(Turn {
-                user: false,
-                text: note,
-                tone: Some("room".into()),
-                by_ai: false,
-                note: None,
-                speaker: None,
-                speaker_who: None,
-                pace: None,
-                mood: None,
-                deltas: Vec::new(),
-                delta_reasons: Vec::new(),
-                quote: None,
-                show: None,
-                suggested_offer: None,
-                suggested_tactic: None,
-            });
-        }
-    }
-    c.turns.push(Turn {
-        user: false,
-        text: nq.text,
-        tone: None,
-        by_ai: false,
-        note: None,
-        speaker: Some(speaker(&nr)),
-        speaker_who: Some(Who::Journalist(nr.id)),
-        pace: None,
-        mood: None,
-        deltas: Vec::new(),
-        delta_reasons: Vec::new(),
-        quote: nq.quote,
-        show: None,
-        suggested_offer: None,
-        suggested_tactic: None,
-    });
-    c.with = Who::Journalist(nr.id);
-    c.with_name = nr.name.clone();
-    if let Some(jid) = skipped_jid {
-        relations::adjust(career, Who::Journalist(jid), Who::User, -1, 0, 0);
+    let pr = c.presser.as_mut().ok_or("Not a press conference.")?;
+    give_floor(pr, reporter);
+    ask(c);
+    for r in &snubbed {
+        relations::adjust(career, Who::Journalist(r.id), Who::User, -SNUB_TRUST(), 0, 0);
     }
     let c = career.talk.conversations[i].clone();
     Ok(chat::view(world, career, &c))

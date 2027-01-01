@@ -9,7 +9,7 @@ import type { Presser, Turn } from "../../types";
 import { motionReduced } from "../../ui/prefs";
 import { useVoice } from "../../voice/player";
 import { ANGLE, OnRecord, STYLE } from "../PressRoom";
-import { aboutRoom, beats, eagerness, spoken, takes, whoSays, type Seat } from "./plan";
+import { aboutRoom, beats, spoken, takes, whoSays, type Seat } from "./plan";
 import type { PressRoomView, PressSetup } from "./room";
 import "./press3d.css";
 
@@ -44,8 +44,11 @@ export default function PressRoom3D({
   busy,
   saying,
   aloud,
+  hands,
   quality,
   onPickReporter,
+  onLook,
+  onReady,
   onLost,
   onSlow,
   handle,
@@ -61,8 +64,14 @@ export default function PressRoom3D({
   saying: string | null;
   /** A voice reads the lines. */
   aloud: boolean;
+  /** Whose hands are up now. */
+  hands: number[];
   quality: Quality;
   onPickReporter: (reporter: number) => void;
+  /** The player looks at somebody who can be called on. */
+  onLook: (at: boolean) => void;
+  /** The room is there to be seen, or gone again. */
+  onReady: (ready: boolean) => void;
   onLost: () => void;
   onSlow: () => void;
   handle: Ref<PressRoomHandle>;
@@ -77,12 +86,12 @@ export default function PressRoom3D({
   const tags = useRef(new Map<number, HTMLSpanElement>());
   const { reporters } = presser;
   const floor = open ? (presser.current?.by ?? null) : null;
-  const may = (i: number) => open && !busy && !leaving && i !== floor;
+  const may = (i: number) => open && !busy && !leaving && !!presser.hands?.includes(i);
   function call(i: number) {
     if (may(i)) onPickReporter(i);
   }
-  const now = useRef({ call, onLost, onSlow, seat });
-  now.current = { call, onLost, onSlow, seat };
+  const now = useRef({ call, onLost, onSlow, onReady, seat });
+  now.current = { call, onLost, onSlow, onReady, seat };
 
   useEffect(() => {
     // A canvas whose picture was given back can not be drawn on again, so each room gets its own.
@@ -146,9 +155,16 @@ export default function PressRoom3D({
   }, [talk, quality]);
 
   useEffect(() => {
-    view?.feel({ heat: presser.heat, warmth: reporters.map((r) => r.warmth), asking: floor, eager: (i, own) => (open ? eagerness(presser, i, own) : 0) });
+    view?.feel({ heat: presser.heat, warmth: reporters.map((r) => r.warmth), asking: floor, hands: open ? hands : [] });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, presser, open, floor]);
+  }, [view, presser, open, floor, hands.length]);
+  useEffect(() => {
+    if (!view) return;
+    now.current.onReady(true);
+    return () => now.current.onReady(false);
+  }, [view]);
+  const choosing = hover !== null && may(hover);
+  useEffect(() => onLook(choosing), [onLook, choosing, hover]);
   useEffect(() => view?.sit(seat), [view, seat]);
   useEffect(() => view?.thinking(busy), [view, busy]);
 
@@ -230,9 +246,8 @@ export default function PressRoom3D({
   // From the seats of the press a name would hang in front of the manager.
   const shown = leaving ? [] : [...new Set(seat === "mine" ? [floor, speaker, hover] : [hover])].filter((i): i is number => i !== null && i < reporters.length);
   return (
-    <section className="press3d" aria-label="Press room" style={{ "--kit": colour } as CSSProperties}>
+    <section className="press3d" aria-label="Press room" style={{ "--kit": colour, visibility: view ? undefined : "hidden" } as CSSProperties}>
       <div ref={host} className="press3d-canvas" role="img" aria-label={`The press room, seen from ${seat === "mine" ? "your chair" : "the seats of the press"}. Everybody in it is in the list below.`} />
-      {!view && <p className="press3d-wait">The reporters take their seats…</p>}
       <div className="press3d-tags" aria-hidden="true">
         {view &&
           shown.map((i) => (
@@ -279,19 +294,20 @@ export default function PressRoom3D({
             <li key={r.id}>
               <button
                 type="button"
-                className={i === floor ? "is-asking" : ""}
+                className={i === floor ? "is-asking" : hands.includes(i) ? "is-up" : ""}
                 aria-disabled={!may(i)}
                 aria-current={i === floor || undefined}
-                aria-label={`${i === floor ? "Asking now" : "Call on"}: ${r.name}, ${r.outlet}. ${style}, ${word} towards you. Wants to talk about: ${ANGLE[r.angle] ?? r.angle}`}
+                aria-label={`${i === floor ? "Asking now: " : may(i) ? "Call on " : ""}${r.name}, ${r.outlet}. ${style}, ${word} towards you. Wants to talk about: ${ANGLE[r.angle] ?? r.angle}`}
                 data-tip={`${style}. ${about} Wants to talk about: ${ANGLE[r.angle] ?? r.angle}.`}
                 onClick={() => call(i)}
                 onMouseEnter={() => setHover(i)}
                 onMouseLeave={() => setHover(null)}
-                onFocus={() => setHover(i)}
+                // After a click the focus stays here, and that is nobody looking.
+                onFocus={(e) => e.currentTarget.matches(":focus-visible") && setHover(i)}
                 onBlur={() => setHover(null)}
               >
                 <span className="face" aria-hidden="true">
-                  {i === floor ? "✋" : face}
+                  {i === floor ? "🎤" : hands.includes(i) ? "✋" : face}
                 </span>
                 <span className="name">
                   <b>{r.name}</b>

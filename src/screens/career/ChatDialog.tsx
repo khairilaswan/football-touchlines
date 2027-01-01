@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { api, money } from "../../api";
-import type { Approach, FilmMomentRef, MatchFilmView, ScreenContext, ScreenCue, SuggestedOffer, SuggestedTactic, TalkKind, TalkView } from "../../types";
+import type { Approach, FilmMomentRef, MatchFilmView, ScreenContext, ScreenCue, SuggestedOffer, SuggestedTactic, TalkKind, TalkView, Turn } from "../../types";
 import type { Topic } from "../../agenda/types";
 import { agendaApi } from "../../agenda/api";
 import {
@@ -32,6 +32,9 @@ import "../../comms/comms.css";
 import "../../talk/room.css";
 import { PressHeadlines, PressRoom } from "../../talk/PressRoom";
 import type { PressRoomHandle } from "../../talk/press3d/PressRoom3D";
+import { PressHands } from "../../talk/PressHands";
+import { PressLoading, PressWordsLoading } from "../../talk/PressLoading";
+import { usePressFloor } from "../../talk/usePressFloor";
 import { usePressView } from "../../talk/press3d/usePressView";
 import {
   describeSuggestedTactic,
@@ -67,6 +70,7 @@ const VOICE: Record<TalkView["voice"], string> = {
   online: "AI online",
 };
 
+const NO_TURNS: Turn[] = [];
 const TITLE: Record<TalkKind["kind"], string> = {
   press: "Press conference",
   agent: "Agent",
@@ -217,6 +221,7 @@ export default function ChatDialog({
   // A press conference has its room in 3D, or the list of reporters beside the words.
   const pressView = usePressView(kind.kind === "press");
   const pressRoom = useRef<PressRoomHandle>(null);
+  const [roomReady, setRoomReady] = useState(false);
 
   const end = useRef<HTMLDivElement>(null);
   // Track which turn index has already been checked for auto-showing a screen
@@ -598,13 +603,14 @@ export default function ChatDialog({
     say("", a);
   };
 
-  const pickReporter = async (reporterIdx: number) => {
+  /** Who asks next, while the hands are up. Null leaves it to the press officer. */
+  const callOn = async (reporter: number | null) => {
     if (!view || busy) return;
     bargeInNow();
     setBusy(true);
     setError(null);
     try {
-      setView(await api.pressPickReporter(view.id, reporterIdx));
+      setView(await api.pressCallOn(view.id, reporter));
       setChanged(true);
     } catch (e) {
       setError(String(e));
@@ -771,6 +777,14 @@ export default function ChatDialog({
   const press = kind.kind === "press";
   const presser = view?.presser ?? null;
   const inRoom = press && pressView.view !== "text" && !startRisk;
+  const floor = usePressFloor({
+    talk: view?.id,
+    turns: view?.turns ?? NO_TURNS,
+    presser: view?.open ? presser : null,
+    aloud: voiceOn && !!voiceCfg?.press,
+    held: busy || confirmEnd || confirmLeave,
+    onTimeUp: () => void callOn(null),
+  });
   const room = view?.room ?? null;
   const meeting = !!room || kind.kind === "team";
   const endTip = view?.timed ? (meeting ? "Ending it takes another 30 minutes." : "Ending it takes another 15 minutes.") : undefined;
@@ -898,27 +912,35 @@ export default function ChatDialog({
     >
       <div className={`modal huge chat chat2 ${expanded && !docked ? "expanded" : ""} ${docked ? "docked" : ""} ${docked && dockSideOpen ? "dock-side-open" : ""} ${inRoom ? "with-press-room" : ""}`} role="dialog" aria-label="Conversation">
         {inRoom && (
-          <Suspense fallback={<section className="press3d" aria-busy="true" />}>
-            {view && presser && pressView.view === "room" ? (
-              <PressRoom3D
-                key={pressView.round}
-                talk={view.id}
-                turns={view.turns}
-                presser={presser}
-                open={view.open}
-                busy={busy}
-                saying={pendingUserTurn}
-                aloud={voiceOn && !!voiceCfg?.press}
-                quality={pressView.quality}
-                onPickReporter={pickReporter}
-                onLost={pressView.lost}
-                onSlow={pressView.slow}
-                handle={pressRoom}
-              />
-            ) : (
-              <section className="press3d" aria-busy="true" />
-            )}
-          </Suspense>
+          <div className="press-stage" aria-busy={!roomReady}>
+            <Suspense>
+              {view && presser && pressView.view === "room" && (
+                <PressRoom3D
+                  key={pressView.round}
+                  talk={view.id}
+                  turns={view.turns}
+                  presser={presser}
+                  open={view.open}
+                  busy={busy}
+                  saying={pendingUserTurn}
+                  aloud={voiceOn && !!voiceCfg?.press}
+                  quality={pressView.quality}
+                  hands={floor.hands}
+                  onPickReporter={callOn}
+                  onLook={floor.look}
+                  onReady={setRoomReady}
+                  onLost={pressView.lost}
+                  onSlow={pressView.slow}
+                  handle={pressRoom}
+                />
+              )}
+            </Suspense>
+            <PressLoading
+              text={view ? "The reporters take their seats…" : error ? "The press conference can't start." : "The press officer calls the reporters in…"}
+              done={roomReady}
+              stopped={!view && !!error}
+            />
+          </div>
         )}
         <div className="modal-controls">
           {press && pressView.view && (
@@ -1007,7 +1029,7 @@ export default function ChatDialog({
                 {press && presser ? (
                   presser.occasion.toLowerCase() === "press conference" ? "Press room" : presser.occasion
                 ) : room || press || !view || view.with.kind === "user" ? (
-                  (room?.title ?? view?.with_name ?? "…")
+                  (room?.title ?? view?.with_name ?? (press ? "Press room" : "…"))
                 ) : (
                   <EntityLink kind={view.with.kind} id={view.with.id}>
                     {view.with_name}
@@ -1019,7 +1041,7 @@ export default function ChatDialog({
               {view && (
                 <span className="muted small">
                   {presser
-                    ? `${presser.reporters.length} reporters${view.open && view.with_name ? ` · Floor: ${view.with_name}` : ""}`
+                    ? `${presser.reporters.length} reporters${!view.open ? "" : floor.gap ? " · Nobody has the floor" : ` · Floor: ${view.with_name}`}`
                     : view.with_role}
                 </span>
               )}
@@ -1217,6 +1239,7 @@ export default function ChatDialog({
           )}
           {langMsg && <p className="small muted">{langMsg}</p>}
           <div className="transcript">
+            {press && !view && !error && <PressWordsLoading />}
             {view?.turns.map((t, i) => {
               if (t.tone === "room" && !t.speaker) {
                 const isPressRosterLine = Boolean(view?.presser) && t.text.includes("reporters are in:");
@@ -1439,7 +1462,16 @@ export default function ChatDialog({
             </p>
           )}
           {error && <p className="error">{error}</p>}
-          {view?.open ? (
+          {view?.open && presser && floor.gap ? (
+            <>
+              <PressHands presser={presser} floor={floor} busy={busy} onCall={callOn} />
+              <div className="row tight end">
+                <button type="button" className="secondary" disabled={busy} onClick={askFinish} data-tip={endTip}>
+                  End the conference
+                </button>
+              </div>
+            </>
+          ) : view?.open ? (
             <>
               <div className={`quick-replies ${quickOpen ? "expanded" : "collapsed"}`}>
                 <div className="quick-replies-head">
@@ -1700,7 +1732,7 @@ export default function ChatDialog({
         </div>
         {view && presser && !inRoom && (
           <aside className="chat-side">
-            <PressRoom presser={presser} open={view.open} onPickReporter={pickReporter} busy={busy} />
+            <PressRoom presser={presser} open={view.open} hands={floor.hands} onPickReporter={callOn} busy={busy} />
           </aside>
         )}
         {view && !press && (!docked || dockSideOpen) && (

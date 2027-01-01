@@ -1,4 +1,4 @@
-import type { MatchLook, Presser, Reporter, Turn } from "../../types";
+import type { MatchLook, Reporter, Turn } from "../../types";
 import { randomStream } from "../../screens/career/live/three/surfaces";
 import type { Chair, Job, Reaction } from "./guest";
 import type { Person } from "./person";
@@ -209,16 +209,6 @@ const ramp = (v: number, from: number, to: number) => {
 export const tension = (heat: number) => ramp(heat, -3, 8);
 /** From the warmth of a reporter to -1 (cannot stand you) to 1 (a friend). */
 export const fondness = (warmth: number) => Math.max(-1, Math.min(1, warmth / 6));
-
-/** How badly somebody wants to ask: whoever still has a question does. In a heated room others join in. */
-export function eagerness({ queue, current, heat }: Pick<Presser, "queue" | "current" | "heat">, reporter: number | undefined, own: number) {
-  if (reporter !== undefined) {
-    if (current?.by === reporter) return 0;
-    if (queue.some((q) => q.by === reporter)) return 0.55 + 0.45 * own;
-  }
-  const t = tension(heat);
-  return own < 0.12 + 0.55 * t ? 0.25 + 0.5 * t : 0;
-}
 
 export type Cue = { kind: Reaction; share: number; strength: number };
 /** What the line that describes the room looks like, see `room_line` in press.rs. */

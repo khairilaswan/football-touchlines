@@ -102,6 +102,7 @@
   transition: transform 0.2s ease, border-color 0.2s ease;
 }
 .press-room .reporter.asking { border-color: var(--accent); transform: translateX(-3px); box-shadow: 0 0 0 1px var(--accent); }
+.press-room .reporter.hand-up { border-color: #d9a52c; }
 .press-room .avatar {
   display: grid;
   place-items: center;

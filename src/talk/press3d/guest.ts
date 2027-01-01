@@ -139,8 +139,9 @@ export class Guest {
   private now = { lean: 0, yaw: 0, body: 0, pitch: 0, joy: 0, upset: 0, raise: 0, talk: 0, work: 0 };
   /** From -1 (cannot stand the manager) to 1 (a friend). */
   warmth = 0;
-  /** Wants to ask something, and how badly: 0 to 1. */
-  eager = 0;
+  /** Wants to ask something. */
+  eager = false;
+  private since = 0;
   /** Has the word. */
   asking = false;
   /** Joint of the head, and the eyes. */
@@ -238,10 +239,9 @@ export class Guest {
     const holder = this.asking && job !== "table" && job !== "papers";
     this.mic = near(this.mic, Number(holder), 4.5);
 
-    // Hands stay up for a while and get tired. In a heated room there are more, and they wave.
-    const patience = 11 + 7 * sin(ph * 3.1),
-      turn = ((time + ph * 9) % patience) / patience;
-    const wants = this.eager > 0 && !this.asking && !talking && turn < lerp(0.35, 0.92, clamp(this.eager * 0.6 + heat * 0.5, 0, 1));
+    // They do not all go up at the same moment.
+    if (!this.eager) this.since = time;
+    const wants = this.eager && !this.asking && !talking && time - this.since >= (calm ? 0 : 0.9 * ((ph * 2.3) % 1));
     now.raise = near(now.raise, Number(wants), 6);
 
     // What they look at: the work, whoever has the word, and a neighbour now and then.

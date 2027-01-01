@@ -874,10 +874,11 @@ pub fn meeting_focus(state: State<AppState>, ai: State<AiState>, id: u32, who: O
     Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
-/// Calls on a specific journalist next in an open press conference.
+/// Who asks next at a press conference, while the hands are up: a reporter of
+/// the manager's choice, or nobody in particular for the press officer's.
 #[tauri::command(async)]
-pub fn press_pick_reporter(state: State<AppState>, ai: State<AiState>, id: u32, reporter_idx: usize) -> Result<TalkView, String> {
-    let view = with_career(&state, |w, c, _| fsw_core::talk::press::pick_reporter(w, c, id, reporter_idx))?;
+pub fn press_call_on(state: State<AppState>, ai: State<AiState>, id: u32, reporter: Option<usize>) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| fsw_core::talk::press::call_on(w, c, id, reporter))?;
     Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 

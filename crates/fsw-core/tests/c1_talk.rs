@@ -164,18 +164,25 @@ fn c1_7_meeting_allows_multiple_agenda_items() {
 }
 
 #[test]
-fn c1_21_press_pick_reporter_switches_questioner() {
+fn c1_21_the_manager_calls_on_a_reporter_between_two_questions() {
     let (world, mut c) = setup(46);
     let pid = chat::start(&world, &mut c, Kind::Press { fixture: None }).unwrap();
-    let conv = c.talk.conversations.iter().find(|x| x.id == pid).unwrap().clone();
-    let pr = conv.presser.as_ref().unwrap();
-    assert!(pr.reporters.len() >= 2);
-    let current = pr.current.as_ref().unwrap().by;
-    let target = (0..pr.reporters.len()).find(|&idx| idx != current).unwrap();
+    let first = c.talk.conversations.iter().find(|x| x.id == pid).unwrap().presser.clone().unwrap();
+    assert!(first.reporters.len() >= 2);
+    let asker = first.current.as_ref().unwrap().by;
+    let other = first.queue.iter().map(|q| q.by).find(|&by| by != asker).unwrap();
 
-    let updated = press::pick_reporter(&world, &mut c, pid, target).unwrap();
-    let new_pr = updated.conv.presser.as_ref().unwrap();
-    assert_eq!(new_pr.current.as_ref().unwrap().by, target, "calling on reporter should switch active questioner");
+    // Somebody has the floor: the question stands.
+    assert!(press::call_on(&world, &mut c, pid, Some(other)).is_err());
+
+    chat::apply(&world, &mut c, pid, "We keep working.", None, None).unwrap();
+    let hands = c.talk.conversations.iter().find(|x| x.id == pid).unwrap().presser.clone().unwrap();
+    assert!(hands.current.is_none() && hands.hands.contains(&other), "the hands go up after the answer");
+    let updated = press::call_on(&world, &mut c, pid, Some(other)).unwrap();
+    let pr = updated.conv.presser.as_ref().unwrap();
+    assert_eq!(pr.current.as_ref().unwrap().by, other);
+    assert!(pr.hands.is_empty() && pr.asked == 2);
+    assert!(press::call_on(&world, &mut c, pid, Some(asker)).is_err(), "one choice for each question");
 }
 
 #[test]
@@ -192,27 +199,6 @@ fn c1_23_two_player_mediation_opens_two_member_room() {
     assert_eq!(room.members[0].who, Who::Player(squad[0]));
     assert_eq!(room.members[1].who, Who::Player(squad[1]));
     assert!(!view.briefing.is_empty(), "mediation should include assistant briefing");
-}
-
-#[test]
-fn audit_pick_reporter_no_duplicate_or_stacking() {
-    let (world, mut c) = setup(48);
-    let pid = chat::start(&world, &mut c, Kind::Press { fixture: None }).unwrap();
-    let initial_turns = c.talk.conversations.iter().find(|x| x.id == pid).unwrap().turns.len();
-    let initial_pr = c.talk.conversations.iter().find(|x| x.id == pid).unwrap().presser.clone().unwrap();
-    let total_qs = initial_pr.queue.len() + usize::from(initial_pr.current.is_some());
-    let cur = initial_pr.current.as_ref().unwrap().by;
-    let other = (0..initial_pr.reporters.len()).find(|&idx| idx != cur).unwrap();
-
-    // Switching back and forth must not duplicate queued questions or stack unanswered question turns.
-    press::pick_reporter(&world, &mut c, pid, other).unwrap();
-    let after1 = c.talk.conversations.iter().find(|x| x.id == pid).unwrap().clone();
-    let pr1 = after1.presser.as_ref().unwrap();
-    assert_eq!(pr1.queue.len() + usize::from(pr1.current.is_some()), total_qs, "question count must stay constant");
-    assert_eq!(pr1.reporters[other].asked, initial_pr.reporters[other].asked, "picking must not inflate asked before answering");
-    let non_stage_turns = after1.turns.iter().filter(|t| t.tone.as_deref() != Some("room")).count();
-    let initial_non_stage = initial_turns.saturating_sub(1); // opening stage turn
-    assert_eq!(non_stage_turns, initial_non_stage, "pending question turn should be replaced, not stacked");
 }
 
 #[test]

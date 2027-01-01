@@ -322,6 +322,9 @@ fn follow_ups_require_question_do_not_consume_planned_and_transfer_boundary_stay
         true,
     )
     .unwrap();
+    assert!(v2.conv.presser.as_ref().is_some_and(|p| p.current.is_none() && p.asked == 1), "nobody has the floor yet");
+    let v2 = press::call_on(&world, &mut c, id, None).unwrap();
+    assert_eq!(v2.conv.turns.last().unwrap().text, "How are training levels?", "the press officer takes the one whose question the model has worded");
     let pr2 = v2.conv.presser.as_ref().unwrap();
     assert!(pr2.heat <= heat_before, "professional 'once official' transfer boundary should not spike room heat");
     assert_eq!(pr2.asked, 2, "moving to next main question increments asked to 2");
@@ -340,6 +343,7 @@ fn follow_ups_require_question_do_not_consume_planned_and_transfer_boundary_stay
         ..NpcReply::default()
     };
     let v3 = chat::apply_led(&world, &mut c, id, "We are focused on the squad.", None, Some(ai_statement_follow), true).unwrap();
+    let v3 = press::call_on(&world, &mut c, id, None).unwrap();
     let pr3 = v3.conv.presser.as_ref().unwrap();
     assert_eq!(pr3.follow_ups, 1, "non-question follow_up must be demoted");
     assert_eq!(pr3.asked, 3, "demoted statement follow-up must advance to the next main question");
@@ -383,7 +387,7 @@ fn partial_verdict_empty_reply_parse_approach_button_and_pick_reporter() {
     assert!(!btn_plan.prompt.user.contains("\"\""), "approach button must not send empty string to LLM: {}", btn_plan.prompt.user);
     assert!(!btn_plan.fallback.contains(" | "), "press fallback must not contain raw ' | ' pipe: {}", btn_plan.fallback);
 
-    // Trigger an AI tone-tagged follow-up, then Call on another reporter: follow-up turn is replaced cleanly.
+    // A follow-up of the model has to be answered: calling on somebody else does not make it go away.
     let ai_f = NpcReply {
         reply: "".into(),
         question: Some("Really? Are you joking?".into()),
@@ -392,17 +396,13 @@ fn partial_verdict_empty_reply_parse_approach_button_and_pick_reporter() {
         ..NpcReply::default()
     };
     let v_follow = chat::apply_led(&world, &mut c, id, "", Some(Approach::Humour), Some(ai_f), true).unwrap();
-    let cur_by = v_follow.conv.presser.as_ref().unwrap().current.as_ref().unwrap().by;
-    let other_idx = if cur_by == 0 { 1 } else { 0 };
-    let v_picked = press::pick_reporter(&world, &mut c, id, other_idx).unwrap();
-    assert!(
-        !v_picked.conv.turns.iter().any(|t| t.text == "Really? Are you joking?"),
-        "calling on another reporter must replace a tone-tagged pending AI follow-up turn"
-    );
-    assert!(
-        v_picked.conv.presser.as_ref().unwrap().queue.iter().all(|q| !q.follow_up),
-        "skipped follow-up must never be re-queued as a main question"
-    );
+    let pr = v_follow.conv.presser.as_ref().unwrap();
+    assert!(pr.current.as_ref().is_some_and(|q| q.follow_up) && pr.hands.is_empty());
+    for by in 0..pr.reporters.len() {
+        assert!(press::call_on(&world, &mut c, id, Some(by)).is_err());
+    }
+    let after = c.talk.conversations.iter().find(|x| x.id == id).unwrap();
+    assert!(after.turns.last().unwrap().text == "Really? Are you joking?", "the follow-up still waits for an answer");
 }
 
 #[test]
@@ -416,6 +416,8 @@ fn structured_headlines_ground_quotes_sync_news_body_and_write_press_summary() {
     // Answer every planned question so the conference finishes cleanly.
     let mut step = 0usize;
     while c.talk.conversations.iter().find(|x| x.id == id).unwrap().open && step < 12 {
+        // Hands up: the press officer picks.
+        let _ = press::call_on(&world, &mut c, id, None);
         let (text, ans_approach) = if step == 0 {
             {
                 let conv = c.talk.conversations.iter_mut().find(|x| x.id == id).unwrap();
