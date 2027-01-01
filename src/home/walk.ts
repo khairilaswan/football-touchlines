@@ -48,6 +48,17 @@ export function wallHit(plan: HomePlan, { origin, direction }: T.Ray) {
   return near;
 }
 
+/** Somebody who sits: the place of the eyes, and the way to look. They can turn, but not get up. */
+interface Sitting {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  tilt: number;
+}
+/** How far a head and shoulders turn on a chair. */
+const turnsTo = 1.95;
+
 /** First-person steps: drag to look around, arrows or WASD to walk, Shift to hurry. */
 export function walker(canvas: HTMLCanvasElement, camera: T.PerspectiveCamera, plan: HomePlan, signal: AbortSignal, request: () => void) {
   const keys = new Set<string>(),
@@ -57,7 +68,14 @@ export function walker(canvas: HTMLCanvasElement, camera: T.PerspectiveCamera, p
     tilt = 0,
     last = 0,
     on = false,
-    blocks: Box[] = [];
+    blocks: Box[] = [],
+    chair: Sitting | null = null,
+    aim: { yaw: number; tilt: number } | null = null;
+  function face(nextYaw: number, nextTilt: number) {
+    yaw = chair ? T.MathUtils.clamp(nextYaw, chair.yaw - turnsTo, chair.yaw + turnsTo) : nextYaw;
+    tilt = T.MathUtils.clamp(nextTilt, chair ? -1.05 : -1.4, chair ? 0.7 : 1.3);
+    camera.rotation.set(tilt, yaw, 0, "YXZ");
+  }
   const known = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft"];
   canvas.tabIndex = 0;
   canvas.addEventListener(
@@ -75,6 +93,7 @@ export function walker(canvas: HTMLCanvasElement, camera: T.PerspectiveCamera, p
   return {
     enter(at: { x: number; z: number; yaw: number }) {
       on = true;
+      chair = aim = null;
       last = 0;
       keys.clear();
       ({ yaw } = at);
@@ -82,8 +101,29 @@ export function walker(canvas: HTMLCanvasElement, camera: T.PerspectiveCamera, p
       camera.position.set(at.x, eyes, at.z);
       camera.rotation.set(tilt, yaw, 0, "YXZ");
     },
+    sit(at: Sitting) {
+      on = true;
+      chair = at;
+      aim = null;
+      last = 0;
+      keys.clear();
+      camera.position.set(at.x, at.y, at.z);
+      face(at.yaw, at.tilt);
+    },
+    /** Turn the head to a point, in a moment or at once. */
+    turn({ x, y, z }: T.Vector3, now: boolean) {
+      const p = camera.position,
+        to = Math.atan2(p.x - x, p.z - z);
+      aim = { yaw: yaw + Math.atan2(Math.sin(to - yaw), Math.cos(to - yaw)), tilt: Math.atan2(y - p.y, Math.hypot(x - p.x, z - p.z)) };
+      if (now) {
+        face(aim.yaw, aim.tilt);
+        aim = null;
+      }
+      request();
+    },
     leave() {
       on = false;
+      chair = aim = null;
       keys.clear();
     },
     /** What stands in the way now. */
@@ -91,9 +131,8 @@ export function walker(canvas: HTMLCanvasElement, camera: T.PerspectiveCamera, p
       blocks = next;
     },
     look(dx: number, dy: number) {
-      yaw -= dx * 0.004;
-      tilt = T.MathUtils.clamp(tilt - dy * 0.004, -1.4, 1.3);
-      camera.rotation.set(tilt, yaw, 0, "YXZ");
+      aim = null;
+      face(yaw - dx * 0.004, tilt - dy * 0.004);
       request();
     },
     /** One frame. True while somebody walks. */
@@ -102,6 +141,20 @@ export function walker(canvas: HTMLCanvasElement, camera: T.PerspectiveCamera, p
       const dt = Math.min(0.06, Math.max(0, (now - (last || now)) / 1000)),
         dir = (a: string, b: string) => Number(keys.has(a)) - Number(keys.has(b));
       last = now;
+      if (chair) {
+        const side = dir("ArrowLeft", "ArrowRight") + dir("KeyA", "KeyD"),
+          up = dir("ArrowUp", "ArrowDown") + dir("KeyW", "KeyS");
+        if (side || up) aim = null;
+        if (aim) {
+          const k = 1 - Math.exp(-dt * 7),
+            far = Math.hypot(aim.yaw - yaw, aim.tilt - tilt);
+          face(T.MathUtils.lerp(yaw, aim.yaw, k), T.MathUtils.lerp(tilt, aim.tilt, k));
+          // The clock starts with the first frame. The chair may also stop the turn.
+          if (far < 0.004 || (dt > 0 && Math.abs(aim.yaw - chair.yaw) > turnsTo && Math.abs(Math.abs(yaw - chair.yaw) - turnsTo) < 1e-3)) aim = null;
+        } else face(yaw + dt * side * 1.4, tilt + dt * up);
+        if (!keys.size && !aim) last = 0;
+        return keys.size > 0 || !!aim;
+      }
       yaw += dt * dir("ArrowLeft", "ArrowRight") * 1.6;
       camera.rotation.set(tilt, yaw, 0, "YXZ");
       step

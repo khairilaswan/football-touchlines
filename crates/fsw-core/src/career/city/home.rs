@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{day, of_club, HomeKind, Style};
 use crate::career::{agenda, Career};
-use crate::model::{Kit, World};
+use crate::model::{Id, Kit, World};
 
 /// More than fits into the largest home.
 const MOST_PIECES: usize = 80;
@@ -22,6 +22,21 @@ pub struct HomeLook {
     /// Colour of the cupboards, and of the worktop.
     pub kitchen: [u8; 2],
     pub pieces: Vec<Piece>,
+}
+
+impl HomeLook {
+    /// Whether the save can keep this. What the names and numbers mean is up to the page.
+    pub(super) fn sound(&self) -> Result<(), String> {
+        let name = |s: &str| !s.is_empty() && s.len() <= 24 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        let place = |v: f32| v.is_finite() && v.abs() <= REACH;
+        if self.pieces.len() > MOST_PIECES || self.rooms.len() > MOST_ROOMS {
+            return Err("There is no room for that much.".into());
+        }
+        if !self.rooms.iter().all(|r| name(&r.room)) || !self.pieces.iter().all(|p| name(&p.kind) && place(p.x) && place(p.z) && p.turn < 8) {
+            return Err("That does not fit in here.".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -83,6 +98,19 @@ pub struct HomeView {
     pub look: Option<HomeLook>,
 }
 
+/// Everything that the player's clubs won with the player there, oldest first, and which club it was.
+pub(super) fn cups<'a>(world: &'a World, career: &'a Career) -> impl Iterator<Item = (Id, Cup)> + 'a {
+    career.history.iter().flat_map(move |r| {
+        // Older saves do not say whose season it was.
+        let mine = if r.user_club == 0 { career.club_id } else { r.user_club };
+        r.champions
+            .iter()
+            .chain(&r.cup_winners)
+            .filter(move |(_, winner)| *winner == mine)
+            .map(move |(comp, _)| (mine, Cup { year: r.year, name: world.competition(*comp).map(|c| c.name.clone()).unwrap_or_default() }))
+    })
+}
+
 /// The home that the player lives in now. With `listed`, one of that kind that the agent has, as it is on
 /// the day the player moves in. To look at one is free, and no time passes.
 pub fn view(world: &World, career: &Career, listed: Option<HomeKind>) -> Result<HomeView, String> {
@@ -99,14 +127,6 @@ pub fn view(world: &World, career: &Career, listed: Option<HomeKind>) -> Result<
         (_, Some(k)) => (if k.rented_out() { "To rent or to buy." } else { "For sale." }.into(), None),
         (_, None) => ("Arranged by the club.".into(), career.city.flat.as_ref().filter(|f| f.city == town.key).map(|f| f.look.clone())),
     };
-    let cups = career.history.iter().flat_map(|r| {
-        // Older saves do not say whose season it was.
-        let mine = if r.user_club == 0 { career.club_id } else { r.user_club };
-        r.champions.iter().chain(&r.cup_winners).filter(move |(_, winner)| *winner == mine).map(|(comp, _)| Cup {
-            year: r.year,
-            name: world.competition(*comp).map(|c| c.name.clone()).unwrap_or_default(),
-        })
-    });
     Ok(HomeView {
         kind,
         title: kind.map_or("Club flat", HomeKind::title),
@@ -118,7 +138,7 @@ pub fn view(world: &World, career: &Career, listed: Option<HomeKind>) -> Result<
         minute: agenda::minute(career),
         club: club.name.clone(),
         kit: club.home_kit.clone(),
-        cups: cups.collect(),
+        cups: cups(world, career).map(|(_, cup)| cup).collect(),
         look,
         city: town.name,
     })
@@ -126,16 +146,7 @@ pub fn view(world: &World, career: &Career, listed: Option<HomeKind>) -> Result<
 
 /// Keeps the look of the home that the player lives in now. `None` puts it back as it was on the first day.
 pub fn decorate(world: &World, career: &mut Career, look: Option<HomeLook>) -> Result<HomeView, String> {
-    if let Some(l) = &look {
-        let name = |s: &str| !s.is_empty() && s.len() <= 24 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
-        let place = |v: f32| v.is_finite() && v.abs() <= REACH;
-        if l.pieces.len() > MOST_PIECES || l.rooms.len() > MOST_ROOMS {
-            return Err("There is no room for that much.".into());
-        }
-        if !l.rooms.iter().all(|r| name(&r.room)) || !l.pieces.iter().all(|p| name(&p.kind) && place(p.x) && place(p.z) && p.turn < 8) {
-            return Err("That does not fit into this home.".into());
-        }
-    }
+    look.as_ref().map_or(Ok(()), HomeLook::sound)?;
     let town = of_club(world, career.club_id).ok_or("You need a club to have a home in its city.")?;
     match career.city.homes.iter_mut().find(|h| h.city == town.key) {
         Some(h) => h.look = look,

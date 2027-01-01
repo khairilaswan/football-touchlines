@@ -1475,6 +1475,8 @@ pub fn run() {
             city::city_answer,
             city::home_view,
             city::home_decorate,
+            city::office_view,
+            city::office_decorate,
             ai::ai_settings,
             ai::ai_match_stage,
             ai::ai_resources,

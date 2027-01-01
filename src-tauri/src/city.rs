@@ -2,6 +2,7 @@
 
 use fsw_core::career::agenda;
 use fsw_core::career::city::home::{self, HomeLook, HomeView};
+use fsw_core::career::city::office::{self, OfficeView};
 use fsw_core::career::city::plans::{self, Answer, Ask, Contact, Form};
 use fsw_core::career::city::{self, CityView, Errand, HomeKind, TownRow, Venue};
 use fsw_core::model::Id;
@@ -85,4 +86,16 @@ pub(crate) fn home_view(state: State<AppState>, listed: Option<HomeKind>) -> Res
 #[tauri::command(async)]
 pub(crate) fn home_decorate(state: State<AppState>, look: Option<HomeLook>) -> Result<HomeView, String> {
     with_career(&state, |w, c, _| home::decorate(w, c, look))
+}
+
+/// The player's office at the club.
+#[tauri::command(async)]
+pub(crate) fn office_view(state: State<AppState>) -> Result<OfficeView, String> {
+    with_career_read(&state, "office_view", |w, c, _| office::view(w, c))
+}
+
+/// Keeps a new look of the office, or the first one again with `None`.
+#[tauri::command(async)]
+pub(crate) fn office_decorate(state: State<AppState>, look: Option<HomeLook>) -> Result<OfficeView, String> {
+    with_career(&state, |w, c, _| office::decorate(w, c, look))
 }

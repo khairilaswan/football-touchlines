@@ -1,4 +1,4 @@
-import { stretches, plans, facing, inside, overlap, solids, ways, yawOf, roomAt, type Box, type HomePlan, type Stretch } from "./plans";
+import { between, stretches, plans, facing, inside, overlap, solids, ways, yawOf, roomAt, type Box, type HomePlan, type Stretch } from "./plans";
 import type { HomeLook, Piece } from "./types";
 
 // Everything that can be picked for a home, and the rules for where it goes.
@@ -50,6 +50,10 @@ export interface Kind {
   tone?: string;
   /** Colours it comes with. */
   first?: [tint: number, tone: number];
+  /** It belongs in only one of the two. */
+  only?: "home" | "office";
+  /** There is always exactly one. It can be moved, but not removed. */
+  fixed?: boolean;
 }
 const floor = (name: string, group: Kind["group"], size: Kind["size"], tint = "", tone = "", first?: Kind["first"]): Kind => ({
   name,
@@ -76,9 +80,9 @@ export const kinds = {
   tv: floor("Television", "Sleep and store", [1.9, 1.4, 0.44], "", "Wood", [0, 1]),
   sideboard: floor("Sideboard", "Sleep and store", [1.6, 0.78, 0.44], "", "Wood", [0, 0]),
   bookcase: floor("Bookcase", "Sleep and store", [1, 2, 0.34], "", "Wood", [0, 0]),
-  bed: floor("Double bed", "Sleep and store", [1.75, 1.1, 2.12], "Headboard", "Legs", [1, 0]),
-  bedside: floor("Bedside table and lamp", "Sleep and store", [0.46, 0.86, 0.42], "", "Wood", [0, 0]),
-  wardrobe: floor("Wardrobe", "Sleep and store", [1.8, 2.15, 0.62], "", "Doors", [0, 3]),
+  bed: { ...floor("Double bed", "Sleep and store", [1.75, 1.1, 2.12], "Headboard", "Legs", [1, 0]), only: "home" },
+  bedside: { ...floor("Bedside table and lamp", "Sleep and store", [0.46, 0.86, 0.42], "", "Wood", [0, 0]), only: "home" },
+  wardrobe: { ...floor("Wardrobe", "Sleep and store", [1.8, 2.15, 0.62], "", "Doors", [0, 3]), only: "home" },
   drawers: floor("Chest of drawers", "Sleep and store", [1.1, 0.82, 0.48], "", "Wood", [0, 0]),
   fireplace: floor("Fireplace", "Light", [1.4, 1.15, 0.42], "", "Surround", [0, 3]),
   floor_lamp: floor("Floor lamp", "Light", [0.46, 1.62, 0.46], "Shade", "Stand", [10, 4]),
@@ -102,11 +106,18 @@ export const kinds = {
   round_rug: { name: "Round rug", group: "Rugs and plants", size: [2.2, 0.02, 2.2], layer: "rug", tint: "Main colour", first: [6, 0] },
   tall_plant: floor("Tall plant", "Rugs and plants", [0.7, 1.75, 0.7], "", "Pot", [0, 3]),
   small_plant: floor("Small plant", "Rugs and plants", [0.42, 0.75, 0.42], "", "Pot", [0, 4]),
+  /** The desk, the chair behind it and those of the visitors. See `desk.ts`. */
+  office_desk: { ...floor("Your desk", "Tables", [2, 1.15, 2.7], "Chairs", "Wood", [9, 1]), only: "office", fixed: true },
+  whiteboard: { name: "Tactics board for the wall", group: "Football", size: [1.5, 1, 0.05], layer: "wall", low: 1, tone: "Frame", first: [0, 5] },
+  wall_tv: { name: "Television for the wall", group: "Walls", size: [1.34, 0.78, 0.06], layer: "wall", low: 1.12 },
+  filing_cabinet: floor("Filing cabinet", "Sleep and store", [0.46, 1.32, 0.6], "", "Metal", [0, 2]),
 } satisfies Record<string, Kind>;
 export type KindId = keyof typeof kinds;
 export const kindOf = (id: string): Kind | undefined => (kinds as Record<string, Kind>)[id];
 export const groups: Kind["group"][] = ["Sit", "Tables", "Sleep and store", "Light", "Football", "Walls", "Rugs and plants"];
 export const mostPieces = 80;
+/** Whether somebody may add this kind here. */
+export const suits = (plan: HomePlan, { only, fixed }: Kind) => !fixed && (!only || only === (plan.office ? "office" : "home"));
 
 /** The floor or wall that a piece takes up. */
 export function footprint({ kind, x, z, turn }: Piece): Box {
@@ -138,10 +149,8 @@ export function fits(plan: HomePlan, piece: Piece, others: Piece[]) {
   const free = () => !others.some((o) => o.id !== piece.id && kindOf(o.kind)?.layer === kind.layer && overlap(own, footprint(o)));
   if (kind.layer === "wall") return !!hangs(plan, piece) && free();
   if (kind.size[1] > plan.height || !inside(plan, own)) return false;
-  const fixed = solids(plan),
-    walls = plan.kitchen.island ? fixed.slice(0, -2) : fixed.slice(0, -1);
-  if (kind.layer !== "floor") return !walls.some((s) => overlap(own, s)) && (kind.layer === "rug" || free());
-  return !fixed.some((s) => overlap(own, s)) && !ways(plan).some((s) => overlap(own, s)) && free();
+  if (kind.layer !== "floor") return !between(plan).some((s) => overlap(own, s)) && (kind.layer === "rug" || free());
+  return !solids(plan).some((s) => overlap(own, s)) && !ways(plan).some((s) => overlap(own, s)) && free();
 }
 
 const snap = (v: number, step = 0.05) => Math.round(v / step) * step;
@@ -198,14 +207,17 @@ export const nextId = (pieces: Piece[]) => pieces.reduce((n, p) => Math.max(n, p
 export function place(plan: HomePlan, pieces: Piece[], kind: KindId, x: number, z: number): Piece | undefined {
   const [tint, tone] = (kinds[kind] as Kind).first ?? [0, 0],
     fresh: Piece = { id: nextId(pieces), kind, x, z, turn: 0, tint, tone };
-  // In growing rings around the wanted place. A piece may have to turn to fit.
-  for (let ring = 0; ring < 40; ring++)
+  // A piece may have to turn to fit.
+  return around(x, z, (x, z) => [0, 2].map((turn) => settle(plan, { ...fresh, turn }, x, z)).find((at) => fits(plan, at, pieces)), () => true, 40);
+}
+
+/** Try places in growing rings around (x, z) until one is good. */
+function around(x: number, z: number, at: (x: number, z: number) => Piece | undefined, good: (piece: Piece) => boolean, rings: number) {
+  for (let ring = 0; ring < rings; ring++)
     for (let i = 0; i < Math.max(1, ring * 6); i++) {
-      const a = (i / (ring * 6 || 1)) * Math.PI * 2;
-      for (const turn of [0, 2]) {
-        const at = settle(plan, { ...fresh, turn }, x + Math.cos(a) * ring * 0.25, z + Math.sin(a) * ring * 0.25);
-        if (fits(plan, at, pieces)) return at;
-      }
+      const a = (i / (ring * 6 || 1)) * Math.PI * 2,
+        found = at(x + Math.cos(a) * ring * 0.25, z + Math.sin(a) * ring * 0.25);
+      if (found && good(found)) return found;
     }
 }
 
@@ -226,9 +238,16 @@ const pick = (v: number, choices: Swatch[]) => (Number.isInteger(v) && v >= 0 &&
 export function tidy(plan: HomePlan, saved: HomeLook | null): HomeLook {
   const first = firstLook(plan);
   if (!saved) return first;
-  const pieces: Piece[] = [];
+  const pieces: Piece[] = [],
+    has = (kind: string) => pieces.some((p) => p.kind === kind);
+  // What has to be there finds its place first.
+  for (const p of first.pieces.filter((p) => kindOf(p.kind)!.fixed)) {
+    const own = saved.pieces.find((o) => o.kind === p.kind);
+    pieces.push(own && fits(plan, own, []) ? { ...own, tint: pick(own.tint, cloths), tone: pick(own.tone, tones) } : { ...p, id: own?.id ?? nextId(saved.pieces) });
+  }
   for (const p of saved.pieces) {
-    if (!kindOf(p.kind)) continue;
+    const kind = kindOf(p.kind);
+    if (!kind || (kind.fixed && (kind.only !== (plan.office ? "office" : "home") || has(p.kind)))) continue;
     const piece = { ...p, id: pieces.some((o) => o.id === p.id) ? nextId([...saved.pieces, ...pieces]) : p.id, tint: pick(p.tint, cloths), tone: pick(p.tone, tones) };
     if (fits(plan, piece, pieces)) pieces.push(piece);
   }
@@ -241,6 +260,21 @@ export function tidy(plan: HomePlan, saved: HomeLook | null): HomeLook {
       return { room: room.room, paint: pick(own.paint, paints), floor: pick(own.floor, floors), feature: pick(own.feature, features), curtain: pick(own.curtain, curtains) };
     }),
   };
+}
+
+/** The look of one room in another, larger or smaller one. What finds no place there is left out. */
+export function moveIn(from: HomePlan, to: HomePlan, look: HomeLook): HomeLook {
+  const pieces: Piece[] = [],
+    order = [...look.pieces].sort((a, b) => Number(!!kindOf(b.kind)?.fixed) - Number(!!kindOf(a.kind)?.fixed));
+  for (const piece of order) {
+    if (!kindOf(piece.kind)) continue;
+    // As far from the walls, in proportion
+    const x = (piece.x * to.half.x) / from.half.x,
+      z = (piece.z * to.half.z) / from.half.z;
+    const at = around(x, z, (x, z) => settle(to, piece, x, z), (next) => fits(to, next, pieces), 12);
+    if (at) pieces.push(at);
+  }
+  return tidy(to, { ...look, pieces });
 }
 
 type Placed = [kind: KindId, x: number, z: number, turn: number, tint?: number, tone?: number];
@@ -367,6 +401,79 @@ const furniture: Record<string, Placed[]> = {
     ["exercise_bike", 2.4, 1.8, 0],
     ["tv", 0.76, 4.5, 2, 0, 1],
     ["sideboard", -0.45, 5.38, 4, 0, 1],
+  ],
+  office_1: [
+    ["office_desk", 0.85, 0, 6, 2, 0],
+    ["whiteboard", -2.175, -0.72, 2],
+    ["wall_tv", -2.17, 0.9, 2],
+    ["trophy_cabinet", -0.1, 1.58, 4, 0, 0],
+    ["filing_cabinet", 1.9, -1.5, 6],
+    ["small_plant", -1.95, -1.55, 0],
+    ["framed_shirt", 2.165, 0.5, 6],
+    ["clock", 1.1, 1.775, 4],
+  ],
+  office_2: [
+    ["office_desk", 1.15, 0, 6, 2, 0],
+    ["whiteboard", -2.475, -0.85, 2],
+    ["wall_tv", -2.47, 0.95, 2],
+    ["trophy_cabinet", -0.1, 1.88, 4, 0, 0],
+    ["bookcase", 2.33, 1.55, 6],
+    ["filing_cabinet", 2.2, -1.75, 6],
+    ["small_plant", -2.24, -1.84, 0],
+    ["framed_shirt", 2.465, -0.3, 6],
+    ["clock", 1.1, 2.075, 4],
+  ],
+  office_3: [
+    ["office_desk", 1.05, 0, 6, 9, 1],
+    ["rug", 1.05, 0, 0, 2],
+    ["whiteboard", -2.875, -0.95, 2, 0, 2],
+    ["wall_tv", -2.87, 1, 2],
+    ["trophy_cabinet", -0.3, 2.18, 4, 0, 1],
+    ["sideboard", 2.68, 0, 6, 0, 1],
+    ["painting", 2.875, 0, 6, 4, 1],
+    ["bookcase", 2.73, -1.75, 6, 0, 1],
+    ["filing_cabinet", 2.6, 1.75, 6],
+    ["framed_shirt", 1.3, 2.365, 4],
+    ["tall_plant", -2.5, -2.02, 0],
+  ],
+  office_4: [
+    ["office_desk", 1.6, 0, 6, 9, 1],
+    ["rug", 1.6, 0, 0, 2],
+    ["whiteboard", -3.575, -1.15, 2, 0, 2],
+    ["wall_tv", -3.57, 1.05, 2],
+    ["trophy_cabinet", -1.05, 2.58, 4, 0, 1],
+    ["trophy_cabinet", 0.55, 2.58, 4, 0, 1],
+    ["sideboard", 3.38, 0, 6, 0, 1],
+    ["painting", 3.575, 0, 6, 4, 1],
+    ["bookcase", 3.43, -1.75, 6, 0, 1],
+    ["bookcase", 3.43, 1.75, 6, 0, 1],
+    ["framed_shirt", 2.2, 2.765, 4],
+    ["round_rug", -2, -1.35, 0, 1],
+    ["round_table", -2, -1.35, 0],
+    ["lounge_chair", -2.95, -1.3, 2, 8],
+    ["lounge_chair", -1.05, -1.3, 6, 8],
+    ["tall_plant", -3.2, -2.4, 0],
+  ],
+  office_5: [
+    ["office_desk", 2.1, 0, 6, 9, 1],
+    ["rug", 2.1, 0, 0, 2],
+    ["whiteboard", -4.275, -1.3, 2, 0, 2],
+    ["wall_tv", -4.27, 1.2, 2],
+    ["trophy_cabinet", -1.5, 2.98, 4, 0, 1],
+    ["trophy_cabinet", 0.1, 2.98, 4, 0, 1],
+    ["sideboard", 4.08, 0, 6, 0, 1],
+    ["painting", 4.275, 0, 6, 4, 1],
+    ["bookcase", 4.13, -1.9, 6, 0, 1],
+    ["bookcase", 4.13, 1.9, 6, 0, 1],
+    ["framed_shirt", 1.75, 3.165, 4],
+    ["tall_painting", 2.9, 3.175, 4, 3, 1],
+    ["rug", -2.2, -1.5, 0, 1],
+    ["sofa", -2.2, -2.55, 0, 2, 1],
+    ["coffee_table", -2.2, -1.45, 0, 0, 1],
+    ["lounge_chair", -0.5, -1.5, 6, 8],
+    ["tall_plant", -3.9, -2.8, 0, 0, 2],
+    ["tall_plant", 3.9, -2.75, 0, 0, 2],
+    ["match_ball", 1.1, 2.95, 4],
   ],
 };
 export const everyPlan = Object.values(plans);

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fsw_core::career::agenda::{self, Place, Status, Step};
 use fsw_core::career::city::home::{self, HomeLook, Piece, RoomLook};
+use fsw_core::career::city::office;
 use fsw_core::career::city::plans::{self, Ask, Reply};
 use fsw_core::career::city::{self, around, Errand, HomeKind, Model, Table, Venue};
 use fsw_core::career::news::{Category, NewsItem, Rumour, RumourStatus};
@@ -991,6 +992,46 @@ fn a_home_shows_what_the_player_has_won() {
     let cups = home::view(&world, &c, None).unwrap().cups;
     assert_eq!(cups.iter().map(|x| x.year).collect::<Vec<_>>(), [2026, 2028]);
     assert_eq!(cups[0].name, world.competition(comp).unwrap().name);
+}
+
+#[test]
+fn an_office_grows_with_the_club_and_keeps_its_look() {
+    let (world, mut c) = start();
+    fsw_core::career::facilities::ensure(&world, &mut c);
+    let first = office::view(&world, &c).unwrap();
+    assert!((1..=5).contains(&first.level) && first.made_for == first.level && first.look.is_none());
+
+    let (money, minute) = (c.wallet.clone(), agenda::minute(&c));
+    let kept = office::decorate(&world, &mut c, Some(a_look("sofa"))).unwrap();
+    assert_eq!((kept.look, kept.made_for), (Some(a_look("sofa")), first.level));
+    assert_eq!((&c.wallet, agenda::minute(&c)), (&money, minute), "free, and no time");
+    assert_eq!(home::view(&world, &c, None).unwrap().look, None, "the home is another place");
+
+    // The page has to know which room the furniture comes from.
+    let bigger = if first.level == 5 { 4 } else { first.level + 1 };
+    c.facilities.items.get_mut(&fsw_core::career::facilities::Kind::Office).unwrap().level = bigger;
+    let moved = office::view(&world, &c).unwrap();
+    assert_eq!((moved.level, moved.made_for), (bigger, first.level));
+    let saved: Career = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+    assert_eq!(saved.city, c.city);
+
+    assert!(office::decorate(&world, &mut c, Some(a_look("<b>"))).is_err());
+    let own = c.club_id;
+    c.club_id = world.clubs[1].id;
+    assert_eq!(office::view(&world, &c).unwrap().look, None, "another club, another office");
+    c.club_id = own;
+    assert_eq!(office::decorate(&world, &mut c, None).unwrap().look, None);
+    c.club_id = Id::MAX;
+    assert!(office::view(&world, &c).is_err() && office::decorate(&world, &mut c, None).is_err());
+}
+
+#[test]
+fn an_office_shows_only_what_this_club_won() {
+    let (world, mut c) = start();
+    let (comp, rival) = (world.competitions[0].id, world.clubs[1].id);
+    let season = |year, club| SeasonRecord { user_club: club, champions: vec![(comp, club)], ..a_season(year) };
+    c.history = vec![season(2026, rival), season(2027, c.club_id)];
+    assert_eq!(office::view(&world, &c).unwrap().cups.iter().map(|x| x.year).collect::<Vec<_>>(), [2027]);
 }
 
 fn a_season(year: i32) -> SeasonRecord {

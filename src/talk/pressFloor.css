@@ -28,6 +28,21 @@
   .modal.chat.chat2.with-press-room,
   .modal.chat.chat2.with-press-room.expanded { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 46%) minmax(0, 1fr); }
 }
+/* A conversation in the office has notes as well. They lie under the picture, and the words have the whole height. */
+.modal.chat.chat2.with-press-room > .chat-side {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  max-height: 170px;
+  padding: 2px 4px 0;
+  border: 0;
+}
+.modal.chat.chat2.with-press-room:has(> .chat-side) { grid-template-rows: minmax(0, 1fr) minmax(0, max-content); }
+@media (min-width: 1081px) {
+  .with-press-room:has(> .chat-side) > .chat-main { grid-area: 1 / 2 / span 2; }
+}
+@media (max-width: 1080px) {
+  .modal.chat.chat2.with-press-room:has(> .chat-side) { grid-template-rows: minmax(0, 42%) minmax(0, 1fr) minmax(0, max-content); }
+  .modal.chat.chat2.with-press-room > .chat-side { max-height: 90px; }
+}
 
 /* Until it is there */
 .press-loading {

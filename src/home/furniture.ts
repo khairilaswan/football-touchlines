@@ -3,7 +3,8 @@ import type { Point } from "../facilities/estate/architecture";
 import { coat } from "../facilities/estate/materials";
 import { creased, cushion, shirt } from "../facilities/estate/kit";
 import { cloths, type KindId } from "./looks";
-import { unfold, type Bench } from "./shapes";
+import { officeBuilders } from "./officeFurniture";
+import { pitch, unfold, type Bench } from "./shapes";
 
 // Every piece of furniture, built in code. A piece stands around the origin
 // with its back to -z. Pieces of a wall start at their own lower edge, and
@@ -165,25 +166,6 @@ function shade(b: Bench, [x, y, z]: Point, low: number, high: number, tall: numb
   }
 }
 
-/** Lines of a football pitch on a canvas. */
-export function pitch(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, line: string) {
-  g.strokeStyle = line;
-  g.lineWidth = Math.max(1.5, w / 170);
-  g.strokeRect(x, y, w, h);
-  g.beginPath();
-  g.moveTo(x + w / 2, y);
-  g.lineTo(x + w / 2, y + h);
-  g.moveTo(x + w / 2 + h * 0.135, y + h / 2);
-  g.arc(x + w / 2, y + h / 2, h * 0.135, 0, 7);
-  g.stroke();
-  for (const e of [0, 1]) {
-    for (const [deep, wide] of [[0.157, 0.59], [0.052, 0.27]]) g.strokeRect(e ? x + w * (1 - deep) : x, y + (h * (1 - wide)) / 2, w * deep, h * wide);
-    g.beginPath();
-    g.arc(x + (e ? w * 0.895 : w * 0.105), y + h / 2, h * 0.135, e ? Math.PI - 0.92 : -0.92, e ? Math.PI + 0.92 : 0.92);
-    g.stroke();
-  }
-}
-
 /** Two teams in their shape, for a screen. */
 function match(g: CanvasRenderingContext2D, w: number, h: number, kit: string, luck: () => number) {
   for (let i = 0; i < 12; i++) {
@@ -226,6 +208,7 @@ function seatBase(b: Bench, width: number, depth: number, x = 0, z = 0) {
 }
 
 export const builders: Record<KindId, Build> = {
+  ...officeBuilders,
   sofa(b) {
     const { tint, cloth } = b;
     b.legs(0.95, 0.34, 0.14, 0.02, 0.1);

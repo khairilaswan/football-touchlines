@@ -8,6 +8,9 @@ import { pushed, turned, withPiece, without } from "./edits";
 import "./home.css";
 import { firstLook, kindOf, place, tidy, type KindId } from "./looks";
 import { planOf } from "./plans";
+import { loadOffice, officeApi, signsOf } from "../office/office";
+import SpotLabels, { type LabelsHandle } from "../office/SpotLabels";
+import type { SpotId } from "./desk";
 import type { HomeKind, HomeLook, HomeView } from "./types";
 import type { HomeViewer, Mode } from "./viewer";
 
@@ -21,18 +24,20 @@ interface Props {
   listed?: HomeKind;
   /** What the agent says about that home. */
   children?: ReactNode;
+  /** The player's office instead of a home. Its things open the screens of the game. */
+  office?: (id: SpotId) => void;
 }
 
-/** A home, straight from the inside: to walk through and to look into from above. The player can decorate their own. */
-export default function HomePage({ onClose, notice, listed, children }: Props) {
+/** A home or the office, straight from the inside: to walk through and to look into from above. The player can decorate their own. */
+export default function HomePage({ onClose, notice, listed, children, office }: Props) {
   const [home, setHome] = useState<HomeView>(),
     [failed, setFailed] = useState<string>(),
     [look, setLook] = useState<HomeLook>(),
     [past, setPast] = useState<HomeLook[]>([]);
-  const [mode, setMode] = useState<Mode>("inside"),
+  const [mode, setMode] = useState<Mode>(office ? "seat" : "inside"),
     [evening, setEvening] = useState(false),
     [decorating, setDecorating] = useState(false),
-    [room, setRoom] = useState("living"),
+    [room, setRoom] = useState(office ? "office" : "living"),
     [chosen, setChosen] = useState<number | null>(null);
   const [ready, setReady] = useState(false),
     [flat, setFlat] = useState(false),
@@ -42,28 +47,29 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
     page = useRef<HTMLElement>(null),
     viewer = useRef<HomeViewer>();
   const [quality] = useState(() => savedQuality(localStorage.getItem("fsw.match.quality"), navigator.hardwareConcurrency));
-  const plan = useMemo(() => home && planOf(home.kind), [home]);
+  const atWork = !!office,
+    labels = useRef<LabelsHandle>(null);
+  const plan = useMemo(() => home && planOf(home), [home]);
 
   useEffect(() => page.current?.focus(), []);
   useEffect(() => {
     let live = true;
     setReady(false);
     setFailed(undefined);
-    homeApi
-      .view(listed)
+    (atWork ? loadOffice() : homeApi.view(listed))
       .then((v) => {
         if (!live) return;
-        setLook(tidy(planOf(v.kind), v.look));
+        setLook(tidy(planOf(v), v.look));
         // The next home is shown in the same light.
         if (!latest.current.look) setEvening(v.minute < 7 * 60 || v.minute >= 18 * 60);
-        setRoom("living");
+        if (!atWork) setRoom("living");
         setHome(v);
       })
       .catch((e) => live && setFailed(String(e)));
     return () => {
       live = false;
     };
-  }, [listed]);
+  }, [listed, atWork]);
 
   // ---------------------------------------------------------- saving
   // Shortly after the last change, and at once when the page closes.
@@ -73,7 +79,7 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
     if (!next) return;
     clearTimeout(next.timer);
     waiting.current = null;
-    homeApi
+    (atWork ? officeApi : homeApi)
       .decorate(next.look)
       .then(() => {
         setFailed(undefined);
@@ -83,7 +89,7 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
         setSaving("");
         setFailed("Your changes were not saved. " + String(e));
       });
-  }, []);
+  }, [atWork]);
   const keep = useCallback(
     (next: HomeLook | null) => {
       if (waiting.current) clearTimeout(waiting.current.timer);
@@ -121,8 +127,10 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
   }, [keep]);
 
   // ---------------------------------------------------------- the picture
-  const ends = useRef(onClose);
+  const ends = useRef(onClose),
+    opens = useRef(office);
   ends.current = onClose;
+  opens.current = office;
   useEffect(() => {
     if (!home || !plan) return;
     let live = true,
@@ -141,13 +149,15 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
             try {
               const canvas = document.createElement("canvas"),
                 { look, mode, evening } = latest.current;
-              canvas.setAttribute("aria-label", "3D view of the home. Drag to look around, and walk with W, A, S and D or the arrow keys.");
+              canvas.setAttribute("aria-label", `3D view of the ${atWork ? "office" : "home"}. Drag to look around, and walk with W, A, S and D or the arrow keys.`);
               surface.current.replaceChildren(canvas);
               viewer.current = mountHome(canvas, home, plan, look!, quality, { evening, mode }, {
                 select: setChosen,
                 moved: (piece) => change(withPiece(latest.current.look!, piece)),
                 entered: setRoom,
                 lost,
+                labels: (list, w, h) => labels.current?.place(list, w, h),
+                open: atWork ? (id) => opens.current?.(id) : undefined,
               });
               // Somebody who goes from home to home with the keys stays on the button.
               if (!page.current?.querySelector(":focus-visible")) canvas.focus({ preventScroll: true });
@@ -166,7 +176,7 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
       viewer.current?.dispose();
       viewer.current = undefined;
     };
-  }, [home, plan, quality, change]);
+  }, [home, plan, quality, change, atWork]);
   useEffect(() => viewer.current?.evening(evening), [evening]);
   useEffect(() => viewer.current?.edit(decorating, chosen), [decorating, chosen, ready]);
 
@@ -176,6 +186,8 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
     viewer.current?.enter(next, id);
   };
   const decorate = (on: boolean) => {
+    // Nobody can move the chair that they sit on.
+    if (on && mode === "seat") go("above");
     setDecorating(on);
     setChosen(null);
     setNote(null);
@@ -211,7 +223,7 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
       }
       if (!piece || e.ctrlKey || e.metaKey) return;
       if (e.key.toLowerCase() === "r") change(turned(plan, look, piece, e.shiftKey ? -1 : 1));
-      else if (e.key === "Delete" || e.key === "Backspace") {
+      else if ((e.key === "Delete" || e.key === "Backspace") && !kindOf(piece.kind)!.fixed) {
         change(without(look, piece.id));
         setChosen(null);
       } else if (steps[e.key]) {
@@ -226,17 +238,24 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
     return () => window.removeEventListener("keydown", keys, { capture: true });
   }, [plan, change, undo]);
 
-  const piece = look?.pieces.find((p) => p.id === chosen);
+  const piece = look?.pieces.find((p) => p.id === chosen),
+    name = office ? "Your office" : listed ? "A home to look at" : "Your home",
+    short = office ? "your office" : listed ? "this home" : "your home";
   return createPortal(
-    <section className="estate estate-wide own-home" aria-label={listed ? "A home to look at" : "Your home"} ref={page} tabIndex={-1}>
+    <section className="estate estate-wide own-home" aria-label={name} ref={page} tabIndex={-1}>
       <div className="estate-bar">
         <div className="estate-title">
-          <span className="fac-eyebrow">{home ? `${home.city} · ${home.held.replace(/\.$/, "")}` : listed ? "Estate agent" : "Your home"}</span>
-          <h2>{home?.title ?? (listed ? "A home to look at" : "Your home")}</h2>
+          <span className="fac-eyebrow">{home ? `${home.city} · ${home.held.replace(/\.$/, "")}` : listed ? "Estate agent" : name}</span>
+          <h2>{home?.title ?? name}</h2>
         </div>
         {!flat && (
           <>
             <div className="estate-switch" role="group" aria-label="View">
+              {office && (
+                <button type="button" aria-pressed={mode === "seat"} disabled={decorating} onClick={() => go("seat")}>
+                  At your desk
+                </button>
+              )}
               <button type="button" aria-pressed={mode === "inside"} onClick={() => go("inside", mode === "inside" ? undefined : room)}>
                 Walk through
               </button>
@@ -265,7 +284,7 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
       </div>
       <div className="own-home-notes" role="status">
         {failed && <p className="error">{failed}</p>}
-        {flat && <p className="fac-note">3D is unavailable here, so {listed ? "this" : "your"} home can't be shown.</p>}
+        {flat && <p className="fac-note">3D is unavailable here, so {short} can't be shown.</p>}
         {notice && <p className="notice">{notice}</p>}
       </div>
       {!flat && (
@@ -277,7 +296,7 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
             {!ready && !failed && (
               <div className="estate-loading" role="status" aria-live="polite">
                 <span className="estate-spinner" aria-hidden="true" />
-                <strong>Opening {listed ? "this" : "your"} home…</strong>
+                <strong>Opening {short}…</strong>
               </div>
             )}
             {ready && plan && (
@@ -287,17 +306,24 @@ export default function HomePage({ onClose, notice, listed, children }: Props) {
                     ? piece
                       ? "Drag the marked piece to move it"
                       : "Click a piece to change it"
-                    : mode === "inside"
-                      ? "Drag to look around. Walk with W A S D or the arrow keys"
-                      : "Drag to turn. Scroll to zoom"}
+                    : mode === "seat"
+                      ? "Drag to look around. Click a thing to open it"
+                      : mode === "inside"
+                        ? "Drag to look around. Walk with W A S D or the arrow keys"
+                        : "Drag to turn. Scroll to zoom"}
                 </p>
-                <div className="estate-tools own-home-rooms" role="group" aria-label="Rooms">
-                  {plan.rooms.map((r) => (
-                    <button type="button" key={r.id} aria-pressed={mode === "inside" && r.id === room} onClick={() => go(mode, r.id)}>
-                      {r.name}
-                    </button>
-                  ))}
-                </div>
+                {plan.rooms.length > 1 && (
+                  <div className="estate-tools own-home-rooms" role="group" aria-label="Rooms">
+                    {plan.rooms.map((r) => (
+                      <button type="button" key={r.id} aria-pressed={mode === "inside" && r.id === room} onClick={() => go(mode, r.id)}>
+                        {r.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {office && mode === "seat" && home?.facts && (
+                  <SpotLabels signs={signsOf(home.facts)} margins={[44, 8]} onOpen={office} onFace={(id) => viewer.current?.face(id)} handle={labels} />
+                )}
               </>
             )}
           </div>

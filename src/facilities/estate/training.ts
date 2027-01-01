@@ -64,7 +64,7 @@ function mannequin(s: Structure, x: number, z: number, colour: number) {
 }
 
 /** A goal of round bars with a net. The mouth looks towards `+z`. */
-function goal(s: Structure, x: number, z: number, width: number, height: number, depth: number, colour: number) {
+export function goal(s: Structure, x: number, z: number, width: number, height: number, depth: number, colour: number) {
   const bar = height > 2 ? 0.06 : 0.035,
     top = ground + height;
   s.use("paint");

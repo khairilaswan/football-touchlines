@@ -396,6 +396,14 @@ export class Guest {
       to = hold([e * 0.17, table + 0.035, 0.36 + 0.02 * beat(0.4)], [-e * 0.45, -0.05, 0.9], [-e * 0.05, -1, 0], 0.18);
       if (main && now.work > 0.5) to = hold([e * (0.1 + 0.02 * beat(0.7)), table + 0.045, 0.37], [-e * 0.3, -0.12, 1], [-e * 0.6, -0.8, 0], 0.5);
     }
+    else if (job === "listen" && main && talk > 0.02 && this.mic <= 0.02) {
+      // One hand makes the point, above the lap.
+      to = blend(
+        to,
+        hold([e * (0.17 + 0.04 * beat(1.1)), lap.y + 0.15 + 0.07 * beat(1.7), lap.z + 0.02], [-e * 0.2, 0.25 + 0.2 * beat(2.1), 1], [-e * 0.7, 0.6, 0.1], 0.2 + 0.1 * beat(1.3)),
+        talk,
+      );
+    }
     // The phone goes on recording in the other one.
     if (main === (job !== "phone") && now.raise > 0.01 && job !== "table" && job !== "papers") {
       // From photos of 78 people with one hand up: the elbow is above the shoulder. Two out of three hold the arm

@@ -80,7 +80,7 @@ function stranger(r: Random): { sex: Person["sex"]; look: Partial<MatchLook> } {
   return { sex, look };
 }
 
-const SHIRTS: Person["top"][] = [
+export const SHIRTS: Person["top"][] = [
   { kind: "shirt", weave: "cotton", colour: "#dfe8f2", second: "#5d82b4", pattern: "stripes" },
   { kind: "shirt", weave: "cotton", colour: "#a9c1dc" },
   { kind: "shirt", weave: "cotton", colour: "#ecebe4" },
@@ -89,27 +89,27 @@ const SHIRTS: Person["top"][] = [
   { kind: "shirt", weave: "denim", colour: "#5b7592" },
   { kind: "shirt", weave: "cotton", colour: "#39434f" },
 ];
-const KNITS = ["#3b4653", "#7a3138", "#56634f", "#a79a84", "#2b3038", "#8f6f45", "#6b7d8e"].map((colour): Person["top"] => ({ kind: "jumper", weave: "knit", colour }));
+export const KNITS = ["#3b4653", "#7a3138", "#56634f", "#a79a84", "#2b3038", "#8f6f45", "#6b7d8e"].map((colour): Person["top"] => ({ kind: "jumper", weave: "knit", colour }));
 const ZIPS = ["#27303b", "#4b5a52", "#6d7277"].map((colour): Person["top"] => ({ kind: "zip", weave: "jersey", colour }));
 const HOODS = [
   ["#8a8f94", "#5e6368"],
   ["#2c3137", "#2c3137"],
   ["#5b6f63", "#45564c"],
 ].map(([colour, second]): Person["top"] => ({ kind: "hoodie", weave: "jersey", colour, second, pattern: "marl" }));
-const JACKETS = [
+export const JACKETS = [
   ["#262e3b", "#eeece6"],
   ["#4a4640", "#dfe6ee"],
   ["#23262b", "#a9b9cb"],
   ["#5c5a55", "#f0efe9"],
 ].map(([colour, under]): Person["top"] => ({ kind: "jacket", weave: "wool", colour, under }));
-const TROUSERS: Person["trousers"][] = [
+export const TROUSERS: Person["trousers"][] = [
   { weave: "denim", colour: "#2f3c50" },
   { weave: "denim", colour: "#3d4d63" },
   { weave: "chino", colour: "#33373d" },
   { weave: "chino", colour: "#6f6552" },
   { weave: "denim", colour: "#22262d" },
 ];
-const SHOES: Person["shoes"][] = [
+export const SHOES: Person["shoes"][] = [
   ["#e4e4df", "#d8d8d2", "#f0f0ec"],
   ["#2c2320", "#2c2320", "#17130f"],
   ["#23262a", "#23262a", "#e9e9e4"],
@@ -291,8 +291,8 @@ export function beats(
 
 export type PressView = "room" | "text";
 export type Seat = "mine" | "press";
-const key = "fsw.press.view";
-export const savedPressView = (value: string | null = localStorage.getItem(key)): PressView | null => (value === "room" || value === "text" ? value : null);
-export const savePressView = (view: PressView) => localStorage.setItem(key, view);
+export const PRESS_VIEW = "fsw.press.view";
+export const savedPressView = (value: string | null = localStorage.getItem(PRESS_VIEW)): PressView | null => (value === "room" || value === "text" ? value : null);
+export const savePressView = (view: PressView, key = PRESS_VIEW) => localStorage.setItem(key, view);
 /** The room unless the player chose the text, or this PC has no graphics card or too little memory for it. */
 export const openingPressView = (saved: PressView | null, software: boolean, short: boolean): PressView => saved ?? (software || short ? "text" : "room");

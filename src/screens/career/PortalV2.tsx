@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, koText, money, niceDate, ordinal } from "../../api";
 import { agendaApi } from "../../agenda/api";
 import { useMoveGuard } from "../../agenda/MoveGuard";
@@ -11,8 +11,14 @@ import { MatchLink } from "../../ui/MatchLink";
 import { motionReduced, usePrefs } from "../../ui/prefs";
 import type { CareerHeader, Message, TableView, TalkKind } from "../../types";
 import { talkKindFor } from "../../npc/talkKind";
+import { OFFICE_VIEW, screenOf } from "../../office/office";
+import type { SpotId } from "../../home/desk";
+import { usePressView } from "../../talk/press3d/usePressView";
 import type { Tab } from "./CareerScreen";
 import ChatDialog from "./ChatDialog";
+
+const OfficeStage = lazy(() => import("../../office/OfficeStage"));
+const HomePage = lazy(() => import("../../home/HomePage"));
 
 type SceneId = Place | "club_shop";
 
@@ -172,6 +178,16 @@ export default function PortalV2({
   // Real place comes from agenda when available; virtualScene handles Club Shop or non-agenda preview.
   const activeScene: SceneId = virtualScene ?? (agenda?.active ? agenda.now.place : "office");
   const meta = SCENE_META[activeScene] ?? SCENE_META.office;
+  // The office is a room in 3D, or the photo. It waits until it is known where the manager is.
+  const inOffice = activeScene === "office" && !!agenda,
+    officeView = usePressView(inOffice, OFFICE_VIEW),
+    office3d = inOffice && officeView.view === "room",
+    [decorating, setDecorating] = useState(false);
+  const openFromDesk = (id: SpotId) => {
+    setDecorating(false);
+    if (id === "door") setDoorOpen(true);
+    else onTab(screenOf(id, !!header.next_fixture));
+  };
   useEffect(() => {
     window.dispatchEvent(new CustomEvent("fsw-place-changed", { detail: { place: activeScene, title: meta.title } }));
   }, [activeScene, meta.title]);
@@ -637,6 +653,12 @@ export default function PortalV2({
         />
       )}
 
+      {decorating && (
+        <Suspense fallback={null}>
+          <HomePage office={openFromDesk} onClose={() => setDecorating(false)} />
+        </Suspense>
+      )}
+
       {/* PRIMARY POV COLUMN */}
       <div style={{ display: "grid", gap: 12, minWidth: 0 }}>
         <section
@@ -646,15 +668,27 @@ export default function PortalV2({
           onMouseLeave={() => setParallax({ x: 0, y: 0 })}
           aria-label={`${meta.title} interactive point of view`}
         >
-          {/* Photorealistic Backdrop with Subtle Parallax */}
-          <div
-            className="v2-backdrop-wrap"
-            style={{ transform: `translate3d(${parallax.x}px, ${parallax.y}px, 0) scale(1.03)` }}
-          >
-            <img className="v2-backdrop-img" src={meta.img} alt={meta.title} />
-          </div>
-          <div className="v2-vignette" />
-          <div className="v2-ambient-glow" />
+          {office3d ? (
+            // A conversation in the office draws the same room, so this one makes way for it.
+            !decorating &&
+            !personChat && (
+              <Suspense fallback={null}>
+                <OfficeStage refresh={refresh} quality={officeView.quality} onOpen={openFromDesk} onLost={officeView.lost} />
+              </Suspense>
+            )
+          ) : (
+            <>
+              {/* Photorealistic Backdrop with Subtle Parallax */}
+              <div
+                className="v2-backdrop-wrap"
+                style={{ transform: `translate3d(${parallax.x}px, ${parallax.y}px, 0) scale(1.03)` }}
+              >
+                <img className="v2-backdrop-img" src={meta.img} alt={meta.title} />
+              </div>
+              <div className="v2-vignette" />
+              <div className="v2-ambient-glow" />
+            </>
+          )}
           {meta.outdoor && <div className="v2-rain-fx" />}
 
           {/* Top Floating HUD inside POV */}
@@ -665,6 +699,24 @@ export default function PortalV2({
               <span className="muted">· {meta.code}</span>
               {agenda?.active && <span className="muted">· {agenda.clock}</span>}
             </div>
+            {inOffice && officeView.view && (
+              <div className="v2-pill v2-pill-slant">
+                <div className="office-switch" role="group" aria-label="How to show your office">
+                  <button type="button" aria-pressed={office3d} onClick={() => officeView.show("room")}>
+                    3D
+                  </button>
+                  <button type="button" aria-pressed={!office3d} onClick={() => officeView.show("text")} title="A photo with the same buttons. Easier on a slower PC.">
+                    Photo
+                  </button>
+                </div>
+                {office3d && (
+                  <button type="button" className="link small" onClick={() => setDecorating(true)}>
+                    Decorate
+                  </button>
+                )}
+                {officeView.trouble === "lost" && <span className="muted">3D can&apos;t be shown right now</span>}
+              </div>
+            )}
             <div className="v2-pill v2-pill-slant">
               <span>{header.club}</span>
               {header.position && header.played > 0 && (
@@ -679,30 +731,32 @@ export default function PortalV2({
           </div>
 
           {/* Clickable Photorealistic Hotspots */}
-          <div className="v2-hotspots">
-            {hotspots.map((h) => (
-              <button
-                key={h.id}
-                type="button"
-                className={`v2-hotspot ${h.buzz ? "v2-hotspot-buzz" : ""}`}
-                style={{ left: `${h.x}%`, top: `${h.y}%` }}
-                onClick={h.onClick}
-              >
-                <div className="v2-hotspot-card">
-                  <span className="v2-hotspot-icon" aria-hidden="true">
-                    {h.icon}
-                  </span>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="v2-hotspot-kicker">{h.kicker}</div>
-                    <div className="v2-hotspot-title">{h.title}</div>
-                    {h.sub && <div className="v2-hotspot-sub">{h.sub}</div>}
+          {!office3d && (
+            <div className="v2-hotspots">
+              {hotspots.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  className={`v2-hotspot ${h.buzz ? "v2-hotspot-buzz" : ""}`}
+                  style={{ left: `${h.x}%`, top: `${h.y}%` }}
+                  onClick={h.onClick}
+                >
+                  <div className="v2-hotspot-card">
+                    <span className="v2-hotspot-icon" aria-hidden="true">
+                      {h.icon}
+                    </span>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="v2-hotspot-kicker">{h.kicker}</div>
+                      <div className="v2-hotspot-title">{h.title}</div>
+                      {h.sub && <div className="v2-hotspot-sub">{h.sub}</div>}
+                    </div>
+                    {h.badge !== undefined && <span className="v2-hotspot-badge">{h.badge}</span>}
                   </div>
-                  {h.badge !== undefined && <span className="v2-hotspot-badge">{h.badge}</span>}
-                </div>
-                <span className="v2-hotspot-pin" aria-hidden="true" />
-              </button>
-            ))}
-          </div>
+                  <span className="v2-hotspot-pin" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Bottom Floating Docks: Who's Here (Left) + Telemetry & Door (Right) */}
           <div className="v2-stage-bottom">

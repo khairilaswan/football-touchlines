@@ -40,7 +40,7 @@ export function field(s: Structure, p: Plot, plan: Club, resolution: number, law
 
 const flood = 0xf4f6ff;
 /** Floodlight mast: a tapering tube with a ladder, and lamps on two crossbars. */
-function mast(s: Structure, x: number, z: number, h: number) {
+export function mast(s: Structure, x: number, z: number, h: number) {
   const { box: b, use, pipe } = s;
   use("concrete");
   b(x, 0.15, z, 1.5, 0.5, 1.5, 0x9b9a94);
