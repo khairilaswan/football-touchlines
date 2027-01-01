@@ -44,6 +44,7 @@ export default function FullTime({
   onContinue,
   finishing,
   onClose,
+  initialTunnel,
 }: {
   home: string;
   away: string;
@@ -67,9 +68,11 @@ export default function FullTime({
   onContinue: () => void;
   finishing: boolean;
   onClose: () => void;
+  /** People in the tunnel, for the browser preview. Without it, the game says who waits there. */
+  initialTunnel?: MicroEncounter[];
 }) {
   const [tab, setTab] = useState<Tab>("summary");
-  const [tunnel, setTunnel] = useState<MicroEncounter[]>([]);
+  const [tunnel, setTunnel] = useState<MicroEncounter[]>(initialTunnel ?? []);
   const [tunnelChat, setTunnelChat] = useState<TalkView | null>(null);
   const [doneTunnel, setDoneTunnel] = useState<string[]>([]);
   const played = snapshot.players.filter((p) => p.minutes > 0);
@@ -95,7 +98,7 @@ export default function FullTime({
   const verdict = mine > 0 ? "Win" : mine < 0 ? "Defeat" : "Draw";
 
   useEffect(() => {
-    if (!controls) return;
+    if (!controls || initialTunnel) return;
     api
       .talkMicroEncounters({
         top_player: myTop?.id ?? null,
