@@ -195,7 +195,8 @@ class Mesh:
             uv = np.concatenate([np.stack([t / math.pi, np.zeros(sides)], 1), np.stack([t / math.pi, np.full(sides, length / tv)], 1)])
             i = np.arange(sides)
             j = (i + 1) % sides
-            faces = np.concatenate([np.stack([i, j, j + sides], 1), np.stack([i, j + sides, i + sides], 1)])
+            # In the order that makes the outside the front: the game turns a normal round on the back of a face.
+            faces = np.concatenate([np.stack([i, j + sides, j], 1), np.stack([i, i + sides, j + sides], 1)])
             self.add(material, p, np.concatenate([ring, ring]), uv, shade, faces)
             return
         q = [[a + ring[i] * r, a + ring[(i + 1) % sides] * r, b + ring[(i + 1) % sides] * r1, b + ring[i] * r1] for i in range(sides)]
@@ -222,7 +223,7 @@ class Mesh:
         uv = np.stack(np.meshgrid(t / math.pi, run / tv), -1)
         i = np.arange(n * (sides + 1)).reshape(n, sides + 1)
         a, b, c, d = i[:-1, :-1].ravel(), i[:-1, 1:].ravel(), i[1:, 1:].ravel(), i[1:, :-1].ravel()
-        self.add(material, np.array(rings), np.array(normals), uv, shade, np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]))
+        self.add(material, np.array(rings), np.array(normals), uv, shade, np.concatenate([np.stack([a, c, b], 1), np.stack([a, d, c], 1)]))
 
     def cone(self, material: str, centre, r0: float, r1: float, y0: float, y1: float, sides=24, shade=1.0, smooth=True):
         """The side of an upright cylinder or cone."""

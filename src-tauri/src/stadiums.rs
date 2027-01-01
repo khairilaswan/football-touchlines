@@ -757,6 +757,9 @@ mod tests {
         for town in ["Exeter", "Brackley"] {
             assert_eq!(find("St James Park", Some(town)), None, "{town}");
         }
+        assert_eq!(find("Elland Road", Some("Leeds")).as_deref(), Some("elland-road"));
+        assert_eq!(find("Hill Dickinson Stadium", Some("Liverpool")).as_deref(), Some("hill-dickinson-stadium"));
+        assert_eq!(find("Bramley-Moore Dock Stadium", None).as_deref(), Some("hill-dickinson-stadium"));
         // Both clubs of Milan play here, each with a ground of its own in the database.
         assert_eq!(find("Stadio Giuseppe Meazza", Some("Milan")).as_deref(), Some("san-siro"));
         // A bundle that lists no towns fits anywhere.

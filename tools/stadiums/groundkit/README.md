@@ -3,7 +3,7 @@
 Builds stadium bundles with plain Python. No Blender: `numpy` and `Pillow` are all it needs.
 Anfield, the Etihad Stadium, the Nou Camp, the Santiago Bernabéu, the Allianz Stadium, San Siro,
 the Allianz Arena, Signal Iduna Park, the Parc des Princes, the Metropolitano, the Tottenham Hotspur
-Stadium and St James' Park are made with it.
+Stadium, St James' Park, Elland Road and the Hill Dickinson Stadium are made with it.
 Stamford Bridge, Old Trafford and the Emirates are Blender scenes, exported by `../export_game_bundle.py`. Both roads end in the same `fsw.stadium.v1` folder, and the game can't
 tell them apart.
 
