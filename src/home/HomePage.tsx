@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "../facilities/estate/estate.css";
 import { savedQuality } from "../screens/career/live/three/quality";
@@ -8,13 +8,23 @@ import { pushed, turned, withPiece, without } from "./edits";
 import "./home.css";
 import { firstLook, kindOf, place, tidy, type KindId } from "./looks";
 import { planOf } from "./plans";
-import type { HomeLook, HomeView } from "./types";
+import type { HomeKind, HomeLook, HomeView } from "./types";
 import type { HomeViewer, Mode } from "./viewer";
 
 const steps: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
-/** The player's own home, straight from the inside: to walk through, to look into from above, and to decorate. */
-export default function HomePage({ onClose }: { onClose: () => void }) {
+interface Props {
+  onClose: () => void;
+  /** What the agent said when the player got the keys. */
+  notice?: string;
+  /** A home that the agent has, to look at before it is paid for. Without it, the page shows the player's own. */
+  listed?: HomeKind;
+  /** What the agent says about that home. */
+  children?: ReactNode;
+}
+
+/** A home, straight from the inside: to walk through and to look into from above. The player can decorate their own. */
+export default function HomePage({ onClose, notice, listed, children }: Props) {
   const [home, setHome] = useState<HomeView>(),
     [failed, setFailed] = useState<string>(),
     [look, setLook] = useState<HomeLook>(),
@@ -34,21 +44,26 @@ export default function HomePage({ onClose }: { onClose: () => void }) {
   const [quality] = useState(() => savedQuality(localStorage.getItem("fsw.match.quality"), navigator.hardwareConcurrency));
   const plan = useMemo(() => home && planOf(home.kind), [home]);
 
+  useEffect(() => page.current?.focus(), []);
   useEffect(() => {
     let live = true;
+    setReady(false);
+    setFailed(undefined);
     homeApi
-      .view()
+      .view(listed)
       .then((v) => {
         if (!live) return;
         setLook(tidy(planOf(v.kind), v.look));
-        setEvening(v.minute < 7 * 60 || v.minute >= 18 * 60);
+        // The next home is shown in the same light.
+        if (!latest.current.look) setEvening(v.minute < 7 * 60 || v.minute >= 18 * 60);
+        setRoom("living");
         setHome(v);
       })
       .catch((e) => live && setFailed(String(e)));
     return () => {
       live = false;
     };
-  }, []);
+  }, [listed]);
 
   // ---------------------------------------------------------- saving
   // Shortly after the last change, and at once when the page closes.
@@ -126,7 +141,7 @@ export default function HomePage({ onClose }: { onClose: () => void }) {
             try {
               const canvas = document.createElement("canvas"),
                 { look, mode, evening } = latest.current;
-              canvas.setAttribute("aria-label", "3D view of your home. Drag to look around, and walk with W, A, S and D or the arrow keys.");
+              canvas.setAttribute("aria-label", "3D view of the home. Drag to look around, and walk with W, A, S and D or the arrow keys.");
               surface.current.replaceChildren(canvas);
               viewer.current = mountHome(canvas, home, plan, look!, quality, { evening, mode }, {
                 select: setChosen,
@@ -134,7 +149,8 @@ export default function HomePage({ onClose }: { onClose: () => void }) {
                 entered: setRoom,
                 lost,
               });
-              canvas.focus({ preventScroll: true });
+              // Somebody who goes from home to home with the keys stays on the button.
+              if (!page.current?.querySelector(":focus-visible")) canvas.focus({ preventScroll: true });
               frame = requestAnimationFrame(() => live && setReady(true));
             } catch (e) {
               console.warn("The home can't be drawn", e);
@@ -175,8 +191,8 @@ export default function HomePage({ onClose }: { onClose: () => void }) {
   };
 
   useEffect(() => {
-    page.current?.focus();
     const keys = (e: KeyboardEvent) => {
+      if (document.querySelector(".modal-backdrop")) return;
       const { look, chosen, decorating } = latest.current,
         piece = look?.pieces.find((p) => p.id === chosen);
       if (e.key === "Escape") {
@@ -212,11 +228,11 @@ export default function HomePage({ onClose }: { onClose: () => void }) {
 
   const piece = look?.pieces.find((p) => p.id === chosen);
   return createPortal(
-    <section className="estate estate-wide own-home" aria-label="Your home" ref={page} tabIndex={-1}>
+    <section className="estate estate-wide own-home" aria-label={listed ? "A home to look at" : "Your home"} ref={page} tabIndex={-1}>
       <div className="estate-bar">
         <div className="estate-title">
-          <span className="fac-eyebrow">{home ? `${home.city} · ${home.held.replace(/\.$/, "")}` : "Your home"}</span>
-          <h2>{home?.title ?? "Your home"}</h2>
+          <span className="fac-eyebrow">{home ? `${home.city} · ${home.held.replace(/\.$/, "")}` : listed ? "Estate agent" : "Your home"}</span>
+          <h2>{home?.title ?? (listed ? "A home to look at" : "Your home")}</h2>
         </div>
         {!flat && (
           <>
@@ -236,9 +252,11 @@ export default function HomePage({ onClose }: { onClose: () => void }) {
                 Evening
               </button>
             </div>
-            <button type="button" className={decorating ? "secondary" : ""} disabled={!ready} aria-expanded={decorating} onClick={() => decorate(!decorating)}>
-              {decorating ? "Finish decorating" : "Decorate"}
-            </button>
+            {!listed && (
+              <button type="button" className={decorating ? "secondary" : ""} disabled={!ready} aria-expanded={decorating} onClick={() => decorate(!decorating)}>
+                {decorating ? "Finish decorating" : "Decorate"}
+              </button>
+            )}
           </>
         )}
         <button type="button" className="estate-expand" onClick={onClose}>
@@ -247,10 +265,11 @@ export default function HomePage({ onClose }: { onClose: () => void }) {
       </div>
       <div className="own-home-notes" role="status">
         {failed && <p className="error">{failed}</p>}
-        {flat && <p className="fac-note">3D is unavailable here, so your home can't be shown.</p>}
+        {flat && <p className="fac-note">3D is unavailable here, so {listed ? "this" : "your"} home can't be shown.</p>}
+        {notice && <p className="notice">{notice}</p>}
       </div>
       {!flat && (
-        <div className={"estate-body" + (decorating ? "" : " own-home-full")}>
+        <div className={"estate-body" + (decorating || listed ? "" : " own-home-full")}>
           <div className="estate-stage">
             <div className="estate-orbit">
               <div className="estate-surface" ref={surface} />
@@ -258,7 +277,7 @@ export default function HomePage({ onClose }: { onClose: () => void }) {
             {!ready && !failed && (
               <div className="estate-loading" role="status" aria-live="polite">
                 <span className="estate-spinner" aria-hidden="true" />
-                <strong>Opening your home…</strong>
+                <strong>Opening {listed ? "this" : "your"} home…</strong>
               </div>
             )}
             {ready && plan && (
@@ -302,6 +321,7 @@ export default function HomePage({ onClose }: { onClose: () => void }) {
               note={note}
             />
           )}
+          {children}
         </div>
       )}
     </section>,

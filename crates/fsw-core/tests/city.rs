@@ -916,7 +916,7 @@ fn a_look(kind: &str) -> HomeLook {
 #[test]
 fn a_home_keeps_its_look_until_the_player_moves_out() {
     let (mut world, mut c) = start();
-    let first = home::view(&world, &c).unwrap();
+    let first = home::view(&world, &c, None).unwrap();
     assert_eq!((first.kind, first.look), (None, None), "the club's flat, as it was on the first day");
 
     let untouched = (c.wallet.clone(), c.kickfeed.fan_mood, agenda::minute(&c));
@@ -925,20 +925,44 @@ fn a_home_keeps_its_look_until_the_player_moves_out() {
 
     // A home of their own has another look. The flat is as they left it when they come back.
     city::run(&mut world, &mut c, Errand::Rent { home: HomeKind::Terrace }).unwrap();
-    let rented = home::view(&world, &c).unwrap();
+    let rented = home::view(&world, &c, None).unwrap();
     assert_eq!((rented.kind, rented.look), (Some(HomeKind::Terrace), None));
     assert!(rented.held.starts_with("Rented until"), "{}", rented.held);
     home::decorate(&world, &mut c, Some(a_look("bed"))).unwrap();
     tomorrow(&world, &mut c, 1);
     c.city.homes[0].lease_ends = Some(c.date.add_days(10));
     city::run(&mut world, &mut c, Errand::Rent { home: HomeKind::Terrace }).unwrap();
-    assert_eq!(home::view(&world, &c).unwrap().look, Some(a_look("bed")), "a renewal moves no furniture");
+    assert_eq!(home::view(&world, &c, None).unwrap().look, Some(a_look("bed")), "a renewal moves no furniture");
 
     let saved: Career = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
     assert_eq!(saved.city, c.city);
     c.city.homes.clear();
-    assert_eq!(home::view(&world, &c).unwrap().look, Some(a_look("sofa")));
+    assert_eq!(home::view(&world, &c, None).unwrap().look, Some(a_look("sofa")));
     assert_eq!(home::decorate(&world, &mut c, None).unwrap().look, None);
+}
+
+#[test]
+fn a_home_on_offer_is_the_one_that_the_player_gets() {
+    let (mut world, mut c) = start();
+    c.wallet = Some(wallet::Wallet::open(50_000_000, c.date, c.date));
+    let way = |w: &World, c: &Career| [Place::Town, Place::Stadium, Place::TrainingGround].map(|to| city::trip(w, c, Place::Home, to));
+    assert_eq!(city::view(&world, &c, None).unwrap().commute, way(&world, &c), "the club's flat");
+
+    // What they have done to a house that they rent is still there when they buy it.
+    city::run(&mut world, &mut c, Errand::Rent { home: HomeKind::Terrace }).unwrap();
+    home::decorate(&world, &mut c, Some(a_look("bed"))).unwrap();
+    let agent = city::view(&world, &c, None).unwrap().venues.into_iter().find(|v| v.venue == Venue::EstateAgent).unwrap();
+    for kind in HomeKind::ALL {
+        let listed = agent.offers.iter().filter_map(|o| o.home).find(|h| h.kind == kind).unwrap();
+        let seen = home::view(&world, &c, Some(kind)).unwrap();
+        assert_eq!(seen.held.starts_with("Rented until"), kind == HomeKind::Terrace, "{}", seen.held);
+
+        let mut k = c.clone();
+        city::run(&mut world, &mut k, Errand::Buy { home: kind }).unwrap();
+        let got = home::view(&world, &k, None).unwrap();
+        assert_eq!((seen.kind, seen.title, seen.look), (got.kind, got.title, got.look));
+        assert_eq!((listed.commute, listed.commute), (way(&world, &k), city::view(&world, &k, None).unwrap().commute));
+    }
 }
 
 #[test]
@@ -959,12 +983,12 @@ fn a_home_takes_only_what_fits() {
 #[test]
 fn a_home_shows_what_the_player_has_won() {
     let (world, mut c) = start();
-    assert!(home::view(&world, &c).unwrap().cups.is_empty());
+    assert!(home::view(&world, &c, None).unwrap().cups.is_empty());
     let (comp, rival) = (world.competitions[0].id, world.clubs[1].id);
     let season = |year, user_club, winner| SeasonRecord { user_club, champions: vec![(comp, winner)], ..a_season(year) };
     // At another club, when somebody else won, and in a save that does not say which club it was.
     c.history = vec![season(2026, rival, rival), season(2027, c.club_id, rival), season(2028, 0, c.club_id)];
-    let cups = home::view(&world, &c).unwrap().cups;
+    let cups = home::view(&world, &c, None).unwrap().cups;
     assert_eq!(cups.iter().map(|x| x.year).collect::<Vec<_>>(), [2026, 2028]);
     assert_eq!(cups[0].name, world.competition(comp).unwrap().name);
 }

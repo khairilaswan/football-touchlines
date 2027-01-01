@@ -63,6 +63,20 @@
 .city-note > div { display: grid; gap: 1px; min-width: 0; }
 .city-note small { color: var(--muted); }
 .city-note .city-acts { margin-top: 7px; }
+/* Beside a home that the agent has. */
+.estate-rail.city-viewing { display: grid; grid-auto-rows: max-content; gap: 14px; align-content: start; padding: 14px 16px; font-size: 13px; }
+.city-viewing p { margin: 0; color: var(--muted); }
+.city-viewing .city-blocked { color: var(--text); font-style: italic; }
+.city-viewing-steps { display: flex; align-items: center; justify-content: space-between; }
+.city-viewing-steps span { font-weight: 650; }
+.city-viewing-steps button { min-width: 40px; font-size: 18px; line-height: 1.2; }
+.city-viewing table { border: 0; border-radius: 0; background: none; font-variant-numeric: tabular-nums; }
+/* The theme stripes tables and writes their heads in capitals. */
+.estate-rail.city-viewing tr:nth-child(n) > :is(th, td) { padding: 6px 0; background: none; border-bottom: 1px solid var(--border); font-size: 13px; text-transform: none; letter-spacing: 0; }
+.estate-rail.city-viewing tbody tr:last-child > :is(th, td) { border-bottom: 0; }
+.city-viewing th { font-weight: 400; }
+.city-viewing tbody th { color: var(--text); }
+.city-viewing :is(th, td) + :is(th, td) { text-align: right; }
 /* The invitation: who, where and when, answer. */
 .invite-stage { display: grid; gap: 14px; outline: none; }
 .invite-stage p { margin: 0; }

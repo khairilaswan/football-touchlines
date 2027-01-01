@@ -3,7 +3,7 @@
 use fsw_core::career::agenda;
 use fsw_core::career::city::home::{self, HomeLook, HomeView};
 use fsw_core::career::city::plans::{self, Answer, Ask, Contact, Form};
-use fsw_core::career::city::{self, CityView, Errand, TownRow, Venue};
+use fsw_core::career::city::{self, CityView, Errand, HomeKind, TownRow, Venue};
 use fsw_core::model::Id;
 use fsw_core::talk::Who;
 use serde::Serialize;
@@ -75,10 +75,10 @@ pub(crate) fn city_answer(state: State<AppState>, id: u32, yes: bool) -> Result<
     })
 }
 
-/// The inside of the home that the player lives in.
+/// The inside of the home that the player lives in, or of one of this kind that the agent has.
 #[tauri::command(async)]
-pub(crate) fn home_view(state: State<AppState>) -> Result<HomeView, String> {
-    with_career_read(&state, "home_view", |w, c, _| home::view(w, c))
+pub(crate) fn home_view(state: State<AppState>, listed: Option<HomeKind>) -> Result<HomeView, String> {
+    with_career_read(&state, "home_view", |w, c, _| home::view(w, c, listed))
 }
 
 /// Keeps a new look, or the first one again with `None`.
