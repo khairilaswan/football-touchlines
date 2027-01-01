@@ -177,7 +177,7 @@ export function touchline(
     if (modelled) {
       const surface = athleteSurface(modelled, budget, wet, false);
       const style = surface.dress(player, profile, outfit);
-      return { surface, bindBody: surface.bindBody, geometry: modelled.geometry(3, style), rig: skeleton(modelled.meta.config), style };
+      return { surface, bindBody: surface.bindBody, geometry: modelled.geometry(3, style), rig: skeleton(modelled.meta.config, modelled.meta.arms), style };
     }
     const atlas = uniform(coach ? budget.atlas : 192);
     atlas.dress(player, faces, profile, outfit.shirt, outfit.trim, dark, false);

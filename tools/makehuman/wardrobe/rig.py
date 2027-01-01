@@ -59,7 +59,8 @@ class Body:
             j[shin] = j[thigh] - [0, LEG, 0]
             j[foot] = j[shin] - [0, LEG, 0]
             j[arm], j[fore], j[hand] = at["upperarm_" + side], at["lowerarm_" + side], at["hand_" + side]
-            j[collar] = [np.sign(j[arm][0]) * 0.092 * abs(j[arm][0]) / 0.1995, j[arm][1] - 0.005, 0]
+            # At the breastbone, where a collarbone turns
+            j[collar] = [0.16 * j[arm][0], j[arm][1] + 0.0174, j[arm][2] + 0.0004]
             h = at["foot_" + side]
             j[toes] = j[foot] + (at["ball_" + side] - h) * [1, j[foot][1] / (h[1] - shift[1]), 1]
         self.joints, self.ground = j, shift[1]

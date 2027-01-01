@@ -74,6 +74,8 @@ d = np.load(f"{WORK}/woman_head.npz")
 keep = np.where((d["part"] == 0) | (d["part"] > 4))[0]
 meta["woman"] = {
     "config": [[int(r[0]), *r[1:].round(4).tolist()] for r in d["config"]],
+    # Her arms as long as de Leva (1996) has them for her height: see ../fit.py
+    "arms": {"upper": 0.2785, "fore": 0.2675},
     "height": round(float(d["height"]), 4),
     "count": len(keep),
     "vertex": put(keep.astype(np.uint16)),

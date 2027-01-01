@@ -36,6 +36,10 @@ python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/th
   - textures: six skin textures (light to dark) and a features atlas (eyes,
     brows, eight hair styles).
 
+- MakeHuman's upper arm is 3 cm short for a man of this height, so `arms` in
+  `athlete.json` holds the lengths of de Leva (1996), and `skeleton()` stretches
+  the two bones to them. `tools/motion/fit.py` holds the same lengths: bake the
+  clips again when they change.
 - `finish.py` runs inside Blender on the fresh fit. It shapes the neck,
   waist, shorts and swept hair, and re-computes normals across UV seams.
   To redo just this step, run `make.py --skip-build` with the cached builds
@@ -119,6 +123,23 @@ celebrating and despair; face expression units open the mouth and lift the
 brows. Clothes listed as `team` are rendered magenta, which the game
 recolours to the fan's club (`supporters.ts`, `frontRow`). The rows behind
 keep the photo cards in `crowd.webp`.
+
+## Shoulders of a raised arm
+
+Skinning mixes the turns of two bones. No such mix makes a muscle bunch up, so
+on a raised arm the sleeve caves in and its seam crumples in the armpit.
+
+```
+bun tools/makehuman/raise.ts            # the shirt of the athlete and the clothes of the press room, ~1 min
+bun tools/makehuman/raise.ts clothes    # only the clothes
+```
+
+`raise.ts` takes each mesh as the game skins it, with both arms out, up and in
+front. It lays the cloth on a simple body in that pose (ribs, collarbone, the
+muscle over the joint and the two folds of the armpit) and lets it keep its
+size and its distance to the body. `raise.bin` holds the difference, and
+`three/raise.ts` mixes the three poses by where the arm points. Run it last,
+after every change to the shirt, the clothes or the joints.
 
 ## Clothes of the press room
 

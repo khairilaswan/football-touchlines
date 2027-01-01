@@ -180,6 +180,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       ajar,
       faceMix: { value: faceMix },
       faceTable: { value: art.faces },
+      raiseTable: { value: art.raise },
       hairColour: { value: hair },
       eyeColour: { value: iris },
       browColour: { value: brows },
@@ -275,7 +276,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       vSurfaceUv=uv;
     `,
         );
-    shader.vertexShader = "#define KIT_PARTS\n" + roundJoints(dressVertex(deformAthlete(shader.vertexShader)));
+    shader.vertexShader = (art.raise ? "#define RAISE\n" : "") + "#define KIT_PARTS\n" + roundJoints(dressVertex(deformAthlete(shader.vertexShader)));
     shader.fragmentShader =
       varyings +
       `
@@ -810,7 +811,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   return {
     material,
     bindBody(mesh: T.SkinnedMesh) {
-      const depth = shadowMaterial(body.uniforms, garment);
+      const depth = shadowMaterial(body.uniforms, garment, art.raise);
       material.addEventListener("dispose", () => depth.dispose());
       mesh.customDepthMaterial = depth;
       // Sample the final skeleton, including IK, walkouts and photo poses.

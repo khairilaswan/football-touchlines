@@ -1,4 +1,5 @@
 import * as T from "three";
+import { roundJoints } from "../../screens/career/live/three/skinning";
 import type { Garment } from "./wardrobe";
 
 // What the clothes of wardrobe.ts are made of. The folds are in the mesh. The
@@ -31,7 +32,25 @@ const blank = new T.DataTexture(new Uint8Array(4), 1, 1);
 blank.needsUpdate = true;
 blank.userData.shared = true;
 
-export function clothMaterial(kind: Garment, { weave, colour, second = colour, pattern = "plain", under = "#f2f2ee", badges }: Cloth) {
+/** What a raised arm does to a garment, and how far each arm is up: see raise.ts. */
+export interface Lift {
+  table: T.Texture;
+  raised: T.Vector3[];
+}
+function lifted(shader: T.WebGLProgramParametersWithUniforms, { table, raised }: Lift) {
+  Object.assign(shader.uniforms, { raiseTable: { value: table }, raised: { value: raised } });
+  shader.vertexShader = "#define RAISE\nattribute float face;\n" + roundJoints(shader.vertexShader);
+}
+
+/** The shadow of a garment bends the way the garment does. */
+export function clothShadow(lift: Lift) {
+  const material = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking });
+  material.onBeforeCompile = (shader) => lifted(shader, lift);
+  material.customProgramCacheKey = () => "press-cloth-shadow";
+  return material;
+}
+
+export function clothMaterial(kind: Garment, { weave, colour, second = colour, pattern = "plain", under = "#f2f2ee", badges }: Cloth, lift?: Lift) {
   const own = {
     clothColour: { value: new T.Color(colour) },
     clothSecond: { value: new T.Color(second) },
@@ -280,7 +299,8 @@ export function clothMaterial(kind: Garment, { weave, colour, second = colour, p
         reflectedLight.indirectSpecular*=clothShade*clothShade*(1.-.6*clothFuzz);
       }`,
         );
+    if (lift) lifted(shader, lift);
   };
-  material.customProgramCacheKey = () => "press-cloth";
+  material.customProgramCacheKey = () => (lift ? "press-cloth-lift" : "press-cloth");
   return material;
 }

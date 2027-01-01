@@ -6,8 +6,9 @@ import { hairFur } from "../../screens/career/live/three/hairFur";
 import { fitRig, identity } from "../../screens/career/live/three/identity";
 import { PLAIN, type KitChoice } from "../../screens/career/live/three/kitChoices";
 import { playerLevel, type Budget } from "../../screens/career/live/three/quality";
-import { clothMaterial, type Cloth } from "./cloth";
-import { levels, type Garment, type Sex, type Wardrobe } from "./wardrobe";
+import { raising } from "../../screens/career/live/three/raise";
+import { clothMaterial, clothShadow, type Cloth } from "./cloth";
+import { NARROW, levels, type Garment, type Sex, type Wardrobe } from "./wardrobe";
 
 // One person in everyday clothes: the head, hands and shoes of the match
 // athlete, and two garments on the same bones.
@@ -96,7 +97,7 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
   };
   const style = surface.dress(undefined, profile, outfit, undefined, { ...PLAIN, colours: person.shoes });
   const mesh = new T.SkinnedMesh(art.geometry(1, style, PLAIN), surface.material),
-    rig = skeleton(art.meta.config);
+    rig = skeleton(art.meta.config, art.meta.arms);
   mesh.add(rig.bones[0]);
   mesh.bind(rig);
   const sample = surface.bindBody(mesh);
@@ -112,13 +113,18 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
     pelt.visible = false;
   }
   fitRig(mesh, profile, false, true);
-  // Shoulders of somebody who sits at a desk, and not of an athlete
-  for (const i of [6, 12]) rig.bones[i].position.x *= sex === "woman" ? 0.94 : 0.91;
+  for (const i of [6, 12]) rig.bones[i].position.x *= NARROW[sex];
   const own = mesh.morphTargetDictionary!.woman;
   if (own !== undefined) mesh.morphTargetInfluences![own] = 1;
 
   const clothes = [top, { kind: "trousers" as const, ...trousers }].map((cloth) => {
-    const wear = new T.SkinnedMesh(wardrobe.garment(sex, cloth.kind, 1), clothMaterial(cloth.kind, cloth));
+    const garment = wardrobe.garment(sex, cloth.kind, 1),
+      lift = garment.userData.raise && { table: garment.userData.raise as T.Texture, raised: [new T.Vector3(), new T.Vector3()] };
+    const wear = new T.SkinnedMesh(garment, clothMaterial(cloth.kind, cloth, lift));
+    if (lift) {
+      wear.customDepthMaterial = clothShadow(lift);
+      wear.onBeforeRender = wear.onBeforeShadow = () => raising(rig.bones, lift.raised);
+    }
     wear.bind(rig, mesh.bindMatrix);
     wear.morphTargetInfluences = [heavy];
     mesh.add(wear);
@@ -157,7 +163,10 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
       rig.dispose();
       surface.dispose();
       (pelt?.material as T.Material | undefined)?.dispose();
-      for (const { wear } of clothes) (wear.material as T.Material).dispose();
+      for (const { wear } of clothes) {
+        (wear.material as T.Material).dispose();
+        wear.customDepthMaterial?.dispose();
+      }
       glasses?.frame.dispose();
       glasses?.group.traverse((o) => o instanceof T.Mesh && o.geometry.dispose());
     },

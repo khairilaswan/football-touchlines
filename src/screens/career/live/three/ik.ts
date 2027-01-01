@@ -201,10 +201,12 @@ export function palmReach(
 const upAxis = new T.Vector3(0, 1, 0);
 
 /** Roll a bent arm about the shoulder-to-palm line as the keeper lands.
- * The elbow can rest on the pitch without moving the glove off the ball. */
+ * The elbow can rest on the pitch without moving the glove off the ball.
+ * An elbow on its way past underneath does not jump to the other side: there
+ * the body gives way by the few centimetres that this returns. */
 export function groundElbow(arm: T.Bone, elbow: T.Bone, wrist: T.Bone) {
   const floor = 0.055;
-  if (elbow.matrixWorld.elements[13] >= floor) return;
+  if (elbow.matrixWorld.elements[13] >= floor) return 0;
   const parent = arm.parent!;
   parent.worldToLocal(axis.set(0, -0.085, 0).applyMatrix4(wrist.matrixWorld)).sub(arm.position).normalize();
   parent.worldToLocal(mid.setFromMatrixPosition(elbow.matrixWorld)).sub(arm.position);
@@ -216,11 +218,13 @@ export function groundElbow(arm: T.Bone, elbow: T.Bone, wrist: T.Bone) {
   mid.addScaledVector(axis, -along);
   normal.addScaledVector(axis, -normal.dot(axis));
   const radius = mid.length() * normal.length();
-  if (radius < 1e-5) return;
+  if (radius < 1e-5) return 0;
   const angle = Math.atan2(hinge.crossVectors(normal, mid).dot(axis), normal.dot(mid));
   const limit = Math.acos(clamp((floor - centre) / radius, -1, 1));
-  arm.quaternion.premultiply(upperQ.setFromAxisAngle(axis, clamp(angle, -limit, limit) - angle));
+  const below = smooth((Math.abs(angle) - Math.PI + 0.6) / 0.6) * (1 - smooth((floor - centre + radius - 0.04) / 0.04));
+  arm.quaternion.premultiply(upperQ.setFromAxisAngle(axis, (clamp(angle, -limit, limit) - angle) * (1 - below)));
   arm.updateMatrixWorld(true);
+  return Math.min(0, elbow.matrixWorld.elements[13] - floor);
 }
 
 // Sliding on both knees: thighs forward of the hips, shins flat behind them
@@ -304,10 +308,10 @@ export function shrug(clavicle: T.Bone, arm: T.Bone, side: number) {
   const up = Math.acos(clamp(-armAxis.y, -1, 1));
   const raised = smooth((up - 0.4) / 2.5);
   girdle.copy(clavicle.quaternion);
-  clavicle.rotation.z += side * (0.7 * raised ** 1.5 - 0.07 * (1 - smooth(up / 0.9)));
+  clavicle.rotation.z += side * (0.52 * raised ** 1.5 - 0.04 * (1 - smooth(up / 0.9)));
   // Forward to a hand held out in front, and half as far back behind the hip.
   const ahead = armAxis.z * (1 - 0.6 * raised);
-  clavicle.rotation.y -= side * (ahead > 0 ? 0.36 : 0.2) * ahead;
+  clavicle.rotation.y -= side * (ahead > 0 ? 0.28 : 0.16) * ahead;
   arm.quaternion.premultiply(girdle.premultiply(clavicle.quaternion.clone().invert()));
   return raised;
 }
@@ -338,7 +342,9 @@ export function aerialReach(
   }
   delta.subVectors(point, delta);
   const dist = delta.length();
-  const reach = header ? 0.218 : (0.502 * left.scale.y + 0.075) * root.scale.y;
+  const elbow = left.children[0];
+  const arm = (elbow.position.length() + elbow.children[0].position.length() - 0.02) * left.scale.y;
+  const reach = header ? 0.218 : (arm + 0.075) * root.scale.y;
   if (dist <= reach) return;
   delta.multiplyScalar((dist - reach) / dist).clampLength(0, header ? 1.13 : 0.62);
   delta.y = clamp(delta.y, header ? -0.32 : -0.19, 0.34);

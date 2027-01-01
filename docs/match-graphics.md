@@ -136,6 +136,11 @@ setting a minimum GPU or system memory requirement.
   they swap as the camera goes round. The training ground keeps the simpler turf.
 - `skinning.ts` turns skin and cloth round the joint between two bones instead of mixing
   two positions, so a raised shoulder keeps its shape. The armpit still mixes plainly.
+- `raise.ts` adds what no mix of turns can do: the muscle that bunches up over a raised
+  arm, a round sleeve and a flat armpit. The shapes come from `tools/makehuman/raise.ts`, for
+  the match shirt and for the clothes of the press room. An arm that hangs costs nothing.
+- Arms have the length of real ones: `arms` in `athlete.json`, which `skeleton()` stretches the
+  bones to. Collarbones turn at the breastbone.
   Shadows use the same code (`shadowMaterial`).
 - `hairFur.ts` draws short hair near the camera as strands: 9 to 26 thin layers over the
   scalp, on High and Ultra. `furCut` gives each hairstyle its lengths. Long, tied and
