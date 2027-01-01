@@ -1,5 +1,6 @@
 import * as T from "three";
 import { roundJoints } from "../../screens/career/live/three/skinning";
+import type { Lifted } from "../../screens/career/live/three/raise";
 import type { Garment } from "./wardrobe";
 
 // What the clothes of wardrobe.ts are made of. The folds are in the mesh. The
@@ -33,12 +34,11 @@ blank.needsUpdate = true;
 blank.userData.shared = true;
 
 /** What a raised arm does to a garment, and how far each arm is up: see raise.ts. */
-export interface Lift {
+export interface Lift extends Lifted {
   table: T.Texture;
-  raised: T.Vector3[];
 }
-function lifted(shader: T.WebGLProgramParametersWithUniforms, { table, raised }: Lift) {
-  Object.assign(shader.uniforms, { raiseTable: { value: table }, raised: { value: raised } });
+function lifted(shader: T.WebGLProgramParametersWithUniforms, { table, raised, rolled }: Lift) {
+  Object.assign(shader.uniforms, { raiseTable: { value: table }, raised: { value: raised }, rolled: { value: rolled } });
   shader.vertexShader = "#define RAISE\nattribute float face;\n" + roundJoints(shader.vertexShader);
 }
 
@@ -66,7 +66,12 @@ export function clothMaterial(kind: Garment, { weave, colour, second = colour, p
     shader.vertexShader =
       shared +
       "attribute vec4 detail;\n" +
-      shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvCut=uv;vDetail=vec4(detail.x*255.,detail.y*.08,detail.z,detail.w*255.);");
+      shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      vCut=uv;vDetail=vec4(detail.x*255.,detail.y*.08,detail.z,detail.w*255.);
+      #if defined(RAISE)&&defined(USE_SKINNING)
+      // The light was painted on with the arms down.
+      vDetail.z=clamp(vDetail.z+raiseLight,0.,1.);
+      #endif`);
     shader.fragmentShader =
       shared +
       /* glsl */ `
@@ -296,6 +301,8 @@ export function clothMaterial(kind: Garment, { weave, colour, second = colour, p
         // Loose fibres catch the light at the edge.
         reflectedLight.indirectDiffuse*=1.+clothFuzz*away*1.6;
         reflectedLight.indirectDiffuse*=clothShade;
+        // No lamp shines to the bottom of a narrow fold.
+        reflectedLight.directDiffuse*=mix(.35,1.,smoothstep(.16,.62,clothShade));
         reflectedLight.indirectSpecular*=clothShade*clothShade*(1.-.6*clothFuzz);
       }`,
         );

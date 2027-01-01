@@ -137,8 +137,10 @@ setting a minimum GPU or system memory requirement.
 - `skinning.ts` turns skin and cloth round the joint between two bones instead of mixing
   two positions, so a raised shoulder keeps its shape. The armpit still mixes plainly.
 - `raise.ts` adds what no mix of turns can do: the muscle that bunches up over a raised
-  arm, a round sleeve and a flat armpit. The shapes come from `tools/makehuman/raise.ts`, for
-  the match shirt and for the clothes of the press room. An arm that hangs costs nothing.
+  arm, and folds that hang the way gravity pulls them. `tools/makehuman/raise.ts` lets the
+  cloth fall over four poses of the arm, for the match shirt and for the clothes of the press
+  room. An arm that hangs costs nothing. The roll of the arm grows from none at the shoulder
+  to all of it at the elbow (`RAISE_ROLL`), or a sleeve is wrung when the forearm turns up.
 - Arms have the length of real ones: `arms` in `athlete.json`, which `skeleton()` stretches the
   bones to. Collarbones turn at the breastbone.
   Shadows use the same code (`shadowMaterial`).

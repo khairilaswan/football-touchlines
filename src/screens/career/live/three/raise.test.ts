@@ -5,7 +5,7 @@ import * as T from "three";
 import { skeleton } from "./athlete";
 import { parseAthlete, type AthleteMeta } from "./athleteModel";
 import { groundElbow, shrug } from "./ik";
-import { RAISED, RAISE_FROM, raiseTable, raising } from "./raise";
+import { RAISED, RAISE_FROM, RAISE_ROW, lifting, raiseTable, raising } from "./raise";
 import wardrobe from "../../../../talk/press3d/maps/wardrobe.json";
 
 const read = (path: string) => {
@@ -52,7 +52,8 @@ test("a longer arm stretches the skin along the bone and leaves the rest of the 
 
 test("an arm is in the pose that it points to, and one that hangs is in none", () => {
   const { bones } = skeleton(meta.config, meta.arms),
-    to = [new T.Vector3(), new T.Vector3()];
+    arms = lifting(meta.config),
+    to = arms.raised;
   const share = (pitch: number, out: number) => {
     for (const side of [-1, 1]) {
       const collar = bones[side === 1 ? 19 : 18], arm = bones[side === 1 ? 12 : 6];
@@ -60,12 +61,12 @@ test("an arm is in the pose that it points to, and one that hangs is in none", (
       arm.rotation.set(pitch, 0, side * out, "ZXY");
       shrug(collar, arm, side);
     }
-    raising(bones, to);
-    assert.ok(to[0].distanceTo(to[1]) < 1e-6, "both sides alike");
+    raising(bones, arms);
+    assert.ok(to[0].clone().sub(to[1]).length() < 1e-6, "both sides alike");
     return to[1].toArray();
   };
   assert.ok(share(0, 0.08).every((v) => v < 0.001));
-  for (const [k, pose] of ([[0, 1.5], [-0.1, 2.85], [-1.5, 0.05]] as const).entries()) {
+  for (const [k, pose] of ([[0, 1.5], [-0.35, 2.1], [-0.2, 2.6], [-1.5, 0.05]] as const).entries()) {
     const shares = share(...pose);
     assert.ok(shares[k] > 0.9, `${RAISED[k]}: ${shares}`);
   }
@@ -79,13 +80,30 @@ test("an arm is in the pose that it points to, and one that hangs is in none", (
   }
 });
 
+test("the roll of an arm is measured about its own length, wherever it points", () => {
+  const { bones } = skeleton(meta.config, meta.arms),
+    arms = lifting(meta.config),
+    down = new T.Vector3(0, -1, 0);
+  for (const to of [[0, -1, 0], [1, 0.1, 0.2], [0.8, 0.5, 0.3], [0.2, 0, 1]])
+    for (const roll of [-1.2, 0, 0.7, 2]) {
+      bones[12].quaternion.setFromUnitVectors(down, new T.Vector3(...to).normalize()).multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), roll));
+      raising(bones, arms);
+      assert.ok(Math.abs(arms.rolled[1].w - roll) < 1e-6, `${to}: ${arms.rolled[1].w} for ${roll}`);
+    }
+  // The joints that the shader turns a sleeve back about
+  const rest = skeleton(meta.config).bones;
+  rest[0].updateMatrixWorld(true);
+  assert.ok(new T.Vector3(...arms.rolled[0].toArray().slice(0, 3)).distanceTo(at(rest[6])) < 1e-6);
+  assert.ok(new T.Vector3(...arms.rolled[1].toArray().slice(0, 3)).distanceTo(at(rest[12])) < 1e-6);
+});
+
 test("every row of the tables belongs to a vertex near a shoulder", () => {
   const { position, count } = meta,
     places = new Float32Array(read("./maps/athlete/athlete.bin"), position, count * 3),
     file = read("./maps/athlete/raise.bin"),
     face = new T.BufferAttribute(new Uint16Array(count), 1),
     table = raiseTable(file, face);
-  const rows = file.byteLength / (2 + 12 * RAISED.length);
+  const rows = file.byteLength / RAISE_ROW;
   assert.equal(rows, Math.floor(rows));
   let used = 0;
   for (let i = 0; i < count; i++) {

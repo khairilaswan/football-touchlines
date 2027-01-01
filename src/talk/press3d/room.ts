@@ -132,9 +132,9 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
     pages = ["#35506e", "#6e3a35", "#3b4a3d"].map((tint, i) => new T.MeshBasicMaterial({ map: article(i + 3, tint), color: 0xa9adb0 }));
   const glare = new T.SpriteMaterial({ map: star(), blending: T.AdditiveBlending, depthWrite: false, transparent: true });
 
-  function seat(chair: Chair, job: Job, person: Person, luck: number, reporter?: number): Present {
+  function seat(chair: Chair, job: Job, person: Person, luck: number, reporter?: number, aisle = true): Present {
     const body = dress(wardrobe, q, skin, person),
-      guest = new Guest(chair, job, body, luck);
+      guest = new Guest(chair, job, body, luck, undefined, aisle);
     group.add(body.mesh);
     const main = guest.main === 0 ? -1 : 1,
       wrist = body.bones[guest.main === 0 ? 8 : 14];
@@ -173,8 +173,15 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
     }
     return present;
   }
-  const press = attendance(setup.reporters, setup.face, { reputation: setup.reputation, seed: setup.seed, most: MOST[quality] }).map((a, i) =>
-    seat(a.chair, a.job, a.person, (Math.abs(Math.sin(i * 12.9898 + (setup.seed % 977))) * 43758.5453) % 1, a.reporter),
+  const press = attendance(setup.reporters, setup.face, { reputation: setup.reputation, seed: setup.seed, most: MOST[quality] }).map((a, i, all) =>
+    seat(
+      a.chair,
+      a.job,
+      a.person,
+      (Math.abs(Math.sin(i * 12.9898 + (setup.seed % 977))) * 43758.5453) % 1,
+      a.reporter,
+      !all.some(({ chair: o }) => Math.abs(o.z - a.chair.z) < 0.3 && o.x > a.chair.x && o.x < a.chair.x + 1),
+    ),
   );
   const colour = ground(club),
     chest = badges(club, colour);

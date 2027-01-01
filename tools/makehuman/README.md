@@ -127,19 +127,25 @@ keep the photo cards in `crowd.webp`.
 ## Shoulders of a raised arm
 
 Skinning mixes the turns of two bones. No such mix makes a muscle bunch up, so
-on a raised arm the sleeve caves in and its seam crumples in the armpit.
+on a raised arm the sleeve caves in and its seam crumples in the armpit. And the
+folds were draped with the arms down: turned with the arm they defy gravity.
 
 ```
 bun tools/makehuman/raise.ts            # the shirt of the athlete and the clothes of the press room, ~1 min
 bun tools/makehuman/raise.ts clothes    # only the clothes
 ```
 
-`raise.ts` takes each mesh as the game skins it, with both arms out, up and in
-front. It lays the cloth on a simple body in that pose (ribs, collarbone, the
-muscle over the joint and the two folds of the armpit) and lets it keep its
-size and its distance to the body. `raise.bin` holds the difference, and
-`three/raise.ts` mixes the three poses by where the arm points. Run it last,
-after every change to the shirt, the clothes or the joints.
+`raise.ts` irons the old folds out and lets the cloth fall anew. The arm goes up
+from the side in small steps, to four poses: out to the side, raised like a hand
+in class, straight up, and out in front. Gravity pulls, threads do not stretch,
+and a simple body holds the cloth up (ribs, collarbone, the muscle over the
+joint, the two folds of the armpit, the elbow). Neck, waist and cuffs stay where
+they are. A short sleeve cannot slide up the arm, because there is no skin under
+it. `raise.bin` holds the difference to plain skinning: for each vertex its
+number, then for each pose its way, the turn of its normal and the change of the
+light that is painted on the press clothes. `three/raise.ts` mixes the poses by
+where the arm points. Run it last, after every change to the shirt, the clothes
+or the joints.
 
 ## Clothes of the press room
 

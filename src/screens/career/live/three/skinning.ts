@@ -3,7 +3,7 @@ import { deformAthlete, type anatomy } from "./anatomy";
 import { dressVertex, kitParameters } from "./kitFabric";
 import { portraitUniforms, sculpt } from "./portrait";
 import { beardLift, beardMask } from "./facialHair";
-import { RAISE_BASE, RAISE_PARS } from "./raise";
+import { RAISE_BASE, RAISE_PARS, RAISE_ROLL } from "./raise";
 
 // Skinning that keeps the flesh round a joint. The usual way mixes where
 // each bone would carry a point, and a mix of two places on a circle lies
@@ -91,6 +91,9 @@ ${RAISE_PARS}
 const BASE = /* glsl */ `
 #include <skinbase_vertex>
 #ifdef USE_SKINNING
+  #ifdef RAISE
+${RAISE_ROLL}
+  #endif
   mat4 mixed=skinWeight.x*boneMatX+skinWeight.y*boneMatY+skinWeight.z*boneMatZ+skinWeight.w*boneMatW;
   mat3 swing=mat3(mixed);
   if(centre.w<1.){
@@ -124,6 +127,9 @@ const VERTEX = /* glsl */ `
     vec3 fall=-vec3(armTurn[0].y,0.,armTurn[2].y)/length(armTurn[1]);
     vec3 round=normalize(vec3(position.x-.2+.4*right,0.,position.z-.022));
     float open=1.-smoothstep(.27,.40,position.y);
+    #ifdef RAISE
+    open*=1.-raiseAll; // the table has it hanging already
+    #endif
     transformed+=fall*open*(.006+.022*max(0.,dot(round,fall)));
   }
   #endif

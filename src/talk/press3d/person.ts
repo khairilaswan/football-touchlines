@@ -6,7 +6,7 @@ import { hairFur } from "../../screens/career/live/three/hairFur";
 import { fitRig, identity } from "../../screens/career/live/three/identity";
 import { PLAIN, type KitChoice } from "../../screens/career/live/three/kitChoices";
 import { playerLevel, type Budget } from "../../screens/career/live/three/quality";
-import { raising } from "../../screens/career/live/three/raise";
+import { lifting, raising } from "../../screens/career/live/three/raise";
 import { clothMaterial, clothShadow, type Cloth } from "./cloth";
 import { NARROW, levels, type Garment, type Sex, type Wardrobe } from "./wardrobe";
 
@@ -119,11 +119,11 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
 
   const clothes = [top, { kind: "trousers" as const, ...trousers }].map((cloth) => {
     const garment = wardrobe.garment(sex, cloth.kind, 1),
-      lift = garment.userData.raise && { table: garment.userData.raise as T.Texture, raised: [new T.Vector3(), new T.Vector3()] };
+      lift = garment.userData.raise && { table: garment.userData.raise as T.Texture, ...lifting(art.meta.config) };
     const wear = new T.SkinnedMesh(garment, clothMaterial(cloth.kind, cloth, lift));
     if (lift) {
       wear.customDepthMaterial = clothShadow(lift);
-      wear.onBeforeRender = wear.onBeforeShadow = () => raising(rig.bones, lift.raised);
+      wear.onBeforeRender = wear.onBeforeShadow = () => raising(rig.bones, lift);
     }
     wear.bind(rig, mesh.bindMatrix);
     wear.morphTargetInfluences = [heavy];

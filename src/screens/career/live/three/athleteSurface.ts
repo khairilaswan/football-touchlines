@@ -83,7 +83,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const planes = new T.Vector4(), spacing = new T.Vector4(), profileShape = new T.Vector4(), browShape = new T.Vector4();
   const skinMean = new T.Vector3();
   const gaze = new T.Vector2();
-  const body = anatomy();
+  const body = anatomy(art.meta.config);
   const faceMix = new Float32Array(meta.faces.names.length); // how much of each expression
   const { grip } = body;
   const grooming = new T.Vector4();
