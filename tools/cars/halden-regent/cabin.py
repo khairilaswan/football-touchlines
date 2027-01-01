@@ -283,7 +283,7 @@ def dash(car, h=0.0068):
     clock(car)
     middle(car)
     # Two panes in the wood, one line of sight
-    kit.display(car, (SEAT, 0.8570, 0.6595 + bow(SEAT)), to_driver(0.15, -0.045), 0.318, 0.092, "cluster", 0.007, 0.012, 0.014, "chrome")
+    kit.display(car, (SEAT, 0.8570, 0.6595 + bow(SEAT)), to_driver(0.15), 0.318, 0.092, "cluster", 0.007, 0.012, 0.014, "chrome")
     kit.display(car, (0.0, 0.8570, 0.6550), to_driver(0.15), 0.372, 0.092, "screen", 0.007, 0.012, 0.014, "chrome")
 
 
