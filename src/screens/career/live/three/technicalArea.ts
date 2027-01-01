@@ -2,6 +2,7 @@ import type { Note } from "../../../../types";
 import { periodIndexAt } from "../../../../talk/filmHelpers";
 import type { MatchFrame } from "../matchFrame";
 import type { Pulse } from "./atmosphere";
+import type { GoalReaction } from "../../../../goalReaction";
 import { act, hold, pose, span, type Act } from "./celebrations";
 import { gesture } from "./reactions";
 import { randomStream } from "./surfaces";
@@ -12,6 +13,7 @@ export interface Cue {
   kind: Incident;
   /** The scoring side's belief that it can still recover the tie. */
   comeback?: number;
+  goal?: GoalReaction;
   /** Scoring, shooting, saving or aggrieved team. */
   team: number;
   frame: number;
@@ -29,8 +31,10 @@ export function technicalCue(f: MatchFrame, pulse: Pulse, notes: readonly Note[]
     if (team !== 0 && team !== 1) return;
     if (frame > viewFrame || (cue && frame <= cue.frame) || periodIndexAt(periods, frame) !== current) return;
     const age = (viewFrame - frame) / fps;
-    if (age < (kind === "goal" ? 6.5 : 4.5)) {
+    const goal = kind === "goal" ? pulse.matchday.goal : undefined;
+    if (age < (kind === "goal" ? 6.5 + (goal?.surge ?? 0) * 2 : 4.5)) {
       cue = { kind, team, frame, age };
+      if (goal) cue.goal = goal;
       const belief = pulse.matchday.teams[team].comeback;
       if (kind === "goal" && belief !== null) cue.comeback = belief;
     }
@@ -88,20 +92,26 @@ export function touchlineResponse(cue: Cue | undefined, team: number, role: Role
   const staff = !manager && !bench;
   const random = randomStream(Math.imul(id, 48271) ^ Math.imul(cue.frame, 7919));
   const variety = random(), delay = random(), style = random();
-  const t = cue.age - (manager ? 0.13 : 0.19 + delay * (bench ? 0.59 : 0.32));
+  const surge = cue.goal?.surge ?? 0;
+  const t = cue.age - (manager ? 0.13 : 0.19 + delay * (bench ? 0.59 : 0.32)) * (1 - 0.45 * surge);
   const goal = cue.kind === "goal";
   const happy = goal && ours;
   const dispute = ours && (cue.kind === "decision" || cue.kind === "disallowed");
   const goodSave = cue.kind === "save" && ours;
   const unlucky = (cue.kind === "miss" && ours) || (cue.kind === "save" && !ours);
   if (t <= 0 || (!ours && cue.kind === "decision")) return;
+  if (cue.goal?.kind === "consolation") {
+    if (!ours || !manager || t > 2.4) return;
+    return { body: gesture("exhale", t, team, 0.4, 2), stand: 0, appeal: 0, step: 0 };
+  }
   if (goal && cue.comeback !== undefined) {
     if (!ours || staff || t > 2.8 || (!manager && variety > 0.18 + 0.7 * cue.comeback)) return;
     const body = gesture("encourage", t, team, 1, 2.5);
     return { body, stand: 0, appeal: 0, step: 0 };
   }
   if (!goal && bench && variety < 0.24) return;
-  const length = goal ? 4.06 + 0.92 * variety : 2.54 + 0.59 * variety;
+  if (cue.goal?.kind === "rout" && !manager && variety > cue.goal.participation) return;
+  const length = goal ? (4.06 + 0.92 * variety) * Math.min(1, cue.goal?.intensity ?? 1) + 2.1 * surge : 2.54 + 0.59 * variety;
   if (t >= length + 0.54) return;
   const w = span(t, 0, 0.39, length - 0.11, 0.54);
   const hands = span(t, 0.12, 0.45, length - 0.36, 0.56);

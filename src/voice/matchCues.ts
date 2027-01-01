@@ -1,3 +1,4 @@
+import { shotEnd } from "../anticipation";
 import { isStrike, movesBetween } from "../screens/career/live/tracking";
 import { periodIndexAt } from "../talk/filmHelpers";
 import type { MatchEvent, MatchMove, MatchTrack, Note, PeriodMark } from "../types";
@@ -178,14 +179,36 @@ export function playMatchInterval(c: MatchAudio, data: Interval) {
   // available, with a fallback for recordings that only have events.
   const hasContact = (at: number, kind: MatchMove["kind"], after = 0) =>
     movesBetween(track?.moves, at - 1, at + after, fps).some((m) => m.kind === kind);
+  const play = track?.ball_state?.length ? {
+    frames: track.frames, ball_state: track.ball_state, frame_len: data.stride ?? 47,
+    pitch_length: data.pitchLength ?? 105, pitch_width: data.pitchWidth ?? 68,
+  } : undefined;
 
   for (const e of events) {
     const k = e.kind;
     const at =
       k.type === "half_time" || (k.type === "full_time" && lastFrame !== undefined && e.frame === lastFrame + 1) ? e.frame - 1 : e.frame;
     const opening = k.type === "kickoff" && at === 0 && from === 0;
-    if ((!opening && at <= from) || at > frame) continue;
+    if (at > frame) continue;
     const team = e.team === 1 ? 1 : 0;
+    if (play && !fast && k.type === "shot" && at + 3 * fps > from) {
+      // Strike and outcome can straddle several render intervals. Only emit
+      // the groan in the interval containing the first visible exit.
+      const end = shotEnd(play, at, frame, fps);
+      const until = end?.frame ?? frame;
+      const resolved = events.some(v => v.frame >= at && v.frame <= until &&
+        (v.kind.type === "goal" || v.kind.type === "save" || (v.kind.type === "shot" && v.frame > at))) ||
+        notes.some(n => n.team === team && n.kind.type === "woodwork" && n.frame >= at && n.frame <= until);
+      if (at > from && !track?.moves?.length) c.sfx("kick", { ...pitchLocation(data, at), strike: "drive" });
+      if (resolved) continue;
+      if (end?.out && end.frame > from && !k.on_target && k.xg >= 0.18) {
+        c.moment("miss", false, team, 0.72 + Math.min(k.xg, 0.55));
+      } else if (at > from && !end && k.xg >= 0.12) {
+        c.moment(team ? "chance_away" : "chance_home", false, team, 0.64 + Math.min(k.xg, 0.55));
+      }
+      continue;
+    }
+    if (!opening && at <= from) continue;
     if (opening && !fast) c.opening?.();
     if (!fast && (k.type === "yellow" || k.type === "red")) c.field?.({ kind: "caution", impact: refereeLocation(data, at), delay: 0.55 });
     switch (k.type) {

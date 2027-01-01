@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as T from "three";
 import type { MatchEvent, MatchPlayer, Note } from "../../../../types";
+import { goalReaction, type GoalReaction } from "../../../../goalReaction";
+import { occasion } from "../../../../matchday";
 import { sampleMatch, stageMatch, type Pitch } from "../matchFrame";
 import { createOfficialsState } from "../pitchDraw";
 import { reactions } from "./reactions";
@@ -67,9 +69,25 @@ function match(kind: Partial<Extract<MatchEvent["kind"], { type: "goal" }>> = {}
     { frame: -900, start_minute: 0, length_minutes: 45 },
     { frame: 130, start_minute: 45, length_minutes: 45 },
   ];
-  const at = (age: number, more = {}) => party(sampleMatch(pitch, rows, periods, events, GOAL + age * 10)!, events, { people, ...more });
+  const at = (age: number, more = {}, moment?: GoalReaction) =>
+    party(sampleMatch(pitch, rows, periods, events, GOAL + age * 10)!, events, { people, ...more }, moment);
   return { at, frame: (age: number) => sampleMatch(pitch, rows, periods, events, GOAL + age * 10)!, people };
 }
+
+test("a late consolation keeps hands down, a live comeback sends the scorer to halfway and a rout gets applause", () => {
+  const m = match({}, [], 90);
+  const response = (lead: number, belief: number) => goalReaction(occasion(), 0, GOAL / 10, lead, 4, 1, belief);
+  const consolation = response(-3, 0.002);
+  for (const age of [1, 2.5, 5, 9]) {
+    const p = m.at(age, {}, consolation)!;
+    assert.equal(p.style, "resigned");
+    assert.ok([...p.acts.values()].every(a => a.joy === 0 && a.lift === 0 && a.dx === 0 && a.dz === 0));
+  }
+  assert.equal(m.at(1, {}, response(-1, 0.4))!.style, "hurry");
+  assert.equal(m.at(1, {}, response(5, 1))!.style, "applause");
+  assert.equal(m.at(1, { returning: [100 + SCORER] }, response(1, 1))!.style, "quiet");
+  assert.ok(m.at(1, {}, response(1, 1))!.acts.get(SCORER)!.joy > 0.9);
+});
 
 test("every player keeps a favourite celebration, and a squad shows them all", () => {
   const seen = new Map<Celebration, number>();

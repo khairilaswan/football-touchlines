@@ -42,11 +42,15 @@ export function selectAngle(
   // Only leave play while the ball is still inside the net. Older
   // recordings may reset to the centre spot without a kickoff event.
   if (pulse.goal && (f.bm <= 0 || f.bm >= f.L)) {
+    const goal = pulse.matchday.goal;
+    if (goal?.kind === "consolation" || goal?.kind === "pursuit") {
+      return pulse.goalAge >= 0.82 && pulse.goalAge < 2.6 ? "portrait" : "broadcast";
+    }
     // Stay with the scorer until the first team-mates reach him: most get
     // to the corner after three or four seconds and celebrate there.
     if (pulse.goalAge >= 0.82 && pulse.goalAge < 5.8) return "portrait";
     if (pulse.goalAge >= 5.8 && pulse.goalAge < 7.1) return "dugout";
-    if (spectators && pulse.goalAge >= 7.1 && pulse.goalAge < 8.7) return "crowd";
+    if (spectators && pulse.goalAge >= 7.1 && pulse.goalAge < 8.7 + 1.5 * (goal?.surge ?? 0)) return "crowd";
   }
   if (actors && dynamicState && f.bym != null && f.bz != null && f.W != null) {
     return selectDynamicLiveAngle(

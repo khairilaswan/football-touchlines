@@ -1,4 +1,6 @@
 import type { LeagueRace, LiveStart, MatchEvent, MatchdayFacts, PeriodMark, PlayedMatch } from "./types";
+import { goalReaction, type GoalReaction } from "./goalReaction";
+import { anticipation, shotEnd, type PlayView } from "./anticipation";
 
 type Pair<T> = [T, T];
 const unit = (x: number) => Math.max(0, Math.min(1, x));
@@ -68,6 +70,7 @@ function belief(deficit: number, left: number, momentum: number, expectation: nu
  * inspect a future period, final score, event or live simulation snapshot. */
 export function matchdayAt(
   context: Occasion, events: readonly MatchEvent[], frame: number, fps: number, clock: readonly PeriodMark[] | number, lastFrame?: number,
+  play?: PlayView,
 ) {
   const rate = Math.max(1, fps) * 60;
   const periods = typeof clock === "number" ? [] : clock;
@@ -76,6 +79,8 @@ export function matchdayAt(
   const departures: Pair<number> = [0, 0];
   const { carried, leg, importance, expectation } = context;
   let extraTime = false, finished = false, penalties = 0, last = 0;
+  let goal: GoalReaction | undefined;
+  let reset = 0;
   const margin = (i: number) => carried[i] - carried[1 - i] + h[i].goals - h[1 - i].goals;
   for (const i of sides) h[i].peakDeficit = Math.max(0, -margin(i));
   const momentum = (i: number) => Math.tanh(h[i].pressure - h[1 - i].pressure);
@@ -122,6 +127,7 @@ export function matchdayAt(
     const atEnd = lastFrame !== undefined && frame >= lastFrame && e.frame === lastFrame + 1;
     if (e.frame > frame && !(atEnd && (k.type === "full_time" || k.type === "penalties"))) break;
     advance(Math.min(e.frame, frame));
+    if (k.type === "goal" || k.type === "kickoff" || k.type === "half_time" || k.type === "extra_time" || k.type === "save") reset = e.frame;
     if (k.type === "extra_time") extraTime = true;
     if (k.type === "full_time") finished = true;
     if (k.type === "penalties") {
@@ -132,6 +138,10 @@ export function matchdayAt(
     const us = h[i], them = h[1 - i];
     switch (k.type) {
       case "shot": {
+        if (play?.ball_state?.length && frame < e.frame + fps * 3 && !shotEnd(play, e.frame, frame, fps)) {
+          us.pressure += unit(k.xg);
+          break;
+        }
         const danger = unit(k.xg) + (k.on_target ? 0.18 : 0.05);
         us.pressure += danger;
         us.waste += danger;
@@ -148,12 +158,9 @@ export function matchdayAt(
         them.jubilation = us.shock = 0;
         const lead = margin(i);
         const left = timeLeft(e.minute + e.stoppage);
-        const late = unit(1 - left / 30);
-        const swing = lead === 1 || lead === 0;
-        const joy = lead < 0 ? 0.06 + 0.74 * recovery(i, left) : swing
-          ? 0.52 + late * 0.33 + 0.08 * Math.min(us.peakDeficit, 3) : 0.64 / Math.sqrt(lead);
-        us.jubilation = unit(joy * (0.68 + 0.65 * importance[i] + 0.26 * (0.5 - expectation[i])));
-        them.shock = unit(0.32 + 0.3 * importance[1 - i] + (swing ? 0.34 * late : 0));
+        goal = goalReaction(context, i, e.frame / fps, lead, us.peakDeficit, left, recovery(i, left));
+        us.jubilation = unit(0.5 * goal.intensity);
+        them.shock = unit(goal.intensity * (0.41 + 0.24 * importance[1 - i]));
         them.peakDeficit = Math.max(them.peakDeficit, lead);
         if (lead === 0) them.lostLead++;
         break;
@@ -161,6 +168,8 @@ export function matchdayAt(
     }
   }
   advance(frame);
+  const start = Math.max(reset, periods[period - 1]?.frame ?? 0);
+  const danger = play && !finished ? anticipation(play, frame, fps, start) : [0, 0];
   const remaining = finished ? 0 : timeLeft(frame / rate - offset);
   const side = (i: number) => {
     const us = h[i], lead = margin(i), stakes = importance[i], expected = expectation[i];
@@ -171,22 +180,27 @@ export function matchdayAt(
     const hope = comeback ?? (result > 0 ? 1 : unit(0.45 + 0.28 * expected + 0.22 * push));
     const urgency = (0.4 + 0.6 * late) * (0.5 + 0.5 * stakes);
     const close = 1 / Math.max(1, Math.abs(lead));
+    // A possible equaliser stirs both ends. The same move in a decided game
+    // carries less weight. Defenders watch anxiously without joining the roar.
+    const edge = close * urgency;
+    const build = unit(danger[i] * (0.65 + 0.58 * edge) * (0.42 + 0.58 * (comeback ?? 1)));
+    const dread = unit(danger[1 - i] * (0.55 + 0.72 * edge));
     const draw = result === 0 ? late * (0.5 - expected) : 0;
     const disappointment = behind ? 0.25 + 0.75 * (1 - hope) : Math.max(0, -draw);
     const frustration = unit(disappointment * (0.45 + 0.65 * expected) + 0.3 * us.waste + 0.15 * us.lostLead + 0.25 * us.shock);
     const anger = unit(0.55 * us.grievance + frustration * (0.2 + 0.51 * expected) + 0.15 * us.reds);
-    const anxiety = finished ? 0 : unit(close * urgency * (0.7 + 0.25 * expected - 0.48 * push) + 0.16 * us.shock);
+    const anxiety = finished ? 0 : unit(edge * (0.7 + 0.25 * expected - 0.48 * push) + 0.16 * us.shock + 0.52 * dread);
     const lost = finished && behind && leg !== 1;
     const relief = lost ? 0 : unit(0.52 * us.escapes + (won ? 0.4 * close : Math.max(0, draw)) + (result >= 0 ? 0.21 * us.peakDeficit : 0));
     const euphoria = lost ? 0 : unit(Math.max(us.jubilation, won ? stakes * (1.07 - 0.5 * expected + 0.13 * us.peakDeficit) : 0));
-    const excitement = unit(0.2 * stakes + 0.48 * Math.max(0, push) + 0.34 * close * urgency + 0.55 * euphoria);
-    return { lead, result, importance: stakes, expectation: expected, momentum: push, comeback,
-      hope, excitement, anxiety, frustration, anger, relief, euphoria };
+    const excitement = unit(0.2 * stakes + 0.48 * Math.max(0, push) + 0.34 * edge + 0.55 * euphoria + 0.61 * build);
+    return { lead, result, importance: stakes, expectation: expected, momentum: push, comeback, goal: goal?.team === i ? goal : undefined,
+      hope, excitement, anxiety, frustration, anger, relief, euphoria, anticipation: build, dread };
   };
   const teams: Pair<ReturnType<typeof side>> = [side(0), side(1)];
   const score: Pair<number> = [h[0].goals, h[1].goals];
   const aggregate: Pair<number> = [score[0] + carried[0], score[1] + carried[1]];
-  return { score, aggregate, teams, remaining, finished, extraTime, departures };
+  return { score, aggregate, teams, remaining, finished, extraTime, departures, goal };
 }
 
 export type Matchday = ReturnType<typeof matchdayAt>;

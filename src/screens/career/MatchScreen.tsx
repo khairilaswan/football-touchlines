@@ -319,7 +319,7 @@ export default function MatchScreen({
   const officials = useRef(createOfficialsState(fullReplay?.pitch_length ?? 105, fullReplay?.pitch_width ?? 68));
   const { layer, selector, stadium } = useMatchView(played, replay, drawRef, expandedReplay);
   const occasion = useMemo(() => matchOccasion(played), [played]);
-  const matchday = useMemo(() => replay ? matchdayAt(occasion, outcome.events, frame, replay.fps, replay.periods, total - 1) : undefined,
+  const matchday = useMemo(() => replay ? matchdayAt(occasion, outcome.events, frame, replay.fps, replay.periods, total - 1, replay) : undefined,
     [occasion, outcome.events, frame, replay, total]);
   useCrowd({
     referee: officials.current,

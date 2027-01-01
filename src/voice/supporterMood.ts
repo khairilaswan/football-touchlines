@@ -31,10 +31,11 @@ export function endEnergy(m: Mood, minute: number, lead: number, feeling?: TeamE
   // Match-time mood underlies short real-time sounds (a gasp, a chant, a roar).
   const fading = feeling ? (1 - (feeling.comeback ?? 1)) ** 2 * 0.55 : lead <= -2 ? 0.29 * unit((minute - 65) / 25) : 0;
   const tension = feeling ? 0.42 * feeling.excitement + 0.25 * feeling.anxiety : stakes(minute, lead) * 0.33;
-  const excitement = unit(m.anticipation + m.celebration * 0.82 + tension);
+  const watching = feeling?.dread ?? 0, build = feeling?.anticipation ?? 0;
+  const excitement = unit(Math.max(build, m.anticipation) + m.celebration * 0.82 + tension);
   return {
-    bed: (0.34 + excitement * 0.36 + m.frustration * 0.075) * (1 - 0.81 * m.shock) * (1 - fading),
-    interval: (1.09 - excitement * 0.44) * (1 + m.shock + fading),
+    bed: (0.34 + excitement * 0.36 + m.frustration * 0.075) * (1 - 0.81 * m.shock) * (1 - fading) * (1 - 0.53 * watching),
+    interval: (1.09 - excitement * 0.44) * (1 + m.shock + fading + watching),
     dissent: unit(m.frustration * 0.88 + fading + (feeling?.anger ?? 0) * 0.45),
   };
 }
@@ -80,17 +81,18 @@ export function react(moods: [Mood, Mood], event: CrowdMoment, team: End | undef
         up = win ? ours : theirs,
         down = win ? theirs : ours;
       const feeling = event.startsWith("goal_") ? teams?.[side] : undefined;
-      if (feeling) intensity = 0.13 + 1.27 * feeling.euphoria;
+      const goal = feeling?.goal;
+      if (feeling) intensity = goal?.gain ?? 0.13 + 1.27 * feeling.euphoria;
       else if (event.startsWith("goal_"))
         intensity = lead === 0 || lead === 1 ? 1 + 0.26 * stakes(minute, lead) + up.frustration * 0.14 : lead >= 3 ? 0.78 : 0.95;
-      up.celebration = Math.min(1, intensity);
-      up.frustration *= 1 - 0.82 * up.celebration;
+      up.celebration = goal ? intensity : Math.min(1, intensity);
+      up.frustration *= 1 - 0.82 * unit(up.celebration);
       up.shock = 0;
-      down.shock = up.celebration;
+      down.shock = unit(up.celebration);
       down.celebration = 0;
       down.frustration = unit(down.frustration + 0.4 * up.celebration);
       theirs.anticipation = ours.anticipation = 0;
-      answer(win ? "gasp" : "cheer", win ? 0.48 * up.celebration : 0.9, win ? 0.15 : 0.07);
+      if (goal?.kind !== "consolation") answer(win ? "gasp" : "cheer", win ? 0.48 * up.celebration : 0.9, win ? 0.15 : 0.07);
       break;
     }
     case "chance_home":

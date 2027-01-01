@@ -42,6 +42,7 @@ import { swingFor } from "./swingLibrary";
 import { strikePose, techniqueFor, strikeTravel } from "./kicks";
 import { closeStride, carryPhase, contactWeight, dribblePose, oppositeControl, isControl, touchIntensity } from "./dribble";
 import { party, type Act, type Party } from "./celebrations";
+import type { GoalReaction } from "../../../../goalReaction";
 import { reactions } from "./reactions";
 import { captains, coldWear } from "./coldWear";
 import { PRESS } from "./capture";
@@ -1206,10 +1207,10 @@ export function buildPlayers(
   });
   const guests = { people, ...occasion };
   let celebrating: Party | undefined;
-  const step = (f: MatchFrame, actors: MatchActors, events: MatchEvent[], dt: number, acts?: Map<number, Act>) => {
+  const step = (f: MatchFrame, actors: MatchActors, events: MatchEvent[], dt: number, acts?: Map<number, Act>, goal?: GoalReaction) => {
     if (dt !== 0) handBall = undefined;
     const strike = f.tracked ? undefined : release(f);
-    celebrating = party(f, events, guests);
+    celebrating = party(f, events, guests, goal);
     const leaders = dress ? [] : captains(f, [home.captain_id, away.captain_id], people);
     const responses = reactions(f, actors, events, people);
     const gesture = (i: number) => acts?.get(i) ?? celebrating?.acts.get(i) ?? responses.get(i);
