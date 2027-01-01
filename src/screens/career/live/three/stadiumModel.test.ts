@@ -20,7 +20,7 @@ import {
 } from "./stadiumModel";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../../..");
-const STADIUMS = ["stamford-bridge", "old-trafford", "emirates-stadium", "anfield", "etihad-stadium", "nou-camp", "santiago-bernabeu", "allianz-stadium", "san-siro", "allianz-arena", "signal-iduna-park", "parc-des-princes", "metropolitano", "tottenham-hotspur-stadium", "st-james-park"] as const;
+const STADIUMS = ["stamford-bridge", "old-trafford", "emirates-stadium", "anfield", "etihad-stadium", "nou-camp", "santiago-bernabeu", "allianz-stadium", "san-siro", "allianz-arena", "signal-iduna-park", "parc-des-princes", "metropolitano", "tottenham-hotspur-stadium", "st-james-park", "elland-road", "hill-dickinson-stadium"] as const;
 
 function readBundle(slug: string) {
   const dir = path.join(REPO_ROOT, "assets", "stadiums", slug);
