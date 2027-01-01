@@ -967,6 +967,24 @@ fn a_home_on_offer_is_the_one_that_the_player_gets() {
 }
 
 #[test]
+fn the_dealer_says_which_car_an_offer_is_about() {
+    let (mut world, mut c) = start();
+    c.wallet = Some(wallet::Wallet::open(1_000_000, c.date, c.date));
+    let cars = |w: &World, c: &Career| -> Vec<(String, Option<Model>)> {
+        let dealer = city::view(w, c, None).unwrap().venues.into_iter().find(|v| v.venue == Venue::CarDealer).unwrap();
+        dealer.offers.into_iter().map(|o| (o.title, o.car)).collect()
+    };
+    let listed: Vec<_> = Model::ALL.map(|m| (m.title().to_string(), Some(m))).into();
+    assert_eq!(cars(&world, &c), listed);
+
+    city::run(&mut world, &mut c, Errand::BuyCar { model: Model::Dart }).unwrap();
+    let sell = ("Sell your Merrow Dart".to_string(), Some(Model::Dart));
+    assert_eq!(cars(&world, &c), [vec![sell], listed].concat());
+    // The page finds the model of a car by this name.
+    assert_eq!(serde_json::to_value(Model::ALL).unwrap(), serde_json::json!(["dart", "tourer", "regent", "gt"]));
+}
+
+#[test]
 fn a_home_takes_only_what_fits() {
     let (world, mut c) = start();
     let mut far = a_look("sofa");

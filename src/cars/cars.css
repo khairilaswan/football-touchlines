@@ -1,0 +1,11 @@
+/* The page uses the frame of the club estate (estate.css). */
+.car-page.estate-wide { grid-template-rows: auto 1fr; outline: none; }
+.car-page .estate-body { grid-row: 2; grid-template-columns: minmax(0, 1fr) 320px; }
+.car-page .estate-stage { background: #0a0c0e; }
+.car-page .estate-orbit canvas { outline: none; touch-action: none; }
+.car-page .estate-orbit canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.car-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); margin: 0; padding: 5px 12px; border-radius: 999px; background: #0c202bcc; color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; }
+.car-page .car-places button { font-size: 12.5px; height: 30px; padding-inline: 12px; white-space: nowrap; }
+.car-flat { margin: 0; padding: 20px; color: #fff; }
+@media (max-width: 1040px) { .car-page .estate-body { grid-template-columns: minmax(0, 1fr) 270px; } }
+@media (max-width: 780px) { .car-page .estate-body { grid-template-columns: 1fr; } }
