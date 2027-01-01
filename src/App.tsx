@@ -15,6 +15,7 @@ const V4GamePreview = lazy(() => import("./screens/career/V4GamePreview"));
 const Match3DPreview = lazy(() => import("./screens/career/live/Match3DPreview"));
 const MatchLabPreview = lazy(() => import("./devstudio/lab/MatchLabPreview"));
 const LiveHighlightPreview = lazy(() => import("./screens/career/live/LiveHighlightPreview"));
+const FullTimePreview = lazy(() => import("./screens/career/live/FullTimePreview"));
 
 export default function App() {
   const [world, setWorld] = useState<WorldSummary | null>(null);
@@ -45,6 +46,8 @@ export default function App() {
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("match-lab") === "1";
   const forceLivePreview =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("live-preview") === "1";
+  const forceFullTimePreview =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fulltime-preview") === "1";
 
   useEffect(() => {
     if (!inDesktop) return;
@@ -103,6 +106,13 @@ export default function App() {
     return (
       <Suspense fallback={null}>
         <LiveHighlightPreview />
+      </Suspense>
+    );
+  }
+  if (forceFullTimePreview) {
+    return (
+      <Suspense fallback={null}>
+        <FullTimePreview />
       </Suspense>
     );
   }

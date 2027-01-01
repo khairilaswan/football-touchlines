@@ -89,6 +89,12 @@ import {
 } from "./live/matchUiHelpers";
 import PreMatchDressingRoom from "./live/PreMatchDressingRoom";
 import PreMatchBroadcastOverlay from "./live/PreMatchBroadcastOverlay";
+import {
+  advanceVarBanner,
+  clampVarDurationMs,
+  detectVarBanner,
+  type VarBannerState,
+} from "./live/varBannerState";
 import { drawPreMatch2DCanvas } from "./live/preMatch2D";
 import {
   BROADCAST_AUTO_DURATION,
@@ -436,9 +442,13 @@ export default function LiveMatchScreen({
   const officialsRef = useRef<OfficialsState>(createOfficialsState(start.pitch_length, start.pitch_width));
   const pitchHitsRef = useRef<{ id: Id; x: number; y: number; r: number }[]>([]);
   const [eventPill, setEventPill] = useState<{ tag: string; detail: string; tone: "set" | "foul" | "card" | "sub" | "var"; key: number } | null>(null);
-  const [varBanner, setVarBanner] = useState<{ text: string; tone: "check" | "good" | "bad"; key: number } | null>(null);
+  const [varBanner, setVarBanner] = useState<VarBannerState | null>(null);
   const varSeen = useRef(0);
-  const varTimers = useRef<number[]>([]);
+  const varSeq = useRef(1);
+  const nextVarKey = useCallback(() => {
+    varSeq.current += 1;
+    return varSeq.current;
+  }, []);
   const canvas = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const pitchBoxRef = useRef<HTMLDivElement>(null);
@@ -942,6 +952,7 @@ export default function LiveMatchScreen({
         camRef.current = null;
         lastSeen.current = Math.max(lastSeen.current, next - 0.5);
         varSeen.current = Math.max(varSeen.current, next - 0.5);
+        setVarBanner(null);
         setCutNotice({ text: `Cut to ${cut.reason.toLowerCase()}`, key: Date.now() });
       }
 
@@ -1146,6 +1157,7 @@ export default function LiveMatchScreen({
     camRef.current = null;
     lastSeen.current = Math.max(lastSeen.current, target);
     varSeen.current = Math.max(varSeen.current, target);
+    setVarBanner(null);
     frameRef.current = target;
     setFrame(target);
   }, [activeHighlight, frameCount]);
@@ -1207,65 +1219,78 @@ export default function LiveMatchScreen({
     muted: crowdMuted,
   });
 
+  const triggerCrowdRef = useRef(triggerCrowd);
+  triggerCrowdRef.current = triggerCrowd;
+  const varCanResumeRef = useRef(false);
+  varCanResumeRef.current = !atBreak && !ended && !dialog && !incident && !replay;
+
   // VAR check drama overlay on key goals, red cards, and genuine VAR-disallowed strikes.
   useEffect(() => {
     const from = varSeen.current;
     if (frame <= from) return;
     varSeen.current = frame;
-    if (!varEnabled || effSpeed > 8 || replay) return;
-    const disallowed = notes.find((n) => n.frame > from && n.frame <= frame && n.kind.type === "var_disallowed");
-    if (disallowed && disallowed.kind.type === "var_disallowed") {
-      varTimers.current.forEach((t) => window.clearTimeout(t));
-      varTimers.current = [];
-      const key = Date.now();
-      const reason = disallowed.kind.reason;
-      const homeScoring = disallowed.team === 0;
-      const scorerName = name(disallowed.kind.scorer);
-      setVarBanner({ text: `VAR CHECK — Reviewing ${scorerName}'s goal…`, tone: "check", key });
-      triggerCrowd("var_check");
-      // Brief dramatic playback hold when watching live at normal speed so the VAR check lands!
-      const shouldHold = playing && effSpeed <= 4;
-      if (shouldHold) setPlaying(false);
-      const t1 = window.setTimeout(() => {
-        setVarBanner({ text: `NO GOAL! VAR DISALLOWED — ${reason}`, tone: "bad", key: key + 1 });
-        setFlash({ title: "NO GOAL!", sub: `VAR rules out ${scorerName}'s strike · ${reason}`, tone: "red", key: key + 1 });
-        triggerCrowd(homeScoring ? "var_boo" : "var_roar");
-        if (shouldHold) setPlaying(true);
-        const t2 = window.setTimeout(() => {
-          setVarBanner((cur) => (cur && cur.key === key + 1 ? null : cur));
-        }, 2400);
-        varTimers.current.push(t2);
-      }, 1450);
-      varTimers.current.push(t1);
-      return;
+    const detected = detectVarBanner({
+      from,
+      frame,
+      varEnabled,
+      effSpeed,
+      replayActive: !!replay,
+      playing,
+      notes,
+      events,
+      playerName: name,
+      nextKey: nextVarKey,
+    });
+    if (!detected) return;
+    setVarBanner(detected.banner);
+    if (detected.holdPlayback) setPlaying(false);
+    try {
+      triggerCrowdRef.current("var_check");
+    } catch {
+      // Never let audio issues disrupt the VAR banner lifecycle.
     }
-    const hit = events.find((e) => e.frame > from && e.frame <= frame && (e.kind.type === "goal" || e.kind.type === "red"));
-    if (!hit) return;
-    varTimers.current.forEach((t) => window.clearTimeout(t));
-    varTimers.current = [];
-    const k = hit.kind;
-    const key = Date.now();
-    const label = k.type === "goal" ? "Checking possible offside / foul in build-up…" : "Reviewing serious foul play…";
-    setVarBanner({ text: `VAR CHECK — ${label}`, tone: "check", key });
-    triggerCrowd("var_check");
-    const t1 = window.setTimeout(() => {
-      const homeEvent = hit.team === 0;
-      const verdict = k.type === "goal" ? "VAR CONFIRMED — Goal stands!" : "VAR CONFIRMED — Red card stands";
-      setVarBanner({ text: verdict, tone: homeEvent === (k.type === "goal") ? "good" : "bad", key: key + 1 });
-      triggerCrowd(homeEvent === (k.type === "goal") ? "var_roar" : "var_boo");
-      const t2 = window.setTimeout(() => {
-        setVarBanner((cur) => (cur && cur.key === key + 1 ? null : cur));
-      }, 1600);
-      varTimers.current.push(t2);
-    }, 1500);
-    varTimers.current.push(t1);
-  }, [frame, events, notes, varEnabled, effSpeed, replay, playing, triggerCrowd, name]);
+  }, [frame, events, notes, varEnabled, effSpeed, replay, playing, name, nextVarKey]);
 
+  // Declarative, self-healing VAR banner timer: always advances check -> verdict -> null
+  // even across Suspense re-mounts, rapid event chains, or audio errors.
   useEffect(() => {
-    return () => {
-      varTimers.current.forEach((t) => window.clearTimeout(t));
-    };
-  }, []);
+    if (!varBanner) return;
+    const waitMs = clampVarDurationMs(varBanner.durationMs);
+    const t = window.setTimeout(() => {
+      if (varBanner.phase === "check" && varBanner.next) {
+        const { next } = varBanner;
+        if (next.flash) {
+          setFlash({ ...next.flash, key: nextVarKey() });
+        }
+        if (next.resumePlayback && varCanResumeRef.current) {
+          setPlaying(true);
+        }
+        try {
+          triggerCrowdRef.current(next.crowdMoment);
+        } catch {
+          // Never let audio issues block the verdict transition or auto-dismiss.
+        }
+        setVarBanner((cur) => (cur && cur.key === varBanner.key ? advanceVarBanner(cur, nextVarKey) : cur));
+      } else {
+        setVarBanner((cur) => (cur && cur.key === varBanner.key ? null : cur));
+      }
+    }, waitMs);
+    return () => window.clearTimeout(t);
+  }, [varBanner, nextVarKey]);
+
+  const varBannerRef = useRef<VarBannerState | null>(null);
+  varBannerRef.current = varBanner;
+
+  // Clear any active VAR banner when VAR overlays are turned off or the match hits a break / full time.
+  useEffect(() => {
+    if (!varEnabled || atBreak || ended) {
+      const cur = varBannerRef.current;
+      if (cur && !varEnabled && cur.phase === "check" && cur.next?.resumePlayback && varCanResumeRef.current) {
+        setPlaying(true);
+      }
+      if (cur) setVarBanner(null);
+    }
+  }, [varEnabled, atBreak, ended]);
   useEffect(() => {
     if (!ended) return;
     setPlaying(false);
@@ -2067,6 +2092,7 @@ export default function LiveMatchScreen({
     setFlash(null);
     setEventPill(null);
     setCutNotice(null);
+    setVarBanner(null);
     camRef.current = null;
     frameRef.current = f;
     lastSeen.current = f;
@@ -2086,6 +2112,7 @@ export default function LiveMatchScreen({
     setFlash(null);
     setEventPill(null);
     setCutNotice(null);
+    setVarBanner(null);
     camRef.current = null;
     frameRef.current = target;
     lastSeen.current = target;
