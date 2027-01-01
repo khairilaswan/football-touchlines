@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { api, money } from "../../api";
-import type { Approach, FilmMomentRef, MatchFilmView, ScreenContext, ScreenCue, SuggestedOffer, SuggestedTactic, TalkKind, TalkView, Turn } from "../../types";
+import type { Approach, FilmMomentRef, MatchFilmView, PressAsk, ScreenContext, ScreenCue, SuggestedOffer, SuggestedTactic, TalkKind, TalkView, Turn } from "../../types";
 import type { Topic } from "../../agenda/types";
 import { agendaApi } from "../../agenda/api";
 import {
@@ -33,6 +33,7 @@ import "../../talk/room.css";
 import { PressHeadlines, PressRoom } from "../../talk/PressRoom";
 import type { PressRoomHandle } from "../../talk/press3d/PressRoom3D";
 import { PressHands } from "../../talk/PressHands";
+import { PressGuestBar, PressSeat } from "../../talk/PressSeat";
 import { PressLoading, PressWordsLoading } from "../../talk/PressLoading";
 import { usePressFloor } from "../../talk/usePressFloor";
 import { usePressView } from "../../talk/press3d/usePressView";
@@ -41,6 +42,7 @@ import {
   humanizeSnakeTokens,
   pressSuggestionsFor,
   resolveTurnSpeakerName,
+  sameWho,
   shouldShowSpeakerLabel,
 } from "../../talk/chatHelpers";
 import { categoryBadge, highlightsForPlayer, highlightToFilmRef, stripLeadingMinute } from "../../talk/filmHelpers";
@@ -237,6 +239,8 @@ export default function ChatDialog({
   }, []);
   useEffect(() => {
     if (!view) return;
+    // Nobody says anything before the manager sits down.
+    if (view.open && view.presser?.seating) return;
     const n = view.turns.length;
     // A talk picked up again: only lines from now on are read.
     if (spoken.current === null) spoken.current = n;
@@ -547,6 +551,8 @@ export default function ChatDialog({
     }
   };
 
+  /** The next words come from whoever sits beside the manager. */
+  const [guestTurn, setGuestTurn] = useState(false);
   const say = async (words: string, approach: Approach | null, overrideTone?: string) => {
     if (!view || busy || (!words.trim() && !approach)) return;
     bargeInNow();
@@ -615,6 +621,43 @@ export default function ChatDialog({
     } catch (e) {
       setError(String(e));
     } finally {
+      setBusy(false);
+    }
+  };
+
+  /** The manager sits down, alone or with somebody. False when they say no. */
+  const sitDown = async (who: Who | null) => {
+    if (!view || busy) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      setView(await api.pressSit(view.id, who));
+      setChanged(true);
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Whoever sits beside the manager speaks. */
+  const askGuest = async (ask: PressAsk) => {
+    if (!view || busy) return;
+    bargeInNow();
+    setBusy(true);
+    setGuestTurn(true);
+    setStreamText(null);
+    setError(null);
+    try {
+      setView(await api.pressGuestSpeak(view.id, ask));
+      setChanged(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setStreamText(null);
+      setGuestTurn(false);
       setBusy(false);
     }
   };
@@ -777,9 +820,13 @@ export default function ChatDialog({
   const press = kind.kind === "press";
   const presser = view?.presser ?? null;
   const inRoom = press && pressView.view !== "text" && !startRisk;
+  /** The manager has not sat down yet, so nothing has been said. */
+  const seating = !!view?.open && !!presser?.seating;
+  const turns = (seating ? undefined : view?.turns) ?? NO_TURNS;
+  const guest = presser?.guest ?? null;
   const floor = usePressFloor({
     talk: view?.id,
-    turns: view?.turns ?? NO_TURNS,
+    turns,
     presser: view?.open ? presser : null,
     aloud: voiceOn && !!voiceCfg?.press,
     held: busy || confirmEnd || confirmLeave,
@@ -916,9 +963,10 @@ export default function ChatDialog({
             <Suspense>
               {view && presser && pressView.view === "room" && (
                 <PressRoom3D
-                  key={pressView.round}
+                  // Somebody beside the manager changes the table, so the room is set up for them.
+                  key={`${pressView.round} ${guest?.name ?? ""}`}
                   talk={view.id}
-                  turns={view.turns}
+                  turns={turns}
                   presser={presser}
                   open={view.open}
                   busy={busy}
@@ -936,7 +984,7 @@ export default function ChatDialog({
               )}
             </Suspense>
             <PressLoading
-              text={view ? "The reporters take their seats…" : error ? "The press conference can't start." : "The press officer calls the reporters in…"}
+              text={view ? (guest ? `${guest.name} takes a seat beside you…` : "The reporters take their seats…") : error ? "The press conference can't start." : "The press officer calls the reporters in…"}
               done={roomReady}
               stopped={!view && !!error}
             />
@@ -1041,7 +1089,7 @@ export default function ChatDialog({
               {view && (
                 <span className="muted small">
                   {presser
-                    ? `${presser.reporters.length} reporters${!view.open ? "" : floor.gap ? " · Nobody has the floor" : ` · Floor: ${view.with_name}`}`
+                    ? `${presser.reporters.length} reporters${!view.open ? "" : seating ? " · It starts when you sit down" : floor.gap ? " · Nobody has the floor" : ` · Floor: ${view.with_name}`}`
                     : view.with_role}
                 </span>
               )}
@@ -1157,7 +1205,7 @@ export default function ChatDialog({
                 </div>
               )
             )}
-            {presser && (
+            {presser && !seating && (
               <div className="patience-top press-top">
                 <span className="label">
                   Question {Math.min(presser.asked, presser.planned)} of {presser.planned}
@@ -1238,9 +1286,12 @@ export default function ChatDialog({
             </div>
           )}
           {langMsg && <p className="small muted">{langMsg}</p>}
+          {seating ? (
+            <PressSeat talk={view.id} busy={busy} onSit={sitDown} />
+          ) : (
           <div className="transcript">
             {press && !view && !error && <PressWordsLoading />}
-            {view?.turns.map((t, i) => {
+            {view && turns.map((t, i) => {
               if (t.tone === "room" && !t.speaker) {
                 const isPressRosterLine = Boolean(view?.presser) && t.text.includes("reporters are in:");
                 return (
@@ -1442,7 +1493,7 @@ export default function ChatDialog({
                         <span className="stream-caret" aria-hidden="true">▌</span>
                       </>
                     ) : (
-                      <span className="thinking-cue">{thinkingCue(view)}</span>
+                      <span className="thinking-cue">{guestTurn && guest ? `${guest.first} leans towards the microphone…` : thinkingCue(view)}</span>
                     )}
                   </div>
                 </div>
@@ -1451,6 +1502,7 @@ export default function ChatDialog({
             })()}
             <div ref={end} />
           </div>
+          )}
           {(view?.ai_note || view?.tokens_per_sec) && (
             <p className="small muted spread">
               <span>{view?.ai_note ?? ""}</span>
@@ -1462,7 +1514,7 @@ export default function ChatDialog({
             </p>
           )}
           {error && <p className="error">{error}</p>}
-          {view?.open && presser && floor.gap ? (
+          {seating ? null : view?.open && presser && floor.gap ? (
             <>
               <PressHands presser={presser} floor={floor} busy={busy} onCall={callOn} />
               <div className="row tight end">
@@ -1473,6 +1525,7 @@ export default function ChatDialog({
             </>
           ) : view?.open ? (
             <>
+              {presser && guest && <PressGuestBar presser={presser} guest={guest} busy={busy} onAsk={(ask) => void askGuest(ask)} />}
               <div className={`quick-replies ${quickOpen ? "expanded" : "collapsed"}`}>
                 <div className="quick-replies-head">
                   <button
@@ -1700,7 +1753,7 @@ export default function ChatDialog({
                 voiceInput={!!voiceCfg?.voice_input}
                 disabled={busy}
                 autoFocus
-                placeholder={press ? "Answer in your own words…" : room ? "Speak to the room. Type @ and a name to ask someone in particular…" : "Say it in your own words (e.g. 'stay late for extra training', 'take a vacation now', or @mention)…"}
+                placeholder={press ? (presser?.current?.to_guest && guest ? `Answer in ${guest.first}'s place…` : "Answer in your own words…") : room ? "Speak to the room. Type @ and a name to ask someone in particular…" : "Say it in your own words (e.g. 'stay late for extra training', 'take a vacation now', or @mention)…"}
               />
               <div className="row tight end">
                 <button type="button" className="secondary" disabled={busy} onClick={askFinish} data-tip={endTip}>
@@ -2154,11 +2207,6 @@ export default function ChatDialog({
     </div>,
     document.body,
   );
-}
-
-function sameWho(a: Who | null | undefined, b: Who | null | undefined): boolean {
-  if (!a || !b) return false;
-  return a.kind === b.kind && ("id" in a ? a.id : 0) === ("id" in b ? b.id : 0);
 }
 
 function capital(s: string): string {

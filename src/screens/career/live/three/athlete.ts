@@ -199,8 +199,44 @@ const bonesByName = [
   "left_toes",
   "tie",
 ];
+/** Our joints with skin on them. Longer upper arms and forearms than the skin was
+ * made with pull it along: each bone takes its own stretch, its children don't. */
+class Rig extends T.Skeleton {
+  constructor(bones: T.Bone[], private bind: readonly (readonly number[])[], private arms?: Arms) {
+    super(bones);
+    this.calculateInverses();
+    if (arms)
+      for (const k of [6, 12]) {
+        bones[k + 1].position.y = -arms.upper;
+        bones[k + 2].position.y = -arms.fore;
+      }
+  }
+
+  // Called from the constructor of Skeleton and by every mesh that binds to it, so it
+  // works from the bind pose and never from where the bones are at that moment.
+  override calculateInverses() {
+    if (!this.bind) return;
+    const joint = (k: number): T.Vector3 => {
+      const [parent, x, y, z] = this.bind[k];
+      return new T.Vector3(x, y, z).add(parent < 0 ? new T.Vector3() : joint(parent));
+    };
+    this.boneInverses = this.bind.map((_, k) => new T.Matrix4().setPosition(joint(k).negate()));
+    if (this.arms)
+      for (const k of [6, 12]) {
+        this.boneInverses[k].premultiply(new T.Matrix4().makeScale(1, -this.arms.upper / this.bind[k + 1][2], 1));
+        this.boneInverses[k + 1].premultiply(new T.Matrix4().makeScale(1, -this.arms.fore / this.bind[k + 2][2], 1));
+      }
+  }
+}
+
+/** Lengths in metres, from shoulder to elbow and from there to the wrist. */
+export interface Arms {
+  upper: number;
+  fore: number;
+}
+
 /** The match rig in its bind pose; `bind` replaces the offsets (the MakeHuman body has its own). */
-export function skeleton(bind: readonly (readonly number[])[] = config) {
+export function skeleton(bind: readonly (readonly number[])[] = config, arms?: Arms) {
   const bones = bind.map(() => new T.Bone());
   bind.forEach(([parent, x, y, z], i) => {
     bones[i].name = bonesByName[i];
@@ -208,7 +244,7 @@ export function skeleton(bind: readonly (readonly number[])[] = config) {
     if (parent >= 0) bones[parent].add(bones[i]);
   });
   bones[0].updateMatrixWorld(true);
-  return new T.Skeleton(bones);
+  return new Rig(bones, bind, arms);
 }
 
 // Build once in the bind pose. Skinning blends contiguous rings across the

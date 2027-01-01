@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Turn } from "../../types";
-import { aboutRoom, attendance, beats, CHAIRS, crowd, fondness, isWoman, openingPressView, photographers, roomCues, savedPressView, spoken, takes, televisions, tension, whoSays } from "./plan";
+import { aboutRoom, attendance, beats, CHAIRS, crowd, fondness, GUEST, isWoman, MANAGER, officerAt, openingPressView, photographers, roomCues, savedPressView, spoken, TABLE, takes, televisions, tension, whoSays } from "./plan";
 
 const reporters = [
   { id: 7, name: "Gareth Poole", medium: "Newspaper" },
@@ -148,4 +148,22 @@ test("the room opens by itself only where a graphics card with enough memory can
   expect(openingPressView("text", false, false)).toBe("text");
   expect(savedPressView("nonsense")).toBeNull();
   expect(savedPressView("text")).toBe("text");
+});
+
+test("whoever sits beside the manager has a voice and a place of their own", () => {
+  const guest = { who: { kind: "player" as const, id: 11 } };
+  const theirs = { user: false, tone: "calm", speaker: "Kofi Mensah · Captain", speaker_who: guest.who, text: "We stand behind the manager." } as never;
+  expect(whoSays(theirs, reporters, 1, guest)).toBe("guest");
+  // The same words without anybody there belong to nobody in the room.
+  expect(whoSays(theirs, reporters, 1)).toBeNull();
+  const turns = [{ user: true, tone: null, speaker: null, speaker_who: null, text: "You take this one." }, theirs, { user: false, tone: null, speaker: "Sofia Brandt · Channel 9", speaker_who: null, text: "Thank you." }] as never[];
+  const { beats: list, landed } = beats(turns, reporters, 0, true, guest);
+  expect(list.map((b) => b.who)).toEqual(["guest", 1]);
+  expect(landed).toBeCloseTo(list[0].at + list[0].seconds);
+  // Three chairs fit at the table, with room for the elbows.
+  const seats = [MANAGER.x, GUEST.x, officerAt(true).x];
+  for (const [i, x] of seats.entries()) {
+    expect(Math.abs(x) + 0.25).toBeLessThan(TABLE.width / 2 + 0.05);
+    if (i) expect(x - seats[i - 1]).toBeGreaterThan(0.75);
+  }
 });

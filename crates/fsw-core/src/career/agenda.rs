@@ -4999,6 +4999,9 @@ pub fn open_meeting(world: &mut World, career: &mut Career, id: u32) -> Result<u
         let occasion = press_occasion_for_entry(&e);
         let kind = talk::chat::Kind::Press { fixture };
         let mut opening = talk::chat::Opening::default_for(kind);
+        if occasion.as_deref() == Some("Signing unveiling") {
+            opening.guest = talk::press_guest::signing(world, career, e.label.as_deref());
+        }
         opening.occasion = occasion;
         return talk::chat::start_with(world, career, kind, opening);
     }

@@ -66,7 +66,7 @@ test("the same height can have a different shoulder line, arms and quads without
 });
 
 test("flexion drives only the working side, and returning to rest releases it without drift", () => {
-  const body = fitted(), { bones } = skeleton(meta.config);
+  const body = fitted(), { bones } = skeleton(meta.config, meta.arms);
   body.pose(bones);
   const idle = body.uniforms.muscleLoad.value.slice();
   bones[7].rotation.y = 1.42;

@@ -691,6 +691,14 @@ pub async fn talk_say(
     tone: Option<String>,
     screen_ctx: Option<fsw_core::talk::screen::ScreenContext>,
 ) -> Result<TalkView, String> {
+    // "You take this one": whoever sits beside the manager speaks.
+    let handed = with_career(&state, |_, c, _| {
+        let conv = c.talk.conversations.iter().find(|x| x.id == id && x.open);
+        Ok(conv.and_then(|x| fsw_core::talk::press_guest::called_on(x, &text)))
+    })?;
+    if let Some(asked) = handed {
+        return guest_turn(app, state, ai, id, asked, Some(text)).await;
+    }
     let cfg = ai.config();
     let eff = ai.effective();
     let budget = fsw_ai::gateway::prompt_budget(&eff, fsw_core::talk::prompt::MAX_TOKENS());
@@ -828,33 +836,42 @@ pub async fn talk_say(
             }
         }
     }
-    // A press conference just ended: the model rewrites the next day's
-    // headlines in the background (the written ones stand meanwhile), so
-    // the player is not kept waiting at the end of the presser.
-    if cfg.mode != Mode::Off && level >= 1 && !view.conv.open && view.conv.presser.as_ref().is_some_and(|p| !p.headlines.is_empty()) {
-        let hp = with_career(&state, |w, c, _| Ok(fsw_core::talk::press::headline_prompt(w, c, &view.conv)))?;
-        if let Some(hp) = hp {
-            let req = Request { system: hp.system, history: hp.history, user: hp.user, big: false, json_mode: true };
-            tauri::async_runtime::spawn(async move {
-                use tauri::Manager;
-                let ai = app.state::<AiState>();
-                if let Ok(done) = ask_background(&ai, &req).await {
-                    let items = fsw_core::talk::press::parse_headlines_structured(&done.text);
-                    if !items.is_empty() {
-                        let state = app.state::<AppState>();
-                        let _ = with_career(&state, |w, c, _| {
-                            fsw_core::talk::press::reword_headlines_structured(w, c, id, items);
-                            Ok(())
-                        });
-                        let _ = app.emit("talk-changed", id);
-                    }
-                }
-            });
-        }
-    } else if !view.conv.open && view.conv.presser.is_none() {
+    if view.conv.presser.is_some() {
+        reword_papers(&app, &state, &cfg, &view)?;
+    } else if !view.conv.open {
         spawn_ai_summary(&app, &state, &cfg, id);
     }
     Ok(TalkView { view, voice: voice(&cfg), ai_note: note, prompt_tokens: Some(plan.prompt.tokens), tokens_per_sec: tps })
+}
+
+/// A press conference just ended: the model rewrites the next day's headlines
+/// in the background (the written ones stand meanwhile), so the player is not
+/// kept waiting at the end of it.
+fn reword_papers(app: &tauri::AppHandle, state: &State<'_, AppState>, cfg: &AiConfig, view: &ConversationView) -> Result<(), String> {
+    let id = view.conv.id;
+    let printed = view.conv.presser.as_ref().is_some_and(|p| !p.headlines.is_empty());
+    if cfg.mode == Mode::Off || cfg.intensity == fsw_ai::Intensity::Low || view.conv.open || !printed {
+        return Ok(());
+    }
+    let Some(hp) = with_career(state, |w, c, _| Ok(fsw_core::talk::press::headline_prompt(w, c, &view.conv)))? else { return Ok(()) };
+    let req = Request { system: hp.system, history: hp.history, user: hp.user, big: false, json_mode: true };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        use tauri::Manager;
+        let ai = app.state::<AiState>();
+        if let Ok(done) = ask_background(&ai, &req).await {
+            let items = fsw_core::talk::press::parse_headlines_structured(&done.text);
+            if !items.is_empty() {
+                let state = app.state::<AppState>();
+                let _ = with_career(&state, |w, c, _| {
+                    fsw_core::talk::press::reword_headlines_structured(w, c, id, items);
+                    Ok(())
+                });
+                let _ = app.emit("talk-changed", id);
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Generates 3 context-aware tone-tagged manager reply suggestions using the LLM
@@ -910,6 +927,82 @@ pub fn meeting_focus(state: State<AppState>, ai: State<AiState>, id: u32, who: O
 pub fn press_call_on(state: State<AppState>, ai: State<AiState>, id: u32, reporter: Option<usize>) -> Result<TalkView, String> {
     let view = with_career(&state, |w, c, _| fsw_core::talk::press::call_on(w, c, id, reporter))?;
     Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+}
+
+/// Who could sit beside the manager at this press conference.
+#[tauri::command(async)]
+pub fn press_guests(state: State<AppState>, id: u32) -> Result<fsw_core::talk::press_guest::Invitations, String> {
+    with_career(&state, |w, c, _| fsw_core::talk::press_guest::invitations(w, c, id))
+}
+
+/// The manager sits down, alone (None) or with somebody from the club.
+#[tauri::command(async)]
+pub fn press_sit(state: State<AppState>, ai: State<AiState>, id: u32, who: Option<Who>) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| fsw_core::talk::press_guest::sit_down(w, c, id, who))?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+}
+
+/// Whoever sits beside the manager answers, or gives a view first.
+#[tauri::command(async)]
+pub async fn press_guest_speak(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    ai: State<'_, AiState>,
+    id: u32,
+    ask: fsw_core::talk::press_guest::Ask,
+) -> Result<TalkView, String> {
+    guest_turn(app, state, ai, id, ask, None).await
+}
+
+/// The rules settle how the guest answers; the model only words it.
+async fn guest_turn(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    ai: State<'_, AiState>,
+    id: u32,
+    asked: fsw_core::talk::press_guest::Ask,
+    typed: Option<String>,
+) -> Result<TalkView, String> {
+    use fsw_core::talk::press_guest;
+    let cfg = ai.config();
+    let level = match cfg.intensity {
+        fsw_ai::Intensity::Low => 0,
+        fsw_ai::Intensity::Normal => 1,
+        fsw_ai::Intensity::Rich => 2,
+    };
+    let plan = with_career(&state, |w, c, _| {
+        ai.gateway.reset_season(c.season.year);
+        press_guest::plan(w, c, id, asked, level)
+    })?;
+    let (mut note, mut tps) = (None, None);
+    let mut words: Option<String> = None;
+    if cfg.mode != Mode::Off {
+        let p = &plan.prompt;
+        let req = Request { system: p.system.clone(), history: p.history.clone(), user: p.user.clone(), big: p.big, json_mode: true };
+        match ask_streaming(&app, &ai, id, &req).await {
+            Ok(done) => {
+                tps = done.tokens_per_sec;
+                match chat::parse_reply(&done.text) {
+                    Some(r) => {
+                        let text_of = |r: &chat::NpcReply| r.reply.clone();
+                        let earlier: Vec<String> = with_career(&state, |_, c, _| {
+                            let conv = c.talk.conversations.iter().find(|x| x.id == id);
+                            Ok(conv.map(|x| x.turns.iter().filter(|t| !t.user).map(|t| t.text.clone()).collect()).unwrap_or_default())
+                        })?;
+                        let (r, bad) = grounded_streaming(&app, id, &state, &ai, &req, r, text_of, chat::parse_reply, &earlier).await;
+                        // A name that does not exist goes, and nothing left means the game's own words.
+                        let fresh = fsw_core::talk::fresh::new_part(&r.reply, &earlier);
+                        words = Some(if bad.is_empty() { fresh } else { fsw_core::talk::grounding::strip(&fresh, &bad) }).filter(|s| !s.trim().is_empty());
+                    }
+                    None => note = Some("The AI's answer could not be read, so the classic reply was used.".to_string()),
+                }
+            }
+            Err(e) => note = Some(format!("Classic reply used: {e}.")),
+        }
+    }
+    let view = with_career(&state, |w, c, _| press_guest::speak(w, c, id, asked, typed.as_deref(), words))?;
+    reword_papers(&app, &state, &cfg, &view)?;
+    Ok(TalkView { view, voice: voice(&cfg), ai_note: note, prompt_tokens: Some(plan.prompt.tokens), tokens_per_sec: tps })
 }
 
 /// Starts a two-player mediation / mentoring meeting in the manager's office.

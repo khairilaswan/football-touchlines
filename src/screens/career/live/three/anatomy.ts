@@ -1,5 +1,6 @@
 import * as T from "three";
 import type { Identity } from "./identity";
+import { lifting, raising } from "./raise";
 
 // Three displacement fields on the shared bind mesh. Rest refines the scan,
 // build follows the player's measurements, and load changes with the pose.
@@ -183,17 +184,20 @@ function bend(bone: T.Bone, start: number, full: number) {
   return smoothstep(2 * (q.x * q.x + q.z * q.z), start, full);
 }
 
-export function anatomy() {
+/** `config`: the joints of the rig, for a body that has a table of raise.ts. */
+export function anatomy(config?: readonly (readonly number[])[]) {
   const weights = new Float32Array(channels);
   weights[rest] = 1;
   const grip = new T.Vector2();
+  const lifted = lifting(config),
+    { raised, rolled } = lifted;
   const joints = [0, 16, 2, 6, 7, 8, 12, 13, 14, 3, 4, 9, 10];
   const centres = joints.map(() => new T.Vector3());
   let tone = 1;
   return {
     grip,
     centres,
-    uniforms: { muscleLoad: { value: weights }, palmGrip: { value: grip } },
+    uniforms: { muscleLoad: { value: weights }, palmGrip: { value: grip }, raised: { value: raised }, rolled: { value: rolled } },
     fit(profile: Identity) {
       const { mass, muscle, shoulders } = profile.morphs;
       const { a, head } = profile;
@@ -222,13 +226,15 @@ export function anatomy() {
           centre.applyMatrix4(view);
         }
       }
+      raising(bones, lifted);
       for (let i = 0; i < 2; i++) {
         const thigh = 3 + i * 6;
         const curl = grip.getComponent(i);
         const wrist = bones[thigh + 5].quaternion;
         weights[roll + i] = 2 * wrist.y * wrist.w;
         const flex = bend(bones[thigh + 4], 0.04, 1.25);
-        weights[shoulder + i] = tone * (0.72 * bend(bones[thigh + 3], 0.04, 1.2) + 0.28 * bend(bones[18 + i], 0, 0.045));
+        // Above the shoulder the table of raise.ts has the whole shape.
+        weights[shoulder + i] = tone * (1 - raised[i].z - 0.5 * raised[i].y) * (0.72 * bend(bones[thigh + 3], 0.04, 1.2) + 0.28 * bend(bones[18 + i], 0, 0.045));
         weights[elbow + i] = tone * flex;
         weights[hand + i] = tone * (0.46 * flex + 0.54 * curl);
         weights[hip + i] = tone * bend(bones[thigh], 0.02, 0.7);

@@ -43,11 +43,16 @@ export function PressRoom({
   onPickReporter?: (idx: number) => void;
   busy?: boolean;
 }) {
-  const asking = open ? presser.current?.by : undefined;
+  const asking = open && !presser.seating ? presser.current?.by : undefined;
   return (
     <section className="press-room">
       <h4>In the press room</h4>
       <p className="small muted">{presser.occasion}. Reporters follow up when you dodge and remember old quotes. After each answer you choose who asks next.</p>
+      {presser.guest && (
+        <p className="small">
+          Beside you: <b>{presser.guest.name}</b> <span className="muted">· {presser.guest.role}</span>
+        </p>
+      )}
       <ul className="plain reporters">
         {presser.reporters.map((r, i) => (
           <li key={r.id} className={`reporter style-${r.style} ${i === asking ? "asking" : hands.includes(i) ? "hand-up" : ""}`}>
@@ -167,7 +172,7 @@ export function PressHeadlines({ presser }: { presser: Presser }) {
               <span className="small muted">{h.medium}</span>
             </header>
             <h3>{h.text}</h3>
-            {h.quote && <p className="paper-quote">“{h.quote.length > 120 ? `${h.quote.slice(0, 120)}…` : h.quote}”</p>}
+            {h.quote && <p className="paper-quote">“{h.quote.length > 120 ? `${h.quote.slice(0, 120)}…` : h.quote}”{h.by && ` ${h.by}`}</p>}
             {h.by_ai && (
               <span className="ai-mark" title="Worded by the AI">
                 AI

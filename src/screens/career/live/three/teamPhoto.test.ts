@@ -51,7 +51,7 @@ function picture(clubs: [number, number], set: number, seconds = 1.2) {
   });
   const models = profiles.map((p, i) => {
     const mesh = new T.SkinnedMesh(body, new T.MeshBasicMaterial());
-    const rig = skeleton(meta.config);
+    const rig = skeleton(meta.config, meta.arms);
     mesh.add(rig.bones[0]);
     mesh.bind(rig);
     mesh.boundingSphere = new T.Sphere();

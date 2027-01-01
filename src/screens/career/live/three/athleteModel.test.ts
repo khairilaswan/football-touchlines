@@ -125,7 +125,7 @@ test("the collarbone and the arm share the top of the shoulder, and the sleeve g
 });
 
 test("the MakeHuman rig keeps the gait's leg lengths and fits every identity", () => {
-  const rig = skeleton(meta.config);
+  const rig = skeleton(meta.config, meta.arms);
   for (const i of [4, 5, 10, 11]) assert.equal(rig.bones[i].position.y, -0.435);
   const { geometry } = parseAthlete(meta, bin);
   const mesh = new T.SkinnedMesh(geometry(0, 0), new T.MeshBasicMaterial());
@@ -152,7 +152,7 @@ test("seated players plant their boots and keep their wrists inside their own se
   const { geometry } = parseAthlete(meta, bin);
   for (const [height_cm, leg_length, arm_length] of [[161, 25, 20], [182, 50, 50], [201, 90, 79]]) {
     const profile = identity(37, undefined, { height_cm, leg_length, arm_length } as never, meta);
-    const rig = skeleton(meta.config);
+    const rig = skeleton(meta.config, meta.arms);
     const mesh = new T.SkinnedMesh(geometry(0, 1), new T.MeshBasicMaterial());
     const b = rig.bones;
     mesh.add(b[0]);
@@ -185,7 +185,7 @@ test("seated players plant their boots and keep their wrists inside their own se
 test("stepping into the technical area keeps the manager's back boot planted", () => {
   const { geometry } = parseAthlete(meta, bin);
   const profile = identity(41, undefined, undefined, meta);
-  const rig = skeleton(meta.config);
+  const rig = skeleton(meta.config, meta.arms);
   const mesh = new T.SkinnedMesh(geometry(0, 1), new T.MeshBasicMaterial());
   const b = rig.bones;
   mesh.add(b[0]);
@@ -252,7 +252,7 @@ test("the standing MakeHuman rig reaches the listed height for different leg and
     [201, 90, 20],
   ]) {
     const profile = identity(7, undefined, { height_cm, leg_length, torso_length } as never, meta);
-    const rig = skeleton(meta.config);
+    const rig = skeleton(meta.config, meta.arms);
     const mesh = new T.SkinnedMesh(geo, new T.MeshBasicMaterial());
     mesh.add(rig.bones[0]);
     mesh.bind(rig);
@@ -363,7 +363,7 @@ test("skin stays inside the sleeves, the shorts and the socks, whatever the buil
 test("raised arms leave the crest, the kit maker and the name in shape", () => {
   const g = parseAthlete(meta, bin).geometry(0, -1);
   const position = g.getAttribute("position");
-  const rig = skeleton(meta.config);
+  const rig = skeleton(meta.config, meta.arms);
   const mesh = new T.SkinnedMesh(g, new T.MeshBasicMaterial());
   mesh.add(rig.bones[0]);
   mesh.bind(rig);

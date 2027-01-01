@@ -10,7 +10,7 @@ import type { Dressed } from "./person";
 const { sin, cos, atan2, hypot, max, min, exp, PI } = Math;
 const { clamp, lerp, smoothstep } = T.MathUtils;
 
-/** What somebody is here to do. `table` is the manager, and `papers` the press officer. */
+/** What somebody is here to do. `table` is the manager or whoever came along, and `papers` the press officer. */
 export type Job = "laptop" | "notes" | "phone" | "camera" | "listen" | "table" | "papers";
 export type Reaction = "laugh" | "nod" | "shake" | "jolt" | "scribble" | "mutter" | "flash";
 
@@ -86,11 +86,14 @@ const goal = new T.Vector3(),
   Z = new T.Vector3(),
   basis = new T.Matrix4(),
   spot = new T.Vector3(),
+  aim = new T.Vector3(),
+  at = new T.Vector3(),
   handQ = new T.Quaternion(),
   foreQ = new T.Quaternion(),
   twistQ = new T.Quaternion(),
   none = new T.Quaternion(),
-  up = new T.Vector3(0, 1, 0);
+  up = new T.Vector3(0, 1, 0),
+  down = new T.Vector3(0, -1, 0);
 
 /** The turn of a hand in the space of its chair. In the bind pose the fingers hang down and the thumb points ahead. */
 function turnOf({ fingers, palm }: Pick<Hold, "fingers" | "palm">, side: number, out: T.Quaternion) {
@@ -150,7 +153,7 @@ export class Guest {
   readonly own: number;
   /** Top of the thighs in the space of the chair, where a laptop lies. */
   readonly lap = new T.Vector3();
-  /** The hand that goes up, writes and holds: 0 right, 1 left. */
+  /** The hand that writes, holds and goes up, unless a phone is in it: 0 right, 1 left. */
   readonly main: 0 | 1;
   /** How far the microphone is up, for whoever asks. */
   mic = 0;
@@ -162,9 +165,12 @@ export class Guest {
     own: number,
     /** Height of the table in front, above the floor of the chair. */
     private readonly table = 0.74,
+    /** Nobody sits at their left. Neighbours who raise different hands would cross their arms. */
+    aisle = true,
   ) {
     this.own = own;
-    this.main = job === "laptop" || job === "listen" ? (own * 7.3) % 1 < 0.15 ? 1 : 0 : 0;
+    const left = aisle && (own * 7.3) % 1 < 0.35;
+    this.main = job === "phone" ? (left ? 0 : 1) : (job === "laptop" || job === "listen") && left ? 1 : 0;
     body.mesh.position.y = chair.floor;
     const ball = new T.Sphere(new T.Vector3(chair.x, 0.85, chair.z), 1.35);
     body.holds(ball);
@@ -335,18 +341,21 @@ export class Guest {
     { jump, dt, talk, said, heat, scribble, shot }: { jump: boolean; dt: number; talk: number; said: number; heat: number; scribble: number; shot: number },
   ) {
     const { job, lap, now, table } = this,
-      { bones: b, profile } = this.body,
+      { bones: b } = this.body,
       e = hand.side,
       main = (e === 1) === (this.main === 1),
-      ph = this.own * 6.283 + e,
-      scale = profile.scale;
+      ph = this.own * 6.283 + e;
     const typing = now.work > 0.35 ? 1 : 0;
     // At rest: one hand on the other in the lap, or each on its own thigh.
     const folded = job === "listen" && (this.own * 5.1) % 1 < 0.5;
     let to = folded
       ? hold([e * 0.068, lap.y + 0.05 + (main ? 0.024 : 0), lap.z - 0.075], [-e * 0.8, -0.12, 0.6], [-e * 0.3, -0.95, 0.05], 0.24)
       : hold([e * 0.118, lap.y + 0.042, lap.z - 0.045 + 0.03 * sin(ph * 4)], [-e * (0.28 + 0.12 * sin(ph * 2)), -0.16, 1], [-e * 0.12, -1, -0.1], 0.2);
-    let quick = 6.5;
+    const i = e === 1 ? 12 : 6,
+      [arm, elbow, wrist] = [b[i], b[i + 1], b[i + 2]],
+      collar = b[e === 1 ? 19 : 18];
+    let quick = 6.5,
+      asks = 0;
     const beat = (rate: number, k = 0) => sin(time * rate + ph * 3 + k);
     if (job === "laptop") {
       const hit = typing * max(0, beat(17, e * 1.3)) * max(0, 0.4 + beat(1.9));
@@ -389,17 +398,25 @@ export class Guest {
     }
     // The phone goes on recording in the other one.
     if (main === (job !== "phone") && now.raise > 0.01 && job !== "table" && job !== "papers") {
-      // Up beside the head, palm to the front, with a little wave.
-      const high = (0.13 + 0.08 * ((this.own * 3.7) % 1) + 0.05 * heat) * scale,
-        wave = 0.016 * (0.4 + heat) * beat(5.3);
-      spot.copy(this.head);
-      this.local(spot);
-      const raised = hold(
-        [spot.x + e * (0.235 + wave), spot.y + high, spot.z + 0.07],
-        [-e * 0.1 + wave * 3, 1, -0.06],
-        [-e * 0.25, 0.05, 1],
-        job === "notes" ? 0.5 : 0.1,
-      );
+      // From photos of 78 people with one hand up: the elbow is above the shoulder. Two out of three hold the arm
+      // some 120 degrees from hanging, the rest reach up, and the forearm leans to the head.
+      const reaches = (this.own * 3.7) % 1,
+        high = reaches > 0.66 ? 2.42 + 0.3 * (reaches - 0.66) : 1.98 + 0.25 * reaches,
+        front = 0.3 + 0.2 * ((this.own * 7.9) % 1),
+        wave = 0.05 * (0.4 + heat) * beat(5.3),
+        lean = lerp(0.5, 0.05, (this.own * 5.3) % 1) + wave;
+      // The arm goes with the chest, and the shoulder up with the arm. The forearm is upright in the room.
+      aim.set(e * sin(high) * cos(front), -cos(high), sin(high) * sin(front));
+      arm.quaternion.setFromUnitVectors(down, aim);
+      shrug(collar, arm, e);
+      collar.updateMatrixWorld(true);
+      const fore = spot.setFromMatrixPosition(wrist.matrixWorld).distanceTo(at.setFromMatrixPosition(elbow.matrixWorld));
+      this.local(at).add(spot.set(-e * sin(lean), cos(lean), 0.14).setLength(fore));
+      const raised = hold([at.x, at.y, at.z], [-e * (0.1 + 0.5 * wave), 1, -0.06], [-e * 0.25, 0.05, 1], job === "notes" ? 0.5 : 0.1);
+      arm.quaternion.identity();
+      collar.quaternion.identity();
+      collar.updateMatrixWorld(true);
+      asks = now.raise;
       if (now.raise > 0.5) to = raised;
       quick = 5.6;
     }
@@ -419,16 +436,17 @@ export class Guest {
     }
     hand.go(to, jump ? 0 : dt, quick);
 
-    const i = e === 1 ? 12 : 6,
-      [arm, elbow, wrist] = [b[i], b[i + 1], b[i + 2]],
-      collar = b[e === 1 ? 19 : 18];
     const point = this.place(new T.Vector3().copy(hand.at));
     // Elbows hang, and go out a little when the hand is up.
     const lifted = smoothstep(hand.at.y, this.lap.y + 0.35, this.lap.y + 0.8);
     pole.set(e * (job === "camera" ? 0.3 : lerp(0.42, 0.75, lifted)), -1, job === "camera" ? 0.15 : lerp(-0.5, 0, lifted));
+    if (asks > 0) pole.lerp(aim, lifted * asks);
+    at.copy(pole);
     reach(arm, elbow, wrist, point, pole);
     shrug(collar, arm, e);
     collar.updateMatrixWorld(true);
+    // A hand that is up leaves the elbow little choice, so its way has to be right.
+    if (asks > 0) pole.lerp(at.applyQuaternion(handQ.copy(collar.quaternion).invert()), lifted * asks);
     reach(arm, elbow, wrist, point, pole);
     arm.updateMatrixWorld(true);
     // The hand keeps its turn in the room. Most of a roll goes to the forearm, as it does in a real arm.

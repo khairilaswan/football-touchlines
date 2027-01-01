@@ -68,7 +68,7 @@ function dressed(art: AthleteArt, budget: Budget, body: Budget, player: MatchPla
   const style = surface.dress(player, profile, outfit, undefined, choice);
   surface.captain(captain);
   const mesh = new T.SkinnedMesh(art.geometry(1, style, choice), surface.material),
-    rig = skeleton(art.meta.config);
+    rig = skeleton(art.meta.config, art.meta.arms);
   mesh.add(rig.bones[0]);
   mesh.bind(rig);
   const sample = surface.bindBody(mesh);

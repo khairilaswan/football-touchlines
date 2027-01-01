@@ -1,5 +1,7 @@
 import * as T from "three";
 import { PART, loadAthletes, type AthleteArt, type AthleteMeta, type Variant } from "../../screens/career/live/three/athleteModel";
+import { raiseTable } from "../../screens/career/live/three/raise";
+import { turningCentres } from "../../screens/career/live/three/skinning";
 import data from "./maps/wardrobe.json";
 
 // People who are no footballers. Head, hands and shoes are the match
@@ -7,6 +9,8 @@ import data from "./maps/wardrobe.json";
 // somebody who sits. A woman is the same mesh, moved into her shape.
 
 export type Sex = "man" | "woman";
+/** Shoulders of somebody who sits at a desk, and not of an athlete. */
+export const NARROW: Record<Sex, number> = { man: 0.945, woman: 0.96 };
 export type Garment = "shirt" | "jumper" | "zip" | "hoodie" | "jacket" | "trousers";
 
 interface Entry {
@@ -19,6 +23,8 @@ interface Entry {
   detail: number;
   mass: number;
   levels: { offset: number; count: number }[];
+  /** What a raised arm does to it: bytes of raise.bin. */
+  raise?: { offset: number; size: number };
 }
 const garments = data.garments as unknown as Record<`${Sex}.${Garment}`, Entry>;
 type Config = AthleteMeta["config"];
@@ -40,6 +46,18 @@ export function joints(config: Config) {
   };
   config.forEach((_, k) => joint(k));
   return at;
+}
+
+/** Where the cloth turns. Sleeves stay round at a bent elbow. Everywhere else the
+ * plain mix holds: the clothes were draped with it, and lie as they fell. */
+export function bends(config: Config, { position, skinIndex, skinWeight }: Record<string, T.BufferAttribute>) {
+  const centre = turningCentres(config, position.array, skinIndex.array, skinWeight.array, position.count);
+  for (let i = 0; i < position.count; i++) {
+    const on = (bone: number) => [0, 1, 2, 3].reduce((sum, k) => sum + (skinIndex.array[i * 4 + k] === bone ? skinWeight.array[i * 4 + k] / 255 : 0), 0);
+    const elbow = [6, 12].map((arm) => Math.min(on(arm), on(arm + 1)) * (on(arm) + on(arm + 1)) ** 4);
+    centre.setW(i, 1 - T.MathUtils.smoothstep(Math.max(...elbow), 0, 0.12));
+  }
+  return centre;
 }
 
 /** Everything that clothes hide would only cost, and come out through a fold. */
@@ -66,11 +84,11 @@ function shows(meta: AthleteMeta, bin: ArrayBuffer) {
 
 /** What makes the athlete a woman: a last morph that is always on, her own normals and rig, and no beard. */
 function woman(meta: AthleteMeta, bin: ArrayBuffer): Variant {
-  const { config, height, count, vertex, move, normal } = data.woman;
+  const { config, arms, height, count, vertex, move, normal } = data.woman;
   const his = joints(meta.config),
     hers = joints(config as Config);
   return {
-    meta: { config: config as Config, height },
+    meta: { config: config as Config, arms, height },
     change(attributes, morphs) {
       const which = new Uint16Array(bin, vertex, count),
         by = new Int16Array(bin, move, count * 3),
@@ -109,9 +127,11 @@ function woman(meta: AthleteMeta, bin: ArrayBuffer): Variant {
 
 /** Everybody and everything that they can wear. */
 export async function loadWardrobe(signal: AbortSignal): Promise<Wardrobe> {
+  const lifted = fetch(new URL("./maps/raise.bin", import.meta.url), { signal });
   const response = await fetch(new URL("./maps/wardrobe.bin", import.meta.url), { signal });
   if (!response.ok) throw new Error("Missing wardrobe.bin");
   const bin = await response.arrayBuffer();
+  const shoulders = await (await lifted).arrayBuffer();
   const [man, lady] = await loadAthletes(signal, (meta, body) => {
     const keep = shows(meta, body);
     return [{ keep }, { ...woman(meta, bin), keep }];
@@ -128,6 +148,7 @@ export async function loadWardrobe(signal: AbortSignal): Promise<Wardrobe> {
     if (first) {
       for (const [name, attribute] of Object.entries(first.attributes)) g.setAttribute(name, attribute);
       g.morphAttributes.position = first.morphAttributes.position;
+      g.userData.raise = first.userData.raise;
     } else {
       const wide = (offset: number, size: number, step: number) =>
         new T.BufferAttribute(Float32Array.from(new Int16Array(bin, offset, e.count * size), (v) => v * step), size);
@@ -138,6 +159,12 @@ export async function loadWardrobe(signal: AbortSignal): Promise<Wardrobe> {
       g.setAttribute("skinIndex", bytes(e.bones, false));
       g.setAttribute("skinWeight", bytes(e.shares, true));
       g.setAttribute("detail", bytes(e.detail, true));
+      if (e.raise) {
+        const face = new T.BufferAttribute(new Uint16Array(e.count), 1);
+        g.userData.raise = raiseTable(shoulders.slice(e.raise.offset, e.raise.offset + e.raise.size), face);
+        g.setAttribute("face", face);
+        g.setAttribute("centre", bends((sex === "man" ? man : lady).meta.config, g.attributes as Record<string, T.BufferAttribute>));
+      }
       const mass = wide(e.mass, 3, data.moveStep);
       mass.name = "mass";
       g.morphAttributes.position = [mass];
@@ -152,6 +179,10 @@ export async function loadWardrobe(signal: AbortSignal): Promise<Wardrobe> {
   return {
     people: { man, woman: lady },
     garment,
-    dispose: () => made.forEach((g) => g.dispose()),
+    dispose: () =>
+      made.forEach((g) => {
+        g.userData.raise?.dispose();
+        g.dispose();
+      }),
   };
 }

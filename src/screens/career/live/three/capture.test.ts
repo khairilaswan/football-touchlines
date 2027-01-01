@@ -377,7 +377,7 @@ test("people of every size stand and walk on the grass, not above it", () => {
 test("whoever goes down lies on the grass, not over it", () => {
   const meta: AthleteMeta = JSON.parse(readFileSync(new URL("./maps/athlete/athlete.json", import.meta.url), "utf8"));
   const mesh = new T.SkinnedMesh(parseAthlete(meta, read("./maps/athlete/athlete.bin")).geometry(meta.levels.length - 1, -1), new T.MeshBasicMaterial());
-  const rig = skeleton(meta.config);
+  const rig = skeleton(meta.config, meta.arms);
   mesh.add(rig.bones[0]);
   mesh.bind(rig);
   const skin = [...new Set(mesh.geometry.getIndex()!.array)];

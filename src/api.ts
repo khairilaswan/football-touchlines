@@ -308,9 +308,14 @@ export const api = {
   /** Raise an agenda item in a meeting under way. */
   meetingRaise: (id: number, topic: import("./agenda/types").Topic) => invoke<TalkView>("meeting_raise", { id, topic }),
   meetingFocus: (id: number, who: import("./types").Who | null) => invoke<TalkView>("meeting_focus", { id, who }),
-  /** Call on a specific journalist next in an open press conference. */
   /** Who asks next while the hands are up. Null leaves it to the press officer. */
   pressCallOn: (id: number, reporter: number | null) => invoke<TalkView>("press_call_on", { id, reporter }),
+  /** Who could sit beside the manager, those who fit the day first. */
+  pressGuests: (id: number) => invoke<import("./types").PressInvitations>("press_guests", { id }),
+  /** The manager sits down with somebody, or alone. */
+  pressSit: (id: number, who: import("./types").Who | null) => invoke<TalkView>("press_sit", { id, who }),
+  /** Whoever sits there answers the question, or says something first. */
+  pressGuestSpeak: (id: number, ask: import("./types").PressAsk) => invoke<TalkView>("press_guest_speak", { id, ask }),
   /** Start a two-player mediation / mentoring meeting in the manager's office. */
   talkStartMediation: (playerA: Id, playerB: Id, reason?: string | null) =>
     invoke<TalkView>("talk_start_mediation", { playerA, playerB, reason: reason ?? null }),

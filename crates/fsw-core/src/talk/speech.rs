@@ -480,6 +480,9 @@ pub fn speaker(conv: &Conversation, turn: &Turn) -> Option<Who> {
     if let Some(r) = conv.presser.as_ref().and_then(|p| p.reporters.iter().find(|r| same(&r.name))) {
         return Some(Who::Journalist(r.id));
     }
+    if let Some(g) = conv.presser.as_ref().and_then(|p| p.guest.as_ref()).filter(|g| same(&g.name)) {
+        return Some(g.who);
+    }
     Some(conv.with)
 }
 

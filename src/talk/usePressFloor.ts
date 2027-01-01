@@ -42,7 +42,7 @@ export function usePressFloor({
     setRaised(false);
     setLeft(CHOICE);
     setEyed(false);
-    const last = beats(fresh, presser?.reporters ?? [], null, true).beats.pop();
+    const last = beats(fresh, presser?.reporters ?? [], null, true, presser?.guest).beats.pop();
     said.current = performance.now() + 1000 * (last ? last.at + last.seconds : 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [talk, turns.length]);

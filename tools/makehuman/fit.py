@@ -14,6 +14,9 @@ SKINS = os.environ.get("FSW_MH_SKINS", "/root/.config/blender/5.3/extensions/.us
 os.makedirs(DST, exist_ok=True)
 HIP = 0.967  # pelvis height in the bind pose; geometry is pelvis-relative
 LEG = 0.435  # thigh and shin length: gait and foot IK are tuned to these
+# MakeHuman's arms are short: joint to joint they come to 0.252 and 0.269 at this
+# height. The game stretches them to the mean of de Leva (1996) as it draws them.
+ARMS = dict(upper=0.2853, fore=0.2724)
 
 cv = lambda p: np.array([p[0], p[2], -p[1]], np.float64)  # Blender Z-up to three.js Y-up
 
@@ -42,7 +45,8 @@ for sd, (th, sh, ft, ar, fa, hd, cl, toe) in {"r": (3, 4, 5, 6, 7, 8, 18, 20), "
     P[sh] = P[th] + [0, -LEG, 0]
     P[ft] = P[sh] + [0, -LEG, 0]
     P[ar], P[fa], P[hd] = S0("upperarm_" + sd), S0("lowerarm_" + sd), S0("hand_" + sd)
-    P[cl] = np.array([np.sign(P[ar][0]) * 0.092, P[ar][1] - 0.005, 0.0])
+    # A collarbone turns at the breastbone, not in its middle.
+    P[cl] = P[ar] + [np.sign(P[ar][0]) * -0.1762, 0.0299, 0.0041]
     h = S0("foot_" + sd)
     P[toe] = P[ft] + (S0("ball_" + sd) - h) * [1, P[ft][1] / h[1], 1]
 PARENTS = [-1, 0, 17, 0, 3, 4, 18, 6, 7, 0, 9, 10, 19, 12, 13, 2, 1, 16, 16, 16, 5, 11, 2]
@@ -580,7 +584,7 @@ starts = np.cumsum([0] + [len(q["pos"]) for q in parts])
 part_ids = np.concatenate([np.full(len(q["pos"]), q["part"]) for q in parts]).astype(np.uint8)
 MORPH_STEP = 1e-5
 meta = dict(
-    config=config, count=count, hairStyles=hair_names, morphStep=MORPH_STEP,
+    config=config, arms=ARMS, count=count, hairStyles=hair_names, morphStep=MORPH_STEP,
     skins=[q[3] for q in skins], features=feature_lum,
     # Pelvis-relative landmarks for the face shader: mouth centre and the front of the face.
     face=[round(float(v), 4) for v in (mouth[1] - HIP, front_z, nose_y - HIP)],

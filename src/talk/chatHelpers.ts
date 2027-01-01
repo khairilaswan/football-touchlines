@@ -212,3 +212,21 @@ export function pressSuggestionsFor(presser: Presser | null | undefined, serverS
       ];
   }
 }
+
+/** The same person, or the same kind when that has no number. */
+export function sameWho(a: Who | null | undefined, b: Who | null | undefined): boolean {
+  if (!a || !b) return false;
+  return a.kind === b.kind && ("id" in a ? a.id : 0) === ("id" in b ? b.id : 0);
+}
+
+const plainLetters = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+
+/** Everybody whose name or job has these letters. Nothing typed is everybody. */
+export function matchingPeople<P extends { name: string; role: string }>(people: P[], typed: string): P[] {
+  const words = plainLetters(typed).split(/\s+/).filter(Boolean);
+  return people.filter((p) => words.every((w) => plainLetters(`${p.name} ${p.role}`).includes(w)));
+}

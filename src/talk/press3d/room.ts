@@ -9,7 +9,7 @@ import { pixelRatio, presets, ResolutionGovernor, type Quality } from "../../scr
 import { badges, ground, type Club } from "./board";
 import { Guest, type Chair, type Job, type Reaction, type Scene } from "./guest";
 import { dress, type Dressed, type Person } from "./person";
-import { attendance, fondness, MANAGER, OFFICER, officer, STAGE, televisions, tension, type Cue, type Seat } from "./plan";
+import { attendance, fondness, GUEST, MANAGER, officer, officerAt, STAGE, televisions, tension, type Cue, type Seat, type Voice } from "./plan";
 import { article, flashAt, handheld, laptop, pad, pen, phone, solid, stills } from "./props";
 import { pressRoom } from "./stage";
 import { loadWardrobe } from "./wardrobe";
@@ -36,6 +36,8 @@ export interface PressSetup {
   /** How the game draws a reporter elsewhere. */
   face(id: number): Partial<MatchLook>;
   manager: { name: string; sex: Person["sex"]; look: Partial<MatchLook>; glasses: boolean };
+  /** Somebody from the club beside the manager. */
+  guest?: { name: string; role: string; seed: number; sex: Person["sex"]; look: Partial<MatchLook> };
   /** Chooses the strangers, and stays the same for a conference. */
   seed: number;
   /** The club's own number, for its press officer. */
@@ -51,7 +53,7 @@ export interface PressEvents {
   pick(reporter: number): void;
   hover(reporter: number | null): void;
   /** After each picture. `where` gives the place above a head, in pixels, or null when it is out of sight. */
-  drawn(where: (reporter: number) => [x: number, y: number] | null): void;
+  drawn(where: (who: Voice) => [x: number, y: number] | null): void;
   /** This PC does not keep up, even with fewer pixels. */
   slow(): void;
   /** The picture is gone and does not come back. */
@@ -132,9 +134,9 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
     pages = ["#35506e", "#6e3a35", "#3b4a3d"].map((tint, i) => new T.MeshBasicMaterial({ map: article(i + 3, tint), color: 0xa9adb0 }));
   const glare = new T.SpriteMaterial({ map: star(), blending: T.AdditiveBlending, depthWrite: false, transparent: true });
 
-  function seat(chair: Chair, job: Job, person: Person, luck: number, reporter?: number): Present {
+  function seat(chair: Chair, job: Job, person: Person, luck: number, reporter?: number, aisle = true): Present {
     const body = dress(wardrobe, q, skin, person),
-      guest = new Guest(chair, job, body, luck);
+      guest = new Guest(chair, job, body, luck, undefined, aisle);
     group.add(body.mesh);
     const main = guest.main === 0 ? -1 : 1,
       wrist = body.bones[guest.main === 0 ? 8 : 14];
@@ -173,29 +175,31 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
     }
     return present;
   }
-  const press = attendance(setup.reporters, setup.face, { reputation: setup.reputation, seed: setup.seed, most: MOST[quality] }).map((a, i) =>
-    seat(a.chair, a.job, a.person, (Math.abs(Math.sin(i * 12.9898 + (setup.seed % 977))) * 43758.5453) % 1, a.reporter),
+  const press = attendance(setup.reporters, setup.face, { reputation: setup.reputation, seed: setup.seed, most: MOST[quality] }).map((a, i, all) =>
+    seat(
+      a.chair,
+      a.job,
+      a.person,
+      (Math.abs(Math.sin(i * 12.9898 + (setup.seed % 977))) * 43758.5453) % 1,
+      a.reporter,
+      !all.some(({ chair: o }) => Math.abs(o.z - a.chair.z) < 0.3 && o.x > a.chair.x && o.x < a.chair.x + 1),
+    ),
   );
   const colour = ground(club),
     chest = badges(club, colour);
   spare.push(chest, glare, ...pages);
-  const boss = seat(
-    MANAGER,
-    "table",
-    {
-      seed: setup.house + 7,
-      sex: setup.manager.sex,
-      look: setup.manager.look,
-      top: { kind: "zip", weave: "jersey", colour, second: club.secondary, badges: chest },
-      trousers: { weave: "chino", colour: "#1f2328" },
-      shoes: ["#1d1f22", "#1d1f22", "#e8e8e3"],
-      socks: "#1a1c1f",
-      glasses: setup.manager.glasses ? "#1b1c1f" : undefined,
-    },
-    0.37,
-  );
-  const aide = seat(OFFICER, "papers", officer(setup.house), 0.71);
-  const everybody = [...press, boss, aide],
+  /** What the club gives to those at the table. */
+  const tracksuit: Omit<Person, "seed" | "sex" | "look"> = {
+    top: { kind: "zip", weave: "jersey", colour, second: club.secondary, badges: chest },
+    trousers: { weave: "chino", colour: "#1f2328" },
+    shoes: ["#1d1f22", "#1d1f22", "#e8e8e3"],
+    socks: "#1a1c1f",
+  };
+  const { sex, look: face, glasses } = setup.manager;
+  const boss = seat(MANAGER, "table", { ...tracksuit, seed: setup.house + 7, sex, look: face, glasses: glasses ? "#1b1c1f" : undefined }, 0.37);
+  const mate = setup.guest && seat(GUEST, "table", { ...tracksuit, seed: setup.guest.seed, sex: setup.guest.sex, look: setup.guest.look }, 0.83);
+  const aide = seat(officerAt(!!mate), "papers", officer(setup.house), 0.71);
+  const everybody = [...press, boss, ...(mate ? [mate] : []), aide],
     byId = new Map(press.flatMap((p) => (p.reporter === undefined ? [] : [[p.reporter, p] as const])));
   scrap.push(() => {
     everybody.forEach(({ body }) => body.dispose());
@@ -212,6 +216,7 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
       club,
       reputation: setup.reputation,
       manager: setup.manager.name,
+      guest: setup.guest,
       occasion: setup.occasion,
       televisions: televisions(setup.reputation),
       outlets: setup.reporters.map(({ outlet, medium }) => ({ name: outlet, medium })),
@@ -268,7 +273,7 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
     pace = PACE,
     /** Seconds since the manager got up, once he has. */
     gone = -1,
-    speaker: number | "manager" | null = null,
+    speaker: Voice | null = null,
     until = 0;
   let mood: Mood = { heat: 0, warmth: [], asking: null, hands: [] };
   const turned = { yaw: 0, pitch: 0, zoom: 1 };
@@ -297,18 +302,26 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
       wish.to.set(-0.12, 0.98 - 0.75 * tall, 0.1);
       wish.fov = wide(0.66 - 0.1 * Math.min(1, tall), 36, 58);
       const one = floorHolder();
-      if (one) {
+      if (speaker === "guest" && mate) {
+        // A look to the side, with the room still in the picture
+        way.copy(mate.guest.head).sub(eyes);
+        const yaw = Math.atan2(way.x, -way.z) - 0.3;
+        wish.to.set(eyes.x + 2 * Math.sin(yaw), eyes.y - 0.2, eyes.z - 2 * Math.cos(yaw));
+      } else if (one) {
         wish.to.lerp(spot.copy(one.guest.head).setY(one.guest.head.y - 0.12 - 0.3 * tall), 0.42);
         wish.fov *= 0.86;
       }
     } else {
       // Over the shoulders of the last rows
       wish.at.copy(PRESS);
-      wish.to.set(-0.02, 1.2, MANAGER.z);
-      wish.fov = wide(0.3, 20, 34);
+      wish.to.set(mate ? 0.3 : -0.02, 1.2, MANAGER.z);
+      wish.fov = mate ? wide(0.36, 24, 40) : wide(0.3, 20, 34);
       if (speaker === "manager") {
         wish.to.set(MANAGER.x + 0.2, 1.22, MANAGER.z);
-        wish.fov *= 0.72;
+        wish.fov *= mate ? 0.62 : 0.72;
+      } else if (speaker === "guest") {
+        wish.to.set(GUEST.x, 1.22, GUEST.z);
+        wish.fov *= 0.62;
       }
     }
     if (turned.yaw || turned.pitch) {
@@ -332,8 +345,9 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
     camera.lookAt(eye.to);
     camera.updateMatrixWorld();
   }
-  function where(reporter: number): [number, number] | null {
-    const one = byId.get(reporter);
+  const present = (who: Voice) => (who === "manager" ? boss : who === "guest" ? mate : byId.get(who));
+  function where(who: Voice): [number, number] | null {
+    const one = present(who);
     if (!one || gone >= 0) return null;
     spot.copy(one.guest.head).y += 0.2;
     spot.project(camera);
@@ -367,7 +381,7 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
       if (t > DARK) lit = null;
     } else if (lenses.length && time > nextFlash) {
       shoot(lenses[Math.floor(time * 7.3) % lenses.length]);
-      const busy = tension(mood.heat) + (speaker === "manager" ? 0.35 : 0) + (gone >= 0 ? 1 : 0);
+      const busy = tension(mood.heat) + (speaker === "manager" || speaker === "guest" ? 0.35 : 0) + (gone >= 0 ? 1 : 0);
       nextFlash = time + DARK + (9 + 7 * Math.abs(Math.sin(time * 5.1))) * Math.exp(-2.1 * busy);
     }
     lens.grade(pulse > 0.01 ? { ...grade, exposure: grade.exposure * (1 + 0.16 * pulse) } : grade, glow);
@@ -382,7 +396,8 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
     shared.time = stageView.time = time;
     shared.heat = heat;
     shared.asker = word?.guest.head;
-    shared.manager.copy(seated === "mine" || gone >= 0 ? eye.at : boss.guest.head);
+    // The press looks at whoever speaks at the table.
+    shared.manager.copy(speaker === "guest" && mate ? mate.guest.head : seated === "mine" || gone >= 0 ? eye.at : boss.guest.head);
     // Those at the table look at whoever has the floor, or over the heads from one side to the other.
     if (asker) stageView.manager.copy(asker.guest.head);
     else stageView.manager.set(1.6 * Math.sin(time * 0.21), 1.15, 0.2);
@@ -398,8 +413,9 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
       if (p.mic) p.mic.visible = up;
       if (p.tool) p.tool.visible = !up;
     }
-    boss.guest.step(dt, stageView, still);
-    aide.guest.step(dt, speaker === "manager" ? { ...stageView, manager: boss.guest.head } : stageView, still);
+    // At the table they look at each other while one of them talks.
+    const talker = speaker === "manager" ? boss : speaker === "guest" ? mate : undefined;
+    for (const p of [boss, mate, aide]) p?.guest.step(dt, talker && p !== talker ? { ...stageView, manager: talker.guest.head } : stageView, still);
     photographers();
   }
   function draw(dt: number) {
@@ -534,12 +550,12 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
       byId.get(reporter)?.guest.react(kind, time, after, strength);
     },
     /** Somebody says something of so many seconds. */
-    speak(who: number | "manager", seconds: number) {
-      const guest = who === "manager" ? boss.guest : byId.get(who)?.guest;
+    speak(who: Voice, seconds: number) {
+      const guest = present(who)?.guest;
       if (!guest) return;
       for (const p of everybody) p.guest.quiet(time);
       // The microphone has to get there first.
-      const wait = who !== "manager" && guest.mic < 0.5 ? 0.55 : 0;
+      const wait = typeof who === "number" && guest.mic < 0.5 ? 0.55 : 0;
       guest.speak(time, seconds, wait);
       speaker = who;
       until = time + wait + seconds;

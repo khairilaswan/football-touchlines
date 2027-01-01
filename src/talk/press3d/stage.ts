@@ -6,7 +6,7 @@ import { cushion } from "../../facilities/estate/kit";
 import type { Palette } from "../../facilities/estate/materials";
 import { casts, roomLight, type Glow } from "../../facilities/estate/roomLight";
 import { backdrop, bottleLabel, ground, nameCard, tableFront, welcome, type Club } from "./board";
-import { CHAIRS, MANAGER, OFFICER, ROOM, SEAT, STAGE, TABLE } from "./plan";
+import { CHAIRS, GUEST, MANAGER, officerAt, ROOM, SEAT, STAGE, TABLE } from "./plan";
 import { bottle, glass, Parts, recorder, standing, tally, television } from "./props";
 
 // The press room of the club: a stage with the top table and the board with
@@ -23,6 +23,8 @@ export interface Show {
   /** 1 to 100 */
   reputation: number;
   manager: string;
+  /** Who sits beside the manager, if anybody. */
+  guest?: { name: string; role: string };
   televisions: number;
   occasion: string;
   /** Outlets whose microphones and recorders are on the table. */
@@ -46,7 +48,8 @@ function furnish(show: Show, palette: Palette, pixels: number, things: T.Materia
   const { club, reputation } = show,
     /** A club of the second division or better has a proper room. */
     fine = reputation >= 62,
-    main = ground(club);
+    main = ground(club),
+    aide = officerAt(!!show.guest);
   const power = { value: new T.Vector3(0, 0, 1) },
     nothing = new T.DataTexture(new Uint8Array(4), 1, 1);
   nothing.needsUpdate = true;
@@ -147,7 +150,8 @@ function furnish(show: Show, palette: Palette, pixels: number, things: T.Materia
     lamps.push({ at: from.addScaledVector(way, 0.03), way, area, tone: tone(0xffecd4, strength) });
   };
   for (const x of [-2.1, 1.3]) spot(x, [-0.42, 1.25, MANAGER.z], 62, 0.05);
-  spot(-0.5, [0.7, 1.2, OFFICER.z], 44, 0.05);
+  spot(-0.5, [show.guest ? GUEST.x : aide.x, 1.2, aide.z], show.guest ? 56 : 44, 0.05);
+  if (show.guest) spot(1.9, [aide.x, 1.2, aide.z], 40, 0.05);
   for (const x of [-2.7, 2.5]) spot(x, [x * 0.45, 1.5, D - 0.3], 44, 0.05);
   for (const x of [-1.25, 0.6, 2.0]) spot(x, [x * 0.8, 0.9, -0.3], 46, 0.06);
 
@@ -217,7 +221,7 @@ function furnish(show: Show, palette: Palette, pixels: number, things: T.Materia
     chair(at, cloth, false);
     feet.push([at.x, at.z - 0.02, 0.62, 0.66]);
   }
-  for (const at of [MANAGER, OFFICER]) {
+  for (const at of show.guest ? [MANAGER, GUEST, aide] : [MANAGER, aide]) {
     chair(at, 0x1f2328, true);
     high.push([at.x, at.z, 0.7, 0.72]);
   }
@@ -292,27 +296,33 @@ function furnish(show: Show, palette: Palette, pixels: number, things: T.Materia
     if (!from && i >= 2) return;
     standing(p, onTable(x, z), towards + Math.atan2(MANAGER.x - x, 0.55), 0.62, from || !i ? "cube" : "foam", colours[i]);
   });
-  // The club's own microphones, one for each of the two
+  // The club's own microphones, one for everybody at the table
   standing(p, onTable(MANAGER.x + 0.03, TABLE.z - 0.06), 0, 0.5, "slim", "#111111");
-  standing(p, onTable(OFFICER.x, TABLE.z - 0.06), 0, 0.5, "slim", "#111111");
+  standing(p, onTable(aide.x, TABLE.z - 0.06), 0, 0.5, "slim", "#111111");
+  if (show.guest) {
+    standing(p, onTable(GUEST.x - 0.02, TABLE.z - 0.06), 0, 0.5, "slim", "#111111");
+    // The stations bring a second one.
+    [-0.29, 0.25].forEach((dx, i) => standing(p, onTable(GUEST.x + dx, TABLE.z - 0.19), Math.atan2(-dx, 0.6), 0.6, heard[i] ? "cube" : "foam", colours[i]));
+  }
   written.slice(0, 4).forEach(({ name }, i) =>
     recorder(p, onTable(MANAGER.x - 0.33 + i * 0.2 + (i > 1 ? 0.07 : 0), TABLE.z - 0.24 + 0.03 * (i % 2)), 0.35 - i * 0.3, i % 2 ? "recorder" : "phone", ["#1a1c1f", "#3a3e44", "#d9dadb", "#26303a"][[...name].length % 4]),
   );
-  const drinks: Point[] = [onTable(MANAGER.x - 0.5, TABLE.z + 0.06), onTable(MANAGER.x - 0.59, TABLE.z + 0.02), onTable(OFFICER.x + 0.34, TABLE.z + 0.05)];
+  const drinks: Point[] = [onTable(MANAGER.x - 0.5, TABLE.z + 0.06), onTable(MANAGER.x - 0.59, TABLE.z + 0.02), onTable(show.guest ? GUEST.x + 0.42 : aide.x + 0.34, TABLE.z + 0.05)];
   const print3 = bottleLabel(club);
   for (const [i, at] of drinks.entries()) {
     bottle(p, at, i === 1 ? 0xb25a1e : 0xa9c6d2, i === 1 ? 0x1c1e21 : 0x2d6fa8);
     print(print3, new T.CylinderGeometry(0.0332, 0.0332, 0.062, 28, 1, true).rotateY(i * 0.9).translate(at[0], at[1] + 0.1, at[2]), 0.4);
   }
   glass(p, onTable(MANAGER.x - 0.4, TABLE.z + 0.12));
-  glass(p, onTable(OFFICER.x + 0.25, TABLE.z + 0.1));
+  glass(p, onTable(show.guest ? GUEST.x + 0.33 : aide.x + 0.25, TABLE.z + 0.1));
   // Papers in front of the press officer
-  p.box([0.21, 0.004, 0.297], 0xf3f2ec, [OFFICER.x - 0.03, top + 0.002, TABLE.z + 0.16], [0, 0.08, 0], 0.9, 0);
-  for (let i = 0; i < 11; i++) p.box([i % 4 === 3 ? 0.09 : 0.155, 0.0004, 0.0022], 0x6d7278, [OFFICER.x - 0.03, top + 0.0043, TABLE.z + 0.27 - i * 0.02], [0, 0.08, 0], 0.9, 0);
-  // A folded card with the manager's name on both sides
-  if (show.manager) {
-    const [x, z] = [MANAGER.x + 0.17, front + 0.07],
-      card = nameCard(show.manager, "Manager", club),
+  p.box([0.21, 0.004, 0.297], 0xf3f2ec, [aide.x - 0.03, top + 0.002, TABLE.z + 0.16], [0, 0.08, 0], 0.9, 0);
+  for (let i = 0; i < 11; i++) p.box([i % 4 === 3 ? 0.09 : 0.155, 0.0004, 0.0022], 0x6d7278, [aide.x - 0.03, top + 0.0043, TABLE.z + 0.27 - i * 0.02], [0, 0.08, 0], 0.9, 0);
+  // Folded cards with the names on both sides
+  const cards = [{ name: show.manager, role: "Manager", at: MANAGER.x + 0.17 }, ...(show.guest ? [{ ...show.guest, at: GUEST.x + 0.02 }] : [])];
+  for (const { name, role, at } of cards.filter((c) => c.name)) {
+    const [x, z] = [at, front + 0.07],
+      card = nameCard(name, role, club),
       side = () => new T.PlaneGeometry(0.212, 0.073);
     for (const e of [-1, 1]) p.box([0.22, 0.078, 0.003], 0xf0f0ec, [x, top + 0.0365, z + e * 0.011], [-e * 0.28, 0, 0], 0.7, 0);
     print(card, side().rotateX(-0.28).translate(x, top + 0.037, z + 0.0132), 0.6);

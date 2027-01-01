@@ -136,6 +136,13 @@ setting a minimum GPU or system memory requirement.
   they swap as the camera goes round. The training ground keeps the simpler turf.
 - `skinning.ts` turns skin and cloth round the joint between two bones instead of mixing
   two positions, so a raised shoulder keeps its shape. The armpit still mixes plainly.
+- `raise.ts` adds what no mix of turns can do: the muscle that bunches up over a raised
+  arm, and folds that hang the way gravity pulls them. `tools/makehuman/raise.ts` lets the
+  cloth fall over four poses of the arm, for the match shirt and for the clothes of the press
+  room. An arm that hangs costs nothing. The roll of the arm grows from none at the shoulder
+  to all of it at the elbow (`RAISE_ROLL`), or a sleeve is wrung when the forearm turns up.
+- Arms have the length of real ones: `arms` in `athlete.json`, which `skeleton()` stretches the
+  bones to. Collarbones turn at the breastbone.
   Shadows use the same code (`shadowMaterial`).
 - `hairFur.ts` draws short hair near the camera as strands: 9 to 26 thin layers over the
   scalp, on High and Ultra. `furCut` gives each hairstyle its lengths. Long, tied and
@@ -443,6 +450,21 @@ calls on one of them (`call_on`). Without a choice the press officer picks after
 eight seconds, television first. The clock waits while the room takes the answer
 in, and while the player looks at a name. Nobody can swap a reporter who has the
 floor.
+
+Before it starts the manager may bring one person from the club along, any
+player or member of staff (`PressSeat.tsx`, rules in
+`crates/fsw-core/src/talk/press_guest.rs`). The game suggests up to three who
+fit the day. Whoever has fallen out with the manager says no. At an unveiling
+the new signing is there without being asked, and the top cup of the continent
+asks for a player. The reporters have two questions for the guest. The manager
+can also pass on a question, ask for a view first, or answer in the guest's
+place. Passing on what only the manager can answer is a dodge. How a guest
+answers comes from personality, mood, trust and the question. A model only words
+it. The papers print the best line under the guest's name.
+
+With a guest the table has three places: the manager, the guest, and the press
+officer at the end. The room is set up again for that, so `PressRoom3D` gets a
+new `key`. From your own seat the view turns to the side while the guest speaks.
 
 Until the room is there, `PressLoading.tsx` covers it. All other files are in
 `src/talk/press3d`, except the choice between two questions: `PressHands.tsx`

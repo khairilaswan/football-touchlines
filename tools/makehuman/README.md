@@ -36,6 +36,10 @@ python3 tools/makehuman/crowd.py     # ~2 min: writes src/screens/career/live/th
   - textures: six skin textures (light to dark) and a features atlas (eyes,
     brows, eight hair styles).
 
+- MakeHuman's upper arm is 3 cm short for a man of this height, so `arms` in
+  `athlete.json` holds the lengths of de Leva (1996), and `skeleton()` stretches
+  the two bones to them. `tools/motion/fit.py` holds the same lengths: bake the
+  clips again when they change.
 - `finish.py` runs inside Blender on the fresh fit. It shapes the neck,
   waist, shorts and swept hair, and re-computes normals across UV seams.
   To redo just this step, run `make.py --skip-build` with the cached builds
@@ -119,6 +123,29 @@ celebrating and despair; face expression units open the mouth and lift the
 brows. Clothes listed as `team` are rendered magenta, which the game
 recolours to the fan's club (`supporters.ts`, `frontRow`). The rows behind
 keep the photo cards in `crowd.webp`.
+
+## Shoulders of a raised arm
+
+Skinning mixes the turns of two bones. No such mix makes a muscle bunch up, so
+on a raised arm the sleeve caves in and its seam crumples in the armpit. And the
+folds were draped with the arms down: turned with the arm they defy gravity.
+
+```
+bun tools/makehuman/raise.ts            # the shirt of the athlete and the clothes of the press room, ~1 min
+bun tools/makehuman/raise.ts clothes    # only the clothes
+```
+
+`raise.ts` irons the old folds out and lets the cloth fall anew. The arm goes up
+from the side in small steps, to four poses: out to the side, raised like a hand
+in class, straight up, and out in front. Gravity pulls, threads do not stretch,
+and a simple body holds the cloth up (ribs, collarbone, the muscle over the
+joint, the two folds of the armpit, the elbow). Neck, waist and cuffs stay where
+they are. A short sleeve cannot slide up the arm, because there is no skin under
+it. `raise.bin` holds the difference to plain skinning: for each vertex its
+number, then for each pose its way, the turn of its normal and the change of the
+light that is painted on the press clothes. `three/raise.ts` mixes the poses by
+where the arm points. Run it last, after every change to the shirt, the clothes
+or the joints.
 
 ## Clothes of the press room
 

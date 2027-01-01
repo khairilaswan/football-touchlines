@@ -1,11 +1,13 @@
 /// <reference types="vite/client" />
 import * as T from "three";
+import type { Arms } from "./athlete";
 import type { Identity } from "./identity";
 import { BOOTS, SOCKS, type KitChoice } from "./kitChoices";
 import { loadMotion, type Motion } from "./capture";
 import { scalpGeometry } from "./hairFur";
 import { turningCentres } from "./skinning";
 import { anatomyAttributes } from "./anatomy";
+import { raiseTable } from "./raise";
 import { portraitMesh } from "./portraitMesh";
 import rigData from "./maps/athlete/athlete.json";
 
@@ -25,6 +27,8 @@ interface Triangles {
 export interface AthleteMeta {
   /** Rig bind pose: [parent, x, y, z] per bone, like athlete.ts. */
   config: [number, number, number, number][];
+  /** How long the arms are. The skin was made with shorter ones, and is stretched. */
+  arms: Arms;
   count: number;
   hairStyles: string[];
   morphStep: number;
@@ -61,6 +65,8 @@ export interface AthleteArt {
   geometries: Map<number, T.BufferGeometry>;
   /** How far each expression moves and turns the vertices of the face. All players read the same table. */
   faces: T.DataTexture;
+  /** What a raised arm does to the cloth of the shoulder: see raise.ts. */
+  raise?: T.DataTexture;
   /** The scalp alone, in this many layers, for short hair seen from close by. */
   scalp(layers: number): T.BufferGeometry;
   features: T.Texture;
@@ -203,7 +209,7 @@ export interface Variant {
 }
 
 /** Build the shared attributes and the per-level index lists from the asset. It writes into `bin`. */
-export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer, { change, keep }: Variant = {}) {
+export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer, { change, keep }: Variant = {}, lifted?: ArrayBuffer) {
   const n = meta.count;
   const attributes: Record<string, T.BufferAttribute> = {
     position: new T.BufferAttribute(new Float32Array(bin, meta.position, n * 3), 3),
@@ -256,6 +262,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer, { change, keep
       }
     }
   }
+  const raise = lifted && raiseTable(lifted, attributes.face);
   const geometries = new Map<number, T.BufferGeometry>();
   const portrait = portraitMesh(attributes, morphs, levels[0].body, meta.faces.count);
   let close: ReturnType<typeof portrait.build> | undefined;
@@ -289,7 +296,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer, { change, keep
     if (!geometries.has(key)) geometries.set(key, scalpGeometry(attributes, morphs, levels[0].body, layers));
     return geometries.get(key)!;
   }
-  return { geometry, geometries, scalp, faces: faceTable(meta, bin, portrait.rows) };
+  return { geometry, geometries, scalp, faces: faceTable(meta, bin, portrait.rows), raise };
 }
 
 async function image(url: URL, signal: AbortSignal, colour = true) {
@@ -320,9 +327,11 @@ export async function loadAthletes(signal: AbortSignal, kinds: (meta: AthleteMet
     skins: rigData.skins.map(([r, g, b]) => [r, g, b]),
     face: [rigData.face[0], rigData.face[1], rigData.face[2]],
   };
+  const shoulders = fetch(new URL("./maps/athlete/raise.bin", import.meta.url), { signal });
   const response = await fetch(new URL("./maps/athlete/athlete.bin", import.meta.url), { signal });
   if (!response.ok) throw new Error("Missing athlete.bin");
   const bin = await response.arrayBuffer();
+  const lifted = await (await shoulders).arrayBuffer();
   const skinUrls = [
     new URL("./maps/athlete/skin0.webp", import.meta.url),
     new URL("./maps/athlete/skin1.webp", import.meta.url),
@@ -340,14 +349,14 @@ export async function loadAthletes(signal: AbortSignal, kinds: (meta: AthleteMet
   const motion = await moves;
   return kinds(meta, bin).map((kind, i, all) => {
     const own = { ...meta, ...kind.meta };
-    return { meta: own, features, kit, skins, motion, ...parseAthlete(own, i < all.length - 1 ? bin.slice(0) : bin, kind) };
+    return { meta: own, features, kit, skins, motion, ...parseAthlete(own, i < all.length - 1 ? bin.slice(0) : bin, kind, lifted) };
   });
 }
 
 /** Frees the shapes and pictures that all bodies of one view share. */
-export function freeAthlete({ geometries, features, kit, faces, skins }: AthleteArt) {
+export function freeAthlete({ geometries, features, kit, faces, raise, skins }: AthleteArt) {
   geometries.forEach((g) => g.dispose());
-  [features, kit, faces, ...skins].forEach((map) => map.dispose());
+  [features, kit, faces, raise, ...skins].forEach((map) => map?.dispose());
 }
 
 /** Which MakeHuman hair style a player wears (-1: none) and how much of

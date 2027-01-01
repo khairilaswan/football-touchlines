@@ -3,6 +3,7 @@ import { deformAthlete, type anatomy } from "./anatomy";
 import { dressVertex, kitParameters } from "./kitFabric";
 import { portraitUniforms, sculpt } from "./portrait";
 import { beardLift, beardMask } from "./facialHair";
+import { RAISE_BASE, RAISE_PARS, RAISE_ROLL } from "./raise";
 
 // Skinning that keeps the flesh round a joint. The usual way mixes where
 // each bone would carry a point, and a mix of two places on a circle lies
@@ -75,7 +76,7 @@ const PARS = /* glsl */ `
   attribute vec4 centre;
   // The turn in a mix of turns: the nearest rotation, by Higham's iteration.
   mat3 turnOf(mat3 m){
-    for(int i=0;i<4;i++){
+    for(int i=0;i<6;i++){
       vec3 a=cross(m[1],m[2]),b=cross(m[2],m[0]),c=cross(m[0],m[1]);
       float d=dot(m[0],a);
       if(d<1e-6)break;
@@ -83,10 +84,16 @@ const PARS = /* glsl */ `
     }
     return m;
   }
+  #ifdef RAISE
+${RAISE_PARS}
+  #endif
 #endif`;
 const BASE = /* glsl */ `
 #include <skinbase_vertex>
 #ifdef USE_SKINNING
+  #ifdef RAISE
+${RAISE_ROLL}
+  #endif
   mat4 mixed=skinWeight.x*boneMatX+skinWeight.y*boneMatY+skinWeight.z*boneMatZ+skinWeight.w*boneMatW;
   mat3 swing=mat3(mixed);
   if(centre.w<1.){
@@ -98,11 +105,17 @@ const BASE = /* glsl */ `
     swing=turnOf(mat3(mixed[0].xyz/size.x,mixed[1].xyz/size.y,mixed[2].xyz/size.z));
     swing=mat3(swing[0]*size.x,swing[1]*size.y,swing[2]*size.z);
   }
+  #ifdef RAISE
+${RAISE_BASE}
+  #endif
 #endif`;
 const NORMAL = /* glsl */ `
 #ifdef USE_SKINNING
   objectNormal=mat3(bindMatrix)*objectNormal;
   objectNormal=mat3(bindMatrixInverse)*mix(swing*objectNormal,mat3(mixed)*objectNormal,centre.w);
+  #ifdef RAISE
+  objectNormal=normalize(objectNormal)+mat3(bindMatrixInverse)*raiseFace;
+  #endif
 #endif`;
 const VERTEX = /* glsl */ `
 #ifdef USE_SKINNING
@@ -114,6 +127,9 @@ const VERTEX = /* glsl */ `
     vec3 fall=-vec3(armTurn[0].y,0.,armTurn[2].y)/length(armTurn[1]);
     vec3 round=normalize(vec3(position.x-.2+.4*right,0.,position.z-.022));
     float open=1.-smoothstep(.27,.40,position.y);
+    #ifdef RAISE
+    open*=1.-raiseAll; // the table has it hanging already
+    #endif
     transformed+=fall*open*(.006+.022*max(0.,dot(round,fall)));
   }
   #endif
@@ -121,6 +137,9 @@ const VERTEX = /* glsl */ `
   vec4 placed=bindMatrix*vec4(transformed,1.);
   vec3 swung=(mixed*vec4(pivot,1.)).xyz+swing*(placed.xyz-pivot);
   transformed=(bindMatrixInverse*vec4(mix(swung,(mixed*placed).xyz,centre.w),1.)).xyz;
+  #ifdef RAISE
+  transformed+=mat3(bindMatrixInverse)*raiseMove;
+  #endif
 #endif`;
 
 /** Put this skinning into a material's vertex shader. With KIT_PARTS defined and the
@@ -134,16 +153,16 @@ export function roundJoints(vertexShader: string) {
 }
 
 /** The players' shadows bend the way the players do. */
-export function shadowMaterial(uniforms: ReturnType<typeof anatomy>["uniforms"], garment?: Record<string, T.IUniform>) {
+export function shadowMaterial(uniforms: ReturnType<typeof anatomy>["uniforms"], garment?: Record<string, T.IUniform>, raise?: T.Texture) {
   const material = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms, garment);
+    Object.assign(shader.uniforms, uniforms, garment, raise && { raiseTable: { value: raise } });
     const source = deformAthlete(shader.vertexShader);
     const dressed = garment ? dressVertex(source).replace("#include <morphtarget_vertex>",
       "#include <morphtarget_vertex>\ntransformed+=sculptHead(position,part);" + beardLift) : source;
-    shader.vertexShader = "#define KIT_PARTS\nattribute float part;\nattribute vec4 detail;\n" +
+    shader.vertexShader = (raise ? "#define RAISE\nattribute float face;\n" : "") + "#define KIT_PARTS\nattribute float part;\nattribute vec4 detail;\n" +
       (garment ? kitParameters + portraitUniforms + beardMask + sculpt : "") + roundJoints(dressed);
   };
-  material.customProgramCacheKey = () => garment ? "round-joints-kit" : "round-joints";
+  material.customProgramCacheKey = () => (garment ? "round-joints-kit" : "round-joints") + (raise ? "-raise" : "");
   return material;
 }

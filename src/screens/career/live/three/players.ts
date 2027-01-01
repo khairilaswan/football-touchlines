@@ -125,7 +125,7 @@ export function buildPlayers(
     const mesh = new T.SkinnedMesh(modelled ? modelled.geometry(1, -1) : geometry(1), material);
     models.push(mesh);
     grips.push(modelSurface?.grip);
-    const rig = skeleton(modelled?.meta.config),
+    const rig = skeleton(modelled?.meta.config, modelled?.meta.arms),
       bones = rig.bones;
     const [root, spine, skull] = bones;
     centres.push(root.position);
@@ -948,7 +948,7 @@ export function buildPlayers(
           floor = Math.min(floor, soles.setFromMatrixPosition(shin.matrixWorld).y - 0.057);
         }
         if (floor < 0) {
-          root.position.y -= floor;
+        root.position.y -= floor;
           root.updateMatrixWorld(true);
         }
       }
@@ -1196,7 +1196,7 @@ export function buildPlayers(
         root.updateMatrixWorld(true);
         let floor = 0;
         for (const { wrist, shoulder, elbow } of limbs) {
-          if (diving) groundElbow(shoulder, elbow, wrist);
+          if (diving) floor = Math.min(floor, groundElbow(shoulder, elbow, wrist));
           floor = Math.min(floor, soles.set(0, -0.12, 0).applyMatrix4(wrist.matrixWorld).y - 0.025);
         }
         root.position.y -= floor;

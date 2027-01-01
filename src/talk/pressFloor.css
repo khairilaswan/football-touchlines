@@ -40,9 +40,8 @@
   padding: 16px;
   background: radial-gradient(ellipse at 50% 30%, #27313d, #11151a 72%);
   color: #d5dde8;
-  transition: opacity 0.8s ease, visibility 0s 0.8s;
 }
-.press-loading.is-done { opacity: 0; visibility: hidden; pointer-events: none; }
+.press-loading.is-done { transition: opacity 0.8s ease, visibility 0s 0.8s; opacity: 0; visibility: hidden; pointer-events: none; }
 .press-loading svg { width: min(520px, 84%); height: auto; overflow: visible; justify-self: center; }
 .press-loading p { margin: 0; font-size: 14px; text-align: center; }
 .press-loading .chair { fill: #1c232c; }
@@ -113,3 +112,54 @@
 @keyframes press-pulse {
   from { opacity: 0.25; }
 }
+
+/* Who sits with you? Before it starts. */
+.press-seat { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 10px; min-height: 0; flex: 1 1 auto; }
+.press-seat header { display: grid; gap: 2px; }
+.press-seat header strong { font-size: 16px; }
+.press-seat .seat-wish { margin: 0; padding: 7px 10px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.press-seat .seat-options { grid-row: 3; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.press-seat > button { grid-row: 4; }
+.press-seat .seat-others { display: grid; gap: 6px; align-content: start; min-height: 90px; overflow-y: auto; }
+.press-seat .seat-others p { margin: 4px 2px; }
+.seat-option {
+  display: grid;
+  grid-template-columns: auto 32px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.seat-option:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.seat-option.is-chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.seat-option:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.seat-option.is-out { opacity: 0.55; cursor: default; }
+.seat-option input { width: auto; margin: 0; }
+.seat-option > span:last-child { display: grid; min-width: 0; line-height: 1.3; }
+.seat-option b { font-size: 13.5px; }
+.seat-option small { font-size: 11.5px; opacity: 0.78; }
+.seat-option .why { color: var(--accent); opacity: 1; }
+.seat-option .nobody { width: 32px; height: 32px; border: 1px dashed var(--border); border-radius: 50%; }
+
+/* Beside you, while a question is on the table */
+.chat2 .press-guest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 9px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.press-guest.is-theirs { border-color: var(--accent); }
+.press-guest .them { display: flex; flex: 1 1 120px; align-items: center; gap: 9px; min-width: 0; }
+.press-guest .who { min-width: 0; line-height: 1.25; }
+.press-guest .who strong { font-size: 13px; }
+.press-guest .who small { display: block; font-size: 11.5px; opacity: 0.78; }
+.press-guest .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.press-guest .acts button { margin: 0; }
