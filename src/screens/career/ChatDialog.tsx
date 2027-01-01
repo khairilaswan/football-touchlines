@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { api, money } from "../../api";
@@ -31,6 +31,8 @@ import { endChat, parkChat } from "../../talk/openChats";
 import "../../comms/comms.css";
 import "../../talk/room.css";
 import { PressHeadlines, PressRoom } from "../../talk/PressRoom";
+import type { PressRoomHandle } from "../../talk/press3d/PressRoom3D";
+import { usePressView } from "../../talk/press3d/usePressView";
 import {
   describeSuggestedTactic,
   humanizeSnakeTokens,
@@ -42,6 +44,8 @@ import { categoryBadge, highlightsForPlayer, highlightToFilmRef, stripLeadingMin
 import type { Who } from "../../types";
 import { bargeInNow, speakTurns, stop as stopVoice, useVoice } from "../../voice/player";
 import { voiceApi, type VoiceConfig } from "../../voice/api";
+
+const PressRoom3D = lazy(() => import("../../talk/press3d/PressRoom3D"));
 
 type ScreenMode = "auto" | "ask" | "off";
 
@@ -209,6 +213,10 @@ export default function ChatDialog({
     nav.setChatDockedLayout(docked);
     return () => nav.setChatDockedLayout?.(false);
   }, [docked, nav?.setChatDockedLayout]);
+
+  // A press conference has its room in 3D, or the list of reporters beside the words.
+  const pressView = usePressView(kind.kind === "press");
+  const pressRoom = useRef<PressRoomHandle>(null);
 
   const end = useRef<HTMLDivElement>(null);
   // Track which turn index has already been checked for auto-showing a screen
@@ -389,6 +397,15 @@ export default function ChatDialog({
     leaveNow();
   };
 
+  /** Whoever goes with questions still to come sees how the room takes it. */
+  const walkOut = async () => {
+    if (!stormsOut || !pressRoom.current) return;
+    setBusy(true);
+    setConfirmLeave(false);
+    setConfirmEnd(false);
+    await pressRoom.current.leave().catch(() => {});
+  };
+
   /** Leaves the conversation where it is, so it can be picked up later. */
   const leaveNow = () => {
     if (view?.open && !press && !view.micro) {
@@ -396,10 +413,9 @@ export default function ChatDialog({
     }
     // Press conferences and passing micro-encounters are not picked up later: closing ends them cleanly.
     if (view?.open && (press || view.micro)) {
-      api.talkFinish(view.id).then(
-        () => onClose(true),
-        () => onClose(true),
-      );
+      const out = walkOut();
+      const close = () => void out.then(() => onClose(true));
+      api.talkFinish(view.id).then(close, close);
       return;
     }
     onClose(changed);
@@ -678,33 +694,46 @@ export default function ChatDialog({
     void finish();
   };
 
+  /** Nothing came of leaving: the conference goes on, in a room that is built again. */
+  const backInTheRoom = () => {
+    if (!press) return;
+    setBusy(false);
+    pressView.again();
+  };
+
   const finish = async () => {
     const wasTimed = !!view?.timed;
+    const out = walkOut();
     if (view?.open) {
       try {
         setView(await api.talkFinish(view.id));
         setChanged(true);
         if (wasTimed) notifyScheduleIfOverdue();
       } catch (e) {
+        backInTheRoom();
         setError(String(e));
         return;
       }
     }
     if (view) endChat(view.id);
+    await out;
     onClose(true);
   };
 
   const cutShortFinish = async () => {
+    const out = walkOut();
     if (view?.open) {
       try {
         setView(await api.talkWalkOut(view.id));
         setChanged(true);
       } catch (e) {
+        backInTheRoom();
         setError(String(e));
         return;
       }
     }
     if (view) endChat(view.id);
+    await out;
     onClose(true);
   };
 
@@ -741,6 +770,7 @@ export default function ChatDialog({
 
   const press = kind.kind === "press";
   const presser = view?.presser ?? null;
+  const inRoom = press && pressView.view !== "text" && !startRisk;
   const room = view?.room ?? null;
   const meeting = !!room || kind.kind === "team";
   const endTip = view?.timed ? (meeting ? "Ending it takes another 30 minutes." : "Ending it takes another 15 minutes.") : undefined;
@@ -866,8 +896,41 @@ export default function ChatDialog({
       style={{ zIndex }}
       onMouseDown={(e) => !docked && e.target === e.currentTarget && walkAway()}
     >
-      <div className={`modal huge chat chat2 ${expanded && !docked ? "expanded" : ""} ${docked ? "docked" : ""} ${docked && dockSideOpen ? "dock-side-open" : ""}`} role="dialog" aria-label="Conversation">
+      <div className={`modal huge chat chat2 ${expanded && !docked ? "expanded" : ""} ${docked ? "docked" : ""} ${docked && dockSideOpen ? "dock-side-open" : ""} ${inRoom ? "with-press-room" : ""}`} role="dialog" aria-label="Conversation">
+        {inRoom && (
+          <Suspense fallback={<section className="press3d" aria-busy="true" />}>
+            {view && presser && pressView.view === "room" ? (
+              <PressRoom3D
+                key={pressView.round}
+                talk={view.id}
+                turns={view.turns}
+                presser={presser}
+                open={view.open}
+                busy={busy}
+                saying={pendingUserTurn}
+                aloud={voiceOn && !!voiceCfg?.press}
+                quality={pressView.quality}
+                onPickReporter={pickReporter}
+                onLost={pressView.lost}
+                onSlow={pressView.slow}
+                handle={pressRoom}
+              />
+            ) : (
+              <section className="press3d" aria-busy="true" />
+            )}
+          </Suspense>
+        )}
         <div className="modal-controls">
+          {press && pressView.view && (
+            <div className="seg press-view" role="group" aria-label="How to show the press conference">
+              <button type="button" className={inRoom ? "on" : ""} aria-pressed={inRoom} disabled={busy} onClick={() => pressView.show("room")}>
+                3D room
+              </button>
+              <button type="button" className={inRoom ? "" : "on"} aria-pressed={!inRoom} disabled={busy} onClick={() => pressView.show("text")} title="Only the words and a list of the reporters. Easier on a slower PC.">
+                Text
+              </button>
+            </div>
+          )}
           {!press && nav?.presentFromChat && (
             <>
               <button
@@ -1085,6 +1148,16 @@ export default function ChatDialog({
               </div>
             )}
           </header>
+          {press && pressView.trouble && (
+            <p className="muted small press-trouble">
+              {pressView.trouble === "lost" ? "The 3D room can't be shown right now, so this is the text screen." : "The 3D room runs slowly on this PC."}
+              {pressView.trouble === "slow" && (
+                <button type="button" className="secondary small" onClick={() => pressView.show("text")}>
+                  Use the text screen
+                </button>
+              )}
+            </p>
+          )}
           {docked && !press && nav && (
             <div className="chat-dock-bar">
               <span className="chat-dock-live small" title="Live screen visible beside this conversation — edits to Tactics or Training are noticed automatically">
@@ -1625,7 +1698,7 @@ export default function ChatDialog({
             )
           )}
         </div>
-        {view && presser && (
+        {view && presser && !inRoom && (
           <aside className="chat-side">
             <PressRoom presser={presser} open={view.open} onPickReporter={pickReporter} busy={busy} />
           </aside>

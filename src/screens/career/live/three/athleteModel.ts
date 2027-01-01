@@ -193,8 +193,17 @@ function faceTable({ faces }: AthleteMeta, bin: ArrayBuffer, extra: [number, num
   return table;
 }
 
-/** Build the shared attributes and the per-level index lists from the asset. */
-export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
+/** Another person made from the same asset, such as the people of the press room (see src/talk/press3d). */
+export interface Variant {
+  meta?: Partial<AthleteMeta>;
+  /** Change the arrays before anything is worked out from them. `morphs` can grow. */
+  change?(attributes: Record<string, T.BufferAttribute>, morphs: T.BufferAttribute[]): void;
+  /** Which vertices of the body show. A triangle needs all three. */
+  keep?(vertex: number): boolean;
+}
+
+/** Build the shared attributes and the per-level index lists from the asset. It writes into `bin`. */
+export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer, { change, keep }: Variant = {}) {
   const n = meta.count;
   const attributes: Record<string, T.BufferAttribute> = {
     position: new T.BufferAttribute(new Float32Array(bin, meta.position, n * 3), 3),
@@ -214,6 +223,7 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     attribute.name = name;
     return attribute;
   });
+  change?.(attributes, morphs);
   capShoulders(meta, attributes);
   tuckNeck(meta, attributes);
   anatomyAttributes(attributes);
@@ -226,10 +236,12 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer) {
     const hair: number[][] = meta.hairStyles.map(() => []);
     for (let t = 0; t < count; t += 3) {
       const p = part[all[t]];
+      if (keep && !(keep(all[t]) && keep(all[t + 1]) && keep(all[t + 2]))) continue;
       const into = p >= PART.hair ? hair[p - PART.hair] : body;
       into.push(all[t], all[t + 1], all[t + 2]);
     }
-    const added = (list: Triangles[]) => list.map((t) => Array.from(new Uint32Array(bin, t.offset, t.count)));
+    const added = (list: Triangles[]) =>
+      list.map((t) => Array.from(new Uint32Array(bin, t.offset, t.count)).filter((_, i, own) => !keep || [0, 1, 2].every((k) => keep(own[i - (i % 3) + k]))));
     return { body, hair, socks: added(worn.socks), boots: added(worn.boots) };
   });
   // The far export drops the eyeballs and brows completely, exposing pink
@@ -296,7 +308,10 @@ async function image(url: URL, signal: AbortSignal, colour = true) {
 }
 
 /** Load the MakeHuman athlete; reject (and let the caller fall back to the code body) on any failure. */
-export async function loadAthlete(signal: AbortSignal): Promise<AthleteArt> {
+export const loadAthlete = async (signal: AbortSignal): Promise<AthleteArt> => (await loadAthletes(signal, () => [{}]))[0];
+
+/** Several kinds of people who share the pictures. `kinds` is asked once the asset is there. */
+export async function loadAthletes(signal: AbortSignal, kinds: (meta: AthleteMeta, bin: ArrayBuffer) => Variant[]): Promise<AthleteArt[]> {
   // Bundle the rig with the lazy stadium chunk. Vite needs a literal URL
   // here to copy the binary asset into the packaged desktop game.
   const meta: AthleteMeta = {
@@ -322,7 +337,11 @@ export async function loadAthlete(signal: AbortSignal): Promise<AthleteArt> {
     image(new URL("./maps/athlete/kit.webp", import.meta.url), signal, false),
     ...[new URL("./maps/athlete/features.webp", import.meta.url), ...skinUrls].map((url) => image(url, signal)),
   ]);
-  return { meta, features, kit, skins, motion: await moves, ...parseAthlete(meta, bin) };
+  const motion = await moves;
+  return kinds(meta, bin).map((kind, i, all) => {
+    const own = { ...meta, ...kind.meta };
+    return { meta: own, features, kit, skins, motion, ...parseAthlete(own, i < all.length - 1 ? bin.slice(0) : bin, kind) };
+  });
 }
 
 /** Frees the shapes and pictures that all bodies of one view share. */

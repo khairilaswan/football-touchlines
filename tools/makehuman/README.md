@@ -120,6 +120,38 @@ brows. Clothes listed as `team` are rendered magenta, which the game
 recolours to the fan's club (`supporters.ts`, `frontRow`). The rows behind
 keep the photo cards in `crowd.webp`.
 
+## Clothes of the press room
+
+`wardrobe/` dresses the same body in everyday clothes, for him and for her:
+shirt, jumper, zip top, hoodie, jacket and trousers.
+
+```
+python3 tools/makehuman/wardrobe/make.py <folder>   # ~8 min: writes src/talk/press3d/maps/
+```
+
+`<folder>` is one where you ran `npm install meshoptimizer`. With `--skip-drape`
+it only sews and packs again, in 20 seconds.
+
+- `make.py` builds four bodies with `build.py`: a man and a woman who sit at a
+  desk, and both heavier. `rig.py` puts them on our 23 bones.
+- `drape.py` cuts a loose shell round the body with the arms out. Then the body
+  sits down inside it in Blender's cloth simulation, so that the folds at the
+  elbows, hips and waist are those of real cloth. The result goes back to the
+  bind pose through its weights. Whoever sits like this in the game wears
+  exactly those folds.
+- `tailor.py` sews on what makes it a shirt or a jacket: collars, plackets,
+  lapels, hoods, ribbed bands and pockets. It keeps the cloth off the skin,
+  turns in the edges and works out how much light reaches each fold.
+- `woman.py` moves every point of the match athlete from his body to hers. That
+  is a morph target, so she shares his textures, face and expressions.
+- `pack.py` makes three simpler levels of each garment and writes
+  `wardrobe.bin` and `wardrobe.json`.
+
+`wardrobe.ts` loads them, `cloth.ts` draws the weave, stripes and checks, and
+`person.ts` puts skin, hair and clothes together. The clothes hold for somebody
+who sits. Nobody in them should stand or walk before they get a second fall of
+the cloth.
+
 ## Licences
 
 Only CC0 MakeHuman assets go into the game: the base mesh and targets,

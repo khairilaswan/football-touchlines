@@ -42,6 +42,7 @@ pub mod matchinfo;
 pub mod news;
 pub mod pages;
 pub mod pds;
+pub mod press_board;
 pub mod profile;
 pub mod recruit;
 pub mod roles;

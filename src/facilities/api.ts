@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { decodeTrack, type WireTrack } from "../replayCodec";
 import type { Replay } from "../types";
-import type { AcademyTeam, ClubInfo, FacilitiesChange, FacilitiesResult, FacilitiesView, GroundTeam, Practice, TrainingGroundView, VisitHour } from "./types";
+import type { AcademyTeam, ClubInfo, FacilitiesChange, FacilitiesResult, FacilitiesView, GroundTeam, Practice, PressBoard, TrainingGroundView, VisitHour } from "./types";
 
 export const facilitiesApi = {
   view: () => invoke<FacilitiesView>("facilities_view"),
@@ -9,6 +9,8 @@ export const facilitiesApi = {
   info: () => invoke<ClubInfo>("club_info"),
   requestStatue: (honouree: string, role: string) => invoke<FacilitiesResult>("facilities_request_statue", { honouree, role }),
   requestSatellite: (nation: string, city: string) => invoke<FacilitiesResult>("facilities_request_satellite", { nation, city }),
+  /** Null for a career without a club. */
+  pressBoard: () => invoke<PressBoard | null>("press_board"),
   trainingGround: (team: GroundTeam) => invoke<TrainingGroundView>("training_ground", { team }),
   /** When the user can watch an academy team in the next two weeks. */
   visitHours: (team: AcademyTeam) => invoke<VisitHour[]>("training_visit_hours", { team }),

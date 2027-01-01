@@ -421,6 +421,30 @@ Keep these rules when you change the code:
 - **Match files.** The estate uses the lens, the turf, the stands and the bodies
   of the match. The match view must look the same after any change to them.
 
+## Press conference room
+
+A press conference opens in a 3D room. The player sits at the top table and
+looks out at the press. **Press seats** shows the table from the other side, and
+**Text** shows the old screen. The choice is kept. Without a graphics card, or
+with too little memory beside the AI, the text opens by itself.
+
+The reporters are those of the game. Strangers fill the room: five on Low, nine
+on Medium and up to fourteen on High and Ultra, fewer at a small club. The room
+draws 30 pictures a second, and 22 while the AI writes. Camera flashes come at
+most every 0.45 seconds, and never when the system asks for less motion. Keep
+that limit, because faster flashes are not safe for everybody.
+
+All files are in `src/talk/press3d`.
+
+| File | What it does |
+| --- | --- |
+| `plan.ts` | Who comes, where they sit, what they wear and how they react, without any 3D code |
+| `room.ts` | Opens the view, draws frames, moves the two cameras and passes on the mood |
+| `stage.ts`, `board.ts`, `props.ts` | Walls, table and lights, the board with crest and sponsors, laptops and microphones |
+| `guest.ts` | Moves one person: types, writes, raises a hand, laughs |
+| `person.ts`, `cloth.ts`, `wardrobe.ts` | The match body in everyday clothes, see `tools/makehuman/README.md` |
+| `PressRoom3D.tsx`, `usePressView.ts` | The view inside the chat window, and when it opens |
+
 ## Simulation and replay timing
 
 Both views use one match simulation. Physics rates stay the same across
