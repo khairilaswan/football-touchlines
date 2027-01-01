@@ -2,6 +2,9 @@ import type { Occasion } from "./matchday";
 
 const unit = (x: number) => Math.min(1, Math.max(0, x));
 
+/** Time from the goal to the second wave reaching a section of the crowd. */
+export const goalWaveStart = (section: number) => 4.28 + section * 1.9;
+
 /** Freeze the stakes at the goal line. A later equaliser cannot change the
  * way the previous goal felt. The lead and previous deficit include both legs. */
 export function goalReaction(
