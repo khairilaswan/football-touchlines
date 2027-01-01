@@ -6,7 +6,7 @@ use fsw_core::model::SquadRole;
 use serde::Serialize;
 use tauri::State;
 
-use crate::{with_career, with_career_read, AppState};
+use crate::{with_career, with_career_mut, with_career_read, AppState};
 
 #[derive(Serialize)]
 pub(crate) struct FacilitiesResult {
@@ -16,7 +16,12 @@ pub(crate) struct FacilitiesResult {
 
 #[tauri::command(async)]
 pub(crate) fn facilities_view(state: State<AppState>) -> Result<FacilitiesView, String> {
-    with_career(&state, |w, c, _| {
+    if let Some(view) = with_career_read(&state, "facilities_view", |w, c, _| {
+        Ok(facilities::is_ready(c).then(|| facilities::view(w, c)))
+    })? {
+        return Ok(view);
+    }
+    with_career_mut(&state, "facilities_view", |w, c, _| {
         facilities::ensure(w, c);
         Ok(facilities::view(w, c))
     })

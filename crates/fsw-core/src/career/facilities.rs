@@ -491,6 +491,21 @@ pub fn ensure(world: &World, career: &mut Career) {
     estate::snapshot(world, career);
 }
 
+/// True once the career club's facilities and current-season estate snapshot are ready,
+/// allowing `facilities_view` to run under a shared read lock.
+pub fn is_ready(career: &Career) -> bool {
+    let club = career.club_id;
+    if career.facilities.club_id != club || career.facilities.items.is_empty() {
+        return false;
+    }
+    if active_user_club(career) == Some(club)
+        && !career.facilities.estate_history.get(&club).and_then(|v| v.last()).is_some_and(|s| s.year >= career.season.year)
+    {
+        return false;
+    }
+    true
+}
+
 /// Switches the career's facility workspace to the newly joined club,
 /// archiving the previous club back into AI tracking and promoting the new
 /// club's existing AI facility state (upgrades, wear, and active projects).

@@ -6,7 +6,7 @@ import { KIND_DURATION_MINUTES, evaluateActivityRisk } from "../../agenda/matchd
 import { PLACE_TITLE, SLOT_TITLE, clockOf, type AgendaView } from "../../agenda/types";
 import Crest from "../../components/Crest";
 import { useOpenChats } from "../../talk/openChats";
-import type { CareerHeader, FixtureRow, Message, TableView, TalkKind } from "../../types";
+import type { CareerHeader, FixtureRow, Message, PortalBootstrap, TableView, TalkKind } from "../../types";
 import { ClubLink, CompetitionLink, useGameNav } from "../../ui/GameNav";
 import { MatchLink } from "../../ui/MatchLink";
 import { CountUp } from "../../ui/motion";
@@ -39,6 +39,7 @@ function formOutcome(f: FixtureRow, clubId: number): "W" | "D" | "L" {
 type HomePanelProps = {
   header: CareerHeader;
   refresh: number;
+  bootstrapPortal?: PortalBootstrap | null;
   onTab: (t: Tab) => void;
   onChange: () => void;
   onResume: (c: { id: number; kind: TalkKind }) => void;
@@ -67,6 +68,7 @@ export default function HomePanel(props: HomePanelProps) {
 function HomePanelV1({
   header,
   refresh,
+  bootstrapPortal,
   onTab,
   onChange,
   onResume,
@@ -75,21 +77,24 @@ function HomePanelV1({
   const person = !!header.seat.person;
   const first = header.person_name?.split(/[ ,]/)[0];
   const [press, setPress] = useState(false);
-  const [table, setTable] = useState<TableView | null>(null);
-  const [fixtures, setFixtures] = useState<FixtureRow[]>([]);
+  const [table, setTable] = useState<TableView | null>(() => bootstrapPortal?.table ?? null);
+  const [fixtures, setFixtures] = useState<FixtureRow[]>(() => bootstrapPortal?.fixtures ?? []);
   const [inbox, setInbox] = useState<Message[]>([]);
   const [agenda, setAgenda] = useState<AgendaView | null>(null);
 
   useEffect(() => {
-    api.leagueTable(header.competition_id).then(setTable).catch(() => setTable(null));
-    api.clubFixtures().then(setFixtures).catch(() => setFixtures([]));
+    const useBoot = refresh === 0 && !!bootstrapPortal;
+    if (!useBoot) {
+      api.leagueTable(header.competition_id).then(setTable).catch(() => setTable(null));
+      api.clubFixtures().then(setFixtures).catch(() => setFixtures([]));
+    }
     api.inbox().then(setInbox).catch(() => setInbox([]));
     if (!person) {
       agendaApi.view().then(setAgenda).catch(() => setAgenda(null));
     } else {
       setAgenda(null);
     }
-  }, [refresh, header.competition_id, person]);
+  }, [refresh, header.competition_id, person, bootstrapPortal]);
 
   const played = fixtures.filter((f) => f.home_goals !== null).slice(-5).reverse();
   const next = header.next_fixture;

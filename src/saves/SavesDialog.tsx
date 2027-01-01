@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, niceDate } from "../api";
 import Modal from "../ui/Modal";
-import type { Loaded } from "../types";
+import type { CareerBootstrap, Loaded } from "../types";
 import { ago, savesApi } from "./api";
 import type { SaveSettings, SlotInfo, SlotsView } from "./types";
 import "./saves.css";
@@ -15,7 +15,15 @@ const INTERVALS: [number, string][] = [
 ];
 
 /** Save slots for the running career, and the autosave options. */
-export default function SavesDialog({ onClose, onLoaded, gameDate }: { onClose: () => void; onLoaded: (l: Loaded) => void; gameDate: string }) {
+export default function SavesDialog({
+  onClose,
+  onLoaded,
+  gameDate,
+}: {
+  onClose: () => void;
+  onLoaded: (l: Loaded, bootstrap?: CareerBootstrap | null) => void;
+  gameDate: string;
+}) {
   const [view, setView] = useState<SlotsView | null>(null);
   const [label, setLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +101,19 @@ export default function SavesDialog({ onClose, onLoaded, gameDate }: { onClose: 
                 </small>
               </span>
               {!s.current && (
-                <button className={asking(s, "load") ? "" : "secondary"} disabled={busy} onClick={() => twice(s, "load", () => run(async () => onLoaded(await api.loadSave(s.path))))}>
+                <button
+                  className={asking(s, "load") ? "" : "secondary"}
+                  disabled={busy}
+                  onClick={() =>
+                    twice(s, "load", () =>
+                      run(async () => {
+                        const loaded = await api.loadSave(s.path);
+                        const bootstrap = loaded.career ? await api.careerBootstrap().catch(() => null) : null;
+                        onLoaded(loaded, bootstrap);
+                      }),
+                    )
+                  }
+                >
                   {asking(s, "load") ? "Load: lose unsaved progress?" : "Load"}
                 </button>
               )}

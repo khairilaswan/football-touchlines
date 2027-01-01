@@ -148,6 +148,16 @@ export interface IncomingCall {
   minute: number;
 }
 
+export interface PhoneBadge {
+  clock: string;
+  silent: boolean;
+  unread_kickchat: number;
+  unread_calls: number;
+  pending_invites: number;
+  unread_news: number;
+  incoming_call: IncomingCall | null;
+}
+
 export interface PhoneView {
   date: string;
   minute: number;

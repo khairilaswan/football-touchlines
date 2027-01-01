@@ -10,6 +10,7 @@ import type {
   FinanceView,
   FixtureRow,
   OppositionReport,
+  PortalBootstrap,
   TableView,
   TalkKind,
   TrainingView,
@@ -72,6 +73,7 @@ function outcomeOf(f: FixtureRow, clubId: number): "W" | "D" | "L" | null {
 export default function PortalV4({
   header,
   refresh,
+  bootstrapPortal,
   onTab,
   onChange,
   onOpenInboxItem,
@@ -80,6 +82,7 @@ export default function PortalV4({
 }: {
   header: CareerHeader;
   refresh: number;
+  bootstrapPortal?: PortalBootstrap | null;
   onTab: (t: Tab) => void;
   onChange: () => void;
   onResume?: (c: { id: number; kind: TalkKind }) => void;
@@ -89,13 +92,27 @@ export default function PortalV4({
 }) {
   const careerCtx = useCareerModule();
   const nav = useGameNav();
-  const [inboxView, setInboxView] = useState<InboxView | null>(previewData?.inboxView ?? null);
-  const [newsFeed, setNewsFeed] = useState<NewsFeed | null>(previewData?.newsFeed ?? null);
-  const [fixtures, setFixtures] = useState<FixtureRow[]>(previewData?.fixtures ?? []);
-  const [table, setTable] = useState<TableView | null>(previewData?.table ?? null);
-  const [finances, setFinances] = useState<FinanceView | null>(previewData?.finances ?? null);
-  const [training, setTraining] = useState<TrainingView | null>(previewData?.training ?? null);
-  const [oppReport, setOppReport] = useState<OppositionReport | null>(previewData?.oppReport ?? null);
+  const [inboxView, setInboxView] = useState<InboxView | null>(
+    () => previewData?.inboxView ?? bootstrapPortal?.inbox_view ?? null,
+  );
+  const [newsFeed, setNewsFeed] = useState<NewsFeed | null>(
+    () => previewData?.newsFeed ?? bootstrapPortal?.news_feed ?? null,
+  );
+  const [fixtures, setFixtures] = useState<FixtureRow[]>(
+    () => previewData?.fixtures ?? bootstrapPortal?.fixtures ?? [],
+  );
+  const [table, setTable] = useState<TableView | null>(
+    () => previewData?.table ?? bootstrapPortal?.table ?? null,
+  );
+  const [finances, setFinances] = useState<FinanceView | null>(
+    () => previewData?.finances ?? bootstrapPortal?.finances ?? null,
+  );
+  const [training, setTraining] = useState<TrainingView | null>(
+    () => previewData?.training ?? bootstrapPortal?.training ?? null,
+  );
+  const [oppReport, setOppReport] = useState<OppositionReport | null>(
+    () => previewData?.oppReport ?? bootstrapPortal?.opp_report ?? null,
+  );
 
   const [msgFilter, setMsgFilter] = useState<MsgFilter>("all");
   const [selectedMsgKey, setSelectedMsgKey] = useState<string | null>(null);
@@ -118,13 +135,23 @@ export default function PortalV4({
       setOppReport(previewData.oppReport);
       return;
     }
+    if (refresh === 0 && bootstrapPortal) {
+      setInboxView(bootstrapPortal.inbox_view);
+      setNewsFeed(bootstrapPortal.news_feed);
+      setFixtures(bootstrapPortal.fixtures);
+      setTable(bootstrapPortal.table);
+      setFinances(bootstrapPortal.finances);
+      setTraining(bootstrapPortal.training);
+      setOppReport(bootstrapPortal.opp_report);
+      return;
+    }
     let live = true;
     inboxApi.view().then((v) => live && setInboxView(v)).catch(() => live && setInboxView(null));
     api.newsFeed().then((v) => live && setNewsFeed(v)).catch(() => live && setNewsFeed(null));
     api.clubFixtures().then((v) => live && setFixtures(v)).catch(() => live && setFixtures([]));
     api.leagueTable(header.competition_id).then((v) => live && setTable(v)).catch(() => live && setTable(null));
     api.finances().then((v) => live && setFinances(v)).catch(() => live && setFinances(null));
-    api.trainingView().then((v) => live && setTraining(v)).catch(() => live && setTraining(null));
+    api.trainingView(undefined, 14).then((v) => live && setTraining(v)).catch(() => live && setTraining(null));
     if (oppId) {
       api.oppositionReport(oppId).then((v) => live && setOppReport(v)).catch(() => live && setOppReport(null));
     } else {
@@ -133,7 +160,7 @@ export default function PortalV4({
     return () => {
       live = false;
     };
-  }, [previewData, refresh, header.competition_id, oppId]);
+  }, [previewData, bootstrapPortal, refresh, header.competition_id, oppId]);
 
   const hero = useMemo(() => computeMatchdayHeroModel(header, table), [header, table]);
   const kpis = useMemo(

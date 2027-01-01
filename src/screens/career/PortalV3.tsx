@@ -9,6 +9,7 @@ import type {
   FixtureRow,
   LeagueStats,
   OppositionReport,
+  PortalBootstrap,
   TableView,
   TalkKind,
   TrainingView,
@@ -107,23 +108,25 @@ function DataHubRadar({ values }: { values: number[] }) {
 export default function PortalV3({
   header,
   refresh,
+  bootstrapPortal,
   onTab,
   onChange,
 }: {
   header: CareerHeader;
   refresh: number;
+  bootstrapPortal?: PortalBootstrap | null;
   onTab: (t: Tab) => void;
   onChange: () => void;
   onResume: (c: { id: number; kind: TalkKind }) => void;
 }) {
-  const [inboxView, setInboxView] = useState<InboxView | null>(null);
-  const [newsFeed, setNewsFeed] = useState<NewsFeed | null>(null);
-  const [fixtures, setFixtures] = useState<FixtureRow[]>([]);
-  const [table, setTable] = useState<TableView | null>(null);
+  const [inboxView, setInboxView] = useState<InboxView | null>(() => bootstrapPortal?.inbox_view ?? null);
+  const [newsFeed, setNewsFeed] = useState<NewsFeed | null>(() => bootstrapPortal?.news_feed ?? null);
+  const [fixtures, setFixtures] = useState<FixtureRow[]>(() => bootstrapPortal?.fixtures ?? []);
+  const [table, setTable] = useState<TableView | null>(() => bootstrapPortal?.table ?? null);
   const [stats, setStats] = useState<LeagueStats | null>(null);
-  const [finances, setFinances] = useState<FinanceView | null>(null);
-  const [training, setTraining] = useState<TrainingView | null>(null);
-  const [oppReport, setOppReport] = useState<OppositionReport | null>(null);
+  const [finances, setFinances] = useState<FinanceView | null>(() => bootstrapPortal?.finances ?? null);
+  const [training, setTraining] = useState<TrainingView | null>(() => bootstrapPortal?.training ?? null);
+  const [oppReport, setOppReport] = useState<OppositionReport | null>(() => bootstrapPortal?.opp_report ?? null);
 
   const [msgFilter, setMsgFilter] = useState<MsgFilter>("all");
   const [selectedMsg, setSelectedMsg] = useState<InboxItem | null>(null);
@@ -135,22 +138,33 @@ export default function PortalV3({
 
   useEffect(() => {
     let live = true;
-    inboxApi.view().then((v) => live && setInboxView(v)).catch(() => live && setInboxView(null));
-    api.newsFeed().then((v) => live && setNewsFeed(v)).catch(() => live && setNewsFeed(null));
-    api.clubFixtures().then((v) => live && setFixtures(v)).catch(() => live && setFixtures([]));
-    api.leagueTable(header.competition_id).then((v) => live && setTable(v)).catch(() => live && setTable(null));
-    api.leagueStats(header.competition_id).then((v) => live && setStats(v)).catch(() => live && setStats(null));
-    api.finances().then((v) => live && setFinances(v)).catch(() => live && setFinances(null));
-    api.trainingView().then((v) => live && setTraining(v)).catch(() => live && setTraining(null));
-    if (oppId) {
-      api.oppositionReport(oppId).then((v) => live && setOppReport(v)).catch(() => live && setOppReport(null));
+    const useBoot = refresh === 0 && !!bootstrapPortal;
+    if (useBoot) {
+      setInboxView(bootstrapPortal.inbox_view);
+      setNewsFeed(bootstrapPortal.news_feed);
+      setFixtures(bootstrapPortal.fixtures);
+      setTable(bootstrapPortal.table);
+      setFinances(bootstrapPortal.finances);
+      setTraining(bootstrapPortal.training);
+      setOppReport(bootstrapPortal.opp_report);
     } else {
-      setOppReport(null);
+      inboxApi.view().then((v) => live && setInboxView(v)).catch(() => live && setInboxView(null));
+      api.newsFeed().then((v) => live && setNewsFeed(v)).catch(() => live && setNewsFeed(null));
+      api.clubFixtures().then((v) => live && setFixtures(v)).catch(() => live && setFixtures([]));
+      api.leagueTable(header.competition_id).then((v) => live && setTable(v)).catch(() => live && setTable(null));
+      api.finances().then((v) => live && setFinances(v)).catch(() => live && setFinances(null));
+      api.trainingView(undefined, 14).then((v) => live && setTraining(v)).catch(() => live && setTraining(null));
+      if (oppId) {
+        api.oppositionReport(oppId).then((v) => live && setOppReport(v)).catch(() => live && setOppReport(null));
+      } else {
+        setOppReport(null);
+      }
     }
+    api.leagueStats(header.competition_id).then((v) => live && setStats(v)).catch(() => live && setStats(null));
     return () => {
       live = false;
     };
-  }, [refresh, header.competition_id, oppId]);
+  }, [bootstrapPortal, refresh, header.competition_id, oppId]);
 
   // Filtered messages grouped by date.
   const filteredMessages = useMemo(() => {

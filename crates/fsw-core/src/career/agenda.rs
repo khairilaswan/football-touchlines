@@ -1653,7 +1653,18 @@ pub(crate) fn came_to_town(world: &World, career: &Career, who: Who) -> bool {
 /// The people at a place, for the career's club. In town, only those in the same restaurant,
 /// pub and so on as the player: who else is out is not known until the player walks in.
 pub fn people_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
-    let all = everyone_at(world, career, at);
+    let n = now(career);
+    let cache = crate::talk::whereabouts::WhereaboutsCache::new(world, career, n.minute);
+    people_at_cached(world, career, at, &cache)
+}
+
+pub(crate) fn people_at_cached(
+    world: &World,
+    career: &Career,
+    at: Place,
+    cache: &crate::talk::whereabouts::WhereaboutsCache<'_>,
+) -> Vec<Who> {
+    let all = everyone_at_cached(world, career, at, cache);
     if at == Place::Town {
         super::city::in_company(world, career, all)
     } else {
@@ -1661,8 +1672,12 @@ pub fn people_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
     }
 }
 
-/// Everyone at a place, also those in town whom the player cannot see.
-pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
+pub(crate) fn everyone_at_cached(
+    world: &World,
+    career: &Career,
+    at: Place,
+    cache: &crate::talk::whereabouts::WhereaboutsCache<'_>,
+) -> Vec<Who> {
     let club = career.club_id;
     let n = now(career);
     let minute = n.minute;
@@ -1670,7 +1685,7 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
         let squad_place = away_squad_place(world, career, away, minute);
         let match_in_away_town = match_today(career, career.date).is_some_and(|f| venue(world, career, f).town == away.town);
         return match at {
-            Place::Stadium if squad_place == Some(Place::Stadium) => people_at_home_ground(world, career),
+            Place::Stadium if squad_place == Some(Place::Stadium) => people_at_home_ground_cached(career, cache),
             Place::Stadium if match_in_away_town => vec![],
             Place::Stadium => match away.club {
                 Some(c) if c != club => {
@@ -1692,7 +1707,7 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
                                 v.push(w);
                             }
                         }
-                        if let Some(&jid) = crate::talk::whereabouts::club_press_pack(world, career).first() {
+                        if let Some(&jid) = cache.press_pack.first() {
                             v.push(Who::Journalist(jid));
                         }
                     }
@@ -1700,7 +1715,7 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
                 }
                 _ => vec![],
             },
-            Place::Hotel if squad_place == Some(Place::Hotel) => people_at_home_ground(world, career),
+            Place::Hotel if squad_place == Some(Place::Hotel) => people_at_home_ground_cached(career, cache),
             Place::Town => {
                 let mut v: Vec<Who> =
                     career.talk.summons.keys().filter_map(|k| who_from_key(k)).filter(|w| came_to_town(world, career, *w)).collect();
@@ -1724,7 +1739,7 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
 
     // Home matchday: squad and coaches gather at the stadium.
     if at == Place::Stadium && match_today(career, career.date).is_some() {
-        for w in people_at_home_ground(world, career) {
+        for w in people_at_home_ground_cached(career, cache) {
             push_unique(w);
         }
     }
@@ -1747,7 +1762,7 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
 
     // Single source of truth: ask whereabouts where every club-linked person is right now.
     let at_here = |w: Who| {
-        crate::talk::whereabouts::whereabouts(world, career, w, minute).is_some_and(|wb| wb.at == Some(at))
+        crate::talk::whereabouts::whereabouts_cached(world, career, w, minute, cache).is_some_and(|wb| wb.at == Some(at))
     };
 
     if !career.seat.owner {
@@ -1760,7 +1775,7 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
     }
 
     // All club staff (coaching, medical, recruitment, analysis, DoF/TD, youth, and board).
-    for s in world.club_staff(club) {
+    for s in &cache.club_staff_list {
         if career.seat.manager && s.role == StaffRole::Manager {
             continue;
         }
@@ -1772,7 +1787,7 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
             push_unique(w);
         }
     }
-    for s in world.club_board(club) {
+    for s in &cache.club_board_list {
         let w = Who::Staff(s.id);
         if at_here(w) {
             push_unique(w);
@@ -1780,7 +1795,7 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
     }
 
     // Club players (senior, reserve, youth, and loaned-in; loaned-out players belong to the borrowing club_id).
-    for p in world.squad(club) {
+    for p in &cache.club_players {
         let w = Who::Player(p.id);
         if at_here(w) {
             push_unique(w);
@@ -1788,7 +1803,7 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
     }
 
     // Club press pack (event-driven press room, occasional beat visits, evening pubs).
-    for jid in crate::talk::whereabouts::club_press_pack(world, career) {
+    for &jid in &cache.press_pack {
         let w = Who::Journalist(jid);
         if at_here(w) {
             push_unique(w);
@@ -1798,7 +1813,7 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
     // Relevant agents spotted in town (capped to 2 so town stays believable).
     if at == Place::Town {
         let mut agent_count = 0usize;
-        for aid in crate::talk::whereabouts::relevant_agents(world, career) {
+        for &aid in &cache.relevant_agents {
             let w = Who::Agent(aid);
             if at_here(w) {
                 push_unique(w);
@@ -1817,16 +1832,16 @@ pub(crate) fn everyone_at(world: &World, career: &Career, at: Place) -> Vec<Who>
 }
 
 /// The squad and the coaches, wherever they are together.
-fn people_at_home_ground(world: &World, career: &Career) -> Vec<Who> {
-    let club = career.club_id;
+fn people_at_home_ground_cached(career: &Career, cache: &crate::talk::whereabouts::WhereaboutsCache<'_>) -> Vec<Who> {
     let mut roles = vec![StaffRole::AssistantManager, StaffRole::Coach, StaffRole::GoalkeepingCoach, StaffRole::FitnessCoach, StaffRole::Physio];
     if !career.seat.manager {
         roles.push(StaffRole::Manager);
     }
-    let mut out: Vec<Who> = world.club_staff(club).filter(|s| roles.contains(&s.role.base())).map(|s| Who::Staff(s.id)).collect();
+    let mut out: Vec<Who> = cache.club_staff_list.iter().filter(|s| roles.contains(&s.role.base())).map(|s| Who::Staff(s.id)).collect();
     out.extend(
-        world
-            .squad(club)
+        cache
+            .club_players
+            .iter()
             .filter(|p| {
                 (p.squad == SquadRole::Senior || career.academy.with_first_team.contains(&p.id))
                     && !crate::talk::comms::on_leave(career, p.id)
@@ -1845,6 +1860,15 @@ fn away_match_tomorrow(world: &World, career: &Career, at: &Spot) -> bool {
 /// Who is where the player is now.
 pub fn present(world: &World, career: &Career) -> Vec<Who> {
     people_at(world, career, place(career))
+}
+
+/// Cached variant of [`present`] when caller already built a `WhereaboutsCache`.
+pub(crate) fn present_cached(
+    world: &World,
+    career: &Career,
+    cache: &crate::talk::whereabouts::WhereaboutsCache<'_>,
+) -> Vec<Who> {
+    people_at_cached(world, career, place(career), cache)
 }
 
 /// True if `who` is where the player is, so a word can be face to face.
@@ -6337,6 +6361,7 @@ fn person_here_row(
     minute: u16,
     walk_ins: &[Who],
     others: &[super::city::around::Out],
+    cache: &crate::talk::whereabouts::WhereaboutsCache<'_>,
     w: Who,
 ) -> (u8, u8, PersonHere) {
     // Somebody from another club who is out in the same town.
@@ -6347,7 +6372,7 @@ fn person_here_row(
         .summons
         .get(&w.key())
         .is_some_and(|s| s.date == career.date && s.place == at && minute < s.until);
-    let wb = crate::talk::whereabouts::whereabouts(world, career, w, minute);
+    let wb = crate::talk::whereabouts::whereabouts_cached(world, career, w, minute, cache);
     let doing = if is_walk && !is_summoned {
         "Waiting to speak with you".to_string()
     } else if let Some(ref x) = wb {
@@ -6364,7 +6389,7 @@ fn person_here_row(
     let injured = matches!(w, Who::Player(id) if career.players.get(&id).is_some_and(|s| s.injury_days > 0));
     let sub_rank = match w {
         Who::Player(id) => world.player(id).map(|p| pos_rank(p.position)).unwrap_or(50),
-        Who::Staff(id) => match world.staff.iter().find(|s| s.id == id).map(|s| s.role) {
+        Who::Staff(id) => match world.staff_member(id).map(|s| s.role) {
             Some(StaffRole::Manager) => 0,
             Some(StaffRole::AssistantManager) => 1,
             Some(StaffRole::DirectorOfFootball | StaffRole::ChiefExecutive) => 2,
@@ -6750,13 +6775,16 @@ fn check_vip_arrivals(world: &World, career: &mut Career) {
     }
     let venues = [Place::TrainingGround, Place::Office, Place::Academy, Place::Boardroom];
     let mut found: Vec<(Who, Place, String)> = Vec::new();
-    for place in venues {
-        for who in people_at(world, career, place) {
-            if is_significant_vip(world, career, who, place) {
-                let doing = crate::talk::whereabouts::whereabouts(world, career, who, n.minute)
-                    .map(|wb| wb.doing)
-                    .unwrap_or_else(|| "Visiting the club".to_string());
-                found.push((who, place, doing));
+    {
+        let cache = crate::talk::whereabouts::WhereaboutsCache::new(world, career, n.minute);
+        for place in venues {
+            for who in people_at_cached(world, career, place, &cache) {
+                if is_significant_vip(world, career, who, place) {
+                    let doing = crate::talk::whereabouts::whereabouts_cached(world, career, who, n.minute, &cache)
+                        .map(|wb| wb.doing)
+                        .unwrap_or_else(|| "Visiting the club".to_string());
+                    found.push((who, place, doing));
+                }
             }
         }
     }
@@ -6812,26 +6840,26 @@ pub fn hud_ready(career: &Career) -> bool {
     career.agenda.ready && career.agenda.now.as_ref().is_some_and(|n| n.date == career.date)
 }
 
-/// Full agenda view (includes the full-season diary `week` grid, `upcoming` list, and room presence).
-pub fn view(world: &World, career: &mut Career) -> AgendaView {
-    let on = active(career);
-    if on {
+/// Initializes routines, today's agenda state, and VIP arrival checks once (e.g. on save load)
+/// so subsequent HUD queries can run strictly under shared read locks.
+pub fn ensure_today(world: &World, career: &mut Career) {
+    if active(career) {
         fill_routines(world, career);
         refresh(career);
         check_vip_arrivals(world, career);
     }
+}
+
+/// Full agenda view (includes the full-season diary `week` grid, `upcoming` list, and room presence).
+pub fn view(world: &World, career: &mut Career) -> AgendaView {
+    ensure_today(world, career);
     view_inner(world, career, true)
 }
 
 /// Lightweight HUD agenda view for the top bar, location bar, and Continue button.
 /// Skips the 370-day `week` grid, 300-entry `upcoming` list, room rosters, and routine cards.
 pub fn view_hud(world: &World, career: &mut Career) -> AgendaView {
-    let on = active(career);
-    if on {
-        fill_routines(world, career);
-        refresh(career);
-        check_vip_arrivals(world, career);
-    }
+    ensure_today(world, career);
     view_inner(world, career, false)
 }
 
@@ -6844,12 +6872,24 @@ fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaV
     let on = active(career);
     let n = now(career);
     let today = career.date;
+    let wb_cache = crate::talk::whereabouts::WhereaboutsCache::new(world, career, n.minute);
+    let mut people_by_place: HashMap<Place, Vec<Who>> = HashMap::new();
+    fn cached_people<'a>(
+        map: &'a mut HashMap<Place, Vec<Who>>,
+        world: &World,
+        career: &Career,
+        p: Place,
+        wb_cache: &crate::talk::whereabouts::WhereaboutsCache<'_>,
+    ) -> &'a [Who] {
+        map.entry(p).or_insert_with(|| people_at_cached(world, career, p, wb_cache)).as_slice()
+    }
     let here = if on && include_calendar {
         let walk_ins = crate::talk::initiative::walk_ins(career);
         let others = if n.place == Place::Town { super::city::others_out(world, career) } else { vec![] };
-        let mut rows: Vec<(u8, u8, PersonHere)> = present(world, career)
-            .into_iter()
-            .map(|w| person_here_row(world, career, n.place, n.minute, &walk_ins, &others, w))
+        let mut rows: Vec<(u8, u8, PersonHere)> = cached_people(&mut people_by_place, world, career, n.place, &wb_cache)
+            .iter()
+            .copied()
+            .map(|w| person_here_row(world, career, n.place, n.minute, &walk_ins, &others, &wb_cache, w))
             .collect();
         rows.sort_by(|a, b| (a.0, a.1, &a.2.name).cmp(&(b.0, b.1, &b.2.name)));
         rows.into_iter().map(|(_, _, r)| r).collect()
@@ -6868,7 +6908,7 @@ fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaV
         let any_player_here = !here_players.is_empty();
         let senior_tactic = career.clubs.get(&club).map(|state| &state.tactic);
         let mut rows: Vec<(u8, PersonHere)> = Vec::new();
-        for p in world.squad(club) {
+        for p in &wb_cache.club_players {
             if here_players.contains(&p.id) {
                 continue;
             }
@@ -6879,7 +6919,7 @@ fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaV
                 continue;
             }
             let w = Who::Player(p.id);
-            let wb = crate::talk::whereabouts::whereabouts(world, career, w, n.minute);
+            let wb = crate::talk::whereabouts::whereabouts_cached(world, career, w, n.minute, &wb_cache);
             let on_leave = crate::talk::comms::on_leave(career, p.id);
             let on_intl = career
                 .intl
@@ -6936,7 +6976,7 @@ fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaV
         // A neutral ground is not in a town with a map.
         for p in Place::AWAY.into_iter().filter(|p| *p != Place::Town || super::city::town_now(world, career).is_some()) {
             let (minutes, _) = route(world, career, Some(&a), p);
-            let people = people_at(world, career, p).len();
+            let people = cached_people(&mut people_by_place, world, career, p, &wb_cache).len();
             let (active_event, status_hint) = place_status(world, career, p, people, Some(&a), n.minute);
             places.push(PlaceInfo {
                 place: p,
@@ -6959,7 +6999,7 @@ fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaV
             continue;
         }
         let (minutes, _) = route(world, career, None, p);
-        let people = if n.away.is_some() { 0 } else { people_at(world, career, p).len() };
+        let people = if n.away.is_some() { 0 } else { cached_people(&mut people_by_place, world, career, p, &wb_cache).len() };
         let (active_event, status_hint) = if n.away.is_some() {
             (None, None)
         } else {
@@ -7143,7 +7183,7 @@ fn view_inner(world: &World, career: &Career, include_calendar: bool) -> AgendaV
             .agenda
             .vip_alerts
             .iter()
-            .filter(|a| people_at(world, career, a.place).contains(&a.who))
+            .filter(|a| cached_people(&mut people_by_place, world, career, a.place, &wb_cache).contains(&a.who))
             .map(|a| {
                 let mut cloned = a.clone();
                 cloned.same_place = a.place == n.place;
@@ -8171,5 +8211,17 @@ mod tests {
         career.agenda.start_place = Some(Place::Office);
         assert_eq!(day_start_setting(&career), DayStart::Custom { minute: DEFAULT_START_MINUTE, place: Place::Office });
     }
-}
 
+    #[test]
+    fn ensure_today_and_read_hud_match_mut_hud() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 97);
+        ensure_today(&world, &mut career);
+        let read_v = view_hud_read(&world, &career);
+        let mut_v = view_hud(&world, &mut career);
+        assert_eq!(
+            serde_json::to_value(&read_v).unwrap(),
+            serde_json::to_value(&mut_v).unwrap(),
+            "read-only HUD after ensure_today must match mutable view_hud"
+        );
+    }
+}

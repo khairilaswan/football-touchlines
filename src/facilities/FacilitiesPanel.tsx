@@ -1,15 +1,19 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { CountUp } from "../ui/motion";
 import { money, niceDate } from "../api";
 import Tabs from "../ui/Tabs";
 import Modal from "../ui/Modal";
 import Icon from "../ui/icons";
 import { facilitiesApi } from "./api";
-import type { ActionOption, FacilitiesChange, FacilitiesView, FacilityKind, FacilityRow, SituationAnswer, SituationRow } from "./types";
+import type { ActionOption, FacilitiesChange, FacilitiesView, FacilityKind, FacilityRow } from "./types";
 import { NationLink } from "../intl/NationLink";
 import "./facilities.css";
-import EstateView from "./estate/EstateView";
 import { FarewellIfCustom } from "./estate/Farewell";
+import { SituationButtons } from "./SituationButtons";
+
+export { SituationButtons };
+
+const EstateView = lazy(() => import("./estate/EstateView"));
 
 type Section = "estate" | "all" | "legacy" | "situations" | "board" | "log";
 
@@ -155,28 +159,6 @@ function FacilityCard({ facility: f, busy, onAction }: { facility: FacilityRow; 
         </div>
       </details>
     </article>
-  );
-}
-
-/** The three answers to a reported problem; shared with the arrival popup. */
-export function SituationButtons({ s, onAnswer, busy }: { s: SituationRow; onAnswer: (a: SituationAnswer) => void; busy: boolean }) {
-  return (
-    <div className="row tight wrap">
-      <button
-        className="primary"
-        disabled={busy}
-        onClick={() => onAnswer("fix")}
-        data-tip={s.fix_to_board ? "Beyond what you can sign off: the repair goes to the next board meeting." : "Proper repair. Condition goes well up."}
-      >
-        {s.fix_to_board ? `Put it to the board (${money(s.fix_cost)})` : `Fix it properly (${money(s.fix_cost)})`}
-      </button>
-      <button className="secondary" disabled={busy} onClick={() => onAnswer("patch")} data-tip="A cheap patch. It helps a little, and it may come back.">
-        Patch it up ({money(s.patch_cost)})
-      </button>
-      <button className="secondary" disabled={busy} onClick={() => onAnswer("leave")} data-tip="Costs nothing now. Condition drops, and whoever reported it notices.">
-        Leave it
-      </button>
-    </div>
   );
 }
 
@@ -339,16 +321,18 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
       />
 
       {section === "estate" && (
-        <EstateView
-          key={v.club}
-          view={v}
-          busy={busy}
-          error={error}
-          submit={change}
-          board={() => setSection("board")}
-          problems={() => setSection("situations")}
-          card={(facility) => <FacilityCard facility={facility} busy={busy} onAction={(a) => setConfirm({ f: facility, a })} />}
-        />
+        <Suspense fallback={<p className="muted">Loading club estate…</p>}>
+          <EstateView
+            key={v.club}
+            view={v}
+            busy={busy}
+            error={error}
+            submit={change}
+            board={() => setSection("board")}
+            problems={() => setSection("situations")}
+            card={(facility) => <FacilityCard facility={facility} busy={busy} onAction={(a) => setConfirm({ f: facility, a })} />}
+          />
+        </Suspense>
       )}
 
       {section === "legacy" && (

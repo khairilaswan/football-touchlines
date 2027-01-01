@@ -51,6 +51,17 @@ pub(crate) fn load_settings(app: &tauri::AppHandle) -> SaveSettings {
     std::fs::read_to_string(dir.join(OPTIONS_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
+pub(crate) const PREVIEW_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CachedPreview {
+    pub version: u32,
+    pub file_size: u64,
+    pub file_mtime_nanos: u128,
+    pub world_seed: String,
+    pub snapshot: serde_json::Value,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct SlotMeta {
     pub label: String,
@@ -61,6 +72,9 @@ pub(crate) struct SlotMeta {
     /// Seconds since 1970.
     pub saved_at: u64,
     pub auto: bool,
+    /// Cached title-screen preview matching the `.fsw` file's size and mtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<CachedPreview>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,11 +104,17 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+pub(crate) fn file_stamp(path: &Path) -> Option<(u64, u128)> {
+    let m = std::fs::metadata(path).ok()?;
+    let nanos = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some((m.len(), nanos))
+}
+
 fn meta_path(save: &Path) -> PathBuf {
     save.with_extension("json")
 }
 
-fn read_meta(save: &Path) -> Option<SlotMeta> {
+pub(crate) fn read_meta(save: &Path) -> Option<SlotMeta> {
     serde_json::from_str(&std::fs::read_to_string(meta_path(save)).ok()?).ok()
 }
 
@@ -122,7 +142,13 @@ pub(crate) fn write(path: &Path, world: &World, career: &Career, label: &str, au
     }
     db::save_career(path, world, career).map_err(|e| e.to_string())?;
     let h = view::header(world, career);
-    let meta = SlotMeta { label: label.into(), club: h.club, seat: h.seat_title, date: career.date, season: career.season.year, saved_at: now(), auto };
+    let club = h.club.clone();
+    let seat = h.seat_title.clone();
+    let preview = file_stamp(path).and_then(|(file_size, file_mtime_nanos)| {
+        let snapshot = serde_json::to_value(crate::Loaded { summary: fsw_core::summary::summarize(world), career: Some(h) }).ok()?;
+        Some(CachedPreview { version: PREVIEW_VERSION, file_size, file_mtime_nanos, world_seed: world.meta.seed.to_string(), snapshot })
+    });
+    let meta = SlotMeta { label: label.into(), club, seat, date: career.date, season: career.season.year, saved_at: now(), auto, preview };
     // The sidecar is swapped in whole. If it cannot be written, the old one
     // goes, so the slot list never shows the previous save's date and label
     // for the new game (it falls back to the file itself).

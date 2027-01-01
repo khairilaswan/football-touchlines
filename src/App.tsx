@@ -1,14 +1,15 @@
 import { Suspense, lazy, useEffect, useState } from "react";
 import { api, inDesktop } from "./api";
 import { refreshLayoutState, setLiveEdit } from "./layout/store";
-import type { CareerHeader, Loaded, WorldSummary } from "./types";
+import { loadCareerScreenModule, preloadCareerScreen } from "./screens/career/preload";
+import type { CareerBootstrap, CareerHeader, Loaded, WorldSummary } from "./types";
 import { usePrefs } from "./ui/prefs";
-import TopBarStabilityPreview from "./themelab/TopBarStabilityPreview";
 import { installGlobalTableSort } from "./ui/tableSort";
 
 const StartScreen = lazy(() => import("./screens/StartScreen"));
 const WorldScreen = lazy(() => import("./screens/WorldScreen"));
-const CareerScreen = lazy(() => import("./screens/career/CareerScreen"));
+const CareerScreen = lazy(loadCareerScreenModule);
+const TopBarStabilityPreview = lazy(() => import("./themelab/TopBarStabilityPreview"));
 const SceneLab = lazy(() => import("./scenelab/SceneLab"));
 const ThemeLab = lazy(() => import("./themelab/ThemeLab"));
 const V4GamePreview = lazy(() => import("./screens/career/V4GamePreview"));
@@ -16,9 +17,16 @@ const Match3DPreview = lazy(() => import("./screens/career/live/Match3DPreview")
 const MatchLabPreview = lazy(() => import("./devstudio/lab/MatchLabPreview"));
 const LiveHighlightPreview = lazy(() => import("./screens/career/live/LiveHighlightPreview"));
 
+const careerLoadingFallback = (
+  <main className="stage-screen" style={{ display: "grid", placeItems: "center", minHeight: "100vh" }}>
+    <p className="muted">Loading game…</p>
+  </main>
+);
+
 export default function App() {
   const [world, setWorld] = useState<WorldSummary | null>(null);
   const [career, setCareer] = useState<CareerHeader | null>(null);
+  const [bootstrap, setBootstrap] = useState<CareerBootstrap | null>(null);
   /** Changes when a different save is loaded, so the career screen starts fresh. */
   const [loads, setLoads] = useState(0);
   /** Show the first-day tour when the career opens. */
@@ -61,8 +69,17 @@ export default function App() {
       if (gone || !summary) return;
       const header = await api.careerHeader().catch(() => null);
       if (gone) return;
+      let boot: CareerBootstrap | null = null;
+      if (header) {
+        [, boot] = await Promise.all([
+          preloadCareerScreen(),
+          api.careerBootstrap().catch(() => null),
+        ]);
+      }
+      if (gone) return;
       setWorld(summary);
-      setCareer(header);
+      setBootstrap(boot);
+      setCareer(boot?.header ?? header);
     })();
     return () => {
       gone = true;
@@ -110,10 +127,12 @@ export default function App() {
   if (!inDesktop || forceSceneLab || forceThemeLab || forceV4Preview) {
     if (browserLab === "hud") {
       return (
-        <TopBarStabilityPreview
-          onOpenV4Preview={() => setBrowserLab("v4")}
-          onOpenThemeLab={() => setBrowserLab("theme")}
-        />
+        <Suspense fallback={<div style={{ padding: 24, color: "#cbd5e1" }}>Loading Preview…</div>}>
+          <TopBarStabilityPreview
+            onOpenV4Preview={() => setBrowserLab("v4")}
+            onOpenThemeLab={() => setBrowserLab("theme")}
+          />
+        </Suspense>
       );
     }
     if (browserLab === "scene") {
@@ -141,21 +160,24 @@ export default function App() {
   }
   const exit = () => {
     setLiveEdit(false);
+    setBootstrap(null);
     setCareer(null);
     setWorld(null);
   };
   if (career)
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={careerLoadingFallback}>
         <CareerScreen
           key={loads}
           initial={career}
+          bootstrap={bootstrap}
           tour={tour}
           onTourDone={() => setTour(false)}
           onExit={exit}
-          onLoaded={(l: Loaded) => {
+          onLoaded={(l: Loaded, b?: CareerBootstrap | null) => {
             setWorld(l.summary);
-            setCareer(l.career);
+            setBootstrap(b ?? null);
+            setCareer(b?.header ?? l.career);
             setLoads((n) => n + 1);
           }}
         />
@@ -163,23 +185,36 @@ export default function App() {
     );
   if (!world)
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={careerLoadingFallback}>
         <StartScreen
-          onReady={(l: Loaded) => {
+          onReady={(l: Loaded, b?: CareerBootstrap | null) => {
             setWorld(l.summary);
-            setCareer(l.career);
+            setBootstrap(b ?? null);
+            setCareer(b?.header ?? l.career);
           }}
-          onStarted={(h, summary, showTour) => {
+          onStarted={(h, summary, showTour, b) => {
             setWorld(summary);
             setTour(showTour);
-            setCareer(h);
+            setBootstrap(b ?? null);
+            setCareer(b?.header ?? h);
           }}
         />
       </Suspense>
     );
   return (
-    <Suspense fallback={null}>
-      <WorldScreen summary={world} onExit={exit} onCareer={setCareer} />
+    <Suspense fallback={careerLoadingFallback}>
+      <WorldScreen
+        summary={world}
+        onExit={exit}
+        onCareer={async (h) => {
+          const [, boot] = await Promise.all([
+            preloadCareerScreen(),
+            api.careerBootstrap().catch(() => null),
+          ]);
+          setBootstrap(boot);
+          setCareer(boot?.header ?? h);
+        }}
+      />
     </Suspense>
   );
 }

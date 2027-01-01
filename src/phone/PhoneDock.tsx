@@ -1,17 +1,30 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TalkKind, Who } from "../types";
 import type { Opening } from "../comms/types";
 import { useOpenChats, type OpenChat } from "../talk/openChats";
 import { phoneApi, subscribePhoneOpen } from "./api";
-import type { PhoneApp, PhoneView } from "./types";
+import type { PhoneApp, PhoneBadge, PhoneView } from "./types";
 import KickChatApp from "./KickChatApp";
 import { CallsApp, ContactsApp } from "./ContactsAndCallsApps";
 import { KickFeedMiniApp, NewsMiniApp } from "./MiniApps";
 import { useDraggablePhone } from "./useDraggablePhone";
 import "./phone.css";
 
+function badgeFromView(v: PhoneView): PhoneBadge {
+  return {
+    clock: v.clock,
+    silent: v.silent,
+    unread_kickchat: v.unread_kickchat,
+    unread_calls: v.unread_calls,
+    pending_invites: v.pending_invites,
+    unread_news: v.unread_news,
+    incoming_call: v.incoming_call,
+  };
+}
+
 export default function PhoneDock({
   refresh,
+  initialBadge,
   disabled,
   onStartPhoneCall,
   onResumeOpenChat,
@@ -21,6 +34,7 @@ export default function PhoneDock({
   onOpenChange,
 }: {
   refresh: number;
+  initialBadge?: PhoneBadge | null;
   disabled?: boolean;
   onStartPhoneCall: (kind: TalkKind, opening: Opening) => void;
   onResumeOpenChat: (chat: OpenChat) => void;
@@ -31,6 +45,7 @@ export default function PhoneDock({
 }) {
   const [open, setOpen] = useState(false);
   const [app, setApp] = useState<PhoneApp>("kickchat");
+  const [badge, setBadge] = useState<PhoneBadge | null>(() => initialBadge ?? null);
   const [view, setView] = useState<PhoneView | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [dialWho, setDialWho] = useState<Who | null>(null);
@@ -38,6 +53,7 @@ export default function PhoneDock({
   const [findQuery, setFindQuery] = useState("");
   const [preselectedVia, setPreselectedVia] = useState<Who | null>(null);
   const phoneDrag = useDraggablePhone();
+  const skipInitialBadgeFetchRef = useRef(initialBadge != null);
 
   const activeCalls = useOpenChats().filter((c) => c.method === "phone");
 
@@ -49,14 +65,31 @@ export default function PhoneDock({
     try {
       const v = await phoneApi.view();
       setView(v);
+      setBadge(badgeFromView(v));
+    } catch {
+      // No active career yet
+    }
+  }, []);
+
+  const loadBadge = useCallback(async () => {
+    try {
+      setBadge(await phoneApi.badge());
     } catch {
       // No active career yet
     }
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load, refresh]);
+    if (open) {
+      void load();
+      return;
+    }
+    if (refresh === 0 && skipInitialBadgeFetchRef.current) {
+      skipInitialBadgeFetchRef.current = false;
+      return;
+    }
+    void loadBadge();
+  }, [open, load, loadBadge, refresh]);
 
   // Listen for global openPhone(...) intents from PlayerProfile, Comms, etc.
   useEffect(() => {
@@ -119,9 +152,10 @@ export default function PhoneDock({
 
   if (disabled) return null;
 
-  const incoming = view?.incoming_call ?? null;
+  const summary = open && view ? badgeFromView(view) : badge ?? (view ? badgeFromView(view) : null);
+  const incoming = summary?.incoming_call ?? null;
   const totalUnread =
-    (view ? view.unread_kickchat + view.unread_calls + view.pending_invites : 0) + activeCalls.length;
+    (summary ? summary.unread_kickchat + summary.unread_calls + summary.pending_invites : 0) + activeCalls.length;
 
   const openDm = async (who: Who) => {
     try {
@@ -158,7 +192,7 @@ export default function PhoneDock({
     if (!incoming) return;
     try {
       const res = await phoneApi.answerIncoming();
-      await load();
+      await (open ? load() : loadBadge());
       onChanged();
       if (res.talk_kind) {
         onStartPhoneCall(res.talk_kind, {
@@ -170,17 +204,17 @@ export default function PhoneDock({
         });
       }
     } catch {
-      await load();
+      await (open ? load() : loadBadge());
     }
   };
 
   const declineIncoming = async (quickText: string | null) => {
     try {
       await phoneApi.declineIncoming(quickText);
-      await load();
+      await (open ? load() : loadBadge());
       onChanged();
     } catch {
-      await load();
+      await (open ? load() : loadBadge());
     }
   };
 
@@ -195,7 +229,7 @@ export default function PhoneDock({
                 <span className="phone-incoming-label">
                   📞 Incoming Call{incoming.urgent ? " · URGENT" : ""}
                 </span>
-                <span className="small" style={{ opacity: 0.75 }}>{view?.clock}</span>
+                <span className="small" style={{ opacity: 0.75 }}>{summary?.clock}</span>
               </div>
               <div>
                 <strong style={{ fontSize: 14 }}>{incoming.name}</strong>
@@ -247,13 +281,12 @@ export default function PhoneDock({
               onClick={() => {
                 if (phoneDrag.consumeSuppressedClick()) return;
                 setOpen(true);
-                load();
               }}
               title="Open Phone (Press P) · Drag to move anywhere on screen"
             >
               <span aria-hidden>📱</span>
               <span>Phone</span>
-              {view?.silent && <span title="Silent / Do Not Disturb">🔕</span>}
+              {summary?.silent && <span title="Silent / Do Not Disturb">🔕</span>}
               {totalUnread > 0 && <span className={`phone-badge ${incoming || activeCalls.length > 0 ? "green" : ""}`}>{totalUnread}</span>}
             </button>
           </div>

@@ -131,11 +131,13 @@ const RAIL_SCENES: SceneId[] = [
 export default function PortalV2({
   header,
   refresh,
+  bootstrapPortal,
   onTab,
   onChange,
 }: {
   header: CareerHeader;
   refresh: number;
+  bootstrapPortal?: import("../../types").PortalBootstrap | null;
   onTab: (t: Tab) => void;
   onChange: () => void;
   onResume: (c: { id: number; kind: TalkKind }) => void;
@@ -148,7 +150,7 @@ export default function PortalV2({
 
   const [agenda, setAgenda] = useState<AgendaView | null>(null);
   const [inbox, setInbox] = useState<Message[]>([]);
-  const [table, setTable] = useState<TableView | null>(null);
+  const [table, setTable] = useState<TableView | null>(() => bootstrapPortal?.table ?? null);
   const [virtualScene, setVirtualScene] = useState<SceneId | null>(null);
   const [doorOpen, setDoorOpen] = useState(false);
   const [pressOpen, setPressOpen] = useState(false);
@@ -157,13 +159,15 @@ export default function PortalV2({
 
   useEffect(() => {
     api.inbox().then(setInbox).catch(() => setInbox([]));
-    api.leagueTable(header.competition_id).then(setTable).catch(() => setTable(null));
+    if (!(refresh === 0 && bootstrapPortal)) {
+      api.leagueTable(header.competition_id).then(setTable).catch(() => setTable(null));
+    }
     if (!person) {
       agendaApi.view().then(setAgenda).catch(() => setAgenda(null));
     } else {
       setAgenda(null);
     }
-  }, [refresh, header.competition_id, person]);
+  }, [refresh, header.competition_id, person, bootstrapPortal]);
 
   // Real place comes from agenda when available; virtualScene handles Club Shop or non-agenda preview.
   const activeScene: SceneId = virtualScene ?? (agenda?.active ? agenda.now.place : "office");
