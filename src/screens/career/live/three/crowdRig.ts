@@ -2,6 +2,7 @@ import * as T from "three";
 import type { CrowdCue } from "./atmosphere";
 import type { Matchday } from "../../../../matchday";
 import { perEnd, reaction, temperament } from "./crowdPoses";
+import { walkFrames } from "./crowdExits";
 
 const { sin, sqrt, max, min } = Math;
 const { lerp } = T.MathUtils;
@@ -15,16 +16,18 @@ const width = (bone.boot + otherSide + 1) * 3 + 1;
 
 export function crowdRig() {
   const people = Array.from({ length: perEnd * 2 }, (_, i) => temperament(i));
-  const data = new Float32Array(width * 4 * people.length);
-  const texture = new T.DataTexture(data, width, people.length, T.RGBAFormat, T.FloatType);
+  const data = new Float32Array(width * 4 * (people.length + walkFrames));
+  const texture = new T.DataTexture(data, width, people.length + walkFrames, T.RGBAFormat, T.FloatType);
   const body = new T.Matrix4(), part = new T.Matrix4(), rotation = new T.Euler();
   const origin = new T.Vector3(), end = new T.Vector3(), hinge = new T.Vector3();
   const x = new T.Vector3(), y = new T.Vector3(), z = new T.Vector3(), pole = new T.Vector3();
   const target = new T.Vector3();
   let row = 0;
+  const turn = new T.Matrix4(), turned = new T.Matrix4();
+  let facingAway = false;
 
   function save(joint: number, matrix: T.Matrix4) {
-    const m = matrix.elements;
+    const m = (facingAway ? turned.multiplyMatrices(turn, matrix) : matrix).elements;
     let dest = row + joint * 12;
     for (let i = 0; i < 3; i++) {
       data[dest++] = m[i];
@@ -55,13 +58,42 @@ export function crowdRig() {
     segment(joint + 1, hinge, end);
   }
 
+  // Shared distance-indexed walk cycle. The stance foot moves backwards
+  // one half-stride while planted, then lifts to swing through.
+  for (let i = 0; i < walkFrames; i++) {
+    row = (people.length + i) * width * 4;
+    const phase = i / walkFrames;
+    const hip = 0.425 - 0.029 * Math.cos(phase * 4 * Math.PI);
+    body.makeRotationX(0.1).setPosition(0, hip, 0.26);
+    save(bone.body, body);
+    save(bone.head, part.makeRotationX(0.15).setPosition(0, hip + 0.59, 0.34));
+    for (const side of [-1, 1]) {
+      const k = side < 0 ? 0 : otherSide;
+      const t = (phase + (side < 0 ? 0 : 0.5)) % 1;
+      const swing = max(0, t * 2 - 1);
+      const foot = t < 0.5 ? 0.26 - 1.04 * t : -0.26 * Math.cos(swing * Math.PI);
+      origin.set(side * 0.092, hip, 0.26);
+      end.set(side * 0.098, -0.35 + 0.13 * sin(swing * Math.PI), 0.26 + foot);
+      pole.set(side * 0.13, 0, 1);
+      limb(k + bone.thigh, 0.413, 0.411);
+      save(k + bone.boot, part.makeRotationX(0.2 * sin(swing * Math.PI * 2)).setPosition(end));
+      origin.set(side * 0.18, hip + 0.475, 0.31);
+      end.set(side * 0.23, hip - 0.028, 0.37 - foot * 0.58);
+      pole.set(side * 0.15, -0.4, -1);
+      limb(k + bone.upper, 0.298, 0.261);
+      save(k + bone.hand, part.makeRotationX(2.8).setPosition(end));
+    }
+  }
+
   function sample(time: number, cues: readonly CrowdCue[], welcome: number, teams?: Matchday["teams"]) {
     let raised = false;
     for (let i = 0; i < people.length; i++) {
       row = i * width * 4;
       const person = people[i], { style, phase, tempo, lead, enthusiasm } = person;
-      const { up, roar, slump, clap, pump, tense, appeal, gap, bounce, sway, fidget, movement: move } =
+      const { up, roar, slump, clap, pump, tense, appeal, gap, bounce, sway, fidget, movement: move, turn: angle } =
         reaction(person, time, cues, welcome, teams);
+      facingAway = angle > 0;
+      if (facingAway) turn.makeRotationY(angle).setPosition(-0.25 * sin(angle), 0, 0.25 * (1 - Math.cos(angle)));
       const expression = row + width * 4 - 4;
       const link = move?.link ?? 0, five = move?.five ?? 0, pair = link + five;
       const flight = move?.flight ?? 0, dip = move?.compression ?? 0;

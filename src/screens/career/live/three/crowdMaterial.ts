@@ -1,5 +1,6 @@
 import * as T from "three";
 import type { Sunlight } from "./lighting";
+import { walkFrames } from "./crowdExits";
 
 // Both levels of detail use the same portrait, light and joint palette.
 // The atlas is a source of fabric as well as faces. Sample just the fronts
@@ -10,7 +11,8 @@ attribute vec2 part;
 attribute vec4 seat, portrait;
 attribute vec3 skin;
 uniform highp sampler2D joints;
-uniform vec2 departures;
+attribute vec4 travel;
+attribute vec3 stride;
 uniform sampler2D sunMap;
 uniform mat4 sunMatrix;
 uniform vec4 sunWay;
@@ -20,9 +22,20 @@ varying vec2 vPanel;
 flat varying vec3 vCloth;
 flat varying float vExpression;
 
-mat3x4 boneAt(int slot) {
-  ivec2 p = ivec2(3 * slot, int(seat.x));
+mat3x4 poseAt(int slot, int row) {
+  ivec2 p = ivec2(3 * slot, row);
   return mat3x4(texelFetch(joints,p,0), texelFetch(joints,p+ivec2(1,0),0), texelFetch(joints,p+ivec2(2,0),0));
+}
+
+mat3x4 boneAt(int slot) {
+  mat3x4 base = poseAt(slot, int(seat.x));
+  if (stride.x <= 0.) return base;
+  const int frames = ${walkFrames};
+  int first = textureSize(joints,0).y - frames;
+  float t = fract(stride.y) * float(frames);
+  mat3x4 walk = poseAt(slot, first + int(t)) * (1. - fract(t)) +
+                poseAt(slot, first + (int(t) + 1) % frames) * fract(t);
+  return base * (1. - stride.x) + walk * stride.x;
 }
 
 float sunSeat(mat4 place) {
@@ -86,8 +99,16 @@ const transform = /* glsl */ `
   }
   // Seat matrices were sized for a 60 cm picture. Preserve the small
   // differences in build while keeping the skeleton in metre units.
+  if (stride.x > 0.) {
+    float a = travel.w;
+    mat2 turn = mat2(cos(a),-sin(a),sin(a),cos(a));
+    transformed.xz = turn * (transformed.xz - vec2(0.,.26)) + vec2(0.,.26);
+    n.xz = turn * n.xz;
+    transformed *= stride.z;
+  }
   transformed.x /= .60;
-  if (fract(seed * 83.23) + .0001 <= mix(departures.x,departures.y,seat.y)) transformed.y -= 100.;
+  if (stride.x > 0.) transformed += travel.xyz;
+  if (stride.x < 0.) transformed = vec3(0.);
   float scarf = 1. - step(.24,fract(seed * 37.13));
   if (fabric == 8. && scarf == 0.) transformed = vec3(0.);
 
@@ -211,18 +232,17 @@ const shade = /* glsl */ `
 
 export function crowdMaterial(scene: T.Scene, map: T.Texture, joints: T.DataTexture, home: string, away: string, sheet?: T.Texture) {
   const material = new T.MeshBasicMaterial({ map, alphaTest: 0.39, side: T.DoubleSide });
-  const departures = new T.Vector2();
   const sun: Sunlight = scene.userData.sunlight ?? {
     sunMap: { value: null }, sunMatrix: { value: new T.Matrix4() }, sunWay: { value: new T.Vector4() },
   };
   material.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, sun, {
-      joints: { value: joints }, expressions: { value: sheet ?? map }, departures: { value: departures },
+      joints: { value: joints }, expressions: { value: sheet ?? map },
       home: { value: new T.Color(home) }, away: { value: new T.Color(away) },
     });
     s.vertexShader = vertex + s.vertexShader.replace("#include <begin_vertex>", transform);
     s.fragmentShader = fragment + s.fragmentShader.replace("#include <map_fragment>", shade);
   };
   material.addEventListener("dispose", () => joints.dispose());
-  return { material, departures };
+  return { material };
 }

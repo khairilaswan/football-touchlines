@@ -392,11 +392,13 @@ export class Crowd {
         group = ends[side],
         mood = this.moods[side];
       const energy = endEnergy(mood, this.minute, side ? -this.scoreDiff : this.scoreDiff, this.matchday?.teams[side]);
-      const bedLevel = energy.bed * this.remainingSupport(side);
+      const protest = this.matchday?.teams[side].campaign;
+      const hush = protest?.kind === "silence" || protest?.kind === "backs";
+      const bedLevel = energy.bed * this.remainingSupport(side) * (hush ? 0.09 : 1);
       customGain += bedLevel * (side ? away : 1 - away);
       block.bed.gain.setTargetAtTime(gain * bedLevel * levels[side], now, duck || !gain || mood.shock > 0.7 ? 0.1 : 0.42);
       const feeling = this.matchday?.teams[side];
-      if (!gain || !this.volume || this.loop || this.hushed || duck || now < block.nextWave || mood.shock > 0.3 ||
+      if (!gain || !this.volume || this.loop || this.hushed || duck || protest || feeling?.response || now < block.nextWave || mood.shock > 0.3 ||
           (feeling && Math.max(feeling.anticipation, feeling.dread) > 0.52)) continue;
       const { style, bed } = block;
       const first = block.waves++ === 0;
@@ -451,6 +453,48 @@ export class Crowd {
     // Independent voices add in power. A recovery can lift the remaining
     // supporters' mood, but cannot fill seats that have already emptied.
     return Math.sqrt(1 - (this.matchday?.departures[side] ?? 0));
+  }
+
+  /** Only the playback cursor crossing an onset can start a new sound.
+   * A camera change, pause or seek must not retrigger a chant. */
+  supporters(from: number, to: number) {
+    if (!this.matchday || this.stopped || !this.volume || !this.cfg.mix.masterGain || this.hushed) return;
+    for (const side of sides) {
+      const { response, campaign } = this.matchday.teams[side];
+      const cue = response ?? campaign;
+      if (!cue || cue.start <= from || cue.start > to) continue;
+      const slot = getSlotConfig(this.cfg, response?.source ?? "ambient");
+      if (slot.muted || (slot.customName && response && response.source !== "ambient")) continue;
+      const mix = this.cfg.mix;
+      const gain = slot.volume * this.atmosphere * this.support.crowd * this.support.levels[side] *
+        this.remainingSupport(side) * mix.reactivity * (response ? 1 : mix.ambientGain);
+      if (!gain || !mix.supporterGain) continue;
+      const { style, cheers } = this.blocks[side], group = this.support.ends[side];
+      const pitch = slot.pitch;
+      const kind = cue.kind;
+      if (kind === "silence" || kind === "backs") continue;
+      if (kind === "sub_boos" || kind === "boo" || kind === "walkout") {
+        this.reply(side, "boo", gain * (kind === "sub_boos" ? 0.92 : 0.7), pitch, cheers, 0.1);
+      } else if (kind === "groan") {
+        this.reply(side, "gasp", gain * 0.79, pitch * 0.91, cheers, 0.06);
+      } else if (kind === "chant" || kind === "sarcasm") {
+        const board = campaign?.target === "board";
+        const beat = response?.rhythm ?? (kind === "sarcasm" ? 0.87 : board ? 0.39 : 0.54);
+        if (kind === "chant") {
+          this.section(response ? style.lead : "protest", side, gain * 0.84, pitch, cheers, 5.3);
+          this.smallResponse(group, response ? "cheer" : "appeal", gain * mix.supporterGain * 0.63, pitch, cheers);
+        }
+        const clap = group.banks.stadium || group.banks.stand ? "groupClap" : "closeClap";
+        const rhythm = kind === "sarcasm" ? [0, 1, 2, 3, 4] : response ? [0, 1, 2, 4, 5, 6] :
+          board ? [0, 1, 3, 4, 6, 7] : [0, 0.5, 1, 2, 3, 3.5, 4, 5];
+        for (const t of rhythm) this.supporterCut(clap, gain * mix.supporterGain * 0.79, pitch, cheers, 0.12 + t * beat);
+      } else {
+        const strength = kind === "sympathy" ? 0.43 : kind === "ovation" ? 1 : 0.73;
+        this.reply(side, "clap", gain * strength, pitch, cheers, 0.23);
+        if (kind !== "sympathy")
+          this.claps(style, group, gain * strength * mix.supporterGain * 0.66, pitch, cheers, 0.44);
+      }
+    }
   }
 
   private fadeGoal() {
@@ -973,6 +1017,11 @@ export class Crowd {
         if (!level) return;
         const reaction = react(this.moods, m, team, this.minute, this.scoreDiff, this.matchday?.teams);
         this.review(m);
+        if ((m === "sub" || m === "injury") && team !== undefined &&
+            this.matchday?.teams[team].response?.source === m) {
+          this.updateBed();
+          return;
+        }
         // Away penalty takes are the home protest. The winners have their own cheer.
         const primary = m === "penalty_away" ? "penalty_home" : m;
         const [main, scale, tail] = responses[primary];

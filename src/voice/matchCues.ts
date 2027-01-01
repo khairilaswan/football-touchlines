@@ -9,6 +9,7 @@ import type { End } from "./supporters";
 import type { Call, FieldCue } from "./fieldAudio";
 
 export interface MatchAudio {
+  supporters?(from: number, to: number): void;
   field?(cue: FieldCue): void;
   bench?(kind: Call, team: End): void;
   opening?(): void;
@@ -172,6 +173,7 @@ export function playMatchInterval(c: MatchAudio, data: Interval) {
   const { track, events, notes, from, frame, fps, lastFrame, fast } = data;
   if (from < 0 || frame <= from || frame - from > fps * 6) return;
   if (!fast) {
+    c.supporters?.(from / fps, frame / fps);
     boards(c, data);
     for (const move of movesBetween(track?.moves, from, frame, fps)) contact(c, move, data);
   }

@@ -425,6 +425,10 @@ export function buildStands(
             const fan = unlike(Math.floor(random() * 24), previousFan, seatNoise);
             previousFan = fan;
             group.data.push(fan, visitors ? 1 : 0, random(), shade);
+            // Use the steps to the tunnel or the rear of an open stand.
+            const outlet = aisle && !small && rows > 5 && !(gap !== undefined && Math.abs(-w / 2 + 2.58 - gap) < 4.1);
+            group.routes!.push({ across: across + w / 2 - (aisle ? 0.67 : -0.44),
+              steps: (outlet ? 4 : rows) - row, rise, turn, tunnel: outlet });
           }
           if (close) {
             fittings.add(...pos(u, y + 0.39, d), 0.46, 0.075, 0.36, empty ? seatColour : 0x222636, yaw);
