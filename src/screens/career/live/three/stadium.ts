@@ -693,7 +693,7 @@ export async function createStadium(
         const wallTime = (now - startWallMs) / 1000;
         const time = f.viewFrame / f.fps;
         const [minute, extra] = minuteParts(f.periods, f.fps, f.viewFrame);
-        const pulse = matchPulse(events, f.viewFrame, f.fps, f.periods, occasion, f.total - 1);
+        const pulse = matchPulse(events, f.viewFrame, f.fps, f.periods, occasion, f.total - 1, f.play);
         const ballSpeed = mode === "director" ? lead(f).speed : 0;
         const angle = selectAngle(mode, f, pulse, opts, attendance?.attendance !== 0, actors, dynamicDirector, ballSpeed);
         const intro = angle === "stadium_pan" || angle === "procession" || angle === "photo" || angle === "huddle";
@@ -737,7 +737,7 @@ export async function createStadium(
           lastRatio = ratio;
         }
         ctx.setTransform(hudRatio, 0, 0, hudRatio, 0, 0);
-        players.step(f, actors, events, dt);
+        players.step(f, actors, events, dt, undefined, pulse.matchday.goal);
         // Cameras, contact shadow and mesh must see the same held ball.
         // Keep the shared frame intact for the 2D view and replay logic.
         const held = players.handBall;

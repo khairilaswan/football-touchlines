@@ -388,7 +388,9 @@ export class Crowd {
       const energy = endEnergy(mood, this.minute, side ? -this.scoreDiff : this.scoreDiff, this.matchday?.teams[side]);
       customGain += energy.bed * (side ? away : 1 - away);
       block.bed.gain.setTargetAtTime(gain * energy.bed * levels[side], now, duck || !gain || mood.shock > 0.7 ? 0.1 : 0.42);
-      if (!gain || !this.volume || this.loop || this.hushed || duck || now < block.nextWave || mood.shock > 0.3) continue;
+      const feeling = this.matchday?.teams[side];
+      if (!gain || !this.volume || this.loop || this.hushed || duck || now < block.nextWave || mood.shock > 0.3 ||
+          (feeling && Math.max(feeling.anticipation, feeling.dread) > 0.52)) continue;
       const { style, bed } = block;
       const first = block.waves++ === 0;
       block.nextWave =
@@ -659,7 +661,7 @@ export class Crowd {
   }
 
   /** Only audible, accepted events advance a shuffle. Uploads replace the whole cue. */
-  private cue(id: SoundOccasion, play: (gain: number, pitch: number) => void, minimum = 0, impact?: Impact, customSide?: End) {
+  private cue(id: SoundOccasion, play: (gain: number, pitch: number) => void, minimum = 0, impact?: Impact, customSide?: End, customGain = 1) {
     if (this.stopped || !this.volume || !this.cfg.mix.masterGain) return;
     const slot = getSlotConfig(this.cfg, id);
     const mix = this.cfg.mix;
@@ -686,7 +688,7 @@ export class Crowd {
         0,
         buf.duration,
         slot.pitch * (impact?.pitch ?? 1),
-        gain * (impact?.gain ?? 1) * scale * 0.85,
+        gain * (impact?.gain ?? 1) * scale * customGain * 0.85,
         0,
         0.003,
         0.05,
@@ -868,10 +870,12 @@ export class Crowd {
   moment(m: CrowdMoment, fast = false, team?: End, strength = 1) {
     if (fast && !bigMoments.includes(m)) return;
     const goal = m === "goal_home" || m === "goal_away";
+    const moment = goal && !this.preview ? this.matchday?.teams[m === "goal_home" ? 0 : 1].goal : undefined;
     if (!this.preview && !fast) {
       const side = eventEnd(m, team) ?? 0;
-      if (goal) this.bench(this.matchday?.teams[side].comeback != null ? "encourage" : "celebrate", side);
-      else if (m === "save" || m === "rescue") this.bench("saved", side);
+      if (goal) {
+        if (moment?.kind !== "consolation") this.bench(moment?.kind === "pursuit" ? "encourage" : "celebrate", side);
+      } else if (m === "save" || m === "rescue") this.bench("saved", side);
       else if (m === "miss" || m === "woodwork") this.bench("miss", side);
       else if (m.startsWith("decision_")) this.bench("appeal", side);
       else if (m === "sub") this.bench("encourage", side);
@@ -904,17 +908,32 @@ export class Crowd {
             block = this.blocks[side];
           const volume = level * this.support.levels[side];
           if (!volume) continue;
-          if (goal) block.nextWave = Math.max(block.nextWave, this.c.currentTime + 7);
+          if (goal) block.nextWave = Math.max(block.nextWave, this.c.currentTime + (moment?.peak ?? 5) + 2);
           const dest = m === "var_check" ? this.room.ends[side].input : block.cheers;
           if (reaction.side === undefined || reaction.side === side) {
             const amount = volume * reaction.intensity;
+            if (moment?.kind === "consolation") {
+              // Scattered applause in the scoring section. Do not queue an
+              // eight-second roar, a mass chant or a gasp from the other end.
+              this.claps(block.style, group, amount * this.cfg.mix.supporterGain, pitch, dest, 0.12);
+              continue;
+            }
             if (group.banks.stadium) this.arrange(primary, this.pick(primary), amount * group.banks.stadium, pitch, dest, side);
             this.smallResponse(group, main, amount * scale, pitch, dest);
             if (!fast) {
               if (tail) this.smallResponse(group, tail, amount * 0.46, pitch, dest, goal ? 1.1 : 0.45);
               if (goal || m === "var_roar") {
-                this.section(block.style.lead, side, amount * 0.72, pitch, dest, 5.6, 0.68);
+                const surge = moment?.surge ?? 0;
+                const length = Math.min(sections[block.style.lead].length, 5.6 + 2.8 * surge, moment?.peak ?? 5.6);
+                this.section(block.style.lead, side, amount * 0.72, pitch, dest, length, 0.68);
                 this.claps(block.style, group, amount * this.cfg.mix.supporterGain * 0.53, pitch, dest, 1.25);
+                if (surge > 0.28) {
+                  // A second wave uses the club's existing response bank. Keep
+                  // it on the same bus so VAR and replay seeks can silence it.
+                  const wave = block.style.answer === "protest" ? block.style.lead : block.style.answer;
+                  this.section(wave, side, amount * surge * 0.69, pitch, dest, Math.min(6.8, sections[wave].length), length + 0.23);
+                  this.claps(block.style, group, amount * surge * this.cfg.mix.supporterGain * 0.48, pitch, dest, length + 0.52);
+                }
               } else if (m === "red" || m === "card" || m.startsWith("decision_") || m === "var_boo") {
                 this.reply(side, "boo", amount * (m === "red" ? 0.64 : 0.36), pitch, dest, 0.2);
               } else if (m.startsWith("set_piece_") || m.startsWith("penalty_")) {
@@ -936,6 +955,7 @@ export class Crowd {
       0,
       undefined,
       this.preview ? undefined : m === "penalty_away" ? 0 : eventEnd(m, team),
+      moment?.gain ?? 1,
     );
   }
 

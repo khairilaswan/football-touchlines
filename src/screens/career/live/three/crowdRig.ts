@@ -74,7 +74,7 @@ export function crowdRig() {
       const yaw = 0.072 * rocking + lead * (0.12 * pump + 0.1 * fidget);
       body.makeRotationFromEuler(rotation.set(lean, yaw, sway, "YXZ")).setPosition(-sway * 0.18, height, forward);
       save(bone.body, body);
-      const glance = sin(time * 0.57 + phase) * 0.19 + 0.105 * sin(time * 1.27 + phase * 5);
+      const glance = (sin(time * 0.57 + phase) * 0.19 + 0.105 * sin(time * 1.27 + phase * 5)) * (1 - 0.78 * tense);
       const nod = 0.053 * clap * (1 - gap) + 0.022 * breath;
       part.makeRotationFromEuler(rotation.set(0.106 - 0.73 * lean + 0.28 * slump - 0.125 * roar + nod, glance, -sway * 0.45, "YXZ"));
       part.setPosition(0, 0.595 + 0.004 * breath, 0.026).premultiply(body);
@@ -97,6 +97,8 @@ export function crowdRig() {
         end.set(side * lerp(spread, 0.213, up), 0.139 - up * 0.102 + 0.017 * rocking, 0.303 - up * 0.185);
         end.lerp(target.set(-side * 0.113, main ? 0.32 : 0.249, main ? 0.197 : 0.166), fold);
         end.lerp(target.set(side * 0.043, 0.549, 0.168), chin);
+        const brace = tense * (1 - max(slump, clap, appeal, roar, pump));
+        end.lerp(target.set(side * (0.09 + 0.12 * style), main && style > 0.67 ? 0.52 : 0.18 + 0.12 * up, 0.32), brace);
         const applause = clap * (1 - pump);
         end.lerp(target.set(side * (0.041 + 0.148 * gap), 0.36 + 0.16 * tempo + 0.035 * gap, 0.395 - 0.035 * gap), applause);
         // One fist can lead, the other can stay at chest height. Lift in

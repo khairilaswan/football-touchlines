@@ -844,8 +844,9 @@ export default function LiveMatchScreen({
   );
   const activeStadium = betweenHighlights ? null : stadium;
   const occasion = useMemo(() => matchOccasion(start), [start]);
-  const matchday = useMemo(() => matchdayAt(occasion, events, frame, fps, periods, engineDone ? frameCount - 1 : undefined),
-    [occasion, events, frame, fps, periods, engineDone, frameCount]);
+  const matchday = useMemo(() => matchdayAt(occasion, events, frame, fps, periods, engineDone ? frameCount - 1 : undefined, {
+    frames: stream.frames, ball_state: stream.ball_state, frame_len: fl, pitch_length: start.pitch_length, pitch_width: start.pitch_width,
+  }), [occasion, events, frame, fps, periods, engineDone, frameCount, fl, start, stream]);
   const talkScene = useMemo(() => ({ start, quality, short: tight, matchday }), [start, quality, tight, matchday]);
   // Single synthetic centre-spot frame so 3D stadium pan/walkout/huddle can render
   // before `matchStep` buffers frame 1.

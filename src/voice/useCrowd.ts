@@ -142,9 +142,10 @@ export function useCrowd({
     // fire a cue once, even if a number of frames pass between renders.
     if (!c || from < 0 || frame <= from || (!playing && !reachedEnd) || quiet || frame - from > fps * 6) return;
     const fast = c.isFast(speed);
-    c.setPressure(fast ? 0 : pressureAt(track, frame, pitchLength, stride));
+    const pressure = matchday ? matchday.teams[0].anticipation - matchday.teams[1].anticipation : pressureAt(track, frame, pitchLength, stride);
+    c.setPressure(fast ? 0 : pressure);
     playMatchInterval(c, { track, events, notes, from, frame, lastFrame, fps, fast, pitchLength, pitchWidth, stride, periods, listener, referee });
-  }, [events, notes, frame, lastFrame, speed, quiet, playing, fps, track, pitchLength, pitchWidth, stride, periods, listener, referee]);
+  }, [events, notes, frame, lastFrame, speed, quiet, playing, fps, track, pitchLength, pitchWidth, stride, periods, listener, referee, matchday]);
 
   const trigger = useCallback((m: CrowdMoment) => {
     crowd.current?.moment(m, false);

@@ -125,6 +125,27 @@ test("away set pieces, skills, calls and last-ditch defending reach the correct 
   assert.deepEqual(run({ track: t }).calls, ["steal_away/1"]);
 });
 
+test("a tracked shot builds suspense until the first visible exit, without a second groan after a post or save", () => {
+  const t = track([]);
+  t.ball_state.fill(5);
+  t.ball_state.fill(6, 10);
+  const shot = event({ type: "shot", player: 8, on_target: false, xg: 0.5 }, 1);
+  const events = [shot];
+  const notes = [note({ type: "woodwork", bar: true, player: 8 }, 1, 9)];
+  const strike = run({ track: t, events }).calls;
+  assert.deepEqual(strike, ["kick", "chance_away/1"]);
+  assert.deepEqual(run({ track: t, events, notes }).calls, strike);
+  assert.deepEqual(run({ track: t, events: [event({ type: "shot", player: 8, on_target: true, xg: 0.5 }, 1)] }).calls, strike);
+  assert.deepEqual(run({ track: t, events, from: 5, frame: 9.99 }).calls, []);
+  assert.deepEqual(run({ track: t, events, from: 9.99, frame: 10 }).calls, ["miss/1"]);
+  assert.deepEqual(run({ track: t, events, from: 10, frame: 14 }).calls, []);
+  assert.deepEqual(run({ track: t, events, from: 4, frame: 11 }).calls, ["kick", "miss/1"]);
+  assert.deepEqual(run({ track: t, events, notes, from: 5, frame: 11 }).calls, ["post", "woodwork/1"]);
+  assert.deepEqual(run({ track: t, events: [shot, event({ type: "save", keeper: 1 }, 0, 9)], from: 5, frame: 11 }).calls, ["glove", "save/0"]);
+  t.ball_state[8] = 0;
+  assert.deepEqual(run({ track: t, events, from: 5, frame: 11 }).calls, []);
+});
+
 test("normal play, fast-forward, rewinds and period boundaries", () => {
   const events = [event({ type: "shot", player: 8, on_target: false, xg: 0.5 }, 1)];
   assert.deepEqual(run({ events }).calls, ["kick", "miss/1"]);

@@ -142,7 +142,10 @@ export function wavedFlags(
     const ease = T.MathUtils.smoothstep;
     for (const { type, team, age, release } of pulse.crowd) {
       if (type !== "goal") continue;
-      const party = ease(age, 0.3, 1.55) * (1 - ease(age, 9, 15)) * release;
+      const goal = pulse.matchday.goal;
+      if (!goal || goal.kind === "consolation") continue;
+      const party = ease(age, 0.3, 1.55 - 0.58 * goal.surge) *
+        (1 - ease(age, goal.peak, goal.duration)) * release * goal.participation;
       up.setComponent(team, Math.max(up.getComponent(team), party));
     }
     mesh.visible = Math.max(up.x, up.y) > 0.02;

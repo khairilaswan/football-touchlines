@@ -289,6 +289,9 @@ export function sampleMatch(
   const helping = spell?.helping(viewFrame);
   const other = spell?.loose(viewFrame, loose) ? { x: fx(loose.x), y: loose.z, z: fy(loose.y) } : undefined;
   return {
+    // Spectators see the same recorded play as the audio, before any camera
+    // flip or interpolated contact correction.
+    play: { frames: data, ball_state: track?.ball_state, frame_len: fl, pitch_length: L, pitch_width: W },
     L,
     W,
     viewFrame,

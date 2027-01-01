@@ -2,14 +2,15 @@ import { periodIndexAt } from "../../../../talk/filmHelpers";
 import { ease } from "./motion";
 import { randomStream } from "./surfaces";
 import type { MatchFrame } from "../matchFrame";
+import type { GoalReaction } from "../../../../goalReaction";
 import type { Id, MatchdayFacts, MatchEvent, MatchPlayer } from "../../../../types";
 
-/** How a scorer celebrates. The last two depend on the goal, not on taste. */
+/** Personal favourites. The match situation can override them. */
 export const FAVOURITES = [
   "slide", "leap", "roar", "point", "sky", "ear", "badge", "wings", "salute", "applause", "pumps", "rally",
   "bow", "boxing",
 ] as const;
-export type Celebration = (typeof FAVOURITES)[number] | "quiet" | "hurry";
+export type Celebration = (typeof FAVOURITES)[number] | "quiet" | "hurry" | "resigned";
 
 export interface GoalContext {
   /** Goals ahead once this one counts; negative while still behind. */
@@ -172,6 +173,7 @@ const HOLD: Record<Celebration, number> = {
   boxing: 2.25,
   quiet: 2.6,
   hurry: 2.9,
+  resigned: 1.6,
 };
 
 /** As long as the match engine lets the scorer stay (`celebration_for` in play.rs). */
@@ -189,7 +191,7 @@ export interface PartyGuests {
 
 // Everything here follows from the recorded track and the clock, looking
 // only backwards, so a pause, a seek and a live match all draw the same.
-export function party(f: MatchFrame, events: MatchEvent[], { people, derby, returning, matchday }: PartyGuests): Party | undefined {
+export function party(f: MatchFrame, events: MatchEvent[], { people, derby, returning, matchday }: PartyGuests, moment?: GoalReaction): Party | undefined {
   const { viewFrame, fps, slots, coords, at, f0 } = f;
   const score = matchday?.leg === 2 ? [...matchday.carried] : [0, 0];
   let goal: MatchEvent | undefined;
@@ -204,8 +206,10 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
   const { scorer: id, assist } = goal.kind;
   const age = (viewFrame - goal.frame) / fps;
   const { team, minute } = goal;
-  const lead = score[team] - score[1 - team];
-  const secs = celebrationSeconds(lead, minute);
+  const reaction = moment?.second === goal.frame / fps && moment.team === team ? moment : undefined;
+  const lead = reaction?.lead ?? score[team] - score[1 - team];
+  const surge = reaction?.surge ?? 0;
+  const secs = Math.min(celebrationSeconds(lead, minute), reaction?.duration ?? Infinity);
   // `stageMatch` keeps arms up for ten seconds. After a short party stay in
   // charge at no weight until then, or they would go up again.
   if (age > max(secs + 0.6, 10.1) || periodIndexAt(f.periods, goal.frame) !== periodIndexAt(f.periods, viewFrame)) return;
@@ -223,6 +227,11 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
     assisted: provider >= 0 && !!coords[provider],
     nth,
   });
+  if (style !== "quiet") {
+    if (reaction?.kind === "consolation") style = "resigned";
+    else if (reaction?.kind === "rout") style = "applause";
+    else if (surge > 0.55 && (style === "bow" || style === "applause")) style = "roar";
+  }
 
   // Follow the recorded run to see when he slows down at the corner, and
   // who gets to him first.
@@ -264,7 +273,9 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
   const [strong, weak] = hands.map((h) => star.arms[h]);
   const both = (w: number, pitch: number, lift: number, bend: number, palm = 0) =>
     star.arms.forEach((a) => pose(a, w, pitch, lift, bend, palm));
-  star.joy = style === "quiet" || style === "hurry" ? 0 : ease(age / 0.38) * out;
+  const subdued = style === "quiet" || style === "hurry" || style === "resigned";
+  const vigour = min(1, reaction?.intensity ?? 1);
+  star.joy = subdued ? 0 : vigour * ease(age / 0.38) * out;
   // Away from the middle of the pitch is where the crowd is.
   const crowd = atan2((him.xm - f.L / 2) / f.L, (him.ym - f.W / 2) / f.W);
   const upfield = atan2(f.L / 2 - him.xm, f.W / 2 - him.ym);
@@ -284,7 +295,7 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
   const ran = ease((hypot(spot[0] - before[0], spot[1] - before[1]) - 0.5) / 2);
   const heading = crowd + wrap(bearing(before, spot) - crowd) * ran;
   const behind =
-    style === "hurry"
+    style === "hurry" || style === "resigned"
       ? bearing(spot, [f.L / 2, f.W / 2])
       : style === "point" && coords[provider]
         ? bearing(spot, place(last, provider))
@@ -293,6 +304,9 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
 
   // The run to the corner.
   switch (runStyle) {
+    case "resigned":
+      star.nod = 0.22 * run;
+      break;
     case "slide":
     case "wings":
       pose(strong, run, -0.27, 1.24 + 0.13 * sin(age * 3.6), -0.42);
@@ -336,6 +350,11 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
   const s = sign,
     t = max(0, since);
   switch (style) {
+    case "resigned":
+      // Let the recorded stride continue. A glance to halfway, no victory pose.
+      face(star, upfield, s);
+      star.nod += 0.18 * s;
+      break;
     case "slide":
       star.kneel = span(t, 0, 0.32, length - 0.25, 0.7) * out;
       face(star, heading, max(s, star.kneel));
@@ -490,28 +509,28 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
 
   // Team-mates run to him, crowd round and share the hug.
   const order = [...joined].sort((a, b) => a[1] - b[1] || a[0] - b[0]).map(([slot]) => slot);
-  const subdued = style === "quiet" || style === "hurry";
   // Only the pair in the embrace share a rhythm. Others follow their own arrival.
-  const bounce = subdued ? 0 : 0.075 * max(0, sin(t * 6.2)) ** 2;
-  const hugger = style === "hurry" ? -1 : (order[0] ?? -1);
+  const bounce = subdued ? 0 : vigour * (0.075 + 0.025 * surge) * max(0, sin(t * 6.2)) ** 2;
+  const hugger = style === "hurry" || style === "resigned" ? -1 : (order[0] ?? -1);
   for (let i = team * 11; i < team * 11 + 11; i++) {
     const pos = coords[i];
     if (i === scorer || !pos) continue;
     const a = act();
     acts.set(i, a);
     const mood = seeded(slots[i] ?? i, 11);
+    if (style === "resigned" || (reaction?.kind === "rout" && mood > vigour)) continue;
     const rx = him.xm - pos.xm,
       rz = him.ym - pos.ym;
     const d = max(0.01, hypot(rx, rz));
-    const late = 0.25 + 0.5 * mood;
+    const late = (0.25 + 0.5 * mood) * (1 - 0.38 * surge);
     if (d > 35 || pos.gk) {
       // Too far away to join in: both arms up where they stand.
-      const w = subdued ? 0 : span(age, late, 0.35, 2.4 + 1.6 * mood, 0.6) * out;
+      const w = subdued ? 0 : span(age, late, 0.35, 2.4 + 1.6 * mood + 2.3 * surge, 0.6) * out;
       a.arms.forEach((side, k) => pose(side, mood < 0.5 && k ? 0 : w, -0.2, 2.5 + 0.12 * sin(beat * 5 + i), -0.35));
       a.joy = w;
       continue;
     }
-    a.joy = subdued ? 0 : ease((age - late) / 0.38) * out;
+    a.joy = subdued ? 0 : vigour * ease((age - late) / 0.38) * out;
     face(a, atan2(rx, rz), ease((age - 0.3) / 0.5) * out);
     const there = joined.get(i);
     const near = there === undefined ? 0 : ease((viewFrame - there) / fps / 0.9) * (1 - ease((d - 2.4) / 1.6)) * out;
@@ -563,7 +582,7 @@ export function party(f: MatchFrame, events: MatchEvent[], { people, derby, retu
       reach(a, w, him.xm + fx + (fx / d) * 0.1 + (fz / d) * side, k ? 1.16 : 1.38, him.ym + fz + (fz / d) * 0.1 - (fx / d) * side);
     });
     star.lift += bounce * w;
-  } else if (style !== "hurry") {
+  } else if (style !== "hurry" && style !== "resigned") {
     // No partner yet. Finish facing the stand, release one forearm
     // a little later and let the recorded idle or stride take over.
     const release = settled * (1 - ease((t - length - 0.43) / 0.85));
