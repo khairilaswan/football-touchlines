@@ -1,6 +1,9 @@
 import type { CarKind } from "../cars";
 import type { Picture } from "../drawings";
 import type { Finish } from "../surface";
+import { gt } from "./gt";
+import { regent } from "./regent";
+import { tourer } from "./tourer";
 
 // What only one car has: its leathers, woods and cloths, and what its screens show. It loads with the viewer.
 
@@ -11,4 +14,4 @@ export interface Look {
   pictures: Record<string, Picture>;
 }
 
-export const looks: Partial<Record<CarKind, Look>> = {};
+export const looks: Partial<Record<CarKind, Look>> = { tourer, regent, gt };

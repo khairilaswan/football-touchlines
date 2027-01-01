@@ -44,6 +44,48 @@ export const carModels: Partial<Record<CarKind, CarModel>> = {
       { id: "back", name: "Back seat", eye: [-0.06, 1.15, -1.0], tilt: -0.2 },
     ],
   },
+  tourer: {
+    kind: "tourer",
+    name: "Calder Tourer",
+    file: new URL("./models/calder-tourer.glb", import.meta.url).href,
+    badge: "Calder Tourer",
+    paint: paint([0.7, 0.68, 0.64]),
+    size: [0.94, 1.5, 2.44],
+    cabin: [0.7, 1.4, 2.1, 0.99],
+    seats: [
+      { id: "driver", name: "Driver's seat", eye: [0.38, 1.2, -0.12], tilt: -0.2 },
+      { id: "passenger", name: "Passenger seat", eye: [-0.38, 1.2, -0.12], tilt: -0.2 },
+      { id: "back", name: "Back seat", eye: [-0.36, 1.2, -1.0], tilt: -0.2 },
+    ],
+  },
+  regent: {
+    kind: "regent",
+    name: "Halden Regent",
+    file: new URL("./models/halden-regent.glb", import.meta.url).href,
+    badge: "Halden Regent",
+    paint: paint([0.016, 0.03, 0.078]),
+    size: [0.97, 1.49, 2.6],
+    cabin: [0.74, 1.41, 1.9, 1.0],
+    seats: [
+      { id: "driver", name: "Driver's seat", eye: [0.4, 1.195, -0.075], tilt: -0.2 },
+      { id: "passenger", name: "Passenger seat", eye: [-0.4, 1.195, -0.075], tilt: -0.2 },
+      { id: "back", name: "Back seat", eye: [-0.43, 1.205, -1.09], tilt: -0.22 },
+    ],
+  },
+  gt: {
+    kind: "gt",
+    name: "Vantello GT",
+    file: new URL("./models/vantello-gt.glb", import.meta.url).href,
+    badge: "Vantello GT",
+    paint: paint([0.95, 0.215, 0.016]),
+    size: [0.985, 1.31, 2.4],
+    cabin: [0.74, 1.24, 1.6, 0.9],
+    seats: [
+      { id: "driver", name: "Driver's seat", eye: [0.385, 1.045, -0.28], tilt: -0.2 },
+      { id: "passenger", name: "Passenger seat", eye: [-0.385, 1.045, -0.28], tilt: -0.2 },
+      { id: "back", name: "Back seat", eye: [-0.2, 1.05, -0.99], tilt: -0.16 },
+    ],
+  },
 };
 
 /** The hall is the same for all cars. */
