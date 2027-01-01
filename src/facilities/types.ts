@@ -252,3 +252,16 @@ export interface Practice {
   guests: GroundPlayer[];
   replay: Replay;
 }
+
+// Mirrors fsw-core career/press_board.rs
+/** What the club puts up in its press room. */
+export interface PressBoard {
+  club_id: Id;
+  name: string;
+  /** 1 to 100 */
+  reputation: number;
+  kit_primary: string;
+  kit_secondary: string;
+  kit: SheetKit;
+  brand: MatchBrand | null;
+}

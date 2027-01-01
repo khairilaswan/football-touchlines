@@ -2,7 +2,7 @@ import type { Headline, Presser, PressStyle } from "../types";
 import ChatFace, { fromWarmth } from "../ui/ChatFace";
 import { EntityLink } from "../ui/EntityCard";
 
-const STYLE: Record<PressStyle, [string, string]> = {
+export const STYLE: Record<PressStyle, [string, string]> = {
   hostile: ["Hostile", "Sceptical of you. Expect pointed questions."],
   probing: ["Probing", "Dogged. Dodge a question and they will come back to it."],
   fair: ["Fair", "Measured and professional."],
@@ -10,7 +10,7 @@ const STYLE: Record<PressStyle, [string, string]> = {
   tabloid: ["Tabloid", "Chasing a headline. Bold lines end up on the back page."],
 };
 
-const ANGLE: Record<string, string> = {
+export const ANGLE: Record<string, string> = {
   result: "Results",
   fixture: "Next match",
   rivalry: "Rivalry",
@@ -86,6 +86,15 @@ export function PressRoom({
           </li>
         ))}
       </ul>
+      <OnRecord presser={presser} />
+    </section>
+  );
+}
+
+/** What the manager has said today that the papers will hold him to. */
+export function OnRecord({ presser }: { presser: Presser }) {
+  return (
+    <>
       {presser.caught_out > 0 && <p className="small warn-text">You contradicted yourself {presser.caught_out === 1 ? "once" : `${presser.caught_out} times`}. The papers will enjoy that.</p>}
       {presser.stances.length > 0 && (
         <>
@@ -99,7 +108,7 @@ export function PressRoom({
           </ul>
         </>
       )}
-    </section>
+    </>
   );
 }
 

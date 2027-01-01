@@ -1,0 +1,161 @@
+/* The press room in 3D, with the chat in a column beside it. */
+.modal.chat.chat2.with-press-room {
+  width: min(1560px, calc(100vw - 32px));
+  max-width: none;
+  height: min(880px, calc(var(--app-vh, 100vh) - 32px));
+  max-height: none;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 430px);
+  gap: 14px;
+}
+.modal.chat.chat2.with-press-room.expanded {
+  width: calc(100vw - 20px);
+  height: calc(var(--app-vh, 100vh) - 20px);
+  grid-template-columns: minmax(0, 1fr) minmax(380px, 470px);
+}
+.press3d {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #14181d;
+  isolation: isolate;
+}
+.press3d-canvas,
+.press3d-tags {
+  position: absolute;
+  inset: 0;
+}
+.press3d-canvas canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  animation: press-lights 0.7s ease-out;
+}
+@keyframes press-lights {
+  from { opacity: 0; }
+}
+.press3d-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: #c6cfda;
+  font-size: 13px;
+}
+.press3d-tags { pointer-events: none; overflow: hidden; }
+.press3d-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  padding: 3px 9px 4px;
+  border-radius: 7px;
+  border-left: 3px solid var(--kit, var(--accent));
+  background: rgba(9, 13, 20, 0.84);
+  color: #f3f6fb;
+  white-space: nowrap;
+  line-height: 1.2;
+  will-change: transform;
+}
+.press3d-tag b { font-size: 12.5px; }
+.press3d-tag small { font-size: 11px; color: #b4bfcd; }
+.press3d-tag.is-asking { border-left-color: var(--accent); }
+.press3d-tag.is-speaking { box-shadow: 0 0 0 1px var(--accent); }
+
+.press3d-top {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: calc(100% - 20px);
+}
+.press3d-seats {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  background: rgba(9, 13, 20, 0.78);
+}
+.press3d-seats button {
+  margin: 0;
+  padding: 6px 11px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #d5dce6;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.press3d-seats button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.press3d-seats button[aria-pressed="true"] { background: #f1f4f8; color: #10151c; font-weight: 600; }
+.press3d-seats button:focus-visible,
+.press3d-list button:focus-visible,
+.press3d-record summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.press3d-record {
+  min-width: 0;
+  max-width: 340px;
+  padding: 6px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  background: rgba(9, 13, 20, 0.84);
+  color: #e6ebf2;
+  font-size: 12px;
+}
+.press3d-record summary { cursor: pointer; }
+.press3d-record h4 { display: none; }
+.press3d-record .muted { color: #b4bfcd; }
+.press3d-record .warn-text { margin: 6px 0 0; color: #f2b56b; }
+
+/* Everybody who can be called on, also for the keyboard. */
+.press3d .press3d-list {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  padding: 34px 10px 10px;
+  background: linear-gradient(to bottom, transparent, rgba(8, 11, 17, 0.72));
+  pointer-events: none;
+}
+.press3d-list li { display: flex; min-width: 0; }
+.press3d-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 210px;
+  margin: 0;
+  padding: 5px 11px 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 9px;
+  background: rgba(13, 18, 27, 0.86);
+  color: #f3f6fb;
+  text-align: left;
+  pointer-events: auto;
+}
+.press3d-list button:hover:not([aria-disabled="true"]) { background: rgba(38, 48, 64, 0.94); border-color: rgba(255, 255, 255, 0.42); }
+.press3d-list button[aria-disabled="true"] { cursor: default; }
+.press3d-list button.is-asking { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.press3d-list .face { font-size: 16px; line-height: 1; }
+.press3d-list .name { display: grid; min-width: 0; line-height: 1.25; }
+.press3d-list b { font-size: 12.5px; }
+.press3d-list small { font-size: 11px; color: #b4bfcd; }
+.press3d-list b,
+.press3d-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 1080px) {
+  .modal.chat.chat2.with-press-room,
+  .modal.chat.chat2.with-press-room.expanded { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 46%) minmax(0, 1fr); }
+  .press3d .press3d-list { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; pointer-events: auto; }
+  .press3d-list button { max-width: 170px; }
+}
