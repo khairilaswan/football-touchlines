@@ -942,10 +942,16 @@ export function buildPlayers(
       // whole rig afterwards would pull the gloves off a low shot.
       if (diving || dive || scoop || block || fall > 0.001 || kneel) {
         root.updateMatrixWorld(true);
-        let floor = Math.min(0, soles.setFromMatrixPosition(skull.matrixWorld).y - 0.12);
+        const support = diving?.support ?? 0;
+        const hip = support ? root.position.y - 0.17 * profile.scale : 0;
+        let floor = Math.min(hip, soles.setFromMatrixPosition(skull.matrixWorld).y - 0.12);
         for (const { ankle, shin } of limbs) {
           for (const tip of [-0.04, 0.185]) floor = Math.min(floor, soles.set(0, -0.086, tip).applyMatrix4(ankle.matrixWorld).y);
           floor = Math.min(floor, soles.setFromMatrixPosition(shin.matrixWorld).y - 0.057);
+        }
+        if (floor > 0) {
+          root.position.y -= floor * support;
+          root.updateMatrixWorld(true);
         }
         if (floor < 0) {
           root.position.y -= floor;

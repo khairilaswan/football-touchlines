@@ -44,7 +44,7 @@ export interface Act {
   flight?: { height: number; reach: number };
   tackle?: TackleStep;
   /** Bottom arm, flight and weight on the palm during a diving save. */
-  dive?: { side: number; stretch: number; brace: number; tuck: number };
+  dive?: { side: number; stretch: number; brace: number; tuck: number; support: number; height?: number };
 }
 
 export interface Guide {
@@ -637,9 +637,17 @@ function fall(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, residu
   }
   const length = clip.frames / clip.fps;
   const early = Math.min(hit, 0.22);
+  // Preserve the impact, roll and slide. Shorten only the long pause and
+  // recovery in the grounded takes, especially if play is running on.
+  const ground = down - hit;
+  const roll = ground + 0.18;
+  const pace = up - down > 2 ? 1.26 + 0.22 * ease(run.speed / 5) : 1;
+  const rise = roll + (up - hit - roll) / pace;
+  const release = Math.min(0.55, (length - up) / pace);
+  const at = (age: number) => hit + age + Math.max(0, age - roll) * (pace - 1);
   const p = new T.Vector3();
   const own = (age: number) => {
-    hipsAt(clip, hit + age, p).multiplyScalar(body.scale);
+    hipsAt(clip, at(age), p).multiplyScalar(body.scale);
     const x = mirror ? -p.x : p.x;
     return p.set(cos(yaw) * x + sin(yaw) * p.z, 0, cos(yaw) * p.z - sin(yaw) * x);
   };
@@ -647,11 +655,11 @@ function fall(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, residu
     move,
     time,
     from: -early,
-    to: length - hit,
+    to: rise + release,
     yaw,
-    offset: settle(f, move.slot, time, -residue.x, -residue.z, 0.3, down - hit, up - hit, own),
-    face: (age) => ease((age + 0.2) / 0.2) * (1 - ease((age - up + hit) / 0.8)),
-    act: (age) => ({ clip, mirror, at: hit + age, yaw, lift: 0, placed: true, weight: ease((age + early) / 0.2) * (1 - ease((age - up + hit) / 0.55)) }),
+    offset: settle(f, move.slot, time, -residue.x, -residue.z, 0.3, ground, rise, own),
+    face: (age) => ease((age + 0.2) / 0.2) * (1 - ease((age - rise) / 0.8)),
+    act: (age) => ({ clip, mirror, at: at(age), yaw, lift: 0, placed: true, weight: ease((age + early) / 0.2) * (1 - ease((age - rise) / release)) }),
   };
 }
 const gone = { x: 0, z: 0 };
@@ -822,21 +830,47 @@ function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, resi
     fromZ = ball.z - (cos(yaw) * hz - sin(yaw) * hx);
   const { hit } = clip.marks;
   const lead = time - start;
-  const rush = clamp(hit / Math.max(0.05, lead + 0.24), 1, 1.75);
-  const wind = hit / rush;
+  // The marker can be the first read of a slow cross. Spend the spare
+  // time on the feet. A collapse has much less push-off than a high tip.
+  const elevation = ease((mark("y") - 0.25) / 1.68);
+  const wind = clamp(lead + 0.12, 0.29, 0.30 + 0.085 * travel + 0.062 * elevation);
+  const rush = hit / wind;
   const down = mark("down") - hit,
     rest = mark("up") - hit;
   // Straight back up for a second save; no hurry when the danger is over.
   const caught = touch && (touch.save === "catch" || touch.save === "claim" || touch.save === "smother");
   const chased = next < rest + 0.4 || (!caught && f.placeAt(-1, (time + 1.6) * f.fps, other) &&
     f.placeAt(slot, (time + 1.6) * f.fps, before) && Math.hypot(other.x - before.x, other.z - before.z) < 9);
-  const hurry = chased ? clamp((rest - down) / Math.max(0.3, next - down - 0.6), 1.5, 2.3) : 1;
-  const inTake = (age: number) => (age < 0 ? hit + age * rush : age < down + 0.15 ? hit + age : hit + down + 0.15 + (age - down - 0.15) * hurry);
-  const up = Math.max(down + 0.1, Math.min(down + 0.15 + (rest - down - 0.15) / hurry, next - 0.42));
+  const hurry = chased ? clamp((rest - down) / Math.max(0.3, next - down - 0.6), 1.72, 2.3) : caught ? 1.26 : 1.48;
+  // Ease out of the drive before impact. The pose and sideways travel use
+  // the same clock, at normal speed through the impact and the fall.
+  const roll = down + (caught ? 0.2 : 0.08);
+  const recovery = (t: number) => roll + (t - roll) / hurry;
+  const inTake = (age: number) => {
+    if (age < 0) return hit + age * (rush - (rush - 1) * ease(1 + age / (wind * 0.38)));
+    if (age <= roll) return hit + age;
+    return hit + roll + (age - roll) * hurry;
+  };
+  const up = Math.max(down + 0.1, Math.min(recovery(rest), next - 0.42));
   const steps = lead > wind + 0.3;
   const setOff = steps ? -lead : -wind - 0.3;
   const length = clip.frames / clip.fps;
   const lift = clamp(ball.y - mark("y") * scale, -0.1, 0.4);
+  const contact = T.MathUtils.lerp(pose.read(clip, hit).hips[1], pose.read(also, hit).hips[1], blend);
+  // The three takes were floor-corrected separately. Blending them can
+  // introduce a second rise during the plant, even on a ground save.
+  // Load once, then drive through the recorded height at glove contact.
+  const height = (age: number) => {
+    if (age >= 0) return undefined;
+    const t = 1 + age / wind;
+    const crouch = 0.62 + 0.105 * ease((contact - 0.3) / 0.7);
+    if (t < 0.33) return T.MathUtils.lerp(0.8, crouch, ease(t / 0.33));
+    const u = (t - 0.33) / 0.67;
+    // Keep accelerating down into a low save. For a spring, the rising
+    // hips decelerate once the push foot has left the turf.
+    const drive = u * u * (2 - u);
+    return T.MathUtils.lerp(crouch, contact, T.MathUtils.lerp(drive, ease(u), elevation));
+  };
   const p = new T.Vector3(),
     q = new T.Vector3();
   const path = (age: number) => {
@@ -849,7 +883,7 @@ function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, resi
   return {
     move, time, yaw,
     from: -wind,
-    to: down + 0.15 + (length - hit - down - 0.15) / hurry,
+    to: recovery(length - hit),
     offset(age, o) {
       o.x = o.z = 0;
       const now = clamp(age, setOff, up + 2.2);
@@ -872,12 +906,16 @@ function saving(motion: Motion, f: MatchFrame, move: MatchMove, body: Body, resi
       at: inTake(age),
       dive: {
         side: m,
+        height: height(age),
+        // The recovery take pushes off a hand. A keeper cradling a save
+        // instead bears that weight on the hip, knee and then the boot.
+        support: caught ? ease((age - down - 0.1) / 0.22) * (1 - ease((age - up) / 0.28)) : 0,
         stretch: ease((age + wind * 0.55) / (wind * 0.5)) * (1 - ease((age - 0.025) / (down + 0.12))),
         brace: caught ? 0 : ease((age - down * 0.5) / 0.23) * (1 - ease((inTake(age) - hit - down - 0.48) / 0.36)),
         tuck: caught ? ease(age / 0.28) * (1 - ease((inTake(age) - hit - down - 0.6) / 0.45)) : 0,
       },
       lift: lift * Math.max(0, 1 - (age / (age < 0 ? wind * 0.4 : Math.max(0.2, down))) ** 2),
-      weight: ease((age + wind) / 0.14) * (1 - ease((age - up) / 0.4)),
+      weight: ease((age + wind) / (wind * 0.28)) * (1 - ease((age - up) / 0.36)),
     }),
   };
 }

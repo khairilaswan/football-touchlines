@@ -2,7 +2,7 @@ import * as T from "three";
 import type { AthleteSurface } from "../three/athleteSurface";
 import { act, hold, pose, type Act, type ArmPose } from "../three/celebrations";
 import type { Identity } from "../three/identity";
-import { gestureArm, gestureContact, placeLeg, shrug } from "../three/ik";
+import { gestureArm, gestureContact, palmReach, placeLeg, shrug } from "../three/ik";
 import { benchPose } from "../three/touchlinePose";
 import type { Posture, Reaction } from "./mood";
 import type { Seat } from "./seats";
@@ -222,7 +222,7 @@ export class Sitter {
 
     const [root, spine, skull] = b,
       chest = b[16];
-    const sway = motion.shift + (standing && !calm ? 0.027 * sin(time * 1.7 + ph) : 0);
+    const sway = motion.shift + (standing && !calm ? 0.027 * sin(time * 1.7 + ph) * (activity === "stretch" ? 1 - motion.w : 1) : 0);
     const out = standing ? 0.51 : -now.back;
     const x = seat.x + sin(seat.yaw) * out + cos(seat.yaw) * sway,
       z = seat.z + cos(seat.yaw) * out - sin(seat.yaw) * sway;
@@ -232,7 +232,8 @@ export class Sitter {
     root.rotation.set(0, seat.yaw, 0, "YXZ");
     const slouch = lerp(0.17 + 0.1 * sin(ph * 2.7), 0.07, upright),
       bent = clamp(lerp(now.lean, min(now.lean, 0.02), upright) + lean + motion.lean, -0.36, 1.07);
-    spine.rotation.set(slouch + 0.6 * bent, 0, 0.027 * sin(ph) + motion.roll);
+    const sideBend = activity === "stretch" ? motion.roll : 0;
+    spine.rotation.set(slouch + 0.6 * bent, 0, 0.027 * sin(ph) + motion.roll - 0.36 * sideBend);
 
     // To whom he turns, and how far the neck lets him.
     const at = (!this.speaking(time) && room.speaker) || room.manager;
@@ -244,12 +245,12 @@ export class Sitter {
     now.yaw = near(now.yaw, glance * (1 - occupied) + motion.yaw, 4.6);
     const up = atan2(at.y - (root.position.y + 0.62), hypot(at.x - x, at.z - z));
     now.rise = near(now.rise, watch * clamp(up, -0.25, 0.4), 4.6);
-    chest.rotation.set(0.4 * bent, 0.3 * now.yaw, 0);
+    chest.rotation.set(0.4 * bent, 0.3 * now.yaw, 0.36 * sideBend);
     b[17].rotation.set(0, 0, 0);
     skull.rotation.set(
       -watch * (slouch + bent - 0.03) * (1 - occupied) - now.rise + now.nod * (1 - 0.85 * max(watch * Number(want.look > 0), attention)) + nod + motion.tilt,
       0.68 * now.yaw + shake,
-      0.03 * sin(ph) + (calm ? 0 : 0.02 * sin(time * 0.37 + ph)),
+      0.03 * sin(ph) - 0.42 * sideBend + (calm ? 0 : 0.02 * sin(time * 0.37 + ph)),
       "XYZ",
     );
 
@@ -280,6 +281,11 @@ export class Sitter {
       shrug(b[e === 1 ? 19 : 18], b[e === 1 ? 12 : 6], e);
       root.updateMatrixWorld(true);
       gestureContact(b, e, arm, 1, true);
+      if (motion.thigh && e === motion.dir) {
+        const j = e === 1 ? 9 : 3;
+        this.foot.set(0, -0.29, 0.115).applyMatrix4(b[j].matrixWorld);
+        palmReach(b[j + 3], b[j + 4], b[j + 5], this.foot, e, motion.thigh * (1 - max(arm.weight, arm.grip)));
+      }
     }
 
     const { played } = this.state,

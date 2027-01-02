@@ -11,6 +11,7 @@ attribute vec2 part;
 attribute vec4 seat, portrait;
 attribute vec3 skin;
 uniform highp sampler2D joints;
+uniform vec4 crowdBall;
 attribute vec4 travel;
 attribute vec3 stride;
 uniform sampler2D sunMap;
@@ -50,6 +51,21 @@ const transform = /* glsl */ `
   float seed = seat.z, fabric = abs(part.y);
   mat3x4 frame = boneAt(int(part.x));
   vec3 local = position;
+  vec3 facingNormal = normal;
+  // Turn about the neck, using the seat's right axis, even in curved rows.
+  // The lag varies by spectator. Do not steer a walker or a paired gesture.
+  if (part.x == 1. && stride.x == 0. && crowdBall.z > -1000.) {
+    float attention = max(0.,-texelFetch(joints,ivec2(textureSize(joints,0).x-1,int(seat.x)),0).w);
+    vec2 ball = mix(crowdBall.xy,crowdBall.zw,.28+.64*fract(seed*41.9));
+    vec2 delta = ball - instanceMatrix[3].xz;
+    vec2 right = instanceMatrix[0].xz;
+    float lateral = dot(delta,right) * inversesqrt(max(.01,dot(right,right))*(dot(delta,delta)+16.));
+    float s = lateral * attention * (.62+.22*fract(seed*7.3));
+    float c = sqrt(max(0.,1.-s*s));
+    mat2 follow = mat2(c,-s,s,c);
+    local.xz = follow * local.xz;
+    facingNormal.xz = follow * facingNormal.xz;
+  }
   bool bare = fract(seed*29.71) > .78;
   if (bare && (fabric == 11. || fabric == 4.)) local.xz *= .79;
   if (fabric == 1. || fabric == 9.) {
@@ -59,11 +75,11 @@ const transform = /* glsl */ `
     local.yz = mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch)) * local.yz;
   }
   vec3 transformed = vec4(local,1.) * frame;
-  vec3 n = vec4(normal,0.) * frame;
+  vec3 n = vec4(facingNormal,0.) * frame;
   if (fabric == 12.) {
     // Anchor the knitted strip at the two grips. Leave a shallow sag and
     // short loose ends outside the fists as the fan stretches it out.
-    float extension = texelFetch(joints,ivec2(textureSize(joints,0).x-1,int(seat.x)),0).w;
+    float extension = max(0.,texelFetch(joints,ivec2(textureSize(joints,0).x-1,int(seat.x)),0).w);
     vec3 a = vec4(0.,.047,.018,1.) * boneAt(4);
     vec3 b = vec4(0.,.047,.018,1.) * boneAt(10);
     float along = (uv.x-.08)/.84;
@@ -232,17 +248,19 @@ const shade = /* glsl */ `
 
 export function crowdMaterial(scene: T.Scene, map: T.Texture, joints: T.DataTexture, home: string, away: string, sheet?: T.Texture) {
   const material = new T.MeshBasicMaterial({ map, alphaTest: 0.39, side: T.DoubleSide });
+  // A ball on the corner at (0, 0) is a valid target.
+  const gaze = new T.Vector4(0, 0, -1000, 0);
   const sun: Sunlight = scene.userData.sunlight ?? {
     sunMap: { value: null }, sunMatrix: { value: new T.Matrix4() }, sunWay: { value: new T.Vector4() },
   };
   material.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, sun, {
-      joints: { value: joints }, expressions: { value: sheet ?? map },
+      joints: { value: joints }, expressions: { value: sheet ?? map }, crowdBall: { value: gaze },
       home: { value: new T.Color(home) }, away: { value: new T.Color(away) },
     });
     s.vertexShader = vertex + s.vertexShader.replace("#include <begin_vertex>", transform);
     s.fragmentShader = fragment + s.fragmentShader.replace("#include <map_fragment>", shade);
   };
   material.addEventListener("dispose", () => joints.dispose());
-  return { material };
+  return { material, gaze };
 }

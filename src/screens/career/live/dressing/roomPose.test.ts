@@ -66,6 +66,46 @@ test("a standing celebration keeps fists on their own sides and feet near the fl
   }
 });
 
+test("stretches load one side, hold, release and change legs without sliding the feet", () => {
+  const { b, advance } = actor("stretch", true, 0.3);
+  const at = (j: number) => b[j].getWorldPosition(new T.Vector3());
+  advance(0);
+  const feet = [at(5), at(11)];
+  const held = [0, 0];
+  let low = 0, last = [at(8), at(14)];
+  // The first set may already be in progress when the room opens.
+  for (let i = 1; i <= 20 * 60; i++) {
+    advance(i / 60);
+    const hands = [at(8), at(14)];
+    for (const side of [0, 1]) {
+      assert.ok(at(side ? 11 : 5).distanceTo(feet[side]) < 0.01);
+      const delta = hands[side].distanceTo(last[side]);
+      assert.ok(delta < 0.103, `wrist jumped at ${i}`);
+      if (hands[side].y > at(2).y + 0.29) {
+        assert.ok(hands[1 - side].y < at(2).y);
+        if (delta < 0.004) held[side]++;
+      }
+    }
+    if (at(2).z - at(0).z > 0.34 && Math.min(...hands.map(h => h.y)) < at(0).y) low++;
+    last = hands;
+  }
+  assert.ok(held.every(n => n > 30) && low > 60);
+});
+
+test("a player releases the overhead reach to listen and stays balanced", () => {
+  const { b, advance } = actor("stretch", true, 0.3);
+  const wrist = () => b[14].getWorldPosition(new T.Vector3());
+  advance(0);
+  let last = wrist();
+  assert.ok(last.y > 1.9);
+  for (let i = 1; i <= 45; i++) {
+    advance(i / 30, true);
+    assert.ok(wrist().distanceTo(last) < 0.24);
+    last = wrist();
+  }
+  assert.ok(last.y < 1.1);
+});
+
 test("a cold pack follows the patient's shin throughout a team talk", () => {
   const patient = actor("ice"), staff = actor("rest");
   const group = new T.Group();
