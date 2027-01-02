@@ -69,7 +69,7 @@ export async function loadTeam({ start }: Pick<TalkSetup, "start">, signal: Abor
 export const forget = ({ athlete }: { athlete: AthleteArt }) => freeAthlete(athlete);
 
 /** Skins, hair and kit of one man in his seat. */
-function dressed(art: AthleteArt, budget: Budget, body: Budget, person: MatchPlayer | { id: Id }, look: Parameters<typeof identity>[2], outfit: Outfit, captain: boolean) {
+export function dressed(art: AthleteArt, budget: Budget, body: Budget, person: MatchPlayer | { id: Id }, look: Parameters<typeof identity>[2], outfit: Outfit, captain: boolean) {
   const player = "natural_position" in person ? person : undefined;
   const surface = athleteSurface(art, body, false),
     profile = identity(person.id, player, look, art.meta),
@@ -551,7 +551,7 @@ export async function mountTalk(
 export type TalkRoomView = NonNullable<Awaited<ReturnType<typeof mountTalk>>>;
 
 /** Frees what only this scene holds. */
-function release(scene: T.Object3D) {
+export function release(scene: T.Object3D) {
   const gpu = new Set<{ dispose(): void }>();
   scene.traverse((o) => {
     if (!(o instanceof T.Mesh)) return;

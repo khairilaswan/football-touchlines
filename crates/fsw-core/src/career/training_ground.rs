@@ -122,7 +122,7 @@ fn trains_with(career: &Career, p: &Player) -> SquadRole {
     }
 }
 
-fn squad<'a>(world: &'a World, career: &'a Career, team: SquadRole) -> impl Iterator<Item = &'a Player> {
+pub(super) fn squad<'a>(world: &'a World, career: &'a Career, team: SquadRole) -> impl Iterator<Item = &'a Player> {
     world.squad(career.club_id).filter(move |p| trains_with(career, p) == team)
 }
 
@@ -142,7 +142,7 @@ fn staff(world: &World, career: &Career, team: SquadRole) -> Vec<(Id, StaffRole)
     list
 }
 
-fn person(career: &Career, p: &Player, number: usize) -> GroundPlayer {
+pub(super) fn person(career: &Career, p: &Player, number: usize) -> GroundPlayer {
     let state = career.players.get(&p.id);
     let mood = career.talk.mood(p.id);
     GroundPlayer {

@@ -236,6 +236,53 @@ export interface TrainingGroundView {
   brand: MatchBrand | null;
 }
 
+// Mirrors fsw-core career/canteen.rs
+export interface CanteenTable {
+  name: string;
+  /** What keeps them together, or why somebody sits alone. */
+  note: string;
+  /** Ids in the order of the chairs: of staff at the staff table, of players at the others. */
+  seats: Id[];
+  staff: boolean;
+  alone: boolean;
+  /** -100 to 100. */
+  mood: number;
+  mood_word: string;
+  /** The user has already eaten here today. */
+  visited: boolean;
+}
+
+export interface Canteen {
+  club_id: Id;
+  /** Name of the club. */
+  club: string;
+  date: string;
+  /** The time now, in minutes after midnight. */
+  minute: number;
+  /** When the first team eats today. */
+  lunch: number | null;
+  /** Why nobody eats here today, if so. */
+  closed: string | null;
+  /** Why the user can't join a table now, if so. */
+  not_now: string | null;
+  level: number;
+  level_name: string;
+  condition: number;
+  /** What the food does to overnight recovery: 1.02 is 2% faster. */
+  recovery: number;
+  /** -2 to 2 points of happiness. */
+  morale: number;
+  players: GroundPlayer[];
+  staff: DugoutStaff[];
+  tables: CanteenTable[];
+  /** Who is not here, and where he is. */
+  away: [id: Id, name: string, doing: string][];
+  kit_primary: string;
+  kit_secondary: string;
+  kit: SheetKit;
+  brand: MatchBrand | null;
+}
+
 /** An hour in which an academy team is on the pitch and the user is free to watch. */
 export interface VisitHour {
   date: string;
