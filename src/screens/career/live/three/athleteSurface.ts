@@ -15,6 +15,8 @@ import { INK, INKS, kitPattern, kitUniforms } from "./kitPattern";
 import { paintPrints, PRINTS } from "./numbers";
 import type { Identity } from "./identity";
 import type { Budget } from "./quality";
+import { edges, hairline, noEdges } from "./hairline";
+import { hairdo } from "./hairStyles";
 import { headwear, MARKS, markShader, paintMarks, planMarks } from "./skinMarks";
 import { armbandColour, type Wear } from "./coldWear";
 import { BOOTS, PLAIN, SOCKS, type KitChoice } from "./kitChoices";
@@ -79,7 +81,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     armbandInk = new T.Color(),
     armbandCloth = new T.Color();
   const look = new T.Vector4(); // hair brightness, beard style, scalp cover, brow brightness
-  const features = new T.Vector4(); // beard density, eye tilt, jaw length, hairline
+  const features = new T.Vector4(); // beard density, eye tilt, jaw length, room under the edge of a cap of hair
+  const edge = noEdges();
+  /** How strongly the scalp is painted under a cap of hair, and under hair that is drawn strand by strand. */
+  let painted = { far: 0, near: 0, lift: 0 };
   const planes = new T.Vector4(), spacing = new T.Vector4(), profileShape = new T.Vector4(), browShape = new T.Vector4();
   const skinMean = new T.Vector3();
   const gaze = new T.Vector2();
@@ -179,6 +184,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       armbandCloth: { value: armbandCloth },
       armbandInk: { value: armbandInk },
       look: { value: look },
+      hairEdge: { value: edge.line },
+      hairFade: { value: edge.fade },
+      hairLeft: { value: edge.left },
       gaze: { value: gaze },
       ajar,
       faceMix: { value: faceMix },
@@ -292,6 +300,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       uniform vec2 headwear;
       uniform float ajar;
       ${markShader}
+      ${hairline}
       float lum(vec3 c){return dot(c,vec3(.3,.59,.11));}
       // Subpixel piping and stitching should disappear smoothly in wide shots.
       float stripe(float d, float r){
@@ -449,14 +458,12 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           float density=stubble*(.99+.10*noise);
           col=mix(col,whiskersAt(b,texel,beardColour),clamp(density,0.,.98));
         }
-        float temples=smoothstep(.022,.064,ax);
-        float edge=.736+faceShape.w+.012*temples-.074*(1.-smoothstep(.015,.14,b.z))+.002*sin(92.*b.x);
         // Roots thin out one by one towards the skin.
         float root=closeUp>0.?.5*mottle(b*vec3(1500.,620.,1500.))+.5*mottle(b*vec3(560.,330.,560.)+3.)-.5:0.;
-        float crop=smoothstep(edge-.009,edge+.014,b.y+root*.022*closeUp);
-        vec2 round=vec2((b.z-.045)/.027,(b.y-.668)/.040);
-        crop*=1.-smoothstep(.068,.0735,ax)*(1.-smoothstep(.85,1.2,length(round)));
-        col=mix(col,hairColour*(1.+noise*.7),crop*look.z*smoothstep(.62,.682,b.y));
+        float crop=hairCover(b+vec3(0.,.013,-.013)*(root*closeUp+.15*sin(92.*b.x)),faceShape.w);
+        // Clipped sides let the skin through, more of it the shorter they are.
+        crop*=(1.-hairShaved(b))*mix(.04,1.,hairFaded(b)*(1.+.8*root));
+        col=mix(col,hairColour*(1.+noise*.7),clamp(crop,0.,1.)*look.z);
         // Contact shading at the socket, nostrils and below the jaw.
         vec2 eye=vec2((ax-.031)/.024,(b.y-.683)/.013);
         col*=1.-.10*exp(-dot(eye,eye))*step(.11,b.z);
@@ -796,8 +803,14 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     turfOcclusion(shader);
   };
   const textures = art.meta.hairStyles;
+  function capped(on: boolean) {
+    look.z = on ? painted.far : painted.near;
+    features.w = on ? painted.lift : 0;
+  }
   return {
     material,
+    /** Whether he wears a modelled cap of hair just now, or strands (see hair.ts). */
+    capped,
     bindBody(mesh: T.SkinnedMesh) {
       const depth = shadowMaterial(body.uniforms, garment, art.raise);
       material.addEventListener("dispose", () => depth.dispose());
@@ -851,8 +864,15 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         0.77 + (0.46 * (dna.beard_density ?? 50)) / 100,
         dna.eye_shape === "upturned" ? 0.002 : dna.eye_shape === "downturned" ? -0.002 : 0,
         dna.face_shape === "long" ? -0.008 : dna.face_shape === "round" ? 0.005 : 0,
-        0.011 * profile.morphs.recess + (cut.style >= 0 ? 0.013 : 0),
+        0,
       );
+      const hairy = hairdo(dna),
+        { line, fade, left } = edges(dna, profile.morphs.recess, hairy?.clip);
+      edge.line.copy(line);
+      edge.fade.copy(fade);
+      edge.left.copy(left);
+      // Skin shows between locs and braids.
+      painted = { far: cut.scalp, near: profile.shaved || !hairy ? 0.16 : hairy.locks?.rows ? 0.34 : hairy.locks?.shape ? 0.55 : hairy.locks ? 0.92 : 0.8, lift: cut.style >= 0 ? 0.013 : 0 };
       physique.value = T.MathUtils.clamp(1 + 0.35 * profile.morphs.muscle - 0.4 * profile.morphs.mass, 0.45, 1.5);
       bodyHair.value = T.MathUtils.clamp((0.35 * (dna.beard_density ?? 50)) / 50 + 0.0065 * (profile.seed % 61), 0.05, 0.85);
       iris.set(EYES[profile.a.eye_colour?.toLowerCase().replace(" ", "_") ?? ""] ?? EYES.brown);
@@ -873,6 +893,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       tint.copy(tone);
       skinMean.set(mean[0], mean[1], mean[2]);
       look.set(cut.style >= 0 ? meta.features[2 + cut.style] : 0.15, grooming.x, cut.scalp, meta.features[1]);
+      capped(true);
       paintPrints(decals, sharp, outfit.official ? undefined : person, outfit);
       front.value = outfit.front ?? prints;
       fronted.value = Number(!!outfit.front);

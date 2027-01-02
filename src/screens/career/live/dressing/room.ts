@@ -16,7 +16,7 @@ import { athleteSurface, type Outfit } from "../three/athleteSurface";
 import { shirtFronts } from "../three/brand";
 import { loadBrands } from "../three/brandArt";
 import { contactShadows } from "../three/contactShadows";
-import { hairFur } from "../three/hairFur";
+import { hairOn } from "../three/hair";
 import { fitRig, identity } from "../three/identity";
 import { kitChoice, wearFit } from "../three/kitChoices";
 import { broadcastLens } from "../three/lens";
@@ -85,30 +85,15 @@ export function dressed(art: AthleteArt, budget: Budget, body: Budget, person: M
   mesh.add(rig.bones[0]);
   mesh.bind(rig);
   const sample = surface.bindBody(mesh);
-  const fur = body.detail >= 2 ? hairFur(body) : undefined;
-  let pelt: T.SkinnedMesh | undefined,
-    grown = false;
-  if (fur) {
-    pelt = new T.SkinnedMesh(art.scalp(fur.layers(0)), fur.material);
-    pelt.bind(rig, mesh.bindMatrix);
-    pelt.morphTargetInfluences = mesh.morphTargetInfluences;
-    mesh.add(pelt);
-    grown = fur.dress(profile);
-    pelt.visible = false;
-  }
+  const hair = body.detail >= 2 ? hairOn(art, body, mesh, surface) : undefined;
+  hair?.dress(profile);
   fitRig(mesh, profile, outfit.keeper, true);
   wearFit(mesh, choice);
   let level = 1;
-  function show() {
-    const layers = grown ? fur!.layers(level) : 0;
-    mesh.geometry = art.geometry(level, layers ? -1 : style, choice);
-    if (!pelt) return;
-    pelt.visible = layers > 0;
-    if (layers) pelt.geometry = art.scalp(layers);
-  }
+  const show = () => void (mesh.geometry = art.geometry(level, hair?.show(level) ? -1 : style, choice));
   return {
     mesh,
-    pelt,
+    hair,
     profile,
     surface,
     /** The same man in another kit. */
@@ -203,7 +188,7 @@ export async function mountTalk(
     const state = setup.state(seat.id);
     const sitter = new Sitter(seat, man.mesh.skeleton.bones, man.profile, man.surface, state, part);
     man.mesh.boundingSphere = new T.Sphere(new T.Vector3(seat.x, 1, seat.z), part.standing ? 1.8 : 1.25);
-    if (man.pelt) man.pelt.boundingSphere = man.mesh.boundingSphere;
+    for (const part of man.hair?.meshes ?? []) part.boundingSphere = man.mesh.boundingSphere;
     return { ...man, seat, sitter, played: state.played, props: new T.Group() };
   });
   const byId = new Map(men.map((m) => [m.seat.id, m]));
@@ -226,15 +211,15 @@ export async function mountTalk(
   if (staff) {
     people.add(staff.mesh);
     staff.mesh.frustumCulled = false;
-    if (staff.pelt) staff.pelt.frustumCulled = false;
+    for (const part of staff.hair?.meshes ?? []) part.frustumCulled = false;
     jobs.push(attendant(equipment, staff, patient));
   }
   const castMembers = staff ? [...men, staff] : men;
   scrap.push(() => {
-    for (const { mesh, surface, pelt } of castMembers) {
+    for (const { mesh, surface, hair } of castMembers) {
       mesh.skeleton.dispose();
       surface.dispose();
-      (pelt?.material as T.Material | undefined)?.dispose();
+      hair?.dispose();
     }
     freeAthlete(athlete);
   });

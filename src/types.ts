@@ -1407,6 +1407,7 @@ export interface MatchLook {
   beard_colour?: string;
   beard_length?: string;
   moustache?: string;
+  sideburns?: string;
   hairline?: string;
   parting?: string;
   eye_colour?: string;

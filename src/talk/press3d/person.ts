@@ -2,7 +2,7 @@ import * as T from "three";
 import type { MatchLook } from "../../types";
 import { skeleton } from "../../screens/career/live/three/athlete";
 import { athleteSurface, type Outfit } from "../../screens/career/live/three/athleteSurface";
-import { hairFur } from "../../screens/career/live/three/hairFur";
+import { hairOn } from "../../screens/career/live/three/hair";
 import { fitRig, identity } from "../../screens/career/live/three/identity";
 import { PLAIN, type KitChoice } from "../../screens/career/live/three/kitChoices";
 import { playerLevel, type Budget } from "../../screens/career/live/three/quality";
@@ -101,17 +101,8 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
   mesh.add(rig.bones[0]);
   mesh.bind(rig);
   const sample = surface.bindBody(mesh);
-  const fur = body.detail >= 2 ? hairFur(body) : undefined;
-  let pelt: T.SkinnedMesh | undefined,
-    grown = false;
-  if (fur) {
-    pelt = new T.SkinnedMesh(art.scalp(fur.layers(0)), fur.material);
-    pelt.bind(rig, mesh.bindMatrix);
-    pelt.morphTargetInfluences = mesh.morphTargetInfluences;
-    mesh.add(pelt);
-    grown = fur.dress(profile);
-    pelt.visible = false;
-  }
+  const hair = body.detail >= 2 ? hairOn(art, body, mesh, surface) : undefined;
+  hair?.dress(profile);
   fitRig(mesh, profile, false, true);
   for (const i of [6, 12]) rig.bones[i].position.x *= NARROW[sex];
   const own = mesh.morphTargetDictionary!.woman;
@@ -134,14 +125,14 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
   if (glasses) rig.bones[2].add(glasses.group);
 
   let level = 1;
-  const parts = [mesh, ...clothes.map((c) => c.wear), ...(pelt ? [pelt] : [])];
+  const parts = [mesh, ...clothes.map((c) => c.wear), ...(hair?.meshes ?? [])];
   return {
     mesh,
     profile,
     surface,
     bones: rig.bones,
     /** What the room has to light. */
-    materials: [surface.material, ...clothes.map((c) => c.wear.material as T.Material), ...(glasses ? [glasses.frame] : []), ...(fur ? [fur.material] : [])],
+    materials: [surface.material, ...clothes.map((c) => c.wear.material as T.Material), ...(glasses ? [glasses.frame] : []), ...(hair?.materials ?? [])],
     /** One ball holds somebody who never gets up. */
     holds(ball: T.Sphere) {
       for (const part of parts) part.boundingSphere = ball;
@@ -152,17 +143,13 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
       const next = playerLevel(pixels, budget.detail, level);
       if (next === level) return;
       level = next;
-      const layers = grown ? fur!.layers(level) : 0;
-      mesh.geometry = art.geometry(level, layers ? -1 : style, PLAIN);
+      mesh.geometry = art.geometry(level, hair?.show(level) ? -1 : style, PLAIN);
       for (const { kind, wear } of clothes) wear.geometry = wardrobe.garment(sex, kind, clamp(level, 0, levels - 1));
-      if (!pelt) return;
-      pelt.visible = layers > 0;
-      if (layers) pelt.geometry = art.scalp(layers);
     },
     dispose() {
       rig.dispose();
       surface.dispose();
-      (pelt?.material as T.Material | undefined)?.dispose();
+      hair?.dispose();
       for (const { wear } of clothes) {
         (wear.material as T.Material).dispose();
         wear.customDepthMaterial?.dispose();

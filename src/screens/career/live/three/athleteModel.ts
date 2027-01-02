@@ -5,6 +5,9 @@ import type { Identity } from "./identity";
 import { BOOTS, SOCKS, type KitChoice } from "./kitChoices";
 import { loadMotion, type Motion } from "./capture";
 import { scalpGeometry } from "./hairFur";
+import { Bust, groom, plant } from "./hairGroom";
+import type { Edges } from "./hairline";
+import type { Hairdo } from "./hairStyles";
 import { turningCentres } from "./skinning";
 import { anatomyAttributes } from "./anatomy";
 import { raiseTable } from "./raise";
@@ -67,12 +70,15 @@ export interface AthleteArt {
   /** One geometry per detail level, hair style (-1 for none), socks, boots and collar, shared by every player. */
   geometry(level: number, hair: number, choice?: Cut): T.BufferGeometry;
   geometries: Map<number, T.BufferGeometry>;
+  grooms: Map<string, T.BufferGeometry>;
   /** How far each expression moves and turns the vertices of the face. All players read the same table. */
   faces: T.DataTexture;
   /** What a raised arm does to the cloth of the shoulder: see raise.ts. */
   raise?: T.DataTexture;
   /** The scalp alone, in this many layers, for short hair seen from close by. */
   scalp(layers: number): T.BufferGeometry;
+  /** The locks of a hair style on this head, shared by everybody who wears it. `fine` is 1 for a close look and 0 for less. */
+  locks(style: Hairdo, edges: Edges, fine: number, seed: number): T.BufferGeometry;
   features: T.Texture;
   /** Creases, seams and padding of the kit: slopes in red and green, depth in blue. */
   kit: T.Texture;
@@ -314,7 +320,27 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer, { change, keep
     if (!geometries.has(key)) geometries.set(key, scalpGeometry(attributes, morphs, levels[0].body, layers));
     return geometries.get(key)!;
   }
-  return { geometry, geometries, scalp, faces: faceTable(meta, bin, portrait.rows), raise };
+  let bust: Bust | undefined;
+  const grooms = new Map<string, T.BufferGeometry>();
+  function locks({ locks, clip }: Hairdo, edges: Edges, fine: number, seed: number) {
+    const key = JSON.stringify([locks, edges.line, edges.left, fine, seed]);
+    let g = grooms.get(key);
+    if (!g) {
+      const { skinIndex: bones, skinWeight: weights } = attributes;
+      bust ??= new Bust(attributes, (i) => [0, 1, 2, 3].some((k) => [6, 7, 8, 12, 13, 14].includes(bones.getComponent(i, k)) && weights.getComponent(i, k) > 0.5));
+      g = groom(bust, plant(attributes, levels[0].body, 1500, edges), { clip, locks: locks! }, edges, fine, seed + 1);
+      // Somebody who tries every style in the editor leaves many behind. A
+      // geometry that is still worn goes to the graphics card again by itself.
+      if (grooms.size > 40) {
+        const [[old, first]] = grooms;
+        first.dispose();
+        grooms.delete(old);
+      }
+    } else grooms.delete(key);
+    grooms.set(key, g);
+    return g;
+  }
+  return { geometry, geometries, grooms, scalp, locks, faces: faceTable(meta, bin, portrait.rows), raise };
 }
 
 async function image(url: URL, signal: AbortSignal, colour = true) {
@@ -372,13 +398,15 @@ export async function loadAthletes(signal: AbortSignal, kinds: (meta: AthleteMet
 }
 
 /** Frees the shapes and pictures that all bodies of one view share. */
-export function freeAthlete({ geometries, features, kit, faces, raise, skins }: AthleteArt) {
+export function freeAthlete({ geometries, grooms, features, kit, faces, raise, skins }: AthleteArt) {
   geometries.forEach((g) => g.dispose());
+  grooms.forEach((g) => g.dispose());
   [features, kit, faces, raise, ...skins].forEach((map) => map?.dispose());
 }
 
 /** Which MakeHuman hair style a player wears (-1: none) and how much of
- * the scalp is painted in the hair colour (buzz cuts, cornrows, under hair). */
+ * the scalp is painted in the hair colour (buzz cuts, cornrows, under hair).
+ * It is for far away: hair.ts draws the real style near the camera. */
 export function hairCut(styles: string[], p: Identity) {
   const a = p.a;
   const style = (a.hair_style ?? "").toLowerCase();

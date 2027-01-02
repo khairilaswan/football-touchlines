@@ -101,15 +101,15 @@ export function mountKits(canvas: HTMLCanvasElement, setup: KitStageSetup, athle
         return { ...next, front: front.map };
       };
     const man = dressed(athlete, q, body, player, look, outfit(), false, q.detail ? 2 : 1),
-      { mesh, pelt, profile, surface } = man;
+      { mesh, hair, profile, surface } = man;
     mesh.castShadow = mesh.receiveShadow = !!q.shadow;
     mesh.frustumCulled = false;
-    if (pelt) pelt.frustumCulled = false;
+    for (const part of hair?.meshes ?? []) part.frustumCulled = false;
     people.add(mesh);
     scrap.push(() => {
       mesh.skeleton.dispose();
       surface.dispose();
-      (pelt?.material as T.Material | undefined)?.dispose();
+      hair?.dispose();
       front.map.dispose();
     });
     return {
