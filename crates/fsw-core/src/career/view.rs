@@ -498,7 +498,7 @@ pub fn header(world: &World, career: &Career) -> CareerHeader {
         match_today: next.map(|f| f.date == career.date).unwrap_or(false) && super::roles::follows_matches(career),
         next_fixture: next.map(|f| fixture_row(world, f)),
         sacked: career.sacked,
-        window_open: super::market::window_closes(career.date).is_some(),
+        window_open: super::market::window_closes_now(career).is_some(),
         bids_waiting: career.market.deals.iter().filter(|d| d.stage == super::market::Stage::AwaitingUser).count(),
         editor_used: career.editor_used,
         press_due: career.talk.press_due.is_some()

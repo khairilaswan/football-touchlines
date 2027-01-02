@@ -158,33 +158,49 @@ pub fn ask_boss(world: &mut World, career: &mut Career, id: Id, ask: BossAsk) ->
             "\"If that is what you want, we will listen to offers.\" You are on the transfer list.".into()
         }
         BossAsk::NewContract => {
-            let level = {
-                let mut a: Vec<u8> = world.squad(club).map(|q| q.ability).collect();
-                a.sort_unstable_by(|x, y| y.cmp(x));
-                a.iter().take(11).map(|&x| f32::from(x)).sum::<f32>() / a.len().clamp(1, 11) as f32
-            };
-            let years_left = p.contract.as_ref().map(|c| c.expires.year - today.year).unwrap_or(0);
-            if f32::from(p.ability) + standing / 10.0 < level - 2.0 {
-                "\"Not now. Show me more and we will talk.\"".into()
-            } else if years_left >= 3 {
-                "\"You have plenty of time left on your deal.\"".into()
+            if p.loan.is_some() {
+                "\"You're only on loan here — your parent club handles your contract.\"".into()
+            } else if market::has_pre_contract(career, id) {
+                "\"You've already signed a pre-contract elsewhere. There's nothing to discuss.\"".into()
             } else {
-                let terms = market::demand(world, career, club, &p, market::DealKind::Permanent);
-                let pl = world.players.iter_mut().find(|q| q.id == id).ok_or("unknown player")?;
-                let base = if today.month >= 7 { today.year + 1 } else { today.year };
-                if let Some(c) = pl.contract.as_mut() {
-                    c.wage_weekly = c.wage_weekly.max(terms.wage_weekly);
-                    c.expires = crate::date::Date::new(base + i32::from(terms.years.max(2)) - 1, 6, 30);
+                let recently_signed = p
+                    .contract
+                    .as_ref()
+                    .and_then(|c| c.terms.started)
+                    .is_some_and(|s| s.days_until(today) < 180);
+                let level = {
+                    let mut a: Vec<u8> = world.squad(club).map(|q| q.ability).collect();
+                    a.sort_unstable_by(|x, y| y.cmp(x));
+                    a.iter().take(11).map(|&x| f32::from(x)).sum::<f32>() / a.len().clamp(1, 11) as f32
+                };
+                let years_left = p.contract.as_ref().map(|c| c.expires.year - today.year).unwrap_or(0);
+                if recently_signed {
+                    "\"You only just signed a new deal. Give it a season before asking again.\"".into()
+                } else if f32::from(p.ability) + standing / 10.0 < level - 2.0 {
+                    "\"Not now. Show me more and we will talk.\"".into()
+                } else if years_left >= 3 {
+                    "\"You have plenty of time left on your deal.\"".into()
+                } else {
+                    let mut terms = market::demand(world, career, club, &p, market::DealKind::Permanent);
+                    let cur_wage = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
+                    terms.wage_weekly = cur_wage.max(terms.wage_weekly);
+                    terms.years = terms.years.clamp(1, 5);
+                    if market::renewal_check(world, career, club, id, &terms, 0).is_err() {
+                        "\"The club's finances are too tight for a new deal right now.\"".into()
+                    } else {
+                        market::write_renewal(world, career, club, id, &terms, crate::model::ContractTerms::default(), 0);
+                        career.role.footballer.earnings += terms.signing_bonus;
+                        career.role.footballer.season_earnings += terms.signing_bonus;
+                        career.market.listed.remove(&id);
+                        let ends_year = world.player(id).and_then(|q| q.contract.as_ref()).map(|c| c.expires.year).unwrap_or(today.year + 1);
+                        format!(
+                            "\"We want you here.\" New deal: {} a week until {}, with a {} bonus.",
+                            market::money(terms.wage_weekly),
+                            ends_year,
+                            market::money(terms.signing_bonus)
+                        )
+                    }
                 }
-                career.role.footballer.earnings += terms.signing_bonus;
-                career.role.footballer.season_earnings += terms.signing_bonus;
-                career.market.listed.remove(&id);
-                format!(
-                    "\"We want you here.\" New deal: {} a week until {}, with a {} bonus.",
-                    market::money(terms.wage_weekly),
-                    base + i32::from(terms.years.max(2)) - 1,
-                    market::money(terms.signing_bonus)
-                )
             }
         }
         BossAsk::Commit => {

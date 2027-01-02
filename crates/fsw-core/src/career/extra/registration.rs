@@ -46,6 +46,10 @@ pub struct Registration {
     /// Saved as a list (see `residency_as_list`), because JSON object keys must be strings.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "residency_as_list")]
     pub residency_days: BTreeMap<(Id, String), u16>,
+    /// Players who have already received a classic shirt-number (#1/#9/#10)
+    /// mood boost at this club, preventing repeated reassignment farming.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub number_boosted: BTreeSet<Id>,
 }
 
 /// JSON object keys must be text, so the `(player_id, nation_code)` residency map
@@ -413,7 +417,19 @@ pub fn reset_club(career: &mut Career) {
     r.appeals_year = 0;
     r.injury_slots = 0;
     r.injury_deregistered.clear();
+    r.number_boosted.clear();
     r.ai_synced_day = None;
+}
+
+/// Removes retired or departed players from registration tracking maps.
+pub(crate) fn prune_players(career: &mut Career, live: &BTreeSet<Id>) {
+    let r = &mut career.extra.registration;
+    r.left_out.retain(|id| live.contains(id));
+    r.ai_left_out.retain(|id| live.contains(id));
+    r.injury_deregistered.retain(|id| live.contains(id));
+    r.appeals.retain(|id, _| live.contains(id));
+    r.number_boosted.retain(|id| live.contains(id));
+    r.residency_days.retain(|(id, _), _| live.contains(id));
 }
 
 /// Promotes the newly joined club's existing AI registration exclusions into
@@ -435,7 +451,7 @@ pub fn take_over_club(world: &World, career: &mut Career) {
 pub fn open(career: &Career) -> bool {
     let started =
         career.season.fixtures.iter().any(|f| f.kind == FixtureKind::League && f.result.is_some() && (f.home == career.club_id || f.away == career.club_id));
-    !started || market::window_closes(career.date).is_some()
+    !started || market::window_closes_now(career).is_some()
 }
 
 fn can_edit(career: &Career) -> bool {
@@ -1017,12 +1033,15 @@ fn set_number(world: &mut World, career: &mut Career, player_id: Id, num: u8) ->
         return Err("Player is not at your club.".into());
     };
     let name = p.person.full_name();
+    let prev_num = p.contract.as_ref().and_then(|c| c.squad_number);
     if let Some(c) = p.contract.as_mut() {
         c.squad_number = Some(num);
     }
-    // Classic #9 / #10 / #1 boost for key players.
-    if (num == 1 && p.position == crate::model::Position::GK)
-        || (matches!(num, 9 | 10) && matches!(p.position, crate::model::Position::ST | crate::model::Position::AM))
+    // Classic #9 / #10 / #1 boost for key players (once per player per club).
+    if prev_num != Some(num)
+        && ((num == 1 && p.position == crate::model::Position::GK)
+            || (matches!(num, 9 | 10) && matches!(p.position, crate::model::Position::ST | crate::model::Position::AM)))
+        && career.extra.registration.number_boosted.insert(player_id)
     {
         career.talk.shift_mood(player_id, 2);
     }
@@ -1130,5 +1149,65 @@ mod tests {
         assert!(!json.contains("residency_days"));
         let decoded: Registration = serde_json::from_str(&json).expect("empty Registration must deserialize from JSON");
         assert_eq!(decoded, reg);
+    }
+
+    #[test]
+    fn prune_players_removes_retired_entries() {
+        let pack = crate::Pack::england();
+        let mut world = crate::generate(&pack, 301);
+        let club = world.clubs.iter().find(|c| c.tier == 1).unwrap().id;
+        let mut career = crate::career::new_career(&mut world, club, crate::career::Seat::club(true, true)).unwrap();
+
+        let live_id = world.squad(club).next().unwrap().id;
+        let gone_id = 999_999;
+        let reg = &mut career.extra.registration;
+        reg.residency_days.insert((live_id, "ENG".into()), 400);
+        reg.residency_days.insert((gone_id, "ENG".into()), 900);
+        reg.number_boosted.insert(live_id);
+        reg.number_boosted.insert(gone_id);
+        reg.left_out.insert(live_id);
+        reg.left_out.insert(gone_id);
+        reg.ai_left_out.insert(gone_id);
+        reg.injury_deregistered.insert(gone_id);
+        reg.appeals.insert(live_id, true);
+        reg.appeals.insert(gone_id, false);
+
+        let live: BTreeSet<Id> = [live_id].into_iter().collect();
+        prune_players(&mut career, &live);
+
+        let reg = &career.extra.registration;
+        assert!(reg.residency_days.contains_key(&(live_id, "ENG".into())));
+        assert!(!reg.residency_days.contains_key(&(gone_id, "ENG".into())));
+        assert!(reg.number_boosted.contains(&live_id));
+        assert!(!reg.number_boosted.contains(&gone_id));
+        assert!(reg.left_out.contains(&live_id));
+        assert!(!reg.left_out.contains(&gone_id));
+        assert!(!reg.ai_left_out.contains(&gone_id));
+        assert!(!reg.injury_deregistered.contains(&gone_id));
+        assert!(reg.appeals.contains_key(&live_id));
+        assert!(!reg.appeals.contains_key(&gone_id));
+    }
+
+    #[test]
+    fn shirt_number_mood_boost_fires_once() {
+        let pack = crate::Pack::england();
+        let mut world = crate::generate(&pack, 302);
+        let club = world.clubs.iter().find(|c| c.tier == 1).unwrap().id;
+        let mut career = crate::career::new_career(&mut world, club, crate::career::Seat::club(true, true)).unwrap();
+
+        let st = world.squad(club).find(|p| p.position == crate::model::Position::ST && p.contract.is_some()).unwrap().id;
+        if let Some(c) = world.players.iter_mut().find(|p| p.id == st).and_then(|p| p.contract.as_mut()) {
+            c.squad_number = Some(19);
+        }
+        let mood0 = career.talk.mood(st);
+        set_number(&mut world, &mut career, st, 9).unwrap();
+        let mood1 = career.talk.mood(st);
+        assert_eq!(mood1, mood0 + 2, "first assignment to #9 should boost mood once");
+
+        // Re-assigning #9 or toggling #9 -> #19 -> #9 must not keep farming mood.
+        set_number(&mut world, &mut career, st, 9).unwrap();
+        set_number(&mut world, &mut career, st, 19).unwrap();
+        set_number(&mut world, &mut career, st, 9).unwrap();
+        assert_eq!(career.talk.mood(st), mood1, "repeated #9 assignments must not farm mood");
     }
 }

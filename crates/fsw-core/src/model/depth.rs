@@ -335,6 +335,17 @@ pub struct LoanClauses {
     /// A fee per match that lifts the ban; none means a plain ban.
     #[serde(default)]
     pub vs_parent_fee: Option<i64>,
+    /// Player's season appearances when the loan began, so loan playing-time
+    /// checks measure appearances during the loan spell rather than all season.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_apps: Option<u16>,
+    /// Borrowing club's season competitive matches when the loan began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_club_games: Option<u16>,
+    /// Parent club squad role before an affiliate loan temporarily placed the
+    /// player in the borrower's senior squad (restored on return).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_squad: Option<super::SquadRole>,
 }
 
 /// Whether a loanee may play against his parent club. Loans from before the

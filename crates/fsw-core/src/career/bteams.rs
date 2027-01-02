@@ -70,7 +70,7 @@ fn age_sept(p: &Player, today: Date) -> u32 {
 }
 
 /// Players the parent could send down: young, under contract, not one of
-/// its best seniors, not already away.
+/// its best seniors, not already away or in active transfer talks.
 pub fn candidates<'a>(world: &'a World, career: &Career, parent: Id) -> Vec<&'a Player> {
     let today = career.date;
     let mut squad: Vec<&Player> = world.squad(parent).filter(|p| p.loan.is_none()).collect();
@@ -80,7 +80,16 @@ pub fn candidates<'a>(world: &'a World, career: &Career, parent: Id) -> Vec<&'a 
         .into_iter()
         .filter(|p| !core.contains(&p.id) && (MIN_AGE..=MAX_AGE).contains(&age_sept(p, today)) && p.contract.is_some())
         .filter(|p| !career.intl.is_away(p.id, today))
+        .filter(|p| !has_active_deal(career, p.id))
         .collect()
+}
+
+fn has_active_deal(career: &Career, player: Id) -> bool {
+    career
+        .market
+        .deals
+        .iter()
+        .any(|d| d.player_id == player && !matches!(d.stage, crate::career::market::Stage::Done | crate::career::market::Stage::Collapsed))
 }
 
 /// The parent's players with its B team now.
@@ -101,6 +110,12 @@ pub fn send(world: &mut World, career: &Career, player: Id) -> Result<String, St
     let b = *career.youth.b_teams.get(&parent).ok_or("The club has no B team.")?;
     if p.loan.is_some() {
         return Err(format!("{} is out on loan.", p.person.full_name()));
+    }
+    if p.contract.is_none() {
+        return Err(format!("{} must be under contract to join the B team.", p.person.full_name()));
+    }
+    if has_active_deal(career, player) {
+        return Err(format!("{} has an active transfer or loan deal in progress.", p.person.full_name()));
     }
     if age_sept(p, career.date) > MAX_AGE {
         return Err(format!("{} is too old for the B team (must be {MAX_AGE} or under on 1 September).", p.person.full_name()));
@@ -124,6 +139,12 @@ pub fn recall(world: &mut World, career: &Career, player: Id) -> Result<String, 
         return Err(format!("{} is not with the B team.", p.person.full_name()));
     }
     let parent = p.loan.as_ref().map(|l| l.parent_id).unwrap_or_default();
+    if p.squad == SquadRole::Senior && world.squad(parent).filter(|q| q.squad == SquadRole::Senior).count() >= crate::career::market::MAX_SENIORS() {
+        return Err(format!(
+            "The senior squad is full ({} senior players). Make room before recalling him.",
+            crate::career::market::MAX_SENIORS()
+        ));
+    }
     let name = p.person.full_name();
     let club = world.club(parent).map(|c| c.name.clone()).unwrap_or_default();
     let pl = world.players.iter_mut().find(|p| p.id == player).ok_or("No such player.")?;
@@ -146,6 +167,7 @@ fn reshuffle(world: &mut World, career: &mut Career, parent: Id, b: Id) -> (Vec<
         .squad(b)
         .filter(|p| p.ability > bar && bar > 0 && p.person.birth_date.age_on(today) <= 23)
         .filter(|p| p.loan.as_ref().is_none_or(|l| l.parent_id == parent))
+        .filter(|p| !has_active_deal(career, p.id))
         .map(|p| (p.ability, p.id))
         .collect();
     promote.sort_by(|a, b| b.cmp(a));
@@ -153,9 +175,25 @@ fn reshuffle(world: &mut World, career: &mut Career, parent: Id, b: Id) -> (Vec<
         let ok = if world.player(id).is_some_and(|p| p.loan.is_some()) {
             recall(world, career, id).is_ok()
         } else {
-            // One of the B team's own players: an internal move on his
-            // contract.
-            world.players.iter_mut().find(|p| p.id == id).map(|p| p.club_id = Some(parent)).is_some()
+            // One of the B team's own players: an internal promotion on his
+            // contract, respecting senior squad capacity and wage room.
+            let fits = world.player(id).is_some_and(|p| {
+                let senior_ok = p.squad != SquadRole::Senior
+                    || world.squad(parent).filter(|q| q.squad == SquadRole::Senior).count() < crate::career::market::MAX_SENIORS();
+                let wage = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
+                let wage_ok = wage <= crate::career::market::available_wage_room(world, career, parent);
+                senior_ok && wage_ok
+            });
+            if fits {
+                let moved = world.players.iter_mut().find(|p| p.id == id).map(|p| p.club_id = Some(parent)).is_some();
+                if moved {
+                    career.extra.registration.ai_left_out.remove(&id);
+                    career.extra.registration.ai_synced_day = None;
+                }
+                moved
+            } else {
+                false
+            }
         };
         if ok {
             up.push(world.player(id).map(|p| p.person.full_name()).unwrap_or_default());

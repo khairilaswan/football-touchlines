@@ -1658,6 +1658,8 @@ export interface Deal {
   from_name: string;
   to_name: string;
   incoming: boolean;
+  /** True when an incoming single-instalment permanent bid meets a release or buy-back clause. */
+  binding?: boolean;
   player: MarketPlayer | null;
 }
 

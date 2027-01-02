@@ -179,11 +179,16 @@ export default function NegotiationDialog({ id, onClose }: { id: number; onClose
   const editable = live && neg.status !== "agreed";
   const set = (patch: Partial<Package>) => setDraft({ ...draft, ...patch });
   const [statusText, statusClass] = STATUS[neg.status];
+  const isRenewal = neg.about.kind === "renewal";
   const rise = Math.max(0, draft.wage_weekly - (neg.current?.wage_weekly ?? 0));
-  const overWage = neg.about.kind === "renewal" && rise > 0 && rise > neg.wage_room;
+  const wageLimit = isRenewal ? neg.wage_room : (neg.transfer_wage_limit ?? neg.wage_room);
+  const wageNeed = isRenewal ? rise : draft.wage_weekly;
+  const overWage = wageNeed > 0 && wageNeed > wageLimit;
   const upfrontCost = draft.signing_bonus + draft.agent_fee;
-  const upfrontLimit = neg.renewal_upfront_limit ?? neg.transfer_budget;
-  const overUpfront = neg.about.kind === "renewal" && upfrontCost > 0 && upfrontCost > upfrontLimit;
+  const upfrontLimit = isRenewal
+    ? (neg.renewal_upfront_limit ?? neg.transfer_budget)
+    : (neg.transfer_upfront_limit ?? neg.transfer_budget);
+  const overUpfront = upfrontCost > 0 && upfrontCost > upfrontLimit;
   const overBudget = overWage || overUpfront;
   const unsaved = JSON.stringify(draft) !== JSON.stringify(neg.draft);
   const ask = neg.ask;
@@ -195,6 +200,8 @@ export default function NegotiationDialog({ id, onClose }: { id: number; onClose
     ["agent", "Agent and image"],
   ];
   const wants = (have: number | null, want: number | null) => (want && (have ?? 0) < want ? <small className="neg-want">They want {money(want)}</small> : null);
+  const wantsClause = (have: number | null, want: number | null) =>
+    want && (have === null || have > want) ? <small className="neg-want">They want {money(want)} or less</small> : null;
   const wantsPct = (have: number, want: number) => (want && have < want ? <small className="neg-want">They want {want}%</small> : null);
 
   return (
@@ -318,19 +325,19 @@ export default function NegotiationDialog({ id, onClose }: { id: number; onClose
             <div className="neg-fields">
               <div>
                 <OptionalFee label="Release clause (any club)" value={draft.release_clause} fallback={Math.max(1_000_000, ask.release_clause ?? 5_000_000)} onChange={(v) => set({ release_clause: v })} disabled={!editable} tip="Any club that bids this much can talk to him. Players and agents ask for more when you refuse one they want." />
-                {wants(draft.release_clause, ask.release_clause)}
+                {wantsClause(draft.release_clause, ask.release_clause)}
               </div>
               <div>
                 <OptionalFee label="Release clause, clubs abroad" value={draft.release_foreign} fallback={Math.max(1_000_000, ask.release_foreign ?? 4_000_000)} onChange={(v) => set({ release_foreign: v })} disabled={!editable} tip="Only clubs in another country can pay it." />
-                {wants(draft.release_foreign, ask.release_foreign)}
+                {wantsClause(draft.release_foreign, ask.release_foreign)}
               </div>
               <div>
                 <OptionalFee label="Release clause, higher division" value={draft.release_higher} fallback={Math.max(1_000_000, ask.release_higher ?? 3_000_000)} onChange={(v) => set({ release_higher: v })} disabled={!editable} tip="Only clubs in a higher division than yours can pay it. Ambitious players ask for this." />
-                {wants(draft.release_higher, ask.release_higher)}
+                {wantsClause(draft.release_higher, ask.release_higher)}
               </div>
               <div>
                 <OptionalFee label="Release clause if relegated" value={draft.relegation_release} fallback={Math.max(1_000_000, ask.relegation_release ?? 3_000_000)} onChange={(v) => set({ relegation_release: v })} disabled={!editable} tip="Any club can pay it after the club goes down, for a few weeks. Ambitious players at clubs that can go down ask for this." />
-                {wants(draft.relegation_release, ask.relegation_release)}
+                {wantsClause(draft.relegation_release, ask.relegation_release)}
               </div>
               <Percent label="Wage rise if promoted" value={draft.promotion_rise_pct} max={100} suffix="%" onChange={(v) => set({ promotion_rise_pct: v })} disabled={!editable} tip="His wage goes up by this much if the club goes up." />
               <Percent label="Wage cut if relegated" value={draft.relegation_cut_pct} max={75} suffix="%" onChange={(v) => set({ relegation_cut_pct: v })} disabled={!editable} tip="Protects the club if it goes down. Players dislike big cuts." />
@@ -380,18 +387,18 @@ export default function NegotiationDialog({ id, onClose }: { id: number; onClose
             </div>
             <small className="muted">{neg.gap}%</small>
           </div>
-          {neg.about.kind === "renewal" && (
-            <>
-              <p className={`small ${overWage ? "error" : "muted"}`}>
-                Wage budget left: {money(Math.max(0, neg.wage_room))} a week{overWage ? ". This rise is over budget." : "."}
+          <>
+            <p className={`small ${overWage ? "error" : "muted"}`}>
+              Wage budget {isRenewal ? "left" : "available"}: {money(Math.max(0, wageLimit))} a week
+              {overWage ? (isRenewal ? ". This rise is over budget." : ". This wage exceeds the club's wage budget.") : "."}
+            </p>
+            {overUpfront && (
+              <p className="small error">
+                Signing-on and agent fees ({money(upfrontCost)}) exceed available {isRenewal ? "funds" : "transfer budget left after fee"} (
+                {money(Math.max(0, upfrontLimit))}).
               </p>
-              {overUpfront && (
-                <p className="small error">
-                  Signing-on and agent fees ({money(upfrontCost)}) exceed available funds ({money(Math.max(0, upfrontLimit))}).
-                </p>
-              )}
-            </>
-          )}
+            )}
+          </>
         </section>
         <section className="card neg-history">
           <h3>History</h3>

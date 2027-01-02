@@ -398,6 +398,10 @@ pub struct View {
     pub transfer_budget: i64,
     /// The most the club can pay upfront (signing-on + agent fee) on a renewal.
     pub renewal_upfront_limit: i64,
+    /// Wage limit (available room + stretch) for an incoming transfer signing.
+    pub transfer_wage_limit: i64,
+    /// Upfront limit (signing-on + agent fee) left after the deal's committed fee.
+    pub transfer_upfront_limit: i64,
 }
 
 pub fn role_label(r: Role) -> &'static str {
@@ -447,6 +451,10 @@ pub fn view(world: &World, career: &Career, neg: &Negotiation) -> View {
     let gap = if want <= 0.0 { 100 } else { ((have / (want * 0.97)).min(1.0) * 100.0).round() as u8 };
     let avail_tb = market::available_transfer_budget(world, career, career.club_id);
     let balance = world.club(career.club_id).map(|c| c.finances.balance).unwrap_or(0);
+    let (transfer_wage_limit, transfer_upfront_limit) = match neg.about {
+        About::Transfer { deal } => market::deal_budget_limits(world, career, deal),
+        About::Renewal => (market::available_wage_room(world, career, career.club_id).max(0), balance.max(avail_tb).max(0)),
+    };
     View {
         neg: neg.clone(),
         current,
@@ -461,6 +469,8 @@ pub fn view(world: &World, career: &Career, neg: &Negotiation) -> View {
         priorities: priorities(world, neg),
         transfer_budget: avail_tb,
         renewal_upfront_limit: balance.max(avail_tb).max(0),
+        transfer_wage_limit,
+        transfer_upfront_limit,
     }
 }
 
@@ -1071,18 +1081,37 @@ pub(crate) fn staff_sign(world: &mut World, career: &mut Career, player: Id, pac
     let id = open_talks(world, career, player, None)?;
     let mut first = career.talk.negotiations.iter().find(|n| n.id == id).map(|n| n.ask.clone()).ok_or("talks gone")?;
     first.years = package.years;
-    let mut out = send_offer(world, career, id, package)?;
+    let mut out = match send_offer(world, career, id, package) {
+        Ok(o) => o,
+        Err(e) => {
+            let _ = withdraw(career, id);
+            return Err(e);
+        }
+    };
     if out.status == Status::Countered {
         let asks = career.talk.negotiations.iter().find(|n| n.id == id).map(|n| n.ask.wage_weekly).unwrap_or(i64::MAX);
         if asks > max_wage {
             if first.wage_weekly > max_wage {
+                let _ = withdraw(career, id);
                 return Err(format!("his side want {} a week", market::money(asks)));
             }
-            out = send_offer(world, career, id, first)?;
+            out = match send_offer(world, career, id, first) {
+                Ok(o) => o,
+                Err(e) => {
+                    let _ = withdraw(career, id);
+                    return Err(e);
+                }
+            };
         }
     }
     match out.status {
-        Status::Agreed | Status::Countered => Ok(sign_talks(world, career, id)?.message),
+        Status::Agreed | Status::Countered => match sign_talks(world, career, id) {
+            Ok(o) => Ok(o.message),
+            Err(e) => {
+                let _ = withdraw(career, id);
+                Err(e)
+            }
+        },
         _ => Ok(out.message),
     }
 }
@@ -1133,5 +1162,41 @@ pub fn daily(world: &World, career: &mut Career) {
         }
         let from = name(world, career, rep);
         career.message(&from, "Contract talks lapsed", format!("The deadline in the talks about {pname} passed without an answer."));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::career::{new_career, Seat};
+    use crate::model::SquadRole;
+    use crate::{generate, Pack};
+
+    #[test]
+    fn staff_sign_withdraws_talks_when_wage_exceeds_cap() {
+        let pack = Pack::england();
+        let mut world = generate(&pack, 305);
+        let club = world.clubs.iter().filter(|c| c.tier == 1).max_by_key(|c| c.reputation).unwrap().id;
+        let mut career = new_career(&mut world, club, Seat::club(true, true)).unwrap();
+
+        let pid = world
+            .squad(club)
+            .find(|p| p.squad == SquadRole::Senior && p.loan.is_none() && p.contract.is_some())
+            .unwrap()
+            .id;
+        let mut offer = renewal_ask(&world, &career, pid, 1.0).unwrap();
+        let ask_wage = offer.wage_weekly;
+        offer.wage_weekly = (ask_wage * 85 / 100).max(1);
+        let max_wage = (ask_wage * 90 / 100).max(1);
+        let res = staff_sign(&mut world, &mut career, pid, offer, max_wage);
+        assert!(res.is_err(), "staff_sign must fail when counter-demand exceeds max_wage: {res:?}");
+        assert!(
+            !career.talk.negotiations.iter().any(|n| n.player == pid && n.live()),
+            "failed staff_sign must withdraw the opened negotiation instead of leaving it live"
+        );
+        assert!(
+            career.talk.negotiations.iter().any(|n| n.player == pid && n.status == Status::Withdrawn),
+            "failed staff_sign must record the negotiation as Withdrawn"
+        );
     }
 }

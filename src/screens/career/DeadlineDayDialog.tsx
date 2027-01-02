@@ -160,12 +160,15 @@ export default function DeadlineDayDialog({
                       </span>
                       {d.stage === "awaiting_user" && (
                         <span className="row tight">
+                          {d.binding && <span className="muted small">Clause met</span>}
                           <button className="primary small" disabled={busy} onClick={() => respondBid(d.id, true)}>
                             Accept
                           </button>
-                          <button className="secondary small" disabled={busy} onClick={() => respondBid(d.id, false)}>
-                            Reject
-                          </button>
+                          {!d.binding && (
+                            <button className="secondary small" disabled={busy} onClick={() => respondBid(d.id, false)}>
+                              Reject
+                            </button>
+                          )}
                         </span>
                       )}
                     </li>

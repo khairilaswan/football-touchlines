@@ -1904,6 +1904,7 @@ fn complete_affiliate_loan(world: &mut World, career: &mut Career, player: Id, f
         .find(|p| p.id == player && p.club_id == Some(from) && p.loan.is_none())
         .ok_or("That player is not available to loan.")?;
     let name = p.person.full_name();
+    let prev_squad = p.squad;
     p.club_id = Some(to);
     p.squad = SquadRole::Senior;
     p.loan = Some(Loan {
@@ -1914,10 +1915,11 @@ fn complete_affiliate_loan(world: &mut World, career: &mut Career, player: Id, f
         clauses: LoanClauses {
             recall_from: recall_anytime.then_some(today),
             vs_parent: crate::model::ParentClause::BarredAll,
+            original_squad: (prev_squad != SquadRole::Senior).then_some(prev_squad),
             ..Default::default()
         },
     });
-    super::loans::started(world, player, today);
+    super::loans::started_in(world, career, player, today);
     career.players.entry(player).or_default();
     career.extra.registration.left_out.remove(&player);
     career.extra.registration.ai_left_out.remove(&player);
@@ -1976,8 +1978,8 @@ pub fn send(world: &mut World, career: &mut Career, player: Id, to: Id) -> Resul
         return Err("Players can only be sent to an affiliated club in a lower domestic division.".into());
     }
     let today = career.date;
-    if market::window_closes(today).is_none() {
-        return Err(format!("Loans need the transfer window open; it opens on {}.", market::next_window_opens(today)));
+    if market::window_closes_now(career).is_none() {
+        return Err(format!("Loans need the transfer window open; it opens on {}.", market::next_window_opens_now(career)));
     }
     if let Some(embargo_until) = super::fairplay::club_embargo(career, to) {
         return Err(format!("{} are under a transfer embargo until {embargo_until} and cannot take players on loan.", to_club.name));
@@ -2011,6 +2013,9 @@ pub fn send(world: &mut World, career: &mut Career, player: Id, to: Id) -> Resul
                 "Affiliated clubs take contracted players aged 17 to 23.".into()
             });
         }
+        if is_sister && !to_club.nation.is_empty() && to_club.nation != me_club.nation {
+            super::registration::permit_check(world, career, to, p)?;
+        }
         if !needs_permit_loan && loan_willingness(world, club, to, p) == LoanWillingness::Refuses {
             return Err(format!("{} turned down the loan move to {}: he feels he belongs at a higher level.", p.person.full_name(), to_club.name));
         }
@@ -2042,8 +2047,8 @@ pub fn request_parent_loan(world: &mut World, career: &mut Career, player: Id, p
         return Err("Parent loans require your club to be in a lower domestic division than your senior affiliate.".into());
     }
     let today = career.date;
-    if market::window_closes(today).is_none() {
-        return Err(format!("Loans need the transfer window open; it opens on {}.", market::next_window_opens(today)));
+    if market::window_closes_now(career).is_none() {
+        return Err(format!("Loans need the transfer window open; it opens on {}.", market::next_window_opens_now(career)));
     }
     if let Some(embargo_until) = super::fairplay::club_embargo(career, club) {
         return Err(format!("Your club is under a transfer embargo until {embargo_until} and cannot bring in loan players."));
@@ -2140,9 +2145,10 @@ pub(crate) fn maybe_trigger_first_option(world: &World, career: &mut Career, dea
     }
     let today = career.date;
     let expires = today.add_days(5);
-    // Give the user club a real window to match before the AI buyer closes terms.
+    // Give the user club the full advertised matching window before the AI buyer
+    // can close terms (at least 1 day past `expires`).
     if let Some(deal) = career.market.deals.iter_mut().find(|x| x.id == deal_id) {
-        let min_next = today.add_days(4);
+        let min_next = expires.add_days(1);
         if deal.ai_next.is_none_or(|dt| dt < min_next) {
             deal.ai_next = Some(min_next);
         }
@@ -3192,7 +3198,7 @@ pub fn tick_ai_affiliates(world: &mut World, career: &mut Career) {
     seed_affiliates_from_heritage(world, career);
     let active_user = (career.seat.at_club() && !career.sacked).then_some(career.club_id);
 
-    if is_loan_day && market::window_closes(today).is_some() {
+    if is_loan_day && market::window_closes_now(career).is_some() {
         let entries: Vec<(Id, Vec<Affiliate>)> = career.extra.clubhouse.ai_affiliates.iter().map(|(&p, v)| (p, v.clone())).collect();
         for (parent, links) in entries {
             if Some(parent) == active_user {
