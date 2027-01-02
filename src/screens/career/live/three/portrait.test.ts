@@ -23,8 +23,8 @@ test("the same player's anatomy survives a new hairstyle and a return from the b
   assert.notEqual(a.hair, b.hair);
   assert.notDeepEqual(a.head, identity(22, undefined, look, meta).head);
   assert.deepEqual(identity(97).head, identity(97).head);
-  assert.equal(facialHair(a).y, 0);
-  const length = (beard_length: string) => facialHair(identity(21, undefined, { ...look, facial_hair: "beard", beard_length })).y;
+  assert.equal(facialHair(a).grooming.y, 0);
+  const length = (beard_length: string) => facialHair(identity(21, undefined, { ...look, facial_hair: "beard", beard_length })).grooming.y;
   assert.ok(length("long") > length("medium") && length("medium") > length("short"));
 });
 

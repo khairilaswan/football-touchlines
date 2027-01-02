@@ -8,7 +8,8 @@ import { PLAIN, type KitChoice } from "../../screens/career/live/three/kitChoice
 import { playerLevel, type Budget } from "../../screens/career/live/three/quality";
 import { lifting, raising } from "../../screens/career/live/three/raise";
 import { clothMaterial, clothShadow, type Cloth } from "./cloth";
-import { NARROW, levels, type Garment, type Sex, type Wardrobe } from "./wardrobe";
+import { FRAMES, spectacles, type Glasses } from "./spectacles";
+import { NARROW, joints, levels, type Garment, type Sex, type Wardrobe } from "./wardrobe";
 
 // One person in everyday clothes: the head, hands and shoes of the match
 // athlete, and two garments on the same bones.
@@ -56,34 +57,25 @@ function ordinary({ seed, sex, look }: Person, art: Wardrobe["people"][Sex]) {
   return { profile, heavy };
 }
 
-/** Plain frames, around the joint of the head. */
-function spectacles(colour: string, woman: boolean) {
-  const group = new T.Group(),
-    frame = new T.MeshStandardMaterial({ color: colour, roughness: 0.35, metalness: 0.1 });
-  // Just clear of the brows, and level with the eyes
-  const y = woman ? 0.0365 : 0.0405,
-    z = woman ? 0.1068 : 0.113;
-  const rim = new T.Shape(),
-    [w, h, r] = [0.0235, 0.0185, 0.011];
-  rim.moveTo(-w + r, -h);
-  rim.lineTo(w - r, -h).quadraticCurveTo(w, -h, w, -h + r);
-  rim.lineTo(w, h - r).quadraticCurveTo(w, h, w - r, h);
-  rim.lineTo(-w + r, h).quadraticCurveTo(-w, h, -w, h - r);
-  rim.lineTo(-w, -h + r).quadraticCurveTo(-w, -h, -w + r, -h);
-  const path = new T.CatmullRomCurve3(rim.getSpacedPoints(36).slice(0, -1).map(({ x, y }) => new T.Vector3(x, y, 0)), true);
-  const add = (geometry: T.BufferGeometry) => group.add(new T.Mesh(geometry, frame));
-  for (const e of [-1, 1]) {
-    add(new T.TubeGeometry(path, 48, 0.0013, 5, true).rotateY(e * 0.1).translate(e * 0.0325, y, z - 0.003));
-    const arm = new T.CatmullRomCurve3([
-      new T.Vector3(e * 0.0555, y + 0.008, z - 0.005),
-      new T.Vector3(e * 0.071, y + 0.008, z - 0.02),
-      new T.Vector3(e * 0.0765, y + 0.007, 0.03),
-      new T.Vector3(e * 0.077, y - 0.012, 0.004),
-    ]);
-    add(new T.TubeGeometry(arm, 16, 0.0014, 5));
-  }
-  add(new T.TubeGeometry(new T.QuadraticBezierCurve3(new T.Vector3(-0.0095, y + 0.004, z), new T.Vector3(0, y + 0.0085, z + 0.002), new T.Vector3(0.0095, y + 0.004, z)), 8, 0.0013, 5));
-  return { group, frame };
+/** The knot of a tie, between the leaves of the collar. */
+function knot(colour: string, sex: Sex, art: Wardrobe["people"][Sex]) {
+  const material = new T.MeshStandardMaterial({ color: colour, roughness: 0.55 }),
+    mesh = new T.Mesh(new T.CylinderGeometry(0.0195, 0.0122, 0.042, 18, 4).scale(1, 1, 0.58), material),
+    p = mesh.geometry.attributes.position;
+  // Full in the middle, and round at its edges
+  for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) * (1 + 0.25 * Math.cos((p.getY(i) / 0.042) * Math.PI)));
+  mesh.geometry.computeVertexNormals();
+  mesh.rotation.x = -0.34;
+  mesh.position.set(0, sex === "woman" ? 0.482 : 0.486, sex === "woman" ? 0.0915 : 0.0955).sub(joints(art.meta.config)[16]);
+  return { mesh, material };
+}
+
+/** What somebody has on the nose: what the room says, or what belongs to the person. */
+function glassesOf({ glasses, look }: Person): Glasses | undefined {
+  if (glasses) return { frames: "rectangle", colour: glasses };
+  const dark = look.eyewear === "sunglasses";
+  if (!dark && look.eyewear !== "glasses") return undefined;
+  return { frames: FRAMES.find((f) => f === look.frames) ?? "rectangle", colour: look.frame_colour || "#1b1c1f", dark };
 }
 
 export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: Person) {
@@ -121,8 +113,12 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
     mesh.add(wear);
     return { kind: cloth.kind, wear };
   });
-  const glasses = person.glasses ? spectacles(person.glasses, sex === "woman") : undefined;
+  const worn = glassesOf(person),
+    glasses = worn && spectacles(worn, sex === "woman");
   if (glasses) rig.bones[2].add(glasses.group);
+
+  const tied = top.tie && (top.kind === "jacket" || top.kind === "shirt") ? knot(top.tie, sex, art) : undefined;
+  if (tied) rig.bones[16].add(tied.mesh);
 
   let level = 1;
   const parts = [mesh, ...clothes.map((c) => c.wear), ...(hair?.meshes ?? [])];
@@ -132,7 +128,7 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
     surface,
     bones: rig.bones,
     /** What the room has to light. */
-    materials: [surface.material, ...clothes.map((c) => c.wear.material as T.Material), ...(glasses ? [glasses.frame] : []), ...(hair?.materials ?? [])],
+    materials: [surface.material, ...clothes.map((c) => c.wear.material as T.Material), ...(glasses?.materials ?? []), ...(tied ? [tied.material] : []), ...(hair?.materials ?? [])],
     /** One ball holds somebody who never gets up. */
     holds(ball: T.Sphere) {
       for (const part of parts) part.boundingSphere = ball;
@@ -154,7 +150,9 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
         (wear.material as T.Material).dispose();
         wear.customDepthMaterial?.dispose();
       }
-      glasses?.frame.dispose();
+      tied?.mesh.geometry.dispose();
+      tied?.material.dispose();
+      glasses?.materials.forEach((m) => m.dispose());
       glasses?.group.traverse((o) => o instanceof T.Mesh && o.geometry.dispose());
     },
   };

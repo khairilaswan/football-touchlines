@@ -253,6 +253,21 @@ class Mesh {
       before = first;
     }
   }
+  /** A strip of cloth between rows of points. */
+  sheet(rows: T.Vector3[][], outs: T.Vector3[][], kind: number) {
+    const wide = rows[0].length,
+      along = V();
+    const first = this.position.length / 3;
+    rows.forEach((row, i) =>
+      row.forEach((p, k) => {
+        along.copy(rows[Math.min(rows.length - 1, i + 1)][k]).sub(rows[Math.max(0, i - 1)][k]).normalize();
+        this.vertex(p, outs[i][k], along, (k / (wide - 1)) * 2 - 1, i / (rows.length - 1), 0.5, 1, kind, 0.6);
+        if (!i || !k) return;
+        const at = first + i * wide + k;
+        this.index.push(at - wide - 1, at - wide, at - 1, at - 1, at - wide, at);
+      }),
+    );
+  }
   geometry() {
     const g = new T.BufferGeometry(),
       n = this.position.length / 3;
@@ -280,11 +295,51 @@ class Mesh {
 }
 
 /** Grows all the locks of a style. `fine` from 0 to 1 is how many of them, and how round their curves. */
-export function groom(bust: Bust, roots: Root[], { locks }: Hairdo & { locks: Locks }, edges: Edges, fine: number, seed = 1) {
+/** Half the width of what goes round the head, where it lies, and how far from the skin. */
+const BANDS = { headband: 0.0085, bandana: 0.0165, alice_band: 0.0042 };
+type Band = NonNullable<Hairdo["band"]>;
+/** Metres from the middle line of the band: round the forehead, or from ear to ear over the top. */
+const offBand = (band: Band, p: T.Vector3) => (band === "alice_band" ? p.z - 0.052 - 0.3 * (p.y - 0.72) : p.y - 0.7268 - 0.11 * (p.z - 0.05));
+
+function wrap(mesh: Mesh, bust: Bust, band: Band, out: number, fine: number) {
+  const half = BANDS[band],
+    steps = Math.round(lerp(40, 96, fine)),
+    over = band === "alice_band";
+  const across = [-1, -0.97, -0.5, 0, 0.5, 0.97, 1],
+    rows: T.Vector3[][] = [],
+    outs: T.Vector3[][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = over ? lerp(-0.56, 0.56, i / steps) * Math.PI : (i / steps) * Math.PI * 2;
+    const line: T.Vector3[] = [],
+      ways: T.Vector3[] = [];
+    for (const c of across) {
+      const p = over ? V(Math.sin(t) * 0.09, 0.7 + 0.1 * Math.cos(t), 0.05) : V(Math.sin(t) * 0.09, 0.727, 0.05 + Math.cos(t) * 0.11),
+        n = V();
+      // To the skin, and back to its own line, until both are right
+      for (let k = 0; k < 5; k++) {
+        if (over) p.z = 0.052 + 0.3 * (p.y - 0.72) + c * half;
+        else p.y = 0.7268 + 0.11 * (p.z - 0.05) + c * half;
+        const far = bust.head(p, n, false);
+        p.addScaledVector(n, (Math.abs(c) === 1 ? 0 : out + 0.0012 * (1 - c * c)) - far);
+      }
+      line.push(p);
+      ways.push(n);
+    }
+    rows.push(line);
+    outs.push(ways);
+  }
+  mesh.sheet(rows, outs, KIND.band);
+}
+
+export function groom(bust: Bust, roots: Root[], { clip, locks: own, band }: Hairdo, edges: Edges, fine: number, seed = 1) {
+  const locks: Locks = own ?? { reach: "top", flow: "back", length: [0, 0, 0, 0], rise: [0, 0, 0], density: 0 };
   const mesh = new Mesh(),
     random = randomStream(seed * 7919 + 13);
   const [front, crown, sides, back] = locks.length,
     [riseFront, riseCrown, riseSides] = locks.rise;
+  // An alice band lies on top of the hair, the others hold it down.
+  const tight = band === "alice_band" ? undefined : band;
+  const pressed = clamp(0.35 * riseSides, 0.0025, 0.006) + 0.35 * clip.side;
   const covers = (locks.reach ?? "all") === "all",
     part = locks.part ?? 0;
   const ears = covers && !locks.tucked;
@@ -292,6 +347,7 @@ export function groom(bust: Bust, roots: Root[], { locks }: Hairdo & { locks: Lo
 
   /** How much of a full lock grows here: none where the clippers went. */
   const share = (r: Root) => {
+    if (tight && (locks.flow === "out" || locks.flow === "up") && Math.abs(offBand(tight, r.p)) < BANDS[tight] + 0.005) return 0;
     if (locks.reach === "top") return smoothstep(r.top, 0.25, 0.85);
     if (locks.reach === "strip") return 1 - smoothstep(Math.abs(r.p.x), 0.012, 0.024);
     if (locks.reach === "rim") return 1 - smoothstep(r.p.y, 0.7, 0.735);
@@ -372,10 +428,13 @@ export function groom(bust: Bust, roots: Root[], { locks }: Hairdo & { locks: Lo
         let settled = rise * smoothstep(v, -0.12, locks.roll ?? 0.3) * (1 - (locks.close ?? 0.25) * smoothstep(v, 0.55, 1)) + 0.0015;
         // A short top runs out into the clipped sides.
         if (locks.reach === "top" && !locks.over) settled *= lerp(0.25, 1, smoothstep(p.y, 0.7, 0.75));
+        // Pressed flat below a headband
+        const under = tight ? 1 - smoothstep(Math.abs(offBand(tight, p)), BANDS[tight] + 0.003, BANDS[tight] + 0.022) : 0;
+        settled = Math.min(settled, lerp(settled, pressed, under));
         // Over the forehead hair stands up, not out.
         const high = flow === "back" ? smoothstep(p.z, 0.03, 0.11) * 0.85 : 0;
         if (far < settled) p.addScaledVector(high ? push.set(n.x * (1 - 0.6 * high), n.y + high, n.z * (1 - high)).normalize() : n, settled - far);
-        else if (!free) p.addScaledVector(n, (settled - far) * 0.55);
+        else if (!free) p.addScaledVector(n, (settled - far) * lerp(0.55, 1, under));
         if (p.y < 0.66) {
           const ahead = bust.trunk(p.x, p.y - 0.055) ?? bust.trunk(p.x, p.y),
             here = bust.trunk(p.x, p.y),
@@ -667,5 +726,6 @@ export function groom(bust: Bust, roots: Root[], { locks }: Hairdo & { locks: Lo
     }
     for (let i = 0; i < 26; i++) mesh.ribbon(strand(end, size * 0.6, 0.04, 0.5), width, random(), random(), (random() - 0.5) * 3, 0.04);
   }
+  if (band) wrap(mesh, bust, band, Math.max(!own ? 0 : tight ? pressed + 0.0035 : riseCrown, clip.side * 0.75, clip.top * 0.55) + 0.0006, fine);
   return mesh.geometry();
 }

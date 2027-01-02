@@ -20,6 +20,8 @@ export interface Cloth {
   pattern?: Pattern;
   /** The shirt under a jacket. */
   under?: string;
+  /** The tie that goes with it. */
+  tie?: string;
   /** Crest on the left and maker on the right of the chest: see `badges`. */
   badges?: T.Texture;
   /** For somebody who stands in an apron: the shirt ends at the waist, and the folds that sitting makes in the lap are left out. */
@@ -54,11 +56,13 @@ export function clothShadow(lift: Lift) {
   return material;
 }
 
-export function clothMaterial(kind: Garment, { weave, colour, second = colour, pattern = "plain", under = "#f2f2ee", badges, tucked }: Cloth, lift?: Lift) {
+export function clothMaterial(kind: Garment, { weave, colour, second = colour, pattern = "plain", under = "#f2f2ee", tie, badges, tucked }: Cloth, lift?: Lift) {
   const own = {
     clothColour: { value: new T.Color(colour) },
     clothSecond: { value: new T.Color(second) },
     clothUnder: { value: new T.Color(under) },
+    /** The last is 1 when there is one. */
+    clothTie: { value: new T.Vector4(...new T.Color(tie ?? "#000").toArray(), Number(!!tie)) },
     /** Garment, weave, pattern, badges */
     clothKind: { value: new T.Vector4(kinds[kind], weaves[weave], patterns[pattern], Number(!!badges)) },
     clothBadges: { value: badges ?? blank },
@@ -66,12 +70,12 @@ export function clothMaterial(kind: Garment, { weave, colour, second = colour, p
   const material = new T.MeshStandardMaterial({ roughness: 0.9, metalness: 0, side: T.DoubleSide });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, own);
-    const shared = "varying vec2 vCut; varying vec4 vDetail;\n";
+    const shared = "varying vec2 vCut; varying vec4 vDetail; varying vec2 vHang;\n";
     shader.vertexShader =
       shared +
       "attribute vec4 detail;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
-      vCut=uv;vDetail=vec4(detail.x*255.,detail.y*.08,detail.z,detail.w*255.);
+      vCut=uv;vHang=position.xy;vDetail=vec4(detail.x*255.,detail.y*.08,detail.z,detail.w*255.);
       #if defined(RAISE)&&defined(USE_SKINNING)
       // The light was painted on with the arms down.
       vDetail.z=clamp(vDetail.z+raiseLight,0.,1.);
@@ -80,7 +84,7 @@ export function clothMaterial(kind: Garment, { weave, colour, second = colour, p
       shared +
       /* glsl */ `
       uniform vec3 clothColour, clothSecond, clothUnder;
-      uniform vec4 clothKind;
+      uniform vec4 clothKind, clothTie;
       uniform sampler2D clothBadges;
       float clothHeight=0., clothRough=.9, clothFuzz=0., clothShade=1.;
       float speck(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -207,6 +211,18 @@ export function clothMaterial(kind: Garment, { weave, colour, second = colour, p
             c*=1.-.18*line(hem-.006,.0005,px);
             if(sleeve){c*=1.-.3*line(hem-.060,.0007,px);h+=.0005*(1.-smoothstep(.0585,.060,hem));}
           }
+        }
+        if(clothTie.w>.5&&torso&&(inner||(kind==0&&zone<.5))){
+          // The blade grows wider on its way down from the knot, which is a mesh of its own (person.ts).
+          float top=.495-vHang.y;
+          float half_=mix(.0115,.040,smoothstep(.030,.42,top));
+          // By where it hangs, because the collar was cut across the middle
+          float d=abs(vHang.x), on=(1.-smoothstep(half_-px,half_,d))*step(.022,top)*step(abs(at.x),.06);
+          vec3 silk=clothTie.rgb*(.93+.14*step(.5,fract((at.x+at.y)*90.)));
+          silk*=1.-.25*smoothstep(half_-.006,half_,d);
+          c=mix(c,silk,on);
+          h=mix(h,.0022*(1.-smoothstep(half_-.004,half_,d)),on);
+          clothRough=mix(clothRough,.5,on);
         }
         if(kind==2&&torso){
           // The zip and its two lips, closed from here down

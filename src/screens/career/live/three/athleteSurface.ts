@@ -84,14 +84,17 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   const features = new T.Vector4(); // beard density, eye tilt, jaw length, room under the edge of a cap of hair
   const edge = noEdges();
   /** How strongly the scalp is painted under a cap of hair, and under hair that is drawn strand by strand. */
-  let painted = { far: 0, near: 0, lift: 0 };
+  let painted = { far: 0, near: 0, lift: 0 },
+    wornBand: [number, number] = [0, 0];
   const planes = new T.Vector4(), spacing = new T.Vector4(), profileShape = new T.Vector4(), browShape = new T.Vector4();
   const skinMean = new T.Vector3();
   const gaze = new T.Vector2();
   const body = anatomy(art.meta.config);
   const faceMix = new Float32Array(meta.faces.names.length); // how much of each expression
   const { grip } = body;
-  const grooming = new T.Vector4();
+  const grooming = new T.Vector4(),
+    groomingParts = new T.Vector4(),
+    groomingLip = new T.Vector4(0, 0, 0, 1);
   const iris = new T.Color(),
     brows = new T.Color(),
     hair = new T.Color(),
@@ -163,6 +166,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     tracksuit: suit, longSleeves: sleeves, armband, benchTop, fit: { value: fit }, over: { value: over }, ...motion.uniforms,
     planes: { value: planes }, spacing: { value: spacing }, profileShape: { value: profileShape },
     grooming: { value: grooming },
+    groomingParts: { value: groomingParts },
+    groomingLip: { value: groomingLip },
     browShape: { value: browShape }, faceShape: { value: features },
   };
   material.onBeforeCompile = (shader) => {
@@ -415,7 +420,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         col*=mix(vec3(1.),mix(vec3(.90,.80,.80),vec3(.90,.73,.73),fair),lips*step(.14,b.z));
         // Even a clean shave leaves a cool shadow of the beard.
         float shaven=vDetail.z*smoothstep(.05,.012,mouth)*smoothstep(.010,.017,lip)*smoothstep(.536,.578,b.y);
-        float stubble=clamp(mask*(.89+noise*.19)*(grooming.x==1.?.39:1.),0.,1.);
+        float stubble=clamp(mask*(.89+noise*.19)*(grooming.x==1.?.39:1.)*groomingLip.w,0.,1.);
         // Keep hue through highlights and let dark complexions retain
         // indirect light in the shade of the roof.
         col*=mix(vec3(1.),vec3(.83,.88,.93),shaven*.42*fair);
@@ -806,6 +811,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   function capped(on: boolean) {
     look.z = on ? painted.far : painted.near;
     features.w = on ? painted.lift : 0;
+    // Near the camera the band is a mesh of its own.
+    band.x = on ? wornBand[0] : 0;
   }
   return {
     material,
@@ -879,7 +886,10 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       hair.set(profile.hair);
       beard.set(profile.beard);
       brows.set(profile.brows);
-      grooming.copy(facialHair(profile));
+      const beardly = facialHair(profile);
+      grooming.copy(beardly.grooming);
+      groomingParts.copy(beardly.parts);
+      groomingLip.copy(beardly.lip);
       // The texture closest in brightness to the player's tone, tinted to it.
       const tone = new T.Color(profile.skin);
       const brightness = (c: readonly number[]) => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
@@ -898,7 +908,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       front.value = outfit.front ?? prints;
       fronted.value = Number(!!outfit.front);
       prints.needsUpdate = true;
-      band.set(...headwear(dna));
+      wornBand = headwear(dna);
+      band.set(...wornBand);
       const strokes = closeUps ? planMarks(profile) : [];
       marked.value = Number(strokes.length > 0);
       if (strokes.length) {

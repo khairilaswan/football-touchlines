@@ -1425,7 +1425,13 @@ export interface MatchLook {
   run_style?: string;
   dyed_hair_colour?: string | null;
   hair_accessory?: string | null;
+  /** A hex colour. */
+  accessory_colour?: string | null;
   highlights?: boolean;
+  eyewear?: string;
+  frames?: string;
+  /** A hex colour. */
+  frame_colour?: string;
   scars?: { place: string; size: number }[];
   tattoos?: { place: string; size: number }[];
 }

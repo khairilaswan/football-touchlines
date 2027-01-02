@@ -93,6 +93,8 @@ export interface Locks {
 export interface Hairdo {
   clip: Clip;
   locks?: Locks;
+  /** What is worn over it. */
+  band?: "headband" | "bandana" | "alice_band";
 }
 
 const clip = (top: number, side = top, nape = side, more: Partial<Clip> = {}): Clip => ({ top, side, nape, lie: 0.5, forward: 1, clump: 0.4, ...more });
@@ -275,8 +277,12 @@ export function hairdo(look: Partial<MatchLook>): Hairdo | null {
   const size = SIZES.indexOf(look.hair_length ?? "");
   const by = size < 1 ? 1 : Math.min(1.45, Math.max(0.68, 1 + 0.17 * (size - natural(style)))),
     full = 1 + 0.35 * (((look.hair_density ?? 50) - 50) / 50);
-  const { clip, locks } = style;
-  if (!locks) return style;
+  const { clip, locks } = style,
+    worn = look.hair_accessory,
+    band = worn === "headband" || worn === "bandana" || worn === "alice_band" ? worn : /headband/i.test(look.hair_style ?? "") ? "headband" : undefined;
+  if (!locks) return { ...style, band };
+  // An elastic ties up hair that hangs loose.
+  if (worn === "hair_tie" && (locks.reach ?? "all") === "all" && !locks.ties && locks.length[3] > 0.15 && !locks.rows) return hairdo({ ...look, hair_accessory: undefined, hair_style: (locks.shape ?? "strands") === "strands" ? "ponytail" : "locs tied back" });
   const curl = { straight: 0, wavy: 1, curly: 2, coily: 3 }[look.hair_texture ?? ""] ?? -1;
   const plain = (locks.shape ?? "strands") === "strands" && !locks.coil;
   // Curls in the head of somebody who has them, and none in the hair of somebody who does not.
@@ -291,6 +297,7 @@ export function hairdo(look: Partial<MatchLook>): Hairdo | null {
   const parting = look.parting === "left" ? 1 : look.parting === "right" ? -1 : 0;
   return {
     clip,
+    band,
     locks: {
       ...locks,
       ...texture,

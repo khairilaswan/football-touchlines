@@ -31,7 +31,7 @@ export function edges(look: Partial<MatchLook>, recess: number, clip?: Clip): Ed
   return {
     line: new T.Vector4(0.011 * recess, peak, temples, 0.052 * clamp(((look.baldness ?? 0) - 45) / 40, 0, 1)),
     fade: new T.Vector4(clip?.fade?.[0] ?? 0, clip?.fade?.[1] ?? 0.001, clip?.lines ?? 0, clip?.hard ? 0.038 * parted : 0),
-    left: new T.Vector3(clip?.strip ?? 0, Number(!!clip?.bare), SIDEBURNS[look.sideburns ?? ""] ?? SIDEBURNS.medium),
+    left: new T.Vector3(clip?.strip ?? 0, Number(!!clip?.bare), Math.min(SIDEBURNS[look.sideburns ?? ""] ?? SIDEBURNS.medium, /^(beard|stubble|chin_strap|mutton_chops)$/.test(look.facial_hair ?? "") ? 0.66 : 1)),
   };
 }
 

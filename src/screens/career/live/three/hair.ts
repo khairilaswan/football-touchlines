@@ -37,7 +37,7 @@ export function hairOn(art: AthleteArt, budget: Budget, mesh: T.SkinnedMesh, sur
       edge = edges(profile.a, profile.morphs.recess, style.clip);
       seed = profile.head.hair % 3;
       fur.dress(profile, style.clip, edge);
-      strands.dress(profile, accent);
+      strands.dress(profile, profile.a.accessory_colour || accent);
     },
     /** True where it takes the place of the modelled cap. */
     show(level: number) {
@@ -45,7 +45,7 @@ export function hairOn(art: AthleteArt, budget: Budget, mesh: T.SkinnedMesh, sur
         layers = style ? near : 0;
       surface.capped(!near);
       pelt.visible = layers > 0;
-      locks.visible = layers > 0 && !!style?.locks;
+      locks.visible = layers > 0 && !!(style?.locks || style?.band);
       if (layers) pelt.geometry = art.scalp(layers);
       if (locks.visible) locks.geometry = art.locks(style!, edge!, level < 0 ? 1 : 0, seed);
       return layers > 0;

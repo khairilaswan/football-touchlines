@@ -322,13 +322,13 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer, { change, keep
   }
   let bust: Bust | undefined;
   const grooms = new Map<string, T.BufferGeometry>();
-  function locks({ locks, clip }: Hairdo, edges: Edges, fine: number, seed: number) {
-    const key = JSON.stringify([locks, edges.line, edges.left, fine, seed]);
+  function locks(style: Hairdo, edges: Edges, fine: number, seed: number) {
+    const key = JSON.stringify([style, edges.line, edges.left, fine, seed]);
     let g = grooms.get(key);
     if (!g) {
       const { skinIndex: bones, skinWeight: weights } = attributes;
       bust ??= new Bust(attributes, (i) => [0, 1, 2, 3].some((k) => [6, 7, 8, 12, 13, 14].includes(bones.getComponent(i, k)) && weights.getComponent(i, k) > 0.5));
-      g = groom(bust, plant(attributes, levels[0].body, 1500, edges), { clip, locks: locks! }, edges, fine, seed + 1);
+      g = groom(bust, plant(attributes, levels[0].body, 1500, edges), style, edges, fine, seed + 1);
       // Somebody who tries every style in the editor leaves many behind. A
       // geometry that is still worn goes to the graphics card again by itself.
       if (grooms.size > 40) {
@@ -412,14 +412,16 @@ export function hairCut(styles: string[], p: Identity) {
   const style = (a.hair_style ?? "").toLowerCase();
   const pick = (name: string) => ({ style: styles.indexOf(name), scalp: 0.9 });
   if (p.shaved) return { style: -1, scalp: 0.16 };
-  if (p.buzz || /cornrow/.test(style)) return { style: -1, scalp: /cornrow/.test(style) ? 1 : 0.8 };
-  if (/braid|dread|locs|plait|twist/.test(style)) return pick("braid01");
-  if (/afro/.test(style) || (p.curl >= 1 && p.long <= 0.3)) return pick("afro01");
-  if ((/pony|bun|tied/.test(style) || a.hair_accessory === "hair_tie") && p.long > 0) return pick("ponytail01");
-  if (/pony|bun|tied/.test(style)) return pick("ponytail01");
-  if (p.long >= 0.76 || /long/.test(style)) return pick("long01");
-  if (/quiff|slick|pompadour|comb|parting/.test(style)) return pick("short04");
-  if (/curtain|mullet|headband|bowl|mop|shaggy/.test(style) || p.long >= 0.3) return pick("short03");
-  if (/curl|messy|textured|spiky|mohawk|tousled/.test(style) || p.curl >= 0.8) return pick("short01");
+  // A strip, a bare top and flat rows are painted on the head itself.
+  if (/cornrow|mohawk|horseshoe|balding/.test(style)) return { style: -1, scalp: 1 };
+  if (p.buzz || /buzz|induction/.test(style)) return { style: -1, scalp: 0.8 };
+  if (/short locs/.test(style) || /^twists$/.test(style)) return pick("short01");
+  if (/braid|dread|locs|twist/.test(style)) return pick("braid01");
+  if (/afro/.test(style) || (p.curl >= 1 && p.long <= 0.3 && !/bob|fade|fringe/.test(style))) return pick("afro01");
+  if (/pony|bun|knot|plait|tied/.test(style) || (a.hair_accessory === "hair_tie" && p.long > 0)) return pick("ponytail01");
+  if (p.long >= 0.76 || /long|shoulder|half up|shag/.test(style)) return pick("long01");
+  if (/quiff|slick|pompadour|comb|parting|undercut|flow/.test(style)) return pick("short04");
+  if (/^bob|curtain|mullet|headband|bowl|mop/.test(style) || p.long >= 0.3) return pick("short03");
+  if (/curl|messy|textured|spiky|faux|high-top|flat top|tousled/.test(style) || p.curl >= 0.8) return pick("short01");
   return pick("short02");
 }
