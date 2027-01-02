@@ -373,25 +373,52 @@ export default function ChatDialog({
 
   const [customSuggestions, setCustomSuggestions] = useState<import("../../types").SuggestedReply[] | null>(null);
   const [aiSuggesting, setAiSuggesting] = useState(false);
+  const seenSuggestionsRef = useRef<string[]>([]);
+  const suggestReqRef = useRef(0);
 
-  // Reset AI-generated suggestions when a new turn arrives or the pinned room member changes.
+  // Reset AI-generated suggestions when a new turn arrives, the conversation changes,
+  // or the pinned room member changes.
   const pinnedKey = view?.room?.pinned
     ? ("id" in view.room.pinned ? `${view.room.pinned.kind}:${view.room.pinned.id}` : view.room.pinned.kind)
     : "";
   useEffect(() => {
+    suggestReqRef.current += 1;
+    seenSuggestionsRef.current = [];
     setCustomSuggestions(null);
-  }, [view?.turns.length, pinnedKey]);
+    setAiSuggesting(false);
+  }, [view?.id, view?.turns.length, pinnedKey]);
 
   const fetchAiSuggestions = async () => {
     if (!view || aiSuggesting) return;
+    const reqId = ++suggestReqRef.current;
+    const shown =
+      customSuggestions ??
+      (view.presser ? pressSuggestionsFor(view.presser, view.suggested_replies) : (view.suggested_replies ?? []));
+    const avoid = [...seenSuggestionsRef.current];
+    for (const s of shown) {
+      const t = s.text.trim();
+      if (t && !avoid.includes(t)) avoid.push(t);
+    }
+    const cappedAvoid = avoid.slice(-9);
+    seenSuggestionsRef.current = cappedAvoid;
     setAiSuggesting(true);
+    setError(null);
     try {
-      const list = await api.talkSuggestReplies(view.id);
-      if (list.length > 0) setCustomSuggestions(list);
+      const list = await api.talkSuggestReplies(view.id, cappedAvoid);
+      if (reqId !== suggestReqRef.current) return;
+      if (list.length > 0) {
+        setCustomSuggestions(list);
+        const nextSeen = [...seenSuggestionsRef.current];
+        for (const s of list) {
+          const t = s.text.trim();
+          if (t && !nextSeen.includes(t)) nextSeen.push(t);
+        }
+        seenSuggestionsRef.current = nextSeen.slice(-9);
+      }
     } catch (e) {
-      setError(String(e));
+      if (reqId === suggestReqRef.current) setError(String(e));
     } finally {
-      setAiSuggesting(false);
+      if (reqId === suggestReqRef.current) setAiSuggesting(false);
     }
   };
 

@@ -874,6 +874,41 @@ fn reword_papers(app: &tauri::AppHandle, state: &State<'_, AppState>, cfg: &AiCo
     Ok(())
 }
 
+/// Interactive, uncached completion for explicit user-triggered `AI Suggest`
+/// clicks: runs on `Lane::Talk` against the main model (never starved by
+/// `ask_background` or `weak_pc` limits, and never replaying a stale cached
+/// batch). On the bundled local engine it also enforces `schema` so the model
+/// always emits valid structured JSON.
+async fn ask_suggestions(ai: &AiState, req: &Request, schema: &serde_json::Value) -> Result<fsw_ai::Completion, String> {
+    if ai.resting() {
+        return Err(RESTING.into());
+    }
+    let start = std::time::Instant::now();
+    let _guard = ai.allocation.read().await;
+    let _draw_guard = ai.drawing_rw.read().await;
+    if ai.resting() {
+        return Err(RESTING.into());
+    }
+    let result = async {
+        let mut cfg = ai.effective();
+        // Every click asks for fresh suggestions; never replay a cached batch
+        // or let an unparseable response poison subsequent clicks.
+        cfg.advanced.cache = false;
+        let port = ensure_local(ai, &cfg).await?;
+        let route = Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get).map_err(|e| e.to_string())?;
+        if cfg.mode == Mode::Local && route.provider == "local" {
+            cfg.advanced.thinking = false;
+            cfg.advanced.max_reply_tokens = cfg.advanced.max_reply_tokens.map(|m| m.max(260));
+            ai.gateway.complete_structured(&cfg, &ai.catalogue, route, req, schema).await.map_err(|e| e.to_string())
+        } else {
+            ai.gateway.complete(&cfg, &ai.catalogue, route, req).await.map_err(|e| e.to_string())
+        }
+    }
+    .await;
+    ai.timings.lock().unwrap().observe(start.elapsed(), &result);
+    result
+}
+
 /// Generates 3 context-aware tone-tagged manager reply suggestions using the LLM
 /// when enabled, falling back cleanly to rule-based suggestions when AI is off.
 #[tauri::command]
@@ -881,37 +916,73 @@ pub async fn talk_suggest_replies(
     state: State<'_, AppState>,
     ai: State<'_, AiState>,
     id: u32,
+    avoid: Option<Vec<String>>,
 ) -> Result<Vec<chat::SuggestedReply>, String> {
-    let (system, user, fallback) = with_career(&state, |w, c, _| chat::suggest_replies_prompt(w, c, id))?;
+    let mut avoid_list: Vec<String> = avoid.unwrap_or_default();
+    let (system, user, fallback) = with_career(&state, |w, c, _| {
+        if let Some(conv) = c.talk.conversations.iter().find(|cv| cv.id == id) {
+            for line in conv.turns.iter().rev().filter(|t| t.user).take(2).map(|t| t.text.clone()) {
+                if !chat::suggestion_matches_any(&line, &avoid_list) {
+                    avoid_list.push(line);
+                }
+            }
+        }
+        chat::suggest_replies_prompt_avoiding(w, c, id, &avoid_list)
+    })?;
     if ai.config().mode == Mode::Off {
         return Ok(fallback);
     }
     let ctx = format!("{system}\n{user}");
-    let req = Request { system, history: vec![], user, big: false, json_mode: true };
-    match ask_background(&ai, &req).await {
-        Ok(done) => {
-            let clean = fsw_core::talk::model_text::strip_thinking(&done.text);
-            let parsed = chat::parse_ai_suggestions(&clean).unwrap_or_default();
-            let sanitized = with_career(&state, |w, c, _| Ok(chat::sanitize_ai_suggestions(w, c, parsed.clone()))).unwrap_or(parsed);
-            let valid: Vec<chat::SuggestedReply> = sanitized
-                .into_iter()
-                .filter(|s| {
-                    with_career(&state, |w, c, _| {
-                        let bad_name = fsw_core::talk::grounding::verify(w, c, &ctx, &s.text).is_err();
-                        let bad_ctx = fsw_core::talk::grounding::temporal_match_issue_plain(w, c, &ctx, &s.text).is_some();
-                        Ok(!bad_name && !bad_ctx)
-                    })
-                    .unwrap_or(true)
-                })
-                .collect();
-            if valid.is_empty() {
-                Ok(fallback)
-            } else {
-                Ok(valid)
-            }
+    let schema = chat::suggestions_schema();
+    let validate = |raw: &str| -> Result<(Vec<chat::SuggestedReply>, Vec<chat::SuggestedReply>), String> {
+        let parsed = chat::parse_ai_suggestions(raw).unwrap_or_default();
+        if parsed.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
         }
-        Err(_) => Ok(fallback),
+        with_career(&state, |w, c, _| {
+            let sanitized = chat::sanitize_ai_suggestions(w, c, parsed);
+            let mut grounded = Vec::new();
+            let mut fresh = Vec::new();
+            for s in sanitized {
+                let bad_name = fsw_core::talk::grounding::verify(w, c, &ctx, &s.text).is_err();
+                let bad_ctx = fsw_core::talk::grounding::temporal_match_issue_plain(w, c, &ctx, &s.text).is_some();
+                if bad_name || bad_ctx {
+                    continue;
+                }
+                if !chat::suggestion_matches_any(&s.text, &avoid_list) {
+                    fresh.push(s.clone());
+                }
+                grounded.push(s);
+            }
+            Ok((fresh, grounded))
+        })
+    };
+
+    let req = Request { system: system.clone(), history: vec![], user: user.clone(), big: false, json_mode: true };
+    let done = ask_suggestions(&ai, &req, &schema).await?;
+    let (fresh, grounded) = validate(&done.text)?;
+    if !fresh.is_empty() {
+        return Ok(fresh);
     }
+
+    let retry_note = if grounded.is_empty() {
+        "Your previous response could not be read or failed grounding. Return ONLY valid JSON matching {\"suggestions\": [{\"tone\": \"calm\", \"text\": \"...\"}, {\"tone\": \"encouraging\", \"text\": \"...\"}, {\"tone\": \"assertive\", \"text\": \"...\"}]} using only names and facts from the context above."
+    } else {
+        "Your previous suggestions repeated lines already shown. Write 3 genuinely NEW, distinct manager replies with different wording and angles in the exact JSON shape {\"suggestions\": [{\"tone\": \"...\", \"text\": \"...\"}]}."
+    };
+    let retry_req = Request {
+        system: format!("{system}\n{retry_note}"),
+        history: vec![],
+        user,
+        big: false,
+        json_mode: true,
+    };
+    let done2 = ask_suggestions(&ai, &retry_req, &schema).await?;
+    let (fresh2, _) = validate(&done2.text)?;
+    if !fresh2.is_empty() {
+        return Ok(fresh2);
+    }
+    Err("The AI could not generate new suggestions right now — try clicking AI Suggest again.".into())
 }
 
 /// Picks who the player is talking to in a meeting (None: the whole room).

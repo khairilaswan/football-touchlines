@@ -299,7 +299,8 @@ export const api = {
   talkStart: (kind: TalkKind) => invoke<TalkView>("talk_start", { kind }),
   talkSay: (id: number, text: string, approach: Approach | null, tone?: string | null, screenCtx?: import("./types").ScreenContext | null) =>
     invoke<TalkView>("talk_say", { id, text, approach, tone: tone ?? null, screenCtx: screenCtx ?? null }),
-  talkSuggestReplies: (id: number) => invoke<import("./types").SuggestedReply[]>("talk_suggest_replies", { id }),
+  talkSuggestReplies: (id: number, avoid?: string[]) =>
+    invoke<import("./types").SuggestedReply[]>("talk_suggest_replies", { id, avoid: avoid ?? null }),
   talkFinish: (id: number) => invoke<TalkView>("talk_finish", { id }),
   talkApplyTactic: (convId: number | null, tactic: import("./types").SuggestedTactic) =>
     invoke<{ message: string; view?: TalkView | null }>("talk_apply_tactic", { convId, tactic }),

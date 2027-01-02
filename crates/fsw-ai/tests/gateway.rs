@@ -370,3 +370,56 @@ async fn match_schema_is_scoped_and_part_of_the_cache_key() {
     assert_eq!(seen[1]["response_format"]["json_schema"]["schema"], open);
     assert!(seen[2].get("response_format").is_none());
 }
+
+#[tokio::test]
+async fn ai_suggest_structured_uncached_returns_fresh_batches_on_repeat_clicks() {
+    use fsw_core::talk::chat;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let counter_srv = counter.clone();
+    let (port, seen) = mock(
+        move |_| {
+            let n = counter_srv.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                openai_reply(
+                    r#"{"suggestions":[{"tone":"calm","text":"We're laying steady foundations for a competitive season."},{"tone":"encouraging","text":"The squad is excited to reward the supporters' faith."},{"tone":"assertive","text":"Our ambition is to fight at the very top of the league."}]}"#,
+                )
+            } else {
+                openai_reply(
+                    r#"{"suggestions":[{"tone":"cautious","text":"We won't get ahead of ourselves — every training session matters."},{"tone":"passionate","text":"This club deserves bold, relentless football every single weekend!"},{"tone":"calm","text":"Step by step, we'll build an identity the fans love watching."}]}"#,
+                )
+            }
+        },
+        Duration::ZERO,
+    );
+
+    let gw = Gateway::new();
+    let cat = Catalogue::built_in();
+    let mut cfg = local_cfg();
+    cfg.advanced.cache = false;
+    cfg.advanced.thinking = false;
+    let route = || Gateway::route(&cfg, &cat, false, Some(port), |_| None).unwrap();
+    let schema = chat::suggestions_schema();
+    let prompt_req = Request {
+        system: "Suggest 3 replies as JSON object {\"suggestions\": [...]}.".into(),
+        history: vec![],
+        user: "Reporter: What does that mean for the future of your club?".into(),
+        big: false,
+        json_mode: true,
+    };
+
+    let c1 = gw.complete_structured(&cfg, &cat, route(), &prompt_req, &schema).await.unwrap();
+    let c2 = gw.complete_structured(&cfg, &cat, route(), &prompt_req, &schema).await.unwrap();
+    assert!(!c1.cached && !c2.cached, "uncached AI Suggest clicks must never replay cached output");
+    let s1 = chat::parse_ai_suggestions(&c1.text).unwrap();
+    let s2 = chat::parse_ai_suggestions(&c2.text).unwrap();
+    assert_eq!(s1.len(), 3);
+    assert_eq!(s2.len(), 3);
+    assert_ne!(s1[0].text, s2[0].text, "second click must return fresh suggestions");
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "both clicks must reach the local model");
+    assert_eq!(seen[0]["response_format"]["type"], "json_schema");
+    assert_eq!(seen[0]["response_format"]["json_schema"]["schema"], schema);
+}
