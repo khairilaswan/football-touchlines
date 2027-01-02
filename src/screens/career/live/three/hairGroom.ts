@@ -181,7 +181,7 @@ interface Path {
 }
 
 /** What the strands of one lock look like to the shader. */
-export const KIND = { strands: 0, loc: 1, twist: 2, plait: 3, band: 4 } as const;
+const KIND = { strands: 0, loc: 1, twist: 2, plait: 3, band: 4 } as const;
 
 class Mesh {
   position: number[] = [];

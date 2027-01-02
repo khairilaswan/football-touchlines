@@ -48,7 +48,7 @@ export type Model =
   | { kind: "player"; art: AthleteArt; wearer: Wearer; kit: KitFull; keeper: boolean; crest: number; brand: TeamBrand }
   | { kind: "person"; art: Wardrobe; person: Omit<Person, "look">; };
 
-export interface LookStageEvents {
+interface LookStageEvents {
   /** This PC does not keep up, even with fewer pixels. */
   slow(): void;
   /** The picture is gone and does not come back. */
