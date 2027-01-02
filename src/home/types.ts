@@ -1,3 +1,4 @@
+import type { KitDetails, KitPattern } from "../components/kitDesign";
 import type { Style } from "../city/types";
 
 export type HomeKind = "city_flat" | "terrace" | "detached" | "villa";
@@ -43,7 +44,7 @@ export interface HomeView {
   style: Style;
   minute: number;
   club: string;
-  kit: { primary: string; secondary: string; pattern: string };
+  kit: { primary: string; secondary: string; pattern: KitPattern; details?: KitDetails };
   cups: { year: number; name: string }[];
   /** `null` until the player changes something. */
   look: HomeLook | null;
