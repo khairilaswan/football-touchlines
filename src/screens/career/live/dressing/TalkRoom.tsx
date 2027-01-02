@@ -61,6 +61,7 @@ export default function TalkRoom({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<TalkRoomView | null>(null);
+  const [walking, setWalking] = useState(false);
   const [hover, setHover] = useState<Id | null>(null);
   const [speaker, setSpeaker] = useState<Id | null>(null);
   /** How each man feels by the game, and his mood in the career. */
@@ -127,6 +128,7 @@ export default function TalkRoom({
             if (id === null || now.current.open.has(id)) now.current.onWho(id);
           },
           hover: setHover,
+          walking: setWalking,
           drawn(where) {
             for (const [id, tag] of tags.current) {
               const at = where(id);
@@ -150,6 +152,7 @@ export default function TalkRoom({
     return () => {
       stop.abort();
       canvas.remove();
+      setWalking(false);
       setView(null);
     };
     // The room is built once for a talk. What changes in it comes through the effects below.
@@ -245,6 +248,9 @@ export default function TalkRoom({
         aria-label={`${sheet.name} in the dressing room. Pick a player here or in the list to have a word with him.`}
       />
       {!view && <p className="talk-wait">The squad gathers in the dressing room…</p>}
+      {walking && view && (
+        <button type="button" className="secondary small talk-skip" onClick={view.enter}>Skip walk</button>
+      )}
       <div className="talk-tags" aria-hidden="true" style={{ "--kit": sheet.kit_primary } as CSSProperties}>
         {view &&
           shown.map((id) => (
