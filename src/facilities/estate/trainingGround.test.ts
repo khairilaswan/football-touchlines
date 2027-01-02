@@ -118,6 +118,9 @@ test("the view opens with the session that is on, or the next one on the pitch",
   // A visit opens with the session that he came for, whatever the time is afterwards.
   expect(onNow(ground(day, 750), 660)?.start).toBe(660);
   expect(onNow(ground(day, 750), 540)?.start).toBe(540);
+  // The estate shows only the pitch, and the window the gym too.
+  const power = [session("gym", 540), session("speed", 600)];
+  expect([onNow(ground(power, 500)), onNow(ground(power, 500), undefined, true)].map((s) => s?.start)).toEqual([600, 540]);
 });
 
 test("mood and tiredness show in how somebody carries himself", () => {

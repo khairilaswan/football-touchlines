@@ -113,15 +113,8 @@ interface Cast {
   move(dt: number): void;
 }
 
-/** `clock` is the second of the programme to begin at. */
-export function mountSquad(stage: Stage, plot: Plot, ground: TrainingGroundView, show: Show, { athlete, brands }: SquadArt, clock = 0) {
-  const { budget } = stage;
-  // The match code takes the pitch for the world. So the group only stands at its place on the estate while it is drawn.
-  const root = new T.Group();
-  root.matrixAutoUpdate = false;
-  const place = placement(plot),
-    inverse = place.clone().invert();
-  const fronts = shirtFronts(brands, budget.detail);
+/** What everybody wears for training. */
+export function trainingClothes(ground: TrainingGroundView, fronts: ReturnType<typeof shirtFronts>): Record<Person["wears"] | "bib", Outfit> {
   const top = (shirt: string, trim: string, more: Partial<Outfit> = {}): Outfit => {
     const outfit: Outfit = {
       ...{ shirt, trim, pattern: "plain", shorts: dark, socks: dark, crest: ground.kit.crest, keeper: false, official: false },
@@ -131,7 +124,7 @@ export function mountSquad(stage: Stage, plot: Plot, ground: TrainingGroundView,
     return outfit;
   };
   const { kit_primary: shirt, kit_secondary: trim, kit } = ground;
-  const clothes: Record<Person["wears"] | "bib", Outfit> = {
+  return {
     shirt: top(shirt, trim),
     // A bib leaves the sleeves of the training top free.
     bib: top(bibColour(shirt), shirt, { pattern: "contrast_sleeves" }),
@@ -139,6 +132,18 @@ export function mountSquad(stage: Stage, plot: Plot, ground: TrainingGroundView,
     tracksuit: top(shirt, trim, { tracksuit: true }),
     staff: top(dark, "#e3ecf4", { tracksuit: true }),
   };
+}
+
+/** `clock` is the second of the programme to begin at. */
+export function mountSquad(stage: Stage, plot: Plot, ground: TrainingGroundView, show: Show, { athlete, brands }: SquadArt, clock = 0) {
+  const { budget } = stage;
+  // The match code takes the pitch for the world. So the group only stands at its place on the estate while it is drawn.
+  const root = new T.Group();
+  root.matrixAutoUpdate = false;
+  const place = placement(plot),
+    inverse = place.clone().invert();
+  const fronts = shirtFronts(brands, budget.detail);
+  const clothes = trainingClothes(ground, fronts);
   // All sessions are by day.
   const sun = { sun: 1, lamps: 0, direction: new T.Vector3(), places: [] as [number, number, number][] };
   const portraits = new Image();

@@ -12,15 +12,15 @@ const programmes: Partial<Record<GroundSession["scene"], Programme>> = {
 };
 
 /** How tired somebody looks: 0 fresh, 1 worn out. */
-function tiredness({ player, freshness }: GroundPlayer) {
+export function tiredness({ player, freshness }: GroundPlayer) {
   const legs = Math.min(1, Math.max(0, (0.92 - player.condition) / 0.42));
   return Math.min(1, legs + (freshness === "jaded" ? 0.4 : freshness === "tiring" ? 0.15 : 0));
 }
 
-/** The session to open with: the one that is on at `minute`, else the next one on the pitch, else the first one of the day. */
-export function onNow({ sessions, minute: now }: TrainingGroundView, minute = now) {
-  const outdoors = sessions.filter((s) => programmes[s.scene]);
-  return outdoors.find((s) => minute < s.start + 60) ?? outdoors[0] ?? sessions[0];
+/** The session to open with: the one that is on at `minute`, else the next one on the pitch, or in the `gym` too, else the first one of the day. */
+export function onNow({ sessions, minute: now }: TrainingGroundView, minute = now, gym = false) {
+  const open = sessions.filter((s) => programmes[s.scene] || (gym && s.scene === "gym"));
+  return open.find((s) => minute < s.start + 60) ?? open[0] ?? sessions[0];
 }
 
 const leads: TrainingGroundView["staff"][number]["station"][] = ["manager", "assistant", "coach"];

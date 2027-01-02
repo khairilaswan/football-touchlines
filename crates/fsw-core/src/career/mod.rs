@@ -2741,6 +2741,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
 
     // Daily recovery. Only players with something to recover from wake up.
     let trained_club = (career.seat.at_club() && !career.sacked).then_some(career.training.club_id).flatten();
+    let gyms: BTreeMap<Id, f32> = world.clubs.iter().map(|c| (c.id, facilities::gym_factor(world, career, c.id) as f32)).collect();
     let food = canteen::recovery_factors(world, career);
     for p in &world.players {
         if let Some(s) = career.players.get_mut(&p.id).filter(|s| s.condition < 1.0 || s.injury_days > 0) {
@@ -2755,6 +2756,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
                     rec *= 1.0 - excess * training::jaded::RECOVERY_CUT();
                 }
             }
+            rec *= p.club_id.and_then(|club| gyms.get(&club)).copied().unwrap_or(1.0);
             rec *= p.club_id.and_then(|club| food.get(&club)).copied().unwrap_or(1.0);
             s.condition = (s.condition + rec).min(1.0);
             if s.injury_days > 0 {

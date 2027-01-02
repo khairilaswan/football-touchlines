@@ -1,0 +1,4 @@
+.gym-surface { position:absolute; inset:0 }
+.gym-surface canvas { display:block; width:100%; height:100%; touch-action:none; cursor:grab }
+.gym-tag { position:absolute; top:0; left:0; padding:3px 9px; border-radius:6px; background:#101b29e6; color:#fafafa; font-size:12px; white-space:nowrap; pointer-events:none }
+.studio .studio-overlay button[aria-pressed="true"] { background:#213d50; border-color:#b9e848 }

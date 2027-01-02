@@ -43,7 +43,7 @@ function Dot({ p, index }: { p: Plot; index: number }) {
 
 export default function EstateView({ view, card, problems, board, submit, busy, error, onTime }: Props) {
   const [planning, setPlanning] = useState(false);
-  const [studio, open] = useState<"design" | "tour" | "history" | "training" | "canteen">();
+  const [studio, open] = useState<"design" | "tour" | "history" | "training" | "gym" | "canteen">();
   const designWorks = view.stadium?.stand_works;
   const request = view.estate?.request?.stadium;
   const stadiumRow = view.facilities.find((f) => f.kind === "stadium");
@@ -225,6 +225,11 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
             <button className="secondary" onClick={() => open("training")}>
               Watch training
             </button>
+            {!!view.facilities.find((f) => f.kind === "gym")?.level && (
+              <button className="secondary" onClick={() => open("gym")}>
+                Visit the gym
+              </button>
+            )}
             <button className="secondary" onClick={() => open("canteen")}>
               Canteen
             </button>
@@ -253,7 +258,7 @@ export default function EstateView({ view, card, problems, board, submit, busy, 
       </div>
       {studio === "design" && <Designer {...props} />}
       {(studio === "tour" || studio === "history") && <Tour {...props} history={studio === "history"} />}
-      {studio === "training" && <TrainingGround refresh={view} onClose={() => open(undefined)} />}
+      {(studio === "training" || studio === "gym") && <TrainingGround gym={studio === "gym"} refresh={view} onClose={() => open(undefined)} />}
       {studio === "canteen" && <CanteenWindow refresh={view} onClose={() => open(undefined)} onChange={onTime} />}
       {designWorks && estate && (
         <div className="mp-status">

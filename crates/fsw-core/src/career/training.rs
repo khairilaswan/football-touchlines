@@ -3258,6 +3258,8 @@ pub fn weekly(world: &mut World, career: &mut Career) {
     let academy_factor = super::academy::growth_factor(world, career, club);
     // The training ground and equipment (1.0 at the tier's usual level).
     let facility_factor = super::facilities::training_factor(world, career, club);
+    // Everybody at the club gets strong in the same gym.
+    let gym_factor = super::facilities::gym_factor(world, career, club);
     let academy: std::collections::BTreeSet<Id> = world.squad(club).filter(|p| super::academy::trains_in_academy(career, p)).map(|p| p.id).collect();
     let club_reps: BTreeMap<Id, u8> = world.clubs.iter().map(|c| (c.id, c.reputation)).collect();
     // Moved players' values still carry their old club's standing for a while.
@@ -3333,6 +3335,7 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             for (i, name) in names.iter().enumerate() {
                 let cat = category_of(name, unit);
                 let coach = if academy.contains(&p.id) { academy_factor } else { coach_factor(q.get(&cat).copied().unwrap_or(50.0)) * facility_factor };
+                let coach = if Session::Power.attributes(unit).contains(name) { coach * gym_factor } else { coach };
                 let w = weights[i] * norm;
                 let mut d = weekly * w * personal(name);
                 if declining {
