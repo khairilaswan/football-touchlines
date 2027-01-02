@@ -2108,7 +2108,7 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
     let can_press = p.follow_ups < MAX_FOLLOW_UPS() && !q.follow_up;
     system.push_str(&format!(
         "Judge the manager's answer as the room would: what he actually said and meant, not single words. A dodge, a joke, a bold claim, backing or blaming players, mind games at the opponent, or a measured answer. Then:\n\
-         1) In \"reply\", {} reacts in one short STATEMENT (never a question — no '?' in \"reply\"), in character, as an independent reporter addressing the manager directly (\"Bold words.\", \"Fair enough.\"). \
+         1) In \"reply\", {} reacts in one short, specific STATEMENT (never a question — no '?' in \"reply\"), in character, as an independent reporter addressing the manager directly about what he actually just said — vary the wording every turn and never repeat a stock phrase or an earlier reporter's reaction. \
          If \"follow_up\" is true, leave \"reply\" as \"\" (empty string) and put the entire reaction and follow-up question to the manager (ending in '?') together in \"question\" so the reporter does not speak twice in a row. \
          Only set \"follow_up\": true if \"question\" ends with an actual direct question ('?'); a sceptical remark without a question must have \"follow_up\": false. \
          You only ever speak as the reporters. The manager has already answered; never answer the question for him, never repeat or expand his answer, never speak as the club (no \"we\", \"us\" or \"our\" meaning {club}), and never address another journalist.\n",
@@ -2153,7 +2153,7 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
     // The conference so far, as a labelled transcript rather than chat
     // turns: anonymize other journalists as "Press" so the model never
     // mistakenly addresses a colleague instead of the manager.
-    let mut so_far: Vec<String> = conv
+    let mut so_far: Vec<(String, String)> = conv
         .turns
         .iter()
         .rev()
@@ -2169,13 +2169,11 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
             } else {
                 "Press".to_string()
             };
-            format!("{who}: \"{}\"", short_quote(&t.text, 200))
+            (who, short_quote(&t.text, 200))
         })
         .collect();
     so_far.reverse();
-    if !so_far.is_empty() {
-        system.push_str(&format!("\nThe conference so far:\n{}", so_far.join("\n")));
-    }
+    system.push_str(&super::fresh::transcript("The conference so far", &so_far));
     let history: Vec<(bool, String)> = Vec::new();
     let (_, clean_text) = chat::parse_user_tone(text);
     let user = format!(

@@ -706,3 +706,29 @@ fn qa_press_nation_pool_name_sanitizer_pov_addressee_negative_stance_and_communi
         view_comm.suggested_replies
     );
 }
+
+#[test]
+fn press_led_prompt_avoids_bold_words_anchor_and_enforces_fresh_rule() {
+    let (world, mut c) = setup(7011);
+    let id = chat::start(&world, &mut c, Kind::Press { fixture: None }).unwrap();
+    let plan = chat::prepare_led(
+        &world,
+        &c,
+        id,
+        "We respect the opposition, but our focus is on executing our own game plan.",
+        None,
+        1,
+        true,
+    )
+    .unwrap();
+    assert!(
+        !plan.prompt.system.contains("\"Bold words.\"") && !plan.prompt.system.contains("\"Fair enough.\""),
+        "press led_prompt must not embed literal stock phrases that local models anchor on:\n{}",
+        plan.prompt.system
+    );
+    assert!(
+        plan.prompt.system.contains(fsw_core::talk::fresh::RULE),
+        "press led_prompt must carry fresh::RULE alongside the conference transcript:\n{}",
+        plan.prompt.system
+    );
+}
