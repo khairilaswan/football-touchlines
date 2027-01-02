@@ -2,13 +2,14 @@ import * as T from "three";
 import type { MatchLook } from "../../types";
 import { skeleton } from "../../screens/career/live/three/athlete";
 import { athleteSurface, type Outfit } from "../../screens/career/live/three/athleteSurface";
-import { hairFur } from "../../screens/career/live/three/hairFur";
+import { hairOn } from "../../screens/career/live/three/hair";
 import { fitRig, identity } from "../../screens/career/live/three/identity";
 import { PLAIN, type KitChoice } from "../../screens/career/live/three/kitChoices";
 import { playerLevel, type Budget } from "../../screens/career/live/three/quality";
 import { lifting, raising } from "../../screens/career/live/three/raise";
 import { clothMaterial, clothShadow, type Cloth } from "./cloth";
-import { NARROW, levels, type Garment, type Sex, type Wardrobe } from "./wardrobe";
+import { FRAMES, spectacles, type Glasses } from "./spectacles";
+import { NARROW, joints, levels, type Garment, type Sex, type Wardrobe } from "./wardrobe";
 
 // One person in everyday clothes: the head, hands and shoes of the match
 // athlete, and two garments on the same bones.
@@ -30,7 +31,7 @@ const clamp = T.MathUtils.clamp;
 
 /** An ordinary build, and not a footballer's. */
 function ordinary({ seed, sex, look }: Person, art: Wardrobe["people"][Sex]) {
-  const profile = identity(seed, undefined, { height_cm: sex === "woman" ? 167 : 179, ...look } as MatchLook, art.meta),
+  const profile = identity(seed, undefined, { ...look, height_cm: look.height_cm || (sex === "woman" ? 167 : 179) } as MatchLook, art.meta),
     { morphs } = profile;
   const heavy = clamp(0.35 + 0.75 * morphs.mass, 0, 1);
   if (sex === "man") Object.assign(morphs, { muscle: -0.67, mass: 0.15 + 0.5 * heavy, shoulders: 0 });
@@ -56,95 +57,104 @@ function ordinary({ seed, sex, look }: Person, art: Wardrobe["people"][Sex]) {
   return { profile, heavy };
 }
 
-/** Plain frames, around the joint of the head. */
-function spectacles(colour: string, woman: boolean) {
-  const group = new T.Group(),
-    frame = new T.MeshStandardMaterial({ color: colour, roughness: 0.35, metalness: 0.1 });
-  // Just clear of the brows, and level with the eyes
-  const y = woman ? 0.0365 : 0.0405,
-    z = woman ? 0.1068 : 0.113;
-  const rim = new T.Shape(),
-    [w, h, r] = [0.0235, 0.0185, 0.011];
-  rim.moveTo(-w + r, -h);
-  rim.lineTo(w - r, -h).quadraticCurveTo(w, -h, w, -h + r);
-  rim.lineTo(w, h - r).quadraticCurveTo(w, h, w - r, h);
-  rim.lineTo(-w + r, h).quadraticCurveTo(-w, h, -w, h - r);
-  rim.lineTo(-w, -h + r).quadraticCurveTo(-w, -h, -w + r, -h);
-  const path = new T.CatmullRomCurve3(rim.getSpacedPoints(36).slice(0, -1).map(({ x, y }) => new T.Vector3(x, y, 0)), true);
-  const add = (geometry: T.BufferGeometry) => group.add(new T.Mesh(geometry, frame));
-  for (const e of [-1, 1]) {
-    add(new T.TubeGeometry(path, 48, 0.0013, 5, true).rotateY(e * 0.1).translate(e * 0.0325, y, z - 0.003));
-    const arm = new T.CatmullRomCurve3([
-      new T.Vector3(e * 0.0555, y + 0.008, z - 0.005),
-      new T.Vector3(e * 0.071, y + 0.008, z - 0.02),
-      new T.Vector3(e * 0.0765, y + 0.007, 0.03),
-      new T.Vector3(e * 0.077, y - 0.012, 0.004),
-    ]);
-    add(new T.TubeGeometry(arm, 16, 0.0014, 5));
-  }
-  add(new T.TubeGeometry(new T.QuadraticBezierCurve3(new T.Vector3(-0.0095, y + 0.004, z), new T.Vector3(0, y + 0.0085, z + 0.002), new T.Vector3(0.0095, y + 0.004, z)), 8, 0.0013, 5));
-  return { group, frame };
+/** The knot of a tie, between the leaves of the collar. */
+function knot(colour: string, sex: Sex, art: Wardrobe["people"][Sex]) {
+  const material = new T.MeshStandardMaterial({ color: colour, roughness: 0.55 }),
+    mesh = new T.Mesh(new T.CylinderGeometry(0.0195, 0.0122, 0.042, 18, 4).scale(1, 1, 0.58), material),
+    p = mesh.geometry.attributes.position;
+  // Full in the middle, and round at its edges
+  for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) * (1 + 0.25 * Math.cos((p.getY(i) / 0.042) * Math.PI)));
+  mesh.geometry.computeVertexNormals();
+  mesh.rotation.x = -0.34;
+  mesh.position.set(0, sex === "woman" ? 0.482 : 0.486, sex === "woman" ? 0.0915 : 0.0955).sub(joints(art.meta.config)[16]);
+  return { mesh, material };
+}
+
+/** What somebody has on the nose: what the room says, or what belongs to the person. */
+function glassesOf({ glasses, look }: Person): Glasses | undefined {
+  if (glasses) return { frames: "rectangle", colour: glasses };
+  const dark = look.eyewear === "sunglasses";
+  if (!dark && look.eyewear !== "glasses") return undefined;
+  return { frames: FRAMES.find((f) => f === look.frames) ?? "rectangle", colour: look.frame_colour || "#1b1c1f", dark };
 }
 
 export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: Person) {
-  const { sex, top, trousers } = person,
+  const { sex } = person,
     art = wardrobe.people[sex],
     { profile, heavy } = ordinary(person, art);
   const surface = athleteSurface(art, body, false, false);
-  const outfit: Outfit = {
-    ...{ shirt: top.colour, trim: top.colour, shorts: trousers.colour, socks: person.socks },
-    ...{ pattern: "plain", crest: null, keeper: false, official: false },
+  const paint = ({ top, trousers, socks, shoes }: Person) => {
+    const outfit: Outfit = {
+      ...{ shirt: top.colour, trim: top.colour, shorts: trousers.colour, socks },
+      ...{ pattern: "plain", crest: null, keeper: false, official: false },
+    };
+    return surface.dress(undefined, profile, outfit, undefined, { ...PLAIN, colours: shoes });
   };
-  const style = surface.dress(undefined, profile, outfit, undefined, { ...PLAIN, colours: person.shoes });
+  let style = paint(person);
   const mesh = new T.SkinnedMesh(art.geometry(1, style, PLAIN), surface.material),
     rig = skeleton(art.meta.config, art.meta.arms);
   mesh.add(rig.bones[0]);
   mesh.bind(rig);
   const sample = surface.bindBody(mesh);
-  const fur = body.detail >= 2 ? hairFur(body) : undefined;
-  let pelt: T.SkinnedMesh | undefined,
-    grown = false;
-  if (fur) {
-    pelt = new T.SkinnedMesh(art.scalp(fur.layers(0)), fur.material);
-    pelt.bind(rig, mesh.bindMatrix);
-    pelt.morphTargetInfluences = mesh.morphTargetInfluences;
-    mesh.add(pelt);
-    grown = fur.dress(profile);
-    pelt.visible = false;
-  }
+  const hair = body.detail >= 2 ? hairOn(art, body, mesh, surface) : undefined;
+  hair?.dress(profile);
   fitRig(mesh, profile, false, true);
   for (const i of [6, 12]) rig.bones[i].position.x *= NARROW[sex];
   const own = mesh.morphTargetDictionary!.woman;
   if (own !== undefined) mesh.morphTargetInfluences![own] = 1;
 
-  const clothes = [top, { kind: "trousers" as const, ...trousers }].map((cloth) => {
-    const garment = wardrobe.garment(sex, cloth.kind, 1),
-      lift = garment.userData.raise && { table: garment.userData.raise as T.Texture, ...lifting(art.meta.config) };
-    const wear = new T.SkinnedMesh(garment, clothMaterial(cloth.kind, cloth, lift));
-    if (lift) {
-      wear.customDepthMaterial = clothShadow(lift);
-      wear.onBeforeRender = wear.onBeforeShadow = () => raising(rig.bones, lift);
-    }
-    wear.bind(rig, mesh.bindMatrix);
-    wear.morphTargetInfluences = [heavy];
-    mesh.add(wear);
-    return { kind: cloth.kind, wear };
-  });
-  const glasses = person.glasses ? spectacles(person.glasses, sex === "woman") : undefined;
-  if (glasses) rig.bones[2].add(glasses.group);
-
   let level = 1;
-  const parts = [mesh, ...clothes.map((c) => c.wear), ...(pelt ? [pelt] : [])];
+  /** The clothes, glasses and tie of `person`, over the body. */
+  function put(person: Person, heavy: number) {
+    const { top, trousers } = person;
+    const clothes = [top, { kind: "trousers" as const, ...trousers }].map((cloth) => {
+      const garment = wardrobe.garment(sex, cloth.kind, clamp(level, 0, levels - 1)),
+        lift = garment.userData.raise && { table: garment.userData.raise as T.Texture, ...lifting(art.meta.config) };
+      const wear = new T.SkinnedMesh(garment, clothMaterial(cloth.kind, cloth, lift));
+      if (lift) {
+        wear.customDepthMaterial = clothShadow(lift);
+        wear.onBeforeRender = wear.onBeforeShadow = () => raising(rig.bones, lift);
+      }
+      wear.bind(rig, mesh.bindMatrix);
+      wear.morphTargetInfluences = [heavy];
+      mesh.add(wear);
+      return { kind: cloth.kind, wear };
+    });
+    const worn = glassesOf(person),
+      glasses = worn && spectacles(worn, sex === "woman");
+    if (glasses) rig.bones[2].add(glasses.group);
+    const tied = top.tie && (top.kind === "jacket" || top.kind === "shirt") ? knot(top.tie, sex, art) : undefined;
+    if (tied) rig.bones[16].add(tied.mesh);
+    return {
+      clothes,
+      materials: [...clothes.map((c) => c.wear.material as T.Material), ...(glasses?.materials ?? []), ...(tied ? [tied.material] : [])],
+      off() {
+        for (const { wear } of clothes) {
+          wear.removeFromParent();
+          (wear.material as T.Material).dispose();
+          wear.customDepthMaterial?.dispose();
+        }
+        tied?.mesh.removeFromParent();
+        tied?.mesh.geometry.dispose();
+        tied?.material.dispose();
+        glasses?.group.removeFromParent();
+        glasses?.materials.forEach((m) => m.dispose());
+        glasses?.group.traverse((o) => o instanceof T.Mesh && o.geometry.dispose());
+      },
+    };
+  }
+  let on = put(person, heavy);
+
   return {
     mesh,
     profile,
     surface,
     bones: rig.bones,
     /** What the room has to light. */
-    materials: [surface.material, ...clothes.map((c) => c.wear.material as T.Material), ...(glasses ? [glasses.frame] : []), ...(fur ? [fur.material] : [])],
+    materials: [surface.material, ...on.materials, ...(hair?.materials ?? [])],
     /** One ball holds somebody who never gets up. */
     holds(ball: T.Sphere) {
-      for (const part of parts) part.boundingSphere = ball;
+      for (const part of [mesh, ...on.clothes.map((c) => c.wear), ...(hair?.meshes ?? [])]) part.boundingSphere = ball;
     },
     /** `pixels` is how tall he or she would be standing up. */
     detail(pixels: number) {
@@ -152,24 +162,26 @@ export function dress(wardrobe: Wardrobe, budget: Budget, body: Budget, person: 
       const next = playerLevel(pixels, budget.detail, level);
       if (next === level) return;
       level = next;
-      const layers = grown ? fur!.layers(level) : 0;
-      mesh.geometry = art.geometry(level, layers ? -1 : style, PLAIN);
-      for (const { kind, wear } of clothes) wear.geometry = wardrobe.garment(sex, kind, clamp(level, 0, levels - 1));
-      if (!pelt) return;
-      pelt.visible = layers > 0;
-      if (layers) pelt.geometry = art.scalp(layers);
+      mesh.geometry = art.geometry(level, hair?.show(level) ? -1 : style, PLAIN);
+      for (const { kind, wear } of on.clothes) wear.geometry = wardrobe.garment(sex, kind, clamp(level, 0, levels - 1));
+    },
+    /** Another look or other clothes for the same person, in the appearance editor. A room that lit `materials` does not know the new ones. */
+    restyle(next: Person) {
+      const made = ordinary(next, art);
+      Object.assign(profile, made.profile);
+      style = paint(next);
+      hair?.dress(profile);
+      fitRig(mesh, profile, false, true);
+      mesh.geometry = art.geometry(level, hair?.show(level) ? -1 : style, PLAIN);
+      on.off();
+      on = put(next, made.heavy);
     },
     dispose() {
       rig.dispose();
       surface.dispose();
-      (pelt?.material as T.Material | undefined)?.dispose();
-      for (const { wear } of clothes) {
-        (wear.material as T.Material).dispose();
-        wear.customDepthMaterial?.dispose();
-      }
-      glasses?.frame.dispose();
-      glasses?.group.traverse((o) => o instanceof T.Mesh && o.geometry.dispose());
+      hair?.dispose();
+      on.off();
     },
   };
 }
-export type Dressed = ReturnType<typeof dress>;
+export type Dressed = Omit<ReturnType<typeof dress>, "restyle">;

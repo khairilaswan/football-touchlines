@@ -122,21 +122,20 @@ export async function mountCanteen(canvas: HTMLCanvasElement, canteen: Canteen, 
     things = solid();
   scrap.push(() => things.dispose());
   function body(person: Parameters<typeof dressed>[3], look: Parameters<typeof dressed>[4], outfit: Outfit): Body {
-    const { mesh, pelt, profile, surface, detail } = dressed(athlete, q, skin, person, look, outfit, false);
+    const { mesh, hair, profile, surface, detail } = dressed(athlete, q, skin, person, look, outfit, false);
     group.add(mesh);
-    const fur = pelt?.material as T.Material | undefined;
     return {
       ...{ mesh, profile, surface, detail },
       bones: mesh.skeleton.bones,
-      materials: [surface.material, ...(fur ? [fur] : [])],
+      materials: [surface.material, ...(hair?.materials ?? [])],
       holds(ball) {
         mesh.boundingSphere = ball;
-        if (pelt) pelt.boundingSphere = ball;
+        for (const part of hair?.meshes ?? []) part.boundingSphere = ball;
       },
       dispose() {
         mesh.skeleton.dispose();
         surface.dispose();
-        fur?.dispose();
+        hair?.dispose();
       },
     };
   }

@@ -81,7 +81,7 @@ interface Swatches {
 }
 
 /** One of the styles of a part, as a row of buttons. */
-function Styles<V extends string>({ label, quiet, all, value, onPick, draw }: { label: string; /** The heading above it already says it. */ quiet?: boolean; all: [V, string][]; value: V; onPick: (v: V) => void; draw?: (v: V) => ReactNode }) {
+export function Styles<V extends string>({ label, quiet, all, value, onPick, draw }: { label: string; /** The heading above it already says it. */ quiet?: boolean; all: [V, string][]; value: V; onPick: (v: V) => void; draw?: (v: V) => ReactNode }) {
   return (
     <div className="kit-field" role="group" aria-label={label}>
       {!quiet && <span className="kit-label">{label}</span>}
@@ -134,7 +134,7 @@ function Colour({ kit, part, onPick }: { kit: KitFull; part: Swatches; onPick: (
 }
 
 /** One of the kit's four main colours, with those the club already has. */
-function MainColour({ label, value, club, onPick }: { label: string; value: string; club: string[]; onPick: (v: string) => void }) {
+export function MainColour({ label, value, club, onPick }: { label: string; value: string; club: readonly string[]; onPick: (v: string) => void }) {
   return (
     <div className="kit-field kit-line" role="group" aria-label={label}>
       <span className="kit-label">{label}</span>

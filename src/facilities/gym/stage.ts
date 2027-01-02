@@ -234,11 +234,11 @@ export async function mountGym(canvas: HTMLCanvasElement, setup: GymSetup, { ath
       wears = wearsOf(guest),
       // Nobody lifts in the gloves of a goalkeeper.
       man = dressed(athlete, q, body, player?.player ?? { id }, look, { ...clothes[wears], keeper: false }, false),
-      { mesh, profile, surface, pelt } = man;
+      { mesh, profile, surface, hair } = man;
     trainers(surface.material);
     people.add(mesh);
     mesh.boundingSphere = new T.Sphere(new T.Vector3(station.x, 0.9, station.z), 1.8);
-    if (pelt) pelt.boundingSphere = mesh.boundingSphere;
+    for (const part of hair?.meshes ?? []) part.boundingSphere = mesh.boundingSphere;
     return {
       ...{ ...man, guest, gear: machines.get(guest), out: held(), head: new T.Vector3(), seen: 0 },
       body: { bones: mesh.skeleton.bones, profile, grip: surface.grip } satisfies Body,
@@ -255,10 +255,10 @@ export async function mountGym(canvas: HTMLCanvasElement, setup: GymSetup, { ath
   // Whoever helps comes after the one he helps.
   const order = [...all].sort((a, b) => Number(!!a.mate) - Number(!!b.mate));
   scrap.push(() => {
-    for (const { mesh, surface, pelt } of all) {
+    for (const { mesh, surface, hair } of all) {
       mesh.skeleton.dispose();
       surface.dispose();
-      (pelt?.material as T.Material | undefined)?.dispose();
+      hair?.dispose();
     }
   });
 

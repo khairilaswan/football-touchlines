@@ -285,22 +285,26 @@ pub struct KitRoom {
     pub keeper: Option<Wearer>,
 }
 
+/// A player as the 3D editors show him.
+pub fn wearer(career: Option<&Career>, p: &Player, number: u8) -> Wearer {
+    let condition = career.map_or(100.0, |career| sheets::condition(career, p.id));
+    Wearer { player: sheets::match_player(p, condition, number), look: p.appearance.clone() }
+}
+
 /// The kit editor for any club. A database without a career has no sponsors.
 pub fn room(world: &World, career: Option<&Career>, club: Id) -> Option<KitRoom> {
     let c = world.club(club)?;
-    let condition = |p: &Player| career.map_or(100.0, |career| sheets::condition(career, p.id));
     let mut squad: Vec<&Player> = world.squad(club).collect();
     squad.sort_by_key(|p| (std::cmp::Reverse(p.ability), p.id));
     let (keepers, outfield): (Vec<&Player>, Vec<&Player>) = squad.into_iter().partition(|p| p.position == Position::GK);
-    let wearer = |p: &Player, number: u8| Wearer { player: sheets::match_player(p, condition(p), number), look: p.appearance.clone() };
     Some(KitRoom {
         club_id: club,
         club: c.name.clone(),
         crest: crest_seed32(c.crest_seed),
         kits: view(world, club)?,
         brand: career.and_then(|career| MatchBrand::of(world, career, club, career.date)).unwrap_or_else(|| MatchBrand::bare(c)),
-        players: outfield.iter().zip([10, 7, 8]).map(|(p, number)| wearer(p, number)).collect(),
-        keeper: keepers.first().map(|p| wearer(p, 1)),
+        players: outfield.iter().zip([10, 7, 8]).map(|(p, number)| wearer(career, p, number)).collect(),
+        keeper: keepers.first().map(|p| wearer(career, p, 1)),
     })
 }
 

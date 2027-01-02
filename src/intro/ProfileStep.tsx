@@ -1,15 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Crest from "../components/Crest";
-import Face, {
-  ATTIRES,
-  BUILDS,
-  FACIAL_HAIRS,
-  HAIR_COLOURS,
-  HAIR_STYLES,
-  SKIN_TONES,
-  type FaceAttire,
-  type FaceFacialHair,
-} from "../components/Face";
+import Face from "../components/Face";
+import { BEARDS, OUTFITS } from "../components/looks";
+import "../studio/looks/looks.css";
+import type { Sitter } from "../studio/looks/LookStage";
+import { beardOf, PARTS, shaven, shuffled, someone, type Sex } from "../studio/looks/plan";
+import { usePressView } from "../talk/press3d/usePressView";
+import { MANAGER_SEED } from "../ui/me";
 import type { ClubChoice } from "./types";
 import {
   ADDRESS_SUGGESTIONS,
@@ -42,6 +39,8 @@ import { calculateAge } from "./wizardLogic";
 
 export type ManagerDraft = Omit<SavedManagerProfile, "id" | "label" | "updatedAt">;
 
+const BUST = { shot: PARTS[0][2] };
+
 const COUNTRIES = [
   "England", "Scotland", "Wales", "Northern Ireland", "Ireland", "France", "Germany", "Italy", "Spain", "Portugal",
   "Netherlands", "Belgium", "Denmark", "Norway", "Sweden", "Finland", "Poland", "Czechia", "Austria", "Switzerland",
@@ -61,22 +60,10 @@ const UPCOMING_EXTRA_ROLES = [
   "Journalist",
 ];
 
-const HAIR_COLOUR_ENTRIES = Object.entries(HAIR_COLOURS);
-
-function shuffleAppearance(prev: ManagerAppearance): ManagerAppearance {
-  const hairKeys = Object.keys(HAIR_COLOURS);
-  const facialKeys = FACIAL_HAIRS.map((f) => f.key);
-  return {
-    ...prev,
-    skin_tone: 1 + Math.floor(Math.random() * 6),
-    hair_style: HAIR_STYLES[Math.floor(Math.random() * HAIR_STYLES.length)],
-    hair_colour: hairKeys[Math.floor(Math.random() * hairKeys.length)],
-    build: BUILDS[Math.floor(Math.random() * BUILDS.length)],
-    facial_hair: facialKeys[Math.floor(Math.random() * facialKeys.length)],
-    face_seed: Math.floor(Math.random() * 1e9),
-    photo_data_url: null,
-  };
-}
+const LookEditor = lazy(() => import("../studio/looks/LookEditor")),
+  LookStage = lazy(() => import("../studio/looks/LookStage"));
+const bare = ({ photo_data_url: _, ...look }: ManagerAppearance) => look;
+const sexOf = (gender: ManagerGender): Sex => (gender === "female" ? "woman" : "man");
 
 /** Downscale and center-crop an uploaded image to a compact portrait data URL for localStorage. */
 function compressPortraitFile(file: File): Promise<string> {
@@ -141,6 +128,15 @@ export default function ProfileStep({
 
   const [photoTab, setPhotoTab] = useState<"avatar" | "photo">(() =>
     draft.appearance.photo_data_url ? "photo" : "avatar",
+  );
+  const [editing, setEditing] = useState(false);
+  const room = usePressView(true, "fsw.looks.view"),
+    sex = sexOf(draft.gender),
+    /** The look of the other gender waits here, for whoever changes their mind. */
+    looks = useRef<Partial<Record<ManagerGender, ManagerAppearance>>>({});
+  const sitter = useMemo<Sitter>(
+    () => ({ kind: "person", seed: MANAGER_SEED, sex, club: chosenClub ? { name: chosenClub.name, ...chosenClub.kit } : undefined }),
+    [sex, chosenClub],
   );
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [favQuery, setFavQuery] = useState("");
@@ -210,6 +206,14 @@ export default function ProfileStep({
 
   const patchAppearance = (patch: Partial<ManagerAppearance>) =>
     onChange({ ...draft, appearance: { ...draft.appearance, ...patch } });
+
+  const pickGender = (gender: ManagerGender) => {
+    if (gender === draft.gender) return;
+    looks.current[draft.gender] = draft.appearance;
+    // Another haircut and no beard of the other one. Skin, eyes and clothes stay.
+    const fresh = () => shuffled(shaven(draft.appearance, BEARDS[0][1]), "hair", sexOf(gender), Math.random) as ManagerAppearance;
+    onChange({ ...draft, gender, appearance: looks.current[gender] ?? fresh() });
+  };
 
   const patchDna = (nextDna: ManagerialDna) => onChange({ ...draft, dna: nextDna });
 
@@ -467,148 +471,44 @@ export default function ProfileStep({
             </div>
           </div>
 
-          <div className="avatar-stage compact">
-            <Face
-              look={{
-                skin_tone: draft.appearance.skin_tone,
-                hair_style: draft.appearance.hair_style,
-                hair_colour: draft.appearance.hair_colour,
-                build: draft.appearance.build,
-                facial_hair: draft.appearance.facial_hair,
-                attire: draft.appearance.attire,
-                glasses: draft.appearance.glasses,
-                face_seed: draft.appearance.face_seed,
-              }}
-              portrait={photoTab === "photo" ? draft.appearance.photo_data_url : null}
-              size={94}
-              shirt={chosenClub?.kit.primary}
-              collar={chosenClub?.kit.secondary}
-              title="Manager portrait preview"
-            />
-          </div>
+          {photoTab === "avatar" && room.view !== "text" ? (
+            <div className="look-card">
+              {room.view === "room" && !editing && (
+                <Suspense>
+                  <LookStage sitter={sitter} look={draft.appearance} view={BUST} mood="smile" quality={room.quality} onLost={room.lost} />
+                </Suspense>
+              )}
+            </div>
+          ) : (
+            <div className="avatar-stage compact">
+              <Face
+                look={draft.appearance}
+                portrait={photoTab === "photo" ? draft.appearance.photo_data_url : null}
+                size={photoTab === "photo" ? 94 : 150}
+                shirt={chosenClub?.kit.primary}
+                collar={chosenClub?.kit.secondary}
+                title="Manager portrait preview"
+              />
+            </div>
+          )}
 
           {photoTab === "avatar" ? (
             <div className="appearance-controls">
-              <div className="appearance-row-head">
-                <span className="field-label">Skin tone</span>
-                <button
-                  type="button"
-                  className="secondary small compact-btn"
-                  onClick={() => onChange({ ...draft, appearance: shuffleAppearance(draft.appearance) })}
-                >
-                  Shuffle
-                </button>
-              </div>
-              <div className="swatch-row" role="group" aria-label="Skin tone">
-                {SKIN_TONES.map((hex, idx) => {
-                  const tone = idx + 1;
-                  const active = draft.appearance.skin_tone === tone;
-                  return (
-                    <button
-                      key={hex}
-                      type="button"
-                      className={`swatch-btn ${active ? "is-active" : ""}`}
-                      style={{ backgroundColor: hex }}
-                      aria-label={`Skin tone ${tone}`}
-                      aria-pressed={active}
-                      onClick={() => patchAppearance({ skin_tone: tone, photo_data_url: null })}
-                    />
-                  );
-                })}
-              </div>
-
-              <label className="field compact-field">
-                <span>Hair style</span>
-                <select
-                  value={draft.appearance.hair_style}
-                  onChange={(e) => patchAppearance({ hair_style: e.target.value, photo_data_url: null })}
-                >
-                  {HAIR_STYLES.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <div className="field compact-field">
-                <div className="appearance-row-head">
-                  <span className="field-label">Hair colour</span>
-                  <span className="small muted">{draft.appearance.hair_colour}</span>
-                </div>
-                <div className="swatch-row hair-swatches" role="group" aria-label="Hair colour">
-                  {HAIR_COLOUR_ENTRIES.map(([name, hex]) => {
-                    const active = draft.appearance.hair_colour === name;
-                    return (
-                      <button
-                        key={name}
-                        type="button"
-                        className={`swatch-btn swatch-sm ${active ? "is-active" : ""}`}
-                        style={{ backgroundColor: hex }}
-                        title={name}
-                        aria-label={name}
-                        aria-pressed={active}
-                        onClick={() => patchAppearance({ hair_colour: name, photo_data_url: null })}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-
-              <label className="field compact-field">
-                <span>Facial hair</span>
-                <select
-                  value={draft.appearance.facial_hair}
-                  onChange={(e) =>
-                    patchAppearance({ facial_hair: e.target.value as FaceFacialHair, photo_data_url: null })
-                  }
-                >
-                  {FACIAL_HAIRS.map((fh) => (
-                    <option key={fh.key} value={fh.key}>
-                      {fh.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <div className="compact-two-col">
-                <label className="field compact-field">
-                  <span>Build</span>
-                  <select
-                    value={draft.appearance.build}
-                    onChange={(e) => patchAppearance({ build: e.target.value, photo_data_url: null })}
-                  >
-                    {BUILDS.map((b) => (
-                      <option key={b} value={b}>
-                        {b[0].toUpperCase() + b.slice(1)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="field compact-field">
-                  <span>Attire</span>
-                  <select
-                    value={draft.appearance.attire}
-                    onChange={(e) => patchAppearance({ attire: e.target.value as FaceAttire, photo_data_url: null })}
-                  >
-                    {ATTIRES.map((a) => (
-                      <option key={a.key} value={a.key}>
-                        {a.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <label className="check compact-check">
-                <input
-                  type="checkbox"
-                  checked={draft.appearance.glasses}
-                  onChange={(e) => patchAppearance({ glasses: e.target.checked, photo_data_url: null })}
-                />
-                <span className="small">Wear glasses</span>
-              </label>
+              <button type="button" onClick={() => setEditing(true)}>
+                Change appearance
+              </button>
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => onChange({ ...draft, appearance: { ...someone(sex, Math.random), photo_data_url: null } })}
+              >
+                Shuffle
+              </button>
+              <p className="small muted">
+                {[draft.appearance.hair_style, sex === "man" && beardOf(draft.appearance), OUTFITS.find(([, o]) => JSON.stringify(o) === JSON.stringify(draft.appearance.outfit))?.[0]].filter(Boolean).join(" · ")}
+                <br />
+                Press conferences and chats show this look. You can change it during the career on your profile page.
+              </p>
             </div>
           ) : (
             <div className="photo-upload-box">
@@ -723,7 +623,7 @@ export default function ProfileStep({
                     type="button"
                     className={`seg-btn ${draft.gender === key ? "is-active" : ""}`}
                     aria-pressed={draft.gender === key}
-                    onClick={() => onChange({ ...draft, gender: key })}
+                    onClick={() => pickGender(key)}
                   >
                     {label}
                   </button>
@@ -954,6 +854,23 @@ export default function ProfileStep({
           </div>
         </section>
       </div>
+      {editing && (
+        <Suspense>
+          <LookEditor
+            name={`${draft.first_name} ${draft.last_name}`.trim() || "Your manager"}
+            role="Manager"
+            start={bare(draft.appearance)}
+            sitter={sitter}
+            saveLabel="Use this look"
+            onSave={async (look) => {
+              onChange({ ...draft, appearance: { ...look, face_seed: look.face_seed ?? 0, photo_data_url: null } });
+              setEditing(false);
+              return "";
+            }}
+            onClose={() => setEditing(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

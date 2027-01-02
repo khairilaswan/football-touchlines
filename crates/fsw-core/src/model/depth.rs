@@ -166,6 +166,9 @@ pub struct LookDetail {
     pub parting: Option<Parting>,
     #[serde(default)]
     pub hair_accessory: Option<HairAccessory>,
+    /// Colour of the headband or bandana, as `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accessory_colour: Option<String>,
     /// Share of grey hair, 0 to 100.
     #[serde(default)]
     pub greying: u8,
@@ -202,6 +205,9 @@ pub struct LookDetail {
     /// 100 is perfectly symmetrical; lower is more asymmetrical.
     #[serde(default)]
     pub symmetry: u8,
+    /// Proportions of the face that somebody set by hand.
+    #[serde(flatten)]
+    pub lines: FaceLines,
     #[serde(default)]
     pub shoulder_width: u8,
     #[serde(default)]
@@ -226,6 +232,68 @@ pub struct LookDetail {
     pub look_history: Vec<LookChange>,
 }
 
+fn unset(v: &u8) -> bool {
+    *v == 0
+}
+
+/// The proportions of a face. Flattened into `LookDetail`, on the same
+/// scale. Almost nobody has them: 0 leaves each one to the face seed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct FaceLines {
+    #[serde(default, skip_serializing_if = "unset")]
+    pub face_width: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub jaw_width: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub chin_length: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub chin_depth: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub eye_spacing: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub eye_depth: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub eye_height: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub eye_tilt: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub nose_width: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub nose_length: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub nose_bridge: u8,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub mouth_width: u8,
+    /// Corners of the mouth: down or up.
+    #[serde(default, skip_serializing_if = "unset")]
+    pub mouth_corners: u8,
+}
+
+choice!(Frames { Rectangle => "Rectangle", Square => "Square", Round => "Round", Oval => "Oval", Aviator => "Aviator", Browline => "Browline", CatEye => "Cat eye", Rimless => "Rimless" });
+choice!(TopKind { Jacket => "Suit", Shirt => "Shirt", Jumper => "Jumper", Zip => "Track top", Hoodie => "Hoodie" });
+choice!(TopPattern { Plain => "Plain", Stripes => "Fine stripes", Check => "Check", Marl => "Marl", Hoops => "Chest stripe" });
+choice!(TrouserKind { Wool => "Suit trousers", Chino => "Chinos", Denim => "Jeans" });
+
+/// Clothes somebody picked for a person. Colours are `#rrggbb`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Outfit {
+    pub top: TopKind,
+    pub colour: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<TopPattern>,
+    /// Second colour of the pattern or the collar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second: Option<String>,
+    /// The shirt under a suit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tie: Option<String>,
+    pub trousers: TrouserKind,
+    pub trousers_colour: String,
+    pub shoes: String,
+}
+
 choice!(ClothingStyle { Casual => "Casual", Smart => "Smart", Sporty => "Sporty", Streetwear => "Streetwear", Designer => "Designer", Classic => "Classic", Understated => "Understated" });
 choice!(Eyewear { None => "None", Glasses => "Glasses", Sunglasses => "Sunglasses", Contacts => "Contact lenses" });
 choice!(Jewellery { None => "None", Minimal => "Minimal", Chain => "Chain", Rings => "Rings", Earrings => "Earrings", Lots => "Lots" });
@@ -242,6 +310,14 @@ pub struct PersonalStyle {
     pub preferred_facial_hair: Option<super::FacialHair>,
     #[serde(default)]
     pub eyewear: Option<Eyewear>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<Frames>,
+    /// Colour of the frames, as `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_colour: Option<String>,
+    /// Unset: what the occasion asks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outfit: Option<Outfit>,
     #[serde(default)]
     pub watch: bool,
     #[serde(default)]

@@ -5,6 +5,7 @@ import { introApi } from "../../intro/api";
 import type { Quality } from "../../screens/career/live/three/quality";
 import type { Presser, PressGuest, Turn } from "../../types";
 import { motionReduced } from "../../ui/prefs";
+import { myLook } from "../../ui/me";
 import { useVoice } from "../../voice/player";
 import { ANGLE, OnRecord, STYLE } from "../PressRoom";
 import { crest, faceOf } from "./faces";
@@ -25,7 +26,7 @@ const feeling = (warmth: number) => (warmth >= 3 ? ["🙂", "warm"] : warmth <= 
 /** The manager as the player made him or her, and one that stays the same when there is no such picture. */
 async function manager(): Promise<PressSetup["manager"]> {
   const mine = await introApi.myProfile().catch(() => null);
-  return { name: mine?.name ?? "", sex: mine?.profile.gender === "female" ? "woman" : "man", look: mine?.profile.look ?? lookFromSeed("manager"), glasses: false };
+  return { name: mine?.name ?? "", sex: mine?.profile.gender === "female" ? "woman" : "man", look: (mine && myLook(mine.profile)) ?? lookFromSeed("manager") };
 }
 
 /** Whoever sits beside the manager, with the face from the rest of the game. */

@@ -78,7 +78,8 @@ impl Background {
     }
 }
 
-/// How the player's face is drawn.
+/// How the player looks, in 3D and on the drawn face. Careers from before the
+/// appearance editor only have the first four fields.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Look {
@@ -87,6 +88,35 @@ pub struct Look {
     pub hair_style: String,
     pub hair_colour: String,
     pub face_seed: u64,
+    pub height_cm: u8,
+    pub weight_kg: u8,
+    pub build: Option<crate::model::Build>,
+    #[serde(flatten)]
+    pub dna: crate::model::VisualDna,
+}
+
+impl Look {
+    /// The same look as everybody else in the world has one, or none before the intro asked for it.
+    pub fn appearance(&self) -> Option<crate::model::Appearance> {
+        let or = |v: u8, usual: u8| if v == 0 { usual } else { v };
+        (!self.hair_style.is_empty()).then(|| crate::model::Appearance {
+            height_cm: or(self.height_cm, 180),
+            weight_kg: or(self.weight_kg, 78),
+            build: self.build.unwrap_or(crate::model::Build::Athletic),
+            skin_tone: self.skin_tone.clamp(1, 6),
+            hair_style: self.hair_style.clone(),
+            hair_colour: self.hair_colour.clone(),
+            face_seed: self.face_seed,
+            dna: self.dna.clone(),
+        })
+    }
+}
+
+/// The player changes how he or she looks, at any time in the career.
+pub fn restyle(career: &mut Career, look: Look) -> Result<(), String> {
+    look.appearance().ok_or("Pick a hair style.")?.check()?;
+    career.profile.look = look;
+    Ok(())
 }
 
 /// The player as a person. Empty in careers started before the intro.
@@ -128,6 +158,9 @@ impl Profile {
             if !(18..=90).contains(&age) {
                 return Err("You must be between 18 and 90 when the game starts.".into());
             }
+        }
+        if let Some(a) = self.look.appearance() {
+            a.check()?;
         }
         Ok(())
     }

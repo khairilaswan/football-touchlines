@@ -1,14 +1,10 @@
-import type { Id, KitView } from "../types";
+import type { Id, KitView, MatchLook } from "../types";
 
 export type Gender = "male" | "female" | "non_binary" | "unsaid";
 export type Background = "ex_pro" | "coach" | "business" | "newcomer";
 
-export interface Look {
-  skin_tone: number;
-  hair_style: string;
-  hair_colour: string;
-  face_seed: number;
-}
+/** How the manager looks. Careers from before the appearance editor only have a skin tone, hair and the seed. */
+export type Look = Omit<MatchLook, "build"> & { build?: string | null; face_seed: number };
 
 export interface Profile {
   first_name: string;

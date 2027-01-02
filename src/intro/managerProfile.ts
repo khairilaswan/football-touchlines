@@ -1,8 +1,8 @@
-import type { Background, Gender, Look, Profile } from "./types";
+import { BEARDS, OUTFITS } from "../components/looks";
+import type { MatchLook } from "../types";
+import type { Background, Gender, Profile } from "./types";
 
 export type ManagerGender = "male" | "female";
-export type FacialHair = "none" | "stubble" | "goatee" | "moustache" | "full";
-export type TouchlineAttire = "tracksuit" | "suit" | "knit";
 
 export type QualificationId = "none" | "grassroots" | "national" | "continental" | "pro";
 export type PedigreeId = "outsider" | "semi_pro" | "domestic_pro" | "top_flight" | "international";
@@ -25,17 +25,8 @@ export interface ManagerialDna {
   pillars: ManagerialPillars;
 }
 
-export interface ManagerAppearance {
-  skin_tone: number;
-  hair_style: string;
-  hair_colour: string;
-  build: string;
-  facial_hair: FacialHair;
-  attire: TouchlineAttire;
-  glasses: boolean;
-  face_seed: number;
-  photo_data_url: string | null;
-}
+/** The whole look from the appearance editor, and a photo that can take the place of the drawn face. */
+export type ManagerAppearance = MatchLook & { face_seed: number; photo_data_url: string | null };
 
 export interface SavedManagerProfile {
   id: string;
@@ -254,12 +245,7 @@ export function createDefaultDna(reputation?: number): ManagerialDna {
 export function buildBackendProfile(
   draft: Omit<SavedManagerProfile, "id" | "label" | "updatedAt">,
 ): Profile {
-  const look: Look = {
-    skin_tone: draft.appearance.skin_tone,
-    hair_style: draft.appearance.hair_style,
-    hair_colour: draft.appearance.hair_colour,
-    face_seed: draft.appearance.face_seed,
-  };
+  const { photo_data_url: _, ...look } = draft.appearance;
   return {
     first_name: draft.first_name.trim(),
     last_name: draft.last_name.trim(),
@@ -288,6 +274,13 @@ function defaultStorage(): StorageLike | null {
   }
 }
 
+/** Profiles that were saved before the appearance editor had five beards, three kinds of clothes and one pair of glasses. */
+function modern({ attire, glasses, ...look }: ManagerAppearance & { attire?: string; glasses?: boolean }): ManagerAppearance {
+  const beard = BEARDS.find(([name]) => name === { none: "Clean-shaven", full: "Full beard" }[look.facial_hair ?? ""])?.[1],
+    outfit = OUTFITS.find(([name]) => name === { suit: "Suit and tie", knit: "Jumper" }[attire ?? ""])?.[1];
+  return { ...look, ...beard, ...(outfit && { outfit }), ...(glasses && { eyewear: "glasses" }) };
+}
+
 export function listSavedProfiles(storage: StorageLike | null = defaultStorage()): SavedManagerProfile[] {
   if (!storage) return [];
   try {
@@ -297,6 +290,7 @@ export function listSavedProfiles(storage: StorageLike | null = defaultStorage()
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((x): x is SavedManagerProfile => Boolean(x && typeof x.id === "string" && typeof x.label === "string"))
+      .map((x) => (x.appearance ? { ...x, appearance: modern(x.appearance) } : x))
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   } catch {
     return [];

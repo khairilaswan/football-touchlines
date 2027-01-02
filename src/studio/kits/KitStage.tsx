@@ -25,13 +25,13 @@ interface Props {
 const STAND_IN: Mark = { name: "Your sponsor", colours: ["#ffffff"] };
 
 /** What is printed on the shirts: the pictures of the image studio, or names and the drawn crest. */
-async function printed(room: KitRoom, signal: AbortSignal): Promise<TeamBrand> {
+export async function printed(room: KitRoom, signal: AbortSignal): Promise<TeamBrand> {
   const sheet = { club_id: room.club_id },
     own = (await loadBrands({ home: sheet, away: sheet, visuals: { brands: [room.brand, room.brand] } }, signal).catch(() => undefined))?.[0];
   return { ...own, shirt: own?.shirt ?? STAND_IN };
 }
 /** The drawn crest has the colours of the home kit, and changes with them. */
-async function drawn(room: KitRoom, { home }: KitSet) {
+export async function drawn(room: KitRoom, { home }: KitSet) {
   const image = new Image();
   image.src = crestSvg({ crest: room.crest, code: room.brand.code, home });
   await image.decode();

@@ -1,4 +1,4 @@
-import type { MatchLook, PressGuest, Reporter, Turn } from "../../types";
+import type { LookOutfit, MatchLook, PressGuest, Reporter, Turn } from "../../types";
 import { sameWho } from "../chatHelpers";
 import { randomStream } from "../../screens/career/live/three/surfaces";
 import type { Chair, Job, Reaction } from "./guest";
@@ -74,7 +74,7 @@ export function stranger(r: Random): { sex: Person["sex"]; look: Partial<MatchLo
   const hair_style = sex === "woman" ? (dark && r() < 0.6 ? pick(r, ["Braids", "Afro"]) : pick(r, HERS)) : dark ? pick(r, ["Buzz cut", "Short crop", "Clean bald", "Afro"]) : pick(r, HIS);
   const look: Partial<MatchLook> = { skin_tone, hair_style, hair_colour: pick(r, dark ? HAIR.dark : HAIR.light), face_seed: Math.floor(r() * 1e9) };
   if (sex === "man") {
-    if (r() < 0.28) look.greying = 0.3 + 0.5 * r();
+    if (r() < 0.28) look.greying = 30 + 50 * r();
     look.facial_hair = pick(r, ["none", "none", "stubble", "stubble", "beard", "goatee"]);
   }
   return { sex, look };
@@ -115,6 +115,18 @@ export const SHOES: Person["shoes"][] = [
   ["#23262a", "#23262a", "#e9e9e4"],
   ["#5a4230", "#5a4230", "#2a2019"],
 ];
+
+const WEAVES = { jacket: "wool", shirt: "cotton", jumper: "knit", zip: "jersey", hoodie: "jersey" } as const;
+/** The clothes that were picked for somebody in the appearance editor. */
+export function clothesOf({ top, colour, pattern, second, under, tie, trousers, trousers_colour, shoes }: LookOutfit): Pick<Person, "top" | "trousers" | "shoes" | "socks"> {
+  const light = Number.parseInt(shoes.slice(3, 5), 16) > 130;
+  return {
+    top: { kind: top, weave: WEAVES[top], colour, pattern: pattern ?? "plain", second: second ?? undefined, under: under ?? undefined, tie: tie ?? undefined },
+    trousers: { weave: trousers, colour: trousers_colour },
+    shoes: [shoes, shoes, light ? "#f0f0ec" : "#17130f"],
+    socks: "#1d2024",
+  };
+}
 
 /** A list in an order of its own, again and again, so that no two people next to each other wear the same. */
 function deck<V>(r: Random, list: readonly V[]) {

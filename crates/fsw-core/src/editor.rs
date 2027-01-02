@@ -827,6 +827,63 @@ pub fn save_kits(world: &mut World, club_id: Id, kits: crate::career::kit_design
     Ok(message)
 }
 
+/// Somebody in the appearance editor: a player in the kit of the club, anybody else in clothes.
+#[derive(Debug, Clone, Serialize)]
+pub struct LookRoom {
+    pub name: String,
+    pub role: String,
+    pub look: crate::model::Appearance,
+    pub club: Option<crate::career::kit_design::KitRoom>,
+    /// Only for a player.
+    pub wearer: Option<crate::career::kit_design::Wearer>,
+    pub keeper: bool,
+}
+
+fn look_of(world: &mut World, table: Table, id: Id) -> Option<&mut crate::model::Appearance> {
+    match table {
+        Table::Players => world.players.iter_mut().find(|p| p.id == id).map(|p| &mut p.appearance),
+        Table::Staff => world.staff.iter_mut().find(|s| s.id == id).map(|s| &mut s.appearance),
+        Table::Owners => world.owners.iter_mut().find(|o| o.id == id).map(|o| &mut o.appearance),
+        _ => None,
+    }
+}
+
+pub fn look_room(world: &World, career: Option<&crate::career::Career>, table: Table, id: Id) -> Option<LookRoom> {
+    use crate::career::kit_design;
+    let club = |id: Option<Id>| kit_design::room(world, career, id?);
+    Some(match table {
+        Table::Players => {
+            let p = world.player(id)?;
+            LookRoom {
+                name: p.person.display_name(),
+                role: format!("{:?}", p.position),
+                look: p.appearance.clone(),
+                club: club(p.club_id),
+                wearer: Some(kit_design::wearer(career, p, p.contract.as_ref().and_then(|c| c.squad_number).unwrap_or(10))),
+                keeper: p.position == crate::model::Position::GK,
+            }
+        }
+        Table::Staff => {
+            let s = world.staff.iter().find(|s| s.id == id)?;
+            LookRoom { name: s.person.display_name(), role: s.role.title().into(), look: s.appearance.clone(), club: club(s.club_id), wearer: None, keeper: false }
+        }
+        Table::Owners => {
+            let o = world.owner(id)?;
+            let owns = world.clubs.iter().find(|c| c.owner_id == id).map(|c| c.id);
+            LookRoom { name: o.person.display_name(), role: "Owner".into(), look: o.appearance.clone(), club: club(owns), wearer: None, keeper: false }
+        }
+        _ => return None,
+    })
+}
+
+/// Saves the look that the appearance editor made for somebody.
+pub fn save_look(world: &mut World, table: Table, id: Id, look: crate::model::Appearance) -> Result<String, String> {
+    look.check()?;
+    *look_of(world, table, id).ok_or("Record not found")? = look;
+    world.meta.edited = true;
+    Ok("The new look is saved.".into())
+}
+
 pub fn regenerate_squad(world: &mut World, pack: &Pack, club_id: Id, seed: u64) -> Result<Vec<Id>, String> {
     world.club(club_id).ok_or("unknown club")?;
     let removed = crate::worldgen::editing::regenerate_squad(pack, world, club_id, seed);

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as T from "three";
-import { HAIR_STYLES } from "../../../../components/Face";
+import { HAIR_GROUPS } from "../../../../components/looks";
 import { parseAthlete, PART, type AthleteMeta } from "./athleteModel";
 import { grassBlades } from "./blades";
 import { daylight } from "./daylight";
-import { furCut, hairFur, scalpGeometry } from "./hairFur";
-import { identity } from "./identity";
+import { hairFur, scalpGeometry } from "./hairFur";
+import { edges, noEdges, rooted } from "./hairline";
+import { hairdo } from "./hairStyles";
 import { lights, NEAR_SHADOWS, type Sunlight } from "./lighting";
 import { turfMaterial } from "./pitch";
 import { presets, type Quality } from "./quality";
@@ -28,24 +29,38 @@ function shaderOf(material: T.Material, kind: keyof typeof T.ShaderLib = "physic
   material.onBeforeCompile(shader as never, renderer);
   return shader as { uniforms: Record<string, T.IUniform>; vertexShader: string; fragmentShader: string };
 }
-const looks = (hair_style: string, seed = 3) => identity(seed, undefined, { hair_style, hair_colour: "Black", build: "Athletic" } as never, meta);
 
-test("every hairstyle in the game is cut from strands or keeps its own model", () => {
-  const strands: string[] = [];
-  for (const style of HAIR_STYLES)
-    for (let seed = 1; seed < 12; seed++) {
-      const cut = furCut(looks(style, seed));
-      if (!cut) continue;
-      strands.push(style);
-      for (const length of [cut.top, cut.side, cut.nape]) assert.ok(length >= 0.0025 && length <= 0.03, `${style}: ${length}`);
-      assert.ok(cut.side <= cut.top && cut.nape <= cut.top);
-      assert.ok(cut.lie >= 0 && cut.lie <= 1 && cut.clump >= 0 && cut.clump <= 1);
+test("every hairstyle in the game has hair of its own, and a shaved head has none", () => {
+  const styles = HAIR_GROUPS.flatMap(([, names]) => names),
+    drawn = new Map<string, string>();
+  assert.equal(new Set(styles).size, styles.length);
+  for (const hair_style of styles) {
+    const own = hairdo({ hair_style });
+    if (/^(clean bald|shaved)$/i.test(hair_style)) {
+      assert.equal(own, null, hair_style);
+      continue;
     }
-  for (const style of ["Short crop", "Buzz cut", "Crew cut", "Quiff", "Fade"]) assert.ok(strands.includes(style), style);
-  for (const style of ["Clean bald", "Shaved", "Cornrows", "Locs", "Braids"]) assert.ok(!strands.includes(style), style);
-  const buzz = furCut(looks("Buzz cut"))!,
-    quiff = furCut(looks("Quiff"))!;
-  assert.ok(buzz.top < quiff.top / 4 && quiff.forward < 0);
+    const { clip, locks } = own!;
+    for (const length of [clip.top, clip.side, clip.nape]) assert.ok(length >= 0 && length <= 0.03, `${hair_style}: ${length}`);
+    assert.ok(clip.lie >= 0 && clip.lie <= 1 && clip.clump >= 0 && clip.clump <= 1);
+    if (locks) for (const length of locks.length) assert.ok(length >= 0 && length <= 0.6, `${hair_style}: ${length}`);
+    const same = drawn.get(JSON.stringify(own));
+    assert.equal(same, undefined, `${hair_style} is ${same}`);
+    drawn.set(JSON.stringify(own), hair_style);
+  }
+  // Names from old saves and databases, and names that nobody knows
+  for (const hair_style of ["Long locs", "Short afro", "Side part", "Curly", "Something new"]) assert.ok(hairdo({ hair_style }), hair_style);
+  assert.ok(hairdo({ hair_style: "Quiff", hair_length: "very_long" })!.locks!.length[0] > hairdo({ hair_style: "Quiff" })!.locks!.length[0]);
+  assert.equal(hairdo({ hair_style: "Quiff", baldness: 90 }), null);
+});
+
+test("hair covers the crown, and leaves the face, the ears and a bald spot free", () => {
+  const at = (x: number, y: number, z: number, line = noEdges()) => rooted(new T.Vector3(x, y, z), line);
+  assert.equal(at(0, 0.8, 0), 1);
+  assert.equal(at(0, 0.7, 0.13), 0);
+  assert.equal(at(0.075, 0.668, 0.045), 0);
+  assert.ok(at(0, 0.784, 0, edges({ baldness: 80 }, 0)) < 0.01);
+  assert.ok(at(0, 0.738, 0.11, edges({}, 1)) < at(0, 0.738, 0.11, edges({}, -1)));
 });
 
 test("strands grow on the scalp alone, more layers on Ultra and none far away", () => {
@@ -53,17 +68,15 @@ test("strands grow on the scalp alone, more layers on Ultra and none far away", 
   const body = geometry(-1, 1);
   const scalp = scalpGeometry(body.attributes as never, body.morphAttributes.position as never, body.index!.array, 14);
   assert.equal(scalp.instanceCount, 14);
-  const { position, detail, layer } = scalp.attributes;
+  const { position, layer } = scalp.attributes;
   assert.ok(Math.abs(layer.getX(0) - 1 / 14) < 1e-6 && layer.getX(13) === 1);
   assert.ok(position.count > 200 && position.count < 6000);
   assert.ok(scalp.index!.array.every((i) => i < position.count));
   assert.equal(scalp.morphAttributes.position!.length, body.morphAttributes.position!.length);
-  for (let i = 0; i < position.count; i++) assert.ok(position.getY(i) > 0.55 && detail.getW(i) >= 0);
+  for (let i = 0; i < position.count; i++) assert.ok(position.getY(i) > 0.55);
   const [high, ultra] = [hairFur(presets.high), hairFur(presets.ultra)];
   for (const level of [-1, 0]) assert.ok(ultra.layers(level) > high.layers(level) && high.layers(level) > 0);
   for (const level of [1, 2, 3]) assert.equal(ultra.layers(level), 0);
-  assert.equal(ultra.dress(looks("Clean bald")), false);
-  assert.equal(ultra.dress(looks("Fade")), true);
 });
 
 test("skin under the collar moves with the shirt, and the face moves by itself", () => {

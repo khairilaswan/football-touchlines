@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, money, niceDate, ordinal } from "../api";
 import type { CareerHeader, Id, WorldSummary } from "../types";
 import Crest from "../components/Crest";
-import Face, { HAIR_COLOURS, HAIR_STYLES } from "../components/Face";
+import Face from "../components/Face";
+import { someone } from "../studio/looks/plan";
 import Kit from "../components/Kit";
 import Icon from "../ui/icons";
 import { introApi } from "./api";
@@ -55,8 +56,6 @@ const TIPS = [
   "Active leagues are simulated in full; the rest still play every match, just more lightly.",
 ];
 
-const INITIAL_HAIR_COLOURS = Object.keys(HAIR_COLOURS);
-
 function createInitialDraft(): ManagerDraft {
   return {
     first_name: "",
@@ -69,17 +68,7 @@ function createInitialDraft(): ManagerDraft {
     nationality: "",
     favourite_club_id: null,
     favourite_club_name: "",
-    appearance: {
-      skin_tone: 1 + Math.floor(Math.random() * 6),
-      hair_style: HAIR_STYLES[Math.floor(Math.random() * HAIR_STYLES.length)],
-      hair_colour: INITIAL_HAIR_COLOURS[Math.floor(Math.random() * INITIAL_HAIR_COLOURS.length)],
-      build: "athletic",
-      facial_hair: "none",
-      attire: "suit",
-      glasses: false,
-      face_seed: Math.floor(Math.random() * 1e9),
-      photo_data_url: null,
-    },
+    appearance: { ...someone("man", Math.random), photo_data_url: null },
     dna: createDefaultDna(),
   };
 }

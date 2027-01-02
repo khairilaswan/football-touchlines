@@ -7,7 +7,7 @@ import { duelLeg, duelPose, saveLimb } from "./duels";
 import { stridePlan } from "./locomotion";
 import { isDive, moveFrame } from "../tracking";
 import * as T from "three";
-import { hairFur } from "./hairFur";
+import { hairOn } from "./hair";
 import { presets, playerLevel, type Budget } from "./quality";
 import { fitRig, identity } from "./identity";
 import { clipFor, keeperCatch, Layers, reaction } from "./clips";
@@ -81,16 +81,9 @@ export function buildPlayers(
     return geometries.get(level)!;
   }
   const styles = new Int8Array(25).fill(-1);
-  /** Short hair that is drawn strand by strand near the camera, in place of a modelled style. */
-  const pelts: { pelt: T.SkinnedMesh; layers: (level: number) => number; grown: boolean }[] = [];
-  function wear(i: number) {
-    const fur = pelts[i],
-      layers = fur?.grown ? fur.layers(levels[i]) : 0;
-    models[i].geometry = modelled!.geometry(levels[i], layers ? -1 : styles[i], choices[i]);
-    if (!fur) return;
-    fur.pelt.visible = layers > 0;
-    if (layers) fur.pelt.geometry = modelled!.scalp(layers);
-  }
+  /** Hair that is drawn strand by strand near the camera, in place of a modelled style. */
+  const hairs: ReturnType<typeof hairOn>[] = [];
+  const wear = (i: number) => void (models[i].geometry = modelled!.geometry(levels[i], hairs[i]?.show(levels[i]) ? -1 : styles[i], choices[i]));
   const choices = Array.from({ length: 25 }, () => PLAIN);
   const models: T.SkinnedMesh[] = [];
   const kits: (((pixels: number, intro?: number) => void) | undefined)[] = [];
@@ -136,15 +129,13 @@ export function buildPlayers(
     mesh.receiveShadow = true;
     kits.push(modelSurface?.bindBody(mesh));
     scene.add(mesh);
-    const hair = modelled && budget.detail >= 2 ? hairFur(budget) : undefined;
-    if (modelled && hair) {
-      const pelt = new T.SkinnedMesh(modelled.scalp(hair.layers(0)), hair.material);
-      pelt.bind(rig, mesh.bindMatrix);
-      pelt.boundingSphere = mesh.boundingSphere;
-      pelt.morphTargetInfluences = mesh.morphTargetInfluences;
-      pelt.receiveShadow = true;
-      mesh.add(pelt);
-      pelts.push({ pelt, layers: hair.layers, grown: false });
+    const hair = modelled && budget.detail >= 2 ? hairOn(modelled, budget, mesh, modelSurface!) : undefined;
+    if (hair) {
+      for (const part of hair.meshes) {
+        part.boundingSphere = mesh.boundingSphere;
+        part.receiveShadow = true;
+      }
+      hairs.push(hair);
     }
     const limbs = [3, 9].map((b, index) => {
       const [hip, shin, ankle, shoulder, elbow, wrist] = bones.slice(b, b + 6);
@@ -260,7 +251,7 @@ export function buildPlayers(
         if (modelSurface) {
           choices[i] = official ? PLAIN : { ...kitChoice(pid, player), collar: outfit.details?.collar };
           styles[i] = modelSurface.dress(player, profile, outfit, coldWear(pid, outfit.keeper, official, conditions), choices[i]);
-          if (hair) pelts[i].grown = hair.dress(profile);
+          hair?.dress(profile);
           wear(i);
         } else painter!.dress(player, portraits, profile, shirt, trim, outfit.shorts, keeper);
         fitRig(mesh, profile, outfit.keeper, !!modelled);

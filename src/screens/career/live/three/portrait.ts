@@ -4,6 +4,15 @@ import type { MatchLook } from "../../../../types";
 // Independent choices keep a change of haircut or a missing field in an old
 // team sheet from re-rolling the rest of a face. The dimensions describe
 // procedural variations of the shared sculpt, not a library of scan files.
+
+/** The proportions that can be set by hand, from -1 to 1. Chance stays inside that, and a hand goes a little further. */
+export const LINES = ["face_width", "jaw_width", "chin_length", "chin_depth", "eye_spacing", "eye_depth", "eye_height", "eye_tilt", "nose_width", "nose_length", "nose_bridge", "mouth_width", "mouth_corners"] as const;
+export type Line = (typeof LINES)[number];
+const FAR = 1.4;
+/** Where the slider of each proportion stands for this face, from 1 to 100. */
+export const sliders = (lines: Record<Line, number>) =>
+  Object.fromEntries(LINES.map((name) => [name, Math.round(T.MathUtils.clamp(50 + (50 * lines[name]) / FAR, 1, 100))])) as Record<Line, number>;
+
 export const ranges = { head: 40, eyes: 30, nose: 30, mouth: 25, jaw: 25, hair: 108, beard: 54, frame: 15, skin: 36 };
 export function portrait(seed: number, a: Partial<MatchLook>) {
   function pick(channel: number, count: number) {
@@ -16,29 +25,43 @@ export function portrait(seed: number, a: Partial<MatchLook>) {
   const mouth = pick(4, ranges.mouth), jaw = pick(5, ranges.jaw), frame = pick(6, ranges.frame);
   const hair = pick(7, ranges.hair), beard = pick(8, ranges.beard), skin = pick(9, ranges.skin);
   const axis = (i: number, count: number) => 2 * (i % count) / (count - 1) - 1;
-  const strength = (n = 50) => T.MathUtils.clamp((n - 50) / 50, -1, 1);
+  // 0 is a scale that nobody filled in.
+  const strength = (n?: number) => T.MathUtils.clamp(((n || 50) - 50) / 50, -1, 1);
   const asymmetry = (.65 - .35 * strength(a.symmetry)) * (pick(10, 2) ? 1 : -1);
   const shape = a.face_shape ?? "";
   const wide = /long|narrow/.test(shape) ? -.56 : /square|round|broad/.test(shape) ? .56 : 0;
   const bridge = /flat|button|small/.test(a.nose ?? "") ? -.55 : /aquiline|prominent|hooked/.test(a.nose ?? "") ? .64 : 0;
-  const deep = a.eye_shape === "deep_set" ? -.0023 : 0;
   const brow = a.brow_shape ?? "";
+  const drawn: Record<Line, number> = {
+    face_width: wide + axis(head, 8) * (wide ? .52 : 1),
+    jaw_width: axis(jaw, 5),
+    chin_length: shape === "long" ? 1 : shape === "round" ? -.625 : 0,
+    chin_depth: axis(Math.floor(jaw / 5), 5) - (a.chin === "receding" ? .67 : 0),
+    eye_spacing: axis(eyes, 6),
+    eye_depth: axis(Math.floor(eyes / 6), 5) - (a.eye_shape === "deep_set" ? 1.05 : 0),
+    eye_height: axis(pick(11, 9), 9),
+    eye_tilt: a.eye_shape === "upturned" ? 1 : a.eye_shape === "downturned" ? -1 : 0,
+    nose_width: /broad|wide|prominent|hooked|aquiline/.test(a.nose ?? "") ? .86 : /small|narrow|button|flat/.test(a.nose ?? "") ? -.75 : 0,
+    nose_length: -axis(Math.floor(nose / 6), 5),
+    nose_bridge: axis(nose, 6) * .73 + bridge,
+    mouth_width: axis(mouth, 5),
+    mouth_corners: axis(Math.floor(mouth / 5), 5),
+  };
+  const lines = Object.fromEntries(LINES.map((name) => [name, a[name] ? FAR * strength(a[name]) : drawn[name]])) as Record<Line, number>;
   return {
-    head, eyes, nose, mouth, jaw, frame, hair, beard, skin,
+    head, eyes, nose, mouth, jaw, frame, hair, beard, skin, lines,
     // Width, cheekbone prominence, mandibular angle and chin depth.
-    planes: new T.Vector4(.069 * (wide + axis(head, 8) * (wide ? .52 : 1)),
+    planes: new T.Vector4(.069 * lines.face_width,
       .004 * axis(Math.floor(head / 8), 5) + .002 * strength(a.cheekbones),
-      .006 * axis(jaw, 5), .0045 * axis(Math.floor(jaw / 5), 5) + (a.chin === "receding" ? -.003 : 0)),
+      .006 * lines.jaw_width, .0045 * lines.chin_depth),
     // Interocular spacing, socket depth, lip width and smile line.
-    spacing: new T.Vector4(.0025 * axis(eyes, 6), deep + .0022 * axis(Math.floor(eyes / 6), 5),
-      .135 * axis(mouth, 5), .0018 * axis(Math.floor(mouth / 5), 5)),
-    profile: new T.Vector4(.005 * (axis(nose, 6) * .73 + bridge),
-      .003 * axis(Math.floor(nose / 6), 5), asymmetry, .0018 * axis(pick(11, 9), 9)),
+    spacing: new T.Vector4(.0025 * lines.eye_spacing, .0022 * lines.eye_depth, .135 * lines.mouth_width, .0018 * lines.mouth_corners),
+    profile: new T.Vector4(.005 * lines.nose_bridge, -.003 * lines.nose_length, asymmetry, .0018 * lines.eye_height),
     brow: new T.Vector4(1 + .32 * strength(a.brow_thickness) + .12 * axis(pick(12, 5), 5),
       /arch|angled/.test(brow) ? .0027 : /straight/.test(brow) ? -.001 : .0013 * axis(pick(13, 7), 7),
       a.skin_texture === "rough" ? 1.32 : a.skin_texture === "smooth" ? .72 : 1 + .19 * axis(skin, 6),
-      .55 + .45 * strength(a.wrinkles)),
-    jawWidth: axis(jaw, 5), cheek: axis(head, 8), lips: axis(Math.floor(mouth / 5), 5),
+      .55 + .45 * (a.wrinkles === undefined ? 0 : T.MathUtils.clamp((a.wrinkles - 50) / 50, -1, 1))),
+    jawWidth: lines.jaw_width, cheek: axis(head, 8), lips: axis(Math.floor(mouth / 5), 5),
     build: .63 * axis(frame, 5), power: .55 * axis(Math.floor(frame / 5), 3),
     warmth: axis(Math.floor(skin / 6), 6), shade: axis(skin, 6),
   };

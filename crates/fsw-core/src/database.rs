@@ -483,11 +483,10 @@ pub fn fill_dna(a: &mut Appearance, age: u32, athlete: bool) {
     let bald = style.contains("shaved") || style.contains("bald");
     d.hair_length = Some(match style.as_str() {
         s if bald || s.contains("shaved") => HairLength::Shaved,
-        s if s.contains("buzz") || s.contains("fade") => HairLength::Buzz,
-        s if s.contains("braids") || s.contains("locs") || s.contains("long") || s.contains("bun") => HairLength::Long,
-        s if s.contains("quiff") || s.contains("curly") || s.contains("twists") || s.contains("afro") || s.contains("fringe") || s.contains("slicked") => {
-            HairLength::Medium
-        }
+        s if ["short locs", "pixie", "bowl", "mop top", "mullet", "curtains", "bro flow"].iter().any(|k| s.contains(k)) => HairLength::Medium,
+        s if ["braids", "locs", "long", "bun", "ponytail", "plait", "half up", "top knot", "bob", "shag"].iter().any(|k| s.contains(k)) => HairLength::Long,
+        s if ["quiff", "curly", "twists", "afro", "fringe", "slicked", "pompadour", "undercut"].iter().any(|k| s.contains(k)) => HairLength::Medium,
+        s if s.contains("buzz") || s.contains("fade") || s.contains("induction") => HairLength::Buzz,
         _ => HairLength::Short,
     });
     d.hair_texture = Some({

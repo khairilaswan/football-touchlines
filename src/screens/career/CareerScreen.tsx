@@ -113,6 +113,7 @@ import { ReportDialog } from "../../agenda/MeetingReport";
 import { useMoveGuard } from "../../agenda/MoveGuard";
 import type { AgendaView, Ongoing, Report, Upcoming, VipArrival } from "../../agenda/types";
 import type { AcademyTeam } from "../../facilities/types";
+import { forgetMe } from "../../ui/me";
 
 export type Tab = "home" | "location" | "team_overview" | "academy_overview" | "competitions_overview" | "data_overview" | "transfers_overview" | "club_overview" | "social_overview" | "world_overview" | "inbox" | "schedule" | "profile" | "holiday" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}` | `custom:${string}`;
 
@@ -188,6 +189,8 @@ export default function CareerScreen({
   const [chatReturnTo, setChatReturnTo] = useState<Tab | null>(null);
   /** True while any ChatDialog is pinned as a side drawer so the career shell reflows beside it. */
   const [chatDockedLayout, setChatDockedLayout] = useState(false);
+  // The next career has another manager.
+  useEffect(() => forgetMe, []);
   useEffect(() => {
     const root = document.documentElement;
     if (chatDockedLayout) root.dataset.chatDocked = "1";
