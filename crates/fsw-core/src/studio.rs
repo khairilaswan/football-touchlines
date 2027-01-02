@@ -288,7 +288,17 @@ fn look(world: &World, career: Option<&Career>, target: Target) -> Option<Look> 
         Target::User => {
             let c = career?;
             Look {
-                words: "a confident football executive in their forties".into(),
+                words: match c.profile.look.appearance() {
+                    Some(a) => {
+                        let noun = match c.profile.gender {
+                            crate::career::profile::Gender::Male => "man who runs a football club",
+                            crate::career::profile::Gender::Female => "woman who runs a football club",
+                            _ => "football club boss",
+                        };
+                        from(&a, c.profile.birth_date.map_or(45, |b| b.age_on(today)), noun)
+                    }
+                    None => "a confident football executive in their forties".into(),
+                },
                 seed: hash_str(&format!("user-{}", c.club_id)),
                 club: Some(c.club_id),
                 role: "football club boss".into(),

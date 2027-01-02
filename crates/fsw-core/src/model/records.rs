@@ -86,8 +86,8 @@ choice!(ChinShape { Rounded => "Rounded", Pointed => "Pointed", Square => "Squar
 choice!(NoseShape { Straight => "Straight", Broad => "Broad", Narrow => "Narrow", Aquiline => "Aquiline", Button => "Button", Flat => "Flat", Crooked => "Crooked" });
 choice!(HairLength { Shaved => "Shaved", Buzz => "Buzz cut", Short => "Short", Medium => "Medium", Long => "Long", VeryLong => "Very long" });
 choice!(HairTexture { Straight => "Straight", Wavy => "Wavy", Curly => "Curly", Coily => "Coily" });
-choice!(FacialHair { CleanShaven => "Clean-shaven", Stubble => "Stubble", Moustache => "Moustache", Goatee => "Goatee", ChinStrap => "Chin strap", Beard => "Beard" });
-choice!(BeardLength { Short => "Short", Medium => "Medium", Long => "Long" });
+choice!(FacialHair { CleanShaven => "Clean-shaven", Stubble => "Stubble", Moustache => "Moustache", Goatee => "Goatee", ChinStrap => "Chin strap", Beard => "Beard", SoulPatch => "Soul patch", VanDyke => "Van Dyke beard", CircleBeard => "Circle beard", Anchor => "Anchor beard", Balbo => "Balbo beard", MuttonChops => "Mutton chops" });
+choice!(BeardLength { Short => "Short", Medium => "Medium", Long => "Long", VeryLong => "Very long" });
 
 /// The fixed look of a person beyond height, build, skin tone and hair.
 /// Flattened into `Appearance`. Filled once from the face seed, so the same

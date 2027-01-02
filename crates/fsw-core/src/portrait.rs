@@ -136,6 +136,9 @@ pub(crate) fn hair_words(colour: &str, style: &str) -> String {
     if s.contains("receding") {
         return if c.is_empty() { "receding hairline".into() } else { format!("receding {c} hair") };
     }
+    if s == "horseshoe" {
+        return if c.is_empty() { "bald on top with hair at the sides".into() } else { format!("bald on top with {c} hair at the sides") };
+    }
     if s.contains("buzz") {
         return if c.is_empty() { "short buzz cut".into() } else { format!("{c} buzz cut") };
     }

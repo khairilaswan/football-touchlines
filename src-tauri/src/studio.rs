@@ -618,7 +618,10 @@ fn context(app: &AppState, target: Target) -> Result<Ctx, String> {
         face_seed: a.face_seed,
     };
     let (name, role, club, look) = match target {
-        Target::User => ("You".to_string(), "Your own portrait".to_string(), career.map(|c| c.club_id), None),
+        Target::User => {
+            let mine = career.and_then(|c| c.profile.look.appearance());
+            ("You".to_string(), "Your own portrait".to_string(), career.map(|c| c.club_id), mine.as_ref().map(look_of))
+        }
         Target::Player(i) => {
             let p = world.player(i).ok_or("No such player")?;
             (p.person.full_name(), "Player".into(), p.club_id, Some(look_of(&p.appearance)))

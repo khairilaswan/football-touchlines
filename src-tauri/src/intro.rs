@@ -38,6 +38,15 @@ pub fn my_profile(state: State<AppState>) -> Result<MyProfile, String> {
     with_career_read(&state, "my_profile", |w, c, _| Ok(profile::my_profile(w, c)))
 }
 
+/// Saves what the player made in the appearance editor.
+#[tauri::command(async)]
+pub fn my_look_save(state: State<AppState>, look: profile::Look) -> Result<MyProfile, String> {
+    with_career_mut(&state, "my_look_save", |w, c, _| {
+        profile::restyle(c, look)?;
+        Ok(profile::my_profile(w, c))
+    })
+}
+
 #[tauri::command(async)]
 pub fn career_resign(state: State<AppState>) -> Result<ResignResult, String> {
     with_career_mut(&state, "career_resign", |w, c, _| {

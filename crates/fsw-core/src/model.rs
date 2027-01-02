@@ -986,6 +986,29 @@ pub struct Appearance {
     pub dna: VisualDna,
 }
 
+impl Appearance {
+    /// Whether the game can draw it: what the appearance editor sends comes from outside.
+    pub fn check(&self) -> Result<(), String> {
+        let hex = |c: &str| c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
+        let (detail, style) = (&self.dna.detail, &self.dna.style);
+        if !(1..=6).contains(&self.skin_tone) {
+            return Err("Pick a skin tone.".into());
+        }
+        if !(140..=215).contains(&self.height_cm) || !(40..=160).contains(&self.weight_kg) {
+            return Err("Height goes from 140 to 215 cm, and weight from 40 to 160 kg.".into());
+        }
+        let names = [Some(&self.hair_style), Some(&self.hair_colour), detail.dyed_hair_colour.as_ref(), detail.beard_colour.as_ref(), Some(&detail.brow_colour)];
+        if self.hair_style.trim().is_empty() || names.into_iter().flatten().any(|n| n.len() > 40) {
+            return Err("That hair style or hair colour does not exist.".into());
+        }
+        let outfit = style.outfit.iter().flat_map(|o| [Some(&o.colour), o.second.as_ref(), o.under.as_ref(), o.tie.as_ref(), Some(&o.trousers_colour), Some(&o.shoes)]);
+        if ![detail.accessory_colour.as_ref(), style.frame_colour.as_ref()].into_iter().chain(outfit).flatten().all(|c| hex(c)) {
+            return Err("A colour has to look like #1a2b3c.".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Contract {
     pub wage_weekly: i64,

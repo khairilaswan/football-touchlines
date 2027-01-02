@@ -1121,6 +1121,20 @@ fn editor_kits_save(app: tauri::AppHandle, state: State<AppState>, club: Id, kit
     Ok(message)
 }
 
+/// Somebody of the world, for the appearance editor.
+#[tauri::command(async)]
+fn editor_look(state: State<AppState>, table: Table, id: Id) -> Result<editor::LookRoom, String> {
+    let world = state.world.read().map_err(|e| e.to_string())?;
+    let career = state.career.read().map_err(|e| e.to_string())?;
+    let world = world.as_ref().ok_or("No world is loaded")?;
+    editor::look_room(world, career.as_ref(), table, id).ok_or_else(|| "Record not found".into())
+}
+
+#[tauri::command(async)]
+fn editor_look_save(state: State<AppState>, table: Table, id: Id, look: fsw_core::model::Appearance) -> Result<String, String> {
+    edit(&state, |w, _, _| editor::save_look(w, table, id, look))
+}
+
 #[tauri::command(async)]
 fn editor_generate(state: State<AppState>, action: String, id: Id) -> Result<String, String> {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
@@ -1291,6 +1305,7 @@ pub fn run() {
             intro::intro_leagues,
             intro::intro_clubs,
             intro::my_profile,
+            intro::my_look_save,
             intro::career_resign,
             intro::career_retire,
             intro::career_start_new_manager,
@@ -1367,6 +1382,8 @@ pub fn run() {
             editor_update,
             editor_kits,
             editor_kits_save,
+            editor_look,
+            editor_look_save,
             editor_generate,
             editor_save,
             editor_report,
