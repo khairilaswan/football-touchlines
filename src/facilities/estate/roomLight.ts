@@ -118,6 +118,15 @@ void feelAir(vec3 p, vec3 facing){
   m.rgb /= open;
   airMean = m.rgb*m.rgb*UNIT+.004;
   airLean = l.rgb/open*2.-1.;
+  // Beyond the dressing room's probe volume the players pass under the
+  // corridor strip lights. Blend through the doorway instead of clamping to the dark wall.
+  float beyond = p.z - .5*roomSize.z;
+  if (beyond > -.28) {
+    float mixIn = smoothstep(-.28, .62, beyond);
+    float strip = cos((beyond-1.28)*2.244);
+    airMean = mix(airMean, vec3(.31,.36,.42)*(.95+.27*strip), mixIn);
+    airLean = mix(airLean, vec3(0.,.47,.18), mixIn);
+  }
 }
 // How bright white paper is that faces this way: the curve of Geomerics for light that comes mostly from one side.
 vec3 airLight(vec3 facing){

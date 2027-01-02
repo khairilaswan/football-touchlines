@@ -13,6 +13,7 @@ import { texture } from "../../screens/career/live/three/surfaces";
 
 /** From the middle to the walls, and height of the ceiling. */
 const [W, D, H] = [5.93, 4.43, 3.47];
+export const entrance = { x: 3.95, z: D, width: 0.95, height: 2.1 };
 /** Where each of the 18 places of the room stands. */
 export const stands = places(W, D);
 
@@ -25,6 +26,8 @@ export type Rooms = Pick<Plan, "club" | "primary" | "secondary"> & {
 
 /** A team that is in the room. */
 export interface Team {
+  /** The matchday walk-in supplies its own moving leaf. Estate tours keep the fixed door. */
+  walkIn?: boolean;
   /** Colours of the shirts at the free places, and of the number plates. */
   primary: string;
   secondary: string;
@@ -60,7 +63,7 @@ export function furnish(plan: Rooms, palette: Palette, team?: Team) {
   const feet: [x: number, z: number, width: number, depth: number][] = [];
   const foot = (x: number, z: number, width: number, depth: number) => void feet.push([x, z, width, depth]);
 
-  shell(s, style, lamps);
+  shell(s, style, lamps, team?.walkIn);
   for (const { number, x, z, yaw, last } of stands)
     s.turned(x, z, yaw, () => {
       const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
@@ -84,7 +87,7 @@ export function furnish(plan: Rooms, palette: Palette, team?: Team) {
     });
   s.wear = wear;
   tactics(s, style);
-  door(s, style);
+  door(s, style, team?.walkIn);
   washPlace(s, style, foot);
   corners(s, style, foot);
 
@@ -141,7 +144,7 @@ export function contact(feet: [x: number, z: number, width: number, depth: numbe
 }
 
 /** Floor, walls and ceiling, and the lamps in it. */
-function shell(s: Structure, { level, wood, primary }: Style, lamps: Glow[]) {
+function shell(s: Structure, { level, wood, primary }: Style, lamps: Glow[], walkIn = false) {
   const { box: b, use } = s;
   const upper = level >= 3 ? 0xc6c4bb : 0xcfcbbd,
     foot = level >= 4 ? 0x2b3947 : level === 3 ? 0x33475a : 0x6d7f86;
@@ -173,17 +176,25 @@ function shell(s: Structure, { level, wood, primary }: Style, lamps: Glow[]) {
       }
     // Walls: paint above, a tougher coat below, skirting.
     for (const e of [-1, 1]) {
+      const across = (y: number, z: number, w: number, h: number, d: number, colour: T.ColorRepresentation) => {
+        if (!walkIn || e < 0) return b(0, y, z, w, h, d, colour);
+        const left = entrance.x - entrance.width / 2, right = left + entrance.width;
+        b((left - w / 2) / 2, y, z, left + w / 2, h, d, colour);
+        b((right + w / 2) / 2, y, z, w / 2 - right, h, d, colour);
+        const lintel = y + h / 2 - entrance.height;
+        if (lintel > 0) b(entrance.x, entrance.height + lintel / 2, z, entrance.width, lintel, d, colour);
+      };
       use(level >= 3 ? "paint" : "render");
-      b(0, H / 2, e * (D + 0.075), 2 * W + 0.3, H, 0.15, upper);
+      across(H / 2, e * (D + 0.075), 2 * W + 0.3, H, 0.15, upper);
       b(e * (W + 0.075), H / 2, 0, 0.15, H, 2 * D + 0.3, upper);
       use("paint");
-      b(0, 0.6, e * (D - 0.002), 2 * W, 1.2, 0.012, foot);
+      across(0.6, e * (D - 0.002), 2 * W, 1.2, 0.012, foot);
       b(e * (W - 0.002), 0.6, 0, 0.012, 1.2, 2 * D, foot);
       use(level >= 3 ? "timber" : "paint");
-      b(0, 1.215, e * (D - 0.008), 2 * W, 0.045, 0.024, level >= 3 ? wood : 0xb8b4a6);
+      across(1.215, e * (D - 0.008), 2 * W, 0.045, 0.024, level >= 3 ? wood : 0xb8b4a6);
       b(e * (W - 0.008), 1.215, 0, 0.024, 0.045, 2 * D, level >= 3 ? wood : 0xb8b4a6);
       use("rubber");
-      b(0, 0.055, e * (D - 0.009), 2 * W, 0.11, 0.02, 0x2a2e32);
+      across(0.055, e * (D - 0.009), 2 * W, 0.11, 0.02, 0x2a2e32);
       b(e * (W - 0.009), 0.055, 0, 0.02, 0.11, 2 * D, 0x2a2e32);
     }
     ceiling(s, level, lamps);
@@ -376,11 +387,9 @@ function ring(radius: number, thick: number, from: number, to: number) {
   return new T.RingGeometry(radius - thick / 2, radius + thick / 2, Math.max(8, Math.round((to - from) * 9)), 1, from, to - from);
 }
 
-function door(s: Structure, { level, wood }: Style) {
+function door(s: Structure, { level, wood }: Style, walkIn = false) {
   const { box: b, use, pipe } = s,
-    x = 3.95,
-    [w, h] = [0.95, 2.1],
-    z = D;
+    { x, z, width: w, height: h } = entrance;
   const frame = level >= 3 ? wood : 0x7f8a8f,
     leaf = level >= 3 ? 0x2b3744 : 0x8a9aa0,
     metal = 0xb7bdc0;
@@ -388,18 +397,20 @@ function door(s: Structure, { level, wood }: Style) {
     use(level >= 3 ? "timber" : "paint");
     for (const e of [-1, 1]) b(x + e * (w / 2 + 0.035), (h + 0.07) / 2, z - 0.03, 0.07, h + 0.07, 0.06, frame);
     b(x, h + 0.035, z - 0.03, w, 0.07, 0.06, frame);
-    use("paint");
-    b(x, h / 2 + 0.004, z - 0.018, w - 0.006, h - 0.008, 0.02, leaf);
-    use("steel");
-    b(x, 0.12, z - 0.029, w - 0.06, 0.2, 0.002, metal);
-    b(x + 0.39, 1.05, z - 0.03, 0.05, 0.22, 0.004, metal);
-    // Pane with a dark room behind it
-    b(x, 1.55, z - 0.03, 0.27, 0.62, 0.006, metal);
-    use("glass");
-    b(x, 1.55, z - 0.034, 0.23, 0.58, 0.004, 0x10161a);
-    use("steel");
-    pipe([x + 0.39, 1.09, z - 0.032], [x + 0.39, 1.09, z - 0.075], 0.01, metal);
-    pipe([x + 0.39, 1.09, z - 0.075], [x + 0.28, 1.09, z - 0.075], 0.0095, metal);
+    if (!walkIn) {
+      use("paint");
+      b(x, h / 2 + 0.004, z - 0.018, w - 0.006, h - 0.008, 0.02, leaf);
+      use("steel");
+      b(x, 0.12, z - 0.029, w - 0.06, 0.2, 0.002, metal);
+      b(x + 0.39, 1.05, z - 0.03, 0.05, 0.22, 0.004, metal);
+      // Pane with a dark room behind it
+      b(x, 1.55, z - 0.03, 0.27, 0.62, 0.006, metal);
+      use("glass");
+      b(x, 1.55, z - 0.034, 0.23, 0.58, 0.004, 0x10161a);
+      use("steel");
+      pipe([x + 0.39, 1.09, z - 0.032], [x + 0.39, 1.09, z - 0.075], 0.01, metal);
+      pipe([x + 0.39, 1.09, z - 0.075], [x + 0.28, 1.09, z - 0.075], 0.0095, metal);
+    }
     s.near(() => {
       for (const y of [0.25, 1.05, 1.88])
         pipe([x - w / 2 + 0.004, y - 0.05, z - 0.034], [x - w / 2 + 0.004, y + 0.05, z - 0.034], 0.008, metal);
