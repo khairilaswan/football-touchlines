@@ -1443,5 +1443,103 @@ fn llm_audit_memory_fold_word_boundary_and_weekly_prunes_all_deleted_kinds() {
     );
 }
 
+#[test]
+fn ai_suggest_uses_json_object_contract_and_parses_all_model_shapes() {
+    let (world, mut c) = start(7719);
+    let asst = assistant_staff(&world, &c);
+    let id = chat::start(&world, &mut c, Kind::Staff { staff: asst }).unwrap();
+
+    let (sys, usr, _) = chat::suggest_replies_prompt_avoiding(
+        &world,
+        &c,
+        id,
+        &["I'm settling in well — the staff, players, and supporters have made me feel welcome.".into()],
+    )
+    .unwrap();
+    // Prompt must ask for a JSON object (compatible with response_format: json_object), not a bare top-level array.
+    assert!(sys.contains("\"suggestions\""), "system prompt must ask for suggestions object: {sys}");
+    assert!(!sys.contains("Return ONLY a JSON array"), "must not contradict json_object mode: {sys}");
+    assert!(usr.contains("Already shown or said"), "avoid list must be surfaced in prompt: {usr}");
+    assert!(usr.contains("I'm settling in well"), "avoid text must appear in prompt: {usr}");
+
+    let schema = chat::suggestions_schema();
+    assert_eq!(schema["type"], "object");
+    assert_eq!(schema["properties"]["suggestions"]["type"], "array");
+    assert_eq!(schema["properties"]["suggestions"]["minItems"], 3);
+
+    // 1. Primary JSON object shape (with thinking preamble).
+    let primary = r#"<think>Let me craft 3 replies.</think>{"suggestions":[{"tone":"calm","text":"We have a clear plan and we'll build steadily week by week."},{"tone":"confident","text":"\"We are here to compete for trophies from day one.\""},{"tone":"supportive","text":"The supporters deserve brave, attacking football at every home match."}]}"#;
+    let parsed = chat::parse_ai_suggestions(primary).expect("primary object shape must parse");
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(parsed[0].tone, "calm");
+    assert_eq!(parsed[1].tone, "assertive");
+    assert_eq!(parsed[1].text, "We are here to compete for trophies from day one.");
+    assert_eq!(parsed[2].tone, "encouraging");
+
+    // 2. Legacy bare array shape (even with brackets in surrounding prose).
+    let bare = r#"Here are [3] options: [{"tone":"cautious","text":"We'll take things one match at a time and stay humble."},{"tone":"passionate","text":"This club belongs at the top and we'll fight for every point!"}]"#;
+    let parsed_bare = chat::parse_ai_suggestions(bare).expect("bare array must still parse");
+    assert_eq!(parsed_bare.len(), 2);
+    assert_eq!(parsed_bare[0].tone, "cautious");
+    assert_eq!(parsed_bare[1].tone, "passionate");
+
+    // 3. Keyed / tone-mapped / single-object shapes models emit under json_object mode.
+    let tone_map = r#"{"calm":"We'll keep our heads and focus on standards in training.","assertive":"We intend to challenge at the very top of the table.","encouraging":"The dressing room is united and hungry to prove itself."}"#;
+    let parsed_map = chat::parse_ai_suggestions(tone_map).expect("tone-keyed object must parse");
+    assert_eq!(parsed_map.len(), 3);
+
+    let numbered = r#"{"1":{"tone":"calm","text":"Step by step, we're laying strong foundations here."},"2":{"tone":"assertive","text":"Our ambition is to win silverware and set the pace."}}"#;
+    let parsed_num = chat::parse_ai_suggestions(numbered).expect("numbered object must parse");
+    assert_eq!(parsed_num.len(), 2);
+
+    let single = r#"{"tone":"calm","text":"We are focused on building an identity supporters can be proud of."}"#;
+    let parsed_single = chat::parse_ai_suggestions(single).expect("single suggestion object must parse");
+    assert_eq!(parsed_single.len(), 1);
+
+    // 4. Duplicate / near-duplicate detection.
+    let seen = vec!["I'm settling in well — the staff, players, and supporters have made me feel welcome.".to_string()];
+    assert!(chat::suggestion_matches_any("I'm settling in well - the staff, players, and supporters have made me feel welcome!", &seen));
+    assert!(!chat::suggestion_matches_any("My vision is high-energy attacking football that puts supporters on their feet.", &seen));
+}
+
+#[test]
+fn press_followup_fallback_suggestions_do_not_repeat_line_manager_just_said() {
+    use fsw_core::talk::press;
+
+    let (world, mut c) = start(7720);
+    let id = chat::start(&world, &mut c, Kind::Press { fixture: None }).unwrap();
+    {
+        let conv = c.talk.conversations.iter_mut().find(|cv| cv.id == id).unwrap();
+        let pr = conv.presser.as_mut().unwrap();
+        pr.hands.clear();
+        if let Some(q) = pr.current.as_mut() {
+            q.angle = press::Angle::Human;
+            q.text = "Welcome to the club. What's your vision and what can the supporters expect?".into();
+        }
+    }
+    let v0 = chat::view(&world, &c, c.talk.conversations.iter().find(|cv| cv.id == id).unwrap());
+    let first_line = v0.suggested_replies.first().expect("initial press suggestions").text.clone();
+
+    // Manager sends the first suggested reply and reporter follows up on the same angle.
+    let ai_followup = NpcReply {
+        reply: "You've settled in well — what does that mean for the future of your club?".into(),
+        tone: Some("calm".into()),
+        changes: Some(serde_json::json!({
+            "read_as": "calm",
+            "follow_up": true,
+            "heat": 0,
+            "reporter": 0
+        })),
+        ..NpcReply::default()
+    };
+    let v1 = chat::apply_led(&world, &mut c, id, &first_line, None, Some(ai_followup), true).unwrap();
+    assert!(!v1.suggested_replies.is_empty(), "should still offer remaining unused suggestions");
+    assert!(
+        v1.suggested_replies.iter().all(|s| !chat::suggestion_matches_any(&s.text, std::slice::from_ref(&first_line))),
+        "follow-up static suggestions must not repeat the exact line manager just spoke: {:?}",
+        v1.suggested_replies
+    );
+}
+
 
 

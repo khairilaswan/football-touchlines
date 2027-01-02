@@ -845,7 +845,7 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
                     SuggestedReply { tone: "cautious".into(), text: "Full credit goes to him personally — we always support the lads getting involved locally.".into() },
                 ];
             }
-            match angle {
+            let mut suggestions = match angle {
                 Some(Angle::Tactics) => vec![
                     SuggestedReply { tone: "calm".into(), text: "We've been refining our shape in training and we'll adapt where needed.".into() },
                     SuggestedReply { tone: "assertive".into(), text: "We have a clear tactical plan and we're sticking to our principles.".into() },
@@ -897,7 +897,19 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
                     SuggestedReply { tone: "cautious".into(), text: "We'll keep our focus internal and do our talking on the pitch.".into() },
                     SuggestedReply { tone: "assertive".into(), text: "We know the standards expected here and we're ready to deliver.".into() },
                 ],
+            };
+            let said_by_manager: Vec<String> = conv.turns.iter().filter(|t| t.user).map(|t| t.text.clone()).collect();
+            if !said_by_manager.is_empty() {
+                let unused: Vec<SuggestedReply> = suggestions
+                    .iter()
+                    .filter(|s| !suggestion_matches_any(&s.text, &said_by_manager))
+                    .cloned()
+                    .collect();
+                if !unused.is_empty() {
+                    suggestions = unused;
+                }
             }
+            suggestions
         }
         Kind::Team => vec![
             SuggestedReply { tone: "encouraging".into(), text: "Believe in yourselves, lads — stick together and we'll get the results we deserve.".into() },
@@ -913,13 +925,55 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
     }
 }
 
+/// JSON schema enforced on the bundled local engine so `AI Suggest` always
+/// produces a valid JSON object containing 3 tone-tagged reply suggestions.
+pub fn suggestions_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "suggestions": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "tone": {
+                            "type": "string",
+                            "enum": ["calm", "encouraging", "assertive", "cautious", "passionate"]
+                        },
+                        "text": { "type": "string" }
+                    },
+                    "required": ["tone", "text"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["suggestions"],
+        "additionalProperties": false
+    })
+}
+
 /// Builds a concise prompt for the LLM to generate 3 custom manager reply suggestions
 /// tailored to the last turns of the conversation, returning (system, user, fallback).
 pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result<(String, String, Vec<SuggestedReply>), String> {
+    suggest_replies_prompt_avoiding(world, career, id, &[])
+}
+
+/// Like [`suggest_replies_prompt`], but also instructs the model not to repeat
+/// or closely paraphrase replies already shown on screen or spoken by the manager.
+pub fn suggest_replies_prompt_avoiding(
+    world: &World,
+    career: &Career,
+    id: u32,
+    avoid: &[String],
+) -> Result<(String, String, Vec<SuggestedReply>), String> {
     let conv = career.talk.conversations.iter().find(|c| c.id == id).ok_or("Conversation not found.")?;
     let fallback = build_suggestions(world, career, conv);
     let club_name = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("your club");
-    let system = "You suggest 3 short, natural replies a football manager could say next in British English (use British football terms like 'dressing room', 'pitch', 'match' — never 'locker room' or 'soccer'). Stay strictly grounded in the club context and recent lines — NEVER treat YOUR CLUB as the opponent, and never invent players, injuries, training sessions on a rest day, or loan recalls. Return ONLY a JSON array of 3 objects, each with \"tone\" (one of \"calm\", \"encouraging\", \"assertive\", \"cautious\", \"passionate\") and \"text\" (1 concise sentence, no quotes around the whole sentence).".to_string();
+    let system = super::grounding::with_rule(
+        "You suggest 3 short, natural replies a football manager could say next in British English (use British football terms like 'dressing room', 'pitch', 'match' — never 'locker room' or 'soccer'). Answer the latest line directly and never repeat what the Manager already said. Stay strictly grounded in the club context and recent lines — NEVER treat YOUR CLUB as the opponent, and never invent players, injuries, training sessions on a rest day, or loan recalls. Return ONLY a JSON object with a \"suggestions\" array of 3 objects, each with \"tone\" (one of \"calm\", \"encouraging\", \"assertive\", \"cautious\", \"passionate\") and \"text\" (1 concise sentence, no quotes around the whole sentence), e.g. {\"suggestions\": [{\"tone\": \"calm\", \"text\": \"...\"}, {\"tone\": \"encouraging\", \"text\": \"...\"}, {\"tone\": \"assertive\", \"text\": \"...\"}]}.".to_string(),
+    );
     let recent: Vec<String> = conv
         .turns
         .iter()
@@ -980,45 +1034,283 @@ pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result
     } else {
         format!("1-on-1 conversation with {} ({})", conv.with_name, role_text(world, career, conv.with))
     };
+    let avoid_lines: Vec<String> = avoid
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .rev()
+        .take(9)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|s| {
+            let clipped: String = s.chars().take(180).collect();
+            format!("- {clipped}")
+        })
+        .collect();
+    let avoid_block = if avoid_lines.is_empty() {
+        String::new()
+    } else {
+        format!("\nAlready shown or said (write 3 genuinely different replies — do NOT repeat or closely paraphrase these):\n{}", avoid_lines.join("\n"))
+    };
     let user = format!(
-        "Context: {}\n{}.\nRecent lines:\n{}\n\nSuggest 3 distinct manager replies with varied tones as a JSON array.",
+        "Context: {}\n{}.\nRecent lines:\n{}{}\n\nSuggest 3 distinct manager replies to the latest line with varied tones as a JSON object {{\"suggestions\": [...]}}.",
         ctx_bits.join(" "),
         scene_line,
-        recent.join("\n")
+        recent.join("\n"),
+        avoid_block,
     );
     Ok((system, user, fallback))
 }
 
-/// Parses a JSON array of `{tone, text}` suggested replies returned by an LLM.
+fn suggestion_words(s: &str) -> Vec<String> {
+    s.to_lowercase()
+        .replace('’', "'")
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Returns true if `candidate` repeats or nearly duplicates any line in `existing`.
+pub fn suggestion_matches_any(candidate: &str, existing: &[String]) -> bool {
+    let cand = suggestion_words(candidate);
+    if cand.is_empty() {
+        return false;
+    }
+    let cand_set: std::collections::HashSet<&str> = cand.iter().map(String::as_str).collect();
+    for ex in existing {
+        let ex_words = suggestion_words(ex);
+        if ex_words.is_empty() {
+            continue;
+        }
+        if cand == ex_words {
+            return true;
+        }
+        if cand.len() >= 5 && ex_words.len() >= 5 {
+            let ex_set: std::collections::HashSet<&str> = ex_words.iter().map(String::as_str).collect();
+            let inter = cand_set.intersection(&ex_set).count();
+            let union = cand_set.union(&ex_set).count();
+            if union > 0 && (inter * 100) / union >= 85 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn normalize_suggestion_tone(raw: &str) -> String {
+    match raw.trim().to_lowercase().as_str() {
+        "encouraging" | "supportive" | "warm" | "positive" | "upbeat" | "optimistic" => "encouraging".into(),
+        "assertive" | "confident" | "firm" | "direct" | "strong" | "bold" => "assertive".into(),
+        "cautious" | "careful" | "guarded" | "defensive" | "evasive" => "cautious".into(),
+        "passionate" | "fiery" | "intense" | "emotional" | "fired up" | "enthusiastic" => "passionate".into(),
+        "calm" | "composed" | "diplomatic" | "neutral" | "relaxed" | "steady" | "measured" => "calm".into(),
+        _ => "calm".into(),
+    }
+}
+
+fn is_tone_key(k: &str) -> bool {
+    matches!(
+        k.trim().to_lowercase().as_str(),
+        "encouraging"
+            | "supportive"
+            | "warm"
+            | "positive"
+            | "upbeat"
+            | "optimistic"
+            | "assertive"
+            | "confident"
+            | "firm"
+            | "direct"
+            | "strong"
+            | "bold"
+            | "cautious"
+            | "careful"
+            | "guarded"
+            | "defensive"
+            | "evasive"
+            | "passionate"
+            | "fiery"
+            | "intense"
+            | "emotional"
+            | "fired up"
+            | "enthusiastic"
+            | "calm"
+            | "composed"
+            | "diplomatic"
+            | "neutral"
+            | "relaxed"
+            | "steady"
+            | "measured"
+    )
+}
+
+fn clean_suggestion_text(raw: &str) -> Option<String> {
+    let mut t = raw.trim();
+    loop {
+        let stripped = t
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| t.strip_prefix('“').and_then(|s| s.strip_suffix('”')))
+            .or_else(|| t.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')));
+        match stripped {
+            Some(inner) => t = inner.trim(),
+            None => break,
+        }
+    }
+    if t.len() < 4 {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+fn extract_suggestion_item(v: &serde_json::Value, fallback_tone: Option<&str>) -> Option<SuggestedReply> {
+    use serde_json::Value;
+    match v {
+        Value::String(s) => Some(SuggestedReply {
+            tone: fallback_tone.map(normalize_suggestion_tone).unwrap_or_else(|| "calm".into()),
+            text: clean_suggestion_text(s)?,
+        }),
+        Value::Object(map) => {
+            let text_raw = map
+                .get("text")
+                .or_else(|| map.get("reply"))
+                .or_else(|| map.get("message"))
+                .or_else(|| map.get("response"))
+                .and_then(Value::as_str)?;
+            let text = clean_suggestion_text(text_raw)?;
+            let tone = map
+                .get("tone")
+                .and_then(Value::as_str)
+                .or(fallback_tone)
+                .map(normalize_suggestion_tone)
+                .unwrap_or_else(|| "calm".into());
+            Some(SuggestedReply { tone, text })
+        }
+        _ => None,
+    }
+}
+
+fn dedup_suggestions(items: Vec<SuggestedReply>) -> Vec<SuggestedReply> {
+    let mut out: Vec<SuggestedReply> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for item in items {
+        if !suggestion_matches_any(&item.text, &seen) {
+            seen.push(item.text.clone());
+            out.push(item);
+            if out.len() >= 4 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn extract_suggestions_value(v: &serde_json::Value) -> Vec<SuggestedReply> {
+    use serde_json::Value;
+    const DEFAULT_TONES: [&str; 4] = ["calm", "encouraging", "assertive", "cautious"];
+    match v {
+        Value::Array(arr) => {
+            let items = arr
+                .iter()
+                .enumerate()
+                .filter_map(|(i, el)| extract_suggestion_item(el, Some(DEFAULT_TONES[i % DEFAULT_TONES.len()])))
+                .collect();
+            dedup_suggestions(items)
+        }
+        Value::Object(map) => {
+            for key in ["suggestions", "replies", "options", "responses", "items", "choices"] {
+                if let Some(arr) = map.get(key).filter(|x| x.is_array()) {
+                    let parsed = extract_suggestions_value(arr);
+                    if !parsed.is_empty() {
+                        return parsed;
+                    }
+                }
+            }
+            for val in map.values() {
+                if val.is_array() {
+                    let parsed = extract_suggestions_value(val);
+                    if !parsed.is_empty() {
+                        return parsed;
+                    }
+                }
+            }
+            if let Some(single) = extract_suggestion_item(v, None) {
+                return vec![single];
+            }
+            let mut items = Vec::new();
+            for (k, val) in map {
+                let k_low = k.trim().to_lowercase();
+                let tone_hint = is_tone_key(&k_low).then_some(k.as_str());
+                let slot_key = tone_hint.is_some()
+                    || k_low.chars().all(|c| c.is_ascii_digit())
+                    || k_low.starts_with("reply")
+                    || k_low.starts_with("suggestion")
+                    || k_low.starts_with("option")
+                    || k_low.starts_with("response");
+                match val {
+                    Value::Object(_) => {
+                        if let Some(item) = extract_suggestion_item(val, tone_hint) {
+                            items.push(item);
+                        }
+                    }
+                    Value::String(_) if slot_key => {
+                        if let Some(item) = extract_suggestion_item(val, tone_hint) {
+                            items.push(item);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            dedup_suggestions(items)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Parses `{suggestions: [{tone, text}, ...]}` (or legacy JSON arrays / keyed
+/// suggestion objects) returned by an LLM.
 pub fn parse_ai_suggestions(raw: &str) -> Option<Vec<SuggestedReply>> {
-    let start = raw.find('[')?;
-    let end = raw.rfind(']')?;
-    if end <= start {
+    use serde_json::Value;
+    let stripped = super::model_text::strip_thinking(raw);
+    let clean = stripped.trim();
+    if clean.is_empty() {
         return None;
     }
-    #[derive(serde::Deserialize)]
-    struct Item {
-        tone: Option<String>,
-        text: Option<String>,
+    if let Ok(v) = serde_json::from_str::<Value>(clean) {
+        let out = extract_suggestions_value(&v);
+        if !out.is_empty() {
+            return Some(out);
+        }
     }
-    let items: Vec<Item> = serde_json::from_str(&raw[start..=end]).ok()?;
-    let out: Vec<SuggestedReply> = items
-        .into_iter()
-        .filter_map(|it| {
-            let text = it.text?.trim().to_string();
-            if text.len() < 4 {
-                return None;
+    let mut best: Vec<SuggestedReply> = Vec::new();
+    // Try embedded JSON objects first, preferring multi-item wrappers (`{"suggestions":[...]}` / keyed maps)
+    // over a single inner object inside an embedded bare array (`[{...}, {...}]`).
+    if let Some(v) = super::model_text::find_json::<Value>(clean, |v| extract_suggestions_value(v).len() >= 2) {
+        best = extract_suggestions_value(&v);
+    }
+    if best.len() < 2 {
+        for (i, _) in clean.match_indices('[') {
+            let mut it = serde_json::Deserializer::from_str(&clean[i..]).into_iter::<Value>();
+            if let Some(Ok(v)) = it.next() {
+                let out = extract_suggestions_value(&v);
+                if out.len() > best.len() {
+                    best = out;
+                    if best.len() >= 2 {
+                        break;
+                    }
+                }
             }
-            let tone = it.tone.unwrap_or_else(|| "calm".into()).to_lowercase();
-            let tone = match tone.as_str() {
-                "encouraging" | "assertive" | "cautious" | "passionate" | "calm" => tone,
-                _ => "calm".into(),
-            };
-            Some(SuggestedReply { tone, text })
-        })
-        .take(4)
-        .collect();
-    (!out.is_empty()).then_some(out)
+        }
+    }
+    if best.is_empty() {
+        if let Some(v) = super::model_text::find_json::<Value>(clean, |v| !extract_suggestions_value(v).is_empty()) {
+            best = extract_suggestions_value(&v);
+        }
+    }
+    (!best.is_empty()).then_some(best)
 }
 
 /// Returns true if `text` mistakenly frames the user's own club as an opponent
