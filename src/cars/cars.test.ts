@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import * as T from "three";
 import { carModels, hallFile, wheelOnRight } from "./cars";
 import { finishes, hallFinishes } from "./finishes";
+import { looks } from "./looks";
+import { across } from "./model";
 
 interface Gltf {
   nodes: { name: string; mesh: number }[];
@@ -19,22 +22,25 @@ function open(file: string) {
 }
 const names = ({ nodes, meshes, materials }: Gltf) =>
   nodes.flatMap((n) => meshes[n.mesh].primitives.map((p) => ({ group: n.name, name: materials[p.material].name, ...p })));
-const drawn = ["screen", "cluster", "knob", "plate"];
 
 for (const car of Object.values(carModels))
   describe(car.name, () => {
     const { size, json } = open(car.file),
-      parts = names(json);
+      parts = names(json),
+      own = looks[car.kind],
+      drawn = ["plate", ...(own ? Object.keys(own.pictures) : ["screen", "cluster", "knob"])];
 
     test("every surface has a finish, and every point has its light", () => {
-      expect(parts.filter((p) => p.name !== "paint" && !finishes[p.name]).map((p) => p.name)).toEqual([]);
+      expect(parts.filter((p) => p.name !== "paint" && !own?.finishes[p.name] && !finishes[p.name]).map((p) => p.name)).toEqual([]);
       for (const p of parts) {
         const { POSITION, NORMAL, _LIGHT, TEXCOORD_0 } = p.attributes;
         expect(json.accessors[NORMAL].count).toBe(json.accessors[POSITION].count);
         expect(json.accessors[_LIGHT].count).toBe(json.accessors[POSITION].count);
         // Only what shows a picture knows where it goes.
-        expect(TEXCOORD_0 !== undefined).toBe(drawn.includes(p.name));
+        expect([p.name, TEXCOORD_0 !== undefined]).toEqual([p.name, drawn.includes(p.name)]);
       }
+      // And no picture is drawn for nothing.
+      expect(drawn.filter((name) => !parts.some((p) => p.name === name))).toEqual([]);
     });
 
     test("the viewer knows where every group goes", () => {
@@ -78,4 +84,17 @@ test("the wheel is on the right where people drive on the left", () => {
   for (const name of ["Spain", "Germany", "Brazil", "United States", ""]) expect([name, wheelOnRight(name)]).toEqual([name, false]);
   // All of them are spelled as the game spells them.
   expect(all.filter(wheelOnRight).length).toBe(38);
+});
+
+test("with the wheel on the right, signs move over and stay readable", () => {
+  // Two strokes of one sign on a key left of the middle, and one sign before the driver.
+  const stroke = (x: number) => [x, 0.5, 0, x + 0.004, 0.5, 0, x, 0.5, 0.008],
+    geometry = new T.BufferGeometry();
+  geometry.setAttribute("position", new T.Float32BufferAttribute([...stroke(0.03), ...stroke(0.037), ...stroke(0.4)], 3));
+  geometry.setIndex([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  const at = across(new T.Mesh(geometry), 0.38).getAttribute("position"),
+    x = [0, 3, 6].map((i) => +at.getX(i).toFixed(4));
+  expect(x[1] - x[0]).toBeCloseTo(0.007);
+  expect((x[0] + x[1] + 0.004) / 2).toBeCloseTo(-0.0355);
+  expect(x[2]).toBeCloseTo(0.4 - 2 * 0.38);
 });

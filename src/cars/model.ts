@@ -2,6 +2,7 @@ import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { CarModel } from "./cars";
 import { finishes, hallFinishes, plain } from "./finishes";
+import { looks } from "./looks";
 import { surface, type Finish, type Shared } from "./surface";
 
 // Puts a car together from its file. One half of the body and one wheel are stored, and the rest is their mirror image.
@@ -100,11 +101,12 @@ export function buildCar(file: File, model: CarModel, all: Shared, drawn: Record
   const { wheels = [0, 0, 0, 0], driver = 0 } = file.facts,
     car = new T.Group(),
     made = new Map<string, T.ShaderMaterial>(),
+    own = looks[model.kind]?.finishes,
     hand = right ? -1 : 1;
   const finish = (name: string, inside: boolean) => {
     const key = name + inside;
     if (!made.has(key)) {
-      const look: Finish = name === "paint" ? model.paint : (finishes[name] ?? plain);
+      const look: Finish = name === "paint" ? model.paint : (own?.[name] ?? finishes[name] ?? plain);
       made.set(key, surface(all, drawn[name] ? { ...look, picture: drawn[name] } : look, { cabin: inside, shell: !inside, rear: inside && name === "mirror" ? model.cabin : undefined }));
     }
     return made.get(key)!;
@@ -151,12 +153,65 @@ export function buildCar(file: File, model: CarModel, all: Shared, drawn: Record
   return car;
 }
 
-/** Words must not turn into their mirror image. So what stands before the driver moves over to the other side as it is. */
-function across(mesh: T.Mesh, driver: number) {
+/**
+ * Words must not turn into their mirror image. So what stands before the driver moves over to the other side as it is, and a sign
+ * in the middle of the car goes along with its key.
+ */
+export function across(mesh: T.Mesh, driver: number) {
   const geometry = mesh.geometry.clone(),
     at = geometry.getAttribute("position"),
     wide = mesh.getWorldScale(new T.Vector3()).x;
-  for (let i = 0; i < at.count; i++) if (at.getX(i) * wide > driver / 2) at.setX(i, at.getX(i) - (2 * driver) / wide);
+  const moves = signs(geometry, wide).map(({ min, max, points }) => {
+    const middle = (min[0] + max[0]) / 2;
+    return { points, by: -2 * (middle > driver / 2 ? driver : middle) };
+  });
+  for (const { points, by } of moves) for (const i of points) at.setX(i, at.getX(i) + by / wide);
   geometry.boundingBox = geometry.boundingSphere = null;
   return geometry;
+}
+
+interface Sign {
+  min: number[];
+  max: number[];
+  points: number[];
+}
+
+/** The pieces of a mesh, where pieces closer than a few millimetres count as one: the strokes of a letter, the letters of a word. */
+function signs(geometry: T.BufferGeometry, scale: number, near = 0.006): Sign[] {
+  const at = geometry.getAttribute("position"),
+    index = geometry.getIndex()!,
+    leader = Int32Array.from({ length: at.count }, (_, i) => i);
+  const first = (i: number) => {
+    while (leader[i] !== i) i = leader[i] = leader[leader[i]];
+    return i;
+  };
+  for (let i = 0; i < index.count; i += 3) {
+    const a = first(index.getX(i));
+    leader[first(index.getX(i + 1))] = a;
+    leader[first(index.getX(i + 2))] = a;
+  }
+  const pieces = new Map<number, Sign>();
+  for (let i = 0; i < at.count; i++) {
+    const p = [at.getX(i) * scale, at.getY(i) * scale, at.getZ(i) * scale],
+      one = pieces.get(first(i)) ?? { min: [...p], max: [...p], points: [] };
+    p.forEach((v, k) => {
+      one.min[k] = Math.min(one.min[k], v);
+      one.max[k] = Math.max(one.max[k], v);
+    });
+    one.points.push(i);
+    pieces.set(first(i), one);
+  }
+  const found: Sign[] = [];
+  for (let one of pieces.values()) {
+    for (let k = found.length - 1; k >= 0; k--) {
+      const other = found[k];
+      if (!one.min.every((v, d) => v < other.max[d] + near && other.min[d] < one.max[d] + near)) continue;
+      one = { min: one.min.map((v, d) => Math.min(v, other.min[d])), max: one.max.map((v, d) => Math.max(v, other.max[d])), points: one.points.concat(other.points) };
+      found.splice(k, 1);
+      // It is bigger now, and may reach one that it did not before
+      k = found.length;
+    }
+    found.push(one);
+  }
+  return found;
 }

@@ -54,8 +54,7 @@ def _wheel():
 def _inside(step, h):
     car = Car()
     if step == "lining":
-        cabin.upper_lining(car)
-        cabin.reveals(car, shell.panels(h), None)
+        cabin.reveals(car, shell.panels(h), cabin.upper_lining(car))
         cabin.floor(car)
         cabin.above(car)
         cabin.belts(car)
@@ -68,7 +67,7 @@ def _inside(step, h):
     return car
 
 
-def model(h=0.009) -> Car:
+def model(h=0.008) -> Car:
     """All parts of the car, not lit yet."""
     with ProcessPoolExecutor(4) as pool:
         jobs = [pool.submit(_outside, h), pool.submit(_wheel)] + [pool.submit(_inside, step, h) for step in ("dash", "lining", "doors", "seats", "console")]
@@ -86,7 +85,7 @@ def model(h=0.009) -> Car:
 def main():
     draft = "--draft" in sys.argv
     began = time.time()
-    car = model(0.011 if draft else 0.009)
+    car = model(0.011 if draft else 0.008)
     count = car.count()
     print(f"{sum(count.values())} triangles, {time.time() - began:.0f} s")
     for key, n in sorted(count.items(), key=lambda kv: -kv[1])[:14]:

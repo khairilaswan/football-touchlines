@@ -167,21 +167,30 @@ function plate(name: string) {
     c.roundRect(h * 0.06, h * 0.06, w - h * 0.12, h * 0.88, h * 0.1);
     c.stroke();
     c.letterSpacing = `${Math.round(h * 0.05)}px`;
-    text(c, name.toUpperCase(), w / 2 + h * 0.025, h * 0.54, h * 0.5, "#1c2529", 700);
+    // A long name gets smaller letters
+    c.font = font(h * 0.5, 700);
+    const size = h * 0.5 * Math.min(1, (w * 0.88) / c.measureText(name.toUpperCase()).width);
+    text(c, name.toUpperCase(), w / 2 + h * 0.025, h * 0.54, size, "#1c2529", 700);
     c.letterSpacing = "0px";
   };
 }
 
-/** Everything that is drawn and not modelled, by the name of its surface. */
-export function drawings(name: string): Record<string, T.Texture> {
-  const make = (w: number, h: number, draw: (c: Pen, w: number, h: number) => void) => {
+/** Something that is drawn: how many dots wide and high, and how. */
+export type Picture = readonly [number, number, (c: CanvasRenderingContext2D, w: number, h: number) => void];
+
+const dart: Record<string, Picture> = { screen: [1024, 560, middleScreen], cluster: [1280, 496, dials], knob: [256, 256, gears] };
+
+/** Everything that is drawn and not modelled, by the name of its surface. A car can bring its own screens. */
+export function drawings(name: string, own = dart): Record<string, T.Texture> {
+  const made: Record<string, T.Texture> = {};
+  for (const [key, [w, h, draw]] of Object.entries({ ...own, plate: [1024, 216, plate(name)] as Picture })) {
     const canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [w, h];
     draw(canvas.getContext("2d")!, w, h);
     const texture = new T.CanvasTexture(canvas);
     texture.colorSpace = T.SRGBColorSpace;
     texture.anisotropy = 8;
-    return texture;
-  };
-  return { screen: make(1024, 560, middleScreen), cluster: make(1280, 496, dials), knob: make(256, 256, gears), plate: make(1024, 216, plate(name)) };
+    made[key] = texture;
+  }
+  return made;
 }

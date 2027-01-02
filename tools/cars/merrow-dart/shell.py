@@ -22,9 +22,7 @@ def _rail():
     zz, yy = np.meshgrid(z, y, indexing="ij")
     h = yy - 0.97
     ax = body.cabin(zz) - 0.36 * h - 0.22 * h * np.abs(h)
-    lean = zz + 0.20 * ax**2
-    screen = yy - (0.985 + 0.505 * (1.0 - lean) - 0.05 * (1.0 - lean) ** 2)
-    top = np.maximum(screen, yy - body.roof(zz) + 0.055 * ax**2 + 0.20 * ax**6)
+    top = np.maximum(yy - body.screen(ax, zz), yy - body.roof(zz) + 0.055 * ax**2 + 0.20 * ax**6)
     first = (top > 0).argmax(1)
     return PchipInterpolator(z, y[first]), PchipInterpolator(z, ax[np.arange(len(z)), first])
 
@@ -129,12 +127,17 @@ bonnet_side = curve((0.9, 0.742), (1.1, 0.744), (1.5, 0.738), (1.75, 0.716), (1.
 bonnet_edge = curve((0.0, 0.700), (0.3, 0.7045), (0.55, 0.7125), (0.8, 0.7285), (1.0, 0.747), (1.2, 0.764), kind="tight")
 
 
+def bonnet_back(ax):
+    """Where the bonnet ends, just before the skin turns up into the windscreen."""
+    return 1.066 - 0.13 * ax**2
+
+
 def bonnet(p):
     ax, y, z = split(p)
     s = s_front(p)[:, 0]
     front = np.where(z > 1.3, bonnet_edge(np.clip(s, 0, 1.2)) - y, -far)
     side = ax - bonnet_side(z)
-    back = 1.048 - 0.20 * ax**2 - z
+    back = bonnet_back(ax) - z
     return np.where((y > 0.62) & (z > 0.6), smax(smax(front, side, 0.03), back, 0.03), far)
 
 
@@ -150,7 +153,7 @@ def cowl(p):
     """The black panel with the wipers, between the screen and the bonnet."""
     ax, y, z = split(p)
     low = 0.965 - 0.20 * ax**2 - z
-    high = z - (1.048 - 0.20 * ax**2)
+    high = z - bonnet_back(ax)
     return np.where((y > 0.88) & (z > 0.5) & (z < 1.3), np.maximum(np.maximum(low, high), ax - 0.735), far)
 
 
@@ -288,9 +291,9 @@ def offset(sheet, by):
     return Sheet(sheet.p + sheet.n * by, sheet.n, sheet.t, sheet.uv)
 
 
-def light(sheet, error=3.2e-4, reach=0.085, bend=0.90):
+def light(sheet, error=3.2e-4, reach=0.085, bend=0.90, turn=0.0):
     """Fewer triangles."""
-    return Sheet(*thin(sheet.p, sheet.n, sheet.t, error, reach, bend))
+    return Sheet(*thin(sheet.p, sheet.n, sheet.t, error, reach, bend, turn))
 
 
 not_middle = lambda p: p[:, 0] > 1e-5

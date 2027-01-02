@@ -123,14 +123,16 @@ def cut(p, t, f, surface=None):
     a, b = edges.T
     low, high = np.zeros(len(a)), np.ones(len(a))
     share = value[a] / (value[a] - value[b])
+    best, off = share, np.full(len(a), np.inf)
     for _ in range(5):
         at = p[a] + (p[b] - p[a]) * share[:, None]
         v = f(at)
+        best, off = np.where(np.abs(v) < off, share, best), np.minimum(np.abs(v), off)
         same = (v > 0) == side[a]
         low, high = np.where(same, share, low), np.where(same, high, share)
         va, vb = np.where(same, v, value[a]), np.where(same, value[b], v)
         share = np.clip(low + (high - low) * np.clip(va / np.where(va == vb, 1, va - vb), 0.05, 0.95), 0.001, 0.999)
-    fresh = p[a] + (p[b] - p[a]) * share[:, None]
+    fresh = p[a] + (p[b] - p[a]) * best[:, None]
     if surface is not None:
         fresh = settle(surface, fresh, 2)
     n = len(p)

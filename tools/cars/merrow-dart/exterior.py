@@ -12,6 +12,8 @@ from carkit.mesh import Car, Sheet, block, cut, fill, join, lathe, outlines, out
 
 skin = body.skin
 facing = lambda p: gradient(skin, p)
+# Paint is a mirror. This is how far, in radians, a panel may face from where the skin faces there.
+SHINE = 0.0003
 PAINT = ("", "bonnet", "door_f", "door_b", "bumper_f", "bumper_b", "gate", "sill")
 
 
@@ -62,7 +64,7 @@ def panels(car: Car, h):
     found = shell.panels(h)
     for name, sheet in found.items():
         if name in PAINT:
-            car.add("body", "paint", rolled(shell.light(sheet), shell.ROLL, 0.012, keep=shell.not_middle))
+            car.add("body", "paint", rolled(shell.light(sheet, turn=SHINE), shell.ROLL, 0.012, keep=shell.not_middle))
     flat = shell.light(found["all"], 1e-3, 0.12, 0.8)
     middle = flat.p[flat.t].mean(1)
     hidden = np.stack([f(middle) < 0.012 for f in (shell.windows, shell.windscreen, shell.backlight, shell.mouth, shell.vent, shell.headlamp, shell.taillamp)]).any(0)
