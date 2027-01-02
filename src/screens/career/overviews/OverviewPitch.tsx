@@ -114,6 +114,7 @@ export default function OverviewPitch({
         const primary = pos.isGk ? gkColours.primary : kit.primary;
         const secondary = pos.isGk ? gkColours.secondary : kit.secondary;
         const pattern = pos.isGk ? "plain" : kit.pattern;
+        const details = pos.isGk ? undefined : kit.details;
         const ink = pos.isGk ? gkInk : outfieldInk;
         const shirtText = p?.number != null ? String(p.number) : slot.position;
 
@@ -141,7 +142,7 @@ export default function OverviewPitch({
             title={p ? `${p.name} · ${slot.position} · ${statusTitle}` : `${slot.position} · Open slot`}
           >
             <span className="v4-ov-pitch-kit">
-              <Kit primary={primary} secondary={secondary} pattern={pattern} size={30} />
+              <Kit primary={primary} secondary={secondary} pattern={pattern} details={details} size={30} />
               <em className="v4-ov-pitch-num" style={{ color: ink }}>
                 {shirtText}
               </em>

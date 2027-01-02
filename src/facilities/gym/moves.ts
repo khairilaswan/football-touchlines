@@ -454,9 +454,9 @@ const guard: Work = (body, { s, time, mate }) => {
   return { effort: 0.1, push: 0 };
 };
 
-/** Waits, or watches the others: hands on the hips, arms loose, or a clap. */
-function wait(body: Body, { s, time }: Scene, leads: boolean): Strain {
-  const { bones: b, profile: p, grip } = body,
+/** Stands still with his arms at his sides, as far as anybody does: he breathes, and shifts his weight. */
+export function stand(body: Body, s: Station, time: number) {
+  const { bones: b, profile: p } = body,
     own = time + p.offset * 11,
     shift = sin(own * 0.31) * 0.022;
   plain(body, s);
@@ -467,6 +467,13 @@ function wait(body: Body, { s, time }: Scene, leads: boolean): Strain {
   b[1].rotation.set(0.05 + 0.012 * sin(own * 1.5), 0.06 * sin(own * 0.23), shift * 1.2);
   b[0].updateMatrixWorld(true);
   planted(body, s, 0.125, 0, 0.16);
+}
+
+/** Waits, or watches the others: hands on the hips, arms loose, or a clap. */
+function wait(body: Body, { s, time }: Scene, leads: boolean): Strain {
+  const { bones: b, profile: p, grip } = body,
+    own = time + p.offset * 11;
+  stand(body, s, time);
   const a = act(),
     beat = own % 26,
     swell = (from: number, to: number) => smoothstep(beat, from, from + 0.7) * (1 - smoothstep(beat, to - 0.7, to)),

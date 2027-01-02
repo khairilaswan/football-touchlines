@@ -170,6 +170,7 @@ export function V4ClubBroadcastHeader({
                 primary={club.home_kit.primary}
                 secondary={club.home_kit.secondary}
                 pattern={club.home_kit.pattern}
+                details={club.home_kit.details}
                 size={compact ? 50 : 62}
               />
               <span className="beh-kit-tag">Home</span>
@@ -179,6 +180,7 @@ export function V4ClubBroadcastHeader({
                 primary={club.away_kit.primary}
                 secondary={club.away_kit.secondary}
                 pattern={club.away_kit.pattern}
+                details={club.away_kit.details}
                 size={compact ? 50 : 62}
               />
               <span className="beh-kit-tag">Away</span>
@@ -305,6 +307,7 @@ export function V4ClubViewBroadcastHeader({
                   primary={club.home_kit.primary}
                   secondary={club.home_kit.secondary}
                   pattern={club.home_kit.pattern}
+                  details={club.home_kit.details}
                   size={60}
                 />
                 <span className="beh-kit-tag">Home</span>
@@ -314,6 +317,7 @@ export function V4ClubViewBroadcastHeader({
                   primary={club.away_kit.primary}
                   secondary={club.away_kit.secondary}
                   pattern={club.away_kit.pattern}
+                  details={club.away_kit.details}
                   size={60}
                 />
                 <span className="beh-kit-tag">Away</span>

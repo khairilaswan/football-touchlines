@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { TeamSheet } from "../../../../types";
 import type { Outfit } from "./athleteSurface";
-import { CHEST, lines, paintAdvert, paintFront, perimeter, readable, shirtFronts, SLEEVE, stamp, type Mark, type Picture, type TeamBrand } from "./brand";
+import { CHEST, FRONT, lines, paintAdvert, paintFront, perimeter, places, readable, shirtFronts, SLEEVE, stamp, type Mark, type Picture, type TeamBrand } from "./brand";
 import { teamOutfits } from "./players";
 
 // A canvas that notes what is drawn. A picture is one flat colour.
@@ -65,7 +65,7 @@ test("a shirt carries its maker, sponsor and sleeve badge where the studio puts 
   const chest = (1024 * CHEST.height) / CHEST.width;
   expect(at["SHIRT A"][1]).toBeLessThan(chest);
   expect(at["SLEEVE A"][1]).toBeGreaterThan(chest);
-  expect(CHEST.height + SLEEVE.height).toBeCloseTo(CHEST.width);
+  expect(CHEST.height + SLEEVE.height).toBeCloseTo(FRONT.height);
 });
 
 test("training tops carry the training sponsor and no sleeve badge", () => {
@@ -80,6 +80,23 @@ test("stripes and hoops get a plain panel in the shirt colour behind the letteri
   calls = [];
   paintFront(pen(), 512, brand("A"), red);
   expect(calls.some((c) => c.name === "roundRect")).toBe(false);
+});
+
+test("every place and size of the sponsor stays on the chest and off the crest", () => {
+  for (const crestPlace of ["left", "centre"] as const)
+    for (const sponsorPlace of ["high", "middle", "low"] as const)
+      for (const sponsorSize of ["small", "regular", "large"] as const) {
+        const { crest, sponsor } = places({ crestPlace, sponsorPlace, sponsorSize });
+        expect(sponsor.y - sponsor.height / 2).toBeGreaterThanOrEqual(CHEST.bottom);
+        expect(sponsor.y + sponsor.height / 2).toBeLessThanOrEqual(crest.y - 0.038);
+        expect(crest.y + 0.039).toBeLessThanOrEqual(CHEST.bottom + CHEST.height);
+        expect(sponsor.width).toBeLessThanOrEqual(CHEST.width);
+      }
+});
+
+test("a sponsor can have one colour for all its letters", () => {
+  paintFront(pen(), 512, brand("A"), { ...red, details: { sponsor_colour: "#ffe100" } });
+  expect(calls.find((c) => c.args[0] === "SHIRT A" && c.name === "fillText")!.fill).toBe("#ffe100");
 });
 
 test("a logo that would melt into the shirt gets an outline", () => {

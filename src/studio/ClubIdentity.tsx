@@ -51,8 +51,8 @@ export default function ClubIdentity({ clubId }: { clubId: number }) {
   };
   const drawn = (slot: string) => {
     if (slot === "crest") return <Crest seed={club.crest} primary={club.home.primary} secondary={club.home.secondary} code={club.code} size={64} />;
-    if (slot === "kit_home") return <Kit primary={club.home.primary} secondary={club.home.secondary} pattern={club.home.pattern} size={72} />;
-    if (slot === "kit_away") return <Kit primary={club.away.primary} secondary={club.away.secondary} pattern={club.away.pattern} size={72} />;
+    if (slot === "kit_home") return <Kit primary={club.home.primary} secondary={club.home.secondary} pattern={club.home.pattern} details={club.home.details} size={72} />;
+    if (slot === "kit_away") return <Kit primary={club.away.primary} secondary={club.away.secondary} pattern={club.away.pattern} details={club.away.details} size={72} />;
     return <StudioIcon name={v.presets.find((p) => p.slot === slot)?.icon ?? "facility"} size={30} />;
   };
   const done = v.presets.filter((p) => v.chosen[p.slot]).length;

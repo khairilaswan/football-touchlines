@@ -511,13 +511,7 @@ pub fn intl_details(world: &World, career: &Career, id: u32) -> Option<MatchDeta
     let f = intl.fixture(id)?;
     let kit = |code: &str| {
         let (p, s) = super::intl::data::colours(code);
-        super::view::KitView {
-            primary: p,
-            secondary: s,
-            pattern: crate::model::KitPattern::Plain,
-            crest: (crate::rng::hash_str(code) & 0xffff_ffff) as u32,
-            code: code.to_string(),
-        }
+        super::view::KitView::plain(p, s, (crate::rng::hash_str(code) & 0xffff_ffff) as u32, code.to_string())
     };
     let aggregate = if f.leg == 2 {
         let first = intl.fixtures.iter().find(|g| g.edition == f.edition && g.stage == f.stage && g.tie == f.tie && g.leg == 1).and_then(|g| g.result.as_ref());

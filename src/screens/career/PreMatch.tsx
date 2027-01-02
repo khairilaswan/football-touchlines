@@ -164,7 +164,7 @@ export default function PreMatch({
             <div className="v4-prematch-side">
               <div className="v4-prematch-badges">
                 <Crest club={fixture.home_id} seed={fixture.home_kit.crest} primary={fixture.home_kit.primary} secondary={fixture.home_kit.secondary} code={fixture.home_kit.code} size={58} />
-                <Kit primary={fixture.home_kit.primary} secondary={fixture.home_kit.secondary} pattern={fixture.home_kit.pattern} size={44} />
+                <Kit primary={fixture.home_kit.primary} secondary={fixture.home_kit.secondary} pattern={fixture.home_kit.pattern} details={fixture.home_kit.details} size={44} />
               </div>
               <strong>{fixture.home}</strong>
               <small>HOME SIDE</small>
@@ -179,7 +179,7 @@ export default function PreMatch({
 
             <div className="v4-prematch-side">
               <div className="v4-prematch-badges">
-                <Kit primary={fixture.away_kit.primary} secondary={fixture.away_kit.secondary} pattern={fixture.away_kit.pattern} size={44} />
+                <Kit primary={fixture.away_kit.primary} secondary={fixture.away_kit.secondary} pattern={fixture.away_kit.pattern} details={fixture.away_kit.details} size={44} />
                 <Crest club={fixture.away_id} seed={fixture.away_kit.crest} primary={fixture.away_kit.primary} secondary={fixture.away_kit.secondary} code={fixture.away_kit.code} size={58} />
               </div>
               <strong>{fixture.away}</strong>
@@ -227,13 +227,13 @@ export default function PreMatch({
         <div className="versus big-versus">
           <div>
             <Crest club={fixture.home_id} seed={fixture.home_kit.crest} primary={fixture.home_kit.primary} secondary={fixture.home_kit.secondary} code={fixture.home_kit.code} size={52} />
-            <Kit primary={fixture.home_kit.primary} secondary={fixture.home_kit.secondary} pattern={fixture.home_kit.pattern} size={40} />
+            <Kit primary={fixture.home_kit.primary} secondary={fixture.home_kit.secondary} pattern={fixture.home_kit.pattern} details={fixture.home_kit.details} size={40} />
             <strong>{fixture.home}</strong>
           </div>
           <span className="muted">v</span>
           <div>
             <Crest club={fixture.away_id} seed={fixture.away_kit.crest} primary={fixture.away_kit.primary} secondary={fixture.away_kit.secondary} code={fixture.away_kit.code} size={52} />
-            <Kit primary={fixture.away_kit.primary} secondary={fixture.away_kit.secondary} pattern={fixture.away_kit.pattern} size={40} />
+            <Kit primary={fixture.away_kit.primary} secondary={fixture.away_kit.secondary} pattern={fixture.away_kit.pattern} details={fixture.away_kit.details} size={40} />
             <strong>{fixture.away}</strong>
           </div>
         </div>

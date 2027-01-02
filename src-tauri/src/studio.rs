@@ -416,7 +416,7 @@ fn protocol_path(p: &PortraitState, uri_path: &str) -> Result<PathBuf, (u16, &'s
 }
 
 /// Resolves an image input that may be a `studio://` URL (read directly from disk),
-/// a `flat:<kit_kind>` token (generated on the fly from the club's kit designer + logos),
+/// a `flat:<kit_kind>` token (generated on the fly from the club's kit editor + logos),
 /// or a `data:image/...` base64 URL.
 fn resolve_image_bytes(p: &PortraitState, app: &AppState, world_seed: u64, club_id: Option<fsw_core::model::Id>, input: &str) -> Result<Vec<u8>, String> {
     if let Some(kind) = input.strip_prefix("flat:") {
@@ -492,6 +492,8 @@ pub struct KitView {
     primary: String,
     secondary: String,
     pattern: fsw_core::model::KitPattern,
+    #[serde(skip_serializing_if = "fsw_core::model::KitDetails::is_usual")]
+    details: fsw_core::model::KitDetails,
 }
 
 #[derive(Serialize)]
@@ -592,7 +594,7 @@ fn engine(p: &PortraitState) -> EngineView {
 }
 
 fn kit(k: &fsw_core::model::Kit) -> KitView {
-    KitView { primary: k.primary.clone(), secondary: k.secondary.clone(), pattern: k.pattern }
+    KitView { primary: k.primary.clone(), secondary: k.secondary.clone(), pattern: k.pattern, details: k.details.clone() }
 }
 
 struct Ctx {
@@ -1211,7 +1213,7 @@ fn keep_drawn(p: &PortraitState, seed: u64, one: &One<'_>, png: &[u8], pr: &stud
         id: studio::new_id(ms, &format!("{}{}drawn-{seq}", pr.seed, one.picture)),
         kind: one.kind.to_string(),
         source: Source::Generated,
-        prompt: "Drawn by the game from the kit designer, with the crest and sponsors' logos.".into(),
+        prompt: "Drawn by the game from the kit editor, with the crest and sponsors' logos.".into(),
         model: "The game's kit drawing".into(),
         seed: pr.seed,
         width: 1024,

@@ -1966,17 +1966,6 @@ img.crest.studio-crest {
   background: linear-gradient(135deg, #6d8dff, #a855f7);
 }
 
-/* Kit designer (Club info). */
-.kit-designer .kit-designer-body { display: flex; gap: 24px; align-items: flex-start; margin: 8px 0 12px; }
-.kit-designer .kit-designer-preview { padding: 12px 24px; border-radius: 10px; background: var(--surface-2, rgba(127, 127, 127, 0.08)); }
-.kit-designer .kit-designer-controls { display: grid; grid-template-columns: repeat(2, minmax(160px, 1fr)); gap: 10px 16px; flex: 1; }
-.kit-designer .kit-colour input[type="color"] { width: 44px; height: 30px; padding: 0; border: none; background: none; cursor: pointer; }
-.kit-designer .kit-designer-all { grid-column: 1 / -1; display: flex; gap: 8px; }
-.kit-designer .kit-mini { padding: 4px; background: none; border: 1px solid var(--border); border-radius: 6px; }
-.kit-designer .kit-mini.on { border-color: var(--accent); }
-.full-kit { display: flex; flex-direction: column; align-items: center; }
-.full-kit svg + svg { margin-top: -4px; }
-
 /* Brand steps on Club info: crest, then the sponsors' logos, then kits. */
 .brand-steps { margin: 8px 0 12px; }
 .brand-steps ol { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 6px; }

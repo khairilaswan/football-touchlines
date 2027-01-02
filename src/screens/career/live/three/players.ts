@@ -258,7 +258,7 @@ export function buildPlayers(
         profile = identity(pid, player, looks?.[pid], modelled?.meta);
         profiles[i] = profile;
         if (modelSurface) {
-          choices[i] = official ? PLAIN : kitChoice(pid, player);
+          choices[i] = official ? PLAIN : { ...kitChoice(pid, player), collar: outfit.details?.collar };
           styles[i] = modelSurface.dress(player, profile, outfit, coldWear(pid, outfit.keeper, official, conditions), choices[i]);
           if (hair) pelts[i].grown = hair.dress(profile);
           wear(i);
@@ -1262,15 +1262,18 @@ export function teamOutfits(home: Side, away: Side): Record<"outfield" | "keeper
     const pattern: KitPattern = kit?.pattern ?? "plain";
     const keeperShirt = sheet.kit?.keeper_primary || ["#dda119", "#744499"][team];
     const keeperTrim = sheet.kit?.keeper_secondary || "#232331";
+    // Recordings from before the kit editor know only the two colours of the keeper's kit.
+    const own = sheet.kit?.keeper;
     const crest = sheet.kit ? sheet.kit.crest : null;
     return {
-      outfield: { shirt, trim, pattern, shorts: kit?.shorts || trim, socks: kit?.socks || shirt, crest, keeper: false, official: false },
+      outfield: { shirt, trim, pattern, shorts: kit?.shorts || trim, socks: kit?.socks || shirt, details: kit?.details, crest, keeper: false, official: false },
       keeper: {
         shirt: keeperShirt,
         trim: keeperTrim,
-        pattern: "plain",
-        shorts: keeperShirt,
-        socks: keeperShirt,
+        pattern: own?.pattern ?? "plain",
+        shorts: own?.shorts || keeperShirt,
+        socks: own?.socks || keeperShirt,
+        details: own?.details,
         crest,
         keeper: true,
         official: false,

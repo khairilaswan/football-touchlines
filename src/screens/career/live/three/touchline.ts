@@ -170,6 +170,8 @@ export function touchline(
       keeper: false,
       official: false,
       tracksuit: true,
+      // A warm-up top has the pattern of the shirt, but not its cut.
+      details: player && club?.details && { pattern_colour: club.details.pattern_colour, pattern_edge: club.details.pattern_edge },
     };
     if (team !== undefined) outfit.front = fronts?.of(team, outfit, true);
     return outfit;

@@ -642,16 +642,29 @@ impl MatchBrand {
             Some(MatchLogo { id: s.id, name: s.name.clone(), colours: s.colours.clone() })
         };
         Some(MatchBrand {
-            code: c.code.clone(),
-            primary: c.home_kit.primary.clone(),
-            secondary: c.home_kit.secondary.clone(),
             maker: logo(Slot::KitSupplier),
             shirt: logo(Slot::ShirtFront),
             sleeve: logo(Slot::ShirtSleeve),
             training: logo(Slot::TrainingWear),
             naming: logo(Slot::StadiumNaming),
             partner: logo(Slot::OfficialPartner),
+            ..MatchBrand::bare(c)
         })
+    }
+
+    /// A club without sponsors.
+    fn bare(c: &crate::model::Club) -> MatchBrand {
+        MatchBrand {
+            code: c.code.clone(),
+            primary: c.home_kit.primary.clone(),
+            secondary: c.home_kit.secondary.clone(),
+            maker: None,
+            shirt: None,
+            sleeve: None,
+            training: None,
+            naming: None,
+            partner: None,
+        }
     }
 }
 

@@ -244,8 +244,8 @@ export default function ClubPage({
       ) : (
         <header className="page-head club-head club-page-head">
           <Crest club={club.id} seed={page.kit.crest} primary={page.kit.primary} secondary={page.kit.secondary} code={page.kit.code} size={60} title={`${club.name} crest`} />
-          <Kit primary={club.home_kit.primary} secondary={club.home_kit.secondary} pattern={club.home_kit.pattern} size={44} />
-          <Kit primary={club.away_kit.primary} secondary={club.away_kit.secondary} pattern={club.away_kit.pattern} size={44} />
+          <Kit primary={club.home_kit.primary} secondary={club.home_kit.secondary} pattern={club.home_kit.pattern} details={club.home_kit.details} size={44} />
+          <Kit primary={club.away_kit.primary} secondary={club.away_kit.secondary} pattern={club.away_kit.pattern} details={club.away_kit.details} size={44} />
           <div>
             <h2>{club.name}</h2>
             <p className="muted">

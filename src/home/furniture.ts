@@ -1,4 +1,5 @@
 import * as T from "three";
+import { kitCut, type KitPattern } from "../components/kitDesign";
 import type { Point } from "../facilities/estate/architecture";
 import { coat } from "../facilities/estate/materials";
 import { creased, cushion, shirt } from "../facilities/estate/kit";
@@ -9,6 +10,46 @@ import { pitch, unfold, type Bench } from "./shapes";
 // Every piece of furniture, built in code. A piece stands around the origin
 // with its back to -z. Pieces of a wall start at their own lower edge, and
 // lamps under the ceiling hang down from 0.
+
+/** How much of the second colour lies at a place of a hanging shirt, in metres from its collar. */
+function printed(pattern: KitPattern, x: number, y: number, sleeve: boolean): number {
+  switch (pattern) {
+    case "stripes":
+      return Number(!sleeve && Math.floor((x + 0.4) / 0.062) % 2 === 1);
+    case "pinstripes":
+      return Number(!sleeve && ((x + 0.4) / 0.045) % 1 < 0.22);
+    case "hoops":
+      return Number(Math.floor((y + 1) / 0.085) % 2 === 1);
+    case "halves":
+      return Number(!sleeve && x > 0);
+    case "sash":
+      return Number(!sleeve && Math.abs(x + (y + 0.36) * 0.75) < 0.06);
+    case "chevron":
+      return Number(!sleeve && Math.abs(y + 0.26 - Math.abs(x) * 0.6) < 0.04);
+    case "wide_stripes":
+      return Number(!sleeve && Math.abs(Math.abs(x) - 0.154) < 0.075);
+    case "centre_stripe":
+      return Number(!sleeve && Math.abs(x) < 0.106);
+    case "chest_band":
+      return Number(!sleeve && Math.abs(y + 0.36) < 0.08);
+    case "quarters":
+      return Number(sleeve ? x < 0 : x > 0 === y > -0.37);
+    case "checks":
+      return Number((Math.floor((x + 1.06) / 0.106) + Math.floor((y + 1) / 0.1)) % 2 === 0);
+    case "diamonds":
+      return Number(Math.abs(((x + 0.96) % 0.16) - 0.08) / 0.08 + Math.abs(((y + 1) % 0.24) - 0.12) / 0.12 < 1);
+    case "diagonals":
+      return Number((x * 0.83 + y + 2) % 0.2 < 0.1);
+    case "zigzag":
+      return Number((y + 2 + Math.abs(((x + 0.96) % 0.14) - 0.07) * 0.9) % 0.16 < 0.08);
+    case "yoke":
+      return Number(sleeve || y > -0.25);
+    case "fade":
+      return sleeve ? 0 : T.MathUtils.smoothstep(-y, 0.24, 0.72);
+    default:
+      return 0;
+  }
+}
 
 type Build = (b: Bench) => void;
 const dark = 0x1c1d20,
@@ -797,27 +838,26 @@ export const builders: Record<KindId, Build> = {
   },
   framed_shirt(b) {
     const [w, h] = [0.82, 1],
-      { primary, secondary, pattern } = b.home.kit;
+      { primary, secondary } = b.home.kit,
+      cut = kitCut(primary, secondary, b.home.kit.pattern, b.home.kit.details);
     frame(b, w, h, 0.035, 0.06);
     b.s.use("fabric");
     b.s.box(0, h / 2, 0.008, w - 0.06, h - 0.06, 0.012, 0xdfd9cb);
     const { cloth, trim, inside } = shirt(0.31, b.fine),
-      [one, two] = [new T.Color(primary), new T.Color(secondary)];
-    const two_tone = (x: number, y: number) =>
-      pattern === "stripes" ? Math.floor((x + 0.4) / 0.062) % 2 === 1
-      : pattern === "pinstripes" ? ((x + 0.4) / 0.045) % 1 < 0.22
-      : pattern === "hoops" ? Math.floor((y + 1) / 0.085) % 2 === 1
-      : pattern === "halves" ? x > 0
-      : pattern === "sash" ? Math.abs(x + (y + 0.36) * 0.75) < 0.06
-      : pattern === "chevron" && Math.abs(y + 0.26 - Math.abs(x) * 0.6) < 0.04;
-    const hang = (geometry: T.BufferGeometry, colour: T.ColorRepresentation, sleeve: boolean, dyed = false) => {
+      one = new T.Color(primary),
+      mixed = new T.Color(),
+      two = new T.Color(cut.patternColour);
+    const hang = (geometry: T.BufferGeometry, colour: T.ColorRepresentation, sleeve = false, dyed = false) => {
       const own = creased(coat(geometry, "fabric", colour, 0)),
         { position, color } = own.attributes;
       if (dyed)
         for (let i = 0; i < position.count; i++) {
-          if (!(sleeve ? pattern === "contrast_sleeves" || (pattern === "hoops" && two_tone(0, position.getY(i))) : two_tone(position.getX(i), position.getY(i)))) continue;
-          const k = color.getX(i) / Math.max(1e-3, one.r) || 1;
-          color.setXYZ(i, two.r * k, two.g * k, two.b * k);
+          const share = printed(cut.pattern, position.getX(i), position.getY(i), sleeve);
+          if (!share) continue;
+          // The folds were darkened already.
+          const fold = color.getX(i) / Math.max(1e-3, one.r) || 1;
+          mixed.copy(one).lerp(two, share);
+          color.setXYZ(i, mixed.r * fold, mixed.g * fold, mixed.b * fold);
         }
       // Flat behind the glass
       const mesh = new T.Mesh(own.scale(0.95, 1.02, 0.32), b.s.palette.solid);
@@ -825,9 +865,13 @@ export const builders: Record<KindId, Build> = {
       mesh.receiveShadow = true;
       b.s.root.add(mesh);
     };
-    cloth.forEach((g, i) => i !== 1 && hang(g, primary, i > 1, true));
-    trim.forEach((g) => hang(g, secondary, false));
-    hang(inside, b.shade(primary, 0.25), false);
+    const [body, , ...sleeves] = cloth,
+      [collar, ...cuffs] = trim;
+    hang(body, primary, false, true);
+    sleeves.forEach((g) => hang(g, cut.sleeves ?? primary, true, !cut.sleeves));
+    hang(collar, cut.collarColour);
+    cuffs.forEach((g) => hang(g, cut.cuffs ?? cut.sleeves ?? primary));
+    hang(inside, b.shade(primary, 0.25));
     b.picture(256, 48, (g) => {
       g.fillStyle = "#c9a55a";
       g.fillRect(0, 0, 256, 48);

@@ -214,7 +214,7 @@ export const tailoring = `
           // Curved raglan from the neck to the armpit. The underarm
           // ventilation panel narrows again on the flank.
           float yoke=ax-.084-(.54+.64*(.49-b.y))*(.49-b.y);
-          float flank=abs(b.z-.015)-(.036+.038*smoothstep(.21,.36,b.y));
+          float flank=flankAt(b);
           float side=smoothstep(.105,.144,ax)*body;
           float under=1.-smoothstep(.305,.341,b.y);
           meshPanel=side*under*(1.-smoothstep(-.005,.005,flank));
@@ -240,7 +240,9 @@ export const tailoring = `
           col*=1.-.13*meshPanel*(1.-ink);
         }
         float accent=stripe(seam,.00155)*tape*(1.-ink);
-        col=mix(col,kitColours[2],accent*mix(.36,.85,tracksuit));
+        // In the colour of the piping on a shirt, and only on shorts that have a line there.
+        vec3 cord=tracksuit>.5?kitColours[2]:kitColours[p==1.?11:12];
+        col=mix(col,cord,accent*(tracksuit>.5?.85:p==1.?kitSewn.y:kitSewn.z<.5?.36:0.));
         // Bound edges have a rounded face with a shadow below it.
         float roll=stripe(edge-.006,.0045)*binding;
         col*=1.+.10*roll-.23*binding*stripe(edge,.0025);

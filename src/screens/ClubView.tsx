@@ -96,8 +96,8 @@ export default function ClubView({
       ) : (
         <header className="page-head club-head">
           <Crest seed={detail.crest} primary={club.home_kit.primary} secondary={club.home_kit.secondary} code={club.code} size={56} title={`${club.name} crest`} />
-          <Kit primary={club.home_kit.primary} secondary={club.home_kit.secondary} pattern={club.home_kit.pattern} size={48} />
-          <Kit primary={club.away_kit.primary} secondary={club.away_kit.secondary} pattern={club.away_kit.pattern} size={48} />
+          <Kit primary={club.home_kit.primary} secondary={club.home_kit.secondary} pattern={club.home_kit.pattern} details={club.home_kit.details} size={48} />
+          <Kit primary={club.away_kit.primary} secondary={club.away_kit.secondary} pattern={club.away_kit.pattern} details={club.away_kit.details} size={48} />
           <div>
             <h1>{club.name}</h1>
             <p className="muted">

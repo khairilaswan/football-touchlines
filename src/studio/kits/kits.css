@@ -1,0 +1,66 @@
+/* The page uses the frame of the club estate (estate.css) and of the car pages (cars.css). */
+.car-page.kit-page .estate-body { grid-template-columns: minmax(0, 1fr) 372px; }
+/* The database editor opens it from a drawer, which lies at 1000. */
+.estate-wide.kit-page { z-index: 1010; }
+.kit-page .estate-stage { background: #4c525c; }
+.kit-page .kit-rail { display: block; padding: 12px; background: var(--surface); }
+.kit-page button { text-transform: none; }
+.kit-saved { color: var(--accent); font-weight: 600; }
+.kit-leaving { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.kit-wait { position: absolute; top: 62px; left: 13px; display: flex; align-items: center; gap: 9px; padding: 7px 14px; border-radius: 999px; background: #0c202be0; color: #fff; font-size: 12.5px; pointer-events: none; }
+.kit-wait .estate-spinner { width: 15px; height: 15px; margin: 0; border-width: 2px; }
+/* Beside the player, not over his face. */
+.kit-lights { position: absolute; top: 13px; left: 13px; display: flex; gap: 2px; padding: 4px; border-radius: 10px; background: #0c202bf2; box-shadow: 0 4px 16px #11273442; }
+.kit-page :is(.kit-lights, .kit-shots) button { min-height: 0; height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: none; box-shadow: none; color: #fff; font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.kit-page :is(.kit-lights, .kit-shots) button:hover { background: #ffffff25; }
+.kit-page :is(.kit-lights, .kit-shots) button[aria-pressed="true"] { background: #ffffff1f; color: #dcff64; }
+.kit-flat { display: grid; justify-items: center; gap: 14px; padding: 20px; color: #fff; }
+.full-kit { display: flex; flex-direction: column; align-items: center; }
+.full-kit svg + svg { margin-top: -4px; }
+
+.kit-page .kit-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.kit-page .kit-tabs button { position: relative; display: grid; justify-items: center; gap: 4px; padding: 8px 2px 6px; min-height: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--muted); box-shadow: none; font-size: 11.5px; font-weight: 600; }
+.kit-page .kit-tabs button[aria-selected="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); color: var(--text); }
+.kit-flag { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: #f0a92b; }
+.kit-note { margin: 10px 2px 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.kit-warning { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 8px 10px; border-left: 3px solid #f0a92b; border-radius: 6px; background: color-mix(in srgb, #f0a92b 13%, var(--surface)); font-size: 12.5px; line-height: 1.4; }
+.kit-warning span { flex: 1; }
+.kit-warning button { white-space: nowrap; }
+
+.kit-parts { margin-top: 12px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.kit-parts section + section { border-top: 1px solid var(--border); }
+.kit-page .kit-part { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 0; padding: 11px 13px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--text); font-size: 13.5px; font-weight: 600; text-align: left; }
+.kit-page .kit-part:hover { background: var(--surface-2); }
+.kit-part::after { content: ""; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+.kit-parts .open .kit-part::after { transform: translateY(2px) rotate(225deg); }
+.kit-controls { display: grid; gap: 13px; padding: 4px 13px 15px; }
+.kit-controls > button { justify-self: start; }
+.kit-field { display: grid; gap: 6px; }
+.kit-field.kit-line { grid-template-columns: 90px 1fr; align-items: center; }
+.kit-label { font-size: 12px; color: var(--muted); font-weight: 500; }
+.kit-chips, .kit-swatches { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.kit-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.kit-page :is(.kit-chips, .kit-tiles) button, .kit-page .kit-word { min-height: 0; padding: 5px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-2); box-shadow: none; color: var(--text); font-size: 12px; font-weight: 500; line-height: 1.3; }
+.kit-page .kit-tiles button { display: grid; justify-items: center; align-content: start; gap: 4px; padding: 7px 2px 5px; font-size: 11px; }
+.kit-page .kit-tiles canvas { width: 56px; height: 44px; border-radius: 4px; }
+.kit-page :is(.kit-chips, .kit-tiles, .kit-swatches) button:hover { border-color: var(--muted); }
+.kit-page :is(.kit-chips, .kit-tiles) button[aria-pressed="true"], .kit-page .kit-word[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.kit-page .kit-swatch { position: relative; display: block; width: 26px; height: 26px; min-height: 0; padding: 3px; border: 1px solid transparent; border-radius: 50%; background: none; box-shadow: none; cursor: pointer; }
+.kit-swatch i { display: block; width: 100%; height: 100%; border-radius: 50%; box-shadow: inset 0 0 0 1px #8888; }
+.kit-page .kit-swatch[aria-pressed="true"], .kit-page .kit-swatch[data-on="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.kit-any:not([data-on="true"]) i { background: conic-gradient(#ef4444, #f59e0b, #84cc16, #06b6d4, #6366f1, #d946ef, #ef4444); }
+.kit-any input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.kit-any:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kit-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.kit-check input { width: auto; margin: 0; }
+.kit-more { display: flex; gap: 6px; margin-top: 12px; }
+.kit-more > * { flex: 1; min-width: 0; }
+.kit-more select { font-size: 12px; padding: 5px 6px; }
+@media (max-width: 1040px) { .car-page.kit-page .estate-body { grid-template-columns: minmax(0, 1fr) 320px; } }
+@media (max-width: 780px) { .car-page.kit-page .estate-body { grid-template-columns: 1fr; } .kit-page .kit-shots { max-width: 96%; overflow-x: auto; } }
+
+/* The kits of a club in the database editor. */
+.club-kits { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+.club-kits figure { display: grid; justify-items: center; gap: 6px; margin: 0; }
+.club-kits p { margin: 6px 0 0; }

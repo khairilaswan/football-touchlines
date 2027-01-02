@@ -2,15 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, label } from "../../api";
 import type { Cell, EditorInfo, Grid, Id, Issue, MergeMode, Table } from "../../types";
 import Face, { BUILDS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, lookFromSeed, type FaceLook } from "../../components/Face";
-import Kit, { type KitPattern } from "../../components/Kit";
 import Crest from "../../components/Crest";
+import ClubKits from "../../studio/kits/ClubKits";
 import { studioApi } from "../../studio/api";
 import { refreshArt, useStudioArt } from "../../studio/art";
 import type { Target } from "../../studio/types";
 
 const PAGE = 100;
-
-const KIT_PATTERNS: KitPattern[] = ["plain", "stripes", "hoops", "halves", "sash", "chevron", "pinstripes", "contrast_sleeves"];
 
 const SINGULAR: Record<Table, string> = {
   clubs: "Club",
@@ -604,55 +602,6 @@ function RecordForm({
       }
     : lookFromSeed(`${table}-${id}`);
 
-  const renderKitEditor = (prefix: "home_kit" | "away_kit", heading: string) => {
-    const primary = hexOr(val(`${prefix}.primary`, "#2b5caa"), "#2b5caa");
-    const secondary = hexOr(val(`${prefix}.secondary`, "#ffffff"), "#ffffff");
-    const shorts = hexOr(val(`${prefix}.shorts`, secondary), secondary);
-    const socks = hexOr(val(`${prefix}.socks`, primary), primary);
-    const pattern = (KIT_PATTERNS.includes(val(`${prefix}.pattern`, "plain") as KitPattern)
-      ? val(`${prefix}.pattern`, "plain")
-      : "plain") as KitPattern;
-
-    return (
-      <div className="editor-kit-box">
-        <div className="row tight">
-          <Kit primary={primary} secondary={secondary} pattern={pattern} size={64} />
-          <div>
-            <strong>{heading}</strong>
-            <div className="row tight" style={{ marginTop: 6, flexWrap: "wrap" }}>
-              <label className="small">
-                Primary{" "}
-                <input type="color" value={primary} onChange={(e) => setField(`${prefix}.primary`, e.target.value)} />
-              </label>
-              <label className="small">
-                Secondary{" "}
-                <input type="color" value={secondary} onChange={(e) => setField(`${prefix}.secondary`, e.target.value)} />
-              </label>
-              <label className="small">
-                Shorts{" "}
-                <input type="color" value={shorts} onChange={(e) => setField(`${prefix}.shorts`, e.target.value)} />
-              </label>
-              <label className="small">
-                Socks{" "}
-                <input type="color" value={socks} onChange={(e) => setField(`${prefix}.socks`, e.target.value)} />
-              </label>
-            </div>
-            <label className="field" style={{ marginTop: 6 }}>
-              <span className="small muted">Pattern</span>
-              <select value={pattern} onChange={(e) => setField(`${prefix}.pattern`, e.target.value)}>
-                {KIT_PATTERNS.map((p) => (
-                  <option key={p} value={p}>
-                    {label(p)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   return (
     <div className="drawer-backdrop" onClick={onClose}>
       <aside className="drawer wide" onClick={(e) => e.stopPropagation()}>
@@ -834,7 +783,7 @@ function RecordForm({
 
         {table === "clubs" && (
           <section className="card editor-visual-card">
-            <h3>Club crest &amp; kit editor</h3>
+            <h3>Club crest &amp; kits</h3>
             <div className="row wrap" style={{ alignItems: "center", gap: 16, marginBottom: 12 }}>
               <Crest
                 club={id}
@@ -870,10 +819,15 @@ function RecordForm({
                 </button>
               </div>
             </div>
-            <div className="editor-kits-grid">
-              {renderKitEditor("home_kit", "Home kit")}
-              {renderKitEditor("away_kit", "Away kit")}
-            </div>
+            <ClubKits
+              club={id}
+              waiting={Object.keys(edits).length > 0}
+              version={fields}
+              onSaved={() => {
+                onSaved(`Saved the kits of ${title}.`, []);
+                load().catch((e) => onError(String(e)));
+              }}
+            />
             {uploadMsg && <p className="small good" style={{ marginTop: 8 }}>{uploadMsg}</p>}
           </section>
         )}

@@ -820,6 +820,13 @@ pub fn player_like(world: &mut World, pack: &Pack, id: Id, seed: u64) -> Result<
     Ok(new_id)
 }
 
+/// Saves the kits that the kit editor made for a club.
+pub fn save_kits(world: &mut World, club_id: Id, kits: crate::career::kit_design::KitSet) -> Result<String, String> {
+    let message = crate::career::kit_design::store(world, club_id, kits)?;
+    world.meta.edited = true;
+    Ok(message)
+}
+
 pub fn regenerate_squad(world: &mut World, pack: &Pack, club_id: Id, seed: u64) -> Result<Vec<Id>, String> {
     world.club(club_id).ok_or("unknown club")?;
     let removed = crate::worldgen::editing::regenerate_squad(pack, world, club_id, seed);

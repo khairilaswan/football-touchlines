@@ -1,6 +1,7 @@
 import * as T from "three";
 import { CHARGE_KEYS, CHARGES, DIVISIONS, SHAPES } from "../../../../components/crestShapes";
 import { pick, rng, shade } from "../../../../components/art";
+import { BUSY, isNew, kitCut, lettering, type KitCut } from "../../../../components/kitDesign";
 import type { Outfit } from "./athleteSurface";
 import { texture } from "./surfaces";
 
@@ -125,24 +126,63 @@ export function wordmark(g: G, name: string, x: number, y: number, width: number
 // ------------------------------------------------------------------ shirts
 
 /** The chest in metres of bind space: its width around the middle, and its lower edge and height above the pelvis. */
-export const CHEST = { width: 0.32, bottom: 0.17, height: 0.26 };
-/** The badge on the wearer's left sleeve. It lies below the chest in the same square picture. */
+export const CHEST = { width: 0.32, bottom: 0.11, height: 0.32 };
+/** The badge on the wearer's left sleeve. */
 export const SLEEVE = { width: 0.08, height: 0.06, y: 0.405, z: 0.018 };
+/** One picture holds both, with the badge below the chest. */
+export const FRONT = { width: CHEST.width, height: CHEST.height + SLEEVE.height };
+
+const SIZES = { small: 0.68, regular: 1, large: 1.16 };
+/** Where the crest, the maker and the sponsor go, in metres from the pelvis. */
+export function places(cut: Pick<KitCut, "crestPlace" | "sponsorPlace" | "sponsorSize">) {
+  const centred = cut.crestPlace === "centre";
+  const size = SIZES[cut.sponsorSize];
+  // Up to the crest and no further: a large one is as tall as there is room.
+  const y = cut.sponsorPlace === "low" ? 0.168 : cut.sponsorPlace === "high" ? (centred ? 0.268 : 0.284) : 0.258;
+  const room = cut.sponsorPlace === "high" || (centred && cut.sponsorPlace === "middle") ? 2 * ((centred ? 0.312 : 0.326) - y) : 0.14;
+  return {
+    crest: { x: centred ? 0 : 0.085, y: centred ? 0.353 : 0.365 },
+    maker: { x: -0.085, y: 0.365 },
+    sponsor: { x: 0, y, width: Math.min(0.3, 0.26 * size), height: Math.min(room, 0.1 * size) },
+  };
+}
+
+/** The colours of the cloth at a height of the chest, across a width around x. */
+export function clothAt(cut: KitCut, shirt: string, x: number, y: number, width: number): string[] {
+  const one = cut.patternColour;
+  const both = one === shirt ? [shirt] : [shirt, one];
+  const [left, right] = [Math.abs(x) - width / 2, Math.abs(x) + width / 2];
+  switch (cut.pattern) {
+    case "plain":
+      return [shirt];
+    case "chest_band":
+      return Math.abs(y - 0.258) < 0.05 ? [one] : Math.abs(y - 0.258) > 0.08 ? [shirt] : both;
+    case "yoke":
+      return y > 0.322 ? [one] : y < 0.3 ? [shirt] : both;
+    case "centre_stripe":
+      return right <= 0.08 ? [one] : left >= 0.07 ? [shirt] : both;
+    case "fade":
+      return y > 0.33 ? [shirt] : y < 0.1 ? [one] : both;
+    default:
+      return both;
+  }
+}
 
 /** The front of a shirt: crest, kit maker and sponsor, placed as the image studio places them on its kits. */
 export function paintFront(g: G, side: number, brand: TeamBrand | undefined, outfit: Outfit, training = false) {
-  const m = side / CHEST.width;
+  const m = side / FRONT.width,
+    tall = FRONT.height * m;
   const at = (x: number, y: number): [number, number] => [(x + CHEST.width / 2) * m, (CHEST.bottom + CHEST.height - y) * m];
-  g.clearRect(0, 0, side, side);
+  g.clearRect(0, 0, side, tall);
+  const cut = kitCut(outfit.shirt, outfit.trim, outfit.pattern, outfit.details);
+  const { crest, maker, sponsor } = places(cut);
   // Stripes and hoops break for a plain panel behind the lettering.
-  const panel = ["stripes", "pinstripes", "hoops"].includes(outfit.pattern);
-  const patterned = !["plain", "contrast_sleeves"].includes(outfit.pattern);
-  const cloth = patterned ? [outfit.shirt, outfit.trim] : [outfit.shirt];
-  const colour = readable(outfit.trim, outfit.shirt);
-  const put = (mark: Mark | undefined, x: number, y: number, width: number, height: number) => {
+  const panel = BUSY.includes(cut.pattern);
+  const put = (mark: Mark | undefined, x: number, y: number, width: number, height: number, tint?: string) => {
     if (!mark) return;
     const [px, py] = at(x, y);
-    const { picture } = mark;
+    const picture = mark.picture && tint ? tinted(mark.picture, tint) : mark.picture;
+    const cloth = clothAt(cut, outfit.shirt, x, y, width);
     if (panel) {
       const fit = picture ? Math.min(width / picture.width, height / picture.height) : 0;
       const [w, h] = picture ? [picture.width * fit, picture.height * fit] : [width, height];
@@ -151,21 +191,61 @@ export function paintFront(g: G, side: number, brand: TeamBrand | undefined, out
       g.roundRect(px - (w / 2 + 0.006) * m, py - (h / 2 + 0.005) * m, (w + 0.012) * m, (h + 0.01) * m, 0.006 * m);
       g.fill();
     }
+    const back = panel ? outfit.shirt : cloth[0];
     if (picture) stamp(g, picture, px, py, width * m, height * m, panel ? [outfit.shirt] : cloth);
-    else wordmark(g, mark.name, px, py, width * m, height * m, colour, patterned && !panel ? outfit.shirt : undefined);
+    // On the pattern's own colour the trim would vanish, and the shirt's colour is the club's other one.
+    else {
+      // On two colours at once the detail colour is lost on one of them, unless it is neither.
+      const mixed = cloth.length > 1 && !panel && isNew(cut.pattern) ? lettering(cloth, outfit.trim) : undefined;
+      const colour = tint ?? mixed?.colour ?? readable(back === outfit.shirt ? outfit.trim : outfit.shirt, back);
+      const edge = mixed ? (tint ? undefined : mixed.edge) : cloth.length > 1 && !panel ? outfit.shirt : undefined;
+      wordmark(g, mark.name, px, py, width * m, height * m, colour, edge);
+    }
   };
   // The wearer's left is the viewer's right.
-  if (brand?.crest) stamp(g, brand.crest, ...at(0.085, 0.365), 0.066 * m, 0.078 * m, cloth);
-  else if (outfit.crest !== null) seedCrest(g, ...at(0.085, 0.365), 0.065 * m, outfit);
-  put(brand?.maker, -0.085, 0.365, 0.07, brand?.maker?.picture ? 0.05 : 0.026);
+  const behind = clothAt(cut, outfit.shirt, crest.x, crest.y, 0.066);
+  if (brand?.crest) stamp(g, brand.crest, ...at(crest.x, crest.y), 0.066 * m, 0.078 * m, behind);
+  else if (outfit.crest !== null) seedCrest(g, ...at(crest.x, crest.y), 0.065 * m, outfit);
+  put(brand?.maker, maker.x, maker.y, 0.07, brand?.maker?.picture ? 0.05 : 0.026);
   const chest = training ? brand?.training : brand?.shirt;
-  put(chest, 0, 0.258, 0.26, chest?.picture ? 0.1 : 0.082);
+  put(chest, sponsor.x, sponsor.y, sponsor.width, sponsor.height * (chest?.picture ? 1 : 0.82), cut.sponsorColour);
   const sleeve = training ? undefined : brand?.sleeve;
   if (!sleeve) return;
   const [w, h] = [SLEEVE.width * m, SLEEVE.height * m];
-  const arm = outfit.pattern === "contrast_sleeves" ? outfit.trim : outfit.shirt;
-  if (sleeve.picture) stamp(g, sleeve.picture, w / 2, side - h / 2, w * 0.86, h * 0.9, [arm]);
-  else wordmark(g, sleeve.name, w / 2, side - h / 2, w * 0.9, h * 0.5, arm === outfit.shirt ? colour : ink(arm), outfit.pattern === "hoops" ? arm : undefined);
+  const patterned = !cut.sleeves && ["hoops", "checks", "diamonds", "diagonals", "zigzag"].includes(cut.pattern);
+  const arm = cut.sleeves ?? (cut.pattern === "yoke" ? cut.patternColour : outfit.shirt);
+  if (sleeve.picture) stamp(g, sleeve.picture, w / 2, tall - h / 2, w * 0.86, h * 0.9, [arm]);
+  else wordmark(g, sleeve.name, w / 2, tall - h / 2, w * 0.9, h * 0.5, readable(arm === outfit.shirt ? outfit.trim : undefined, arm), patterned ? arm : undefined);
+}
+
+/** A logo in one colour. */
+function tinted(picture: Picture, colour: string): Picture {
+  const c = document.createElement("canvas");
+  c.width = picture.width;
+  c.height = picture.height;
+  const g = c.getContext("2d")!;
+  g.drawImage(picture, 0, 0);
+  g.globalCompositeOperation = "source-in";
+  g.fillStyle = colour;
+  g.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+
+/** One picture for the front of a shirt, to be painted as often as the shirt changes. */
+export function shirtFront(width: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = Math.round((width * FRONT.height) / FRONT.width);
+  const map = new T.CanvasTexture(canvas);
+  map.colorSpace = T.SRGBColorSpace;
+  map.anisotropy = 4;
+  return {
+    map,
+    paint(brand: TeamBrand | undefined, outfit: Outfit, training = false) {
+      paintFront(canvas.getContext("2d")!, width, brand, outfit, training);
+      map.needsUpdate = true;
+    },
+  };
 }
 
 /** The shirt fronts of a match. Everybody in the same kit shares one picture. */
@@ -173,15 +253,12 @@ export function shirtFronts(brands: [TeamBrand, TeamBrand] | undefined, detail: 
   const made = new Map<string, T.CanvasTexture>();
   return {
     of(team: number, outfit: Outfit, training = false) {
-      const key = [team, outfit.shirt, outfit.trim, outfit.pattern, training].join();
+      const key = [team, outfit.shirt, outfit.trim, outfit.pattern, training, JSON.stringify(outfit.details ?? {})].join();
       let map = made.get(key);
       if (!map) {
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = (detail > 1 ? 1024 : detail > 0 ? 512 : 256) / (training && detail > 0 ? 2 : 1);
-        paintFront(canvas.getContext("2d")!, canvas.width, brands?.[team], outfit, training);
-        map = new T.CanvasTexture(canvas);
-        map.colorSpace = T.SRGBColorSpace;
-        map.anisotropy = 4;
+        const front = shirtFront((detail > 1 ? 1024 : detail > 0 ? 512 : 256) / (training && detail > 0 ? 2 : 1));
+        front.paint(brands?.[team], outfit, training);
+        map = front.map;
         made.set(key, map);
       }
       return map;

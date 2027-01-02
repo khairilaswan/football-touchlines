@@ -111,7 +111,7 @@ export function MiniJersey({
   gk?: boolean;
   number?: number | string | null;
   empty?: boolean;
-  kit?: Pick<KitView, "primary" | "secondary" | "pattern">;
+  kit?: Pick<KitView, "primary" | "secondary" | "pattern" | "details">;
   size?: number;
 }) {
   const gkColors = gkKitFor(kit);
@@ -138,7 +138,7 @@ export function MiniJersey({
           />
         </svg>
       ) : (
-        <Kit primary={primary} secondary={secondary} pattern={pattern} size={size} />
+        <Kit primary={primary} secondary={secondary} pattern={pattern} details={gk ? undefined : kit?.details} size={size} />
       )}
       {!empty && number !== undefined && number !== null && (
         <span

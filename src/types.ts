@@ -1,4 +1,4 @@
-import type { KitPattern } from "./components/Kit";
+import type { KitDetails, KitPattern } from "./components/kitDesign";
 // Mirrors the Rust types serialized by fsw-core (summary.rs and model.rs).
 
 export type Id = number;
@@ -78,6 +78,10 @@ export interface Kit {
   primary: string;
   secondary: string;
   pattern: KitPattern;
+  /** Missing when the shorts are in the second colour and the socks in the first. */
+  shorts?: string;
+  socks?: string;
+  details?: KitDetails;
 }
 
 export interface Club {
@@ -253,6 +257,7 @@ export interface KitView {
   pattern: KitPattern;
   crest: number;
   code: string;
+  details?: KitDetails;
 }
 
 export type FixtureKind = "league" | "cup" | "playoff" | "friendly";
@@ -1226,6 +1231,8 @@ export interface SheetKit {
   keeper_primary: string;
   keeper_secondary: string;
   crest: number;
+  details?: KitDetails;
+  keeper?: Kit;
 }
 
 export interface TeamSheet {

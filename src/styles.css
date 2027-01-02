@@ -1971,9 +1971,6 @@ ul.plain li.me { font-weight: 600; }
 
 /* Editor visual face & kit/crest cards */
 .editor-visual-card { margin: 12px 0; }
-.editor-kits-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-.editor-kit-box { padding: 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
-.editor-kit-box input[type="color"] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 4px; vertical-align: middle; cursor: pointer; }
 label.button { display: inline-flex; align-items: center; justify-content: center; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 12px; font-weight: 600; }
 label.button:hover { border-color: var(--accent); color: var(--accent); }
 

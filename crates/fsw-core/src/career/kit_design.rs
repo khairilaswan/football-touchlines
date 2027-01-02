@@ -1,12 +1,12 @@
-//! The kit designer: the club's home, away, third and goalkeeper kits
-//! (shirt colours and pattern, shorts and socks). The home and away kits
-//! are what the 2D match, the crest and every drawn kit use; all four feed
-//! the image studio's kit pictures.
+//! The kit editor: the club's home, away, third and goalkeeper kits
+//! (colours, pattern, cut and print). Every match and every drawn kit uses
+//! them, and all four feed the image studio's kit pictures.
 
 use serde::{Deserialize, Serialize};
 
-use super::Career;
-use crate::model::{Club, Id, Kit, KitPattern, World, KIT_PATTERNS};
+use super::{sheets, Career, MatchBrand};
+use crate::matchsim::MatchPlayer;
+use crate::model::{crest_seed32, is_hex, Appearance, Club, Id, Kit, KitDetails, KitPattern, Player, Position, World};
 
 /// The four kits, as the designer shows them (third and goalkeeper kits
 /// that were never designed come back made up from the others, with
@@ -27,6 +27,8 @@ pub struct KitFull {
     pub pattern: KitPattern,
     pub shorts: String,
     pub socks: String,
+    #[serde(default, skip_serializing_if = "KitDetails::is_usual")]
+    pub details: KitDetails,
     /// False for a third or goalkeeper kit the club never designed.
     #[serde(default = "yes")]
     pub designed: bool,
@@ -44,12 +46,30 @@ impl KitFull {
             pattern: k.pattern,
             shorts: k.shorts_colour().to_string(),
             socks: k.socks_colour().to_string(),
+            details: k.details.clone(),
             designed: true,
         }
     }
 
     fn kit(&self) -> Kit {
-        Kit { primary: self.primary.clone(), secondary: self.secondary.clone(), pattern: self.pattern, shorts: self.shorts.clone(), socks: self.socks.clone() }
+        Kit {
+            primary: self.primary.clone(),
+            secondary: self.secondary.clone(),
+            pattern: self.pattern,
+            shorts: self.shorts.clone(),
+            socks: self.socks.clone(),
+            details: self.details.clone(),
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let solid = [&self.primary, &self.secondary, &self.shorts, &self.socks].iter().all(|c| is_hex(c));
+        let parts = self.details.colours().iter().all(|(c, may_go)| matches!(*c, "" | "main" | "trim") || (*may_go && *c == "none") || is_hex(c));
+        if solid && parts {
+            Ok(())
+        } else {
+            Err("Every colour must be a #rrggbb colour.".into())
+        }
     }
 }
 
@@ -86,7 +106,7 @@ fn keeper_default(c: &Club) -> Kit {
         .find(|b| ![&c.home_kit.primary, &c.away_kit.primary, &c.home_kit.secondary, &c.away_kit.secondary].iter().any(|k| near(b, k)))
         .unwrap_or(&BRIGHT[0]);
     let mut k = Kit::new(pick.to_string(), "#111111".into(), KitPattern::Plain);
-    k.shorts = "#111111".into();
+    k.shorts = pick.to_string();
     k.socks = pick.to_string();
     k
 }
@@ -243,8 +263,45 @@ pub fn view(world: &World, club: Id) -> Option<KitSet> {
     Some(KitSet { home: KitFull::of(&c.home_kit), away: KitFull::of(&c.away_kit), third, keeper })
 }
 
-fn is_hex(s: &str) -> bool {
-    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+/// Somebody to try the kits on.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Wearer {
+    pub player: MatchPlayer,
+    pub look: Appearance,
+}
+
+/// What the kit editor shows: the kits, the players who wear them and what
+/// is printed on them.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct KitRoom {
+    pub club_id: Id,
+    pub club: String,
+    pub crest: u32,
+    pub kits: KitSet,
+    /// Crest colours, and the kit maker and sponsors once a career knows them.
+    pub brand: MatchBrand,
+    /// Up to three of the best outfield players, the best one first.
+    pub players: Vec<Wearer>,
+    pub keeper: Option<Wearer>,
+}
+
+/// The kit editor for any club. A database without a career has no sponsors.
+pub fn room(world: &World, career: Option<&Career>, club: Id) -> Option<KitRoom> {
+    let c = world.club(club)?;
+    let condition = |p: &Player| career.map_or(100.0, |career| sheets::condition(career, p.id));
+    let mut squad: Vec<&Player> = world.squad(club).collect();
+    squad.sort_by_key(|p| (std::cmp::Reverse(p.ability), p.id));
+    let (keepers, outfield): (Vec<&Player>, Vec<&Player>) = squad.into_iter().partition(|p| p.position == Position::GK);
+    let wearer = |p: &Player, number: u8| Wearer { player: sheets::match_player(p, condition(p), number), look: p.appearance.clone() };
+    Some(KitRoom {
+        club_id: club,
+        club: c.name.clone(),
+        crest: crest_seed32(c.crest_seed),
+        kits: view(world, club)?,
+        brand: career.and_then(|career| MatchBrand::of(world, career, club, career.date)).unwrap_or_else(|| MatchBrand::bare(c)),
+        players: outfield.iter().zip([10, 7, 8]).map(|(p, number)| wearer(p, number)).collect(),
+        keeper: keepers.first().map(|p| wearer(p, 1)),
+    })
 }
 
 /// Saves the career club's kits. Anyone at the club may: it is the
@@ -253,15 +310,15 @@ pub fn save(world: &mut World, career: &Career, set: KitSet) -> Result<String, S
     if !career.seat.at_club() {
         return Err("You need to be at a club to design its kits.".into());
     }
+    store(world, career.club_id, set)
+}
+
+/// Saves the kits of any club.
+pub(crate) fn store(world: &mut World, club: Id, set: KitSet) -> Result<String, String> {
     for k in [&set.home, &set.away, &set.third, &set.keeper] {
-        if ![&k.primary, &k.secondary, &k.shorts, &k.socks].iter().all(|c| is_hex(c)) {
-            return Err("Every colour must be a #rrggbb colour.".into());
-        }
-        if !KIT_PATTERNS.contains(&k.pattern) {
-            return Err("Unknown pattern.".into());
-        }
+        k.check()?;
     }
-    let c = world.clubs.iter_mut().find(|c| c.id == career.club_id).ok_or("No such club.")?;
+    let c = world.clubs.iter_mut().find(|c| c.id == club).ok_or("No such club.")?;
     c.home_kit = set.home.kit();
     c.away_kit = set.away.kit();
     if set.third.designed {
@@ -285,6 +342,40 @@ mod tests {
         assert_eq!(k.socks_colour(), "#2ecc71");
         assert!(colour_distance("#2ecc71", "#2ecc70") < 5.0);
         assert!(is_hex("#a0b1c2") && !is_hex("red"));
+    }
+
+    #[test]
+    fn every_club_has_an_editor_and_what_it_saves_is_what_they_wear() {
+        let mut world = crate::generate(&crate::Pack::england(), 7);
+        let club = world.clubs[3].id;
+        let room = room(&world, None, club).unwrap();
+        assert_eq!(room.players.len(), 3);
+        assert!(room.players.iter().all(|w| w.player.natural_position != Position::GK));
+        assert_eq!(room.keeper.as_ref().unwrap().player.natural_position, Position::GK);
+        assert!(room.brand.shirt.is_none() && !room.brand.code.is_empty());
+        assert!(!room.kits.third.designed && !room.kits.keeper.designed);
+
+        let mut set = room.kits;
+        set.home.pattern = KitPattern::Diagonals;
+        set.home.details.collar = crate::model::Collar::Polo;
+        set.home.details.cuffs = "none".into();
+        set.keeper.designed = true;
+        set.keeper.details.sides = "#00ff00".into();
+        store(&mut world, club, set.clone()).unwrap();
+        let c = world.club(club).unwrap();
+        assert_eq!((c.home_kit.pattern, c.home_kit.details.collar), (KitPattern::Diagonals, crate::model::Collar::Polo));
+        assert!(c.third_kit.is_none(), "a third kit nobody touched stays made up");
+        let sheet = crate::matchsim::SheetKit::of(&c.home_kit, &keeper(c), 0);
+        assert_eq!(sheet.details.cuffs, "none");
+        assert_eq!(sheet.keeper.unwrap().details.sides, "#00ff00");
+        assert_eq!(view(&world, club).unwrap().home, set.home);
+
+        // A body without a colour is no shirt, and words are no colours.
+        for bad in ["none", "red", "#12"] {
+            let mut set = set.clone();
+            set.away.details.sleeves = bad.into();
+            assert!(store(&mut world, club, set).is_err(), "{bad}");
+        }
     }
 
     #[test]
