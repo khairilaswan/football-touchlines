@@ -100,10 +100,15 @@ fn earlier_sentences(earlier: &[String]) -> Vec<String> {
 
 /// The reply without the sentences that repeat an earlier line (or another
 /// sentence of the same reply). Short sentences (under four words: "Yes,
-/// boss.") are kept. The reply as it was with the guard off.
+/// boss.") are kept inside a fresh reply, while a whole reply that merely
+/// repeats an earlier line (e.g. "Bold words." again) is dropped. The reply as
+/// it was with the guard off.
 pub fn new_part(reply: &str, earlier: &[String]) -> String {
     if !on() {
         return reply.trim().to_string();
+    }
+    if !earlier.is_empty() && is_repeat(reply, earlier) {
+        return String::new();
     }
     let before = earlier_sentences(earlier);
     let mut kept: Vec<String> = Vec::new();
@@ -206,5 +211,12 @@ mod tests {
     fn labels_come_off() {
         let h = vec![(false, "What do you see?".to_string()), (true, "Pickering: They press high.".to_string())];
         assert_eq!(theirs(&h), vec!["They press high.".to_string()]);
+    }
+
+    #[test]
+    fn short_standalone_repeat_is_dropped_while_short_prefix_in_fresh_reply_stays() {
+        let earlier = vec!["Bold words.".to_string(), "Yes, boss.".to_string()];
+        assert_eq!(new_part("Bold words.", &earlier), "");
+        assert_eq!(new_part("Yes, boss. I'll push harder in training.", &earlier), "Yes, boss. I'll push harder in training.");
     }
 }
