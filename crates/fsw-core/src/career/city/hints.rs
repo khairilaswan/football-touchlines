@@ -14,6 +14,7 @@ use super::{elsewhere, friends, papers, town_now, trust, Town, Venue, FRIEND, FR
 use crate::career::{agenda, supporters, Career};
 use crate::date::Date;
 use crate::model::{Id, StaffRole, World};
+use crate::rng::Rng;
 use crate::talk::{self, relations, whereabouts, Who};
 
 /// Tips from others in seven days, at most.
@@ -285,31 +286,55 @@ fn appetite(world: &World, career: &Career, reporter: Id) -> f64 {
     nature * loyal
 }
 
-/// The player sits in a public place with somebody whom the papers would like to read about.
-/// Hotels and golf clubs keep their guests to themselves.
-pub(super) fn seen(world: &World, career: &mut Career, town: &Town, venue: Venue, house: u8, who: Who) -> Option<String> {
-    let hears = match venue {
-        Venue::Restaurant => 0.35,
-        Venue::Pub => 0.5,
-        _ => return None,
-    };
+/// How much the papers would like to read that the player met somebody, from 0 to 1. `None` when nobody cares.
+fn interest(world: &World, career: &Career, who: Who) -> Option<f64> {
     let club = elsewhere(world, career, who);
-    let rival = club.and_then(|c| world.club(c)).is_some_and(|c| c.rival_ids.contains(&career.club_id));
     let manager = matches!(who, Who::Staff(id) if world.staff.iter().any(|s| s.id == id && s.role == StaffRole::Manager));
-    let interest = match who {
-        _ if rival => 1.0,
+    Some(match who {
+        _ if rival(world, career, club) => 1.0,
         Who::Player(_) if club.is_some() => 0.8,
         Who::Agent(_) => 0.6,
         _ if club.is_none() => return None,
         _ if manager => 0.6,
         _ => 0.4,
+    })
+}
+
+fn rival(world: &World, career: &Career, club: Option<Id>) -> bool {
+    club.and_then(|c| world.club(c)).is_some_and(|c| c.rival_ids.contains(&career.club_id))
+}
+
+/// The reporter who is in the same place today when the player sits down with `who`, and the dice for what comes of it.
+/// Hotels and golf clubs keep their guests to themselves.
+fn near(world: &World, career: &Career, venue: Venue, who: Who) -> Option<(Id, Rng)> {
+    let hears = match venue {
+        Venue::Restaurant => 0.35,
+        Venue::Pub => 0.5,
+        _ => return None,
     };
+    interest(world, career, who)?;
     let mut rng = dice(career, &format!("seen/{}/{}", career.date, who.key()));
     let pack = whereabouts::club_press_pack(world, career);
     if pack.is_empty() || !rng.chance(hears) {
         return None;
     }
-    let reporter = *rng.pick(&pack);
+    Some((*rng.pick(&pack), rng))
+}
+
+/// The reporter who would see the player with `who` here today.
+pub(super) fn watcher(world: &World, career: &Career, venue: Venue, who: Who) -> Option<Id> {
+    near(world, career, venue, who).map(|(reporter, _)| reporter)
+}
+
+/// The player sits in a public place with somebody whom the papers would like to read about.
+pub(super) fn seen(world: &World, career: &mut Career, town: &Town, venue: Venue, house: u8, who: Who) -> Option<String> {
+    let interest = interest(world, career, who)?;
+    let (reporter, mut rng) = near(world, career, venue, who)?;
+    if career.city.inside.as_ref().is_some_and(|i| i.quiet) {
+        return None;
+    }
+    let club = elsewhere(world, career, who);
+    let rival = rival(world, career, club);
     let paper = talk::name(world, career, Who::Journalist(reporter));
     if !rng.chance(appetite(world, career, reporter) * interest) {
         return Some(format!("{paper} sits two tables away, nods, and leaves you to it. That one does not write about private evenings."));

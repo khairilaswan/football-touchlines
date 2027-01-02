@@ -181,6 +181,8 @@ export class Guest {
   drinks = false;
   /** At a meal: nobody to talk to, so the eyes stay on the plate. */
   alone = false;
+  /** Somebody came over and stands at the table: no more eyes for the plate. */
+  met = false;
   /** How far the fork is at the mouth, and the glass. */
   private bite = 0;
   private sip = 0;
@@ -233,7 +235,7 @@ export class Guest {
     let lean = 0,
       nod = 0,
       shake = 0,
-      attention = 0,
+      attention = Number(this.met),
       joy = 0,
       upset = 0,
       scribble = 0,

@@ -39,6 +39,8 @@ import { usePressFloor } from "../../talk/usePressFloor";
 import { usePressView } from "../../talk/press3d/usePressView";
 import { OFFICE_VIEW } from "../../office/office";
 import { everybody, whoSits } from "../../office/visitors";
+import { atDinner, RESTAURANT_VIEW } from "../../city/restaurant/dining";
+import { useDining } from "../../city/restaurant/useDining";
 import { atLunch, CANTEEN_VIEW } from "../../facilities/canteen/canteen";
 import {
   describeSuggestedTactic,
@@ -55,6 +57,7 @@ import { voiceApi, type VoiceConfig } from "../../voice/api";
 
 const PressRoom3D = lazy(() => import("../../talk/press3d/PressRoom3D"));
 const OfficeMeeting = lazy(() => import("../../office/OfficeMeeting"));
+const RestaurantTalk = lazy(() => import("../../city/restaurant/RestaurantTalk"));
 const CanteenTalk = lazy(() => import("../../facilities/canteen/CanteenTalk"));
 
 type ScreenMode = "auto" | "ask" | "off";
@@ -892,11 +895,20 @@ export default function ChatDialog({
   };
   const moodOf = (w: Who): number | undefined => (w.kind === "user" ? undefined : lastMood.get(`${w.kind}:${w.id}`));
   const lunch = !!view && atLunch(view);
-  /** Across the desk in the office, or at a table in the canteen. */
-  const atDesk = view && started && !docked ? (lunch ? everybody : whoSits)(view, moodOf) : [];
-  const officeView = usePressView(atDesk.length > 0, lunch ? CANTEEN_VIEW : OFFICE_VIEW);
+  const sits = view && started && !docked ? view : null;
+  const dining = useDining(sits),
+    dinner = sits && dining ? atDinner(sits, dining, moodOf) : [];
+  /** Across the desk in the office, or at a table in the canteen or a restaurant. */
+  const atDesk = sits ? (dinner.length ? dinner : (lunch ? everybody : whoSits)(sits, moodOf)) : [];
+  const where = dinner.length ? "restaurant" : lunch ? "canteen" : "office";
+  const officeView = usePressView(atDesk.length > 0, { restaurant: RESTAURANT_VIEW, canteen: CANTEEN_VIEW, office: OFFICE_VIEW }[where]);
   const Meeting = lunch ? CanteenTalk : OfficeMeeting;
   const inOffice = atDesk.length > 0 && officeView.view !== "text";
+  /** What the picture of a meeting has to know. */
+  const sitting = ({ id }: TalkView) => ({
+    ...{ talk: id, people: atDesk, turns, speakers, saying: pendingUserTurn, busy, aloud: voiceOn },
+    ...{ quality: officeView.quality, onLost: officeView.lost, onSlow: officeView.slow },
+  });
 
   if (startRisk && !view) {
     const canPhone = canSwitchTalkToPhone(kind);
@@ -1007,20 +1019,7 @@ export default function ChatDialog({
         {view && inOffice && (
           <div className="press-stage">
             <Suspense>
-              {officeView.view === "room" && (
-                <Meeting
-                  talk={view.id}
-                  people={atDesk}
-                  turns={turns}
-                  speakers={speakers}
-                  saying={pendingUserTurn}
-                  busy={busy}
-                  aloud={voiceOn}
-                  quality={officeView.quality}
-                  onLost={officeView.lost}
-                  onSlow={officeView.slow}
-                />
-              )}
+              {officeView.view === "room" && (where === "restaurant" && dining ? <RestaurantTalk {...sitting(view)} dining={dining} /> : <Meeting {...sitting(view)} />)}
             </Suspense>
           </div>
         )}
@@ -1028,7 +1027,7 @@ export default function ChatDialog({
           {atDesk.length > 0 && officeView.view && (
             <div className="seg press-view" role="group" aria-label="How to show the meeting">
               <button type="button" className={inOffice ? "on" : ""} aria-pressed={inOffice} onClick={() => officeView.show("room")}>
-                {lunch ? "3D canteen" : "3D office"}
+                3D {where}
               </button>
               <button type="button" className={inOffice ? "" : "on"} aria-pressed={!inOffice} onClick={() => officeView.show("text")} title="Only the words. Easier on a slower PC.">
                 Text
@@ -1264,7 +1263,7 @@ export default function ChatDialog({
           </header>
           {atDesk.length > 0 && officeView.trouble && (
             <p className="muted small press-trouble">
-              {officeView.trouble === "lost" ? `The ${lunch ? "canteen" : "office"} can't be shown in 3D right now, so these are only the words.` : `The 3D ${lunch ? "canteen" : "office"} runs slowly on this PC.`}
+              {officeView.trouble === "lost" ? `The ${where} can't be shown in 3D right now, so these are only the words.` : `The 3D ${where} runs slowly on this PC.`}
               {officeView.trouble === "slow" && (
                 <button type="button" className="secondary small" onClick={() => officeView.show("text")}>
                   Only the words

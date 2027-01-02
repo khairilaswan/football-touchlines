@@ -22,8 +22,12 @@ export interface Cloth {
   under?: string;
   /** Crest on the left and maker on the right of the chest: see `badges`. */
   badges?: T.Texture;
+  /** For somebody who stands in an apron: the shirt ends at the waist, and the folds that sitting makes in the lap are left out. */
+  tucked?: boolean;
 }
 
+/** What an apron hides of a shirt and of trousers, in metres of the cut. */
+const TUCK = { shirt: "torso&&at.y<.07", trousers: "leg&&at.y>-.36" };
 /** Where the picture of `badges` lies on the chest, in metres of the cut: middle and size. */
 export const BADGES = { y: 0.325, width: 0.24, height: 0.08 };
 
@@ -50,7 +54,7 @@ export function clothShadow(lift: Lift) {
   return material;
 }
 
-export function clothMaterial(kind: Garment, { weave, colour, second = colour, pattern = "plain", under = "#f2f2ee", badges }: Cloth, lift?: Lift) {
+export function clothMaterial(kind: Garment, { weave, colour, second = colour, pattern = "plain", under = "#f2f2ee", badges, tucked }: Cloth, lift?: Lift) {
   const own = {
     clothColour: { value: new T.Color(colour) },
     clothSecond: { value: new T.Color(second) },
@@ -110,6 +114,7 @@ export function clothMaterial(kind: Garment, { weave, colour, second = colour, p
         vec3 c=clothColour;
         float ribs=0.;
         bool torso=part<.5, sleeve=part>.5&&part<1.5, leg=part>1.5;
+        ${tucked ? `if(kind==5?${TUCK.trousers}:${TUCK.shirt})discard;` : ""}
         bool inner=zone==2.;
         if(inner){c=clothUnder;weave=0;}
         else if(zone==3.)c=mix(clothSecond,vec3(.72),.75);
@@ -276,7 +281,7 @@ export function clothMaterial(kind: Garment, { weave, colour, second = colour, p
         if(zone==4.)c*=.55;
         // Where two cloths meet, little light gets in.
         clothShade=mix(.16,1.,smoothstep(.02,.72,vDetail.z));
-        if(zone==4.)clothShade=max(clothShade,.3);
+        if(zone==4.)clothShade=max(clothShade,.3);${tucked ? "\n        clothShade=max(clothShade,.6);" : ""}
         diffuseColor.rgb=min(c,vec3(.9));
         clothHeight=h;
       }`,
@@ -308,6 +313,6 @@ export function clothMaterial(kind: Garment, { weave, colour, second = colour, p
         );
     if (lift) lifted(shader, lift);
   };
-  material.customProgramCacheKey = () => (lift ? "press-cloth-lift" : "press-cloth");
+  material.customProgramCacheKey = () => (lift ? "press-cloth-lift" : "press-cloth") + (tucked ? "-tucked" : "");
   return material;
 }

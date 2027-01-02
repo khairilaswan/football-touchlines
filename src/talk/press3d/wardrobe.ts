@@ -128,6 +128,8 @@ function woman(meta: AthleteMeta, bin: ArrayBuffer): Variant {
 /** Everybody and everything that they can wear. */
 export async function loadWardrobe(signal: AbortSignal): Promise<Wardrobe> {
   const lifted = fetch(new URL("./maps/raise.bin", import.meta.url), { signal });
+  // Waited for below. Who leaves before that stops both.
+  lifted.catch(() => {});
   const response = await fetch(new URL("./maps/wardrobe.bin", import.meta.url), { signal });
   if (!response.ok) throw new Error("Missing wardrobe.bin");
   const bin = await response.arrayBuffer();

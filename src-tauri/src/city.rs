@@ -1,6 +1,7 @@
 //! Commands for the city around the club and what the player does there.
 
 use fsw_core::career::agenda;
+use fsw_core::career::city::dining::{self, Dining};
 use fsw_core::career::city::home::{self, HomeLook, HomeView};
 use fsw_core::career::city::office::{self, OfficeView};
 use fsw_core::career::city::plans::{self, Answer, Ask, Contact, Form};
@@ -16,6 +17,12 @@ use crate::{with_career, with_career_read, AppState};
 #[tauri::command(async)]
 pub(crate) fn city_view(state: State<AppState>, club: Option<Id>) -> Result<CityView, String> {
     with_career_read(&state, "city_view", |w, c, _| city::view(w, c, club))
+}
+
+/// The restaurant around the player, when they are in one.
+#[tauri::command(async)]
+pub(crate) fn city_dining(state: State<AppState>) -> Result<Option<Dining>, String> {
+    with_career_read(&state, "city_dining", |w, c, _| Ok(dining::view(w, c)))
 }
 
 #[tauri::command(async)]

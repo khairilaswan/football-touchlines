@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AgendaView, Who } from "../agenda/types";
-import type { Answer, Ask, CityView, Contact, Errand, InviteForm, TownRow, Venue } from "./types";
+import type { Answer, Ask, CityView, Contact, Dining, Errand, InviteForm, TownRow, Venue } from "./types";
 
 export const cityApi = {
   /** The town where `club` plays, or the one the player is in. */
   view: (club?: number) => invoke<CityView>("city_view", { club: club ?? null }),
+  /** The restaurant around the player, if they are in one. */
+  dining: () => invoke<Dining | null>("city_dining"),
   towns: () => invoke<TownRow[]>("city_towns"),
   /** Travel to the centre of the town where `club` plays. */
   travel: (club: number) => invoke<{ message: string; view: AgendaView }>("city_travel", { club }),

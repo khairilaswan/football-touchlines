@@ -47,6 +47,11 @@ export class Parts {
     for (const g of other.all.splice(0)) this.all.push(g.applyMatrix4(place));
     return this;
   }
+  /** Takes over what another one of these has made. */
+  take(made: T.BufferGeometry, [x, y, z]: Place, turn: Turn = [0, 0, 0]) {
+    this.all.push(made.applyMatrix4(new T.Matrix4().makeRotationFromEuler(new T.Euler(...turn, "YXZ")).setPosition(x, y, z)));
+    return this;
+  }
   geometry() {
     const merged = mergeGeometries(this.all);
     this.all.forEach((g) => g.dispose());

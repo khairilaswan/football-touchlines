@@ -6,19 +6,24 @@ import { carModels, type CarKind } from "../cars/cars";
 import type { Sky } from "../facilities/estate/cameras";
 import "../facilities/estate/estate.css";
 import type { HomeKind } from "../home/types";
+import { isSoftwareRenderer } from "../screens/career/live/softwareGl";
 import { savedQuality } from "../screens/career/live/three/quality";
+import { openingPressView, savedPressView, savePressView } from "../talk/press3d/plan";
 import ChatFace from "../ui/ChatFace";
 import Modal from "../ui/Modal";
 import { cityApi } from "./api";
 import "./city.css";
 import InviteDialog from "./InviteDialog";
 import { planCity } from "./layout";
+import { keyOf, RESTAURANT_VIEW } from "./restaurant/dining";
+import type { Served } from "./restaurant/RestaurantPage";
 import { Sign, signs } from "./signs";
-import type { CityView, Errand, Offer, TownRow, Venue, VenueView } from "./types";
+import type { CityView, Dining, Errand, Offer, TownRow, Venue, VenueView } from "./types";
 import type { CityViewer } from "./viewer";
 
 const HomePage = lazy(() => import("../home/HomePage"));
 const CarPage = lazy(() => import("../cars/CarPage"));
+const RestaurantPage = lazy(() => import("./restaurant/RestaurantPage"));
 
 interface Props {
   /** Anything that is new after the clock moved. The city is read again. */
@@ -33,6 +38,8 @@ interface Props {
   goHome: (() => void) | null;
   /** Start a conversation with somebody in town. `null` when they cannot be talked to. */
   talk: (who: Who) => (() => void) | null;
+  /** A conversation is going on, on top of this page. */
+  talking: boolean;
   /** Do something here that takes `minutes`, with the usual questions. `done` hears what came of it, if it went well. */
   run: (label: string, minutes: number, errand: Errand, done?: (message: string) => void) => void;
   /** Call off an appointment in the diary. */
@@ -131,9 +138,23 @@ function OfferRow({ offer, venue, city, run, view }: OfferProps) {
 }
 
 /** What the page can do, for the parts of it. */
-type Acts = Pick<Props, "run" | "talk" | "seeHome" | "callOff" | "answer"> & { invite: (venue?: Venue) => void; view: (offer: Offer) => void };
+type Acts = Pick<Props, "run" | "talk" | "seeHome" | "callOff" | "answer"> & {
+  invite: (venue?: Venue) => void;
+  view: (offer: Offer) => void;
+  /** Look round in the restaurant that the player is in. The page that shows it leaves this out. */
+  enter?: () => void;
+};
 
-function VenueCard({ venue, city, acts }: { venue: VenueView; city: CityView; acts: Acts }) {
+interface CardProps {
+  venue: VenueView;
+  city: CityView;
+  acts: Acts;
+  /** Walk over to somebody in the room that the card is about. */
+  see?: (key: string) => void;
+  seen?: string;
+}
+
+function VenueCard({ venue, city, acts, see, seen }: CardProps) {
   const { run, talk } = acts;
   const inside = venue.name !== null,
     guest = city.plans.some((p) => p.together);
@@ -158,7 +179,13 @@ function VenueCard({ venue, city, acts }: { venue: VenueView; city: CityView; ac
                 <ChatFace who={p.who} name={p.name} size={30} reaction={null} link={false} />
                 <span>
                   <strong>
-                    {p.name}
+                    {see ? (
+                      <button type="button" className="city-see" aria-pressed={seen === keyOf(p.who)} onClick={() => see(keyOf(p.who))} title="Walk over">
+                        {p.name}
+                      </button>
+                    ) : (
+                      p.name
+                    )}
                     {p.friend && <em>Friend</em>}
                   </strong>
                   <small>
@@ -166,7 +193,7 @@ function VenueCard({ venue, city, acts }: { venue: VenueView; city: CityView; ac
                   </small>
                 </span>
                 {p.hello && (
-                  <button type="button" className="small" onClick={() => run("Saying hello", 20, p.hello!)} aria-label={`Say hello to ${p.name}, 20 minutes`}>
+                  <button type="button" className="small" onClick={() => (see?.(keyOf(p.who)), run("Saying hello", 20, p.hello!))} aria-label={`Say hello to ${p.name}, 20 minutes`}>
                     Say hello
                   </button>
                 )}
@@ -180,8 +207,13 @@ function VenueCard({ venue, city, acts }: { venue: VenueView; city: CityView; ac
           })}
         </ul>
       )}
-      {(venue.enter || (venue.meet && !guest) || (venue.yours && venue.venue === "estate_agent")) && (
+      {(venue.enter || (inside && acts.enter && venue.venue === "restaurant") || (venue.meet && !guest) || (venue.yours && venue.venue === "estate_agent")) && (
         <div className="city-acts">
+          {inside && acts.enter && venue.venue === "restaurant" && (
+            <button type="button" className="small" onClick={acts.enter}>
+              See the room in 3D
+            </button>
+          )}
           {venue.enter && (
             <button type="button" className={inside ? "secondary small" : "small"} onClick={() => run(inside ? "Trying another place" : "Going in", 10, venue.enter!)}>
               {inside ? "Try another place" : "Go in and look round"} · 10 min
@@ -433,7 +465,7 @@ function TownPicker({ onPick, onClose }: { onPick: (town: TownRow) => void; onCl
 }
 
 /** The city as somewhere to go: a model to look at, or a list with the same places. */
-export default function CityPage({ stamp, town, notice, error, travel, goHome, talk, run, callOff, answer, onView, inviteFirst, seeHome, onClose }: Props) {
+export default function CityPage({ stamp, town, notice, error, travel, goHome, talk, talking, run, callOff, answer, onView, inviteFirst, seeHome, onClose }: Props) {
   const [inviting, setInviting] = useState<{ venue?: Venue } | null>(inviteFirst ? {} : null);
   const [look, setLook] = useState<number>(),
     [browsing, setBrowsing] = useState(false),
@@ -529,6 +561,43 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
     return () => window.removeEventListener("keydown", escape);
   }, [onClose]);
 
+  // ------------------------------------------------------------ the restaurant that the player is in
+  const [dining, setDining] = useState<Dining | null>(null),
+    [dinesIn, setDinesIn] = useState(false),
+    [served, setServed] = useState<Served | null>(null);
+  const restaurant = city?.venues.find((v) => v.venue === "restaurant"),
+    eating = !!restaurant && restaurant.name !== null;
+  /** Unless the player chose the list. */
+  const walkIn = () => openingPressView(savedPressView(localStorage.getItem(RESTAURANT_VIEW)), isSoftwareRenderer(), false) === "room" && setDinesIn(true);
+  useEffect(() => {
+    if (!eating) return setDining(null);
+    let live = true;
+    cityApi
+      .dining()
+      .then((d) => live && setDining(d))
+      .catch((e) => console.warn("The restaurant can't be shown", e));
+    return () => {
+      live = false;
+    };
+  }, [city, eating]);
+  // The room closes behind the player.
+  useEffect(() => (eating ? () => setDinesIn(false) : undefined), [eating]);
+  // Somebody waits there for the player.
+  const awaited = city?.plans.some((p) => p.together && p.venue === "restaurant") ?? false;
+  useEffect(() => {
+    if (awaited) walkIn();
+  }, [awaited]);
+  const act: Props["run"] = (label, minutes, errand, done) =>
+    run(label, minutes, errand, (message) => {
+      done?.(message);
+      const { kind, venue, entry, table } = errand,
+        goes = venue === "restaurant" || kind === "meal" || (kind === "keep" && city?.plans.some((p) => p.entry === entry && p.venue === "restaurant")),
+        eats = kind === "meal" || (kind === "alone" && goes);
+      // What happens in the rest of the town is told on the map.
+      setServed(goes || dinesIn ? { text: message, course: eats ? (table === "coffee" ? "coffee" : "meal") : undefined } : null);
+      if (goes && (!eating || kind === "go_in" || kind === "keep")) walkIn();
+    });
+
   const choose = (t: Venue) => (t === target ? viewer.current?.focus(t) : setTarget(t));
   const move = (zoom: number, yaw = 0) => viewer.current?.move(zoom, yaw);
   const overview = () => {
@@ -536,7 +605,16 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
     viewer.current?.focus();
   };
   const venue = city?.venues.find((v) => v.venue === target);
-  const acts: Acts = { run, talk, seeHome, callOff, answer, invite: (venue) => setInviting({ venue }), view: ({ home, car }) => (home ? setViewing(home.kind) : car && setCar(car)) };
+  const acts: Acts = {
+    ...{ run: act, talk, seeHome, callOff, answer },
+    invite: (venue) => setInviting({ venue }),
+    view: ({ home, car }) => (home ? setViewing(home.kind) : car && setCar(car)),
+    enter: () => {
+      savePressView("room", RESTAURANT_VIEW);
+      setServed(null);
+      setDinesIn(true);
+    },
+  };
   const agent = city?.venues.find((v) => v.venue === "estate_agent"),
     dealer = city?.venues.find((v) => v.venue === "car_dealer"),
     shown = car && carModels[car];
@@ -636,6 +714,22 @@ export default function CityPage({ stamp, town, notice, error, travel, goHome, t
           <CarPage car={shown} dealer={[dealer.name ?? dealer.title, city.name].join(" · ")} nation={city.nation} onClose={() => setCar(undefined)}>
             <CarRail kind={car} venue={dealer} city={city} error={error} run={(label, minutes, errand) => run(label, minutes, errand, () => setCar(undefined))} />
           </CarPage>
+        </Suspense>
+      )}
+      {dinesIn && dining && city && restaurant && (
+        <Suspense fallback={null}>
+          <RestaurantPage city={city} dining={dining} away={talking} served={served} onRead={() => setServed(null)} onClose={() => setDinesIn(false)}>
+            {(see, seen) => (
+              <>
+                {error && (
+                  <p className="error" role="alert">
+                    {error}
+                  </p>
+                )}
+                <VenueCard venue={restaurant} city={city} acts={{ ...acts, enter: undefined }} see={see} seen={seen} />
+              </>
+            )}
+          </RestaurantPage>
         </Suspense>
       )}
       {listed ? (

@@ -32,6 +32,7 @@ use crate::rng::hash_str;
 use crate::talk::{self, chat, relations, whereabouts, Who};
 
 pub mod around;
+pub mod dining;
 pub mod hints;
 pub mod home;
 pub mod office;
@@ -290,6 +291,9 @@ pub struct Inside {
     pub venue: Venue,
     /// Which of the places of this kind (see `Town::houses`).
     pub house: u8,
+    /// At a table in the corner, where no reporter sees who is with the player.
+    #[serde(default)]
+    pub quiet: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -352,6 +356,8 @@ pub enum Errand {
         table: Table,
         who: Who,
     },
+    /// Away from the reporter who sits two tables away.
+    QuietTable,
     /// A talk in the hotel, where no reporter comes.
     Lounge {
         who: Who,
@@ -406,7 +412,7 @@ impl Errand {
     fn venue(self) -> Venue {
         match self {
             Errand::GoIn { venue, .. } | Errand::Alone { venue } => venue,
-            Errand::Meal { .. } => Venue::Restaurant,
+            Errand::Meal { .. } | Errand::QuietTable => Venue::Restaurant,
             Errand::Lounge { .. } | Errand::HostFamily { .. } | Errand::Keep { .. } => Venue::Hotel,
             Errand::FindHouse { .. } | Errand::Rent { .. } | Errand::Buy { .. } | Errand::Leave { .. } => Venue::EstateAgent,
             Errand::BuyCar { .. } | Errand::SellCar => Venue::CarDealer,
@@ -441,6 +447,8 @@ impl Errand {
             Errand::Keep { .. } => (0, 0),
             Errand::Alone { venue: Venue::Hotel } => (town.price(18), 45),
             Errand::Alone { .. } => (town.price(35), 60),
+            // Something for the waiter
+            Errand::QuietTable => (town.price(20), 10),
             Errand::Lounge { .. } => (town.price(120), 60),
             Errand::Drink { .. } => (town.price(24), 60),
             Errand::HostFamily { .. } => (town.price(1_600), 20),
@@ -1080,7 +1088,14 @@ fn usual_offers(world: &World, career: &Career, here: &Here, venue: Venue) -> Ve
     };
     let pick = |ask, title: &str, note: &str, none: &str, choices| pick(world, career, here, ask, title, note, none, choices);
     match venue {
-        Venue::Restaurant => vec![offer(Errand::Alone { venue }, "A table for one".into(), "A good meal, and you see who else is in.".into())],
+        Venue::Restaurant => {
+            let mut out = vec![offer(Errand::Alone { venue }, "A table for one".into(), "A good meal, and you see who else is in.".into())];
+            if let Some(reporter) = dining::watcher(world, career, here) {
+                let note = format!("{} sits two tables away. In the corner nobody from the papers sees whom you are with.", talk::name(world, career, Who::Journalist(reporter)));
+                out.push(offer(Errand::QuietTable, "Ask for a quieter table".into(), note));
+            }
+            out
+        }
         Venue::Hotel => {
             let mut out = vec![offer(Errand::Alone { venue }, "A drink in the lounge".into(), "Half an hour of peace, and you see who comes and goes.".into())];
             if here.home {
@@ -1232,6 +1247,7 @@ fn blocked(world: &World, career: &Career, here: &Here, errand: Errand) -> Resul
     let been_today = |venue: Venue, who: Option<Who>| career.city.visits.iter().any(|v| v.date == today && v.venue == venue && v.who == who);
     match errand {
         Errand::Meal { who, .. } if been_today(Venue::Restaurant, Some(who)) => return Err("You have already sat down with them today.".into()),
+        Errand::QuietTable if dining::watcher(world, career, here).is_none() => return Err("Nobody from the papers is watching you.".into()),
         Errand::Lounge { who } if been_today(Venue::Hotel, Some(who)) => return Err("You have already talked in the lounge today.".into()),
         Errand::Drink { who } if been_today(Venue::Pub, Some(who)) => return Err("You have already had a drink together today.".into()),
         Errand::Alone { venue } if been_today(venue, None) => {
@@ -1369,12 +1385,15 @@ pub fn run(world: &mut World, career: &mut Career, errand: Errand) -> Result<Str
         return Err("It is too late for that today.".into());
     }
     blocked(world, career, &here, errand)?;
+    let watcher = matches!(errand, Errand::QuietTable).then(|| dining::watcher(world, career, &here)).flatten();
 
     let house = match errand {
         Errand::GoIn { house: Some(h), .. } => h % town.houses(venue),
         _ => here.inside.filter(|(v, _)| *v == venue).map_or_else(|| which_house(world, career, town, venue), |(_, h)| h),
     };
-    career.city.inside = Some(Inside { date: career.date, town: town.key.clone(), venue, house });
+    let same = |i: &&Inside| i.date == career.date && i.town == town.key && (i.venue, i.house) == (venue, house);
+    let quiet = career.city.inside.as_ref().filter(same).is_some_and(|i| i.quiet) && !matches!(errand, Errand::GoIn { .. });
+    career.city.inside = Some(Inside { date: career.date, town: town.key.clone(), venue, house, quiet });
     if price > 0 {
         wallet::spend(world, career, price, &paid_for(world, career, town, errand))?;
     } else if price < 0 {
@@ -1394,6 +1413,7 @@ pub fn run(world: &mut World, career: &mut Career, errand: Errand) -> Result<Str
             text
         }
         Errand::Meal { table, who } => meal(world, career, table, who),
+        Errand::QuietTable => watcher.map_or_else(String::new, |reporter| dining::move_away(world, career, reporter)),
         Errand::Lounge { who } => lounge(world, career, who),
         Errand::Drink { who } => drink(world, career, who),
         Errand::HostFamily { player } => {
@@ -1433,7 +1453,7 @@ pub fn run(world: &mut World, career: &mut Career, errand: Errand) -> Result<Str
         _ => errand.with(),
     };
     // A few words, or a look round, are not a visit to the place.
-    if !matches!(errand, Errand::Hello { .. } | Errand::GoIn { .. }) {
+    if !matches!(errand, Errand::Hello { .. } | Errand::GoIn { .. } | Errand::QuietTable) {
         career.city.visits.push(Visit { date: career.date, venue, who });
     }
     let mut text = text;
@@ -1519,6 +1539,7 @@ fn paid_for(world: &World, career: &Career, town: &Town, errand: Errand) -> Stri
         Errand::Clubhouse => format!("Drinks in the clubhouse, {at}"),
         Errand::Hello { .. } => at.to_string(),
         Errand::Hint { player } => format!("Drinks with {}, {at}", player_name(world, player)),
+        Errand::QuietTable => format!("For the waiter at {at}"),
     }
 }
 
