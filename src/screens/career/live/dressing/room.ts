@@ -3,6 +3,8 @@ import type { Id, LiveSnapshot, LiveStart, MatchPlayer, TalkPhase, TeamSheet } f
 import type { TeamEmotion } from "../../../../matchday";
 import { attendant, business, sidelines } from "./equipment";
 import { roomAudio } from "./roomAudio";
+import { entrants, progress, roomStart, visit, walk, walkSeconds } from "./arrival";
+import { passage } from "./passage";
 import { atmosphere, Attention, cast } from "./roomLife";
 import { budgets } from "../../../../facilities/estate/budget";
 import { contact, dressingRoom, type Rooms, type Team } from "../../../../facilities/estate/dressingRoom";
@@ -49,6 +51,7 @@ export interface TalkSetup {
   still: boolean;
 }
 export interface TalkEvents {
+  walking?(active: boolean): void;
   /** A click on a player, or on nobody. */
   pick(id: Id | null): void;
   hover(id: Id | null): void;
@@ -187,10 +190,11 @@ export async function mountTalk(
         sheet.captain_id === seat.id,
       );
     people.add(man.mesh);
-    const sitter = new Sitter(seat, man.mesh.skeleton.bones, man.profile, man.surface, setup.state(seat.id), part);
+    const state = setup.state(seat.id);
+    const sitter = new Sitter(seat, man.mesh.skeleton.bones, man.profile, man.surface, state, part);
     man.mesh.boundingSphere = new T.Sphere(new T.Vector3(seat.x, 1, seat.z), part.standing ? 1.8 : 1.25);
     if (man.pelt) man.pelt.boundingSphere = man.mesh.boundingSphere;
-    return { ...man, seat, sitter };
+    return { ...man, seat, sitter, played: state.played, props: new T.Group() };
   });
   const byId = new Map(men.map((m) => [m.seat.id, m]));
   const equipment = new T.Group();
@@ -199,7 +203,8 @@ export async function mountTalk(
   sidelines(equipment, mood, outfield.shirt);
   const jobs = men.map((man) => {
     const partner = man.sitter.part.partner;
-    return business(equipment, man, partner === undefined ? undefined : byId.get(partner), outfield.shirt);
+    equipment.add(man.props);
+    return business(man.props, man, partner === undefined ? undefined : byId.get(partner), outfield.shirt);
   });
   const patient = men.find((m) => ["massage", "ice"].includes(m.sitter.part.activity));
   const physio = patient ? start.visuals?.bench_staff?.[side].find((p) => p.station === "physio") : undefined;
@@ -229,7 +234,15 @@ export async function mountTalk(
   scrap.push(surfaces.dispose);
   const { level } = setup.room.lots.find((p) => p.row.kind === "locker_room")!.row,
     bench = seatHeight(level);
+  const trip = visit(start, side, phase, snapshot.period);
+  const returning = !still && trip.fresh() ? entrants(men, snapshot.players, new Set(
+    men.filter((m) => m === patient || m.sitter.part.partner !== undefined).map((m) => m.seat.id),
+  )) : [];
+  const walks = returning.map((m, i) => walk(m, i, returning.length, mood, bench,
+    (emotion?.lead ?? snapshot.score[side] - snapshot.score[1 - side]) < 0, (emotion?.anger ?? 0) > 0.55));
+  let walking = walks.length > 0, elapsed = 0, settledAt = 0;
   const team: Team = {
+    walkIn: walking,
     primary: outfield.shirt,
     secondary: outfield.trim,
     numbers: plates(seats, (id) => squad.get(id)?.number),
@@ -258,6 +271,22 @@ export async function mountTalk(
     room.dispose();
   });
   const { scene } = room;
+  let doorway = walking ? passage(scene, team.primary, sheet.name, side === 0) : null;
+  const inside = walking ? men.filter((man) => !returning.includes(man)) : men;
+  function showRoom(on: boolean) {
+    for (const man of inside) man.mesh.visible = on;
+    if (staff) staff.mesh.visible = on;
+    equipment.visible = on;
+  }
+  if (walking) showRoom(false);
+  function enter() {
+    if (!walking) return;
+    settledAt = Math.min(roomStart, elapsed);
+    walking = false;
+    elapsed = walkSeconds;
+    cut = true;
+    events.walking?.(false);
+  }
   const sound = roomAudio(mood, start.attendance ?? 0, men, own.signal);
   scene.add(
     contact(
@@ -350,7 +379,13 @@ export async function mountTalk(
   }
   function look(dt: number) {
     aim();
-    const k = cut || still ? 1 : 1 - Math.exp(-dt * 3.4);
+    const route = walking ? progress(elapsed) : null;
+    if (route) {
+      wish.at.set(route.x, route.y, route.z);
+      wish.to.set(route.x, 1.32, route.z - 3.4).lerp(spot.set(0, 1.11, -4), route.through);
+      wish.fov = T.MathUtils.lerp(56, wish.fov, route.settle);
+    }
+    const k = cut || still || walking ? 1 : 1 - Math.exp(-dt * 3.4);
     eye.at.lerp(wish.at, k);
     eye.to.lerp(wish.to, k);
     eye.fov = T.MathUtils.lerp(eye.fov, wish.fov, k);
@@ -359,10 +394,11 @@ export async function mountTalk(
     camera.position.copy(eye.at);
     camera.lookAt(eye.to);
     // Whatever matters goes to the middle of the part that no words cover.
-    camera.rotateX(-Math.atan(Math.tan(T.MathUtils.degToRad(eye.fov / 2)) * covered));
+    camera.rotateX(-Math.atan(Math.tan(T.MathUtils.degToRad(eye.fov / 2)) * covered * (route?.settle ?? 1)));
     camera.updateMatrixWorld();
   }
   function where(id: Id): [number, number] | null {
+    if (walking) return null;
     const man = byId.get(id);
     if (!man) return null;
     spot.copy(man.sitter.head).y += 0.2;
@@ -375,9 +411,17 @@ export async function mountTalk(
   let last = 0,
     clock = 0,
     told = false;
+  function advance(dt: number) {
+    // The men already inside remain in motion through the open door.
+    place.time += dt;
+    if (walking) {
+      elapsed += dt;
+      if (elapsed >= walkSeconds) enter();
+    }
+  }
   function draw(dt: number) {
     renderer.info.reset();
-    place.time += dt;
+    advance(dt);
     if (speaker !== null && place.time > until) speaker = null;
     const talks = speaker === null ? undefined : byId.get(speaker);
     place.speaker = talks?.sitter.speaking(place.time) ? talks.sitter.head : undefined;
@@ -385,12 +429,23 @@ export async function mountTalk(
     look(dt);
     place.manager.copy(eye.at);
     const tall = height * renderer.getPixelRatio() * 0.91 * camera.projectionMatrix.elements[5];
-    for (const man of men) {
-      man.sitter.step(dt, place, still);
-      man.detail(tall / Math.max(0.7, camera.position.distanceTo(man.sitter.head)));
+    // While the door is closed no seated player needs a pose, prop solve or LOD update.
+    if (doorway && !equipment.visible && elapsed >= 0.84) showRoom(true);
+    if (equipment.visible) {
+      for (const man of men) man.sitter.step(dt, place, still);
+      for (const job of jobs) job(still ? 0 : place.time);
     }
-    for (const job of jobs) job(still ? 0 : place.time);
-    sound?.(place.time, voice || waiting || !!place.speaker);
+    if (doorway && walks.length) {
+      doorway(progress(elapsed));
+      for (const move of walks) move(elapsed);
+      if (!walking) {
+        walks.length = 0;
+        doorway = null;
+      }
+    }
+    for (const man of equipment.visible ? men : returning) man.detail(tall / Math.max(0.7, camera.position.distanceTo(man.sitter.head)));
+    const heard = walking ? Math.max(0, elapsed - roomStart) : place.time - settledAt;
+    sound?.(heard, voice || waiting || !!place.speaker, walking ? elapsed : undefined);
     if (staff) staff.detail(tall / Math.max(0.7, camera.position.distanceTo(staff.mesh.skeleton.bones[0].position)));
     ground();
     lens.render(scene, "broadcast", 20, cut ? -1 : dt, undefined, 0);
@@ -426,6 +481,7 @@ export async function mountTalk(
     from = new T.Vector3(),
     top = new T.Vector3();
   function under(e: PointerEvent): Id | null {
+    if (walking) return null;
     const box = canvas.getBoundingClientRect();
     pointer.set(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2);
     ray.setFromCamera(pointer, camera);
@@ -455,6 +511,7 @@ export async function mountTalk(
     canvas.addEventListener(kind, act, { signal: own.signal, passive: false });
   on("pointerdown", (e) => {
     if (e.button) return;
+    if (walking) return enter();
     drag = { x: e.clientX, y: e.clientY, yaw: turned.yaw, pitch: turned.pitch, moved: false };
     canvas.setPointerCapture(e.pointerId);
   });
@@ -480,6 +537,7 @@ export async function mountTalk(
   on("pointerleave", () => hover(null));
   on("wheel", (e) => {
     e.preventDefault();
+    if (walking) return;
     turned.zoom = T.MathUtils.clamp(turned.zoom * Math.exp(e.deltaY * 0.0011), 0.5, 1.15);
   });
 
@@ -490,6 +548,10 @@ export async function mountTalk(
   resolution();
   try {
     draw(0);
+    if (walking) {
+      trip.entered();
+      events.walking?.(true);
+    }
   } catch (e) {
     fail(e);
     return;
@@ -497,6 +559,7 @@ export async function mountTalk(
   frame = requestAnimationFrame(loop);
 
   return {
+    enter,
     /** How he sits from now on. */
     feel(id: Id, spirit: number, posture: Posture) {
       byId.get(id)?.sitter.feel(spirit, posture);
@@ -504,10 +567,12 @@ export async function mountTalk(
     own: (id: Id) => byId.get(id)?.sitter.own ?? 0.5,
     /** `after` are the seconds until he begins. */
     react(id: Id, kind: Reaction, after = 0, strength = 1) {
+      enter();
       byId.get(id)?.sitter.react(kind, place.time, after, strength);
     },
     /** He says something of so many seconds, and the others look at him. */
     speak(id: Id, after: number, seconds: number) {
+      enter();
       const man = byId.get(id);
       if (!man) return;
       man.sitter.speak(place.time, after, seconds);
@@ -515,17 +580,20 @@ export async function mountTalk(
       until = place.time + after + seconds + 0.4;
     },
     choose(id: Id | null) {
+      if (id !== null) enter();
       if (chosen === id) return;
       chosen = id;
       Object.assign(turned, { yaw: 0, pitch: 0, zoom: 1 });
     },
     /** The AI writes. It gets more of the graphics card. */
     thinking(on: boolean) {
+      if (on) enter();
       pace = on ? THINKING : PACE;
       waiting = on;
       listen();
     },
     listening(on: boolean) {
+      if (on) enter();
       voice = on;
       listen();
     },
@@ -537,7 +605,7 @@ export async function mountTalk(
     skip(seconds: number) {
       let remaining = seconds;
       while (remaining > 0.1) {
-        place.time += 0.1;
+        advance(0.1);
         listen();
         for (const man of men) man.sitter.step(0.1, place, still);
         remaining -= 0.1;

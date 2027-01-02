@@ -22,7 +22,9 @@ export function matchPulse(events: MatchEvent[], frame: number, fps: number, clo
   const shots = [0, 0],
     onTarget = [0, 0],
     xg = [0, 0],
-    used = new Set<number>();
+    used = new Set<number>(),
+    returns = new Map<number, { id: number; frame: number; injured: boolean }>(),
+    injuries = new Set<number>();
   let event: MatchEvent | undefined, goal: MatchEvent | undefined;
   let reaction = -1, strength = 0;
   for (const e of events) {
@@ -65,9 +67,11 @@ export function matchPulse(events: MatchEvent[], frame: number, fps: number, clo
         break;
       case "substitution":
         used.add(k.on);
+        returns.set(k.on, { id: k.off, frame: e.frame, injured: injuries.has(k.off) });
         strength = 0.34;
         break;
       case "injury":
+        injuries.add(k.player);
         strength = 0;
         break;
       default:
@@ -94,6 +98,6 @@ export function matchPulse(events: MatchEvent[], frame: number, fps: number, clo
     strength *
     Math.min(1, age / 0.34) *
     Math.max(0, Math.min(1, peak ? (peak - age) / (peak * 0.5) : (2.35 - age) / 1.3));
-  return { used, score, shots, onTarget, xg, event, goal, goalAge, age, reaction, energy, departures, crowd, matchday };
+  return { used, returns, score, shots, onTarget, xg, event, goal, goalAge, age, reaction, energy, departures, crowd, matchday };
 }
 export type Pulse = ReturnType<typeof matchPulse>;

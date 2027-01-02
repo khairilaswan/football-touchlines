@@ -6,6 +6,7 @@ import type { GoalReaction } from "../../../../goalReaction";
 import { act, hold, pose, span, type Act } from "./celebrations";
 import { gesture } from "./reactions";
 import { randomStream } from "./surfaces";
+import { ease } from "./motion";
 
 type Incident = "goal" | "miss" | "save" | "decision" | "disallowed";
 export type Role = "manager" | "assistant" | "analyst" | "physio" | "coach" | "sub";
@@ -76,6 +77,7 @@ export function technicalCue(f: MatchFrame, pulse: Pulse, notes: readonly Note[]
 
 export interface Response {
   body: Act;
+  watch?: number;
   stand: number;
   /** Look across to the fourth official, then back into play. */
   appeal: number;
@@ -128,7 +130,8 @@ export function touchlineResponse(cue: Cue | undefined, team: number, role: Role
     const hand = body.arms[free];
     const emphatic = role === "assistant";
     if (happy || goodSave) {
-      const drive = span(t, 0.34, 0.28, 0.69, 0.34) + 0.7 * span(t, 1.15, 0.22, 1.48, 0.36);
+      const drive = span(t, 0.34, 0.28, 0.69, 0.34) + 0.7 * span(t, 1.15, 0.22, 1.48, 0.36)
+        + (happy ? surge * span(t, 2.12, 0.46, 3.13, 0.72) : 0);
       const raise = drive * (emphatic ? 1 : role === "physio" ? 0.62 : 0.42);
       pose(hand, hands, -0.17 - 1.56 * raise, 0.33, -1.35 + 0.18 * raise);
       hand.swivel = 0.75 * raise;
@@ -141,7 +144,7 @@ export function touchlineResponse(cue: Cue | undefined, team: number, role: Role
       body.shake = 0.14 * sin(8 * t) * hands;
       body.upset = w;
     } else if (unlucky || dispute || goal) {
-      if (role === "analyst") hold(hand, "brow", hands);
+      if (role === "analyst" || (unlucky && emphatic)) hold(hand, "brow", hands);
       else hold(hand, "hip", hands);
       body.lean = 0.12 * w;
       body.nod = 0.24 * w;
@@ -171,6 +174,22 @@ export function touchlineResponse(cue: Cue | undefined, team: number, role: Role
     body.twist = (side ? 1 : -1) * 0.14 * pump;
     body.nod = -0.105 * w + 0.09 * pump;
     body.joy = w;
+    // A second, less coordinated wave after the initial leap to their feet.
+    if (surge > 0 && (bench || manager)) {
+      const release = surge * span(t, 1.68 + delay * 0.46, 0.55, length - 1.14, 0.72);
+      const bounce = Math.sin((7.6 + style) * t + 5 * variety);
+      body.dip += 0.074 * release * (0.5 + 0.5 * bounce);
+      body.roll += release * 0.11 * Math.sin(3.9 * t + delay);
+      body.twist += release * (side ? 0.33 : -0.33);
+      for (const arm of body.arms) {
+        if (style < 0.36) hold(arm, "highClap", release, abs(sin(7 * t)));
+        else {
+          arm.grip *= 1 - release;
+          pose(arm, release, -2.46 - 0.19 * bounce, -0.18, -0.67 + 0.37 * bounce);
+          arm.fingers = 0.96;
+        }
+      }
+    }
   } else if (dispute) {
     if (manager) body = gesture(cue.kind === "disallowed" ? "question" : "appeal", t, team, 1, length);
     else if (variety > 0.55) {
@@ -182,8 +201,13 @@ export function touchlineResponse(cue: Cue | undefined, team: number, role: Role
     } else body = gesture("exhale", t, side, 0.6, length);
   } else if (goal || unlucky) {
     if (manager) {
-      body = gesture(goal ? "hips" : "disbelief", t, side, 0.96, goal ? 2.65 : length);
-      if (goal) {
+      const stunned = goal && surge > 0.4;
+      body = gesture(goal && !stunned ? "hips" : "disbelief", t, side, 0.96, stunned ? length : goal ? 2.65 : length);
+      if (stunned) {
+        body.nod += 0.35 * w;
+        body.lean += 0.19 * w;
+        body.shake = 0.16 * w * sin(4.5 * t);
+      } else if (goal) {
         const clap = span(t, 2.76, 0.38, length - 0.27, 0.5);
         body.arms.forEach(arm => hold(arm, "clap", clap, abs(sin(t * 6.9))));
         body.nod += 0.08 * sin(6.9 * t) * clap;
@@ -203,4 +227,68 @@ export function touchlineResponse(cue: Cue | undefined, team: number, role: Role
     body.nod = -0.12 * w;
   }
   return { body, stand, appeal, step };
+}
+
+/** One calculation per side, even with a long bench. Match time, never wall time,
+ * keeps a paused watch still and makes replay seeks independent of playback order. */
+export function benchState(f: Pick<MatchFrame, "periods" | "viewFrame" | "fps">, pulse: Pulse, team: number) {
+  const { viewFrame, periods, fps } = f;
+  const period = periods[periodIndexAt(periods, viewFrame)];
+  const seconds = period ? (viewFrame - period.frame) / fps - period.length_minutes * 60 : -1;
+  const day = pulse.matchday;
+  const us = day.teams[team];
+  let attack = us.anticipation, threat = us.dread;
+  for (const wave of pulse.crowd) {
+    if (!wave.leadIn || wave.age >= 1.5) continue;
+    const w = wave.release * (1 - ease((wave.age - 0.32) / 1.18));
+    attack = Math.max(attack, w * wave.leadIn[team].anticipation);
+    threat = Math.max(threat, w * wave.leadIn[team].dread);
+  }
+  const tension = Math.max(attack, threat * 0.86);
+  const watch = !day.finished && seconds >= 0 && abs(us.lead) <= 1 ?
+    span((seconds + team * 4.3) % (us.lead < 0 ? 14 : 21), 1.6, 0.58, 2.86, 0.55) * (1 - ease(tension / 0.38)) : 0;
+  return { tension: day.finished ? 0 : tension, watch, start: period?.frame ?? 0 };
+}
+
+export function benchResponse(cue: Cue | undefined, team: number, role: Role, id: number,
+  state?: ReturnType<typeof benchState>, sinceOff?: number): Response | undefined {
+  const result = touchlineResponse(cue, team, role, id);
+  if (!state) return result;
+  const seated = role === "coach" || role === "sub";
+  const seed = (Math.imul(id, 2654435761) >>> 0) / 4294967296;
+  const intensity = ease((state.tension - 0.12 - seed * 0.21) / 0.4);
+  const stand = seated ? ease((state.tension - 0.22 - seed * 0.39) / 0.29) : 0;
+  if (result) {
+    result.stand = Math.max(result.stand, stand);
+    return result;
+  }
+  if (cue?.kind === "goal" && cue.goal?.kind === "consolation") return;
+  const manager = role === "manager";
+  const returned = sinceOff !== undefined && sinceOff >= 0 && sinceOff < 14;
+  if (!intensity && !(manager && state.watch) && !returned) return;
+  const body = act();
+  const response = { stand, appeal: 0, step: manager ? intensity : 0, body, watch: 0 };
+  if (intensity) {
+    body.lean = intensity * (seated ? 0.31 - 0.13 * stand : 0.19);
+    body.nod = -0.65 * body.lean;
+    if (manager) {
+      pose(body.arms[team], intensity, -0.91, 0.21, -0.45);
+      body.arms[team].palmUp = 0.84;
+    }
+  } else if (manager) {
+    response.watch = state.watch;
+    body.nod = 0.55 * state.watch;
+    body.twist = -0.19 * state.watch;
+    pose(body.arms[0], state.watch, -0.51, 0.08, -1.76);
+    body.arms[0].swivel = 1.2;
+  } else if (returned) {
+    const t = sinceOff;
+    const down = span(t, 0.12, 0.74, 7 + seed * 4, 2.2);
+    body.lean = 0.24 * down;
+    body.nod = 0.53 * down;
+    body.shake = 0.25 * sin(t * 5) * span(t, 1, 0.45, 2.45, 0.68);
+    body.upset = 0.84 * down;
+    if (seed < 0.59) hold(body.arms[team], "brow", span(t, 1.42, 0.69, 4 + seed, 0.92));
+  }
+  return response;
 }

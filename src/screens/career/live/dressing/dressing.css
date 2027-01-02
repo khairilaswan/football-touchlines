@@ -29,6 +29,15 @@
   pointer-events: none;
   overflow: hidden;
 }
+.tt-room .talk-skip {
+  position: absolute;
+  z-index: 2;
+  right: 12px;
+  top: 12px;
+  color: white;
+  background: #111b28e8;
+  border: 1px solid #ffffff52;
+}
 .talk-wait {
   position: absolute;
   inset: 0;
