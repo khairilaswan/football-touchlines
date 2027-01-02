@@ -467,7 +467,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         float root=closeUp>0.?.5*mottle(b*vec3(1500.,620.,1500.))+.5*mottle(b*vec3(560.,330.,560.)+3.)-.5:0.;
         float crop=hairCover(b+vec3(0.,.013,-.013)*(root*closeUp+.15*sin(92.*b.x)),faceShape.w);
         // Clipped sides let the skin through, more of it the shorter they are.
-        crop*=(1.-hairShaved(b))*mix(.04,1.,hairFaded(b)*(1.+.8*root));
+        crop*=(1.-hairShaved(b))*mix(.04,1.,min(1.,hairFaded(b)*(1.6+.8*root)));
         col=mix(col,hairColour*(1.+noise*.7),clamp(crop,0.,1.)*look.z);
         // Contact shading at the socket, nostrils and below the jaw.
         vec2 eye=vec2((ax-.031)/.024,(b.y-.683)/.013);
@@ -868,9 +868,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       armbandInk.set(ink);
       const dna = profile.a;
       features.set(
-        0.77 + (0.46 * (dna.beard_density ?? 50)) / 100,
-        dna.eye_shape === "upturned" ? 0.002 : dna.eye_shape === "downturned" ? -0.002 : 0,
-        dna.face_shape === "long" ? -0.008 : dna.face_shape === "round" ? 0.005 : 0,
+        0.77 + (0.46 * (dna.beard_density || 50)) / 100,
+        0.002 * profile.head.lines.eye_tilt,
+        -0.008 * profile.head.lines.chin_length,
         0,
       );
       const hairy = hairdo(dna),
@@ -879,9 +879,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       edge.fade.copy(fade);
       edge.left.copy(left);
       // Skin shows between locs and braids.
-      painted = { far: cut.scalp, near: profile.shaved || !hairy ? 0.16 : hairy.locks?.rows ? 0.34 : hairy.locks?.shape ? 0.55 : hairy.locks ? 0.92 : 0.8, lift: cut.style >= 0 ? 0.013 : 0 };
+      painted = { far: cut.scalp, near: profile.shaved || !hairy ? 0.16 : hairy.locks?.rows ? 0.34 : hairy.locks?.shape ? 0.55 : hairy.locks ? 0.92 : Math.min(0.9, 0.35 + 110 * hairy.clip.top), lift: cut.style >= 0 ? 0.013 : 0 };
       physique.value = T.MathUtils.clamp(1 + 0.35 * profile.morphs.muscle - 0.4 * profile.morphs.mass, 0.45, 1.5);
-      bodyHair.value = T.MathUtils.clamp((0.35 * (dna.beard_density ?? 50)) / 50 + 0.0065 * (profile.seed % 61), 0.05, 0.85);
+      bodyHair.value = T.MathUtils.clamp((0.35 * (dna.beard_density || 50)) / 50 + 0.0065 * (profile.seed % 61), 0.05, 0.85);
       iris.set(EYES[profile.a.eye_colour?.toLowerCase().replace(" ", "_") ?? ""] ?? EYES.brown);
       hair.set(profile.hair);
       beard.set(profile.beard);

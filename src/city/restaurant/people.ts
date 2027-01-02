@@ -1,6 +1,6 @@
 import { randomStream } from "../../screens/career/live/three/surfaces";
 import type { Person } from "../../talk/press3d/person";
-import { dresser, frames, JACKETS, mix, stranger, type Random } from "../../talk/press3d/plan";
+import { clothesOf, dresser, frames, JACKETS, mix, stranger, type Random } from "../../talk/press3d/plan";
 import type { Plan, Seat, Table, Town } from "./plan";
 
 // Who sits where. People of the game come first, and the others fill the room
@@ -97,7 +97,7 @@ export function guests(plan: Plan, hour: Hour, known: Known[], most: number, qui
       out.push({
         ...{ table, seat: t.seats[seats[i]], own: own(), key: k?.key },
         course: r() < 0.85 ? same : course(),
-        person: { seed: k ? k.seed : mix(day, 100 + out.length), ...face, ...(k ? clothes(own, night ? 0.3 : 0.1)() : wear()), glasses: k ? undefined : frames(r, 0.22) },
+        person: { seed: k ? k.seed : mix(day, 100 + out.length), ...face, ...(face.look.outfit ? clothesOf(face.look.outfit) : k ? clothes(own, night ? 0.3 : 0.1)() : wear()), glasses: k ? undefined : frames(r, 0.22) },
       });
     });
   }

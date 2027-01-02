@@ -5,6 +5,7 @@ import {
   DEFAULT_MANAGER_GENDER,
   PILLAR_MAX,
   PILLAR_MIN,
+  PROFILES_STORAGE_KEY,
   adjustPillar,
   buildBackendProfile,
   createDefaultDna,
@@ -82,9 +83,9 @@ test("saved profiles support save, load, edit/update, rename, and delete in loca
       hair_style: "Fade",
       hair_colour: "Dark brown",
       build: "athletic",
-      facial_hair: "stubble" as const,
-      attire: "suit" as const,
-      glasses: false,
+      facial_hair: "stubble",
+      eyewear: "sunglasses",
+      nose_width: 70,
       face_seed: 42,
       photo_data_url: null,
     },
@@ -109,8 +110,21 @@ test("saved profiles support save, load, edit/update, rename, and delete in loca
   assert.equal(backend.birth_date, "1985-01-01");
   assert.equal(backend.gender, "male");
   assert.equal(backend.background, "ex_pro");
+  const { photo_data_url: _, ...look } = baseDraft.appearance;
+  assert.deepEqual(backend.look, look);
 
   // Delete
   const afterDelete = deleteProfileRecord(first.saved.id, storage);
   assert.equal(afterDelete.length, 0);
+});
+
+test("profiles from before the appearance editor keep their beard, clothes and glasses", () => {
+  const storage = memoryStorage(),
+    old = { skin_tone: 3, hair_style: "Fade", hair_colour: "Black", build: "athletic", facial_hair: "full", attire: "knit", glasses: true, face_seed: 42, photo_data_url: null };
+  storage.setItem(PROFILES_STORAGE_KEY, JSON.stringify([{ id: "mgr-1", label: "Old", updatedAt: 1, appearance: old }]));
+  const [{ appearance }] = listSavedProfiles(storage);
+  assert.equal(appearance.facial_hair, "beard");
+  assert.equal(appearance.outfit?.top, "jumper");
+  assert.equal(appearance.eyewear, "glasses");
+  assert.ok(!("attire" in appearance) && !("glasses" in appearance));
 });

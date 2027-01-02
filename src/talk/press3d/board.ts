@@ -2,6 +2,7 @@ import * as T from "three";
 import { ink, readable, stamp, wordmark, type Mark, type TeamBrand } from "../../screens/career/live/three/brand";
 import { texture } from "../../screens/career/live/three/surfaces";
 import { BADGES } from "./cloth";
+import type { Person } from "./person";
 
 // Everything with words or logos on it: the board behind the manager, the
 // front of the table, name cards, labels, and the chest of a club top.
@@ -136,6 +137,14 @@ export function bottleLabel({ brand, ...club }: Club) {
 }
 
 /** Crest and maker on the chest of a club top, see `BADGES`. */
+/** What the club gives to everybody who works for it. `chest` is the picture of `badges`. */
+export const tracksuit = (club: Club, chest: T.Texture): Pick<Person, "top" | "trousers" | "shoes" | "socks"> => ({
+  top: { kind: "zip", weave: "jersey", colour: ground(club), second: club.secondary, badges: chest },
+  trousers: { weave: "chino", colour: "#1f2328" },
+  shoes: ["#1d1f22", "#1d1f22", "#e8e8e3"],
+  socks: "#1a1c1f",
+});
+
 export function badges(club: Club, back: string) {
   const k = 512 / BADGES.width,
     map = texture(512, Math.round(BADGES.height * k), (g) => {

@@ -1423,6 +1423,8 @@ export interface MatchLook {
   posture?: string;
   gait?: string;
   run_style?: string;
+  /** Before grey hair or a dye. */
+  natural_hair_colour?: string;
   dyed_hair_colour?: string | null;
   hair_accessory?: string | null;
   /** A hex colour. */
@@ -1434,6 +1436,35 @@ export interface MatchLook {
   frame_colour?: string;
   scars?: { place: string; size: number }[];
   tattoos?: { place: string; size: number }[];
+  // Proportions of the face that somebody set by hand, from 1 to 100. What is missing comes from the face seed.
+  face_width?: number;
+  jaw_width?: number;
+  chin_length?: number;
+  chin_depth?: number;
+  eye_spacing?: number;
+  eye_depth?: number;
+  eye_height?: number;
+  eye_tilt?: number;
+  nose_width?: number;
+  nose_length?: number;
+  nose_bridge?: number;
+  mouth_width?: number;
+  mouth_corners?: number;
+  outfit?: LookOutfit | null;
+}
+
+/** Clothes that were picked for a person. Colours are hex. */
+export interface LookOutfit {
+  top: "jacket" | "shirt" | "jumper" | "zip" | "hoodie";
+  colour: string;
+  pattern?: "plain" | "stripes" | "check" | "marl" | "hoops" | null;
+  second?: string | null;
+  /** The shirt under a suit. */
+  under?: string | null;
+  tie?: string | null;
+  trousers: "wool" | "chino" | "denim";
+  trousers_colour: string;
+  shoes: string;
 }
 
 export type DugoutStaffStation = "assistant" | "physio" | "analyst" | "coach";

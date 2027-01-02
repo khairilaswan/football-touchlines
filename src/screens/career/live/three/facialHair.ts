@@ -33,7 +33,7 @@ export function facialHair(p: Identity) {
       .005 * ((Math.floor(head.beard / 9) % 3) - 1), head.beard < 27 ? -1 : 1),
     parts: new T.Vector4(full, strap, chin, Math.max(bars, lip === 5 ? 1.6 : 0)),
     /** The last is how thick it grows. */
-    lip: new T.Vector4(lip, soul, chops, .55 + .009 * (a.beard_density ?? 50)),
+    lip: new T.Vector4(lip, soul, chops, .55 + .009 * (a.beard_density || 50)),
   };
 }
 

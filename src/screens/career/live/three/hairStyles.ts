@@ -270,13 +270,19 @@ const natural = ({ clip, locks }: Hairdo) => {
   return most < 0.006 ? 1 : most < 0.045 ? 2 : most < 0.15 ? 3 : most < 0.33 ? 4 : 5;
 };
 
+/** How long the hair of a style is by itself, as a place in the sizes from "shaved" to "very_long". 0 is none. */
+export function usualLength(look: Partial<MatchLook>) {
+  const style = named(look.hair_style ?? "");
+  return style ? natural(style) : 0;
+}
+
 /** The hair of one person, or null without any. A style can be worn longer or shorter, fuller or thinner, and straighter or curlier. */
 export function hairdo(look: Partial<MatchLook>): Hairdo | null {
   const style = named(look.hair_style ?? "");
   if (!style || look.hair_length === "shaved" || (look.baldness ?? 0) > 85) return null;
   const size = SIZES.indexOf(look.hair_length ?? "");
   const by = size < 1 ? 1 : Math.min(1.45, Math.max(0.68, 1 + 0.17 * (size - natural(style)))),
-    full = 1 + 0.35 * (((look.hair_density ?? 50) - 50) / 50);
+    full = 1 + 0.35 * (((look.hair_density || 50) - 50) / 50);
   const { clip, locks } = style,
     worn = look.hair_accessory,
     band = worn === "headband" || worn === "bandana" || worn === "alice_band" ? worn : /headband/i.test(look.hair_style ?? "") ? "headband" : undefined;

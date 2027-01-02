@@ -5,25 +5,20 @@ import type { Piece } from "../home/types";
 import type { Company } from "../home/viewer";
 import { contactShadows } from "../screens/career/live/three/contactShadows";
 import { presets, type Quality } from "../screens/career/live/three/quality";
-import { badges, ground, type Club } from "../talk/press3d/board";
+import { badges, ground, tracksuit, type Club } from "../talk/press3d/board";
 import { Guest, type Reaction, type Scene } from "../talk/press3d/guest";
 import { dress, type Person } from "../talk/press3d/person";
 import { forget, type Loaded } from "../talk/press3d/room";
-import { JACKETS, KNITS, SHIRTS, SHOES, TROUSERS } from "../talk/press3d/plan";
+import { clothesOf, JACKETS, KNITS, SHIRTS, SHOES, TROUSERS } from "../talk/press3d/plan";
 import type { Visitor } from "./visitors";
 
 // The people across the desk in a meeting.
 
 /** What somebody wears who comes to the office. Those of the club come in its tracksuit. */
-function worn({ kind, id }: Visitor, club: Club, chest: T.Texture): Pick<Person, "top" | "trousers" | "shoes" | "socks"> {
+function worn({ kind, id, look }: Visitor, club: Club, chest: T.Texture): Pick<Person, "top" | "trousers" | "shoes" | "socks"> {
   const of = <V>(list: readonly V[]) => list[id % list.length];
-  if (kind === "player" || kind === "staff")
-    return {
-      top: { kind: "zip", weave: "jersey", colour: ground(club), second: club.secondary, badges: chest },
-      trousers: { weave: "chino", colour: "#1f2328" },
-      shoes: ["#1d1f22", "#1d1f22", "#e8e8e3"],
-      socks: "#1a1c1f",
-    };
+  if (kind === "player" || kind === "staff") return tracksuit(club, chest);
+  if (look.outfit) return clothesOf(look.outfit);
   const top = kind === "owner" || kind === "agent" ? of(JACKETS) : kind === "guardian" ? of(KNITS) : of(SHIRTS);
   return { top, trousers: TROUSERS[2], shoes: SHOES[1], socks: "#1d2024" };
 }

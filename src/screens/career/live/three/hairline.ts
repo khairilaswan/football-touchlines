@@ -24,7 +24,8 @@ const PEAK: Record<string, [peak: number, temples: number]> = {
   receding: [0.002, 0.012],
 };
 const SIDEBURNS: Record<string, number> = { none: 0.694, short: 0.681, medium: 0.669, long: 0.652, mutton: 0.645 };
-export const noEdges = (): Edges => ({ line: new T.Vector4(), fade: new T.Vector4(0, 0.001), left: new T.Vector3(0, 0, SIDEBURNS.medium) });
+// A new Vector4 has a 1 at its end, which would be a bald crown.
+export const noEdges = (): Edges => ({ line: new T.Vector4(0, 0, 0, 0), fade: new T.Vector4(0, 0.001, 0, 0), left: new T.Vector3(0, 0, SIDEBURNS.medium) });
 export function edges(look: Partial<MatchLook>, recess: number, clip?: Clip): Edges {
   const [peak, temples] = PEAK[look.hairline ?? ""] ?? [0, 0],
     parted = look.parting === "right" ? -1 : 1;

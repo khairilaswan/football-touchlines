@@ -6,10 +6,11 @@ import { freeAthlete } from "../../screens/career/live/three/athleteModel";
 import { contactShadows } from "../../screens/career/live/three/contactShadows";
 import { broadcastLens } from "../../screens/career/live/three/lens";
 import { pixelRatio, presets, ResolutionGovernor, type Quality } from "../../screens/career/live/three/quality";
-import { badges, ground, type Club } from "./board";
+import { badges, ground, tracksuit, type Club } from "./board";
 import { Guest, type Chair, type Job, type Reaction, type Scene } from "./guest";
 import { dress, type Dressed, type Person } from "./person";
-import { attendance, fondness, GUEST, MANAGER, officer, officerAt, STAGE, televisions, tension, type Cue, type Seat, type Voice } from "./plan";
+import { attendance, clothesOf, fondness, GUEST, MANAGER, officer, officerAt, STAGE, televisions, tension, type Cue, type Seat, type Voice } from "./plan";
+import { MANAGER_SEED } from "../../ui/me";
 import { article, flashAt, handheld, laptop, pad, pen, phone, solid, stills } from "./props";
 import { pressRoom } from "./stage";
 import { loadWardrobe } from "./wardrobe";
@@ -35,7 +36,7 @@ export interface PressSetup {
   reporters: Pick<Reporter, "id" | "name" | "medium" | "outlet">[];
   /** How the game draws a reporter elsewhere. */
   face(id: number): Partial<MatchLook>;
-  manager: { name: string; sex: Person["sex"]; look: Partial<MatchLook>; glasses: boolean };
+  manager: { name: string; sex: Person["sex"]; look: Partial<MatchLook> };
   /** Somebody from the club beside the manager. */
   guest?: { name: string; role: string; seed: number; sex: Person["sex"]; look: Partial<MatchLook> };
   /** Chooses the strangers, and stays the same for a conference. */
@@ -189,15 +190,10 @@ export async function mountPress(canvas: HTMLCanvasElement, setup: PressSetup, w
     chest = badges(club, colour);
   spare.push(chest, glare, ...pages);
   /** What the club gives to those at the table. */
-  const tracksuit: Omit<Person, "seed" | "sex" | "look"> = {
-    top: { kind: "zip", weave: "jersey", colour, second: club.secondary, badges: chest },
-    trousers: { weave: "chino", colour: "#1f2328" },
-    shoes: ["#1d1f22", "#1d1f22", "#e8e8e3"],
-    socks: "#1a1c1f",
-  };
-  const { sex, look: face, glasses } = setup.manager;
-  const boss = seat(MANAGER, "table", { ...tracksuit, seed: setup.house + 7, sex, look: face, glasses: glasses ? "#1b1c1f" : undefined }, 0.37);
-  const mate = setup.guest && seat(GUEST, "table", { ...tracksuit, seed: setup.guest.seed, sex: setup.guest.sex, look: setup.guest.look }, 0.83);
+  const uniform = tracksuit(club, chest);
+  const { sex, look: face } = setup.manager;
+  const boss = seat(MANAGER, "table", { ...uniform, ...(face.outfit && clothesOf(face.outfit)), seed: MANAGER_SEED, sex, look: face }, 0.37);
+  const mate = setup.guest && seat(GUEST, "table", { ...uniform, seed: setup.guest.seed, sex: setup.guest.sex, look: setup.guest.look }, 0.83);
   const aide = seat(officerAt(!!mate), "papers", officer(setup.house), 0.71);
   const everybody = [...press, boss, ...(mate ? [mate] : []), aide],
     byId = new Map(press.flatMap((p) => (p.reporter === undefined ? [] : [[p.reporter, p] as const])));

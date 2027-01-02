@@ -136,7 +136,9 @@ export function hairFur(budget: Budget) {
         float dense=hairCover(position+vec3(0.,.002,-.002)*lock,0.);
         float faded=hairFaded(position);
         dense*=mix(.05,1.,faded);
-        grow*=smoothstep(.08,.93,dense)*mix(.12,1.,faded);
+        grow*=smoothstep(.08,.93,dense)*smoothstep(.12,1.,faded);
+        // The skin of the closest picture is rounder than this mesh, by up to a millimetre.
+        if(grow>.0008)transformed+=normal*.001*smoothstep(.0,.5,dense);
         // Combed over the top, and down at the sides.
         vec3 comb=mix(vec3(position.x*3.,-1.,-.25),vec3(position.x*2.,.15*(1.-cutForm.z),cutForm.z),top);
         comb.x+=top*(-.73*hairLine.y+.19*lock)+parting*.34*sign(partAt);

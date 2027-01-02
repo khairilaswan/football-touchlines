@@ -11,6 +11,9 @@ import type { Budget } from "./quality";
 // Somebody's hair near the camera: short hair as fur, and what is longer as
 // locks over it. From further away the modelled cap of hair does as well.
 
+/** Hair up to this long, in metres, has no depth of its own. */
+const STUBBLE = 0.006;
+
 export function hairOn(art: AthleteArt, budget: Budget, mesh: T.SkinnedMesh, surface: AthleteSurface) {
   const fur = hairFur(budget),
     strands = hairStrands();
@@ -42,7 +45,8 @@ export function hairOn(art: AthleteArt, budget: Budget, mesh: T.SkinnedMesh, sur
     /** True where it takes the place of the modelled cap. */
     show(level: number) {
       const near = fur.layers(level),
-        layers = style ? near : 0;
+        // Clippers leave so little that it is painted on the skin.
+        layers = style && (style.locks || style.clip.top > STUBBLE) ? near : 0;
       surface.capped(!near);
       pelt.visible = layers > 0;
       locks.visible = layers > 0 && !!(style?.locks || style?.band);

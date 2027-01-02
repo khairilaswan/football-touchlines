@@ -98,8 +98,18 @@ export function dressed(art: AthleteArt, budget: Budget, body: Budget, person: M
     surface,
     /** The same man in another kit. */
     wear(next: Outfit) {
+      outfit = next;
       choice = cut(next);
       style = surface.dress(player, profile, next, undefined, choice);
+      show();
+    },
+    /** The same man with another face, hair or build. */
+    restyle(next: Parameters<typeof identity>[2]) {
+      Object.assign(profile, identity(person.id, player, next, art.meta));
+      style = surface.dress(player, profile, outfit, undefined, choice);
+      hair?.dress(profile);
+      fitRig(mesh, profile, outfit.keeper, true);
+      wearFit(mesh, choice);
       show();
     },
     /** `pixels` is how tall he would be if he stood up. */

@@ -252,21 +252,21 @@ export function shuffled(kit: KitFull, random: () => number): KitFull {
 
 // -------------------------------------------------------------- the way back
 
-export interface History {
-  past: KitSet[];
-  now: KitSet;
-  next: KitSet[];
+export interface History<V = KitSet> {
+  past: V[];
+  now: V;
+  next: V[];
   /** What the last change was about, and when. A colour that is being dragged is one change. */
   mark?: string;
   at?: number;
 }
 const KEEP = 100,
   TOGETHER = 900;
-export const begin = (now: KitSet): History => ({ past: [], now, next: [] });
-export function change(h: History, now: KitSet, mark: string, at: number): History {
+export const begin = <V>(now: V): History<V> => ({ past: [], now, next: [] });
+export function change<V>(h: History<V>, now: V, mark: string, at: number): History<V> {
   const on = mark === h.mark && at - (h.at ?? 0) < TOGETHER && h.past.length > 0;
   return { past: on ? h.past : [...h.past, h.now].slice(-KEEP), now, next: [], mark, at };
 }
-export const undo = (h: History): History => (h.past.length ? { past: h.past.slice(0, -1), now: h.past[h.past.length - 1], next: [h.now, ...h.next] } : h);
-export const redo = (h: History): History => (h.next.length ? { past: [...h.past, h.now], now: h.next[0], next: h.next.slice(1) } : h);
+export const undo = <V>(h: History<V>): History<V> => (h.past.length ? { past: h.past.slice(0, -1), now: h.past[h.past.length - 1], next: [h.now, ...h.next] } : h);
+export const redo = <V>(h: History<V>): History<V> => (h.next.length ? { past: [...h.past, h.now], now: h.next[0], next: h.next.slice(1) } : h);
 export const unsaved = (a: KitSet, b: KitSet) => JSON.stringify(a) !== JSON.stringify(b);

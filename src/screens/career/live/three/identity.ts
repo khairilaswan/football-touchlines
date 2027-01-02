@@ -1,5 +1,5 @@
 import * as T from "three";
-import { HAIR_COLOURS, SKIN_TONES } from "../../../../components/Face";
+import { hairColour, SKIN_TONES } from "../../../../components/looks";
 import type { MatchLook, MatchPlayer } from "../../../../types";
 import type { AthleteMeta } from "./athleteModel";
 import { movementStyle } from "./gait";
@@ -18,11 +18,14 @@ const faces = [
   [6, 7],
 ];
 
+/** What decides the face of somebody where the look leaves it open. `id` is the number of the player or of staff. */
+export const faceSeed = (id: number, look: Partial<MatchLook>) => ((look.face_seed ?? 0) % 2147483647) ^ Math.imul(id, 9187);
+
 // Resolve once per identity change. Older team sheets have no visual DNA.
 // Keep all variation stable across a substitution, camera cut or saved replay.
 export function identity(id: number, player?: MatchPlayer, look?: MatchLook, model?: AthleteMeta) {
   const a: Partial<MatchLook> = look ?? {};
-  const seed = ((a.face_seed ?? 0) % 2147483647) ^ Math.imul(id, 9187);
+  const seed = faceSeed(id, a);
   const random = randomStream(seed);
   const head = portrait(seed, a);
   const tone = clamp((a.skin_tone || Math.ceil(random() * 6)) - 1, 0, 5);
@@ -37,11 +40,11 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook, mod
   const face = faces[tone][random() < 0.5 ? 0 : 1];
   const style = a.hair_style || ["Short crop", "Fade", "Quiff", "Buzz", "Messy", "Slick", "Crew", "Fringe", "Curly"][Math.floor(random() * 9)];
   const hair = gray(
-    HAIR_COLOURS[a.dyed_hair_colour || a.hair_colour || ""] ?? ["#281d15", "#50372a", "#181613", "#785339"][Math.floor(random() * 4)],
+    hairColour(a.dyed_hair_colour || a.hair_colour) ?? ["#281d15", "#50372a", "#181613", "#785339"][Math.floor(random() * 4)],
     a.greying,
   );
-  const beard = gray(HAIR_COLOURS[a.beard_colour || ""] ?? hair, a.beard_greying);
-  const brows = gray(HAIR_COLOURS[a.brow_colour || ""] ?? HAIR_COLOURS[a.hair_colour || ""] ?? hair, a.greying);
+  const beard = gray(hairColour(a.beard_colour || (a.dyed_hair_colour && a.hair_colour)) ?? hair, a.beard_greying);
+  const brows = gray(hairColour(a.brow_colour) ?? hairColour(a.hair_colour) ?? hair, a.greying);
   const curl = a.hair_texture === "coily" ? 1 : a.hair_texture === "curly" ? 0.8 : a.hair_texture === "wavy" ? 0.45 : 0.09;
   const shaved = /shaved|bald/i.test(style) || a.hair_length === "shaved" || (a.baldness ?? 0) > 85;
   const buzz = /buzz/i.test(style) || a.hair_length === "buzz";
@@ -73,7 +76,7 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook, mod
     shoulders,
     cheeks: wide + 0.34 * axis(a.cheek_fullness),
     jaw: jaw + (a.chin === "square" ? 0.32 : a.chin === "pointed" ? -0.46 : 0),
-    nose: /broad|wide|prominent|hooked|aquiline/.test(a.nose ?? "") ? 0.86 : /small|narrow|button|flat/.test(a.nose ?? "") ? -0.75 : 0,
+    nose: clamp(head.lines.nose_width, -1, 1),
     features:
       (a.eye_shape === "round" ? 0.4 : a.eye_shape === "deep_set" ? 0.52 : a.eye_shape === "hooded" ? -0.35 : -0.1) +
       0.42 * axis(a.cheekbones) +

@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { Who } from "../types";
 import { useStudioArt } from "../studio/art";
 import Face, { lookFromSeed, type FaceLook } from "../components/Face";
-import { introApi } from "../intro/api";
 import HoverCard from "./HoverCard";
+import { myLook, useMe } from "./me";
 import { EntityCardView, loadEntityCard, type EntityCardData } from "./EntityCard";
 import { useGameNav } from "./GameNav";
 import { defaultAttireForWho, resolveAvatarSource, userAvatarLabel } from "../talk/chatHelpers";
@@ -54,45 +54,6 @@ export function initials(name: string): string {
 }
 
 const keyOf = (w: Who) => ("id" in w ? `${w.kind}:${w.id}` : w.kind);
-
-/** Cached manager profile look so user bubbles render their customized procedural face when no studio photo exists. */
-let cachedUserLookPromise: Promise<FaceLook | null> | null = null;
-function loadUserLook(): Promise<FaceLook | null> {
-  if (!cachedUserLookPromise) {
-    cachedUserLookPromise = introApi
-      .myProfile()
-      .then((p) => {
-        const l = p?.profile?.look;
-        if (!l || !l.hair_style) return null;
-        return {
-          skin_tone: l.skin_tone,
-          hair_style: l.hair_style,
-          hair_colour: l.hair_colour,
-          build: "athletic",
-          face_seed: l.face_seed,
-          attire: "tracksuit",
-        } as FaceLook;
-      })
-      .catch(() => null);
-  }
-  return cachedUserLookPromise;
-}
-
-function useUserLook(isUser: boolean): FaceLook | null {
-  const [look, setLook] = useState<FaceLook | null>(null);
-  useEffect(() => {
-    if (!isUser) {
-      setLook(null);
-      return;
-    }
-    let live = true;
-    loadUserLook().then((l) => live && setLook(l));
-    return () => {
-      live = false;
-    };
-  }, [isUser]);
-  return look;
-}
 
 /** The card behind a person (kit colours, mood, trust), or null. */
 function useCard(who: Who | null): EntityCardData | null {
@@ -146,7 +107,8 @@ export default function ChatFace({
   const art = useStudioArt(who, "face");
   const card = useCard(who);
   const isUser = who?.kind === "user";
-  const userLook = useUserLook(isUser);
+  const me = useMe(isUser);
+  const userLook = useMemo(() => me && myLook(me.profile), [me]);
   const nav = useGameNav();
   const person = !!who && who.kind !== "user";
   const fallback = person ? standing(card?.mood ?? card?.trust ?? null) : null;

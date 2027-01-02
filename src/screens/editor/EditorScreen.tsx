@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, label } from "../../api";
 import type { Cell, EditorInfo, Grid, Id, Issue, MergeMode, Table } from "../../types";
-import Face, { BUILDS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, lookFromSeed, type FaceLook } from "../../components/Face";
+import Face, { lookFromSeed, type FaceLook } from "../../components/Face";
 import Crest from "../../components/Crest";
 import ClubKits from "../../studio/kits/ClubKits";
+import PersonLook from "../../studio/looks/PersonLook";
 import { studioApi } from "../../studio/api";
 import { refreshArt, useStudioArt } from "../../studio/art";
 import type { Target } from "../../studio/types";
@@ -495,6 +496,7 @@ function RecordForm({
   const [fields, setFields] = useState<[string, Cell][]>([]);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [title, setTitle] = useState("");
+  const [saved, setSaved] = useState<Partial<FaceLook>>({});
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
@@ -502,6 +504,7 @@ function RecordForm({
     () =>
       api.editorRecord(table, id).then((r) => {
         setFields(flatten(r));
+        setSaved((r.appearance as Partial<FaceLook>) ?? {});
         setEdits({});
         setUploadMsg(null);
         const person = r.person as Record<string, string> | undefined;
@@ -594,6 +597,7 @@ function RecordForm({
   const hasAppearance = fieldMap.has("appearance.skin_tone");
   const liveLook: FaceLook = hasAppearance
     ? {
+        ...saved,
         skin_tone: Math.max(1, Math.min(6, Number(val("appearance.skin_tone", "3")) || 3)),
         hair_style: val("appearance.hair_style", "Short crop") || "Short crop",
         hair_colour: val("appearance.hair_colour", "Brown") || "Brown",
@@ -695,86 +699,15 @@ function RecordForm({
                 </div>
               </div>
               {hasAppearance && (
-                <div style={{ flex: 1, minWidth: 220 }}>
-                  <div className="form-grid">
-                    <label className="field">
-                      <span>Skin tone</span>
-                      <div className="row tight">
-                        {SKIN_TONES.map((hex, idx) => {
-                          const tone = idx + 1;
-                          return (
-                            <button
-                              key={tone}
-                              type="button"
-                              title={`Skin tone ${tone}`}
-                              onClick={() => setField("appearance.skin_tone", String(tone))}
-                              style={{
-                                width: 22,
-                                height: 22,
-                                padding: 0,
-                                borderRadius: "50%",
-                                background: hex,
-                                border: liveLook.skin_tone === tone ? "2px solid var(--accent)" : "1px solid var(--border)",
-                              }}
-                            />
-                          );
-                        })}
-                      </div>
-                    </label>
-                    <label className="field">
-                      <span>Hair style</span>
-                      <select
-                        value={liveLook.hair_style}
-                        onChange={(e) => setField("appearance.hair_style", e.target.value)}
-                      >
-                        {!HAIR_STYLES.includes(liveLook.hair_style) && (
-                          <option value={liveLook.hair_style}>{liveLook.hair_style}</option>
-                        )}
-                        {HAIR_STYLES.map((hs) => (
-                          <option key={hs} value={hs}>
-                            {hs}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="field">
-                      <span>Hair colour</span>
-                      <select
-                        value={liveLook.hair_colour}
-                        onChange={(e) => setField("appearance.hair_colour", e.target.value)}
-                      >
-                        {!(liveLook.hair_colour in HAIR_COLOURS) && (
-                          <option value={liveLook.hair_colour}>{liveLook.hair_colour}</option>
-                        )}
-                        {Object.keys(HAIR_COLOURS).map((hc) => (
-                          <option key={hc} value={hc}>
-                            {hc}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="field">
-                      <span>Build</span>
-                      <select value={liveLook.build} onChange={(e) => setField("appearance.build", e.target.value)}>
-                        {BUILDS.map((b) => (
-                          <option key={b} value={b}>
-                            {label(b)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  <div className="row tight" style={{ marginTop: 8 }}>
-                    <button
-                      type="button"
-                      className="secondary small"
-                      onClick={() => setField("appearance.face_seed", String(Math.floor(Math.random() * 9_000_000) + 1))}
-                    >
-                      Randomise facial features
-                    </button>
-                    <span className="muted small">Remember to click Save changes to keep face edits.</span>
-                  </div>
-                </div>
+                <PersonLook
+                  table={table}
+                  id={id}
+                  waiting={Object.keys(edits).length > 0}
+                  onSaved={() => {
+                    onSaved(`Saved the look of ${title}.`, []);
+                    load().catch((e) => onError(String(e)));
+                  }}
+                />
               )}
             </div>
             {uploadMsg && <p className="small good" style={{ marginTop: 8 }}>{uploadMsg}</p>}

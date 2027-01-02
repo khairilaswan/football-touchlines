@@ -1,4 +1,4 @@
-import { HAIR_COLOURS } from "../../../../components/Face";
+import { hairColour } from "../../../../components/looks";
 import type { Identity } from "./identity";
 import { randomStream } from "./surfaces";
 
@@ -77,7 +77,7 @@ export function details(g: CanvasRenderingContext2D, p: Identity, keeper: boolea
     spot(39 * s, 131, a.eye_shape === "round" ? 6 : 5, iris + "aa");
     spot(39 * s, 131, 2.9, "#18110fbe");
     spot(39 * s - 1.5, 129, 1.1, "#fcfbf3bc");
-    const brow = HAIR_COLOURS[a.brow_colour ?? ""] ?? hair;
+    const brow = hairColour(a.brow_colour) ?? hair;
     stroke(brow + "67", 2 + (a.brow_thickness || 50) * 0.07, 14 * s, 113, 35 * s, a.brow_shape === "arched" ? -9 : -4);
     stroke(brow + "56", 2 + (a.brow_thickness || 50) * 0.04, 49 * s, a.brow_shape === "arched" ? 104 : 109, 17 * s, 6);
     g.restore();

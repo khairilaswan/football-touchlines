@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { money, niceDate, ordinal } from "../api";
 import type { CareerHeader } from "../types";
 import type { Tab } from "../screens/career/CareerScreen";
 import Face, { lookFromSeed } from "../components/Face";
 import PortraitFrame from "../studio/PortraitFrame";
+import { forgetMe, MANAGER_SEED, myLook } from "../ui/me";
 import Tabs from "../ui/Tabs";
 import Modal from "../ui/Modal";
 import { introApi } from "../intro/api";
@@ -11,6 +12,8 @@ import type { MyProfile, RetirementSummary } from "../intro/types";
 import RetireLegacyModal from "./RetireLegacyModal";
 import "../intro/intro.css";
 import "./profileActions.css";
+
+const LookEditor = lazy(() => import("../studio/looks/LookEditor"));
 
 type View = "overview" | "career" | "people" | "money";
 
@@ -34,6 +37,7 @@ export default function MyProfilePanel({ refresh, header, onTab }: { refresh: nu
   const [actionBusy, setActionBusy] = useState(false);
   const [legacyModal, setLegacyModal] = useState<{ summary: RetirementSummary | null; step: "legacy" | "new_manager" } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [styling, setStyling] = useState(false);
 
   useEffect(() => {
     introApi
@@ -64,7 +68,7 @@ export default function MyProfilePanel({ refresh, header, onTab }: { refresh: nu
   if (!p) return <p className="muted">Loading…</p>;
 
   const pr = p.profile;
-  const look = pr.look.hair_style ? { ...pr.look, build: "athletic" } : { ...lookFromSeed(`me-${header.club_id}`) };
+  const look = myLook(pr) ?? lookFromSeed(`me-${header.club_id}`);
   const born = [pr.birth_city, pr.birth_country].filter(Boolean).join(", ");
   const conf = Math.round(p.board_confidence);
   const isSpectator = Boolean(header.retired_spectator);
@@ -129,6 +133,9 @@ export default function MyProfilePanel({ refresh, header, onTab }: { refresh: nu
                 : `${p.role} of ${p.club} · ${years(p.days_in_job)} in the job`}
           </p>
         </div>
+        <button type="button" className="secondary" onClick={() => setStyling(true)}>
+          Change appearance
+        </button>
         <div className="car-actions-menu" ref={menuRef}>
           <button
             type="button"
@@ -521,6 +528,23 @@ export default function MyProfilePanel({ refresh, header, onTab }: { refresh: nu
             </button>
           </div>
         </Modal>
+      )}
+
+      {styling && (
+        <Suspense>
+          <LookEditor
+            name={p.name}
+            role={isSpectator ? "Retired" : p.role}
+            start={look}
+            sitter={{ kind: "person", seed: MANAGER_SEED, sex: pr.gender === "female" ? "woman" : "man", club: { name: header.club, ...header.kit } }}
+            onSave={async (next) => {
+              setP(await introApi.saveMyLook({ ...next, face_seed: next.face_seed ?? 0 }));
+              forgetMe();
+              return "Your new look is saved.";
+            }}
+            onClose={() => setStyling(false)}
+          />
+        </Suspense>
       )}
 
       {legacyModal && (
