@@ -1457,6 +1457,19 @@ pub struct DayPlan {
     /// Confirmed non-training meetings, travel, and club events scheduled on this date.
     #[serde(default)]
     pub events: Vec<DayEvent>,
+    /// When the first team eats together in the canteen, in minutes after midnight.
+    #[serde(default)]
+    pub lunch: Option<u16>,
+}
+
+/// The first free hour at midday. Nobody eats at the club on match day, on a
+/// rest day, or the day after a match, when the players go home at noon.
+fn lunch_hour(hourly: &[Session], rest_day: bool, match_near: bool) -> Option<u16> {
+    if rest_day || match_near {
+        return None;
+    }
+    let mut midday = HOUR_STARTS.into_iter().zip(hourly).filter(|(start, _)| (12 * 60..14 * 60).contains(start));
+    midday.find(|(_, s)| !s.is_active_player()).map(|(start, _)| start)
 }
 
 /// Confirmed non-training club event/meeting/travel shown on a Squad Schedule date column.
@@ -2024,6 +2037,7 @@ fn day_plan_inner(world: &World, career: &Career, date: Date, index: Option<&Day
     };
     let conflicts = if planned { day_conflicts_inner(career, date, &hourly, index) } else { Vec::new() };
     let load = if planned { hourly_day_load(&hourly) * t.intensity.load() } else { 0.0 };
+    let lunch = lunch_hour(&hourly, rest_day || !planned, today.is_some() || after);
     DayPlan {
         date,
         sessions,
@@ -2044,6 +2058,7 @@ fn day_plan_inner(world: &World, career: &Career, date: Date, index: Option<&Day
         match_away,
         match_kickoff,
         events,
+        lunch,
     }
 }
 
@@ -2091,6 +2106,7 @@ fn team_day(t: &Training, today: Date, date: Date) -> DayPlan {
         match_away: false,
         match_kickoff: None,
         events: Vec::new(),
+        lunch: None,
     }
 }
 

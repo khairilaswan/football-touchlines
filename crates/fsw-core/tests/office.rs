@@ -2,7 +2,7 @@
 
 use fsw_core::career::commercial::{self, CommercialAction, Slot};
 use fsw_core::career::news::{self, Category, RumourStatus};
-use fsw_core::career::{self, schedule, Career, Seat, Stop};
+use fsw_core::career::{self, schedule, Career, FixtureKind, Seat, Stop};
 use fsw_core::model::{Id, World};
 use fsw_core::{generate, Pack};
 
@@ -128,11 +128,18 @@ fn the_news_desk_covers_a_season() {
     let (pack, mut world, club) = setup(44, 2);
     // An owner-manager cannot be sacked, so the whole season is reported.
     let mut c = career::new_career(&mut world, club, Seat::club(true, true)).unwrap();
-    season(&mut world, &mut c, &pack, |_, _| {});
+    let mut league_days = Vec::new();
+    season(&mut world, &mut c, &pack, |_, c| {
+        let ours = c.season.fixtures.iter().filter(|f| f.kind == FixtureKind::League && (f.home == club || f.away == club));
+        league_days = ours.map(|f| f.date).collect();
+    });
     let items = &c.news.items;
     let count = |cat: Category| items.iter().filter(|i| i.category == cat).count();
     let ours = items.iter().filter(|i| i.category == Category::Match && i.clubs.contains(&club)).count();
-    let league_games = 46;
+    // The desk keeps its last stories only, and a busy season has more than that.
+    let oldest = items[0].date;
+    let league_games = league_days.iter().filter(|d| **d > oldest).count();
+    assert!(league_games >= 36, "stories go back only to {oldest:?}");
     assert!(ours >= league_games, "only {ours} reports of our {league_games}+ matches");
     for cat in [Category::Transfer, Category::Rumour, Category::Competition, Category::Award] {
         assert!(count(cat) > 0, "no {cat:?} stories");

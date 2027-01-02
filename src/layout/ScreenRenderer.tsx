@@ -171,7 +171,7 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
       )}
       {screenKey === "editor" && <EditorScreen inCareer onChange={onChange} />}
       {screenKey === "tactics" && <TacticsPanel refresh={refresh} onPlayer={onPlayer} />}
-      {screenKey === "training" && <TrainingPanel refresh={refresh} onPlayer={onPlayer} />}
+      {screenKey === "training" && <TrainingPanel refresh={refresh} onPlayer={onPlayer} onChange={onChange} />}
       {screenKey === "competitions" &&
         (compPage ? (
           <CompetitionPage competitionId={compPage.id} intlKey={compPage.intlKey} clubId={header.club_id} onBack={() => setCompPage(null)} />

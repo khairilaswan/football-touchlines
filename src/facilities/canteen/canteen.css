@@ -1,0 +1,21 @@
+.canteen-when { font-weight:600 }
+.canteen-signs { position:absolute; inset:0; overflow:hidden; pointer-events:none }
+.canteen-signs > * { position:absolute; left:0; top:0; white-space:nowrap }
+.canteen-signs [hidden] { display:none }
+.canteen .canteen-signs button { pointer-events:auto; min-height:0; padding:3px 10px; border:1px solid #ffffff2e; border-radius:999px; background:#101b29d9; box-shadow:none; color:#fafafa; font-size:12px; font-weight:600; text-transform:none }
+.canteen .canteen-signs button:hover,.canteen .canteen-signs button:focus-visible { border-color:#ffffffa6 }
+.canteen .canteen-signs button.good { border-bottom-color:var(--positive,#2f9e63) }
+.canteen .canteen-signs button.warn { border-bottom-color:var(--warn,#d99a26) }
+.canteen .canteen-signs button.bad { border-bottom-color:var(--negative,#d0483e) }
+.canteen-signs span { padding:3px 10px; border-radius:6px; background:#fafafaf0; color:#101b29; font-size:12px; font-weight:700 }
+.canteen-table { display:grid; gap:4px; padding:4px 0; border-bottom:1px solid var(--border) }
+.canteen-table > p { margin:0; padding:0 8px 4px; color:var(--muted); font-size:12px }
+.canteen .mp-sidebar .canteen-name { display:grid; grid-template-columns:minmax(0,1fr) auto 38px; align-items:center; gap:8px; min-height:0; padding:6px 8px; border:0; background:none; box-shadow:none; color:var(--text); text-align:left; text-transform:none }
+.canteen .mp-sidebar .canteen-name:hover { background:var(--surface-2) }
+.canteen-name strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.canteen-name small { color:var(--muted); text-align:right }
+.canteen-table .primary { margin:4px 8px 6px }
+.canteen .mp-sidebar .canteen-table .ground-row { grid-template-columns:auto minmax(0,1fr) auto }
+.canteen-food { color:var(--muted); font-size:12px }
+.canteen-list .mp-sidebar { display:grid; grid-template-columns:repeat(auto-fill,minmax(270px,1fr)); gap:14px 22px; align-items:start; max-height:none }
+.canteen-list .fac-note,.canteen-list .canteen-food { grid-column:1/-1; margin:0 }

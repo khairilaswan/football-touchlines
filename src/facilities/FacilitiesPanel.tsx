@@ -328,6 +328,7 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
             busy={busy}
             error={error}
             submit={change}
+            onTime={onChange}
             board={() => setSection("board")}
             problems={() => setSection("situations")}
             card={(facility) => <FacilityCard facility={facility} busy={busy} onAction={(a) => setConfirm({ f: facility, a })} />}

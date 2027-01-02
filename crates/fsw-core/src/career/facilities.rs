@@ -131,7 +131,7 @@ impl Kind {
             Kind::MedicalCentre => "Injury recovery times (planned).",
             Kind::LockerRoom => "Dressing-room mood (planned).",
             Kind::Office => "Staff efficiency (planned).",
-            Kind::Canteen => "Recovery and morale (planned).",
+            Kind::Canteen => "How well players recover overnight, and a little of their mood (live).",
             Kind::GuestHouse => "Settling in young and new players (planned).",
             Kind::TeamBus => "Tiredness after away trips (planned).",
             Kind::ClubShop => "Shop income (planned).",

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { decodeTrack, type WireTrack } from "../replayCodec";
-import type { Replay } from "../types";
-import type { AcademyTeam, ClubInfo, FacilitiesChange, FacilitiesResult, FacilitiesView, GroundTeam, Practice, PressBoard, TrainingGroundView, VisitHour } from "./types";
+import type { Replay, TalkView, Who } from "../types";
+import type { AcademyTeam, Canteen, ClubInfo, FacilitiesChange, FacilitiesResult, FacilitiesView, GroundTeam, Practice, PressBoard, TrainingGroundView, VisitHour } from "./types";
 
 export const facilitiesApi = {
   view: () => invoke<FacilitiesView>("facilities_view"),
@@ -12,6 +12,9 @@ export const facilitiesApi = {
   /** Null for a career without a club. */
   pressBoard: () => invoke<PressBoard | null>("press_board"),
   trainingGround: (team: GroundTeam) => invoke<TrainingGroundView>("training_ground", { team }),
+  canteen: () => invoke<Canteen>("canteen_view"),
+  /** Sits down at the table of `who` for a short chat. */
+  joinTable: (who: Who) => invoke<TalkView>("canteen_join", { who }),
   /** When the user can watch an academy team in the next two weeks. */
   visitHours: (team: AcademyTeam) => invoke<VisitHour[]>("training_visit_hours", { team }),
   /** The practice match of the session that begins at `start`. */

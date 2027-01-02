@@ -3562,6 +3562,8 @@ export interface DayPlan {
   venue_key?: string;
   match_away?: boolean;
   match_kickoff?: number | null;
+  /** When the first team eats in the canteen, in minutes after midnight. */
+  lunch?: number | null;
   events?: DayEvent[];
 }
 

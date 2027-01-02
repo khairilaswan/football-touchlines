@@ -62,8 +62,10 @@ fn a_better_gym_helps_a_little() {
     let (pack, world, c) = setup(3, 2, Seat::club(true, false));
     let tired: Vec<_> = world.squad(c.club_id).map(|p| p.id).collect();
     // One night, with the same dice.
-    let run = |level: u8, condition: f32| {
+    let food = c.facilities.items[&Kind::Canteen].level;
+    let run = |level: u8, condition: f32, canteen: u8| {
         let (mut w, mut c) = (world.clone(), c.clone());
+        c.facilities.items.get_mut(&Kind::Canteen).unwrap().level = canteen;
         let gym = c.facilities.items.get_mut(&Kind::Gym).unwrap();
         (gym.level, gym.condition) = (level, condition);
         let factor = facilities::gym_factor(&w, &c, c.club_id);
@@ -71,11 +73,14 @@ fn a_better_gym_helps_a_little() {
         day(&mut w, &mut c, &pack);
         (factor, tired.iter().map(|id| c.players[id].condition).sum::<f32>() / tired.len() as f32)
     };
-    let [none, usual, best, ruin] = [(0, 80.0), (3, 80.0), (5, 80.0), (5, 0.0)].map(|(level, condition)| run(level, condition));
+    let [none, usual, best, ruin] = [(0, 80.0), (3, 80.0), (5, 80.0), (5, 0.0)].map(|(level, condition)| run(level, condition, food));
     assert!((best.0 - 1.06).abs() < 1e-9 && (ruin.0 - 1.01).abs() < 1e-9 && (none.0 - 0.91).abs() < 1e-9);
     assert!(none.1 < usual.1 && usual.1 < ruin.1 && ruin.1 < best.1, "{none:?} {usual:?} {ruin:?} {best:?}");
     // Real, but small: under a point of energy a night.
     assert!(best.1 - usual.1 < 0.012, "{usual:?} {best:?}");
+    // Good food comes on top, and both together are still small.
+    let (fed, both) = (run(3, 80.0, 5), run(5, 80.0, 5));
+    assert!(both.1 > best.1 && both.1 > fed.1 && both.1 - usual.1 < 0.02, "{usual:?} {best:?} {fed:?} {both:?}");
 }
 
 #[test]

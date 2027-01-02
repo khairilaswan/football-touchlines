@@ -6265,7 +6265,7 @@ fn names_list(members: &[Member]) -> String {
     }
 }
 
-fn member(world: &World, career: &Career, who: Who, urgent: bool) -> Member {
+pub(crate) fn member(world: &World, career: &Career, who: Who, urgent: bool) -> Member {
     let p = comms::patience(world, career, who, Method::FaceToFace, urgent, 1.0);
     Member {
         who,
