@@ -8,9 +8,11 @@ import { beardLift, beardMask, facialHair, whiskers } from "./facialHair";
 import { anatomy, bodyLight, deformAthlete } from "./anatomy";
 import { turfOcclusion } from "./contactShadows";
 import type { MatchPlayer } from "../../../../types";
-import type { KitPattern } from "../../../../components/Kit";
+import type { KitDetails, KitPattern } from "../../../../components/kitDesign";
 import { FACE_ROW, hairCut, type AthleteArt } from "./athleteModel";
-import { CHEST, readable, SLEEVE } from "./brand";
+import { CHEST, FRONT, SLEEVE } from "./brand";
+import { INK, INKS, kitPattern, kitUniforms } from "./kitPattern";
+import { paintPrints, PRINTS } from "./numbers";
 import type { Identity } from "./identity";
 import type { Budget } from "./quality";
 import { headwear, MARKS, markShader, paintMarks, planMarks } from "./skinMarks";
@@ -24,6 +26,8 @@ export interface Outfit {
   pattern: KitPattern;
   shorts: string;
   socks: string;
+  /** How the kit is cut and printed, where that is not as usual. */
+  details?: KitDetails;
   /** Crest seed, or null for none (officials, older sheets). */
   crest: number | null;
   keeper: boolean;
@@ -34,7 +38,6 @@ export interface Outfit {
   front?: T.Texture;
 }
 
-const PATTERNS: KitPattern[] = ["plain", "stripes", "hoops", "halves", "sash", "chevron", "pinstripes", "contrast_sleeves"];
 const EYES: Record<string, string> = {
   brown: "#744328",
   dark_brown: "#43291d",
@@ -45,26 +48,23 @@ const EYES: Record<string, string> = {
   grey: "#727d84",
 };
 
-// Each player's own prints at 640 px a metre: name and number on the back,
-// 0.4 m wide and 0.5 m tall from the pelvis, and below them the small number
-// on the right leg of the shorts.
-const DECAL_W = 256,
-  BACK = 320,
-  LEG = 64,
-  DECAL_H = BACK + LEG;
-
 const chart = (at: number[]) => `vec4(${at.map((v) => v.toFixed(6)).join(",")})`;
 
 // One material per player for the MakeHuman body: the kit, its pattern and
 // prints, skin, hair and boots are all chosen per fragment by `part`. Kit
 // patterns and prints are laid out in bind space, so they follow the cloth.
 // `closeUps`: people on the pitch, whose tattoos and freckles a camera can reach.
-export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, closeUps = true) {
+// `sharp`: how much finer than in a match the name and number are printed.
+export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, closeUps = true, sharp = 1) {
   const { meta } = art;
   const state = new T.Vector4();
   let grass = 0, lastTime = -1;
-  const colours = Array.from({ length: 8 }, () => new T.Color());
+  const colours = Array.from({ length: INKS }, () => new T.Color());
   const style = new T.Vector4(); // pattern, gloves, official, rain
+  // See kitPattern.ts.
+  const own = new T.Vector4(),
+    sewn = new T.Vector4(),
+    collarKind = { value: 0 };
   const suit = { value: 0 };
   const sleeves = { value: 0 };
   // How clearly muscles and tendons show under the skin.
@@ -93,8 +93,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     beard = new T.Color(),
     tint = new T.Color();
   const decals = document.createElement("canvas");
-  decals.width = DECAL_W;
-  decals.height = DECAL_H;
+  decals.width = PRINTS.width * sharp;
+  decals.height = PRINTS.height * sharp;
   const prints = new T.CanvasTexture(decals);
   prints.colorSpace = T.SRGBColorSpace;
   prints.anisotropy = 4;
@@ -168,6 +168,9 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       bodyCentres: { value: body.centres },
       kitColours: { value: colours },
       kitStyle: { value: style },
+      kitOwn: { value: own },
+      kitSewn: { value: sewn },
+      collarKind,
       ...garment,
       physique,
       bodyHair,
@@ -280,7 +283,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
     shader.fragmentShader =
       varyings +
       `
-      uniform vec3 kitColours[8];
+      uniform vec3 kitColours[${INKS}];
       uniform float bodyHair, bootDesign;
       uniform vec3 bootSecond, eyeColour, hairColour, beardColour, skinTint, skinMean, armbandCloth, armbandInk;
       uniform sampler2D skinMap, features, prints, front, kitRelief;
@@ -327,18 +330,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       float flesh=0.,oil=0.;
       ${wrinkles}
       ${whiskers}
-      // 0 primary, 1 secondary: the club's pattern in bind space.
-      float pattern(vec3 b, float sleeve){
-        float p=kitStyle.x, ax=abs(b.x), w=fwidth(b.x)+fwidth(b.y)+.0005;
-        if(p<.5)return 0.;
-        if(p<1.5)return sleeve>.5?0.:smoothstep(-w,w,sin((b.x+.03)*52.36)-.0);
-        if(p<2.5)return smoothstep(-w,w,sin((b.y-.06)*44.9)-.15);
-        if(p<3.5)return sleeve>.5?step(b.x,0.):step(0.,b.x);
-        if(p<4.5)return sleeve>.5?0.:1.-smoothstep(.05-w,.05+w,abs(b.y-.47+(b.x+.2)*1.05));
-        if(p<5.5)return sleeve>.5?0.:1.-smoothstep(.026-w,.026+w,abs(b.y-.34+ax*.7))*step(ax,.2);
-        if(p<6.5)return sleeve>.5?0.:1.-smoothstep(.0035-w,.0035+w,abs(fract(b.x/.055+.5)-.5)*.055);
-        return sleeve;
-      }
+      ${kitPattern}
     ` +
       shader.fragmentShader
         .replace(
@@ -485,7 +477,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           // Sleeves in the jacket colour with a trim cuff; trousers in the shorts colour.
           col=suit<1.5?mix(kitColours[0]*.88,kitColours[2],stripe(b.y+.048,.004)):kitColours[3];
           // A shirt's long sleeves carry its pattern down to a trim cuff.
-          if(tracksuit<.5)col=mix(mix(kitColours[0],kitColours[1],pattern(b,1.))*.9,kitColours[2],1.-smoothstep(-.052,-.049,b.y));
+          if(tracksuit<.5)col=mix(shirtCloth(b,1.)*.9,kitColours[${INK.cuffs}],kitSewn.x*(1.-smoothstep(-.052,-.049,b.y)));
           if(suit<1.5){
             float wrist=smoothstep(.032,.039,-b.y);
             float knit=sin(1450.*(b.x+b.z))*(1.-smoothstep(.001,.003,texel));
@@ -497,21 +489,17 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       }else if(p<2.5){
         cloth=1.;
         float sleeve=smoothstep(.08,.92,vDetail.y);
-        col=p<1.5?mix(kitColours[0],kitColours[1],pattern(b,sleeve)):kitColours[3];
-        // Collar and cuff bands in the trim colour.
+        col=p<1.5?shirtCloth(b,sleeve):tracksuit>.5?kitColours[3]:shortsCloth(b,vDetail.x,ax);
+        // Collar and cuff bands, in the trim colour unless the kit says otherwise.
         float band=(1.-smoothstep(.22,.28,vDetail.x))*(1.-max(tracksuit,longSleeves)*sleeve);
         if(p<1.5){
           // A knitted double edge at the cuffs.
           float rib=stripe(vDetail.x-.374,.034)*(1.-max(tracksuit,longSleeves)*sleeve);
-          col=mix(col,kitColours[2],max(band,rib));
-        }else if(tracksuit<.5){
-          float seam=b.z-.016-.024*sin(b.y*8.);
-          float side=smoothstep(.135,.168,ax);
-          col=mix(col,kitColours[2],side*max(stripe(seam,.006),stripe(seam+.014,.0018)));
-          col=mix(col,kitColours[2],stripe(vDetail.x-.36,.05)*smoothstep(.067,.156,ax));
+          if(tracksuit<.5&&sleeve<.5&&bindFacing>.1)col=placket(col,b);
+          col=sleeve<.5?mix(col,kitColours[${INK.collar}],max(band,rib)):mix(col,kitColours[${INK.cuffs}],max(band,rib)*kitSewn.x);
         }
         if(p<1.5&&sleeve<.5&&bindFacing<-.15){
-          vec2 at=vec2(.5-b.x/.4,mix(${(LEG / DECAL_H).toFixed(4)},1.,clamp(b.y/.5,0.,1.)));
+          vec2 at=vec2(.5-b.x/.4,mix(${(PRINTS.leg / PRINTS.height).toFixed(4)},1.,clamp(b.y/.5,0.,1.)));
           vec4 print=texture2D(prints,at);
           printInk=step(abs(b.x),.2)*print.a*smoothstep(.15,.35,-bindFacing);
           col=mix(col,print.rgb,printInk);
@@ -522,7 +510,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
           vec2 at=clamp(sleeve>.5?badge:chest,0.,1.);
           vec2 inside=step(abs((sleeve>.5?badge:chest)-.5),vec2(.499));
           float shown=inside.x*inside.y*(sleeve>.5?step(.2,b.x):smoothstep(.15,.35,bindFacing));
-          vec4 print=texture2D(front,sleeve>.5?at*vec2(${(SLEEVE.width / CHEST.width).toFixed(4)},${(SLEEVE.height / CHEST.width).toFixed(4)}):vec2(at.x,mix(${(1 - CHEST.height / CHEST.width).toFixed(4)},1.,at.y)));
+          vec4 print=texture2D(front,sleeve>.5?at*vec2(${(SLEEVE.width / FRONT.width).toFixed(4)},${(SLEEVE.height / FRONT.height).toFixed(4)}):vec2(at.x,mix(${(1 - CHEST.height / FRONT.height).toFixed(4)},1.,at.y)));
           printInk=shown*print.a;
           col=mix(col,print.rgb,printInk);
           embroidery=printInk*max(sleeve,step(.32,b.y));
@@ -539,7 +527,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         }else if(p>1.5&&tracksuit<.5&&bindFacing>.15){
           vec2 at=vec2(b.x+.105,b.y+.235)/vec2(.4,.1)+.5;
           vec2 inside=step(abs(at-.5),vec2(.499));
-          vec4 print=texture2D(prints,vec2(at.x,at.y*${(LEG / DECAL_H).toFixed(4)}));
+          vec4 print=texture2D(prints,vec2(at.x,at.y*${(PRINTS.leg / PRINTS.height).toFixed(4)}));
           printInk=inside.x*inside.y*print.a*smoothstep(.15,.35,bindFacing);
           col=mix(col,print.rgb,printInk);
         }
@@ -547,7 +535,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
         cloth=1.;
         float down=vDetail.x*.05; // metres below the top
         if(vDetail.y>.5)col=mix(kitColours[5]*.78,bootSecond,stripe(down-.004,.0032)); // a high boot's collar
-        else col=tracksuit>.5?kitColours[3]:mix(kitColours[4],kitColours[2],max(stripe(down-.016,.0055),stripe(down-.035,.0055)));
+        else col=tracksuit>.5?kitColours[3]:sockCloth(b,down);
       }else if(p<4.5){
         boot=1.;
         float u=b.z,h=b.y+.967,piece=vDetail.y;
@@ -839,7 +827,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       profileShape.copy(profile.head.profile);
       browShape.copy(profile.head.brow);
       const cut = hairCut(textures, profile);
-      const { shirt, trim, pattern, shorts, socks, keeper, official } = outfit;
+      const { shirt, trim, shorts, socks, keeper, official } = outfit;
+      const kit = kitUniforms(shirt, trim, outfit.pattern, outfit.details);
       // Staff wear plain dark trainers; players their own boots.
       const [boot, second, sole] = official || (outfit.tracksuit && !person) ? PLAIN.colours : choice.colours;
       bootSecond.set(second);
@@ -847,8 +836,11 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       over.set(Number(choice.socks === SOCKS.high) - Number(choice.socks === SOCKS.low), Number(choice.boots === BOOTS.collared));
       fit.set(choice.shirt, choice.shorts, 1 + 0.45 * choice.shirt, 1 + 0.4 * choice.shorts);
       [shirt, trim, trim, shorts, socks, boot, sole, keeper ? "#ecf0ea" : "#17191d"].forEach((c, i) => colours[i].set(c));
-      if (pattern === "plain") colours[1].set(shirt);
-      style.set(PATTERNS.indexOf(pattern), Number(keeper || !!wear?.gloves), Number(official), Number(rain));
+      for (const [i, c] of Object.entries(kit.colours)) colours[+i].set(c);
+      own.set(...kit.own);
+      sewn.set(...kit.sewn);
+      collarKind.value = outfit.tracksuit ? 0 : kit.collar;
+      style.set(kit.pattern, Number(keeper || !!wear?.gloves), Number(official), Number(rain));
       suit.value = Number(!!outfit.tracksuit);
       sleeves.value = Number(!outfit.tracksuit && !!wear?.sleeves);
       const [cloth, ink] = armbandColour(shirt, trim);
@@ -881,7 +873,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
       tint.copy(tone);
       skinMean.set(mean[0], mean[1], mean[2]);
       look.set(cut.style >= 0 ? meta.features[2 + cut.style] : 0.15, grooming.x, cut.scalp, meta.features[1]);
-      paintPrints(decals, person, outfit);
+      paintPrints(decals, sharp, outfit.official ? undefined : person, outfit);
       front.value = outfit.front ?? prints;
       fronted.value = Number(!!outfit.front);
       prints.needsUpdate = true;
@@ -932,37 +924,3 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean, c
   };
 }
 export type AthleteSurface = ReturnType<typeof athleteSurface>;
-
-// Surname and number on the back, and the number again on the shorts.
-function paintPrints(canvas: HTMLCanvasElement, person: MatchPlayer | undefined, outfit: Outfit) {
-  const g = canvas.getContext("2d")!;
-  g.clearRect(0, 0, DECAL_W, DECAL_H);
-  if (!person || outfit.official) return;
-  const m = 640; // pixels a metre
-  const number = String(person.number);
-  g.fillStyle = readable(outfit.trim, outfit.shirt);
-  g.textAlign = "center";
-  g.textBaseline = "alphabetic";
-  g.font = "900 29px sans-serif";
-  g.letterSpacing = "2px";
-  // Edged in the shirt's own colour, or a stripe in the print's colour would swallow it.
-  g.strokeStyle = outfit.shirt;
-  g.lineJoin = "round";
-  g.lineWidth = 7;
-  const name = person.name.split(" ").pop()!.toUpperCase();
-  g.strokeText(name, 128, (0.5 - 0.395) * m, 0.3 * m);
-  g.fillText(name, 128, (0.5 - 0.395) * m, 0.3 * m);
-  g.letterSpacing = "0px";
-  g.save();
-  g.translate(128, (0.5 - 0.098) * m);
-  g.scale(0.82, 1);
-  g.font = "900 198px sans-serif";
-  const max = 0.33 * m;
-  g.lineWidth = 14;
-  g.strokeText(number, 0, 0, max);
-  g.fillText(number, 0, 0, max);
-  g.restore();
-  g.fillStyle = readable(outfit.trim, outfit.shorts);
-  g.font = "900 60px sans-serif";
-  g.fillText(number, 128, DECAL_H - 10, 0.12 * m);
-}

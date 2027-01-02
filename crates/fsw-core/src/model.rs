@@ -10,12 +10,14 @@ pub type Id = u32;
 
 mod depth;
 mod history;
+mod kit;
 mod pack_extras;
 pub(crate) mod records;
 pub use depth::*;
 mod ground;
 pub use ground::*;
 pub use history::*;
+pub use kit::*;
 pub use pack_extras::*;
 pub use records::*;
 
@@ -295,68 +297,9 @@ impl Competition {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum KitPattern {
-    Plain,
-    Stripes,
-    Hoops,
-    Halves,
-    Sash,
-    Chevron,
-    Pinstripes,
-    ContrastSleeves,
-}
-
 /// The crest seed folded to 32 bits, so the UI can use it exactly.
 pub fn crest_seed32(seed: u64) -> u32 {
     (seed ^ (seed >> 32)) as u32
-}
-
-pub const KIT_PATTERNS: [KitPattern; 8] = [
-    KitPattern::Plain,
-    KitPattern::Stripes,
-    KitPattern::Hoops,
-    KitPattern::Halves,
-    KitPattern::Sash,
-    KitPattern::Chevron,
-    KitPattern::Pinstripes,
-    KitPattern::ContrastSleeves,
-];
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct Kit {
-    pub primary: String,
-    pub secondary: String,
-    pub pattern: KitPattern,
-    /// Shorts colour (#rrggbb); empty means the secondary colour.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub shorts: String,
-    /// Socks colour; empty means the primary colour.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub socks: String,
-}
-
-impl Kit {
-    pub fn new(primary: String, secondary: String, pattern: KitPattern) -> Kit {
-        Kit { primary, secondary, pattern, shorts: String::new(), socks: String::new() }
-    }
-
-    pub fn shorts_colour(&self) -> &str {
-        if self.shorts.is_empty() {
-            &self.secondary
-        } else {
-            &self.shorts
-        }
-    }
-
-    pub fn socks_colour(&self) -> &str {
-        if self.socks.is_empty() {
-            &self.primary
-        } else {
-            &self.socks
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -404,7 +347,7 @@ pub struct Club {
     pub colours: Vec<String>,
     pub home_kit: Kit,
     pub away_kit: Kit,
-    /// Designed in the kit designer; None until then (pictures make one up).
+    /// Designed in the kit editor; None until then (pictures make one up).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub third_kit: Option<Kit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -57,10 +57,10 @@ pub(crate) fn company_action(state: State<AppState>, action: CompanyAction) -> R
     })
 }
 
-/// The career club's four kits, for the kit designer.
+/// The career club's four kits and who tries them on, for the kit editor.
 #[tauri::command(async)]
-pub(crate) fn kits_view(state: State<AppState>) -> Result<fsw_core::career::kit_design::KitSet, String> {
-    with_career_read(&state, "kits_view", |w, c, _| fsw_core::career::kit_design::view(w, c.club_id).ok_or_else(|| "No club.".to_string()))
+pub(crate) fn kits_view(state: State<AppState>) -> Result<fsw_core::career::kit_design::KitRoom, String> {
+    with_career_read(&state, "kits_view", |w, c, _| fsw_core::career::kit_design::room(w, Some(c), c.club_id).ok_or_else(|| "No club.".to_string()))
 }
 
 #[tauri::command(async)]

@@ -15,7 +15,7 @@ mod replay_codec;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Attributes, Id, Kit, KitPattern, Position};
+use crate::model::{Attributes, Id, Kit, KitDetails, KitPattern, Position};
 use crate::tactics::{Instructions, MatchPlan, OppInstruction, SetPieceTakers, SetPieces, Slot, SlotPlan};
 
 pub use analysis::MatchAnalysis;
@@ -237,6 +237,12 @@ pub struct SheetKit {
     pub keeper_primary: String,
     pub keeper_secondary: String,
     pub crest: u32,
+    /// How the outfield kit is cut and printed.
+    #[serde(default, skip_serializing_if = "KitDetails::is_usual")]
+    pub details: KitDetails,
+    /// The whole goalkeeper kit. Older recordings have only its two colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeper: Option<Kit>,
 }
 
 impl SheetKit {
@@ -249,6 +255,8 @@ impl SheetKit {
             keeper_primary: keeper.primary.clone(),
             keeper_secondary: keeper.secondary.clone(),
             crest,
+            details: kit.details.clone(),
+            keeper: Some(keeper.clone()),
         }
     }
 }

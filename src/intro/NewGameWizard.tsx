@@ -654,6 +654,7 @@ export default function NewGameWizard({
                               primary={chosen.kit.primary}
                               secondary={chosen.kit.secondary}
                               pattern={chosen.kit.pattern}
+                              details={chosen.kit.details}
                               size={42}
                             />
                           </div>

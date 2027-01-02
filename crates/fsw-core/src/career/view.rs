@@ -16,6 +16,15 @@ pub struct KitView {
     /// Seed for the procedural crest (fits a JavaScript number).
     pub crest: u32,
     pub code: String,
+    #[serde(skip_serializing_if = "crate::model::KitDetails::is_usual")]
+    pub details: crate::model::KitDetails,
+}
+
+impl KitView {
+    /// A plain shirt in two colours, as national teams wear.
+    pub fn plain(primary: String, secondary: String, crest: u32, code: String) -> KitView {
+        KitView { primary, secondary, pattern: crate::model::KitPattern::Plain, crest, code, details: Default::default() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -421,9 +430,10 @@ pub fn kit(world: &World, id: Id, away: bool) -> KitView {
                 pattern: k.pattern,
                 crest: crate::model::crest_seed32(c.crest_seed),
                 code: c.code.clone(),
+                details: k.details.clone(),
             }
         })
-        .unwrap_or(KitView { primary: "#888".into(), secondary: "#fff".into(), pattern: crate::model::KitPattern::Plain, crest: 0, code: String::new() })
+        .unwrap_or_else(|| KitView::plain("#888".into(), "#fff".into(), 0, String::new()))
 }
 
 pub fn fixture_row(world: &World, f: &Fixture) -> FixtureRow {
@@ -2249,7 +2259,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
         if key == "intl_friendlies" {
             let kit = |code: &str| {
                 let (p, s) = super::intl::data::colours(code);
-                KitView { primary: p, secondary: s, pattern: crate::model::KitPattern::Plain, crest: (crate::rng::hash_str(code) & 0xffff_ffff) as u32, code: code.into() }
+                KitView::plain(p, s, (crate::rng::hash_str(code) & 0xffff_ffff) as u32, code.into())
             };
             let mut intl_fixtures: Vec<FixtureRow> = career
                 .intl
@@ -2338,7 +2348,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
         }
         let kit = |code: &str| {
             let (p, s) = super::intl::data::colours(code);
-            KitView { primary: p, secondary: s, pattern: crate::model::KitPattern::Plain, crest: (crate::rng::hash_str(code) & 0xffff_ffff) as u32, code: code.into() }
+            KitView::plain(p, s, (crate::rng::hash_str(code) & 0xffff_ffff) as u32, code.into())
         };
         let mut intl_fixtures: Vec<FixtureRow> = intl
             .fixtures

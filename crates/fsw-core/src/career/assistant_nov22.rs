@@ -1,5 +1,5 @@
 //! What the assistant knows about the companies page, jadedness, the player
-//! search's new filters, the tactics board's named spots, the kit designer
+//! search's new filters, the tactics board's named spots, the kit editor
 //! and the brand steps in the image studio (added together, Nov 2026).
 
 use super::{has, Action, Intent, Reply};
@@ -21,10 +21,11 @@ the Pitch button opens a pitch with every position (GK, LB, LCB, CB, RCB, RB, LW
 SS, LCF, ST, RCF) to click one or more. \
 Tactics board: a dragged player snaps to the nearest named spot (the same positions) unless Free placement is ticked; \
 spots show their name (LCB, CDM, SS...), and clicking a player's name on the board or above the role cards opens his profile. \
-Club info > Kit designer: home, away, third and goalkeeper kits, each with shirt colour, detail colour, pattern, shorts and socks; \
-the home and away kits are worn in matches. \
+Club info > Kit editor: a player in 3D wears the home, away, third and goalkeeper kits, in studio, day match or night match light; each kit has its colours, \
+pattern, collar, sleeves, cuffs, side panels, shorts, socks, number style and the place of the crest and sponsor; it warns when two kits are too alike \
+or the number is hard to read; the kits are worn in matches. \
 Image Studio, club brand (Club info > Club identity): make the crest first, then the kit supplier's, shirt sponsor's and sleeve sponsor's logos \
-(each company's logo lives with the company), then the kits: the game draws each kit itself in the kit designer's colours with the real crest \
+(each company's logo lives with the company), then the kits: the game draws each kit itself in the kit editor's design with the real crest \
 and logos in place, and an AI that can edit pictures turns that into a photo (without one, the drawing is the picture). \
 There is also a training top with the training wear sponsor; stadium pictures match the ground's size and carry the naming-rights sponsor; \
 facility pictures follow each facility's level and condition from Club > Facilities and show the crest and the official partner.";
@@ -89,7 +90,8 @@ pub(super) fn help(t: &str) -> Option<Reply> {
         return Some(
             Reply::new(
                 Intent::Open,
-                "Club info > Kit designer sets the home, away, third and goalkeeper kits: shirt colour, detail colour, pattern, shorts and socks. \
+                "Club info > Kit editor shows the home, away, third and goalkeeper kits on a player in 3D. You pick colours, pattern, collar, sleeves, shorts, socks, \
+                 the number style and where the crest and sponsor go, and it warns when two kits are too alike. \
                  The crest and logos are made in the Image Studio (Club identity on the same page).",
             )
             .button("Open Club info", Action::Open { screen: "info".into() }),
@@ -100,7 +102,7 @@ pub(super) fn help(t: &str) -> Option<Reply> {
             Reply::new(
                 Intent::Help,
                 "Make the brand first, then the kits: in Club info > Club identity, follow the steps (crest, kit supplier logo, shirt sponsor logo, \
-                 sleeve sponsor logo). The game then draws each kit in your kit designer colours with those exact logos in place, and an AI that can edit \
+                 sleeve sponsor logo). The game then draws each kit as you designed it with those exact logos in place, and an AI that can edit \
                  pictures turns it into a photo; without one, the drawing is the picture.",
             )
             .button("Open Club info", Action::Open { screen: "info".into() })

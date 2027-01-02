@@ -8,6 +8,7 @@ import { scalpGeometry } from "./hairFur";
 import { turningCentres } from "./skinning";
 import { anatomyAttributes } from "./anatomy";
 import { raiseTable } from "./raise";
+import { collars } from "./collars";
 import { portraitMesh } from "./portraitMesh";
 import rigData from "./maps/athlete/athlete.json";
 
@@ -58,10 +59,13 @@ export interface AthleteMeta {
   levels: (Triangles & { worn: { socks: Triangles[]; boots: Triangles[] } })[];
 }
 
+/** What of a player's clothes changes the shape. */
+export type Cut = Pick<KitChoice, "socks" | "boots" | "collar">;
+
 export interface AthleteArt {
   meta: AthleteMeta;
-  /** One geometry per detail level, hair style (-1 for none), socks and boots, shared by every player. */
-  geometry(level: number, hair: number, choice?: Pick<KitChoice, "socks" | "boots">): T.BufferGeometry;
+  /** One geometry per detail level, hair style (-1 for none), socks, boots and collar, shared by every player. */
+  geometry(level: number, hair: number, choice?: Cut): T.BufferGeometry;
   geometries: Map<number, T.BufferGeometry>;
   /** How far each expression moves and turns the vertices of the face. All players read the same table. */
   faces: T.DataTexture;
@@ -168,6 +172,8 @@ export function tuckNeck(meta: Pick<AthleteMeta, "count">, attributes: Record<st
   }
 }
 
+const COLLARS = ["crew", "v_neck", "polo", "stand"] as const;
+
 /** Vertices in one row of the table of expressions. Each takes two texels: where it goes, and how its normal turns. */
 export const FACE_ROW = 512;
 
@@ -267,22 +273,34 @@ export function parseAthlete(meta: AthleteMeta, bin: ArrayBuffer, { change, keep
   const portrait = portraitMesh(attributes, morphs, levels[0].body, meta.faces.count);
   let close: ReturnType<typeof portrait.build> | undefined;
   let bounds: T.Sphere | undefined;
-  function geometry(level: number, hair: number, choice?: Pick<KitChoice, "socks" | "boots">) {
+  // The other collars are sewn for the first kit that has one. A crew neck costs nothing.
+  const sewn = () => (sewing ??= collars(attributes, morphs, levels.map(({ body }) => body), meta.config));
+  let sewing: ReturnType<typeof collars> | undefined;
+  let sewnClose: typeof close;
+  function geometry(level: number, hair: number, choice?: Cut) {
     const l = T.MathUtils.clamp(level, 0, levels.length - 1);
     const h = hair >= 0 && hair < meta.hairStyles.length ? hair : -1;
     const socks = choice?.socks ?? SOCKS.regular;
     // Laces are too small to draw from a distance, so boots with and without them are one there.
     const boots = choice && (levels[l].boots[choice.boots].length || levels[l].boots[BOOTS.laced].length) ? choice.boots : BOOTS.laced;
-    const key = ((level < 0 ? levels.length : l) * 16 + h + 1) * 9 + socks * 3 + boots;
+    // Other clothes than a shirt have no neckline to change.
+    const collar = keep || !choice?.collar || choice.collar === "v_insert" ? "crew" : choice.collar;
+    const key = (((level < 0 ? levels.length : l) * 16 + h + 1) * 9 + socks * 3 + boots) * COLLARS.length + COLLARS.indexOf(collar);
     let g = geometries.get(key);
     if (!g) {
       g = new T.BufferGeometry();
-      const fine = level < 0 ? (close ??= portrait.build()) : undefined;
-      for (const [name, attribute] of Object.entries(fine?.attributes ?? attributes)) g.setAttribute(name, attribute);
-      g.morphAttributes.position = fine?.morphs ?? morphs;
-      g.morphTargetsRelative = true;
       const { body, hair: styles, ...worn } = levels[l];
-      const index = (fine?.body ?? body).concat(worn.socks[socks], worn.boots[boots], h < 0 ? [] : styles[h]);
+      let shape = { attributes, morphs, body };
+      if (collar !== "crew") {
+        const own = sewn();
+        if (level < 0) sewnClose ??= portraitMesh(own.attributes, own.morphs, own.rest[0], meta.faces.count).build();
+        const { body: rest, ...buffers } = level < 0 ? sewnClose! : { ...own, body: own.rest[l] };
+        shape = { ...buffers, body: rest.concat(own.necks[collar][l]) };
+      } else if (level < 0) shape = close ??= portrait.build();
+      for (const [name, attribute] of Object.entries(shape.attributes)) g.setAttribute(name, attribute);
+      g.morphAttributes.position = shape.morphs;
+      g.morphTargetsRelative = true;
+      const index = shape.body.concat(worn.socks[socks], worn.boots[boots], h < 0 ? [] : styles[h]);
       g.setIndex(g.attributes.position.count < 65536 ? new T.Uint16BufferAttribute(index, 1) : new T.Uint32BufferAttribute(index, 1));
       // Every player shares one bounding sphere, set per mesh in players.ts.
       bounds ??= new T.Sphere(new T.Vector3(0, 0, 0), 1.2);

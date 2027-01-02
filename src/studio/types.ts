@@ -1,7 +1,7 @@
 import type { ImageQuality } from "../types";
 // Mirrors src-tauri/src/studio.rs and fsw-core studio.rs.
 import type { Id, ImageMode, Who } from "../types";
-import type { KitPattern } from "../components/Kit";
+import type { KitDetails, KitPattern } from "../components/kitDesign";
 
 /** Anyone in the world, or a club. */
 export type Target = Who | { kind: "club"; id: Id } | { kind: "sponsor"; id: number };
@@ -61,6 +61,7 @@ export interface StudioKit {
   primary: string;
   secondary: string;
   pattern: KitPattern;
+  details?: KitDetails;
 }
 
 export interface StudioClub {

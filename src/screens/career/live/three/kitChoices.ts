@@ -1,4 +1,5 @@
 import type * as T from "three";
+import type { Collar } from "../../../../components/kitDesign";
 import type { Id, MatchPlayer, Position } from "../../../../types";
 import { randomStream } from "./surfaces";
 
@@ -21,6 +22,8 @@ export interface KitChoice {
   design: number;
   /** The upper, its second colour, and the sole. */
   colours: readonly [string, string, string];
+  /** Not his to choose: it comes with the kit. */
+  collar?: Collar;
 }
 
 /** What officials and the touchline wear, and a player nobody knows. */

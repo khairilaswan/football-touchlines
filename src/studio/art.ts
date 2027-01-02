@@ -125,7 +125,7 @@ function markup(el: ReturnType<typeof createElement>) {
 
 export function kitPng(club: StudioClub, which: "home" | "away") {
   const k = club[which];
-  return svgToPng(markup(createElement(Kit, { primary: k.primary, secondary: k.secondary, pattern: k.pattern, size: 400 })), 768, 768);
+  return svgToPng(markup(createElement(Kit, { primary: k.primary, secondary: k.secondary, pattern: k.pattern, details: k.details, size: 400 })), 768, 768);
 }
 
 type DrawnCrest = Pick<StudioClub, "crest" | "code"> & { home: Pick<StudioClub["home"], "primary" | "secondary"> };

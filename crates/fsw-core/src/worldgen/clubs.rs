@@ -124,7 +124,7 @@ fn make_club(g: &mut Gen, world: &mut World, rng: &mut Rng, id: Id, slot: &Slot,
     let colours = &g.pack.naming.colours;
     let primary = rng.pick(colours).clone();
     let secondary = contrasting(rng, colours, &primary);
-    let patterns = &KIT_PATTERNS;
+    let patterns = &WORLD_PATTERNS;
     let pattern = patterns[rng.weighted_index(&[30.0, 15.0, 10.0, 6.0, 4.0, 4.0, 4.0, 12.0])];
     let home_kit = Kit::new(primary.hex.clone(), secondary.hex.clone(), pattern);
     let away_primary = if rng.chance(0.5) { secondary.clone() } else { contrasting(rng, colours, &primary) };

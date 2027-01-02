@@ -314,7 +314,7 @@ export default function PreMatchDressingRoom({
               <div className="pmd-club is-home">
                 <div className="pmd-badges">
                   <Crest club={home.club_id} seed={home.club_id} primary={home.kit_primary} secondary={home.kit_secondary} code={home.short_name.slice(0, 3).toUpperCase()} size={42} />
-                  <Kit primary={home.kit_primary} secondary={home.kit_secondary} size={30} />
+                  <Kit primary={home.kit_primary} secondary={home.kit_secondary} pattern={home.kit?.pattern ?? undefined} details={home.kit?.details} size={30} />
                 </div>
                 <div className="pmd-club-info">
                   <div className="pmd-club-name">{home.name}</div>

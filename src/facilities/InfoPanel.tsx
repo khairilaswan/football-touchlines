@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import Crest from "../components/Crest";
 import Kit from "../components/Kit";
 import ClubIdentity from "../studio/ClubIdentity";
-import KitDesigner from "../studio/KitDesigner";
+import KitEditor from "../studio/kits/KitEditor";
 import { useStudioArt } from "../studio/art";
 import { ClubLink, PlayerLink } from "../ui/GameNav";
 import { EntityLink } from "../ui/EntityCard";
@@ -61,16 +61,16 @@ export default function InfoPanel({ refresh, onTab }: { refresh: number; onTab: 
         </div>
         <div className="fac-kits">
           <span data-tip="Home kit">
-            <Kit primary={info.kit.primary} secondary={info.kit.secondary} pattern={info.kit.pattern} size={40} />
+            <Kit primary={info.kit.primary} secondary={info.kit.secondary} pattern={info.kit.pattern} details={info.kit.details} size={40} />
           </span>
           <span data-tip="Away kit">
-            <Kit primary={info.away_kit.primary} secondary={info.away_kit.secondary} pattern={info.away_kit.pattern} size={40} />
+            <Kit primary={info.away_kit.primary} secondary={info.away_kit.secondary} pattern={info.away_kit.pattern} details={info.away_kit.details} size={40} />
           </span>
-          <button className="secondary small" onClick={() => setDesigning(true)} data-tip="Shirt, shorts and socks colours and patterns for the home, away, third and goalkeeper kits">
-            Kit designer
+          <button className="secondary small" onClick={() => setDesigning(true)} data-tip="Design the home, away, third and goalkeeper kits on a player in 3D">
+            Kit editor
           </button>
         </div>
-        {designing && <KitDesigner onClose={() => setDesigning(false)} onSaved={() => setTick((t) => t + 1)} />}
+        {designing && <KitEditor onClose={() => setDesigning(false)} onSaved={() => setTick((t) => t + 1)} />}
       </section>
 
       <ClubIdentity clubId={info.id} />

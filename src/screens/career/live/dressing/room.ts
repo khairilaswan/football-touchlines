@@ -71,13 +71,14 @@ export async function loadTeam({ start }: Pick<TalkSetup, "start">, signal: Abor
 /** For a team that nobody waits for any more. */
 export const forget = ({ athlete }: { athlete: AthleteArt }) => freeAthlete(athlete);
 
-/** Skins, hair and kit of one man in his seat. */
-export function dressed(art: AthleteArt, budget: Budget, body: Budget, person: MatchPlayer | { id: Id }, look: Parameters<typeof identity>[2], outfit: Outfit, captain: boolean) {
+/** Skins, hair and kit of one man in his seat. `sharp` draws his name and number finer, for a view from close by. */
+export function dressed(art: AthleteArt, budget: Budget, body: Budget, person: MatchPlayer | { id: Id }, look: Parameters<typeof identity>[2], outfit: Outfit, captain: boolean, sharp = 1) {
   const player = "natural_position" in person ? person : undefined;
-  const surface = athleteSurface(art, body, false),
+  const surface = athleteSurface(art, body, false, true, sharp),
     profile = identity(person.id, player, look, art.meta),
-    choice = kitChoice(person.id, player);
-  const style = surface.dress(player, profile, outfit, undefined, choice);
+    cut = ({ tracksuit, details }: Outfit) => ({ ...kitChoice(person.id, player), collar: tracksuit ? undefined : details?.collar });
+  let choice = cut(outfit),
+    style = surface.dress(player, profile, outfit, undefined, choice);
   surface.captain(captain);
   const mesh = new T.SkinnedMesh(art.geometry(1, style, choice), surface.material),
     rig = skeleton(art.meta.config, art.meta.arms);
@@ -98,22 +99,31 @@ export function dressed(art: AthleteArt, budget: Budget, body: Budget, person: M
   fitRig(mesh, profile, outfit.keeper, true);
   wearFit(mesh, choice);
   let level = 1;
+  function show() {
+    const layers = grown ? fur!.layers(level) : 0;
+    mesh.geometry = art.geometry(level, layers ? -1 : style, choice);
+    if (!pelt) return;
+    pelt.visible = layers > 0;
+    if (layers) pelt.geometry = art.scalp(layers);
+  }
   return {
     mesh,
     pelt,
     profile,
     surface,
+    /** The same man in another kit. */
+    wear(next: Outfit) {
+      choice = cut(next);
+      style = surface.dress(player, profile, next, undefined, choice);
+      show();
+    },
     /** `pixels` is how tall he would be if he stood up. */
     detail(pixels: number) {
       sample(pixels);
       const next = playerLevel(pixels, budget.detail, level);
       if (next === level) return;
       level = next;
-      const layers = grown ? fur!.layers(level) : 0;
-      mesh.geometry = art.geometry(level, layers ? -1 : style, choice);
-      if (!pelt) return;
-      pelt.visible = layers > 0;
-      if (layers) pelt.geometry = art.scalp(layers);
+      show();
     },
   };
 }

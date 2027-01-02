@@ -1104,6 +1104,23 @@ fn editor_update(state: State<AppState>, table: Table, id: Id, changes: Vec<(Str
     })
 }
 
+/// The kits of any club and who tries them on, for the kit editor.
+#[tauri::command(async)]
+fn editor_kits(state: State<AppState>, club: Id) -> Result<fsw_core::career::kit_design::KitRoom, String> {
+    let world = state.world.read().map_err(|e| e.to_string())?;
+    let career = state.career.read().map_err(|e| e.to_string())?;
+    let world = world.as_ref().ok_or("No world is loaded")?;
+    fsw_core::career::kit_design::room(world, career.as_ref(), club).ok_or_else(|| "Record not found".into())
+}
+
+#[tauri::command(async)]
+fn editor_kits_save(app: tauri::AppHandle, state: State<AppState>, club: Id, kits: fsw_core::career::kit_design::KitSet) -> Result<String, String> {
+    use tauri::Emitter;
+    let message = edit(&state, |w, _, _| editor::save_kits(w, club, kits))?;
+    let _ = app.emit("studio-changed", ());
+    Ok(message)
+}
+
 #[tauri::command(async)]
 fn editor_generate(state: State<AppState>, action: String, id: Id) -> Result<String, String> {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
@@ -1348,6 +1365,8 @@ pub fn run() {
             editor_duplicate,
             editor_record,
             editor_update,
+            editor_kits,
+            editor_kits_save,
             editor_generate,
             editor_save,
             editor_report,

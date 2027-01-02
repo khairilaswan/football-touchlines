@@ -316,23 +316,45 @@ fn kit_words(world: &World, club: Option<Id>, away: bool) -> Option<String> {
 
 /// A kit in words, such as "red and white vertically striped".
 fn words_of_kit(k: &crate::model::Kit) -> String {
+    use crate::model::{Collar, KitPattern as P};
     let pattern = match k.pattern {
-        crate::model::KitPattern::Plain => "",
-        crate::model::KitPattern::Stripes => " vertically striped",
-        crate::model::KitPattern::Hoops => " hooped",
-        crate::model::KitPattern::Halves => " halved",
-        crate::model::KitPattern::Sash => " sashed",
-        crate::model::KitPattern::Chevron => " chevron",
-        crate::model::KitPattern::Pinstripes => " pinstriped",
-        crate::model::KitPattern::ContrastSleeves => " contrast-sleeved",
+        P::Plain => "",
+        P::Stripes => " vertically striped",
+        P::Hoops => " hooped",
+        P::Halves => " halved",
+        P::Sash => " sashed",
+        P::Chevron => " chevron",
+        P::Pinstripes => " pinstriped",
+        P::ContrastSleeves => " contrast-sleeved",
+        P::WideStripes => " broadly striped",
+        P::CentreStripe => " single-stripe",
+        P::ChestBand => " chest-banded",
+        P::Quarters => " quartered",
+        P::Checks => " checked",
+        P::Diamonds => " diamond-patterned",
+        P::Diagonals => " diagonally striped",
+        P::Zigzag => " zigzag-patterned",
+        P::Yoke => " contrast-shouldered",
+        P::Fade => " colour-fading",
     };
+    let d = &k.details;
     let a = colour_words(&k.primary);
-    let b = colour_words(&k.secondary);
-    if a == b {
-        format!("{a}{pattern}")
-    } else {
-        format!("{a} and {b}{pattern}")
+    let b = colour_words(k.colour(&d.pattern_colour, &k.secondary).unwrap_or(&k.secondary));
+    let mut words = if a == b { format!("{a}{pattern}") } else { format!("{a} and {b}{pattern}") };
+    // Only what makes this kit unlike others: a usual one reads as it always did.
+    if let Some(sleeves) = k.colour(&d.sleeves, "").filter(|c| !c.is_empty()) {
+        words.push_str(&format!(" {}-sleeved", colour_words(sleeves)));
     }
+    if let Some(sides) = k.colour(&d.sides, "").filter(|c| !c.is_empty()) {
+        words.push_str(&format!(" {}-sided", colour_words(sides)));
+    }
+    words.push_str(match d.collar {
+        Collar::Crew => "",
+        Collar::VNeck | Collar::VInsert => " v-necked",
+        Collar::Polo => " polo-collared",
+        Collar::Stand => " stand-up-collared",
+    });
+    words
 }
 
 /// The whole kit in words, shorts and socks too.
