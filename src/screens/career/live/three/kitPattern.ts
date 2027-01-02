@@ -76,7 +76,8 @@ export const kitPattern = /* glsl */ `
         else if(p<15.5)d=(wave(at.y+wave(at.x,.09)*.9-.02,.115)-.026)*.74;
         else if(p<16.5)d=.318-b.y;
         else return mix(ground,kitColours[1],smoothstep(.37,.03,b.y));
-        float behind=arm?0.:smoothstep(-w,w,(.015-b.z)-mix(.036+.038*smoothstep(.21,.36,b.y),.03,smoothstep(.38,.5,b.y)));
+        // A plain back begins halfway round the side, and a little behind the top of the shoulder.
+        float behind=arm?0.:smoothstep(-w,w,.015-b.z-.03*smoothstep(.38,.5,b.y));
         float shown=fine*(1.-kitOwn.w*behind);
         float line=kitOwn.z*(1.-smoothstep(.0045-w,.0045+w,d))*min(1.,.0045/w);
         vec3 col=mix(ground,kitColours[${INK.edge}],line*shown);
