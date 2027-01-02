@@ -295,11 +295,7 @@ export class Mover {
         // Before mirroring, the left side leads. The trailing knee folds
         // in flight and the top shoulder rolls over a secured ball.
         const { stretch, tuck } = act.dive;
-        // Compress over the push-off foot. A low collapse stays lower
-        // throughout instead of rising as high as the jumping take.
-        const load = ease((act.at - 0.08) / 0.17) * (1 - ease((act.at - 0.27) / 0.18));
-        const low = act.clip === motion.dive0 ? 1 - (act.blend ?? 0) : 0;
-        family.hips[1] -= load * (0.115 + 0.13 * low);
+        if (act.dive.height !== undefined) family.hips[1] = act.dive.height;
         family.bend(LEG.right[0], -0.2 * stretch - 0.26 * tuck);
         family.bend(LEG.right[1], 0.42 * stretch + 0.33 * tuck);
         family.bend(TRUNK[0], 0.13 * tuck, 0.21 * tuck);

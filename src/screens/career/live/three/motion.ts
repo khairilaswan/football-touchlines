@@ -97,10 +97,10 @@ export function interception(f: MatchFrame, events: MatchEvent[], i: number) {
     const touch = keeperTouch(f, dive);
     const x = f.fx(at(dive.frame, 3 + i * 2) / 10);
     const atGoal = touch ? moveFrame(touch, fps) / fps : crossing(f, dive, x, savePoint);
-    const peak = Math.max(collapse ? 0.14 : 0.19, atGoal === undefined ? 0.26 : atGoal - start);
-    const wind = Math.min(peak, collapse ? 0.23 : 0.31);
+    const peak = atGoal === undefined ? 0.26 : Math.max(0, atGoal - start);
+    const wind = Math.min(Math.max(peak, 0.001), collapse ? 0.21 : 0.29);
     const launch = ease((age - peak + wind) / wind);
-    const landing = ease((age - peak) / (collapse ? 0.22 : 0.32));
+    const landing = ease((age - peak) / (collapse ? 0.14 : high ? 0.31 : 0.24));
     const recover = ease((age - peak - (collapse ? 0.29 : 0.39)) / 0.56);
     if (recover >= 1) return;
     const weight = launch * (1 - recover);
@@ -138,12 +138,13 @@ export function interception(f: MatchFrame, events: MatchEvent[], i: number) {
   }
   if (tick < 0 || best > 85) return;
   const age = (viewFrame - tick) / fps;
-  if (age < -0.45 || age > 1.49) return;
+  if (age < -0.35 || age > 1.18) return;
   const side = f.fy(at(tick, 1) / 10) - f.fy(at(tick, 4 + i * 2) / 10) || 0.02;
-  const weight = ease((age + 0.45) / 0.43) * (1 - ease((age - 0.63) / 0.86));
   const low = 1 - clamp(at(tick, 2) / 23);
+  const wind = 0.35 - 0.1 * low;
+  const weight = ease(1 + age / wind) * (1 - ease((age - 0.51) / 0.67));
   const stretch = clamp(Math.abs(side) * 0.86 + 0.26 + low * 0.39);
-  const landing = ease((age + 0.05) / 0.36);
+  const landing = ease(age / (0.31 - 0.13 * low));
   return {
     weight,
     landing,

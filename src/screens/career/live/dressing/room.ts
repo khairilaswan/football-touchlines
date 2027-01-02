@@ -418,7 +418,7 @@ export async function mountTalk(
     return [(spot.x * 0.5 + 0.5) * width, (0.5 - spot.y * 0.5) * height];
   }
 
-  let last = 0,
+  let last = performance.now(),
     clock = 0,
     told = false;
   function advance(dt: number) {
@@ -478,7 +478,9 @@ export async function mountTalk(
         events.slow();
       }
       resolution();
-      draw(T.MathUtils.clamp(gap / 1000, 0.001, 0.1));
+      // Keep gestures in real time through GPU stalls, without fast-forwarding
+      // the whole room after a suspended tab or a window restore.
+      draw((gap >= 1000 ? due : gap) / 1000);
     } catch (e) {
       fail(e);
     }

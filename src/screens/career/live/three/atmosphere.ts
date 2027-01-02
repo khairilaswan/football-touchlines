@@ -100,4 +100,7 @@ export function matchPulse(events: MatchEvent[], frame: number, fps: number, clo
     Math.max(0, Math.min(1, peak ? (peak - age) / (peak * 0.5) : (2.35 - age) / 1.3));
   return { used, returns, score, shots, onTarget, xg, event, goal, goalAge, age, reaction, energy, departures, crowd, matchday };
 }
-export type Pulse = ReturnType<typeof matchPulse>;
+export type Pulse = ReturnType<typeof matchPulse> & {
+  /** Ball positions in the displayed orientation, for the spectators' gaze. */
+  sightline?: { now: { x: number; z: number }; past: { x: number; z: number } };
+};

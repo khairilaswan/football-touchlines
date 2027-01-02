@@ -115,6 +115,33 @@ test("fans rise with planted feet, constant limb lengths and continuous elbows, 
   rig.texture.dispose();
 });
 
+test("a chant never leaves supporters hovering half out of their seats", () => {
+  for (const fan of people.slice(0, perEnd)) {
+    let between = 0;
+    for (let i = 0; i < 24 * 20; i++) {
+      const { up } = reaction(fan, i / 20, [], 0);
+      between = up > 0.07 && up < 0.93 ? between + 1 : 0;
+      assert.ok(between < 22, `seat ${fan.section} suspended for over a second`);
+    }
+  }
+});
+
+test("a goal interrupting a chant doesn't drop the losing end into its seats in one frame", () => {
+  const rig = crowdRig(), previous = new Float32Array(2 * perEnd);
+  let largest = 0;
+  for (let tick = 0; tick <= 90; tick++) {
+    const age = tick / 60, p = atGoal(age);
+    rig.sample(5640 + age, p.crowd, 0, p.teams);
+    for (let i = perEnd; i < 2 * perEnd; i++) {
+      const height = joint(rig, i, bone.body).y;
+      if (tick) largest = Math.max(largest, Math.abs(height - previous[i]));
+      previous[i] = height;
+    }
+  }
+  rig.texture.dispose();
+  assert.ok(largest > 0 && largest < 0.049, String(largest));
+});
+
 test("palms approach one another and separate repeatedly in an applause cycle", () => {
   const rig = crowdRig();
   const i = people.findIndex((p) => p.team === 0 && p.style < 0.19);

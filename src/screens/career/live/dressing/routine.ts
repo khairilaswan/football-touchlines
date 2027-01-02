@@ -1,19 +1,20 @@
 import { hold, pose, type Act } from "../three/celebrations";
-import { movement, type Part } from "./roomLife";
+import { movement, stretchSet, type Part } from "./roomLife";
 
 /** Idle business yields to the manager, then to a named reply. Treatment has its own clock. */
 export function routine(part: Part, a: Act, time: number, focus: number, spirit: number) {
   const { activity, standing, seed, turn, strain } = part;
-  const w = movement(part, time, focus);
+  const set = activity === "stretch" ? stretchSet(seed, time) : undefined;
+  const w = set ? set.brace * (1 - focus) : movement(part, time, focus);
   const t = time * (0.94 + 0.14 * seed) + seed * 6.28;
   const breath = strain * (0.3 + 0.7 * Math.exp(-time / 40));
   const swing = Math.sin(t * 2.7);
-  const i = turn ? Number(turn > 0) : Number(seed < 0.5);
+  const i = set ? Number(set.side > 0) : turn ? Number(turn > 0) : Number(seed < 0.5);
   const arm = a.arms[i];
   const dir = i * 2 - 1;
   const pulse = 0.5 + 0.5 * Math.sin(5.1 * t);
   let lean = breath * 0.037 * Math.sin(3.3 * t), roll = 0, tilt = 0, yaw = 0;
-  let lift = 0, joy = 0, hurt = 0, mouth = 0, reach = 0, shift = 0;
+  let lift = 0, joy = 0, hurt = 0, mouth = 0, reach = 0, shift = 0, thigh = 0;
   const cheer = w * Math.min(1, Math.max(0, 0.88 + 0.45 * spirit));
   switch (activity) {
     case "nerves":
@@ -47,11 +48,29 @@ export function routine(part: Part, a: Act, time: number, focus: number, spirit:
       lean += 0.13 * w;
       break;
     }
-    case "stretch":
-      for (const hand of a.arms) pose(hand, w, -2.68, 0.16, -0.54);
-      roll = w * 0.22 * Math.sin(t * 1.2);
-      lean -= w * 0.14;
+    case "stretch": {
+      const extend = set!.reach * (1 - focus), bend = set!.bend * (1 - focus);
+      hold(a.arms[1 - i], "hip", w);
+      if (set!.hinge) {
+        // A shallow hip hinge, hand supported on the thigh above the knee.
+        shift = dir * 0.061 * w;
+        lean += 0.41 * extend + 0.23 * bend;
+        roll = -dir * 0.082 * bend;
+        tilt = 0.11 * extend;
+        lift = -0.069 * extend;
+        thigh = extend;
+      } else {
+        // Lead with a bent elbow, straighten into the reach and only then
+        // bend the trunk away. The elbow folds first on the way down.
+        pose(arm, extend, -2.74 - 0.21 * bend, -0.12, -0.89 + 0.73 * bend, -0.08);
+        shift = dir * 0.048 * w;
+        roll = dir * (0.21 + 0.078 * seed) * bend;
+        tilt = -0.15 * extend;
+        lean -= 0.082 * extend;
+        lift = 0.017 * bend;
+      }
       break;
+    }
     case "drink":
       tilt = -0.38 * w;
       lean -= 0.13 * w;
@@ -110,6 +129,6 @@ export function routine(part: Part, a: Act, time: number, focus: number, spirit:
       hurt = 0.45 * w;
       tilt = 0.31 * w;
   }
-  return { lean, roll, tilt, yaw, lift, joy, hurt, mouth, reach, shift, breath, w, dir, focus };
+  return { lean, roll, tilt, yaw, lift, joy, hurt, mouth, reach, shift, thigh, breath, w, dir, focus };
 }
 export type Motion = ReturnType<typeof routine>;

@@ -18,7 +18,7 @@ import {
 } from "./cameras";
 import { drawBroadcast } from "./television";
 export type { CameraMode } from "./director";
-import { matchPulse } from "./atmosphere";
+import { matchPulse, type Pulse } from "./atmosphere";
 import { matchOccasion } from "../../../../matchday";
 import { touchline } from "./touchline";
 import { dugoutPropPositions } from "./dugoutProps";
@@ -648,6 +648,7 @@ export async function createStadium(
       flip = false;
     const spin = new T.Vector3(),
       targetBall = new T.Vector3();
+    const sightline = { now: ball.position, past: new T.Vector3() };
     let lastRatio = 0;
     let lastAngle: Angle | undefined;
     /** How far away a free camera is sharp. */
@@ -693,7 +694,7 @@ export async function createStadium(
         const wallTime = (now - startWallMs) / 1000;
         const time = f.viewFrame / f.fps;
         const [minute, extra] = minuteParts(f.periods, f.fps, f.viewFrame);
-        const pulse = matchPulse(events, f.viewFrame, f.fps, f.periods, occasion, f.total - 1, f.play);
+        const pulse: Pulse = matchPulse(events, f.viewFrame, f.fps, f.periods, occasion, f.total - 1, f.play);
         const ballSpeed = mode === "director" ? lead(f).speed : 0;
         const angle = selectAngle(mode, f, pulse, opts, attendance?.attendance !== 0, actors, dynamicDirector, ballSpeed);
         const intro = angle === "stadium_pan" || angle === "procession" || angle === "photo" || angle === "huddle";
@@ -788,6 +789,9 @@ export async function createStadium(
         ball.scale.setScalar(radius / 0.119 / Math.sqrt(1 - squash));
         ball.scale[axis] *= (1 - squash) ** 1.5;
         ball.position.set(f.bm, radius + f.bz, f.bym);
+        if (!intro && !pulse.matchday.finished && f.placeAt(-1, f.viewFrame - 0.22 * f.fps, sightline.past)) {
+          pulse.sightline = sightline;
+        }
         other.visible = !!f.loose && !intro;
         if (f.loose) {
           const { x, y, z } = f.loose;

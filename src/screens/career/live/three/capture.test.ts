@@ -497,6 +497,49 @@ test("a low cross needs just a short hop, even between recorded ticks", () => {
   });
 });
 
+test("the keeper saves the drive for the last step, with one load and an exact contact on a seek", () => {
+  for (const [save, height] of [["collapse", 12], ["extension", 115], ["high", 193]] as const) {
+    const at = play(0, () => [1.25, 34], t => [1.65 + 16 * Math.abs(3 - t), 36, height / 100], [
+      { kind: "dive", frame: 18, save, direction: 64 },
+      { kind: "keeper_touch", frame: 30, save: "parry", contact: [165, 3600, height] },
+    ]);
+    const plan = new Actions(motion, { scale: 1, leg: 1, preferred: -1, seed: 3 });
+    const sample = (age: number) => plan.update(at(30 + age * 10), 0).acts[0];
+    assert.equal(sample(-0.47), undefined);
+    const hit = sample(0);
+    assert.equal(hit.at, hit.clip.marks.hit);
+    assert.equal(hit.weight, 1);
+    assert.ok(sample(-0.13).dive!.stretch > 0);
+    let last = Infinity, rising = false;
+    for (let i = -28; i < 0; i++) {
+      const y = sample(i / 60)?.dive?.height;
+      if (y === undefined) continue;
+      if (y > last) rising = true;
+      if (rising) assert.ok(y >= last && save !== "collapse");
+      last = y;
+    }
+    assert.equal(rising, save !== "collapse");
+    assert.ok(!sample(2.4)?.weight, "ready again after a deflection");
+    assert.deepEqual(sample(0), hit);
+  }
+});
+
+test("a keeper gets up from a smother without floating when both hands hold the ball", () => {
+  const at = play(0, () => [1.25, 34], t => t <= 3 ? [1.65 + 16 * (3 - t), 35.61, 0.03] : [1.7, 35.3, 0.98], [
+    { kind: "dive", frame: 23, save: "collapse", direction: 64 },
+    { kind: "keeper_touch", frame: 30, save: "smother", contact: [165, 3561, 3] },
+  ], 7, 3);
+  onPitch(players => follow(players, at, 0, 2, 5.7, (t, bone) => {
+    if (t < 3.4) return;
+    if (t < 4.5) {
+      const support = Math.min(bone(0).y - 0.18, bone(4).y - 0.06, bone(10).y - 0.06, bone(20).y, bone(21).y);
+      assert.ok(support < 0.09, `lost ground contact at ${t}`);
+      assert.ok(players.handBall && players.handBall.y >= 0.119);
+    }
+    if (t > 5.55) assert.ok(bone(0).y > 0.8);
+  }));
+});
+
 test("a dive takes both gloves to the ball and the body to the grass", () => {
   onPitch((players) => {
     const at = play(0, () => [1.2, 34], (t) => [t < 3 ? 1.6 + 20 * (3 - t) : 1.6 + 6 * (t - 3), 36.1, 0.8], [

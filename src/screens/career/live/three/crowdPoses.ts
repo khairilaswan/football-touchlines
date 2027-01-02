@@ -82,12 +82,15 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
   const mood = teams?.[team];
   let movement: ReturnType<typeof goalMovement>;
   let build = mood?.anticipation ?? 0, dread = mood?.dread ?? 0;
-  let routine = 1;
+  let routine = 1, standingChant = 1;
   for (const cue of cues) {
     const goal = cue.type === "goal" ? teams?.[cue.team]?.goal : undefined;
     if (goal) {
       const until = goal.duration;
       routine *= 1 - ease(cue.age, 0, 0.44) * (1 - ease(cue.age, until - 1, until + 1)) * cue.release;
+      // A fan already on their feet stops singing first. Stay up through
+      // the result, then sit if the reaction doesn't keep them standing.
+      standingChant *= 1 - ease(cue.age - delay, 0.4, 1.25) * (1 - ease(cue.age, until - 1, until + 1)) * cue.release;
     }
     const before = cue.leadIn?.[team];
     if (!before) continue;
@@ -104,8 +107,19 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
   const quiet = campaign?.kind === "silence" || campaign?.kind === "backs";
   const singing = quiet ? 0 : Math.min(1, chant * band * (organised || loyal ? 1 : ease(keen, 0.24, 0.89)) *
     (loyal ? 1 : backing) * (1 + 0.19 * (mood?.terrace.passion ?? 0))) * (1 - 0.93 * watching) * routine;
-  const fidget = ease(sin(time * (0.39 + tempo * 0.23) + phase), 0.42, 0.99);
-  let up = max(welcome * ease(keen, 0.27, 0.65), singing * ease(keen, 0.78, 0.96)),
+  // A brief adjustment and then a hold, rather than rocking the whole
+  // row back and forth. Keep these changes tied to the replay clock.
+  const period = 6.4 + 5.8 * tempo;
+  const rest = time + phase * 1.86;
+  const cycle = Math.floor(rest / period);
+  const tRest = rest - cycle * period;
+  const restEnd = 1.1 + 1.9 * fract(phase + cycle * 0.618);
+  const fidget = ease(tRest, 0, 0.56) * (1 - ease(tRest, restEnd, restEnd + 0.68)) * (1 - watching);
+  const glance = person.lead * (fract(cycle * 0.37 + style) < 0.45 ? -1 : 1) *
+    ease(tRest, 0.14, 0.45) * (1 - ease(tRest, 0.76 + tempo, 1.13 + tempo)) * (1 - watching);
+  // Willingness determines who stands, never the height of their hips.
+  const join = keen > (organised ? 0.56 : loyal ? 0.69 : 0.85);
+  let up = max(keen > 0.44 ? welcome : 0, join && !quiet ? ease(chant, 0.22, 0.57) * standingChant : 0),
     clap = max(welcome * (0.7 + 0.3 * keen), singing * (style < 0.6 ? 1 : 0.22)),
     pump = style >= 0.6 ? singing : 0,
     roar = 0, slump = 0, appeal = 0, tense = max((mood?.anxiety ?? 0) * keen * 0.36, watching);
@@ -133,7 +147,8 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
         const party = style < 0.19 - 0.14 * surge || goal?.kind === "consolation"
           ? 0 : response * burst * (1 - ease(t, peak, peak + 1.2));
         const sustain = response * burst * (1 - ease(t, settle, settle + 1.5));
-        up = max(up, sustain);
+        const stand = response >= 0.5 ? burst * (1 - ease(t, settle + 0.24 * tempo, settle + 0.82 + 0.38 * tempo)) : 0;
+        up = max(up, stand);
         roar = max(roar, party);
         const seated = goal?.kind === "consolation" && keen > 0.57 ? rise * (1 - ease(t, 1, 2.7)) : 0;
         clap = max(clap, seated, sustain * (1 - party));
@@ -146,7 +161,7 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
         const dismay = response * burst * (1 - ease(t, shock, shock + 1.4));
         slump = max(slump, dismay);
         if (goal && dismay > 0 && goal.kind !== "consolation") movement = goalMovement(person, goal, cue.age, dismay, false);
-        if (style > 0.83) up = max(up, dismay);
+        if (style > 0.83 && response >= 0.5) up = max(up, burst * (1 - ease(t, shock, shock + 0.94)));
       }
     } else {
       const short = rise * (1 - ease(t, 0.8 + keen, 2.3 + keen));
@@ -196,8 +211,9 @@ export function reaction(person: Person, time: number, cues: readonly CrowdCue[]
     organised ? time * 13.4 - section + 0.13 * phase : time * (12.4 + tempo * 4.1) + phase;
   const bounce = 0.5 - 0.5 * cos(time * (8.4 + tempo * 2.5) + phase);
   // Palms meet briefly. The backswing occupies most of the beat.
-  const gap = ease(0.5 - 0.5 * cos(beat + 0.24 * sin(beat)), 0.055, 1);
-  const sway = sin(time * (0.98 + 0.23 * tempo) + phase) * 0.017 +
+  const accent = 0.5 + 0.5 * sin(beat * 0.24 + phase);
+  const gap = ease(0.5 - 0.5 * cos(beat + 0.24 * sin(beat) + 0.31 * (accent - 0.5)), 0.04, 0.93) * (0.81 + 0.19 * accent);
+  const sway = person.lead * (0.029 + 0.027 * style) * fidget +
     singing * 0.059 * sin(time * 3.15 - section + 0.35 * sin(phase)) + 0.042 * roar * sin(time * 4.3 + phase);
-  return { up, clap, pump, roar, slump, appeal, tense, gap, bounce, sway, fidget, movement, turn };
+  return { up, clap, pump, roar, slump, appeal, tense, gap, bounce, sway, fidget, glance, movement, turn };
 }

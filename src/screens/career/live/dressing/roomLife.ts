@@ -156,11 +156,31 @@ export class Attention {
   }
 }
 
+/** One side at a time, with a break between sets. Change sides only at rest. */
+export function stretchSet(seed: number, time: number) {
+  const hold = 1.18 + 0.86 * seed;
+  const span = 1.78 + hold;
+  const period = 2 * span + 1.6 + 1.45 * seed;
+  const clock = time + 0.3 + 4.95 * seed;
+  const cycle = Math.floor(clock / period);
+  const phase = clock - cycle * period;
+  const second = phase >= span;
+  const t = second ? phase - span : phase;
+  const hinge = (cycle + Math.floor(seed * 7)) % 2 === 1;
+  const side = second !== (seed < 0.5) ? 1 : -1;
+  // Brace, reach, then put weight over the planted leg. Reverse to release.
+  const window = (start: number, rise: number, end: number, fall: number) =>
+    smooth((t - start) / rise) * (1 - smooth((t - hold - end) / fall));
+  return { side, hinge, brace: window(0, 0.38, 1.04, 0.44),
+    reach: window(0.09, 0.56, 0.9, 0.51), bend: window(0.36, 0.51, 0.78, 0.39) };
+}
+
 /** The quiet part of a cycle varies with the player. A first burst of celebration gives way to shorter cheers. */
 export function movement(part: Part, time: number, focus: number) {
   const { activity: a, seed, partner } = part;
   const shared = partner !== undefined;
   const active = a === "massage" || a === "ice" ? 1 : 1 - focus;
+  if (a === "stretch") return active * stretchSet(seed, time).brace;
   const burst = a === "roar" || a === "pump" || a === "applaud";
   const cycle = shared ? 8.8 : (burst ? 6 : 9) + seed * 5;
   const t = (time + (shared ? 1.3 : a === "drink" ? 1.35 + seed : 0.4 + 2.8 * seed)) % cycle;

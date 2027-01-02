@@ -42,7 +42,8 @@ export function goalMovement(fan: Person, goal: GoalReaction, age: number, weigh
     ? weight * window(t, 0.58 + 0.87 * tempo, goal.peak + 1.7 + 1.6 * tempo, 0.74) : 0;
   const wave = age - goalWaveStart(block);
   const chorus = scored ? weight * surge * window(wave, 0, 5.2 + 2.6 * surge, 0.82) : 0;
-  const beat = wave * (9.1 + 0.44 * block) + phase * 0.13;
+  // The organised section keeps the beat. Other fans join a fraction apart.
+  const beat = wave * (9.1 + 0.44 * block) + phase * (fan.kind === "organised" ? 0.13 : 0.42);
   const beatLift = (1 - cos(beat)) * 0.5;
   const feel = scored ? weight * (1 - paired) * (1 - scarf) : 0;
   const burst = feel * window(t, 0.23, 3.6 + tempo, 0.58);
@@ -61,7 +62,7 @@ export function goalMovement(fan: Person, goal: GoalReaction, age: number, weigh
   const n = max(0, min(count - 1, floor((start + 0.19) / period)));
   const launch = jump(start - n * period, (0.26 + 0.106 * surge + 0.03 * enthusiasm) * (1 - n * 0.071),
     jumpers ? airborne * (1 - paired) : 0);
-  const chantJump = jump(fract(wave / 0.69) * 0.69 - 0.195, 0.246,
+  const chantJump = jump(fract((wave - 0.08 * tempo) / 0.69) * 0.69 - 0.195, 0.246,
     seed < 0.46 && surge > 0.35 ? airborne * chorus * (1 - paired) : 0);
   const turn = scored ? feel * window(t, 1.06 + tempo, 2.91 + tempo * 1.6, 0.61) : 0;
   const shock = scored ? 0 : weight * window(t, 0.05 + 0.49 * tempo, 2.8 + 4.5 * style + surge, 0.67);
@@ -71,7 +72,7 @@ export function goalMovement(fan: Person, goal: GoalReaction, age: number, weigh
     compression: launch.compression + chantJump.compression,
     toe: launch.toe + chantJump.toe,
     turn: turn * fan.lead * (0.22 + 0.46 * seed),
-    punch: t * (8.6 + 2.1 * tempo),
+    punch: t * (8.6 + 2.1 * tempo) + 0.44 * sin(t * 4.6 + phase),
     // Alternate disbelief, both hands over the face and a slow head shake.
     cover: seed < 0.21 ? shock : 0,
     crown: seed >= 0.21 && seed < 0.47 ? shock : 0,

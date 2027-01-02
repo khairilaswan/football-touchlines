@@ -11,7 +11,8 @@ const { lerp } = T.MathUtils;
 // layout. Limbs point along local +Y, the body faces +Z, in metres.
 export const bone = { body: 0, head: 1, upper: 2, lower: 3, hand: 4, thigh: 5, shin: 6, boot: 7 };
 export const otherSide = 6;
-// The final texel carries expression, grip weights and scarf extension.
+// The final texel carries expression, grips and either scarf extension
+// (positive) or attention to the pitch (negative). No new rows per seat.
 const width = (bone.boot + otherSide + 1) * 3 + 1;
 
 export function crowdRig() {
@@ -90,7 +91,7 @@ export function crowdRig() {
     for (let i = 0; i < people.length; i++) {
       row = i * width * 4;
       const person = people[i], { style, phase, tempo, lead, enthusiasm } = person;
-      const { up, roar, slump, clap, pump, tense, appeal, gap, bounce, sway, fidget, movement: move, turn: angle } =
+      const { up, roar, slump, clap, pump, tense, appeal, gap, bounce, sway, fidget, glance, movement: move, turn: angle } =
         reaction(person, time, cues, welcome, teams);
       facingAway = angle > 0;
       if (facingAway) turn.makeRotationY(angle).setPosition(-0.25 * sin(angle), 0, 0.25 * (1 - Math.cos(angle)));
@@ -100,30 +101,39 @@ export function crowdRig() {
       const high = move?.high ?? 0, scarf = move?.scarf ?? 0;
       const face = move?.cover ?? 0, crown = move?.crown ?? 0;
       const neighbour = person.partner, extra = person.extraReach;
+      // Some turn and punch the air with one hand. Others draw both
+      // fists back to their chest between bursts. Don't break contacts.
+      const single = style < 0.43;
+      const draw = move ? T.MathUtils.smoothstep(sin(move.punch * 0.39 + phase), 0.12, 0.96) *
+        roar * (1 - max(pair, high, scarf, move.spread, move.chorus)) : 0;
       data[expression] = max(move?.voice ?? 0, roar * (move ? 0.68 : 1), pump * (move ? 0.48 : 1), 0.7 * clap, 0.55 * appeal, 0.46 * slump);
-      data[expression + 3] = T.MathUtils.smoothstep(scarf, 0.18, 0.62);
+      const watch = (1 - max(slump, roar, pair, scarf, appeal, Math.abs(glance), angle / Math.PI)) *
+        (1 - (style > 0.75 ? fidget * (1 - up) : 0));
+      data[expression + 3] = scarf > 0.18 ? T.MathUtils.smoothstep(scarf, 0.18, 0.62) : -watch;
       if (data[expression + 3] > 0) raised = true;
       const breath = sin(time * (1.5 + tempo * 0.59) + phase);
-      const rocking = sin(time * 1.19 + phase);
+      const rocking = 0.31 * breath + 0.69 * glance;
       // Gather over the feet to rise. A linked pair dips in unison, while
       // an individual jumper compresses before launch and after landing.
       const load = 4 * up * (1 - up);
-      const bob = roar * (0.028 + enthusiasm * 0.042) * bounce * (1 - pair);
-      const height = 0.036 + 0.409 * up - 0.028 * load - bob + flight - dip -
+      const bob = roar * (0.012 + enthusiasm * 0.032) * bounce * (1 - pair) * (1 - (move?.toe ?? 0));
+      // The shoulders come over the feet before the hips leave the seat.
+      // Sit back with knees bent instead of sinking vertically through it.
+      const stand = up * (0.52 + 0.48 * up);
+      const height = 0.036 + 0.409 * stand - bob + flight - dip -
         link * (0.045 + 0.042 * sin(move?.sharedBeat ?? 0));
-      const forward = 0.02 + 0.235 * up + 0.068 * load;
+      const forward = 0.02 + 0.235 * up + 0.064 * load;
       const hunch = slump * (style < 0.39 ? 0.29 : 0.08);
-      const lean = (1 - up) * (0.06 + 0.13 * fidget) + 0.23 * load + 0.12 * tense * (1 - slump) + hunch -
+      const lean = (1 - up) * (0.06 + 0.13 * fidget) + (0.36 - 0.18 * up) * load + 0.12 * tense * (1 - slump) + hunch -
         0.061 * roar + 0.009 * breath + 1.24 * dip + 0.12 * face;
-      const yaw = (0.072 * rocking + lead * (0.12 * pump + 0.1 * fidget)) * (1 - pair) +
+      const yaw = (0.072 * rocking + lead * (0.12 * pump + 0.1 * fidget - 0.19 * draw)) * (1 - pair) +
         (move?.turn ?? 0) + neighbour * (0.76 * five + 0.2 * link);
       const roll = sway * (1 - pair) + (move?.sway ?? 0) - neighbour * 0.119 * link;
       const shift = neighbour * (link * (0.036 + 0.27 * extra) + five * 0.23 * extra);
       body.makeRotationFromEuler(rotation.set(lean, yaw, roll, "YXZ")).setPosition(-roll * 0.18 + shift, height, forward);
       save(bone.body, body);
-      const glance = (sin(time * 0.57 + phase) * 0.19 + 0.105 * sin(time * 1.27 + phase * 5)) * (1 - 0.78 * tense);
       const nod = 0.053 * clap * (1 - gap) + 0.022 * breath + 0.14 * face - 0.12 * crown;
-      const look = glance * (1 - pair) + neighbour * (0.58 * five + 0.48 * link) + (move?.shake ?? 0) * 0.33 + (move?.turn ?? 0) * 0.69;
+      const look = 0.38 * glance * (1 - max(pair, roar, slump)) + neighbour * (0.58 * five + 0.48 * link) + (move?.shake ?? 0) * 0.33 + (move?.turn ?? 0) * 0.69;
       part.makeRotationFromEuler(rotation.set(0.106 - 0.73 * lean + 0.28 * slump - 0.125 * roar + nod, look, -roll * 0.45, "YXZ"));
       part.setPosition(0, 0.595 + 0.004 * breath, 0.026).premultiply(body);
       save(bone.head, part);
@@ -154,9 +164,10 @@ export function crowdRig() {
         end.lerp(target.set(side * (0.041 + 0.148 * gap), 0.36 + 0.16 * tempo + 0.035 * gap, 0.395 - 0.035 * gap), applause);
         // One fist can lead, the other can stay at chest height. Lift in
         // front of the body, so the elbows don't pass through the ribs.
-        const lift = max(pump * (main ? 1 : 0.45), roar * (main || style > 0.36 ? 1 : 0.54));
+        const lift = max(pump * (main ? 1 : 0.45), roar * (main || !single ? 1 : 0.54));
         const accent = main || style > 0.57 ? 1 : 0.38;
-        const punch = sin(time * (8 + 2 * tempo) + phase + side * 0.63);
+        const beat = time * (8 + 2 * tempo) + phase + side * 0.63;
+        const punch = sin(beat + 0.38 * sin(beat * 0.47)) * (0.64 + 0.36 * sin(beat * 0.26));
         const reach = accent * (0.25 + 0.21 * enthusiasm + 0.082 * punch);
         end.lerp(target.set(side * (0.132 + 0.08 * style + 0.04 * punch), 0.47 + reach, 0.353 - 0.35 * reach), lift);
         end.z += 0.115 * 4 * lift * (1 - lift);
@@ -165,10 +176,12 @@ export function crowdRig() {
         end.lerp(target.set(side * 0.113, 0.724 + 0.036 * tempo, 0.154), head);
         end.z += 0.52 * head * (1 - head);
         if (move) {
-          const stroke = (1 - Math.cos(move.punch + (main ? 0 : 1.8))) * 0.5;
+          const stroke = (1 - Math.cos(move.punch - (main ? 0 : 0.5 + tempo))) * 0.5;
           end.lerp(target.set(side * (0.3 + 0.07 * stroke), 0.85 + 0.1 * stroke, 0.14), move.spread);
           end.lerp(target.set(side * 0.166, 0.49 + 0.47 * stroke, 0.41 - 0.28 * stroke), move.drive * (main ? 1 : 0.72));
           end.lerp(target.set(side * 0.21, 0.58 + 0.39 * move.beatLift, 0.34 - 0.22 * move.beatLift), move.chorus * (main ? 1 : 0.62));
+          const recover = !main && single ? max(draw, roar * (1 - move.spread)) : draw * (0.45 + 0.44 * tempo);
+          end.lerp(target.set(side * 0.162, 0.37 + 0.07 * stroke, 0.235), recover);
           end.lerp(target.set(side * (0.041 + 0.18 * gap), 0.953 - 0.04 * gap, 0.219), high);
           end.lerp(target.set(side * 0.311, 0.959 + side * 0.036 * sin(time * 5 + phase), 0.158), scarf);
           end.lerp(target.set(side * 0.057, 0.624, 0.191), face);
@@ -197,7 +210,7 @@ export function crowdRig() {
         // hands at the temples turn toward the top of the head.
         const rest = 1 - max(appeal, lift, head, chin, applause);
         const inward = 0.09 + (0.12 + 0.35 * gap) * applause + head * 0.46 + 0.19 * lift;
-        const tilt = 0.28 + (1.31 + 0.43 * up - 0.22 * fold) * rest + 1.03 * appeal;
+        const tilt = 0.28 + (1.31 + 1.18 * up - 0.22 * fold) * rest + 1.03 * appeal;
         const open = max(high, face, crown, move?.spread ?? 0, inside ? pair : 0);
         const wrist = lerp(tilt, 0.1 - 0.4 * crown, max(open, scarf));
         const bend = lerp(inward, 0.14 * high + 1.02 * crown - (inside ? 1.61 * link : 0), open);

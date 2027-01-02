@@ -75,7 +75,7 @@ export function hybridCrowd(
   const near = sections.filter((group) => group.matrices.length);
   if (!near.length && !far.matrices.length) return () => 0;
   const rig = crowdRig();
-  const { material } = crowdMaterial(scene, map, rig.texture, home, away, sheet);
+  const { material, gaze } = crowdMaterial(scene, map, rig.texture, home, away, sheet);
   const traffic: ReturnType<typeof aisleTraffic>[] = [];
   const simple = spectatorGeometry(false), detail = near.length ? spectatorGeometry() : null;
   const complexion = new T.Color();
@@ -92,7 +92,11 @@ export function hybridCrowd(
       // Negative height marks a portrait from the expression sheet.
       if (expression) portrait.setXYZW(i, (192 * x + 96 - w / 2) / 2304, 1 - (y + h) / 1700, w / 2304, -h / 1700);
       else portrait.setXYZW(i, x / 1536, 1 - (y + h) / 1024, w / 1536, h / 1024);
-      seat.setXYZW(i, poseIndex(m.elements[12], m.elements[14], team, seed), team, seed, group.data[j + 3]);
+      let pose = poseIndex(m.elements[12], m.elements[14], team, seed);
+      // Keep neighbours from playing the very same take. The alternate
+      // stays within its group of four, preserving exit and scarf eligibility.
+      if (i && seat.getX(i - 1) === pose) pose ^= 1;
+      seat.setXYZW(i, pose, team, seed, group.data[j + 3]);
       complexion.setHex(tint);
       skin.setXYZ(i, complexion.r, complexion.g, complexion.b);
     });
@@ -160,6 +164,9 @@ export function hybridCrowd(
   return (time: number, team: number, age: number, camera: T.PerspectiveCamera, height: number, pulse?: Pulse, welcome = 0) => {
     for (const aisle of traffic) aisle.sample(pulse?.matchday);
     banners(pulse?.matchday);
+    const view = pulse?.sightline;
+    if (view) gaze.set(view.now.x, view.now.z, view.past.x, view.past.z);
+    else gaze.set(0, 0, -1000, 0);
     const raised = rig.sample(time, pulse?.crowd ?? (team < 0 ? [] : [{ type: "goal", team, age, release: 1 }]), welcome, pulse?.matchday.teams);
     if (cloth) cloth.visible = raised;
     if (!zones.length) return 0;
