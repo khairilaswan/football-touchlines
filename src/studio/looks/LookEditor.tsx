@@ -526,7 +526,7 @@ export default function LookEditor({ name, role, start, sitter, usual = "Club tr
           {flat && (
             <div className="kit-flat">
               <Face look={look} size={300} shirt={sitter.kind === "person" ? sitter.club?.primary : sitter.room.kits.home.primary} collar={sitter.kind === "person" ? sitter.club?.secondary : sitter.room.kits.home.secondary} />
-              {press.trouble === "lost" && <p>The person can't be shown in 3D right now. Everything can still be changed here.</p>}
+              <p>{press.trouble === "lost" ? "The person can't be shown in 3D right now. " : ""}The flat drawing leaves out tattoos, scars and the fine lines of a face.</p>
             </div>
           )}
         </div>
