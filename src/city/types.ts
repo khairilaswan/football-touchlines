@@ -65,6 +65,38 @@ export interface VenueView {
   offers: Offer[];
 }
 
+/** Somebody from football in the restaurant with the player. */
+export interface Diner {
+  who: Who;
+  name: string;
+  role: string;
+  /** At the player's own table. */
+  mine: boolean;
+  /** Those with the same number share a table. */
+  party: number;
+  /** Here with people whom the player does not know. */
+  company: boolean;
+  /** From the papers, and close enough to see who is with the player. */
+  press: boolean;
+}
+
+/** The restaurant that the player is in. */
+export interface Dining {
+  name: string;
+  /** The place is the same on every visit. */
+  seed: number;
+  style: Style;
+  /** Of the town, 0 to 100. */
+  size: number;
+  date: string;
+  /** 0 is Monday. */
+  weekday: number;
+  minute: number;
+  people: Diner[];
+  /** At a table in the corner, out of sight of the papers. */
+  quiet: boolean;
+}
+
 /** An appointment in the diary. */
 export interface Planned {
   entry: number;

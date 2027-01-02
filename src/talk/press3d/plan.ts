@@ -57,9 +57,9 @@ const WOMEN = new Set(
 );
 export const isWoman = (name: string) => WOMEN.has(name.trim().split(/\s+/)[0]);
 
-type Random = () => number;
+export type Random = () => number;
 const pick = <V>(r: Random, list: readonly V[]) => list[Math.floor(r() * list.length) % list.length];
-const mix = (seed: number, k: number) => Math.imul(seed ^ Math.imul(k + 1, 0x9e3779b1), 0x85ebca6b) >>> 0;
+export const mix = (seed: number, k: number) => Math.imul(seed ^ Math.imul(k + 1, 0x9e3779b1), 0x85ebca6b) >>> 0;
 
 const HAIR = { light: ["Brown", "Dark brown", "Light brown", "Blond", "Brown", "Dark brown", "Light brown", "Black", "Blond", "Dark brown", "Auburn"], dark: ["Black", "Dark brown", "Jet black"] };
 // Mostly loose hair: tied back it looks short from the front.
@@ -67,7 +67,7 @@ const HERS = ["Long wavy", "Curtains", "Long wavy", "Curtains", "Long wavy", "Po
   HIS = ["Side parting", "Short crop", "Crew cut", "Curly top", "Buzz cut", "Textured crop", "Side parting", "Receding", "Clean bald", "Messy fringe"];
 
 /** Somebody whom the game does not know. */
-function stranger(r: Random): { sex: Person["sex"]; look: Partial<MatchLook> } {
+export function stranger(r: Random): { sex: Person["sex"]; look: Partial<MatchLook> } {
   const sex = r() < 0.45 ? "woman" : "man",
     skin_tone = pick(r, [1, 2, 2, 3, 3, 4, 5, 6]),
     dark = skin_tone >= 5;
@@ -126,7 +126,7 @@ function deck<V>(r: Random, list: readonly V[]) {
   };
 }
 /** Everyday clothes for a whole room. Television dresses up, and the fan sites do not. */
-function dresser(r: Random) {
+export function dresser(r: Random) {
   const shirt = deck(r, SHIRTS),
     knit = deck(r, KNITS),
     zip = deck(r, ZIPS),
@@ -142,7 +142,7 @@ function dresser(r: Random) {
     return { top, trousers: trousers(), shoes: shoes(), socks: "#23262b" };
   };
 }
-const frames = (r: Random, share: number) => (r() < share ? pick(r, ["#17181a", "#17181a", "#4a2f20", "#6b6f73"]) : undefined);
+export const frames = (r: Random, share: number) => (r() < share ? pick(r, ["#17181a", "#17181a", "#4a2f20", "#6b6f73"]) : undefined);
 
 export interface Attendee {
   chair: Chair;

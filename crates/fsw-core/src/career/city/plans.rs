@@ -664,7 +664,7 @@ fn book(world: &World, career: &mut Career, who: Who, venue: Venue, club: Option
 pub(crate) fn meet(world: &World, career: &mut Career, e: &Entry) -> String {
     let (Some(&who), Some(at), Some(town)) = (e.invitees.first(), e.meet, town_of(world, career, e.club)) else { return String::new() };
     let until = (agenda::minute(career) + 180).min(agenda::DAY_END);
-    career.city.inside = Some(Inside { date: career.date, town: town.key.clone(), venue: at.venue, house: at.house });
+    career.city.inside = Some(Inside { date: career.date, town: town.key.clone(), venue: at.venue, house: at.house, quiet: false });
     let doing = "Here to meet you".to_string();
     career.talk.summons.insert(who.key(), talk::SummonOverride { date: career.date, place: Place::Town, until, doing, town: Some(town.key.clone()) });
     if let Some(x) = career.agenda.entries.iter_mut().find(|x| x.id == e.id) {

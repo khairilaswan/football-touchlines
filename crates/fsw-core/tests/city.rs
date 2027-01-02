@@ -6,7 +6,7 @@ use fsw_core::career::agenda::{self, Place, Status, Step};
 use fsw_core::career::city::home::{self, HomeLook, Piece, RoomLook};
 use fsw_core::career::city::office;
 use fsw_core::career::city::plans::{self, Ask, Reply};
-use fsw_core::career::city::{self, around, Errand, HomeKind, Model, Table, Venue};
+use fsw_core::career::city::{self, around, dining, Errand, HomeKind, Model, Table, Venue};
 use fsw_core::career::news::{Category, NewsItem, Rumour, RumourStatus};
 use fsw_core::career::{self, wallet, Career, SeasonRecord, Seat};
 use fsw_core::model::{Id, SquadRole, World};
@@ -1057,4 +1057,81 @@ fn a_season(year: i32) -> SeasonRecord {
         "year": year, "champions": [], "cup_winners": [], "promoted": [], "relegated": [], "user_competition": 0, "user_position": 1
     });
     serde_json::from_value(record).unwrap()
+}
+
+/// A player of another club with whom a reporter would see the player today.
+fn a_watched_guest(world: &World, c: &mut Career) -> Who {
+    let all: Vec<Who> = world.players.iter().filter(|p| p.squad == SquadRole::Senior && p.club_id.is_some_and(|x| x != c.club_id)).take(60).map(|p| Who::Player(p.id)).collect();
+    for who in all {
+        let mut k = c.clone();
+        with_me(world, &mut k, who);
+        let mut w = world.clone();
+        city::run(&mut w, &mut k, Errand::GoIn { venue: Venue::Restaurant, house: Some(0) }).unwrap();
+        if dining::view(&w, &k).unwrap().people.iter().any(|p| p.press) {
+            *c = k;
+            return who;
+        }
+    }
+    panic!("no reporter goes out to eat");
+}
+
+#[test]
+fn a_restaurant_shows_who_is_in_it_and_stays_the_same_place() {
+    let (mut world, mut c) = start();
+    assert!(dining::view(&world, &c).is_none(), "the player is in the street");
+    let guest = Who::Player(a_player(&world, &c));
+    with_me(&world, &mut c, guest);
+    city::run(&mut world, &mut c, Errand::GoIn { venue: Venue::Restaurant, house: Some(0) }).unwrap();
+    let first = dining::view(&world, &c).unwrap();
+    let mine: Vec<Who> = first.people.iter().filter(|p| p.mine).map(|p| p.who).collect();
+    assert_eq!(mine, [guest]);
+    let seen = agenda::people_at(&world, &c, Place::Town);
+    assert!(seen.iter().all(|w| first.people.iter().any(|p| p.who == *w)), "everybody the text names is in the room");
+    assert!(first.people.iter().filter(|p| !p.press).all(|p| seen.contains(&p.who)), "and nobody else, except the press");
+    assert!(first.people.iter().all(|p| p.party < first.people.len()));
+
+    // Another evening is at another restaurant, until the player comes back to one they know.
+    let mut rooms = BTreeMap::from([(first.name, first.seed)]);
+    let mut back = 0;
+    for _ in 0..24 {
+        tomorrow(&world, &mut c, 1);
+        city::run(&mut world, &mut c, Errand::GoIn { venue: Venue::Restaurant, house: Some(0) }).unwrap();
+        let d = dining::view(&world, &c).unwrap();
+        back += usize::from(rooms.insert(d.name, d.seed).is_some_and(|seed| seed == d.seed));
+    }
+    assert_eq!(back + rooms.len(), 25, "a restaurant never changes");
+    assert_eq!(rooms.values().collect::<BTreeSet<_>>().len(), rooms.len());
+    assert!(back > 0 && rooms.len() > 3);
+    city::run(&mut world, &mut c, Errand::GoIn { venue: Venue::Pub, house: None }).unwrap();
+    assert!(dining::view(&world, &c).is_none());
+}
+
+#[test]
+fn in_the_corner_no_reporter_sees_the_guest() {
+    let (mut world, mut c) = start();
+    world.journalists.iter_mut().for_each(|j| (j.sensationalism, j.discretion) = (100, 1));
+    let guest = a_watched_guest(&world, &mut c);
+    let coffee = Errand::Meal { table: Table::Coffee, who: guest };
+    let offered = |w: &World, c: &Career| {
+        let v = city::view(w, c, None).unwrap();
+        v.venues.into_iter().flat_map(|v| v.offers).any(|o| o.blocked.is_none() && o.choices.iter().any(|x| x.errand == Errand::QuietTable))
+    };
+    assert!(offered(&world, &c));
+    let (mut w, mut k) = (world.clone(), c.clone());
+    let open = city::run(&mut w, &mut k, coffee).unwrap();
+    assert!(open.contains("papers") || open.contains("two tables away"), "{open}");
+    assert!(!offered(&w, &k), "it is too late now");
+
+    let (before, minute) = (money(&c), agenda::minute(&c));
+    let moved = city::run(&mut world, &mut c, Errand::QuietTable).unwrap();
+    assert!(moved.contains("corner") && money(&c) < before && agenda::minute(&c) == minute + 10, "{moved}");
+    assert!(dining::view(&world, &c).unwrap().quiet);
+    assert!(!offered(&world, &c));
+    assert!(city::run(&mut world, &mut c, Errand::QuietTable).is_err());
+    let hidden = city::run(&mut world, &mut c, coffee).unwrap();
+    assert!(!hidden.contains("papers") && !hidden.contains("two tables away"), "{hidden}");
+    assert!(dining::view(&world, &c).unwrap().quiet, "the meal is at the same table");
+    // The next place is a new room.
+    city::run(&mut world, &mut c, Errand::GoIn { venue: Venue::Pub, house: None }).unwrap();
+    assert!(!c.city.inside.as_ref().unwrap().quiet);
 }

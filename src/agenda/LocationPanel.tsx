@@ -1205,6 +1205,7 @@ export default function LocationPanel({
               const kind = talkKindFor(who);
               return kind && (() => setChat(kind));
             }}
+            talking={!!chat}
             inviteFirst={mapping === "invite"}
             callOff={(entry) => run(() => agendaApi.cancel(entry))}
             answer={(id, yes) => run(() => cityApi.answer(id, yes))}
