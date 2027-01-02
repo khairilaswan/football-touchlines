@@ -91,13 +91,14 @@ fn a_one_year_renewal_adds_a_season_whenever_it_is_signed() {
         .map(|p| p.id)
         .find(|&id| market::renewal_blocker(&world, &c, id).is_none())
         .expect("a player who will talk");
-    // (signed on, years, runs until)
+    // (signed on, years, runs until) — each renewal length adds full seasons
+    // beyond the season under way, so 1y/2y/3y all produce distinct end dates.
     for (today, years, until) in [
         (Date::new(year, 11, 1), 1, year + 2),
         (Date::new(year + 1, 1, 3), 1, year + 2),
         (Date::new(year + 1, 6, 26), 1, year + 2),
-        (Date::new(year + 1, 1, 3), 2, year + 2),
-        (Date::new(year + 1, 1, 3), 3, year + 3),
+        (Date::new(year + 1, 1, 3), 2, year + 3),
+        (Date::new(year + 1, 1, 3), 3, year + 4),
     ] {
         c.date = today;
         world.players.iter_mut().find(|x| x.id == pid).unwrap().contract.as_mut().unwrap().expires = Date::new(year + 1, 6, 30);
@@ -107,6 +108,13 @@ fn a_one_year_renewal_adds_a_season_whenever_it_is_signed() {
         let ends = world.player(pid).unwrap().contract.as_ref().unwrap().expires;
         assert_eq!(ends, Date::new(until, 6, 30), "{years} years signed on {today}");
     }
+    // Renewing a player who already has a longer contract never shortens it.
+    c.date = Date::new(year + 1, 1, 3);
+    world.players.iter_mut().find(|x| x.id == pid).unwrap().contract.as_mut().unwrap().expires = Date::new(year + 5, 6, 30);
+    let mut short_terms = market::renewal_demand(&world, &c, pid).unwrap();
+    short_terms.years = 1;
+    market::sign_renewal(&mut world, &mut c, pid, &short_terms, Default::default(), 0).unwrap();
+    assert_eq!(world.player(pid).unwrap().contract.as_ref().unwrap().expires, Date::new(year + 5, 6, 30));
 }
 
 #[test]

@@ -240,6 +240,8 @@ export interface Negotiation {
   priorities: string[];
   transfer_budget: number;
   renewal_upfront_limit?: number;
+  transfer_wage_limit?: number;
+  transfer_upfront_limit?: number;
 }
 
 export interface NegResult {

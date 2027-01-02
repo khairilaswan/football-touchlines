@@ -91,7 +91,7 @@ pub fn offer_round(world: &mut World, career: &mut Career, player: Id) -> Result
     }
     let p = world.player(player).filter(|p| p.club_id == Some(career.club_id) && p.loan.is_none()).ok_or("He is not yours to sell.")?.clone();
     let name = p.person.full_name();
-    if market::window_closes(career.date).is_none() {
+    if market::window_closes_now(career).is_none() {
         return Err("Clubs can only bid while the transfer window is open.".into());
     }
     if market::busy(career, player) {
@@ -488,7 +488,7 @@ pub fn page(world: &World, career: &Career) -> Page {
     let d = &career.extra.deals;
     let ok = can(career);
     let club = career.club_id;
-    let window = market::window_closes(career.date);
+    let window = market::window_closes_now(career);
     // Requests.
     let reqs = d
         .requests
@@ -724,7 +724,7 @@ pub fn page(world: &World, career: &Career) -> Page {
                 "A deal agreed by the end of deadline day goes through. Anything still being argued over when the window shuts waits for the next one.",
             ));
         }
-        None => deadline.push(note(format!("The transfer window is shut. The next one opens on {}.", market::next_window_opens(career.date)))),
+        None => deadline.push(note(format!("The transfer window is shut. The next one opens on {}.", market::next_window_opens_now(career)))),
     }
     Page {
         title: "Deal room".into(),

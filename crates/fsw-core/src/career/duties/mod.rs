@@ -1738,7 +1738,12 @@ fn bids(world: &mut World, career: &mut Career) {
         let asking = market::asking_price(world, career, &p).max(1);
         let share = d.offer.fee * 100 / asking;
         let fee = market::money(d.offer.fee);
-        let (answer, counter, why) = if key && r.protect_key_players {
+        let binding = d.kind == market::DealKind::Permanent
+            && d.offer.installments <= 1
+            && market::binding_fee(world, career, &p, d.to).is_some_and(|b| d.offer.fee >= b);
+        let (answer, counter, why) = if binding {
+            (Answer::Accept, None, "they have met his binding release/buy-back clause, so the club cannot refuse or counter".into())
+        } else if key && r.protect_key_players {
             // A key player always comes to the player, whatever the mode.
             let who = holder_name(world, career, holder(career, Duty::IncomingBids));
             let title = format!("Bid for {}: {fee} from {buyer}", d.player_name);
@@ -1931,7 +1936,7 @@ fn scouting(world: &mut World, career: &mut Career) {
         return;
     }
     let position = market::squad_need(world, club);
-    let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0);
+    let budget = market::available_transfer_budget(world, career, club);
     let comp = world.club(club).map(|c| c.competition_id);
     let youth = career.scouting.philosophy == super::scouting::Philosophy::Youth;
     let target = if youth { super::recruit::Target::Prospect } else { career.duties.rules.scout_target };

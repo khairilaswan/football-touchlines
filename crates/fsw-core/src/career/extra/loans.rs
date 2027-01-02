@@ -43,21 +43,41 @@ fn can_act(career: &Career) -> bool {
     career.seat.trades() && !career.sacked
 }
 
+/// Competitive appearances and borrower matches elapsed *since the loan began*.
+/// Falls back to season totals for legacy saves without baseline snapshots.
+pub(crate) fn spell_stats(career: &Career, p: &Player) -> (usize, usize) {
+    let total_games = p.club_id.map(|c| club_games(career, c)).unwrap_or(0);
+    let total_apps = career.players.get(&p.id).map(|s| usize::from(s.apps)).unwrap_or(0);
+    let (base_apps, base_games) = p
+        .loan
+        .as_ref()
+        .map(|l| (l.clauses.start_apps.map(usize::from).unwrap_or(0), l.clauses.start_club_games.map(usize::from).unwrap_or(0)))
+        .unwrap_or((0, 0));
+    (total_apps.saturating_sub(base_apps), total_games.saturating_sub(base_games))
+}
+
 pub fn recall(world: &mut World, career: &mut Career, player: Id) -> Result<String, String> {
     if !can_act(career) {
         return Err("Whoever runs the club's transfers recalls loans.".into());
     }
     let club = career.club_id;
     let today = career.date;
-    if market::window_closes(today).is_none() {
-        return Err(format!("A recalled player can only be registered again while the window is open; it opens on {}.", market::next_window_opens(today)));
+    if market::window_closes_now(career).is_none() {
+        return Err(format!("A recalled player can only be registered again while the window is open; it opens on {}.", market::next_window_opens_now(career)));
     }
-    let returning_senior = world.player(player).is_some_and(|p| p.squad == SquadRole::Senior);
+    let (apps, games, returning_senior) = {
+        let p = world.player(player).ok_or("No such player.")?;
+        let loan = p.loan.as_ref().filter(|l| l.parent_id == club).ok_or("He is not out on loan from your club.")?;
+        if loan.clauses.mandatory_buy.is_some() {
+            return Err("This loan includes an obligation to buy and cannot be recalled.".into());
+        }
+        let (a, g) = spell_stats(career, p);
+        let returning_role = loan.clauses.original_squad.unwrap_or(p.squad);
+        (a, g, returning_role == SquadRole::Senior)
+    };
     if returning_senior && world.squad(club).filter(|p| p.squad == SquadRole::Senior).count() >= market::MAX_SENIORS() {
         return Err(format!("The squad is full ({} senior players). Make room before recalling him.", market::MAX_SENIORS()));
     }
-    let games = world.player(player).and_then(|p| p.club_id).map(|c| club_games(career, c)).unwrap_or(0);
-    let apps = career.players.get(&player).map(|s| usize::from(s.apps)).unwrap_or(0);
     let p = world.players.iter_mut().find(|p| p.id == player).ok_or("No such player.")?;
     let loan = p.loan.clone().filter(|l| l.parent_id == club).ok_or("He is not out on loan from your club.")?;
     let name = p.person.full_name();
@@ -71,6 +91,9 @@ pub fn recall(world: &mut World, career: &mut Career, player: Id) -> Result<Stri
         });
     }
     p.club_id = Some(club);
+    if let Some(orig) = loan.clauses.original_squad {
+        p.squad = orig;
+    }
     p.loan = None;
     career.extra.registration.ai_left_out.remove(&player);
     career.extra.registration.ai_synced_day = None;
@@ -117,8 +140,7 @@ pub fn suggestions(world: &World, career: &Career, player: &Player, n: usize) ->
 }
 
 fn verdict(career: &Career, world: &World, p: &Player) -> (String, &'static str) {
-    let games = p.club_id.map(|c| club_games(career, c)).unwrap_or(0);
-    let apps = career.players.get(&p.id).map(|s| usize::from(s.apps)).unwrap_or(0);
+    let (apps, games) = spell_stats(career, p);
     let _ = world;
     if games < 4 {
         ("Too early to say".into(), "")
@@ -166,10 +188,32 @@ pub fn monthly(world: &World, career: &mut Career) {
     career.message(from, "Players out on loan", lines.join(" "));
 }
 
-/// Every new loan gets a recall date. Called when a loan starts.
+/// Sets a recall date (unless the loan carries an obligation to buy) and
+/// snapshots baseline appearances and club matches for the loan spell.
+pub fn started_in(world: &mut World, career: &Career, player: Id, today: Date) {
+    let base_apps = career.players.get(&player).map(|s| s.apps).unwrap_or(0);
+    let base_games = world
+        .player(player)
+        .and_then(|p| p.club_id)
+        .map(|c| club_games(career, c).min(usize::from(u16::MAX)) as u16)
+        .unwrap_or(0);
+    if let Some(l) = world.players.iter_mut().find(|p| p.id == player).and_then(|p| p.loan.as_mut()) {
+        if l.clauses.mandatory_buy.is_some() {
+            l.clauses.recall_from = None;
+        } else if l.clauses.recall_from.is_none() {
+            l.clauses.recall_from = Some(today.add_days(RECALL_AFTER()));
+        }
+        l.clauses.start_apps = Some(base_apps);
+        l.clauses.start_club_games = Some(base_games);
+    }
+}
+
+/// Every new loan (without a mandatory buy) gets a recall date. Called when a loan starts.
 pub fn started(world: &mut World, player: Id, today: Date) {
     if let Some(l) = world.players.iter_mut().find(|p| p.id == player).and_then(|p| p.loan.as_mut()) {
-        if l.clauses.recall_from.is_none() {
+        if l.clauses.mandatory_buy.is_some() {
+            l.clauses.recall_from = None;
+        } else if l.clauses.recall_from.is_none() {
             l.clauses.recall_from = Some(today.add_days(RECALL_AFTER()));
         }
     }
@@ -183,6 +227,11 @@ pub fn page(world: &World, career: &Career) -> Page {
         let Some(l) = &p.loan else { continue };
         let s = career.players.get(&p.id);
         let (word, tone) = verdict(career, world, p);
+        let recall_cell = if l.clauses.mandatory_buy.is_some() {
+            "Obligation".to_string()
+        } else {
+            l.clauses.recall_from.map(|d| if d <= career.date { "Now".to_string() } else { d.to_string() }).unwrap_or_else(|| "No clause".into())
+        };
         let mut r = row(vec![
             pcell(world, p.id),
             p.club_id.map(|c| ccell(world, c)).unwrap_or_else(|| cell("")),
@@ -191,11 +240,16 @@ pub fn page(world: &World, career: &Career) -> Page {
             cell(s.map(|s| s.goals.to_string()).unwrap_or_default()),
             cell(rating(career, p.id).map(|r| format!("{r:.2}")).unwrap_or_else(|| "-".into())),
             cell(word).tone(tone),
-            cell(l.clauses.recall_from.map(|d| if d <= career.date { "Now".to_string() } else { d.to_string() }).unwrap_or_else(|| "No clause".into())),
-            cell(l.option_to_buy.map(market::money).unwrap_or_else(|| "-".into())),
+            cell(recall_cell),
+            cell(l.clauses.mandatory_buy.or(l.option_to_buy).map(market::money).unwrap_or_else(|| "-".into())),
         ]);
         if can {
-            r = r.act(act("Recall", "recall").arg("player", p.id).confirm("Bring him back from his loan now?"));
+            r = r.act(
+                act("Recall", "recall")
+                    .arg("player", p.id)
+                    .confirm("Bring him back from his loan now?")
+                    .off(l.clauses.mandatory_buy.is_some().then(|| "This loan carries an obligation to buy and cannot be recalled.".to_string())),
+            );
         }
         rows.push(r);
     }

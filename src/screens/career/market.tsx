@@ -428,16 +428,34 @@ export function DealCard({
       </div>
       {deal.counter && open && deal.stage === "club_talks" && (
         <div className="deal-counter-diff small">
-          <span>
-            Your bid: <strong>{money(deal.offer.fee)}</strong>
-            {deal.offer.installments > 1 ? ` (${deal.offer.installments} inst)` : ""}
-          </span>
-          <span className="muted">→</span>
-          <span>
-            Counter: <strong>{money(deal.counter.fee)}</strong>
-            {deal.counter.installments > 1 ? ` (${deal.counter.installments} inst)` : ""}
-            {deal.counter.sell_on_pct > 0 ? ` · ${deal.counter.sell_on_pct}% sell-on` : ""}
-          </span>
+          {deal.kind === "loan" ? (
+            <>
+              <span>
+                Your bid: <strong>{deal.offer.loan_wage_pct}% wage</strong>
+                {deal.offer.fee > 0 ? ` + ${money(deal.offer.fee)}` : ""}
+                {deal.offer.option_to_buy ? ` · ${money(deal.offer.option_to_buy)} option` : ""}
+              </span>
+              <span className="muted">→</span>
+              <span>
+                Counter: <strong>{deal.counter.loan_wage_pct}% wage</strong>
+                {deal.counter.fee > 0 ? ` + ${money(deal.counter.fee)}` : ""}
+                {deal.counter.option_to_buy ? ` · ${money(deal.counter.option_to_buy)} option` : ""}
+              </span>
+            </>
+          ) : (
+            <>
+              <span>
+                Your bid: <strong>{money(deal.offer.fee)}</strong>
+                {deal.offer.installments > 1 ? ` (${deal.offer.installments} inst)` : ""}
+              </span>
+              <span className="muted">→</span>
+              <span>
+                Counter: <strong>{money(deal.counter.fee)}</strong>
+                {deal.counter.installments > 1 ? ` (${deal.counter.installments} inst)` : ""}
+                {deal.counter.sell_on_pct > 0 ? ` · ${deal.counter.sell_on_pct}% sell-on` : ""}
+              </span>
+            </>
+          )}
         </div>
       )}
       {deal.note && <p className="small note">{deal.note}</p>}
@@ -524,19 +542,25 @@ export function DealCard({
       {open && deal.stage === "awaiting_user" && (
         <div className="row wrap tight">
           <button onClick={() => run(() => api.answerBid(deal.id, "accept", null))}>Accept</button>
-          <button className="secondary" onClick={() => run(() => api.answerBid(deal.id, "reject", null))}>
-            Reject
-          </button>
-          {deal.kind !== "loan" && (
+          {deal.binding ? (
+            <span className="small muted">Release / buy-back clause met — cannot reject or counter.</span>
+          ) : (
             <>
-              <input placeholder="Your price" value={counterFee} onChange={(e) => setCounterFee(e.target.value)} className="short" />
-              <button
-                className="secondary"
-                disabled={parseMoney(counterFee) === null}
-                onClick={() => run(() => api.answerBid(deal.id, "counter", parseMoney(counterFee)))}
-              >
-                Ask for {parseMoney(counterFee) !== null ? money(parseMoney(counterFee)!) : "more"}
+              <button className="secondary" onClick={() => run(() => api.answerBid(deal.id, "reject", null))}>
+                Reject
               </button>
+              {deal.kind !== "loan" && (
+                <>
+                  <input placeholder="Your price" value={counterFee} onChange={(e) => setCounterFee(e.target.value)} className="short" />
+                  <button
+                    className="secondary"
+                    disabled={parseMoney(counterFee) === null}
+                    onClick={() => run(() => api.answerBid(deal.id, "counter", parseMoney(counterFee)))}
+                  >
+                    Ask for {parseMoney(counterFee) !== null ? money(parseMoney(counterFee)!) : "more"}
+                  </button>
+                </>
+              )}
             </>
           )}
           <button

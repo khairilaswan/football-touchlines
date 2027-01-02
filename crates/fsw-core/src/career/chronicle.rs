@@ -341,12 +341,18 @@ fn wage_clauses(world: &mut World, career: &mut Career, record: &SeasonRecord) {
     let tier: BTreeMap<Id, u8> = world.clubs.iter().map(|c| (c.id, c.tier)).collect();
     // A conditional release fee stays open through the summer window.
     let open_until = crate::date::Date::new(record.year + 1, 8, 31);
+    let season_end_cutoff = crate::date::Date::new(record.year + 1, 7, 1);
     let mut notes = Vec::new();
     for p in world.players.iter_mut() {
         // The contract is with the parent club while he is out on loan.
         let Some(club) = p.loan.as_ref().map(|l| l.parent_id).or(p.club_id) else { continue };
         let Some(c) = p.contract.as_mut() else { continue };
         let cl = c.terms.clauses.clone();
+        // Contracts expiring right at season end without an extension option do
+        // not trigger next-season wage rises, cuts, or summer release clauses.
+        if c.expires < season_end_cutoff && cl.club_option_years == 0 && cl.player_option_years == 0 {
+            continue;
+        }
         let name = p.person.display_name();
         let promoted = record.promoted.contains(&club);
         let relegated = record.relegated.contains(&club);
@@ -646,6 +652,7 @@ mod tests {
                 clauses: LoanClauses::default(),
             });
             let c = p.contract.as_mut().unwrap();
+            c.expires = Date::new(career.season.year + 2, 6, 30);
             c.wage_weekly = 10_000;
             c.release_clause = None;
             c.terms.clauses.promotion_rise_pct = 20;
@@ -673,6 +680,57 @@ mod tests {
         let c = world.player(pid).unwrap().contract.as_ref().unwrap();
         assert_eq!(c.wage_weekly, orig_wage + orig_wage * 20 / 100, "parent promotion rise should apply");
         assert!(c.release_clause.is_none(), "borrower relegation must not trigger parent player's relegation release clause");
+    }
+
+    #[test]
+    fn wage_clauses_skips_expiring_contracts_without_options() {
+        let pack = Pack::england();
+        let mut world = generate(&pack, 116);
+        let club = world.clubs.iter().find(|c| c.tier == 2).unwrap().id;
+        let mut career = new_career(&mut world, club, Seat::club(true, true)).unwrap();
+
+        let pids: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).take(2).map(|p| p.id).collect();
+        let expiring = pids[0];
+        let with_option = pids[1];
+
+        for &(pid, opt) in &[(expiring, 0u8), (with_option, 1u8)] {
+            let p = world.players.iter_mut().find(|x| x.id == pid).unwrap();
+            let c = p.contract.as_mut().unwrap();
+            c.expires = Date::new(career.season.year + 1, 6, 30);
+            c.wage_weekly = 10_000;
+            c.release_clause = None;
+            c.terms.clauses.promotion_rise_pct = 20;
+            c.terms.clauses.release_on_relegation = Some(500_000);
+            c.terms.clauses.club_option_years = opt;
+            c.terms.clauses.player_option_years = 0;
+            c.terms.clauses.live_release = None;
+            c.terms.clauses.live_release_until = None;
+        }
+
+        let rec = SeasonRecord {
+            year: career.season.year,
+            champions: vec![],
+            cup_winners: vec![],
+            promoted: vec![club],
+            relegated: vec![],
+            user_club: 0,
+            user_competition: 0,
+            user_position: 1,
+            ledger: Default::default(),
+            positions: Default::default(),
+        };
+        wage_clauses(&mut world, &mut career, &rec);
+
+        assert_eq!(
+            world.player(expiring).unwrap().contract.as_ref().unwrap().wage_weekly,
+            10_000,
+            "expiring contract without extension option must not trigger next-season promotion rise"
+        );
+        assert_eq!(
+            world.player(with_option).unwrap().contract.as_ref().unwrap().wage_weekly,
+            12_000,
+            "expiring contract with extension option should still trigger promotion rise"
+        );
     }
 }
 

@@ -656,9 +656,11 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack, sett
             }
             *bill.entry(club).or_insert(0) -= old_wage;
             released.insert((p.id, club));
+            let released_id = p.id;
             p.club_id = None;
             p.contract = None;
             p.squad = SquadRole::Senior;
+            market::clear_resale_clauses(career, released_id);
         }
     }
     career.market.ai_refused.clear();
@@ -777,6 +779,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack, sett
     market::prune_players(career, &live, today);
     recruit::prune_players(career, &live);
     scouting::prune_players(career, &live);
+    super::extra::registration::prune_players(career, &live);
     if !user_retired.is_empty() {
         career.message("Club secretary", "Retirements", format!("Retired: {}.", user_retired.join(", ")));
     }
@@ -799,6 +802,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack, sett
     let mut reserve_promoted_user = Vec::new();
     // The player's academy youngsters the coaches would not have kept.
     let mut not_kept_user = Vec::new();
+    let mut youth_released: Vec<Id> = Vec::new();
     for p in world.players.iter_mut() {
         let Some(club) = p.club_id else { continue };
         let age = p.person.birth_date.age_on(today);
@@ -838,6 +842,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack, sett
                 p.club_id = None;
                 p.contract = None;
                 p.squad = SquadRole::Senior;
+                youth_released.push(p.id);
             }
         } else if p.squad == SquadRole::Reserve && age >= 22 {
             if club == user || (!gk_capped && (p.ability + 6 >= median(club) || p.hidden.potential >= median(club) + 6)) {
@@ -852,8 +857,12 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack, sett
                 p.club_id = None;
                 p.contract = None;
                 p.squad = SquadRole::Senior;
+                youth_released.push(p.id);
             }
         }
+    }
+    for pid in youth_released {
+        market::clear_resale_clauses(career, pid);
     }
     if !graduates_user.is_empty() || !u21_grads_user.is_empty() {
         let from = super::academy::head(world, career, user).map(|s| s.person.full_name()).unwrap_or_else(|| "Youth coach".into());
